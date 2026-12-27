@@ -218,16 +218,14 @@ def test_a_passed_tests_folders_go_and_a_failed_or_unfinished_tests_stay(tmp_pat
     assert "1 failed, 3 passed, 1 skipped, 2 errors" in stdout, stdout
     homes = {item.name: Path(item.read_text(encoding="utf-8")) for item in record.iterdir()}
     assert all(home.parent == tmp_path / "basetemp" for home in homes.values())
-    assert len(set(homes.values())) == 6, homes  # no private parent's name is handed out twice
+    assert len(set(homes.values())) == 6, homes
     # The failed test keeps its file; an error before the call keeps its folder too.
     assert (homes["fails"] / "test_fails" / "evidence.txt").is_file()
     assert homes["errors"].is_dir()
-    # A test skipped in its body did not fail: its private parent goes.
     assert not homes["skips"].exists(), sorted(homes["skips"].rglob("*"))
     # A test whose fake `os.lstat` outlives the fixture's own teardown still has its parent removed
     # (and no error of its own: the summary above counts only the two expected).
     assert not homes["lstat"].exists(), sorted(homes["lstat"].rglob("*"))
-    # A teardown that failed after a passing body keeps the folder.
     assert (homes["teardown"] / "test_teardown_fails" / "left.txt").is_file()
     # The passed test's private parent holds `tmp_path`, its read-only file, its link and the
     # folder made beside `tmp_path`; all are gone, and the link's target is not.

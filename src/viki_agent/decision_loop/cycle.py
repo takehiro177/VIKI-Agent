@@ -1,21 +1,22 @@
 """One Decision cycle: decide each candidate of one workspace scope and commit it.
 
 `run_cycle` takes the candidates in the order given (a repeated item key counts once). For each:
-1. the rules verdict, from the scope's mute and later preferences; its level is kept as the
-   episode's `rules_level`;
+1. the rules verdict, from the scope's mute and later preferences, read for each item and again
+   after its own requests, so a press during the cycle is not written over; its level is kept as
+   the episode's `rules_level`;
 2. the state (`state.build_state`) from the user, the moment and the item's history, its hash
    naming the context's `playbook_version`, so a new wording asks each item anew. An item of
    `contracts.JUDGED` also carries the accepted decisions (`decision_notes.offered`, those of its
    project first) while `decision.watch.decisions` is on;
-3. the answers. There are none, and the rules decide, while the model is off (`model_ok` false
-   or Decision disabled), the state is blocked, the topic is muted, only the rules decide the type
-   (`contracts.RULES_ONLY`), the rules hold a saved action silent (`rules.SAVED_HOLDS`: in shadow,
-   or no live record), or the last ask for this
-   state hash failed with a `STICKY_FAILURES` code. Otherwise the item's stored answers are
-   reused when they were given for this state hash, else the questions of its type are asked
-   once through `ask`: `playbook.questions_for` the type and the context's `wording`, the ten
-   with each one the wording rewords in its words, then the type's own questions. A request
-   `ask` skips (None) or one that fails leaves the rules to decide. An item whose state carries
+3. the answers. There are none, and the rules decide, while the model is off (`model_ok` false or
+   Decision disabled), the state is blocked, the topic is muted, the item is closed and holds no
+   answers for this state hash, only the rules decide the type (`contracts.RULES_ONLY`), the rules
+   hold a saved action silent (`rules.SAVED_HOLDS`: in shadow, or no live record), or the last
+   ask for this state hash failed with a `STICKY_FAILURES` code. Otherwise the item's stored answers
+   are reused when they were given for this state hash, else the questions of its type are
+   asked once through `ask`: `playbook.questions_for` the type and the context's `wording`, the ten
+   with each one the wording rewords in its words, then the type's own questions. A request `ask`
+   skips (None) or one that fails leaves the rules to decide. An item whose state carries
    decisions is asked the two questions about them too (`playbook.decision_questions`). Stored
    answers given under other decisions than the state carries now are asked for once more, but
    only when the decisions were read whole this cycle and their switch is on, and not after a
@@ -84,7 +85,8 @@
    arbiter decides it as from silent the next time (`_own_level`), so its place in the list brings
    it no work and costs it no badge. The shadow summary and `rules_level` see nothing of it;
 5. the commit: an episode when the answers are fresh from this cycle or the state hash or the
-   level differs from the stored item's (its answers carry the trial and the shadow summaries
+   level differs from the stored item's, but none for an item already closed, which shows
+   nothing (its answers carry the trial and the shadow summaries
    while the whole text fits `ANSWERS_CHARS`, the shadow summary left out first, then the
    trial; its policy version is "playbook-" and the context's `playbook_version`), a call record
    naming that version for every live request made, the item upserted with its template body
@@ -97,7 +99,8 @@
    louder than it showed before. An item coming back less than a day after it went stale
    still counts as shown at its old level.
 Then each open item of the scope whose candidate is not among them and whose key is not in the
-context's `keep` goes stale.
+context's `keep` goes stale, and with it the closed ones `DecisionAgenda.close_missing` names; the
+other closed ones whose key is among them, in `keep` or in the context's `there` stay stored.
 
 Each request made, live, shadow or trial, answered or failed, is counted in the scope's day as
 it is made (`DecisionLoopStore.add_usage`): one call, and one shadow call for a shadow or a
@@ -154,7 +157,7 @@ from typing import Protocol
 
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.decision_loop import action_registry, arbiter, playbook, rules, templates
-from viki_agent.decision_loop.agenda import CallWrite, DecisionAgenda, ItemWrite
+from viki_agent.decision_loop.agenda import CallWrite, DecisionAgenda, ItemWrite, ended
 from viki_agent.decision_loop.contracts import (
     ALPHA,
     CARD_QUIET,
@@ -209,7 +212,7 @@ from viki_agent.decision_loop.state import (
     build_state,
     state_text,
 )
-from viki_agent.decision_loop.store import DecisionLoopStore, EpisodeInput
+from viki_agent.decision_loop.store import DecisionLoopStore, EpisodeInput, _no_constant
 
 # A failed ask with one of these codes keeps its item on the rules until its state hash
 # changes. The other codes say nothing about the request itself (limits, the key, the network),
@@ -223,8 +226,9 @@ RAISED = "raised"  # the stored answers' member on an item that only a decision 
 ANSWERS_CHARS = 2048  # the bound of stored answers, in the store and the agenda alike
 LOUD = ("nudge", "alert")
 
+_CLOSED = ("acted", "dismissed", "done")  # a stale item opens again instead
 _LISTED = ("list", "badge")
-_RUNNING = ("starting", "running")  # a mission still going
+_RUNNING = ("starting", "running")
 _HOUR = timedelta(hours=1)
 _RESHOWN_WITHIN = timedelta(days=1)
 _RANK = {level: rank for rank, level in enumerate(LEVELS)}
@@ -294,10 +298,13 @@ class Holds:
     `brake` (the plan brake), `quiet` (quiet hours) and `busy` (a mission already open) are
     read under an "allowed" grant only, since an "ask" item already shows its own start
     button; `limited` names the `START_FAMILIES` already at today's limit, read under "ask" or
-    "allowed" alike. The default, no hold at all, is what a cycle whose engine has not built
-    the real `Holds` yet (or a test) reads."""
+    "allowed" alike. `brakes` is the plan brake by code folder, for a start that runs in one
+    (`candidate_folder`), as its Claude account can be another than the vault's; `brake` is the
+    vault's. The default, no hold at all, is what a cycle whose engine has not built the real
+    `Holds` yet (or a test) reads."""
 
     brake: bool = False
+    brakes: Mapping[str, bool] = field(default_factory=dict)
     quiet: bool = False
     busy: bool = False
     limited: frozenset[str] = frozenset()
@@ -320,7 +327,9 @@ class CycleContext:
     the playbook's own), and `playbook_version` its `playbook.version`, which names the state
     and each call. `trial` is the proposed wording being tried, if any, and `trial_ask` takes
     its requests as `ask` takes the live ones; None asks no trial. `keep` names the open items
-    the cycle leaves as they are though no candidate names them (`detectors.kanban_keep`).
+    the cycle leaves as they are though no candidate names them (`detectors.kanban_keep`), and
+    `unread` the types and `there` the keys whose absence says nothing of an answered item
+    (`DecisionAgenda.close_missing`).
     `inbox_since` is when the engine began (None: no bound, as when the inbox host keeps its started
     keys across restarts): VIKI starts no inbox suggestion run for an item stored before it, so
     under Allowed such an item offers Suggest destinations, as under Ask first. `holds` is what
@@ -351,6 +360,8 @@ class CycleContext:
     trial: Trial | None = None
     trial_ask: Ask | None = None
     keep: frozenset[str] = frozenset()
+    unread: frozenset[str] = frozenset()
+    there: frozenset[str] = frozenset()
     inbox_since: datetime | None = None
     holds: Holds = Holds()
     decisions: DecisionNotes | None = None
@@ -359,14 +370,13 @@ class CycleContext:
 @dataclass(frozen=True)
 class Committed:
     """One item the cycle decided: the item as stored, its candidate, the outcome, who decided
-    ("model" or "rules"), whether the cycle recorded a new episode for it and whether doing it
-    goes against a decision (`Ruling`), which leaves its start to the user."""
+    ("model" or "rules") and whether doing it goes against a decision (`Ruling`), which leaves its
+    start to the user."""
 
     item: ItemRecord
     candidate: Candidate
     outcome: Outcome
     policy: str
-    new_episode: bool
     against: bool = False
 
 
@@ -379,20 +389,16 @@ class CycleResult:
     each logged as a showing for the hourly nudge cap; `new_list` the open items now showing at
     list or badge that did not show before. `attention` sums `contracts.ALPHA` of the level each
     open item now shows (timing "now") when it did not show before or shows louder: the
-    attention the cycle newly asks of the user. `asked` counts the requests made, answered or
-    failed, shadow and trial ones included (a request a limit skipped is not made). `failed` is
-    the memory for the next cycle: item key to the state hash whose ask failed for good.
-    `spent_micro_usd` is the spend the replies measured, shadow and trial ones included.
-    `new_list` leaves out vault changes (`CHANGES`).
+    attention the cycle newly asks of the user. `failed` is the memory for the next cycle: item
+    key to the state hash whose ask failed for good. `new_list` leaves out vault changes
+    (`CHANGES`).
     """
 
     committed: tuple[Committed, ...]
     loud: int
     new_list: int
     attention: float
-    asked: int
     failed: Mapping[str, str]
-    spent_micro_usd: int
 
 
 @dataclass(frozen=True)
@@ -430,18 +436,22 @@ async def run_cycle(
             raise DecisionLoopError("invalid_request")
         usable.setdefault(candidate.item_key, candidate)
     run = _Run(ctx, trigger)
-    run.prefs = await asyncio.to_thread(ctx.store.preferences, ctx.scope, ctx.now)
     for candidate in usable.values():
         await run.item(candidate)
-    await asyncio.to_thread(ctx.agenda.close_missing, ctx.scope, [*usable, *ctx.keep], ctx.now)
+    await asyncio.to_thread(
+        ctx.agenda.close_missing,
+        ctx.scope,
+        [*usable, *ctx.keep],
+        ctx.now,
+        ctx.unread,
+        ctx.there,
+    )
     return CycleResult(
         committed=tuple(run.committed),
         loud=run.loud,
         new_list=run.new_list,
         attention=run.attention,
-        asked=run.requests,
         failed=dict(run.failed),
-        spent_micro_usd=run.spent,
     )
 
 
@@ -461,10 +471,9 @@ class _Run:
         for mission in ctx.missions:
             if mission.scope == ctx.scope and mission.state in _RUNNING:
                 self.missions.setdefault(mission.item_key, mission)
-        self.prefs = rules.Prefs()
         self.committed: list[Committed] = []
         self.failed: dict[str, str] = {}
-        self.loud = self.new_list = self.requests = self.spent = 0
+        self.loud = self.new_list = 0
         self.attention = 0.0
 
     async def item(self, candidate: Candidate) -> None:
@@ -472,9 +481,10 @@ class _Run:
         ctx, key = self.ctx, candidate.item_key
         prior = await asyncio.to_thread(ctx.agenda.item, ctx.scope, key)
         since = ctx.now - _HOUR
-        shown = await asyncio.to_thread(ctx.store.showings_since, ctx.scope, since)
+        shown = await asyncio.to_thread(ctx.store.showings_since, ctx.scope, since, until=ctx.now)
         history = await asyncio.to_thread(ctx.history_for, key)
-        verdict = rules.decide(candidate.type, candidate.rules_evidence, ctx.now, self.prefs)
+        prefs = await asyncio.to_thread(ctx.store.preferences, ctx.scope, ctx.now)
+        verdict = rules.decide(candidate.type, candidate.rules_evidence, ctx.now, prefs)
         built = build_state(
             candidate,
             replace(ctx.owner, decisions=self._offered(candidate)),
@@ -497,16 +507,17 @@ class _Run:
         fresh = False
         # Decided on the rules alone, never asked: a saved action held silent, or such a type.
         held = verdict.reason in rules.SAVED_HOLDS or candidate.type in RULES_ONLY
+        closed = prior is not None and prior.state in _CLOSED  # no answer can show it again
         if (
             self.model_on
             and state_hash is not None
-            and candidate.type not in self.prefs.muted
+            and candidate.type not in prefs.muted
             and not held
         ):
             if known is not None:  # they stand until a new reply is in
                 answers, reversal = known
             moved = under != carried and self._decisions_whole()
-            if (known is None or moved) and not failed_before:
+            if (known is None or moved) and not failed_before and not closed:
                 questions = playbook.questions_for(candidate.type, ctx.wording, built.decisions)
                 got, failure = await self._ask(key, built, questions, asked)
                 if got is not None:
@@ -521,7 +532,7 @@ class _Run:
         loud_last_hour = shown
         if _showing(prior) in LOUD:
             loud_last_hour = await asyncio.to_thread(
-                ctx.store.showings_since, ctx.scope, since, exclude_item=key
+                ctx.store.showings_since, ctx.scope, since, until=ctx.now, exclude_item=key
             )
         # The cycle, not the arbiter, gives a Look mission, a second look, a project plan, a
         # saved check or an inbox suggestion its work.
@@ -549,7 +560,7 @@ class _Run:
             costs=ctx.costs,
         )
         outcome = arbiter.decide(inp)
-        if answers and arbiter.needs_reversal(outcome, inp):
+        if answers and not closed and arbiter.needs_reversal(outcome, inp):
             reversed_kind = {"kind": playbook.kind_reversed()}
             got, failure = await self._ask(key, built, reversed_kind, asked, reversal=True)
             if got is not None:
@@ -564,6 +575,12 @@ class _Run:
         if fresh:  # on the inputs the live outcome was decided with
             shadow = await self._shadow(key, built, replace(inp, reversal_agrees=reversal), outcome)
             trial = await self._trial(key, built, answers)
+        if asked:  # the user may have answered the item while the requests were out
+            prior = await asyncio.to_thread(ctx.agenda.item, ctx.scope, key)
+            prefs = await asyncio.to_thread(ctx.store.preferences, ctx.scope, ctx.now)
+            verdict = rules.decide(candidate.type, candidate.rules_evidence, ctx.now, prefs)
+            inp = replace(inp, rules_verdict=verdict)
+            outcome = arbiter.decide(replace(inp, reversal_agrees=reversal))
         own = work_grants(candidate.type, ctx.settings)
         if candidate.type == "mission_report":  # after the reversal, which compares the model's
             ready = candidate.facts.get("reason") == "ready"
@@ -765,7 +782,7 @@ class _Run:
     async def _use(
         self, result: ModelReply | ModelError, *, held: bool, shadow: bool = False
     ) -> tuple[int, int]:
-        """Count one request made, in the cycle and in the scope's day (`add_usage`): one call,
+        """Count one request made in the scope's day (`add_usage`): one call,
         one shadow call too when `shadow`, the reply's measured input tokens and their spend
         (none for an error), and one held-back request when `held`: never-send kept evidence
         out of the state it sent, one or more entries alike. Answer (tokens, spend)."""
@@ -774,8 +791,6 @@ class _Run:
         if not isinstance(result, ModelError):
             tokens = min(max(result.input_tokens, 0), _INPUT_TOKENS)
         cost = cost_micro_usd(tokens)
-        self.requests += 1
-        self.spent += cost
         await asyncio.to_thread(
             ctx.store.add_usage,
             ctx.scope,
@@ -808,23 +823,27 @@ class _Run:
         shadow: ShadowSummary | None,
         trial: TrialSummary | None,
     ) -> None:
-        """Record the episode when the answers are fresh or the state hash or the level changed,
-        then the calls, then the item — its grant read as "ask" under any hold `held_start`
-        predicts this cycle (or "since" for an inbox suggestion stored before the engine began),
-        with no active mission of its own; count what now shows. `under` and `raised` are stored
-        with `known`: the decisions those answers were given under, and whether one alone lists the
-        item."""
+        """Record the episode when the item is not closed and the answers are fresh or the state
+        hash or the level changed or the item came back, then the calls, then the item — its
+        grant read as "ask" under any hold `held_start` predicts this cycle (or "since" for an
+        inbox suggestion stored before the engine began), with no active mission of its own;
+        count what now shows. `under` and `raised` are stored with `known`: the decisions those
+        answers were given under, and whether one alone lists the item."""
         ctx, key, settings = self.ctx, candidate.item_key, self.ctx.settings
         mission = self.missions.get(key)
         mission_id = None if mission is None else mission.mission_id
         state_hash = built.state_hash
         # A fresh answer records its episode even on an unchanged state and level: its shadow
         # summary is kept, and labels on the item reach a model episode, the rows learning reads.
-        same = (
-            prior is not None
-            and not fresh
-            and prior.state_hash == state_hash
-            and prior.level == outcome.level
+        # A closed item shows nothing, so it keeps the episode the user answered.
+        same = prior is not None and (
+            prior.state in _CLOSED
+            or (
+                not fresh
+                and not ended(prior)
+                and prior.state_hash == state_hash
+                and prior.level == outcome.level
+            )
         )
         if prior is not None and same:
             episode_id = prior.episode_id
@@ -856,6 +875,8 @@ class _Run:
                 input_tokens=_total((entry.input_tokens for entry in measured), _INPUT_TOKENS),
                 cost_micro_usd=_total((entry.cost_micro_usd for entry in measured), None),
                 mission_id=mission_id,
+                after=prior.updated_at if prior is not None and ended(prior) else None,
+                shows=prior.episode_id if prior is not None else None,
             )
             (recorded,) = await asyncio.to_thread(
                 ctx.store.record,
@@ -902,18 +923,23 @@ class _Run:
         hold: str | None = None
         if (
             candidate.type in INBOX_TRIAGE
+            and outcome.work == "prepare"  # nothing is left to start while a run goes or waits
             and grants["prepare"] == "allowed"
             and _stored_before(prior, ctx.inbox_since)
         ):
             # VIKI starts no run for it (the engine's `_since`), so the start is the user's own.
             hold = "since"
         elif mission is None:  # an active mission always wins over any predicted hold
+            folder = candidate_folder(candidate)
+            holds = ctx.holds
+            if folder is not None:
+                holds = replace(holds, brake=holds.brakes.get(folder, holds.brake))
             hold = held_start(
                 candidate.type,
                 outcome.work,
                 grants.get(outcome.work, "off"),
                 outcome.timing,
-                ctx.holds,
+                holds,
                 against=ruling.against,
             )
         if hold is not None and hold != "limit":
@@ -959,7 +985,6 @@ class _Run:
                 candidate=candidate,
                 outcome=outcome,
                 policy="model" if answers else "rules",
-                new_episode=not same,
                 against=ruling.against,
             )
         )
@@ -1085,6 +1110,19 @@ _HELD_QUIET_TYPES = LOOK_MISSIONS + SECOND_LOOKS + PROJECT_PLANS + SAVED_CHECKS 
 # `templates.HOLD_WHY`'s keys by the assertion below so neither drifts from the other.
 HOLD_CODES = ("limit", "against", "brake", "quiet", "busy", "later", "since")
 assert set(HOLD_CODES) == set(templates.HOLD_WHY)
+
+
+def candidate_folder(candidate: Candidate) -> str | None:
+    """The code folder VIKI's own start of `candidate` runs in, before its item exists: what
+    `missions.start_folder` reads from that item. None for the vault."""
+    source: object = None
+    if candidate.type in LOOK_MISSIONS:
+        source = candidate.facts.get("folder_id")
+    elif action_registry.is_saved_name(candidate.type):
+        steps, opened = candidate.facts.get("steps"), candidate.facts.get("open")
+        if isinstance(steps, list | tuple) and "open" in steps and isinstance(opened, Mapping):
+            source = opened.get("workspace_id") if opened.get("type") == "open_code" else None
+    return source if isinstance(source, str) and source else None
 
 
 def held_start(
@@ -1435,10 +1473,6 @@ def _object(value: object) -> dict[str, object]:
     return value
 
 
-def _no_constant(name: str) -> object:
-    raise ValueError(name)  # NaN and the infinities are no JSON numbers
-
-
 def _is_key(value: object) -> bool:
     return isinstance(value, str) and _HEX_KEY.fullmatch(value) is not None
 
@@ -1510,10 +1544,12 @@ def _showing(item: ItemRecord | None) -> str | None:
 
 
 def _shown_before(item: ItemRecord | None, now: datetime) -> str | None:
-    """Leaving a chat or running a turn can briefly hide a suggestion already seen."""
+    """The level the user saw an item at. Leaving a chat or running a turn can briefly hide a
+    suggestion already seen, so a stale item counts for a while, unless what it named is over: then
+    it holds no state hash (`agenda.close_missing`) and the next one of its kind is new."""
     if item is None or item.state != "stale":
         return _showing(item)
-    if item.timing != "now" or item.level == "silent":
+    if item.state_hash is None or item.timing != "now" or item.level == "silent":
         return None
     try:
         age = now - parse_stamp(item.updated_at)

@@ -2,22 +2,22 @@
 
 Integrate is a fast-forward to the reviewed commit id, never to a branch name, and push sends
 that commit id to the remote's branch without force, so neither can move a branch anywhere the
-user did not review. The fast-forward overwrites no untracked or ignored file: Git refuses it
-first. Nor does it write under a protected vault's folder moved into the folder: right before
-it, every range path's folders are judged by the vault writer's own folder walk, with the
-admission read again. Both run under the whole-root lease; `check` only reads
-the remote. For a Bot code copy, the fast-forward of its head and the push of its branch run with
-`core.hooksPath` at an empty private folder, so no repository hook runs; every other integrate and
-push keeps the user's hooks. Git runs through `CodeGit`, so `HARDENING` applies. A failing Git
-call's message can
-hold a remote's URL with a token: logs carry the subcommand and the exception type only.
+user did not review. A push that landed also leaves the branch's remote-tracking copy at that
+commit, which Git itself does only when a fetch refspec of the clone names the branch. The
+fast-forward overwrites no untracked or ignored file: Git refuses it first. Nor does it write
+under a protected vault's folder moved into the folder: right before it, every range path's
+folders are judged by the vault writer's own folder walk, with the admission read again. Both run
+under the whole-root lease; `check` only reads the remote. For a Bot code copy, the fast-forward
+of its head and the push of its branch run with `core.hooksPath` at an empty private folder, so no
+repository hook runs; every other integrate and push keeps the user's hooks. Git runs through
+`CodeGit`, so `HARDENING` applies. A failing Git call's message can hold a remote's URL with a
+token: logs carry the subcommand and the exception type only.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,15 +29,14 @@ from viki_agent.code.code_checkout import (
     busy_in,
     checkout,
     held,
-    hooks_off,
     in_progress,
     is_bot_copy,
     keep_settings_change,
 )
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import CodeGit, status_records
-from viki_agent.code.code_range import range_paths
-from viki_agent.code.code_remote import remote_oid, select_remote
+from viki_agent.code.code_git import CodeGit, hooks_off, status_records
+from viki_agent.code.code_range import OID, range_paths
+from viki_agent.code.code_remote import remote_oid, select_remote, tracking_oid
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault_mutation import (
@@ -52,7 +51,6 @@ MERGE_TIMEOUT_S = 60.0
 PUSH_TIMEOUT_S = 120.0
 
 _LOGGER = logging.getLogger(__name__)
-_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -69,7 +67,7 @@ class CheckResult:
 
 def _require_oid(*oids: str) -> None:
     # Callers pass validated ids; this keeps a malformed one from reaching an argument.
-    if not all(_OID.fullmatch(oid) for oid in oids):
+    if not all(OID.fullmatch(oid) for oid in oids):
         raise ValueError("not a full commit id")
 
 
@@ -205,7 +203,8 @@ class CodeIntegration:
         if in_progress(self._git, folder):
             raise CodeError("in_progress")
         _refuse_protected(root, (path.path for path in paths))
-        with hooks_off(is_bot_copy(self._store, work.worktree_id)) as hooks:
+        bot_copy = is_bot_copy(self._store, work.worktree_id)
+        with hooks_off(CodeError("git_unavailable"), bot_copy) as hooks:
             self._merge(folder, target_oid, head_oid, hooks)
         if self._head_or_none(folder) != head_oid:
             raise CodeError("merge_failed")
@@ -214,11 +213,13 @@ class CodeIntegration:
     def _merge(self, folder: Path, target_oid: str, head_oid: str, hooks: tuple[str, ...]) -> None:
         try:
             # Without `--no-overwrite-ignore` Git silently replaces an ignored file at a path
-            # the range adds.
+            # the range adds; without `--no-squash` a `--squash` in the user's
+            # `branch.<name>.mergeOptions` stages the range and leaves the branch where it was.
             self._git.git(
                 folder,
                 *hooks,
-                *("merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", head_oid),
+                *("merge", "--ff-only", "--no-squash"),
+                *("--no-autostash", "--no-overwrite-ignore", head_oid),
                 timeout=MERGE_TIMEOUT_S,
             )
         except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
@@ -334,12 +335,28 @@ class CodeIntegration:
         happened; after a timeout only reaching `head_oid` is certain."""
         with self._git.operation(folder, fresh=True):
             self._require(folder, remote, branch, head_oid)
+            bot_copy = self._bot_branch(workspace_id, branch)
             if before_push is not None:
                 before_push()
-            with hooks_off(
-                before_push is not None or self._bot_branch(workspace_id, branch)
-            ) as hooks:
-                return self._push_checked(folder, remote, branch, head_oid, hooks)
+            off = before_push is not None or bot_copy
+            with hooks_off(CodeError("git_unavailable"), off) as hooks:
+                pushed = self._push_checked(folder, remote, branch, head_oid, hooks)
+                if pushed.outcome == "pushed":
+                    self._track(folder, remote, branch, head_oid, hooks)
+                return pushed
+
+    def _track(
+        self, folder: Path, remote: str, branch: str, head_oid: str, hooks: tuple[str, ...]
+    ) -> None:
+        """The remote-tracking copy of a branch that landed at `head_oid`. In a shallow or
+        single-branch clone no fetch refspec names the branch, so the push left none. A failure
+        is only logged: the push landed."""
+        try:
+            if tracking_oid(self._git, folder, remote, branch) != head_oid:
+                ref = f"refs/remotes/{remote}/{branch}"
+                self._git.git(folder, *hooks, "update-ref", ref, head_oid)
+        except Exception as exc:  # CodeError, RuntimeError or TimeoutExpired (TID251)
+            _failed("update-ref", exc)
 
     def _push_checked(
         self, folder: Path, remote: str, branch: str, head_oid: str, hooks: tuple[str, ...]

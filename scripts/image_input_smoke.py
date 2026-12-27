@@ -5,7 +5,8 @@ counts, the transcript evidence read back from the CLI's own project folder, and
 observations. Never use a real user image with this probe. Before any spawn, the billing
 preflight reads only the user-level and managed settings and %APPDATA%\\Anthropic. The turn runs
 in a temporary scratch folder removed on exit; on a find, the transcript's bytes are copied under
-the app's own captures folder (never the repo). Nothing else is written anywhere.
+the app's own captures folder (never the repo). Nothing else is written anywhere. Exit 0 means the
+turn succeeded, the answer named both colors in order and the transcript holds the image.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from compiled_smoke import png_chunk  # the sibling in scripts/, which is sys.path[0] here
+
 from viki_agent import catalog, config, events, winproc
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.control import Launch
@@ -37,17 +40,12 @@ TURN_TIMEOUT_S = 90
 
 
 def synthetic_png() -> bytes:
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-        )
-
     pixels = b"".join(b"\0" + b"\xff\x00\x00" * 32 + b"\x00\x00\xff" * 32 for _ in range(32))
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 32, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(pixels))
-        + chunk(b"IEND", b"")
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 32, 8, 2, 0, 0, 0))
+        + png_chunk(b"IDAT", zlib.compress(pixels))
+        + png_chunk(b"IEND", b"")
     )
 
 
@@ -214,6 +212,8 @@ async def main() -> int:
                 except Exception as exc:
                     transcript_error = type(exc).__name__
         answer = " ".join(text).lower()
+        saw_colors = "red" in answer and "blue" in answer
+        saw_colors = saw_colors and answer.find("red") < answer.find("blue")
         print(
             json.dumps(
                 {
@@ -223,15 +223,14 @@ async def main() -> int:
                     "image_bytes": len(png),
                     "terminal": result,
                     "events": dict(observed),
-                    "left_red_right_blue": "red" in answer
-                    and "blue" in answer
-                    and answer.find("red") < answer.find("blue"),
+                    "left_red_right_blue": saw_colors,
                     "transcript_error": transcript_error,
                     **evidence,
                 }
             )
         )
-    return 0 if result == "success" else 1
+    seen = saw_colors and evidence["transcript_image_inline"]
+    return 0 if result == "success" and seen else 1
 
 
 if __name__ == "__main__":

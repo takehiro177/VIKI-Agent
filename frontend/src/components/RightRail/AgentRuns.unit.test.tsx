@@ -5,13 +5,14 @@
  * wires on top of that groups.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { HandoverEntry } from "../../clients/conversations/handoversApi";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { RunTranscript, SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { PermissionRequestedData } from "../../protocol";
 import type { ShellRow } from "../../state/backgroundShells";
 import type { RunRequests } from "../../state/runGroups";
-import type { Card, RoutingBlock, SessionView, Turn } from "../../state/view";
+import type { Card, HandoverBlock, RoutingBlock, SessionView, Turn } from "../../state/view";
 import { emptyView } from "../../state/view";
 import { readCss, ruleIn } from "../../testing/css";
 import { AgentRuns, type AgentRunsProps } from "./AgentRuns";
@@ -36,7 +37,7 @@ function routing(id: string, overrides: Partial<RoutingBlock> = {}): RoutingBloc
   };
 }
 
-function turn(id: string, blocks: RoutingBlock[], overrides: Partial<Turn> = {}): Turn {
+function turn(id: string, blocks: Turn["blocks"], overrides: Partial<Turn> = {}): Turn {
   return {
     id,
     user: null,
@@ -114,6 +115,18 @@ async function flush(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+}
+
+/** Peek on a run that raises its request while it is open. */
+async function peekThenWait(overrides: Partial<AgentRunsProps>): Promise<HTMLElement> {
+  const running = view("s1", { turns: [turn("t0", [routing("r1")])] });
+  const props = baseProps({ ...overrides, sessions: { s1: running } });
+  const { container, rerender } = render(<AgentRuns {...props} />);
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+  const waiting = { ...running, cards: [permissionCard("req-1", "researcher")] };
+  rerender(<AgentRuns {...props} sessions={{ s1: waiting }} />);
+  return container;
 }
 
 test("shows the empty line when no open chat holds a run", () => {
@@ -267,6 +280,64 @@ test("Mark reviewed hands back every Ready for review row's key, newest first", 
   expect(onReviewed).toHaveBeenCalledWith(["s1:r2", "s1:r1"]);
 });
 
+describe("focus inside a row that leaves its group", () => {
+  const runs = (...statuses: RoutingBlock["status"][]) => ({
+    s1: view("s1", {
+      turns: [
+        turn(
+          "t0",
+          statuses.map((status, i) => routing(`r${i + 1}`, { status })),
+        ),
+      ],
+    }),
+  });
+
+  test("goes to the list when the stopped run was the only one working", async () => {
+    const props = baseProps({ sessions: runs("running"), runs: fakeRunsApi() });
+    const { container, rerender } = render(<AgentRuns {...props} />);
+    fireEvent.click(container.querySelector(".run-stop") as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    await flush();
+    expect(document.activeElement).toBe(screen.getByRole("status"));
+    rerender(<AgentRuns {...props} sessions={runs("stopped")} />);
+    await flush();
+    expect(document.activeElement).toBe(container.querySelector(".agent-runs"));
+  });
+
+  test("goes to another working run's own row, never to its Stop", async () => {
+    const props = baseProps({
+      sessions: runs("running", "running"),
+      runs: fakeRunsApi(),
+      api: fakeApi(),
+    });
+    const { container, rerender } = render(<AgentRuns {...props} />);
+    await flush();
+    const stop = container.querySelector<HTMLElement>('[data-run-key="s1:r2"] .run-stop');
+    stop?.focus();
+    rerender(<AgentRuns {...props} sessions={runs("running", "stopped")} />);
+    await flush();
+    expect(document.activeElement).toBe(
+      container.querySelector('[data-run-key="s1:r1"] .run-open'),
+    );
+  });
+
+  test("goes to the list after Mark reviewed, and stays where the user put it", async () => {
+    const props = baseProps({ sessions: runs("completed") });
+    const reviewed = new Set(["s1:r1"]);
+    const first = render(<AgentRuns {...props} />);
+    screen.getByText("Mark reviewed").focus();
+    first.rerender(<AgentRuns {...props} reviewed={reviewed} />);
+    await flush();
+    expect(document.activeElement).toBe(first.container.querySelector(".agent-runs"));
+    first.unmount();
+
+    const second = render(<AgentRuns {...props} />);
+    second.rerender(<AgentRuns {...props} reviewed={reviewed} />);
+    await flush();
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 test("Done is folded shut by default and lists newest first", () => {
   const sessions = {
     s1: view("s1", {
@@ -300,6 +371,22 @@ test("opening Peek replaces the groups; Back returns to them and refocuses the r
   expect(document.activeElement).toBe(container.querySelector('[data-run-key="s1:r1"] .run-open'));
 });
 
+test("Back to a run that now waits on the user focuses its row", async () => {
+  const api = fakeApi();
+  const running = view("s1", { turns: [turn("t0", [routing("r1")])] });
+  const props = baseProps({ sessions: { s1: running }, api });
+  const { container, rerender } = render(<AgentRuns {...props} />);
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+
+  const waiting = { ...running, cards: [permissionCard("req-1", "researcher")] };
+  rerender(<AgentRuns {...props} sessions={{ s1: waiting }} />);
+  fireEvent.click(screen.getByText("Back"));
+  const row = container.querySelector('[data-run-key="s1:r1"] .run-open');
+  expect(row).toBeTruthy();
+  expect(document.activeElement).toBe(row);
+});
+
 test("the peeked run leaving the groups returns to the list on its own", async () => {
   const api = fakeApi();
   const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
@@ -311,6 +398,25 @@ test("the peeked run leaving the groups returns to the list on its own", async (
   rerender(<AgentRuns {...baseProps({ sessions: {}, api })} />);
   expect(container.querySelector(".run-peek")).toBeNull();
   expect(screen.getByText("No agent runs in open chats.")).toBeTruthy();
+});
+
+test("a peeked run that leaves the groups leaves focus where somebody types", async () => {
+  const api = fakeApi();
+  const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+  const ui = (next: typeof sessions | Record<string, never>) => (
+    <>
+      <input aria-label="Message" />
+      <AgentRuns {...baseProps({ sessions: next, api })} />
+    </>
+  );
+  const { container, rerender } = render(ui(sessions));
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+  const box = screen.getByLabelText("Message");
+  box.focus();
+  rerender(ui({}));
+  expect(container.querySelector(".run-peek")).toBeNull();
+  expect(document.activeElement).toBe(box);
 });
 
 test("Peek marks a row reviewed only once it is finished, whether already so or becoming so", async () => {
@@ -550,8 +656,6 @@ test("a Done fold the user opened stays open after Peek on a row outside Done, t
   expect((container.querySelector(".run-done") as HTMLDetailsElement).open).toBe(true);
 });
 
-// --- runs / Stop -------------------------------------------------------------------------------
-
 test("a running row shows RunStop after Jump once runs is set, not otherwise", () => {
   const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
   const { container, rerender } = render(<AgentRuns {...baseProps({ sessions })} />);
@@ -631,29 +735,19 @@ test("a stops prop is read instead of this component's own hook", () => {
   expect(phase).toHaveBeenCalledWith("s1:r1");
 });
 
-// --- requests feeds groupRuns ---------------------------------------------------------------------
-
-test("requests feeds groupRuns: a needs row reads its own waiting time from it", () => {
+test("requests feeds groupRuns: a peeked run that starts waiting reads its own waiting time", async () => {
   vi.useFakeTimers();
   try {
     vi.setSystemTime(new Date(0));
-    const sessions = {
-      s1: view("s1", {
-        turns: [turn("t0", [routing("r1")])],
-        cards: [permissionCard("req-1", "researcher")],
-      }),
-    };
     const requests: RunRequests = new Map([
       ["s1", new Map([["tu-req-1", { run: "r1", raisedAt: 1000 }]])],
     ]);
-    render(<AgentRuns {...baseProps({ sessions, requests, nowMs: 5000 })} />);
+    await peekThenWait({ api: fakeApi(), requests, nowMs: 5000 });
     expect(screen.getByText((text) => text.includes("waiting 4s"))).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }
 });
-
-// --- Peek: stop and onDecide ---------------------------------------------------------------------
 
 test("Peek shows Stop for a live running row once runs is set", async () => {
   const api = fakeApi();
@@ -669,6 +763,22 @@ test("Peek shows Stop for a live running row once runs is set", async () => {
   fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
   await flush();
   expect(container.querySelector(".run-peek .run-stop")).toBeTruthy();
+});
+
+test("the Stop that leaves Peek with its run hands focus to Back", async () => {
+  const live = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+  const props = baseProps({ sessions: live, api: fakeApi(), runs: fakeRunsApi() });
+  const { container, rerender } = render(<AgentRuns {...props} />);
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+  fireEvent.click(container.querySelector(".run-stop") as HTMLElement);
+  fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+  await flush();
+  const ended = { s1: view("s1", { turns: [turn("t0", [routing("r1", { status: "stopped" })])] }) };
+  rerender(<AgentRuns {...props} sessions={ended} />);
+  await flush();
+  expect(container.querySelector(".run-stop-status")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
 });
 
 test("Peek shows no Stop for a finished row even with runs set", async () => {
@@ -688,16 +798,8 @@ test("Peek shows no Stop for a finished row even with runs set", async () => {
 
 test("Peek offers Allow once/Deny for a needs row's own request once onDecide is set", async () => {
   const api = fakeApi();
-  const onDecide = vi.fn(async () => "applied" as const);
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1")])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const { container } = render(<AgentRuns {...baseProps({ sessions, api, onDecide })} />);
-  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
-  await flush();
+  const onDecide = vi.fn(async () => {});
+  const container = await peekThenWait({ api, onDecide });
 
   expect(container.querySelector(".run-peek-requests")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Allow once:/ }));
@@ -706,19 +808,9 @@ test("Peek offers Allow once/Deny for a needs row's own request once onDecide is
 
 test("without onDecide, Peek offers no Allow/Deny even for a row with a pending request", async () => {
   const api = fakeApi();
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1")])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const { container } = render(<AgentRuns {...baseProps({ sessions, api })} />);
-  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
-  await flush();
+  const container = await peekThenWait({ api });
   expect(container.querySelector(".run-peek-requests")).toBeNull();
 });
-
-// --- background shell rows ------------------------------------------------------------------------
 
 const START = Date.parse("2026-12-07T09:00:00.000Z");
 
@@ -860,7 +952,7 @@ test("CSS: the shell command is mono and truncates; Jump does not shrink", () =>
   expect(command).toMatch(/min-width:\s*0/);
   expect(command).toMatch(/text-overflow:\s*ellipsis/);
   expect(command).toMatch(/white-space:\s*nowrap/);
-  expect(ruleIn(css, ".chat-home-shell .run-jump")).toMatch(/flex:\s*none/);
+  expect(ruleIn(css, ".run-jump")).toMatch(/flex:\s*none/);
 });
 
 test("CSS: the shell icon box is 18px, as wide as the subagent face, glyph centred", () => {
@@ -875,4 +967,154 @@ test("CSS: a group's count is dim, rows sit on the 7px text edge", () => {
   // Heads and the fold sit on edge 0; a row paints a hover fill, so its text keeps edge 7.
   expect(ruleIn(css, ".run-group-head")).toMatch(/margin:\s*0 0 4px/);
   expect(ruleIn(css, ".run")).toMatch(/padding:\s*8px calc\(1px \+ 6px\)/);
+});
+
+/** A call of chat `s1` that handed work to `child`, and its place in the record. */
+const handoverBlock = (id: string, childId: string): HandoverBlock => ({
+  kind: "handover",
+  id,
+  status: "started",
+  agent: "codex",
+  title: `Card ${id}`,
+  model: "",
+  followUpTo: "",
+  handover: `h-${id}`,
+  childId,
+  refusal: "",
+});
+const entry = (id: string, childId: string, over: Partial<HandoverEntry> = {}): HandoverEntry => ({
+  handover: `h-${id}`,
+  callId: id,
+  sessionId: childId,
+  agent: "codex",
+  state: "working",
+  askedAt: "2026-12-26T09:00:00Z",
+  doneAt: null,
+  givenAt: null,
+  resetsAt: null,
+  held: false,
+  ...over,
+});
+const LATER = Date.parse("2026-12-26T09:02:10Z");
+
+describe("the chats an open chat handed work to", () => {
+  const ENDED = { state: "finished", doneAt: "2026-12-26T09:04:00Z" } as const;
+  const asks = view("c-asks", {
+    cards: [permissionCard("q", "")],
+    turns: [turn("t0", [], { status: "running" })],
+  });
+  const sessions = {
+    s1: view("s1", {
+      turns: [
+        turn("t0", [handoverBlock("old", "c-old")], { history: true }),
+        turn("t1", [
+          routing("r1"),
+          routing("r2", { status: "completed" }),
+          handoverBlock("goes", "c-goes"),
+          handoverBlock("asks", "c-asks"),
+          handoverBlock("done", "c-done"),
+        ]),
+      ],
+    }),
+    "c-asks": asks,
+  };
+  const mount = (over: Partial<AgentRunsProps> = {}) => {
+    const handedOver = {
+      chats: over.sessions ?? sessions,
+      records: new Map([
+        [
+          "s1",
+          [
+            entry("old", "c-old", ENDED),
+            entry("goes", "c-goes"),
+            entry("asks", "c-asks"),
+            entry("done", "c-done", ENDED),
+          ],
+        ],
+      ]),
+      titleOf: (id: string, card: string) => (id === "c-goes" ? "Add settings tests" : card),
+      onOpen: vi.fn(),
+      onStop: vi.fn(() => new Promise<void>(() => {})),
+    };
+    const props = baseProps({ sessions, nowMs: LATER, handedOver, ...over });
+    return { ...render(<AgentRuns {...props} />), handedOver, onReviewed: props.onReviewed };
+  };
+  const rowOf = (key: string) => document.querySelector(`[data-run-key="${key}"]`) as HTMLElement;
+  const words = (key: string) =>
+    [...rowOf(key).querySelectorAll(".run-line")].map((el) => el.textContent);
+
+  test("stand beside its subagents in the same groups, first the one that needs the user", () => {
+    vi.useFakeTimers({ now: LATER });
+    const { container } = mount();
+    const keys = (group: string) =>
+      [...container.querySelectorAll(`${group} [data-run-key]`)].map((el) =>
+        el.getAttribute("data-run-key"),
+      );
+    expect(keys(".run-group:nth-child(1)")).toEqual(["asks", "s1:r1", "goes"]);
+    expect(keys(".run-group:nth-child(2)")).toEqual(["s1:r2", "done"]);
+    expect(keys(".run-done")).toEqual(["old"]);
+    expect([...container.querySelectorAll(".lbl")].map((el) => el.textContent)).toEqual([
+      "Working 3",
+      "Ready for review 2",
+      "Done 1",
+    ]);
+    vi.useRealTimers();
+  });
+
+  test("each says its logo, name, state, time and chat, in the card's words", () => {
+    vi.useFakeTimers({ now: LATER });
+    mount({ selectedId: "s1" });
+    expect(rowOf("goes").querySelector('img[src="/logos/agents/codex.svg"]')).not.toBeNull();
+    expect(words("goes")).toEqual(["Add settings tests", "Working · 2:10 · this chat"]);
+    expect(words("asks")).toEqual(["Card asks", "Needs you · 2:10 · this chat"]);
+    expect(words("done")).toEqual(["Card done", "Finished · 4 min · this chat"]);
+    vi.useRealTimers();
+  });
+
+  test("Open shows the chat; a finished one counts as reviewed then, one at work does not", () => {
+    const { handedOver, onReviewed } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Open: Add settings tests" }));
+    expect(handedOver.onOpen).toHaveBeenLastCalledWith("s1", "c-goes");
+    expect(onReviewed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open: Card done" }));
+    expect(handedOver.onOpen).toHaveBeenLastCalledWith("s1", "c-done");
+    expect(onReviewed).toHaveBeenCalledWith(["done"]);
+  });
+
+  test("Mark reviewed takes them along", () => {
+    const { onReviewed } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Mark reviewed" }));
+    expect(onReviewed).toHaveBeenCalledWith(["s1:r2", "done"]);
+  });
+
+  test("Stop is the card's: one click, only while it works, and it says when it failed", async () => {
+    const { handedOver } = mount();
+    expect(screen.queryByRole("button", { name: "Stop: Card done" })).toBeNull();
+    const stop = screen.getByRole("button", { name: "Stop: Add settings tests" });
+    fireEvent.click(stop);
+    fireEvent.click(stop);
+    expect(handedOver.onStop.mock.calls).toEqual([["s1", "h-goes"]]);
+    expect(words("goes").at(-1)).toBe("Stopping…");
+    cleanup();
+
+    const failing = mount();
+    failing.handedOver.onStop.mockRejectedValueOnce(new Error("refused"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop: Add settings tests" }));
+    await flush();
+    expect(words("goes").at(-1)).toBe("Could not stop it. Try again.");
+  });
+
+  test("alone, they are the list; without any, nothing changes", () => {
+    const alone = { s1: view("s1", { turns: [turn("t0", [handoverBlock("goes", "c-goes")])] }) };
+    const { container, unmount, handedOver } = mount({ sessions: alone });
+    expect(container.querySelector(".runs-empty")).toBeNull();
+    expect(rowOf("goes")).not.toBeNull();
+    unmount();
+    const plain = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+    const before = render(<AgentRuns {...baseProps({ sessions: plain })} />).container.innerHTML;
+    cleanup();
+    const none = { ...handedOver, chats: plain, records: new Map() };
+    const { innerHTML } = mount({ sessions: plain, nowMs: 0, handedOver: none }).container;
+    expect(innerHTML).toBe(before);
+  });
 });

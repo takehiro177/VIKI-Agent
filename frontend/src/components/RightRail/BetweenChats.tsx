@@ -97,7 +97,7 @@ export function BetweenChats({ api, labelOf, onOpen, nowMs }: BetweenChatsProps)
     if (status === "unavailable") {
       return <p className="between-chats-note">Between chats is unavailable.</p>;
     }
-    if (messages.length === 0) {
+    if (messages.length === 0 && !partial) {
       return <p className="between-chats-note">No messages between chats.</p>;
     }
     const keys = rowKeys(messages);

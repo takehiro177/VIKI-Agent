@@ -1,18 +1,17 @@
-// VIKI Agent's thinking orb: a 64 px globe of small white tiles that folds and unfolds in the
-// retired showcase film's motion language. Every 5 s, at the film's
-// 96 BPM, the globe unfolds ring by ring into a flat lattice over its disk, computes there (a wave
-// runs through the cells and a few glitch out of line on sixteenth notes), then folds back onto
-// shuffled slots, left to right, settling in quantized steps; a scan line seals the globe, which
-// turns on. Every value depends only on `seconds` and the tile's index, so two frames drawn for
-// one moment match, and a paused state draws one still. Tiles are axis-aligned rectangles snapped
-// to device pixels, so the picture stays crisp at 1x and 2x, and the globe or its lattice is on
-// the canvas in every frame.
+// VIKI Agent's thinking orb: a 64 px globe of small white tiles that folds and unfolds. Every 5 s,
+// on a 96 BPM beat, the globe unfolds ring by ring into a flat lattice over its disk, computes
+// there (a wave runs through the cells and a few glitch out of line on sixteenth notes), then folds
+// back onto shuffled slots, left to right, settling in quantized steps; a scan line seals the
+// globe, which turns on. Every value depends only on `seconds` and the tile's index, so two frames
+// drawn for one moment match, and a paused state draws one still. Tiles are axis-aligned rectangles
+// snapped to device pixels, so the picture stays crisp at 1x and 2x, and the globe or its lattice
+// is on the canvas in every frame.
 
 export const SIZE = 64;
 const CENTER = SIZE / 2;
 /** Globe radius in px; the lattice spreads a little past it. */
 const R = 18.5;
-/** The showcase soundtrack's grid, 96 BPM. */
+/** Seconds per beat at 96 BPM. */
 export const BEAT = 0.625;
 const SIXTEENTH = BEAT / 4;
 
@@ -71,7 +70,7 @@ const at = (array: Float32Array | Uint8Array | Uint16Array, index: number) => ar
 const quantize = (value: number, goal: number, step: number) =>
   goal - Math.round((goal - value) / step) * step;
 
-// ---- the globe: slots on latitude rings, like the banner's sphere --------------------------------
+// The globe: slots on latitude rings, like the banner's sphere.
 
 type Slot = { lat: number; lon: number; ring: number };
 const RINGS = 21;
@@ -182,7 +181,6 @@ const ORDER = new Uint16Array(N);
 const REST: Tile = { x: 0, y: 0, w: 0, h: 0, alpha: 0, glow: 0, z: 0 };
 const tileAt = (i: number): Tile => FRAME[i] ?? REST;
 
-/** The resting globe tile for slot `s`, with depth shading. */
 const restTile = (out: Tile, s: number, time: number) => {
   globePoint(s, yawAt(time), nodAt(time));
   const near = (oz + 1) / 2;
@@ -327,7 +325,6 @@ export const paintTileOrb = (
   look: OrbLook = "active",
 ): void => {
   simulate(seconds);
-  // Offline thins the globe and dims it; error knocks a few tiles out of line.
   if (look === "offline") {
     for (let i = 0; i < N; i++) {
       const tile = tileAt(i);

@@ -68,6 +68,11 @@ describe("isKanbanCard", () => {
     expect(isKanbanCard("kanban/x.md", CARD_SOURCE)).toBe(true);
   });
 
+  it("takes a quoted type, as Kanban does", () => {
+    for (const value of ['"card"', "'card'"])
+      expect(isKanbanCard("kanban/x.md", CARD_SOURCE.replace("card", value))).toBe(true);
+  });
+
   it("is false for a card nested in a kanban/ subfolder", () => {
     expect(isKanbanCard("kanban/sub/x.md", CARD_SOURCE)).toBe(false);
   });
@@ -129,6 +134,14 @@ describe("CardReader", () => {
     expect(screen.getByText("Check", { selector: "summary" })).toBeTruthy();
   });
 
+  it("leaves commented-out items out of the counts, as Kanban does", () => {
+    const text =
+      "## Done when\n- [x] one\n- [x] two\n<!--\n- [ ] dropped\n-->\n\n## Handoff\n<!--\n- example\n-->\n- 2026-11-20 · engineer\n";
+    render(<CardReader text={text} onOpenUrl={vi.fn()} />);
+    expect(screen.getByText("Done when · 2 of 2 done", { selector: "summary" })).toBeTruthy();
+    expect(screen.getByText("Handoff · 1 entry", { selector: "summary" })).toBeTruthy();
+  });
+
   it("singularizes a one-entry Handoff fold", () => {
     const text = "## Handoff\n- 2026-11-20 · engineer · blocked · this card · waits · none\n";
     render(<CardReader text={text} onOpenUrl={vi.fn()} />);
@@ -139,5 +152,14 @@ describe("CardReader", () => {
     const text = "## Check\nVerdict: PASS\nretried\nVerdict: FAIL\n";
     render(<CardReader text={text} onOpenUrl={vi.fn()} />);
     expect(screen.getByText("Check · FAIL", { selector: "summary" })).toBeTruthy();
+  });
+
+  it("folds a later round into Check, but not the section after it", () => {
+    const text =
+      "## Check\nVerdict: PASS\n\n## Round 2\nVerdict: FAIL\n\n## Report to owner\nRead me.\n";
+    render(<CardReader text={text} onOpenUrl={vi.fn()} />);
+    const fold = screen.getByText("Check · FAIL", { selector: "summary" }).closest("details");
+    expect(fold?.textContent).toContain("Round 2");
+    expect(fold?.textContent).not.toContain("Read me.");
   });
 });

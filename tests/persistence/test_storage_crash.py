@@ -16,7 +16,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_steps_50_to_58,
+    _after_steps_50_to_60,
     _backup_versions,
     _downgrade_bot_code,
 )
@@ -282,7 +282,7 @@ def _crashed_upgrade(tmp_path: Path, step: int) -> tuple[dict[str, list[Any]], b
 
 
 def _upgraded_rows(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    return _after_steps_50_to_58(_after_step_49(_after_step_48(_after_step_46(before))))
+    return _after_steps_50_to_60(_after_step_49(_after_step_48(_after_step_46(before))))
 
 
 def _aside_pairs(folder: Path) -> list[tuple[bytes, bytes | None]]:
@@ -325,7 +325,6 @@ def test_an_upgrade_killed_after_its_pages_reached_the_file_finishes_on_the_next
     with contextlib.closing(_rolled_back_copy(tmp_path / "copy", store, journal)) as copy:
         assert copy.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert copy.execute("PRAGMA user_version").fetchone() == (step,)
-    # Starting again changes nothing.
     files = _listing(tmp_path)
     AppState(tmp_path / "state.json", Prefs())
     assert _listing(tmp_path) == files
@@ -655,8 +654,8 @@ def test_only_a_start_that_rolled_a_journal_back_runs_the_full_integrity_check(
     monkeypatch.setattr(
         storage.sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Recording, **kw)
     )
-    AppState(tmp_path / "plain" / "state.json", Prefs())  # creates the store
-    AppState(tmp_path / "plain" / "state.json", Prefs())  # opens it
+    AppState(tmp_path / "plain" / "state.json", Prefs())
+    AppState(tmp_path / "plain" / "state.json", Prefs())
     assert "PRAGMA quick_check" in statements
     # Refused rollbacks: a header this build does not accept, and a copy that cannot be made.
     with pytest.raises(StateError):
@@ -942,7 +941,7 @@ def test_v40_migration_survives_real_process_death(tmp_path: Path, checkpoint: s
         assert ("launch_origin" in columns) == (version == 40)
     recovered = AppState(recovery / "state.json", Prefs())
     with recovered.store._connection() as connection:
-        assert _legacy_rows(connection) == _after_steps_50_to_58(
+        assert _legacy_rows(connection) == _after_steps_50_to_60(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
         assert connection.execute(

@@ -33,7 +33,6 @@ const ROW_LABELS = [
   "Import settings",
   "Reset",
   "Search conversations",
-  "Search the vault",
 ];
 
 function open(): void {
@@ -48,7 +47,7 @@ describe("AppMenu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     open();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    screen.getByRole("menu"); // throws if absent
+    screen.getByRole("menu");
   });
 
   it("renders every row in the documented order, and no provider.setup row when the provider can start", () => {
@@ -143,7 +142,7 @@ describe("AppMenu", () => {
     render(<AppMenu snapshot={snapshotWith()} view="chat" onCommand={vi.fn()} />);
     open();
     fireEvent.keyDown(window, { key: "Escape", isComposing: true });
-    screen.getByRole("menu"); // throws if absent
+    screen.getByRole("menu");
   });
 
   it("clicking outside the menu closes it", () => {
@@ -179,10 +178,6 @@ describe("AppMenu", () => {
 
     fireEvent.keyDown(rows[0] as HTMLElement, { key: "End" });
     expect(document.activeElement).toBe(rows[rows.length - 1]);
-    // The last search row remains reachable even when disabled.
-    expect(
-      screen.getByText("Search the vault").closest("button")?.getAttribute("aria-disabled"),
-    ).toBe("true");
   });
 
   it("End, and ArrowUp from the first row, land on the last row not hidden by display: none", () => {

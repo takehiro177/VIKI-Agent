@@ -28,6 +28,7 @@ from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_runtime import BotRuntime
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionActor, SessionManager
 
@@ -90,11 +91,29 @@ class Stack:
                 await super().begin_attempt(attempt, document)
 
         class Engine(DecisionLoopEngine):
-            def starts_held(self, *, probe: bool = False, plan: bool = True) -> bool:
-                return stack.held  # Stop all or the plan pause, as the test sets it
+            # Stop all or the plan pause, as the test sets it
+            def starts_held(
+                self,
+                workspace_id: str | None = None,
+                bot_id: str | None = None,
+                *,
+                probe: bool = False,
+                plan: bool = True,
+                reading: Any = None,
+            ) -> bool:
+                stack.asked.append((workspace_id, bot_id))
+                return stack.held
+
+        class Launches(ProfileLaunchService):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                stack.launches = self
 
         monkeypatch.setattr(server, "_VaultHub", Hub)
         monkeypatch.setattr(server, "DecisionLoopEngine", Engine)
+        monkeypatch.setattr(server, "ProfileLaunchService", Launches)
+        self.asked: list[tuple[str | None, str | None]] = []
+        self.launches: ProfileLaunchService
         # Decision's hold on automatic starts; off here, since a fresh app has no plan reading.
         self.held = False
         # Added when absent, so an app that never builds a watch fails an assertion, not setup.
@@ -406,6 +425,7 @@ async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_li
         # nothing, and the launcher retries it later.
         stack.held = True
         assert _code(await claim("check", verifier)) == (409, "auto_held")
+        assert stack.asked[-1] == (None, bot["bot_id"])  # the Bot's own account decides
         assert stack.kinds() == [] and stack.notified == []
         stack.held = False
         claimed = await claim("check", verifier)
@@ -421,6 +441,19 @@ async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_li
         fixed = await claim("fix", fixer)
         assert fixed.status_code == 201, fixed.text
         assert stack.run(fixed.json()["run_id"]) == ("fix", "live", 1)
+
+
+async def test_the_app_tells_from_the_catalog_whether_a_transcript_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = _id()
+    monkeypatch.setattr(
+        server.Catalog, "has_transcript_for_cleanup", lambda _self, session_id: session_id == held
+    )
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        assert not stack.launches.transcript_gone(held)
+        assert stack.launches.transcript_gone(_id())
 
 
 async def test_thread_and_task_binds_attach_while_decision_holds_starts(
@@ -453,7 +486,7 @@ async def test_binds_answer_then_replay_refuse_by_code_and_a_task_run_ends_after
         run_id = bound.json()["run_id"]
         assert bound.json() == {"run_id": run_id, "replayed": False}
         assert stack.run(run_id) == ("task", "live", 1)
-        assert stack.notified == [bot["workspace_id"]]  # the watch's track, once
+        assert stack.notified == [bot["workspace_id"]]
         replayed = await stack.card_run(bot, session_id=task)
         assert replayed.status_code == 200
         assert replayed.json() == {"run_id": run_id, "replayed": True}
@@ -461,7 +494,7 @@ async def test_binds_answer_then_replay_refuse_by_code_and_a_task_run_ends_after
             bot, session_id=member, ref="kanban/other.md", kind="thread", thread_id=thread_id
         )
         assert threaded.status_code == 201, threaded.text
-        assert len(stack.notified) == 2  # the replay told nobody
+        assert len(stack.notified) == 2
         refusals = [
             await stack.card_run(bot, session_id=bot["chat_session_id"]),
             await stack.card_run(bot, session_id=stack.chat(), ref="kanban/other.md"),
@@ -498,12 +531,12 @@ async def test_a_chat_bound_again_after_a_restart_is_watched_again_unless_its_ca
         other = (await stack.card_run(bot, session_id=held, ref="kanban/held.md")).json()["run_id"]
     assert stack.events[-1] == "card runs closed"
     async with stack.serving():
-        assert stack.run(first) == stack.run(other) == ("task", "ended", 0)  # app start ended both
+        assert stack.run(first) == stack.run(other) == ("task", "ended", 0)
         count = len(stack.notified)
         again = await stack.card_run(bot, session_id=resumed)
         assert again.status_code == 200 and again.json() == {"run_id": first, "replayed": True}
         assert stack.run(first) == ("task", "live", 1)
-        assert len(stack.notified) == count + 1  # this launch's watch took it
+        assert len(stack.notified) == count + 1
         taken = await stack.card_run(bot, session_id=stack.chat(), ref="kanban/held.md")
         assert taken.status_code == 201, taken.text
         refused = await stack.card_run(bot, session_id=held, ref="kanban/held.md")
@@ -606,7 +639,7 @@ async def test_claims_check_then_send_back_until_the_card_is_capped(
         count = len(stack.notified)
         again = await stack.card_run(bot, session_id=session_id, kind="check", review_key="a" * 64)
         assert again.status_code == 200 and again.json() == {"run_id": run_id, "replayed": True}
-        assert len(stack.notified) == count  # a replayed claim is not tracked again
+        assert len(stack.notified) == count
         assert _code((await claim("check", "b" * 64))[0]) == (409, "card_held")
         await stack.finish(session_id)
         assert stack.run(run_id) == ("check", "ended", 0)

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
 import type { DecisionJson, WorktreeJson } from "../../clients/code/rootsApi";
+import { t } from "../../i18n/t";
 import { resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import { fakeShellApi, listingFixture, settingsFixture, workspaceFixture } from "../../testShell";
@@ -122,7 +123,7 @@ test("the Projects tree asks before finishing a merged worktree", async () => {
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(roots.done).toHaveBeenCalledExactlyOnceWith(worktree.worktree_id);
   expect(roots.remove).not.toHaveBeenCalled();
-  expect(screen.getByText("The worktree and its ignored files are removed.")).toBeTruthy();
+  expect(screen.getByText(/^The worktree and its ignored files are removed\./)).toBeTruthy();
 });
 
 test("Remove worktree explains the operation that kept the worktree", async () => {
@@ -143,4 +144,28 @@ test("Remove worktree explains the operation that kept the worktree", async () =
   expect(screen.getByRole("alert").textContent).toBe(
     "Kept the worktree. A merge, rebase, cherry-pick or revert is in progress.",
   );
+});
+
+test("Remove worktree with no answer says so and reads the worktrees again", async () => {
+  const { tree, roots } = await mount("not_merged");
+  await click(tree.getByRole("button", { name: "fix-login" }));
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+    this: HTMLElement,
+    ...args: Parameters<HTMLElement["focus"]>
+  ) {
+    if (!this.closest("[inert]")) focus.apply(this, args);
+  });
+  await click(screen.getByRole("button", { name: "More" }));
+  await click(screen.getByRole("menuitem", { name: "Remove worktree…" }));
+  // The folder is gone by the time the request fails.
+  roots.remove = vi.fn(async () => {
+    throw new Error("connection lost");
+  });
+  const reread = vi.fn(async () => ({ worktrees: [], truncated: false }));
+  roots.worktrees = reread;
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  expect(screen.getByRole("alert").textContent).toBe(t("projects.done.no_answer"));
+  expect(reread).toHaveBeenCalled();
+  expect(tree.queryByRole("button", { name: "fix-login" })).toBeNull();
 });

@@ -1,4 +1,3 @@
-/* The editor beside the disk version: side by side when there is room, stacked below. */
 .code-editor {
   display: flex;
   flex-direction: column;
@@ -17,7 +16,8 @@
 }
 
 /* Refused buttons stay focusable, so they are dimmed rather than disabled. */
-.code-editor-toolbar [aria-disabled="true"] {
+.code-editor-toolbar [aria-disabled="true"],
+.code-editor-disk [aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -57,7 +57,7 @@
 .code-editor-disk pre {
   margin: 0 0 8px;
   padding: 8px 12px;
-  max-height: 70vh;
+  max-height: calc(70vh / var(--font-scale, 1));
   overflow: auto;
   font-family: var(--font-mono);
   line-height: 1.5;
@@ -69,7 +69,7 @@
 
 .code-editor-host .cm-editor {
   min-height: 12rem;
-  max-height: 70vh;
+  max-height: calc(70vh / var(--font-scale, 1));
   border: 1px solid var(--b1);
   border-radius: 6px;
 }

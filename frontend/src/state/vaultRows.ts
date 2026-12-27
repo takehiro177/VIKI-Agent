@@ -1,3 +1,7 @@
+import type { Rails } from "../protocol";
+import { pathKey } from "./explorerTree";
+import type { RestSnapshot } from "./rest";
+
 export type VaultLetter = "A" | "M" | "D" | "U" | "!";
 export type VaultChange = "added" | "modified" | "deleted" | "untracked" | "conflicted";
 
@@ -20,6 +24,25 @@ export interface VaultRows {
   truncated: boolean;
 }
 
+/** What the window knows of the open vault's changes. "outside": the vault lies in a bigger
+ * repository, whose paths the server does not list (`rails.py` `vault_git`). */
+export type VaultChangeState = "loading" | "unknown" | "no_git" | "outside" | "listed" | "cut";
+
+export function vaultChangeState(
+  rails: Pick<Rails, "git"> | null,
+  status: RestSnapshot["railsStatus"],
+  changes: VaultRows | null,
+): VaultChangeState {
+  if (status === "error") return "unknown";
+  if (changes) return changes.truncated ? "cut" : "listed";
+  if (!rails) return "loading";
+  // The rails crossed the wire: an answer without a chip is unknown, as in `observeGit`.
+  const chip: Partial<Rails["git"]> | undefined = rails.git;
+  if (chip?.state === "not_repository") return "no_git";
+  if (chip?.state !== "known") return "unknown";
+  return chip.dirty === 0 ? "listed" : "outside";
+}
+
 const LETTER: Record<VaultChange, VaultLetter> = {
   added: "A",
   modified: "M",
@@ -28,16 +51,13 @@ const LETTER: Record<VaultChange, VaultLetter> = {
   conflicted: "!",
 };
 
-// Windows paths differ only by case, and a chat's tool paths may carry backslashes.
-const key = (path: string): string => path.replaceAll("\\", "/").toLowerCase();
-
 /** The vault's changed-note rows from the rails `changes` value. The value crossed the wire, so
  * it is checked here: bad rows are dropped, and anything that is not an object with a list is null. */
 export function vaultRows(changes: unknown, mine: readonly string[]): VaultRows | null {
   if (typeof changes !== "object" || changes === null) return null;
   const { paths, truncated } = changes as { paths?: unknown; truncated?: unknown };
   if (!Array.isArray(paths)) return null;
-  const chat = mine.map(key);
+  const chat = mine.map(pathKey);
   const seen = new Set<string>();
   const rows: VaultRow[] = [];
   for (const item of paths) {
@@ -50,7 +70,7 @@ export function vaultRows(changes: unknown, mine: readonly string[]): VaultRows 
     const folder = path.endsWith("/");
     const bare = path.replace(/\/+$/, "");
     const slash = bare.lastIndexOf("/");
-    const at = key(path);
+    const at = pathKey(path);
     rows.push({
       path,
       change: change as VaultChange,

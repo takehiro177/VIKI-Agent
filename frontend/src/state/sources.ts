@@ -1,8 +1,7 @@
 /**
  * A turn's sources: the vault notes VIKI read, the folders it searched and the pages it fetched,
- * derived from the turn's own blocks — the same rows the transcript already shows (walks blocks
- * the same way RetryReview.tsx's retryFlags does). No network, no new state: a chip resolves its
- * exact open target later, keyed by toolUseId.
+ * derived from the turn's own blocks — the same rows the transcript already shows. No network,
+ * no new state: a chip resolves its exact open target later, keyed by toolUseId.
  */
 import type { ToolRowView, Turn } from "./view";
 
@@ -84,7 +83,8 @@ function sourceFromRow(row: ToolRowView, agent: string, vault: boolean): Source 
   if (row.tool === "WebFetch" && rest !== "") {
     return {
       kind: "web",
-      key: `web:${rest.toLowerCase()}`,
+      // `rest` is only the host, so each page read is a source of its own.
+      key: `web:${row.id}`,
       label: rest,
       ref: "",
       toolUseId: row.id,
@@ -107,23 +107,12 @@ function dedupeByKey(sources: readonly Source[]): Source[] {
   return out;
 }
 
-/** A turn's sources in arrival order, deduplicated by key. Walks the same two block kinds as
- * RetryReview.tsx's retryFlags: a "tools" block's own rows (agent ""), and a "routing" block's
- * nested rows (agent = the subagent's name) — the routing block itself is never a row. */
+/** A turn's sources in arrival order, deduplicated by key. */
 export function turnSources(turn: Turn, vault: boolean): Source[] {
   const candidates: Source[] = [];
-  for (const block of turn.blocks) {
-    if (block.kind === "tools") {
-      for (const row of block.rows) {
-        const source = sourceFromRow(row, "", vault);
-        if (source) candidates.push(source);
-      }
-    } else if (block.kind === "routing") {
-      for (const row of block.tools) {
-        const source = sourceFromRow(row, block.agent, vault);
-        if (source) candidates.push(source);
-      }
-    }
+  for (const { row, agent } of turnRows(turn)) {
+    const source = sourceFromRow(row, agent, vault);
+    if (source) candidates.push(source);
   }
   return dedupeByKey(candidates);
 }
@@ -153,7 +142,7 @@ interface Classified {
 /** One row's digest bucket, or null when it is not a successful tool call (same gate as
  * `sourceFromRow`'s first guard) in a group this digest tracks. Changed/Read keep the row's
  * resolved workspace path when there is one, falling back to its plain-text `rest`; Web and
- * Search keep `rest` itself. A search row's `source` is set only under `vault`, since a search
+ * Search show `rest` itself. A search row's `source` is set only under `vault`, since a search
  * result resolves against the vault the same way a note read does; a web fetch's `source` is
  * always set, matching `sourceFromRow`. */
 function classifyRow(row: ToolRowView, vault: boolean): Classified | null {
@@ -161,15 +150,14 @@ function classifyRow(row: ToolRowView, vault: boolean): Classified | null {
   const rest = row.row.rest;
   if (row.tool === "WebFetch") {
     if (rest === "") return null;
-    const dedupe = rest.toLowerCase();
     return {
       group: "web",
-      dedupe,
+      dedupe: row.id,
       label: rest,
       path: null,
       source: {
         kind: "web",
-        key: `web:${dedupe}`,
+        key: `web:${row.id}`,
         label: rest,
         ref: "",
         toolUseId: row.id,
@@ -209,9 +197,9 @@ function classifyRow(row: ToolRowView, vault: boolean): Classified | null {
   return { group: changed ? "changed" : "read", dedupe: label, label, path, source: null };
 }
 
-/** A turn's tool rows in chronological order, the same two block kinds and agent attribution as
- * `turnSources` — a "tools" block's own rows (agent ""), a "routing" block's nested rows
- * (agent = the subagent's name) — but every row kept, not just the ones that become a `Source`. */
+/** A turn's tool rows in chronological order: a "tools" block's own rows (agent ""), and a
+ * "routing" block's nested rows (agent = the subagent's name); the routing block itself is never a
+ * row. */
 function turnRows(turn: Turn): { row: ToolRowView; agent: string }[] {
   const rows: { row: ToolRowView; agent: string }[] = [];
   for (const block of turn.blocks) {

@@ -449,7 +449,6 @@ def test_a_protected_vault_is_refused_only_where_a_service_refuses_it() -> None:
         proposed = client.post(MEMORIES, headers=MUTATION, json=_create())
         # Re-approving an approved record only records its hash, in any vault.
         reviewed = client.patch(MEMORY, headers=MUTATION, json=_patch())
-        # A backup of a protected vault runs.
         backup = client.post(
             BACKUP, headers=MUTATION, json={"command_id": COMMAND_ID, "destination": f"{ABS}B"}
         )
@@ -682,6 +681,13 @@ def test_compose_returns_the_candidate_text_and_calls_no_service() -> None:
         bad = client.post(COMPOSE, headers=MUTATION, json=_draft(kind="rumour"))
         empty = client.post(COMPOSE, headers=MUTATION, json=_draft(claim=" "))
         extra = client.post(COMPOSE, headers=MUTATION, json=_create())
+        # The longest list Create takes, and one line more: the review says so, not Create.
+        sizes = [
+            client.post(COMPOSE, headers=MUTATION, json=_draft(claim="x\n" * n + "x", sources=[]))
+            for n in (188, 189)
+        ]
+    assert [answer.status_code for answer in sizes] == [200, 400]
+    assert sizes[1].json()["error"]["reason"] == "too_large"
     assert response.status_code == 200
     assert set(response.json()) == {"text"}
     parsed = memory_record.parse(response.json()["text"])
@@ -1019,8 +1025,11 @@ STATUS_MAP = [
             "publication_busy",
             "root_unavailable",
             "overlaps_registration",
+            "registered_folder_gone",
             "case_collision",
+            "restore_unfinished",
             "proposal_conflict",
+            "listing_incomplete",
         )
     ),
     *((code, 413) for code in ("too_large", "backup_too_large")),
@@ -1208,3 +1217,58 @@ def test_backup_skip_row_count_and_unrepresentable_refs_are_reported_as_omitted(
     assert second.json()["skipped"] == []
     assert second.json()["skipped_total"] == 2_002
     assert (second.json()["files"], second.json()["bytes"]) == (7, 99)
+
+
+@pytest.mark.parametrize("typed", ["x\n", "x\r\n\n"])
+def test_line_ends_typed_after_a_memory_are_not_part_of_it(typed: str) -> None:
+    services = _Services()
+    with TestClient(_app(services)) as client:
+        composed = client.post(COMPOSE, headers=MUTATION, json=_draft(claim=typed))
+        client.post(MEMORIES, headers=MUTATION, json=_create(claim=typed))
+        client.patch(MEMORY, headers=MUTATION, json=_patch("correct", claim=typed))
+    assert composed.status_code == 200
+    record = memory_record.parse(composed.json()["text"])
+    assert isinstance(record, memory_record.Record) and record.claim == "x"
+    assert [call[0] for call in services.calls] == ["promote", "correct"]
+    assert all("x" in call and typed not in call for call in services.calls)
+
+
+def _item(number: int, claim: str) -> MemoryItem:
+    created = f"2026-10-02T00:{number // 60:02}:{number % 60:02}.000Z"
+    name = f"memory/{number:04}.md"
+    return MemoryItem(name, HASH, "pending", _fields(created=created), claim, None)
+
+
+@pytest.mark.parametrize(
+    ("count", "claim"), [(2_001, "x"), (1_000, "記" * 1_000)], ids=["rows", "bytes"]
+)
+def test_a_memory_list_past_the_client_limits_keeps_the_newest_records(
+    count: int, claim: str
+) -> None:
+    services = _Services()
+    items = tuple(_item(number, claim) for number in range(count))
+    services.listing = MemoryList(items, (), False)
+    with TestClient(_app(services)) as client:
+        response = client.get(MEMORIES, headers=AUTH)
+    assert len(response.content) <= 4 * 1024 * 1024
+    body = response.json()
+    kept = [row["ref"] for row in body["items"]]
+    assert 0 < len(kept) <= 2_000 and len(kept) < count
+    assert kept == [item.ref for item in items[-len(kept) :]]
+    assert body["partial"] is True
+
+
+def test_a_file_too_long_to_be_a_record_is_listed_without_its_text() -> None:
+    services = _Services()
+    damaged = InvalidMemory("memory/big.md", "too_large", "記" * 700_000)
+    services.listing = MemoryList((), (damaged,), False)
+    with TestClient(_app(services)) as client:
+        response = client.get(MEMORIES, headers=AUTH)
+    assert len(response.content) <= 4 * 1024 * 1024
+    assert response.json() == {
+        "items": [],
+        "invalid": [
+            {"ref": "memory/big.md", "reason": "too_large", "text": None, "state": "invalid"}
+        ],
+        "partial": False,
+    }

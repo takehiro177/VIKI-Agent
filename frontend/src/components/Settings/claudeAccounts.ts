@@ -98,14 +98,22 @@ export interface AccountPicking {
   choose(target: string, account: string): Promise<void>;
 }
 
-/** null while no extra account is active this launch: then there is nothing to pick. */
+/** Whether `target`'s control has anything to offer: an extra account, or a stored pick whose
+ * account is gone, which refuses every new chat there until it is changed. */
+export function offersPick(picking: AccountPicking, target: string): boolean {
+  return picking.accounts.length > 0 || (picking.picks[target] ?? "default") !== "default";
+}
+
+/** null while no extra account is active this launch and no pick names one: then there is
+ * nothing to pick anywhere. */
 export function accountPicking(store: ShellStore, snapshot: ShellSnapshot): AccountPicking | null {
   const accounts = extraAccounts(snapshot.capabilities);
-  if (accounts.length === 0) return null;
   const settings = snapshot.settings;
+  const picks = accountPicks(settings?.effective[PICKS_KEY]);
+  if (accounts.length === 0 && Object.values(picks).every((id) => id === "default")) return null;
   return {
     accounts,
-    picks: accountPicks(settings?.effective[PICKS_KEY]),
+    picks,
     disabled: settings === null || settings.read_only,
     async choose(target, account) {
       const latest = accountPicks(store.getSnapshot().settings?.effective[PICKS_KEY]);

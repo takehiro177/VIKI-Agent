@@ -66,7 +66,6 @@ import {
 } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** The scratch folder of the server this test starts, set right after the start. */
 let SCRATCH = "";
 let CODE = "";
 /** A second project, for Also in. */
@@ -80,14 +79,13 @@ let PEER = "";
 let HOOKS = "";
 let MARKER = "";
 const FIXTURE = "tests/fixtures/claude/code-write.jsonl";
-/** The start of the fixture's reply. */
 const REPLY = "Prime directive";
 const ADDED = "added by the e2e run";
-const NO_PAGE = "VIKI doesn't know this host's pull request page. Open it on your host.";
+const NO_PAGE =
+  "VIKI has no pull request page for this branch: its base has no copy from the remote here, or VIKI doesn't know the host. Push the base first, or open the page on your host.";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
-/** The running server; a test that reads it before the start fails here. */
 function running(): Server {
   if (!server) throw new Error("the e2e server is not running");
   return server;
@@ -204,14 +202,12 @@ async function openApp(width: number): Promise<Page> {
   return page;
 }
 
-/** The project's page with one of its tabs open. */
 async function projectTab(page: Page, tab: "Worktrees" | "Files"): Promise<Locator> {
   const project = await openProjectsPage(page, "code");
   await project.locator(".worktree-tabs").getByRole("tab", { name: tab, exact: true }).click();
   return project;
 }
 
-/** A file's head line: the file pane's header, wherever the app shows the file. */
 const fileHead = (page: Page, name: string): Locator =>
   page.locator(".code-file-head", { hasText: name });
 
@@ -228,7 +224,6 @@ async function browseTheProject(width: number): Promise<void> {
   await tree.getByRole("button", { name: "a.txt", exact: true }).waitFor();
   expect(await tree.getByRole("button", { name: ".env", exact: true }).count()).toBe(0);
 
-  // A file opens with its lines numbered, the uncommitted line included.
   await tree.getByRole("button", { name: "a.txt", exact: true }).click();
   await fileHead(page, "a.txt").waitFor();
   expect(await page.locator(".code-lines .code-gutter").allTextContents()).toEqual(["1", "2"]);
@@ -241,7 +236,6 @@ async function browseTheProject(width: number): Promise<void> {
     .click();
   await fileHead(page, "crlf.txt").waitFor();
 
-  // Changes lists the uncommitted file and opens its diff.
   files = await projectTab(page, "Files");
   await files.getByRole("tab", { name: "Changes", exact: true }).click();
   await files
@@ -252,7 +246,6 @@ async function browseTheProject(width: number): Promise<void> {
   await added.waitFor();
   expect(await added.allTextContents()).toEqual([`+${ADDED}`]);
 
-  // Quick open finds a file by its Japanese name.
   files = await projectTab(page, "Files");
   await files.getByLabel("Find a file").fill("日本語");
   await files.locator(".workbench-quickopen").getByRole("button", { name: "日本語.txt" }).click();
@@ -268,11 +261,9 @@ test("at 700 px the project page replaces the tree and browses the same way", as
   await browseTheProject(700);
 });
 
-/** The worktree row of the project page's table. */
 const rowFor = (scope: Page | Locator, name: string): Locator =>
   scope.locator("tbody.wtable-row", { hasText: name });
 
-/** Remove worktree…, confirming in the app's dialog. */
 async function removeWorktree(page: Page, name: string): Promise<void> {
   const project = await projectTab(page, "Worktrees");
   await rowFor(project, name)
@@ -376,7 +367,6 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   const tree = await openProjects(page);
   await tree.getByText("No worktrees yet.").waitFor();
 
-  // New worktree: `<work home>/<slug>/<name>` on `viki/<name>`, a chat opens in it.
   await newWorktree(page, "e2e-a");
   await oneTurn(page);
   await newWorktree(page, "e2e-b");
@@ -406,7 +396,11 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
 
   // A chat still runs in a: Remove is refused until Running work closes it.
   await removeWorktree(page, "e2e-a");
-  await waitForText(page, '.wtable [role="status"]', "A chat runs there. Close it first.");
+  await waitForText(
+    page,
+    '.wtable [role="status"]',
+    "A chat, check, preview or terminal is using it. Close it first.",
+  );
   await closeRunningWork(page, 2);
   await waitForCount(page, ".session-tabs [role=tab]", 1, 15_000);
   expect(await page.locator(".session-tabs .root-label").allTextContents()).toEqual([
@@ -418,7 +412,7 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   await waitForText(
     page,
     '.wtable [role="status"]',
-    "Not removed: 1 changed or new files. Commit or discard them first.",
+    "Not removed: 1 changed or new file. Commit or discard it first.",
   );
   expect(folders()).toHaveLength(2);
 
@@ -431,7 +425,7 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   await waitForText(
     page,
     '.wtable [role="status"]',
-    "Removed the worktree. The branch viki/e2e-c stays.",
+    "Removed the worktree, and its scratch folder, if it had one, unless a program still had it open. The branch viki/e2e-c stays.",
   );
   expect(existsSync(join(WORK, "e2e-c"))).toBe(false);
   expect(git("branch", "--list", "viki/e2e-c")).toContain("viki/e2e-c");
@@ -499,7 +493,6 @@ test("a worktree's change is reviewed, committed, integrated into main and pushe
   await page.getByText(NO_PAGE, { exact: true }).waitFor();
   expect(await openedUrls(server.port)).toEqual([]);
 
-  // The project's own checkout: push main.
   await review.locator(".review-bar select").selectOption({ label: "This folder" });
   await review.getByRole("button", { name: "Push main" }).click();
   await waitForText(page, '[aria-label="Push"] [role="status"]', "Pushed main to origin.");
@@ -535,13 +528,9 @@ test("Add project… registers a folder and Trust lands on its Settings tab, foc
   const page = await openApp(1440);
   const project = await addProject(page, running().origin, CODE, { checkFocus: true });
 
-  // The Settings tab holds the project's own controls.
   await project.getByRole("switch", { name: "Share with vault chats", exact: true }).waitFor();
   await project.getByRole("switch", { name: "Bots work on their own", exact: true }).waitFor();
   await project.getByRole("button", { name: "Remove from list", exact: true }).waitFor();
-  expect(await project.getByRole("button", { name: "Open in VS Code", exact: true }).count()).toBe(
-    0,
-  );
 
   // The project is in the tree, trusted; the vault's settings page keeps no list of projects.
   const tree = await openProjects(page);
@@ -550,12 +539,9 @@ test("Add project… registers a folder and Trust lands on its Settings tab, foc
   await page.waitForSelector('[data-region="settings"]');
   await page.getByRole("tab", { name: "Vault", exact: true }).click();
   await page.locator('section[aria-labelledby="workspaces-page-title"]').waitFor();
-  expect(await page.locator(".ws-add").count()).toBe(0);
-  expect(await page.locator(".workspace-row").count()).toBe(0);
   await page.close();
 }, 120_000);
 
-/** New worktree from the Projects header with `project` chosen in the dialog. */
 async function openNewWorktreeDialog(page: Page, project: string): Promise<Locator> {
   await openProjects(page);
   await page
@@ -721,12 +707,18 @@ test("Codex starts a named task in a private worktree and Work follows the new c
     const picker = page.getByRole("combobox", { name: "Work in" });
     async function expectPickerAligned() {
       await picker.waitFor();
-      const row = await page.locator(".draft-project").boundingBox();
-      const composer = await page.locator(".composer-wrap").boundingBox();
-      if (!row || !composer) throw new Error("Missing draft controls");
-      expect(row.x).toBeCloseTo(composer.x, 0);
-      expect(row.width).toBeCloseTo(composer.width, 0);
-      expect(row.y + row.height).toBeLessThanOrEqual(composer.y);
+      // Both boxes in one read, polled: the layout still moves right after a resize.
+      await page.waitForFunction(() => {
+        const row = document.querySelector(".draft-project")?.getBoundingClientRect();
+        const composer = document.querySelector(".composer-wrap")?.getBoundingClientRect();
+        return (
+          row &&
+          composer &&
+          Math.abs(row.x - composer.x) < 0.5 &&
+          Math.abs(row.width - composer.width) < 0.5 &&
+          row.bottom <= composer.top
+        );
+      });
     }
     await expectPickerAligned();
     await picker.selectOption({ label: "code · New worktree" });
@@ -972,7 +964,6 @@ test("a protected vault shows the native choices for each agent", async () => {
   }
 });
 
-/** The project ids vault chats share: the effective `chat.workspace_ids` setting. */
 async function sharedProjectIds(page: Page): Promise<string[]> {
   const response = await page.request.get(`${running().origin}/api/v2/settings`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` },
@@ -1032,7 +1023,6 @@ function makeRemoteRepository(): void {
   gitIn(PEER, "config", "core.autocrlf", "false");
 }
 
-/** The colleague pushes one commit to `origin/main`; answers its id. */
 function peerPush(file: string, text: string, message: string): string {
   writeFileSync(join(PEER, file), text, "utf-8");
   gitIn(PEER, "add", "-A");
@@ -1084,13 +1074,11 @@ test("New worktree fetches and starts from origin/main; Update from base merges 
   expect(here("rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("viki/e2e-sync");
   expect(git("rev-parse", "main").trim()).toBe(base);
 
-  // A second push lands and the project's own fetch brings it in: the row shows ↓1.
   const second = peerPush("remote2.txt", "again\n", "peer two");
   git("fetch", "-q", "origin");
   let project = await projectTab(page, "Worktrees");
   await untilHealthShows(page, rowFor(project, "e2e-sync").locator("td", { hasText: "↓1" }));
 
-  // The worktree's page shows it too; Update from base (⋯ More) merges it and the arrow goes.
   let worktree = await openProjectsPage(page, "e2e-sync");
   const facts = worktree.locator(".worktree-facts");
   await facts.getByText("↓1 origin/main", { exact: false }).waitFor();

@@ -176,6 +176,37 @@ def test_final_posts_keep_protective_delimiters_together() -> None:
     assert any("`https://example.com/\\u0060x\\u0060`" in post for post in posts)
 
 
+@pytest.mark.parametrize(
+    ("reply", "shown"),
+    [
+        ("**`run.sh`**: starts it", "**`run.sh`**: starts it"),
+        ("Edit (`app/main.py`), then run", "Edit (`app/main.py`), then run"),
+        ("Open http://`host`.test now", "Open `http://\\u0060host\\u0060.test` now"),
+    ],
+)
+def test_an_address_inside_code_does_not_make_its_word_one(reply: str, shown: str) -> None:
+    assert chat_text(reply) == shown
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "**Note:** restart it",
+        "**Files changed:** 3",
+        "__Note:__ restart it",
+        "| Name | Size |\n|:---|---:|\n| a | 3 |",
+        "| Name | Size |\n| :---: | :--- |\n| a | 3 |",
+    ],
+)
+def test_bold_labels_and_table_alignment_are_not_addresses(reply: str) -> None:
+    assert chat_text(reply) == reply
+
+
+@pytest.mark.parametrize("token", ["**tel:123**", "**a:b", "**Note:**x", "|a:|:b|"])
+def test_a_token_that_goes_on_after_its_colon_stays_code(token: str) -> None:
+    assert chat_text(token) == f"`{token}`"
+
+
 def test_unmatched_source_tick_cannot_pair_with_url_wrapper() -> None:
     post = chat_text("Prefix ` Use https://example.test/path")
     assert "\\u0060 Use `https://example.test/path`" in post
@@ -216,8 +247,73 @@ def test_unmatched_many_fence_openers_remain_visible_escapes() -> None:
     assert post.count("\\u0060") == 900
 
 
+def test_a_code_block_keeps_its_tabs_and_escapes_other_controls() -> None:
+    (post,) = final_posts("```go\nif ok {\n\treturn\x1b\n}\n```")
+    assert post == "```go\nif ok {\n\treturn\\u001b\n}\n```"
+
+
 def test_tabbed_fence_lines_escape_controls() -> None:
     post = chat_text("```python\t\ncode\n```\t")
     assert "\t" not in post
     assert post.count("\\u0009") == 2
     assert "```" not in post
+
+
+@pytest.mark.parametrize(
+    ("reply", "shown"),
+    [
+        (
+            "1. Run:\n   ```bash\n   npm ci\n     --quiet\n\n next\n   ```\n2. Done",
+            "1. Run:\n```bash\nnpm ci\n  --quiet\n\nnext\n```\n2. Done",
+        ),
+        ("```c++\nint a;\n```", "```\nint a;\n```"),
+        ("```c#\nint a;\n```", "```\nint a;\n```"),
+        ('``` python title="@all"\nx = 1\n```  ', "```\nx = 1\n```"),
+        ("  ```\na\n```", "```\na\n```"),
+    ],
+)
+def test_an_indented_fence_or_an_unusual_language_stays_a_code_block(
+    reply: str, shown: str
+) -> None:
+    assert chat_text(reply) == shown
+
+
+@pytest.mark.parametrize(
+    "reply", ["```md\n1. Run:\n   ```\n   npm ci\n   ```\n```", "```\n  ```\nstill code\n```"]
+)
+def test_a_deeper_fence_line_does_not_close_the_block_around_it(reply: str) -> None:
+    shown = chat_text(reply)
+    assert shown.count("```") == 2 and shown.endswith("\n```")
+    assert "\\u0060\\u0060\\u0060" in shown
+
+
+def test_an_opener_whose_only_closing_line_is_deeper_stays_prose() -> None:
+    assert "```" not in chat_text("```bash\nnpm ci\n   ```")
+
+
+def test_an_indented_fence_is_paired_in_every_post_it_is_cut_across() -> None:
+    posts = final_posts("1. Run:\n   ```bash\n   " + "a" * (MAX_POST_BYTES + 100) + "\n   ```")
+    assert len(posts) == 2
+    assert all(post.count("```") == 2 and post.endswith("\n```") for post in posts)
+    assert posts[1].startswith("```bash\na")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "R&D and Q&A",
+        "3 < 5, 5 > 3, a -> b, x >= 2",
+        "> a quote",
+        "Open Settings > Chat",
+        "Run `git log @{u} && a <b> &amp;`",
+        "```sh\ncat <in >out && @go\n```",
+    ],
+)
+def test_plain_signs_and_code_stay_as_written(reply: str) -> None:
+    assert chat_text(reply) == reply
+
+
+@pytest.mark.parametrize("reply", ["&#64;all", "&commat;all", "<img src=x>", "<@U1>", "<!here>"])
+def test_a_sign_that_starts_markup_stays_escaped(reply: str) -> None:
+    shown = chat_text(reply)
+    assert shown.startswith("\\u") and not set("<@") & set(shown)

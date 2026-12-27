@@ -17,17 +17,21 @@ import sqlite3
 import time
 import unicodedata
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+from viki_agent.accounts import folder_key
 from viki_agent.decision_loop.state import is_inline_tag_rule
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.provider import CHAT_AGENTS
+from viki_agent.one_line import is_one_line
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
 from viki_agent.storage import CommandReceipt, SessionStore, SettingsRow, StateError
@@ -64,6 +68,9 @@ _MESSAGES = {
 _NONEMPTY_STRING_KEYS = frozenset(
     {"identity.assistant_name", "chat.default_model", "voice.voicebox_url"}
 )
+# Stored without outer spaces, whichever client sends them: a name of only spaces is empty, and a
+# model ID with a space names no model.
+_TRIMMED_KEYS = frozenset({"identity.assistant_name", "chat.default_model"})
 # Stored as a canonical lower-case UUID (an avatar id) or null; checked in `_validate_change`.
 _UUID_KEYS = frozenset({"identity.user_avatar_id", "identity.assistant_avatar_id"})
 # Opaque strings kept exactly as sent (no NFC normalisation) so the
@@ -84,7 +91,6 @@ _CHAT_FIELDS = {
     "chat.default_model": "model",
 }
 _RESET_PATCH_HASH = hashlib.sha256(b"VIKI settings reset v1").hexdigest()
-# decision.paused_until/decision.focus_until: checked in `_validate_change` by `_valid_instant`.
 _INSTANT_KEYS = frozenset({"decision.paused_until", "decision.focus_until"})
 # layout.launcher/layout.launcher_panel: "R,B"/"W,H" pixel pairs, checked in `_validate_change`.
 _PIXEL_PAIR_KEYS = frozenset({"layout.launcher", "layout.launcher_panel"})
@@ -101,7 +107,6 @@ _NEVER_SEND_UNREADABLE = "!unreadable"
 # default "[]" (no vault off), so `manual_vault_ids` reads it as unreadable and every vault's
 # Bots stay off; checked in `_stored_value`.
 _MANUAL_VAULTS_UNREADABLE = "!unreadable"
-# bots.hues: the closed set of selectable Bot colours (`_bot_hues`); checked in `_validate_change`.
 _BOT_HUES = frozenset({"blue", "green", "orange", "purple", "red", "teal", "amber", "pink"})
 # bots.icons: the closed set of Bot emblems in botIconDesign.ts (`_bot_icons`).
 _BOT_ICONS = frozenset(
@@ -503,13 +508,20 @@ KEYS: Mapping[str, SettingSpec] = {
     ),
 }
 
-# Reset preserves limits on agents, Bots, routines, Decision and what leaves this computer.
-# Import requires an explicit choice before changing any of them.
+# Reset preserves limits on agents, Bots, routines, Decision and what leaves this computer, the
+# accounts and agents that pay for chats, what Decision watches, and a switched-off cleanup, which
+# deletes files. Import requires an explicit choice before changing any of them.
+_KEPT_PREFIXES = ("decision.grant.", "decision.limit.", "decision.watch.")
 SAFETY_KEYS = frozenset(
     {
         "chat.default_mode",
         "chat.codex_mode",
         "chat.worker_mode",
+        "chat.worker_agent",
+        "chat.other_sign_in",
+        "chat.claude_accounts",
+        "chat.claude_account_picks",
+        "workbench.worktree_cleanup",
         "privacy.hide_previews",
         "decision.never_send",
         "decision.send_level",
@@ -521,12 +533,14 @@ SAFETY_KEYS = frozenset(
         "routines.paused",
         "bots.manual_vaults",
         "bots.mcp_off",
+        "bots.codex",
+        "bots.codex_models",
         "bots.max_tasks",
         "bots.daily_runs",
         "bots.auto_reflect",
         "bots.auto_dream",
         "bots.auto_projects",
-        *(key for key in KEYS if key.startswith(("decision.grant.", "decision.limit."))),
+        *(key for key in KEYS if key.startswith(_KEPT_PREFIXES)),
     }
 )
 
@@ -923,6 +937,21 @@ def _claude_accounts(text: str) -> str:
     return json.dumps(parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def _takes_a_folder(after: str, before: object, default_home: Path) -> bool:
+    """Whether an account that `after` adds or changes names the default account's folder or another
+    entry's, however spelled. `ClaudeAccounts` would skip it at the next launch, as it skips a link
+    to one of them, which its list then says."""
+    entries = json.loads(after)
+    stored = json.loads(before) if isinstance(before, str) else []
+    default = folder_key(default_home)
+    folders = Counter(folder_key(Path(entry["folder"])) for entry in entries)
+    for entry in entries:
+        folder = folder_key(Path(entry["folder"]))
+        if entry not in stored and (folder == default or folders[folder] > 1):
+            return True
+    return False
+
+
 def _claude_account_picks(text: str) -> str:
     """The canonical JSON of a `chat.claude_account_picks` value: a JSON object of at most
     MAX_ACCOUNT_PICKS entries from `workspace:<id>` or `bot:<id>` (canonical UUIDs) to an account
@@ -1089,6 +1118,8 @@ def _validate_change(key: str, value: object) -> object | None:
             raise _FieldError("invalid_type")
         if key in {"chat.codex_model", "chat.codex_effort"}:
             return _codex_choice(value)
+        if key in _TRIMMED_KEYS:
+            value = value.strip()
         # A voice URI or a layout.panes ref is an opaque id matched by exact equality.
         keep_as_sent = key in _KEEP_AS_SENT or (
             key == "chat.default_model" and value.startswith("viki-llm/")
@@ -1175,7 +1206,7 @@ def _validate_change(key: str, value: object) -> object | None:
         if (
             key == "code.work_home"
             and normalized != ""
-            and (not os.path.isabs(normalized) or not normalized.isprintable())
+            and (not os.path.isabs(normalized) or not is_one_line(normalized))
         ):
             raise _FieldError("not_allowed")
         return normalized
@@ -1305,8 +1336,11 @@ class SettingsService:
         *,
         provider_defaults: Callable[[], Prefs],
         on_chat_defaults: Callable[[Prefs], None],
+        claude_home: Path | None = None,
     ) -> None:
         self._store = store
+        # The default Claude Code home, which no added account may use.
+        self._claude_home = claude_home
         self._provider_defaults = provider_defaults
         self._on_chat_defaults = on_chat_defaults
         # chat.max_live_sessions: the last value max_live_sessions() read, or the default
@@ -1434,13 +1468,11 @@ class SettingsService:
 
     def claude_account_picks(self) -> dict[str, str]:
         """The stored `chat.claude_account_picks` map, read live at each new chat's spawn; {}
-        when unset, invalid, read-only, or the store fails. Like `flag`, it never calls
+        when unset, invalid or read-only. Unlike `flag`, it raises `SettingsError` when the store
+        fails, since a chat that starts on the wrong account stays there. It never calls
         `provider_defaults`."""
-        try:
-            with self._access():
-                row = self._store.get_settings()
-        except SettingsError:
-            return {}
+        with self._access():
+            row = self._store.get_settings()
         return _stored_picks(row)
 
     def max_live_sessions(self) -> int:
@@ -1449,9 +1481,9 @@ class SettingsService:
         `SettingsError`/`StateError` from the read, the last value this method read successfully
         (the default before any). Like `flag`, it never calls `provider_defaults`. Cached for
         `MAX_LIVE_CACHE_S` seconds, since `session.py` calls this at every admission; a
-        committed `patch()`/`reset()` expires the cache at once, but an import, another
-        `SettingsService` instance or a restore may still read up to `MAX_LIVE_CACHE_S` seconds
-        stale."""
+        committed `patch()`/`reset()`, an import's included, expires the cache at once, but after
+        another `SettingsService` instance's write or a restore it may still read up to
+        `MAX_LIVE_CACHE_S` seconds stale."""
         if self._max_live_cached_at is not None and (
             _monotonic() - self._max_live_cached_at < MAX_LIVE_CACHE_S
         ):
@@ -1556,13 +1588,25 @@ class SettingsService:
                 if current is not None:
                     replayed = True
                     return current, patch_hash
-                # An orphan receipt (current is None): only possible from data written before
-                # delete_settings started clearing setting_commands too (storage.py's
-                # update_settings only short-circuits when both a receipt and a row exist).
-                # Falls through and builds a fresh document, exactly as if never recorded.
+                # An orphan receipt (current is None), which only an older version's reset could
+                # leave (storage.py's update_settings only short-circuits when both a receipt and
+                # a row exist). Falls through and builds a fresh document, exactly as if never
+                # recorded.
             revision = current["revision"] if current is not None else 0
             if revision != expected_revision:
                 raise _StaleSignal(_document_from_row(current))
+            accounts = validated.get("chat.claude_accounts")
+            if (
+                self._claude_home is not None
+                and isinstance(accounts, str)
+                and _takes_a_folder(
+                    accounts, _override(values, "chat.claude_accounts"), self._claude_home
+                )
+            ):
+                raise SettingsError(
+                    "invalid_settings",
+                    fields={"chat.claude_accounts": "account_folder_taken"},
+                )
             merged = _merge(values, validated)
             if current is not None and merged == values:
                 return current, patch_hash  # unchanged document: a no-op, receipt still recorded
@@ -1592,7 +1636,7 @@ class SettingsService:
         if committed:
             self._max_live_cached_at = None
         if committed and any(key in _CHAT_FIELDS for key in validated):
-            self._on_chat_defaults(self.chat_defaults())
+            self._on_chat_defaults(self._chat_defaults_of(row))
         return self._settings_from_row(row), replayed
 
     def reset(self, command_id: str) -> EffectiveSettings:
@@ -1627,7 +1671,7 @@ class SettingsService:
         with self._access():
             row, _receipt = self._store.update_settings(command_id, changed)
         if committed:
-            self._on_chat_defaults(self.chat_defaults())
+            self._on_chat_defaults(self._chat_defaults_of(row))
             self._max_live_cached_at = None
         return self._settings_from_row(row)
 
@@ -1656,6 +1700,9 @@ class SettingsService:
     def chat_defaults(self) -> Prefs:
         with self._access():
             row = self._store.get_settings()
+        return self._chat_defaults_of(row)
+
+    def _chat_defaults_of(self, row: SettingsRow | None) -> Prefs:
         values, read_only, _reason = _parse_row(row)
         provider = self._provider_defaults()
         if read_only:

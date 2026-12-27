@@ -48,6 +48,7 @@ pytestmark = needs_git
 BRANCH = "viki/a"
 TITLE = "Fix login redirect"
 PULL = f"https://github.com/{REPO}/pull"
+RENAMED = "https://github.com/octo/renamed/pull"  # `gh` links a renamed repository's new home
 UPPER = "https://github.com/OCTO/Repo/pull"  # GitHub matches names in any letter case
 # What these writes must never pass `gh`: as a flag (alone or in equals form) or as a word.
 BANNED_FLAGS = ("--admin", "--auto", "--delete-branch", "-d", "--body-file")
@@ -193,9 +194,6 @@ def _timeout_on(rig: Rig, subcommand: str) -> None:
     rig.run.during = during
 
 
-# --- the scan -----------------------------------------------------------------------------------
-
-
 def _module_strings() -> list[str]:
     """Every string literal of `pr_actions`, docstrings left out, f-string parts included."""
     tree = ast.parse(Path(pr_actions.__file__).read_text(encoding="utf-8"))
@@ -214,7 +212,6 @@ def _module_strings() -> list[str]:
 
 def test_the_module_names_no_banned_flag_or_command() -> None:
     strings = _module_strings()
-    # The scan reads the argv literals themselves.
     assert {"create", "ready", "merge", "--squash", "--draft"} <= set(strings)
     assert [text for text in strings if _banned([text, *text.split()])] == []
 
@@ -229,9 +226,6 @@ def test_the_scan_catches_every_banned_form() -> None:
     ]
     assert _banned(["close", "comment", "review", "api"]) == ["close", "comment", "review", "api"]
     assert _banned(["--title=--admin", "--title=review", "stale_review"]) == []
-
-
-# --- create -------------------------------------------------------------------------------------
 
 
 async def test_create_runs_its_exact_argv_in_the_worktree(rig: Rig) -> None:
@@ -297,7 +291,7 @@ def _unreachable(*_args: Any) -> Any:
     [
         ("https://github.com/OCTO/Repo/pull/41\n", Created(41, f"{UPPER}/41")),
         ("", Created(None, None)),
-        ("https://github.com/other/repo/pull/41\n", Created(None, None)),
+        ("https://github.com/octo/renamed/pull/41\n", Created(41, f"{RENAMED}/41")),
         (f"{PULL}/41 and more\n", Created(None, None)),
         (f"{PULL}/0\n", Created(None, None)),
         (f"warning: something\r\n{PULL}/7\r\n", Created(7, f"{PULL}/7")),
@@ -322,6 +316,18 @@ async def test_create_refuses_an_open_pull_request_on_the_branch(rig: Rig) -> No
 async def test_create_goes_ahead_past_a_closed_pull_request(rig: Rig) -> None:
     rig.answer(_out([rig.pr(40, state="CLOSED")]), _url())
     assert (await rig.create()).number == 41
+
+
+async def test_create_goes_ahead_past_two_closed_pull_requests_at_the_head(rig: Rig) -> None:
+    rig.answer(_out([rig.pr(40, state="CLOSED"), rig.pr(39, state="CLOSED")]), _url())
+    assert (await rig.create()).number == 41
+
+
+async def test_create_refuses_an_open_pull_request_behind_a_closed_one_at_the_head(
+    rig: Rig,
+) -> None:
+    rig.answer(_out([rig.pr(40, state="CLOSED"), rig.pr(39, headRefOid="b" * 40)]))
+    assert await _refused(rig.create()) == "pr_exists"
 
 
 async def test_create_refuses_a_branch_not_pushed_at_its_head(rig: Rig) -> None:
@@ -388,9 +394,18 @@ async def test_create_refuses_when_the_main_checkouts_branch_changed_since_the_c
 
 async def test_create_opens_the_draft_into_the_base_the_confirm_showed(rig: Rig) -> None:
     _git(rig.code.folder, "switch", "-q", "-c", "release/2.0")
+    # As a push of the base leaves it.
+    _git(rig.code.folder, "update-ref", "refs/remotes/origin/release/2.0", "HEAD")
     rig.answer(_out([]), _url())
     assert (await rig.create(base="release/2.0")).number == 41
     assert "--base=release/2.0" in rig.argvs()[1]
+
+
+async def test_create_refuses_a_base_with_no_copy_from_the_remote(rig: Rig) -> None:
+    _git(rig.code.folder, "switch", "-q", "-c", "release/2.0")  # never pushed
+    rig.answer(_out([]), _url())
+    assert await _refused(rig.create(base="release/2.0")) == "no_base"
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
 
 
 async def test_create_compares_the_base_without_letter_case(rig: Rig) -> None:
@@ -423,9 +438,6 @@ async def test_create_answers_gh_refusals_by_their_codes(
     assert caplog.records
     for text in (STDERR, TITLE, TOKEN, "octo"):
         assert text not in caplog.text
-
-
-# --- ready --------------------------------------------------------------------------------------
 
 
 async def test_ready_runs_its_exact_argv(rig: Rig) -> None:
@@ -466,9 +478,6 @@ async def test_ready_answers_gh_refusals_by_their_codes(rig: Rig) -> None:
     rig.answer(_out([rig.pr(41, isDraft=True)]))
     _timeout_on(rig, "ready")
     assert await _refused(rig.ready()) == "gh_timeout"
-
-
-# --- merge --------------------------------------------------------------------------------------
 
 
 async def test_merge_pins_the_head_and_cleans_up_after_a_merge_at_that_head(rig: Rig) -> None:
@@ -512,6 +521,16 @@ async def test_a_merge_still_open_on_github_is_queued_with_no_cleanup(rig: Rig) 
     assert found == Merged("queued", 41, None)
     assert found.as_json() == {"outcome": "queued", "number": 41, "cleanup": None}
     assert rig.finish.calls == []
+
+
+async def test_a_merge_is_found_beside_another_open_pull_request_of_the_branch(rig: Rig) -> None:
+    other = rig.pr(42, baseRefName="release", updatedAt="2026-11-19T10:00:00Z")
+    rig.answer(
+        _out([rig.pr(41), other]), Done(stdout=""), _out([rig.pr(41, state="MERGED"), other])
+    )
+    assert await rig.merge() == Merged("merged", 41, rig.finish.decision)
+    [(_, prs)] = rig.finish.calls
+    assert prs == KnownMerge(BRANCH, rig.head, 41, "main")
 
 
 @pytest.mark.parametrize(
@@ -770,9 +789,6 @@ def test_a_known_merge_answers_only_for_its_branch_head_and_a_base_name(tmp_path
     assert KnownMerge(BRANCH, "c" * 40, 41, None).answer(tmp_path, BRANCH, "c" * 40, names) is None
 
 
-# --- the shared pre-checks, in order ------------------------------------------------------------
-
-
 async def test_an_unknown_worktree_is_refused_before_anything(rig: Rig) -> None:
     assert await _refused(rig.create(worktree_id=str(uuid.uuid4()))) == "unknown_worktree"
     assert rig.run.calls == []
@@ -896,7 +912,6 @@ async def test_a_refusal_from_before_create_stops_gh_pr_create(
     assert await _refused(_create_card(rig, before_create=card_busy)) == "card_busy"
     assert calls == [1]
     assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
-    # The slot and the worktree are free again.
     rig.answer(_out([]), _url())
     assert await _create_card(rig) == Created(41, f"{PULL}/41")
 
@@ -1076,7 +1091,7 @@ def test_the_merge_gate_is_not_ready_when_a_failed_check_is_past_the_cap() -> No
     rollup = [{"name": f"ok-{index}", "conclusion": "SUCCESS"} for index in range(100)]
     rollup.append({"name": "late-red", "conclusion": "FAILURE"})
     item = _pr(7, statusCheckRollup=rollup, reviewDecision="APPROVED", mergeStateStatus="CLEAN")
-    found = pulls._pull(item, ("octo", "repo"))
+    found = pulls._pull(item)
     assert found is not None
     assert len(found[0].checks) == pulls.MAX_CHECKS
     assert pr_actions._merge_ready(found[0]) is False

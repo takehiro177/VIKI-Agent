@@ -244,15 +244,12 @@ def code_routes(
         ),
         Route(
             f"{base}/diff",
-            handler(b"path", required=True, call=lambda id_, ref: diff(git, files, id_, ref)),
+            handler(b"path", required=True, call=lambda id_, ref: diff(git, id_, ref)),
             methods=["GET"],
         ),
     ]
 
 
-# --- the save route -----------------------------------------------------------------------------
-
-# The saver passes through the vault writer's codes; a project names four of them its own way.
 _SAVE_RENAMES = {
     "invalid_ref": "invalid_path",
     "excluded_path": "private_path",

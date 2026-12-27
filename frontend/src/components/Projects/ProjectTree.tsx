@@ -16,6 +16,7 @@ import {
 } from "../../state/projects";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
+import { changedWords, stageWhy } from "./WorktreeFacts";
 import { gitWords, PrWords, prWords, showsSteps } from "./WorktreeTable";
 import "./Projects.css";
 
@@ -49,9 +50,10 @@ export interface ProjectTreeProps {
 
 /** One line of why: the stage's own words, or a failed creation's refusal. */
 function whyText(row: ProjectRow): string {
+  if (row.facts.protected) return t("projects.why.protected");
   if (row.action.kind === "trust") return t("projects.why.untrusted");
   if (row.stage === "needs_you" && row.kind === "pending") return createRefusalText(row.error);
-  return t(`projects.why.${row.stage}`);
+  return stageWhy(row.facts, row.stage);
 }
 
 function RowLine({
@@ -152,15 +154,18 @@ function GroupBlock({
 }): ReactElement {
   const { selection } = props;
   const selected = selection?.kind === "project" && selection.workspaceId === group.workspaceId;
-  // The project's own button is the main button of its folder: Trust, or Remove from list.
-  const own = primaryAction({
-    trusted: group.trusted,
-    phase: "made",
-    missing: group.gone,
-    merged: false,
-    chats: group.mainChats,
-    git: null,
-  });
+  const own: PrimaryAction =
+    group.protection === "matched"
+      ? { kind: "remove_from_list" }
+      : primaryAction({
+          trusted: group.trusted,
+          protected: group.protection !== undefined,
+          phase: "made",
+          missing: group.gone,
+          merged: false,
+          chats: group.mainChats,
+          git: null,
+        });
   const ownLabel = own.kind === "trust" || own.kind === "remove_from_list" ? actionLabel(own) : "";
   const usable = group.trusted && !group.gone;
   const count = group.rows.length;
@@ -176,7 +181,11 @@ function GroupBlock({
           {group.name}
         </button>
         {group.gone ? <span className="projects-chip">{t("projects.folder_gone")}</span> : null}
-        {group.trusted ? null : <span className="projects-chip">{t("projects.not_trusted")}</span>}
+        {group.trusted ? null : (
+          <span className="projects-chip">
+            {t(group.protection ? "workspaces.policy.protected" : "projects.not_trusted")}
+          </span>
+        )}
         {count > 0 ? (
           <span className="projects-group-count">
             {count === 1 ? t("projects.worktrees.one") : tf("projects.worktrees.other", { count })}
@@ -197,9 +206,7 @@ function GroupBlock({
           {[
             t("projects.main_checkout"),
             group.main.branch,
-            group.main.changes > 0
-              ? tf("projects.line.changed", { count: group.main.changes })
-              : t("projects.line.clean"),
+            changedWords(group.main.changes, group.main.truncated),
           ]
             .filter(Boolean)
             .join(" · ")}

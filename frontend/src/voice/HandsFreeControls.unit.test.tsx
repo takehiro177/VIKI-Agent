@@ -52,6 +52,7 @@ function hf(
       | "interrupt"
       | "note"
       | "preparing"
+      | "sounding"
       | "transcribing"
       | "openSettings"
     >
@@ -165,7 +166,7 @@ test("the first-use notice focuses its confirm on open, and Confirm/Cancel call 
   fireEvent.click(confirm);
   expect(confirmNotice).toHaveBeenCalledTimes(1);
   const cancel = screen.getByRole("button", { name: "Cancel" });
-  // Not a bare UA button: a styled class, same fix ReadAloud.tsx's own notice took.
+  // Not a bare browser button: a styled class.
   expect(cancel.className).toContain("hands-free-notice-cancel");
   fireEvent.click(cancel);
   expect(cancelNotice).toHaveBeenCalledTimes(1);
@@ -270,8 +271,12 @@ const NOTICE_TEXT: Record<NoticeReason, string> = {
   dictation_unavailable: "Dictation is not ready, so hands-free did not start.",
   no_voice:
     "No system voice for your dictation language is installed, so hands-free did not start.",
+  busy: "A reply is still running or a card is waiting, so hands-free did not start.",
+  other_window: "Another window is in a voice conversation, so hands-free did not start.",
   nothing_heard: "Hands-free heard nothing, so it stopped.",
+  capture_failed: "Dictation could not listen, so hands-free stopped.",
   send_blocked: "The message could not be sent, so hands-free stopped.",
+  draft_kept: "The message box already had text, so nothing was sent and hands-free stopped.",
   turn_failed: "The reply failed, so hands-free stopped.",
   turn_stopped: "The reply was stopped, so hands-free stopped.",
   speech_failed: "Reading the reply aloud failed, so hands-free stopped.",
@@ -340,4 +345,15 @@ test("no other off notice offers Set up dictation… or the OS steps", () => {
   render(<HandsFreeStrip handsFree={hf({ ...OFF, notice: "nothing_heard" })} />);
   expect(screen.queryByRole("button", { name: "Set up dictation…" })).toBeNull();
   expect(screen.getByRole("status").textContent).not.toContain("To add one, open Windows Settings");
+});
+
+test("speech that sounds while the turn runs reads Speaking and offers the interrupt", () => {
+  const interrupt = vi.fn();
+  render(
+    <HandsFreeStrip handsFree={hf({ ...OFF, phase: "thinking" }, { sounding: true, interrupt })} />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("Speaking");
+  expect(screen.queryByText("Thinking")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Press the mic to interrupt" }));
+  expect(interrupt).toHaveBeenCalledTimes(1);
 });

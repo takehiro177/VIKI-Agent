@@ -93,7 +93,7 @@ to run commands and edit files with <strong>Full access</strong> by default.</p>
 <p>Chief is a Bot conversation for routing requests. With Claude Code and the Kanban pack, it records a request
 as a card for a specialist.</p>
 <ul>
-<li><strong>Decision</strong> can start a tested routine for a waiting card under <strong>Start Bots&#x27; work</strong>.
+<li><strong>Decision</strong> can start an enabled, tested routine for a waiting card under <strong>Start Bots&#x27; work</strong>.
 This path works without JEV.</li>
 <li><strong>A scheduled routine</strong> starts at the time you set.</li>
 </ul>
@@ -142,7 +142,7 @@ Your feedback helps VIKI decide which suggestions to show and when.</p>
 <p>The Work stage starts these, with the required grant and activity limits:</p>
 <ul>
 <li>a chat for an eligible due task;</li>
-<li>a Bot&#x27;s tested routine when a card waits for its seat;</li>
+<li>a Bot&#x27;s enabled, tested routine when one of your cards waits for its seat;</li>
 <li>plan-mode looks at trusted projects&#x27; day-old changes;</li>
 <li>plan-mode second looks at the chat you have open;</li>
 <li>plan-mode plans for stalled projects and overdue tasks;</li>
@@ -212,7 +212,7 @@ tags to exclude.</div></li>
 <li>bounded vault changes, stopped saves and deleted notes about to expire;</li>
 <li>memories whose cited notes changed;</li>
 <li><a href="decision-engine.html#decisions">decisions</a> that wait for your answer or are due a second look;</li>
-<li>chats waiting for you and messages that may not have reached Claude Code;</li>
+<li>chats waiting for you and messages that may not have arrived;</li>
 <li>MCP servers filling a chat&#x27;s context and stopped messaging bridges;</li>
 <li>projects with changes left uncommitted for a day;</li>
 <li>projects at a new commit their saved checks have not run on;</li>
@@ -267,7 +267,7 @@ limits.</li>
 <p>The loop reaches you inside the app.</p>
 <ul>
 <li>It does not choose among your devices or escalate to a messaging bridge after silence.</li>
-<li>It starts a Bot only through that Bot&#x27;s tested routine set to
+<li>It starts a Bot only through that Bot&#x27;s enabled, tested routine set to
 <strong>Only when a card is waiting</strong>, under <strong>Start Bots&#x27; work</strong>.</li>
 <li>Outside Decision, the <a href="security.html#the-card-starter">card starter</a> can run up to two cards
 at once while VIKI Agent is running. A vault card waits for your first <strong>Start</strong>, even if a chat
@@ -356,7 +356,8 @@ create-only copy, under <code>attachments/</code>, of a chat attachment you choo
 <p>The other cases:</p>
 <ul class="label-list">
 <li><strong class="label-term">Protected vault</strong><div class="label-body">VIKI Agent does not save into a protected vault. An edit there becomes a
-proposal for you to hand to Claude Code.</div></li>
+proposal for you to hand to Claude Code. Choosing <strong>Protected</strong> is final: you can&#x27;t change that
+vault&#x27;s policy again or remove it from the list.</div></li>
 <li><strong class="label-term">Read-only vault</strong><div class="label-body">does not become writable because a note declares a title, tag or status.</div></li>
 <li><strong class="label-term">Other filesystems</strong><div class="label-body">a vault stays read-only for VIKI Agent&#x27;s own note saves and actions.</div></li>
 <li><strong class="label-term">New vaults and backups</strong><div class="label-body">creating a new vault and restoring a backup into a new, read-only
@@ -502,8 +503,7 @@ are separate outcomes.</p>
 <ul>
 <li>Saved history can include material that has left the model&#x27;s active context.</li>
 <li>In Claude Code, a Bot&#x27;s profile instructions are part of its system prompt, which compaction does
-not summarize. An Agents › Profiles chat&#x27;s instructions are first-turn text, which compaction
-can drop.</li>
+not summarize.</li>
 </ul>
 <p>Check Context &amp; loadout, restate current requirements and choose New conversation when a fresh
 context is appropriate. A new conversation preserves the previous conversation&#x27;s history; it

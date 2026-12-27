@@ -2,7 +2,6 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow, snapshotData } from "../../accept/m3b/fakes";
-import { quotedContinuation } from "../../state/chatHandoff";
 import { serializeLayout } from "../../state/paneFormat";
 import { openTab, singlePane } from "../../state/panes";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
@@ -85,10 +84,10 @@ test.each([
   "a reopened %s with rename '%s' uses %s in the tab and session list",
   async (title, rename, expected) => {
     const socket = await mount(title, rename);
-    const context = quotedContinuation({
-      provider: "claude",
-      messages: [{ user: "Previous question", assistant: "Previous reply" }],
-    });
+    const earlier = {
+      messages: [{ agent: "claude", user: "Previous question", assistant: "Previous reply" }],
+      left_out: 0,
+    };
     act(() => {
       socket.receive({
         ...identity,
@@ -98,7 +97,7 @@ test.each([
           events: [
             {
               type: "user.message",
-              data: { text: `Check the agenda${context}`, command: "", at: "" },
+              data: { text: "Check the agenda", command: "", at: "", earlier },
             },
             { type: "user.message", data: { text: "Continue", command: "", at: "" } },
           ],

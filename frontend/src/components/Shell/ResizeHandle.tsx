@@ -18,6 +18,9 @@ export interface ResizeHandleProps {
    * a visible no-op and drop the user's saved width. Default false. */
   resetAtEqual?: boolean;
   onPreview: (value: number) => void;
+  /** A drag that ends without a choice, for a caller whose size at rest is no pixel number.
+   * Without it the start value comes back through `onPreview`. */
+  onCancel?: () => void;
   onCommit: (value: number, intent: "resize" | "collapse" | "restore" | "reset") => void;
 }
 
@@ -43,6 +46,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
     active.release();
     if (intent === "discard") return;
     const current = latest.current;
+    if (intent === "cancel" && current.onCancel) return current.onCancel();
     const next =
       final ??
       (active.start === 0 && current.collapsible
@@ -174,10 +178,10 @@ export function ResizeHandle(props: ResizeHandleProps) {
       aria-label={props.label}
       aria-controls={props.controls}
       aria-orientation={props.orientation}
-      aria-valuenow={value}
-      aria-valuemin={props.collapsible ? 0 : min}
-      aria-valuemax={max}
-      aria-valuetext={value === 0 ? "Collapsed" : `${value} pixels`}
+      aria-valuenow={Math.round(value)}
+      aria-valuemin={props.collapsible ? 0 : Math.round(min)}
+      aria-valuemax={Math.round(max)}
+      aria-valuetext={value === 0 ? "Collapsed" : `${Math.round(value)} pixels`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointer}
       onPointerUp={(event) => onPointer(event, "commit")}

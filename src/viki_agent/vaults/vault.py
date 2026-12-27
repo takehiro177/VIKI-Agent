@@ -13,15 +13,18 @@ import stat
 import sys
 import time
 import unicodedata
+from bisect import bisect_left
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, overload
+from typing import Any, Literal, cast, overload
 from urllib.parse import unquote_to_bytes, urlsplit
 
 from viki_agent import osfs
+from viki_agent.automation.card_body import fence_after
 from viki_agent.conversations.conversation_search import Budget, match_span
 from viki_agent.conversations.turn_parts import (
     EXCERPT_MAX_BYTES,
@@ -53,6 +56,9 @@ MAX_HITS = 100
 MAX_LINKS = 256
 MAX_DEPTH = 64
 DEADLINE_SECONDS = 1.0
+# Search and Backlinks read the listed notes for up to this many times their listing's deadline: a
+# listing that used all of its own time would leave none to read a note in.
+READ_SHARE = 3
 # The overview reads only the review folders: a note's first 4 KiB, a map's first 32 KiB.
 MAPS_FOLDER = "50-maps"
 BOT_MEMORY_FOLDER = "bot-memory"
@@ -77,13 +83,20 @@ BACKUP_PREFIX = ".viki-backup-"
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Every negated class excludes the delimiters, so a failed attempt stops at the next `[` (or `(`
-# in a target) instead of backtracking across the note: link extraction stays linear in its length.
+# in a target, `<` in an angled one, the same quote in a title) instead of backtracking across
+# the note: link extraction stays linear in its length.
 WIKI_NAME = r"[^\[\]|#\n]"
 WIKI_HEADING = r"[^\[\]|\n]"
 LINK_TEXT = r"[^\[\]]"
 LINK_TARGET = r"[^()\[\]\s]"
-WIKI = re.compile(rf"\[\[({WIKI_NAME}+)(?:#{WIKI_HEADING}+)?(?:\|{LINK_TEXT}+)?\]\]")
-MARKDOWN_LINK = re.compile(rf"\[{LINK_TEXT}+\]\(({LINK_TARGET}+)\)")
+LINK_ANGLED = r"[^<>\n]"
+LINK_TITLES = (r'[^"\n]', r"[^'\n]")
+WIKI = re.compile(rf"\[\[({WIKI_NAME}+)(?:#{WIKI_HEADING}+)?(\|{LINK_TEXT}+)?\]\]")
+MARKDOWN_LINK = re.compile(
+    rf"\[{LINK_TEXT}+\]\((?:<({LINK_ANGLED}+)>|({LINK_TARGET}+))"
+    rf"(?: +(?:\"{LINK_TITLES[0]}*\"|'{LINK_TITLES[1]}*'))?\)"
+)
+CODE_TICKS = re.compile("`+")
 
 PartialReason = Literal[
     "deadline",
@@ -95,6 +108,7 @@ PartialReason = Literal[
     "unreadable",
     "changed",
     "hit_limit",
+    "link_limit",
 ]
 LinkState = Literal["resolved", "missing", "ambiguous", "external", "unsafe"]
 MetadataState = Literal[
@@ -129,6 +143,7 @@ class Note:
     links: tuple[str, ...]
     frontmatter_error: str | None = None
     display_metadata: DisplayMetadata | None = None
+    links_cut: bool = False  # the text names more than the `MAX_LINKS` targets in `links`
 
 
 @dataclass(frozen=True)
@@ -253,7 +268,6 @@ class NoteInspection:
 class Backlink:
     source: str
     target: str
-    line: int
 
 
 @dataclass(frozen=True)
@@ -299,6 +313,15 @@ class _PrefixBudget:
         self.read_bytes += actual
 
 
+@dataclass(frozen=True, slots=True)
+class _Below:
+    """A folder a listing has yet to enter, as its parent's listing saw it."""
+
+    parts: tuple[str, ...]
+    physical_id: str
+    depth: int
+
+
 @dataclass
 class _Budget:
     expires_at: float
@@ -307,6 +330,7 @@ class _Budget:
     visited_items: int = 0
     omitted: int = 0
     stopped: bool = False
+    flat: bool = False  # one folder's own notes: its subfolders are not entered
 
     def reason(self, reason: PartialReason, *, omitted: int = 0) -> None:
         self.reasons.add(reason)
@@ -324,6 +348,17 @@ class _Budget:
             self.stopped = True
         return not self.stopped
 
+    def result(self) -> ScanResult:
+        reasons = _reason_tuple(self.reasons)
+        return ScanResult(
+            tuple(sorted(self.entries, key=lambda item: item.ref.casefold())),
+            bool(reasons),
+            reasons,
+            0,  # the listing reads no note content, so nothing is charged against a byte budget
+            self.visited_items,
+            self.omitted,
+        )
+
 
 def _reason_tuple(reasons: set[PartialReason]) -> tuple[PartialReason, ...]:
     order: tuple[PartialReason, ...] = (
@@ -336,6 +371,7 @@ def _reason_tuple(reasons: set[PartialReason]) -> tuple[PartialReason, ...]:
         "unreadable",
         "changed",
         "hit_limit",
+        "link_limit",
     )
     return tuple(reason for reason in order if reason in reasons)
 
@@ -392,6 +428,30 @@ def safe_ref(ref: str) -> tuple[str, ...]:
     return parts
 
 
+def private_metadata_refs(refs: object) -> set[str]:
+    """The private ones among one metadata request's `refs`; a bad request is
+    `invalid_metadata_request`."""
+    if not isinstance(refs, list) or not 1 <= len(refs) <= 32:
+        raise VaultError("invalid_metadata_request")
+    seen, private = set(), set()
+    for ref in refs:
+        if (
+            not isinstance(ref, str)
+            or ref in seen
+            or any(unicodedata.category(char) in {"Cc", "Cs"} for char in ref)
+            or PurePosixPath(ref).suffix.casefold() not in NOTE_SUFFIXES
+        ):
+            raise VaultError("invalid_metadata_request")
+        try:
+            safe_ref(ref)
+        except VaultError as exc:
+            if exc.code != "private_path":
+                raise VaultError("invalid_metadata_request") from None
+            private.add(ref)
+        seen.add(ref)
+    return private
+
+
 def _check_excerpt_range(start: int, end: int) -> None:
     if (
         type(start) is not int
@@ -429,19 +489,70 @@ def _physical_id(info: os.stat_result) -> str:
     return f"{info.st_dev}:{info.st_ino}"
 
 
-def _link_targets(text: str) -> tuple[str, ...]:
-    targets: list[str] = []
-    for pattern in (WIKI, MARKDOWN_LINK):
-        for match in pattern.finditer(text):
-            target = match.group(1).split("#", 1)[0].strip().strip("<>")
-            if target and target not in targets:
-                targets.append(target)
-                if len(targets) >= MAX_LINKS:
-                    return tuple(targets)
-    return tuple(targets)
+def _code_spans(line: str, offset: int) -> Iterator[tuple[int, int]]:
+    """Each backtick run up to the next run of the same length; an unmatched run opens nothing."""
+    runs = [match.span() for match in CODE_TICKS.finditer(line)]
+    partners: list[int | None] = [None] * len(runs)
+    nearest: dict[int, int] = {}  # run length: the first run of it after `at`
+    for at in reversed(range(len(runs))):
+        length = runs[at][1] - runs[at][0]
+        partners[at] = nearest.get(length)
+        nearest[length] = at
+    at = 0
+    while at < len(runs):
+        partner = partners[at]
+        if partner is not None:
+            yield offset + runs[at][0], offset + runs[partner][1]
+            at = partner
+        at += 1
+
+
+def _code_ranges(text: str) -> list[tuple[int, int]]:
+    """Fenced blocks and inline code in source order: `excludedRanges` in the reader's
+    wikilinks.ts, so a target listed here is one the reader can link."""
+    ranges: list[tuple[int, int]] = []
+    fence = ""
+    offset = 0
+    for line in text.split("\n"):
+        if fence or "`" in line or "~~~" in line:
+            was, fence = fence, fence_after(fence, line.strip(), tildes=True)
+            if was or fence:
+                ranges.append((offset, offset + len(line)))
+            else:
+                ranges.extend(_code_spans(line, offset))
+        offset += len(line) + 1
+    return ranges
+
+
+def _link_targets(text: str) -> Iterator[str]:
+    """Each distinct target the text links to outside code, wikilinks first."""
+    code = _code_ranges(text)
+    starts = [start for start, _ in code]
+
+    def in_code(start: int, end: int) -> bool:
+        before = bisect_left(starts, end)
+        return before > 0 and code[before - 1][1] > start
+
+    seen = {""}
+    for match in WIKI.finditer(text):
+        # In a table the pipe before an alias is written `\|`; that backslash is not the name's.
+        name = match[1].removesuffix("\\") if match[2] else match[1]
+        target = name.strip().strip("<>")
+        if target not in seen and not in_code(*match.span()):
+            seen.add(target)
+            yield target
+    for match in MARKDOWN_LINK.finditer(text):
+        target = (match[1] or match[2]).split("#", 1)[0].strip().strip("<>")
+        # Code may stand inside the link's text, so only its two ends count.
+        start, end = match.span()
+        if target not in seen and not in_code(start, start + 1) and not in_code(end - 1, end):
+            seen.add(target)
+            yield target
 
 
 def _frontmatter(text: str) -> tuple[dict[str, str], str | None]:
+    """The note's `key: value` lines, and what stopped the reading. A block list's items, blank
+    lines and comments are YAML too, so the keys below them still count."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, None
@@ -449,6 +560,8 @@ def _frontmatter(text: str) -> tuple[dict[str, str], str | None]:
     for line in lines[1:257]:
         if line.strip() == "---":
             return parsed, None
+        if re.match(r"\s*(-\s|-?$|#)", line):
+            continue
         if ":" not in line:
             return parsed, "invalid_line"
         key, value = line.split(":", 1)
@@ -481,6 +594,18 @@ class _Index:
     def key(self, text: str) -> str:
         return _link_key(text, self.platform)
 
+    def at(self, path: PurePosixPath) -> list[str]:
+        """The notes at exactly this path, whose note suffix may be left out."""
+        if path.suffix.casefold() in NOTE_SUFFIXES:
+            return list(self.exact.get(self.key(path.as_posix()), ()))
+        # Any suffix that isn't a note suffix is part of the name (a dotted title, not a real
+        # extension), so append rather than `with_suffix`, which would replace it.
+        return [
+            ref
+            for suffix in sorted(NOTE_SUFFIXES)
+            for ref in self.exact.get(self.key(f"{path.as_posix()}{suffix}"), ())
+        ]
+
     def resolve(self, source: str, target: str) -> LinkResult:
         raw = target.strip()
         try:
@@ -490,34 +615,42 @@ class _Index:
         if split.scheme or split.netloc or raw.startswith(("/", "\\", "#")):
             state: LinkState = "external" if split.scheme or split.netloc else "unsafe"
             return LinkResult(source, target, state)
-        try:
-            decoded = unquote_to_bytes(split.path).decode("utf-8")
-        except UnicodeError:
+        # A name may itself hold `%10` or, off Windows, `?`: the target as written comes first.
+        candidates = self._linked(source, raw) if "%" in raw or "?" in raw else None
+        if not candidates:
+            try:
+                candidates = self._linked(source, unquote_to_bytes(split.path).decode("utf-8"))
+            except UnicodeError:
+                candidates = None
+        if candidates is None:
             return LinkResult(source, target, "unsafe")
-        if "\\" in decoded or ":" in decoded or "\x00" in decoded:
-            return LinkResult(source, target, "unsafe")
-        relative = _join_relative(list(PurePosixPath(source).parent.parts), decoded)
-        if relative is None or any(excluded_part(part, write=False) for part in relative):
-            return LinkResult(source, target, "unsafe")
-        candidates: list[str] = []
-        requested = PurePosixPath(*relative)
-        if requested.suffix.casefold() in NOTE_SUFFIXES:
-            candidates.extend(self.exact.get(self.key(requested.as_posix()), ()))
-        else:
-            # Any suffix that isn't a note suffix is part of the name (a dotted title, not a real
-            # extension), so append rather than `with_suffix`, which would replace it.
-            for suffix in sorted(NOTE_SUFFIXES):
-                candidate = self.key((requested.parent / (requested.name + suffix)).as_posix())
-                candidates.extend(self.exact.get(candidate, ()))
-            # A target that already sits at the vault root (however it got there: a bare name, or
-            # `.`/`..` navigation that collapsed down to one part) also tries a name-only lookup.
-            if not candidates and (
-                len(relative) == 1 or ("/" not in decoded and decoded not in {".", ".."})
-            ):
-                candidates.extend(self.stems.get(self.key(requested.name), ()))
         unique = tuple(sorted(dict.fromkeys(candidates), key=str.casefold))
         state = "resolved" if len(unique) == 1 else "missing" if not unique else "ambiguous"
         return LinkResult(source, target, state, unique)
+
+    def _linked(self, source: str, name: str) -> list[str] | None:
+        """The notes a link's path names; `None` when the path is not one a link may name."""
+        if "\\" in name or ":" in name or "\x00" in name:
+            return None
+        relative = _join_relative(list(PurePosixPath(source).parent.parts), name)
+        if relative is None or any(excluded_part(part, write=False) for part in relative):
+            return None
+        requested = PurePosixPath(*relative)
+        candidates = self.at(requested)
+        if not candidates and "/" in name and not name.startswith(("./", "../")):
+            # An editor may write a link as the note's path from the vault's root.
+            rooted = _join_relative([], name)
+            if rooted is not None:
+                candidates = self.at(PurePosixPath(*rooted))
+        # A target that already sits at the vault root (however it got there: a bare name, or
+        # `.`/`..` navigation that collapsed down to one part) also tries a name-only lookup.
+        if (
+            not candidates
+            and requested.suffix.casefold() not in NOTE_SUFFIXES
+            and (len(relative) == 1 or ("/" not in name and name not in {".", ".."}))
+        ):
+            candidates = self.stems.get(self.key(requested.name), [])
+        return candidates
 
 
 def _join_relative(base: list[str], target: str) -> tuple[str, ...] | None:
@@ -586,16 +719,36 @@ class VaultService:
             raise
         except OSError as exc:
             raise VaultError("root_unavailable") from exc
-        entries = tuple(sorted(budget.entries, key=lambda item: item.ref.casefold()))
-        reasons = _reason_tuple(budget.reasons)
-        return ScanResult(
-            entries,
-            bool(reasons),
-            reasons,
-            0,  # the listing reads no note content, so nothing is charged against a byte budget
-            budget.visited_items,
-            budget.omitted,
-        )
+        return budget.result()
+
+    def scan_folder(self, workspace_id: str, folder: str) -> ScanResult:
+        """The notes directly in one top-level folder, so no other folder can use up the listing's
+        limits. An absent folder raises `missing_folder`; a link or a file in its place is one
+        `unsafe_entry`, as in `scan`, and is not followed."""
+        budget = _Budget(time.monotonic() + DEADLINE_SECONDS, [], set(), flat=True)
+        root = self._root(workspace_id)
+        try:
+            with ExitStack() as stack:
+                if sys.platform == "win32":
+                    path = stack.enter_context(_open_registered_root(root)) / folder
+                    info = path.lstat()
+                else:
+                    root_fd = stack.enter_context(_open_root_fd(root))
+                    info = os.stat(folder, dir_fd=root_fd, follow_symlinks=False)
+                if _is_reparse(info) or not stat.S_ISDIR(info.st_mode):
+                    budget.reason("unsafe_entry", omitted=1)
+                elif sys.platform == "win32":
+                    stack.enter_context(_open_directory(path))
+                    self._scan_directory(path, (folder,), 1, budget)
+                else:
+                    fd = _open_dir_at(root_fd, folder)
+                    stack.callback(os.close, fd)
+                    _scan_fd(fd, (folder,), 1, budget)
+        except FileNotFoundError:
+            raise VaultError("missing_folder") from None
+        except OSError as exc:
+            raise VaultError("unreadable") from exc
+        return budget.result()
 
     def _scan_directory(
         self,
@@ -603,6 +756,40 @@ class VaultService:
         relative: tuple[str, ...],
         depth: int,
         budget: _Budget,
+    ) -> None:
+        """List `folder`, whose handle the caller holds, then what is below it, level by level: a
+        listing that stops early misses the deepest folders, not every folder after a large one.
+
+        A folder is opened again when its turn comes. `_open_directory` refuses a handle whose
+        final path is not the one asked for, so a parent swapped for a link leads nowhere."""
+        later: deque[_Below] = deque()
+        self._list_directory(folder, relative, depth, budget, later)
+        while later and not budget.stopped:
+            below = later.popleft()
+            path = folder.joinpath(*below.parts[len(relative) :])
+            try:
+                with _open_directory(path):
+                    current = path.lstat()
+                    if (
+                        _is_reparse(current)
+                        or not stat.S_ISDIR(current.st_mode)
+                        or _physical_id(current) != below.physical_id
+                    ):
+                        budget.reason("changed", omitted=1)
+                        continue
+                    self._list_directory(path, below.parts, below.depth, budget, later)
+            except VaultError:
+                budget.reason("unsafe_entry", omitted=1)
+            except OSError:
+                budget.reason("changed", omitted=1)
+
+    def _list_directory(
+        self,
+        folder: Path,
+        relative: tuple[str, ...],
+        depth: int,
+        budget: _Budget,
+        later: deque[_Below],
     ) -> None:
         if not budget.check():
             return
@@ -620,8 +807,8 @@ class VaultService:
                     # The listing itself reads no content; count what this directory still holds
                     # unvisited, bounded by the item budget so a huge folder cannot add unbounded
                     # work after the scan has already stopped. This is a lower bound, not an
-                    # exact count: entries past MAX_VISITED_ITEMS, and every entry a still-open
-                    # subfolder would have held, are never counted.
+                    # exact count: entries past MAX_VISITED_ITEMS, and every entry of a folder
+                    # whose turn never came, are never counted.
                     budget.omitted += sum(
                         1
                         for entry in itertools.islice(iterator, MAX_VISITED_ITEMS)
@@ -647,23 +834,9 @@ class VaultService:
                     budget.reason("unsafe_entry", omitted=1)
                     continue
                 if stat.S_ISDIR(info.st_mode):
-                    try:
-                        with _open_directory(child_path):
-                            current = child_path.lstat()
-                            if (
-                                _is_reparse(current)
-                                or not stat.S_ISDIR(current.st_mode)
-                                or _physical_id(current) != _physical_id(info)
-                            ):
-                                budget.reason("changed", omitted=1)
-                                continue
-                            self._scan_directory(child_path, child_parts, depth + 1, budget)
-                    except VaultError:
-                        budget.reason("unsafe_entry", omitted=1)
-                    except OSError:
-                        budget.reason("changed", omitted=1)
-                    if budget.stopped:
-                        return
+                    if budget.flat:
+                        continue
+                    later.append(_Below(child_parts, _physical_id(info), depth + 1))
                     continue
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     budget.reason("unsafe_entry", omitted=1)
@@ -724,7 +897,7 @@ class VaultService:
                     try:
                         info = lstat(item.name)
                     except OSError:
-                        continue  # gone since it was listed
+                        continue
                     rows.append(
                         (
                             item.name,
@@ -780,25 +953,8 @@ class VaultService:
             ), version
 
     def metadata(self, workspace_id: str, refs: list[str]) -> MetadataBatch:
-        if not isinstance(refs, list) or not 1 <= len(refs) <= 32:
-            raise VaultError("invalid_metadata_request")
+        private = private_metadata_refs(refs)
         refs = list(refs)
-        seen, private = set(), set()
-        for ref in refs:
-            if (
-                not isinstance(ref, str)
-                or ref in seen
-                or any(unicodedata.category(char) in {"Cc", "Cs"} for char in ref)
-                or PurePosixPath(ref).suffix.casefold() not in NOTE_SUFFIXES
-            ):
-                raise VaultError("invalid_metadata_request")
-            try:
-                safe_ref(ref)
-            except VaultError as exc:
-                if exc.code != "private_path":
-                    raise VaultError("invalid_metadata_request") from None
-                private.add(ref)
-            seen.add(ref)
         clock = time.monotonic
         budget = _PrefixBudget(clock() + DEADLINE_SECONDS, clock=clock)
         root = self._root(workspace_id)
@@ -994,12 +1150,28 @@ class VaultService:
         observe: Callable[[tuple[int, ...]], None] | None = None,
     ) -> tuple[Note, float]:
         """One open-read-close of a note and the modification time of the file it read."""
+        safe_ref(ref)
+        try:
+            with _held_root(root) as held:
+                return self._read_held(held, ref, observe=observe)
+        except OSError as exc:
+            raise VaultError("read_failed") from exc
+
+    def _read_held(
+        self,
+        held: Path | int,
+        ref: str,
+        *,
+        observe: Callable[[tuple[int, ...]], None] | None = None,
+    ) -> tuple[Note, float]:
+        """`_read_stamped` under a root that `_held_root` keeps open, so that reading many notes
+        opens and checks the folders above the vault once."""
         parts = safe_ref(ref)
         if PurePosixPath(parts[-1]).suffix.casefold() not in NOTE_SUFFIXES:
             raise VaultError("unsupported_note")
         try:
             if sys.platform == "win32":
-                with _open_ancestor_chain(root, parts[:-1]) as parent:
+                with _open_parents(cast(Path, held), parts[:-1]) as parent:
                     path = parent / parts[-1]
                     with _open_note(path) as handle:
                         before = _prefix_stamp(handle) if observe is not None else None
@@ -1009,7 +1181,7 @@ class VaultService:
                                 raise VaultError("changed", read_bytes=len(data))
                             observe(before)
             else:
-                data, modified = _read_note_at(root, parts, observe=observe)
+                data, modified = _read_note_at(cast(int, held), parts, observe=observe)
         except VaultError:
             raise
         except OSError as exc:
@@ -1024,6 +1196,7 @@ class VaultService:
             raise VaultError("invalid_encoding", read_bytes=len(data)) from exc
         frontmatter, frontmatter_error = _frontmatter(text)
         normalized_ref = PurePosixPath(*parts).as_posix()
+        links = tuple(itertools.islice(_link_targets(text), MAX_LINKS + 1))
         note = Note(
             normalized_ref,
             PurePosixPath(parts[-1]).stem,
@@ -1032,9 +1205,10 @@ class VaultService:
             len(data),
             hashlib.sha256(data).hexdigest(),
             frontmatter,
-            _link_targets(text),
+            links[:MAX_LINKS],
             frontmatter_error,
             display_metadata,
+            len(links) > MAX_LINKS,
         )
         return note, modified
 
@@ -1089,11 +1263,14 @@ class VaultService:
         scan = self._scan_root(root, expires)
         stamps: list[tuple[int, ...]] = []
         note, _ = self._read_stamped(root, ref, observe=stamps.append)
+        reasons = set(scan.partial_reasons)
+        if note.links_cut:
+            reasons.add("link_limit")
         return NoteInspection(
             note,
             self._resolve_from_index(note, _Index(scan.entries, self._platform)),
-            scan.partial,
-            scan.partial_reasons,
+            bool(reasons),
+            _reason_tuple(reasons),
             _note_version(stamps[0]),
         )
 
@@ -1122,65 +1299,63 @@ class VaultService:
         omitted = scan.omitted
         consumed = 0
         hits: list[SearchHit] = []
+        expires = time.monotonic() + deadline * READ_SHARE
         budget = Budget(expires, lambda: False, time.monotonic)
         total = len(scan.entries)
-        for position, entry in enumerate(scan.entries):
-            if time.monotonic() >= expires:
-                reasons.add("deadline")
-                omitted += total - position
-                break
-            try:
-                note = self._read_root(root, entry.ref)
-            except VaultError as exc:
-                reason: PartialReason = (
-                    "changed" if exc.code in {"missing_note", "target_busy"} else "unreadable"
-                )
-                reasons.add(reason)
-                read_bytes = exc.extra.get("read_bytes", 0)
-                if read_bytes > MAX_SCAN_BYTES - consumed:
+        with _held_root(root) as held:
+            for position, entry in enumerate(scan.entries):
+                if time.monotonic() >= expires:
+                    reasons.add("deadline")
+                    omitted += total - position
+                    break
+                try:
+                    note = self._read_held(held, entry.ref)[0]
+                except VaultError as exc:
+                    reason: PartialReason = (
+                        "changed" if exc.code in {"missing_note", "target_busy"} else "unreadable"
+                    )
+                    reasons.add(reason)
+                    read_bytes = exc.extra.get("read_bytes", 0)
+                    if read_bytes > MAX_SCAN_BYTES - consumed:
+                        reasons.add("byte_limit")
+                        omitted += total - position
+                        break
+                    consumed += read_bytes
+                    omitted += 1
+                    continue
+                if note.byte_size > MAX_SCAN_BYTES - consumed:
                     reasons.add("byte_limit")
                     omitted += total - position
                     break
-                consumed += read_bytes
-                omitted += 1
-                continue
-            if note.byte_size > MAX_SCAN_BYTES - consumed:
-                reasons.add("byte_limit")
-                omitted += total - position
-                break
-            consumed += note.byte_size
-            try:
-                span = match_span(note.text, query, budget)
-            except TimeoutError:
-                reasons.add("deadline")
-                omitted += total - position
-                break
-            if span is None:
-                continue
-            start, end = span
-            excerpt_start = max(0, start - MAX_EXCERPT_CHARS // 2)
-            hits.append(
-                SearchHit(
-                    entry.ref,
-                    note.text.count("\n", 0, start) + 1,
-                    start,
-                    end,
-                    excerpt_start,
-                    note.text[excerpt_start : excerpt_start + MAX_EXCERPT_CHARS],
-                    note.text[start:end],
-                    self._resolve_from_index(note, index),
+                consumed += note.byte_size
+                try:
+                    span = match_span(note.text, query, budget)
+                except TimeoutError:
+                    reasons.add("deadline")
+                    omitted += total - position
+                    break
+                if span is None:
+                    continue
+                start, end = span
+                excerpt_start = max(0, start - MAX_EXCERPT_CHARS // 2)
+                hits.append(
+                    SearchHit(
+                        entry.ref,
+                        note.text.count("\n", 0, start) + 1,
+                        start,
+                        end,
+                        excerpt_start,
+                        note.text[excerpt_start : excerpt_start + MAX_EXCERPT_CHARS],
+                        note.text[start:end],
+                        self._resolve_from_index(note, index),
+                    )
                 )
-            )
-            if len(hits) >= MAX_HITS:
-                reasons.add("hit_limit")
-                omitted += total - position - 1
-                break
+                if len(hits) >= MAX_HITS:
+                    reasons.add("hit_limit")
+                    omitted += total - position - 1
+                    break
         ordered = _reason_tuple(reasons)
         return SearchResult(tuple(hits), bool(ordered), ordered, consumed, omitted)
-
-    def resolve_links(self, workspace_id: str, note: Note) -> tuple[LinkResult, ...]:
-        scan = self.scan(workspace_id)
-        return self._resolve_from_index(note, _Index(scan.entries, self._platform))
 
     @staticmethod
     def _resolve_from_index(note: Note, index: _Index) -> tuple[LinkResult, ...]:
@@ -1212,48 +1387,46 @@ class VaultService:
         omitted = scan.omitted
         consumed = 0
         found: list[Backlink] = []
+        expires = time.monotonic() + deadline * READ_SHARE
         total = len(scan.entries)
-        for position, entry in enumerate(scan.entries):
-            if time.monotonic() >= expires:
-                reasons.add("deadline")
-                omitted += total - position
-                break
-            try:
-                note = self._read_root(root, entry.ref)
-            except VaultError as exc:
-                reasons.add("changed")
-                read_bytes = exc.extra.get("read_bytes", 0)
-                if read_bytes > MAX_SCAN_BYTES - consumed:
+        with _held_root(root) as held:
+            for position, entry in enumerate(scan.entries):
+                if time.monotonic() >= expires:
+                    reasons.add("deadline")
+                    omitted += total - position
+                    break
+                try:
+                    note = self._read_held(held, entry.ref)[0]
+                except VaultError as exc:
+                    reasons.add("changed")
+                    read_bytes = exc.extra.get("read_bytes", 0)
+                    if read_bytes > MAX_SCAN_BYTES - consumed:
+                        reasons.add("byte_limit")
+                        omitted += total - position
+                        break
+                    consumed += read_bytes
+                    omitted += 1
+                    continue
+                if note.byte_size > MAX_SCAN_BYTES - consumed:
                     reasons.add("byte_limit")
                     omitted += total - position
                     break
-                consumed += read_bytes
-                omitted += 1
-                continue
-            if note.byte_size > MAX_SCAN_BYTES - consumed:
-                reasons.add("byte_limit")
-                omitted += total - position
-                break
-            consumed += note.byte_size
-            for resolved in self._resolve_from_index(note, index):
-                if resolved.state == "resolved" and any(
-                    index.key(candidate) == target_key for candidate in resolved.candidates
-                ):
-                    found.append(
-                        Backlink(entry.ref, resolved.target, _link_line(note.text, resolved.target))
-                    )
+                consumed += note.byte_size
+                for resolved in self._resolve_from_index(note, index):
+                    if resolved.state == "resolved" and any(
+                        index.key(candidate) == target_key for candidate in resolved.candidates
+                    ):
+                        found.append(Backlink(entry.ref, resolved.target))
+                        break
+                else:
+                    if note.links_cut:
+                        reasons.add("link_limit")
+                if len(found) >= MAX_HITS:
+                    reasons.add("hit_limit")
+                    omitted += total - position - 1
                     break
-            if len(found) >= MAX_HITS:
-                reasons.add("hit_limit")
-                omitted += total - position - 1
-                break
         ordered = _reason_tuple(reasons)
         return BacklinkResult(tuple(found), bool(ordered), ordered, consumed, omitted)
-
-
-def _link_line(text: str, target: str) -> int:
-    at = text.find(target)
-    return text.count("\n", 0, max(at, 0)) + 1
 
 
 if sys.platform == "win32":
@@ -1724,12 +1897,12 @@ else:
             os.close(fd)
 
     def _read_note_at(
-        root: CanonicalRoot,
+        root_fd: int,
         parts: tuple[str, ...],
         *,
         observe: Callable[[tuple[int, ...]], None] | None = None,
     ) -> tuple[bytes, float]:
-        with _open_root_fd(root) as root_fd, ExitStack() as stack:
+        with ExitStack() as stack:
             parent = root_fd
             for part in parts[:-1]:
                 parent = _open_dir_at(parent, part)
@@ -1740,8 +1913,36 @@ else:
             return data, info.st_mtime
 
     def _scan_fd(folder: int, relative: tuple[str, ...], depth: int, budget: _Budget) -> None:
-        """`VaultService._scan_directory` over descriptors: the same rules and budget, each
-        entry judged by an lstat relative to the listed directory."""
+        """`VaultService._scan_directory` over descriptors: the same order, rules and budget,
+        each folder opened again from `folder` part by part, following no link."""
+        later: deque[_Below] = deque()
+        _list_fd(folder, relative, depth, budget, later)
+        while later and not budget.stopped:
+            below = later.popleft()
+            try:
+                with ExitStack() as stack:
+                    child = folder
+                    for part in below.parts[len(relative) :]:
+                        child = _open_dir_at(child, part)
+                        stack.callback(os.close, child)
+                    if _physical_id(os.fstat(child)) == below.physical_id:
+                        _list_fd(child, below.parts, below.depth, budget, later)
+                    else:
+                        budget.reason("changed", omitted=1)
+            except VaultError:
+                budget.reason("unsafe_entry", omitted=1)
+            except OSError:
+                budget.reason("changed", omitted=1)
+
+    def _list_fd(
+        folder: int,
+        relative: tuple[str, ...],
+        depth: int,
+        budget: _Budget,
+        later: deque[_Below],
+    ) -> None:
+        """`VaultService._list_directory`, each entry judged by an lstat relative to the listed
+        directory."""
         if not budget.check():
             return
         if depth >= MAX_DEPTH:
@@ -1777,21 +1978,9 @@ else:
                     budget.reason("unsafe_entry", omitted=1)
                     continue
                 if stat.S_ISDIR(info.st_mode):
-                    try:
-                        child = _open_dir_at(folder, item.name)
-                        try:
-                            if _physical_id(os.fstat(child)) == _physical_id(info):
-                                _scan_fd(child, child_parts, depth + 1, budget)
-                            else:
-                                budget.reason("changed", omitted=1)
-                        finally:
-                            os.close(child)
-                    except VaultError:
-                        budget.reason("unsafe_entry", omitted=1)
-                    except OSError:
-                        budget.reason("changed", omitted=1)
-                    if budget.stopped:
-                        return
+                    if budget.flat:
+                        continue
+                    later.append(_Below(child_parts, _physical_id(info), depth + 1))
                     continue
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     budget.reason("unsafe_entry", omitted=1)
@@ -1863,10 +2052,24 @@ def _open_ancestor_chain(
     checkpoint: Callable[[], None] | None = None,
     observe: Callable[[int], None] | None = None,
 ) -> Iterator[Path]:
+    with (
+        _open_registered_root(root, checkpoint=checkpoint, observe=observe) as path,
+        _open_parents(path, parent_parts, checkpoint=checkpoint, observe=observe) as parent,
+    ):
+        yield parent
+
+
+@contextmanager
+def _open_parents(
+    root_path: Path,
+    parent_parts: tuple[str, ...],
+    *,
+    checkpoint: Callable[[], None] | None = None,
+    observe: Callable[[int], None] | None = None,
+) -> Iterator[Path]:
+    """The folders of a note below a held root, each opened and held in turn."""
     with ExitStack() as stack:
-        current = stack.enter_context(
-            _open_registered_root(root, checkpoint=checkpoint, observe=observe)
-        )
+        current = root_path
         for part in parent_parts:
             current /= part
             if checkpoint is not None:
@@ -1878,3 +2081,18 @@ def _open_ancestor_chain(
             if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
                 raise VaultError("unsafe_path")
         yield current
+
+
+@contextmanager
+def _held_root(root: CanonicalRoot) -> Iterator[Path | int]:
+    """The vault's own folder, opened, checked and held: its path on Windows, where the held
+    handles keep it from being renamed, else its descriptor."""
+    try:
+        if sys.platform == "win32":
+            with _open_registered_root(root) as path:
+                yield path
+        else:
+            with _open_root_fd(root) as fd:
+                yield fd
+    except OSError as exc:  # `_read_held` names its own
+        raise VaultError("root_unavailable") from exc

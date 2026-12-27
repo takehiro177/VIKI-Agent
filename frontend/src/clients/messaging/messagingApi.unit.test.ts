@@ -13,7 +13,7 @@ test("test_provider_actions_are_closed_and_authenticated", async () => {
   const fetchImpl = vi.fn(async () => Response.json(connected));
   const api = createMessagingApi("synthetic-token", fetchImpl);
   expect(await api.get()).toEqual(connected);
-  expect(await api.disableMattermost()).toEqual(connected);
+  expect(await api.disable("mattermost")).toEqual(connected);
   for (const provider of ["mattermost", "slack", "discord"] as const) {
     expect(await api.enable(provider)).toEqual(connected);
     expect(await api.disable(provider)).toEqual(connected);
@@ -73,7 +73,7 @@ test.each([
 ])("invalid status shape is refused", async (reading) => {
   const api = createMessagingApi("", async () => Response.json(reading));
   await expect(api.get()).rejects.toMatchObject({ code: "invalid_response" });
-  await expect(api.disableMattermost()).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(api.disable("mattermost")).rejects.toMatchObject({ code: "invalid_response" });
 });
 
 test("stop reasons are fixed codes on Stopped only", async () => {
@@ -224,6 +224,12 @@ test("a saved provider config carries exactly its non-secret fields", async () =
   expect(await api.config()).toEqual(saved);
 });
 
+test("a provider whose settings the busy store could not give has its own source", async () => {
+  const busy = { ...emptyConfig, slack: { source: "busy", values: {} } };
+  const api = createMessagingApi("", async () => Response.json(busy));
+  expect(await api.config()).toEqual(busy);
+});
+
 test.each([
   null,
   { ...emptyConfig, extra: "unexpected" },
@@ -344,7 +350,7 @@ test("network failures, pre-aborted calls, external cancellation and timeouts ar
   const external = api.get(controller.signal).catch((value: unknown) => value);
   controller.abort();
   expect(await external).toMatchObject({ code: "cancelled" });
-  const timeout = api.disableMattermost().catch((value: unknown) => value);
+  const timeout = api.disable("mattermost").catch((value: unknown) => value);
   await vi.advanceTimersByTimeAsync(15_000);
   expect(await timeout).toMatchObject({ code: "timeout" });
 });

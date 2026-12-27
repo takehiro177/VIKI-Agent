@@ -9,7 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from tests.workspace_code.test_code_git import OID, _commit, _git, _repo, _setup, needs_git
+from tests.workspace_code.test_code_git import (
+    OID,
+    _commit,
+    _count_git,
+    _git,
+    _repo,
+    _setup,
+    needs_git,
+)
 from viki_agent import winproc
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
@@ -62,9 +70,6 @@ def _more(root: Path, text: str) -> str:
     (root / "a.txt").write_text(text, encoding="utf-8")
     _commit(root, text.strip())
     return _head(root)
-
-
-# --- select_remote -----------------------------------------------------------------------------
 
 
 @needs_git
@@ -196,8 +201,35 @@ def test_select_remote_refuses_a_mirror(tmp_path: Path) -> None:
     root, bare, git = _committed(tmp_path)
     _git(root, "config", "remote.origin.mirror", "false")
     assert select_remote(git, root, "main") == (Remote("origin", str(bare)), "ready")
-    _git(root, "config", "remote.origin.mirror", "true")
+    for spelling in ("true", "yes", "1"):
+        _git(root, "config", "remote.origin.mirror", spelling)
+        assert select_remote(git, root, "main") == (None, "unsupported")
+
+
+@needs_git
+def test_select_remote_reads_the_last_of_a_repeated_setting(tmp_path: Path) -> None:
+    root, bare, git = _committed(tmp_path)
+    _git(root, "config", "--add", "branch.main.pushRemote", "fork")
+    _git(root, "config", "--add", "branch.main.pushRemote", "origin")
+    assert select_remote(git, root, "main") == (Remote("origin", str(bare)), "ready")
+    _git(root, "config", "--add", "branch.main.pushRemote", "fork")
     assert select_remote(git, root, "main") == (None, "unsupported")
+
+
+@needs_git
+def test_select_remote_reads_the_settings_in_one_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every process costs the user time on Windows, and one action asks this several times."""
+    root, _, git = _committed(tmp_path)
+    _git(root, "config", "branch.main.remote", "origin")
+    calls = _count_git(monkeypatch)
+    assert select_remote(git, root, "main")[1] == "ready"
+    assert [next(word for word in call if word in ("config", "remote")) for call in calls] == [
+        "config",
+        "remote",
+        "remote",
+    ]
 
 
 @needs_git
@@ -235,9 +267,6 @@ def test_select_remote_refuses_an_unnameable_branch() -> None:
     assert caught.value.code == "unsupported_branch"
 
 
-# --- tracking_oid ------------------------------------------------------------------------------
-
-
 @needs_git
 def test_tracking_oid_before_and_after_a_push(tmp_path: Path) -> None:
     root, _, git = _committed(tmp_path)
@@ -267,9 +296,6 @@ def test_tracking_oid_refuses_an_unnameable_remote_or_branch() -> None:
         with pytest.raises(CodeError) as caught:
             tracking_oid(None, Path("."), remote, branch)  # type: ignore[arg-type]
         assert caught.value.code == code
-
-
-# --- remote_oid --------------------------------------------------------------------------------
 
 
 @needs_git
@@ -379,8 +405,6 @@ def test_remote_oid_refuses_an_unnameable_remote_or_branch() -> None:
             remote_oid(None, Path("."), remote, branch)  # type: ignore[arg-type]
         assert caught.value.code == code
 
-
-# --- compare_url -------------------------------------------------------------------------------
 
 GITHUB = "https://github.com/octo/repo/compare/main...feature/x?quick_pull=1"
 GITLAB = (
@@ -506,9 +530,6 @@ def test_compare_url_percent_encodes_the_gitlab_branch_only() -> None:
     assert compare_url("https://github.com/o/r", "feature/a", "release/1") == (
         "https://github.com/o/r/compare/release/1...feature/a?quick_pull=1"
     )
-
-
-# --- github_repo -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

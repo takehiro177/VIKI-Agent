@@ -213,7 +213,7 @@ class Rig:
         }
         post.update(changes)
         self.http.posts[post["id"]] = dict(post)
-        self.incoming.put_nowait({**post, "_fresh_cutoff_ms": 1000})
+        self.incoming.put_nowait(dict(post))
         return post
 
     async def start(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -363,13 +363,23 @@ async def test_rest_confirmation_rejects_changed_posts(rig: Rig, change: str) ->
     assert candidate["id"] in rig.http.reads and rig.created.empty()
 
 
+async def test_a_link_preview_added_meanwhile_keeps_the_message(rig: Rig) -> None:
+    preview = {"embeds": [{"type": "opengraph", "url": "https://example.com"}]}
+    first = rig.post("!viki status", metadata={})
+    rig.http.posts[first["id"]]["metadata"] = preview
+    assert "ready" in (await take(rig.http.sent))[0]
+    rig.post("Read https://example.com", metadata=preview)
+    await take(rig.created)
+    assert await take(rig.drivers[-1].sent) == "Read https://example.com"
+
+
 async def test_input_boundary_busy_commands_dedup_and_threads(rig: Rig) -> None:
     root = "t" * 26
     post = rig.post("x" * 8192, root_id=root)
     actor = await take(rig.created)
     driver = rig.drivers[-1]
     assert len(await take(driver.sent)) == 8192
-    rig.incoming.put_nowait({**post, "_fresh_cutoff_ms": 1000})
+    rig.incoming.put_nowait(dict(post))
     busy = rig.post("Busy must not queue")
     message, thread = await take(rig.http.sent)
     assert "busy" in message and thread == busy["id"]
@@ -525,7 +535,9 @@ async def test_full_input_mutation_disarms_before_runner(rig: Rig) -> None:
 
 
 @pytest.mark.parametrize("cap", ["cards", "dedup", "actors"])
-async def test_counters_fail_closed_at_exact_limits(rig: Rig, cap: str) -> None:
+async def test_counters_fail_closed_at_exact_limits(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, cap: str
+) -> None:
     _, driver = await rig.chat()
     if cap == "cards":
         for index in range(8):
@@ -539,13 +551,22 @@ async def test_counters_fail_closed_at_exact_limits(rig: Rig, cap: str) -> None:
         async with asyncio.timeout(0.05):
             await rig.bot._stopped.wait()
     else:
-        rig.bot._actor_count = 16
+        monkeypatch.setattr(module, "MAX_ACTORS", 0)
         rig.post("!viki new")
         await take(rig.http.sent)
-        rig.post("Seventeenth allocation")
+        rig.post("One conversation too many")
         async with asyncio.timeout(0.05):
             await rig.bot._stopped.wait()
     assert not rig.bot._armed
+
+
+async def test_new_conversations_one_after_another_do_not_stop_the_bot(rig: Rig) -> None:
+    for _ in range(module.MAX_ACTORS + 1):
+        own, _driver = await rig.chat()
+        rig.post("!viki new")
+        assert "new conversation" in (await take(rig.http.sent))[0]
+        assert rig.manager.get(own.session_id) is None
+    assert rig.bot._armed
 
 
 async def test_encoded_output_count_includes_inflight(rig: Rig) -> None:
@@ -1025,7 +1046,7 @@ async def test_bounded_input_includes_rest_inflight_and_cleans_up(
         before = rig.bot._input_bytes
         assert before > 100_000 if cap == "bytes" else before > 0
         # An in-flight duplicate retains no second job, prompt slot or REST request.
-        rig.incoming.put_nowait({**first, "_fresh_cutoff_ms": 1000})
+        rig.incoming.put_nowait(dict(first))
         await checkpoint()
         assert rig.bot._input_count == 1 and rig.bot._input_bytes == before
         count = 3 if cap == "bytes" else 32

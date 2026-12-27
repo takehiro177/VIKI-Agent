@@ -48,17 +48,15 @@ def _two_question_item() -> dict[str, Any]:
 
 
 def _unfence(post: str) -> str:
-    assert post.startswith("```text\n") and post.endswith("\n```")
-    return post[len("```text\n") : -len("\n```")]
+    opener = re.match(r"```(text)?\n", post)  # Slack's block names no language
+    assert opener and post.endswith("\n```")
+    return post[opener.end() : -len("\n```")]
 
 
 def _part_body(part: str) -> str:
-    """The chunk inside one `Part X of Y` ```text post, as `render` produces it."""
+    """The chunk inside one `Part X of Y` block, as `render` produces it."""
     part = re.sub(r"^Part \d+ of \d+\n", "", part)
     return _unfence(part)
-
-
-# --- question_post ----------------------------------------------------------------------------
 
 
 def test_question_post_title_desktop_vs_own() -> None:
@@ -97,6 +95,18 @@ def test_question_post_formats_header_options_and_multi_select() -> None:
             "  Pick one or more.",
         ]
     )
+
+
+def test_question_post_says_an_option_has_a_preview() -> None:
+    options = [{**_option("Two columns"), "preview": "+--+\n|  |"}, _option("One column")]
+    body = _unfence(
+        question_cards.question_post(_item([_question(options=options)]), desktop=False)
+    )
+    assert body.split("\n")[2:] == [
+        "  1. Two columns",
+        "     Has a preview: see it in VIKI Agent.",
+        "  2. One column",
+    ]
 
 
 def test_question_post_no_questions() -> None:
@@ -252,9 +262,6 @@ def test_pick_answers_none_for_malformed_items(item: object) -> None:
     assert question_cards.pick_answers(item, "1") is None
 
 
-# --- pickable ------------------------------------------------------------------------------------
-
-
 def test_pickable_true_for_a_normal_item() -> None:
     assert question_cards.pickable(_two_question_item()) is True
 
@@ -270,9 +277,6 @@ def test_pickable_false_when_a_question_has_no_options() -> None:
 def test_pickable_false_when_question_texts_repeat() -> None:
     item = _item([_question(question="Same"), _question(question="Same")])
     assert question_cards.pickable(item) is False
-
-
-# --- pick_answers --------------------------------------------------------------------------------
 
 
 def test_pick_answers_single_question() -> None:

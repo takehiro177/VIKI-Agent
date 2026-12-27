@@ -316,7 +316,6 @@ async def test_turn_closing_while_the_next_one_starts() -> None:
     ]
     assert delay == 5.0
 
-    # The next turn keeps its own status reply.
     assert (await rig.step(20.0))[0] == [("typing", THREAD), ("create", "line 1", THREAD)]
 
 
@@ -469,3 +468,48 @@ def test_constants() -> None:
     assert mattermost_progress.STATUS_INTERVAL_S == 20.0
     assert mattermost_progress.TYPING_INTERVAL_S == 5.0
     assert (MAX_TYPING_CALLS, MAX_SEEN, MAX_CLOSING) == (360, 8, 4)
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_finish_makes_one_edit_that_ends_the_status_reply(ended: bool) -> None:
+    rig = Rig()
+    rig.progress.turn_started(THREAD, PROMPT)
+    await rig.step()
+    assert ("create", "line 1", THREAD) in (await rig.step(20.0))[0]
+    if ended:  # The turn is over, but its own closing edit has not been made yet.
+        rig.progress.turn_ended("done", "Done line")
+    await rig.progress.finish("Stopped line")
+    assert rig.http.take() == [("edit", status_id(), "Done line" if ended else "Stopped line")]
+
+
+async def test_finish_makes_the_closing_edit_a_stop_cut_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = Rig()
+    rig.progress.turn_started(THREAD, PROMPT)
+    await rig.step()
+    await rig.step(20.0)
+    rig.progress.turn_ended("done", "Done line")
+    held = asyncio.Event()
+
+    async def hang(*_: object) -> None:
+        held.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.http, "edit", hang)
+        rig.progress.start()
+        await held.wait()
+        rig.progress.stop()
+        await asyncio.sleep(0)
+    await rig.progress.finish("Stopped line")
+    assert ("edit", status_id(), "Done line") in rig.http.take()
+
+
+async def test_finish_calls_nothing_without_a_status_reply() -> None:
+    rig = Rig()
+    await rig.progress.finish("Stopped line")
+    rig.progress.turn_started(THREAD, PROMPT)
+    await rig.step()
+    await rig.progress.finish("Stopped line")
+    assert rig.http.take() == []

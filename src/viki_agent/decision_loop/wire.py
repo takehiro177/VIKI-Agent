@@ -105,8 +105,6 @@ from viki_agent.decision_loop.plan_brake import Hold
 from viki_agent.decision_loop.saved_actions import SavedRow, Shape, record_of, shape_hash
 from viki_agent.profiles.native_assets import SKILL_NAME
 
-# ---- vocabularies and limits -------------------------------------------------------------------
-
 # The wire's own vocabularies, named as types.ts names them.
 LAUNCHER_STATES = ("off", "paused", "on")
 LAUNCHER_LEVELS = ("idle", "list", "badge", "question", "nudge", "alert")
@@ -208,7 +206,7 @@ _KEY_KEYS = frozenset({"key"})
 # A stamp in ASCII digits, milliseconds optional: Python's `\d` also matches other scripts' digits.
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{3})?Z")
 _ITEM_KEY = re.compile(r"[0-9a-f]{64}")
-_REVISION = re.compile(r"[0-9a-f]{64}")  # a question proposal's revision
+_REVISION = re.compile(r"[0-9a-f]{64}")
 _QUESTION_NAME = re.compile(r"[a-z_]{1,32}")  # as decision_proposals' own name column
 _KEY = re.compile(r"[\x21-\x7e]{1,4096}")  # printable ASCII without the space
 _VERSION = re.compile(r"\d+(?:\.\d+){1,3}", re.ASCII)
@@ -266,9 +264,6 @@ class FeedbackRequest:
     value: str
     reason: str | None
     source: str
-
-
-# ---- views -------------------------------------------------------------------------------------
 
 
 def display_version(model: str | None) -> str:
@@ -590,8 +585,6 @@ def _recent_row(row: Mapping[str, object]) -> dict[str, Any]:
     return built
 
 
-# ---- learning ----------------------------------------------------------------------------------
-
 _LEARN_PLACES = 3
 _REACH_LEVELS = tuple(arbiter.START_REACH)  # "list", "badge", "nudge", "alert"
 _COST_LEVELS = tuple(arbiter.START_COSTS)  # "badge", "nudge", "alert"
@@ -823,8 +816,9 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
     `state` is "off" while Decision is off, "none" with no picture or one built for another
     scope than `scope`, else "seen". Every state has the same keys: `at` is "" and `lines` empty
     unless seen, `counts` has each of `picture.COUNTS` (0 unless seen), and `chats` is the picture's
-    own, or the watch_chats setting when there is none to show. A line keeps the page's cut on its
-    title and detail and drops with its action when `_action` does (`_picture_line`)."""
+    own, or the watch_chats setting when there is none to show. `tasks_partial` is there, and true,
+    only while some task lists were not read. A line keeps the page's cut on its title and detail
+    and drops with its action when `_action` does (`_picture_line`)."""
     if not settings.enabled:
         state = "off"
     elif picture is None or picture.scope != scope:
@@ -841,13 +835,13 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
             name: 0 if seen is None else seen.counts.get(name, 0) for name in PICTURE_COUNTS
         },
         "lines": [view for view in views if view is not None],
+        **({"tasks_partial": True} if seen is not None and seen.tasks_partial else {}),
     }
 
 
 MAX_SHADOW_COUNT = 10_000  # a saved action's shadow-week count, parse.ts's own cap
 MAX_SHADOW_EXAMPLES = 5
 SAVED_ACTION_STATES = ("shadow", "ready", "on", "retired")  # a page's saved action, types.ts's
-# The order the page lists saved actions in: the one to turn on first, the retired last.
 _SAVED_ORDER = {"ready": 0, "shadow": 1, "on": 2, "retired": 3}
 
 
@@ -948,7 +942,9 @@ def page_view(
     """The Decision page at `now`.
 
     `paused_until` and `focus_until` are stamps while later than `now`, else "". The version
-    shows the setting and the number in its model id ("" for latest and preview). `last_error`
+    shows the setting and the number in its model id ("" for latest and preview). `model.key` is
+    "saved" for every stored key; one that cannot be opened reads "saved" with the state "no_key",
+    two values every window knows. `last_error`
     is a model error code, `last_test` (when, latency_ms) of the last test that answered.
     `today.cost_usd` is `spent_micro_usd` in dollars, `today.shadow_calls` is
     `shadow_calls_today`, and `today.capped` is true exactly when `model_state` is "capped".
@@ -1064,8 +1060,9 @@ def calls_view(
 def data_summary_view(
     parts: Mapping[str, Any], *, now: datetime, key_saved: bool, key_changed_at: str | None
 ) -> dict[str, Any]:
-    """Stored data counts and bounded activity, with the key's saved state from settings. The
-    topic rows are cut to `TOPICS` plus `action_registry.MAX_NAMES`, the window's own bound."""
+    """Stored data counts and bounded activity, with the key's saved state from settings: a
+    `key_changed_at` with no `key_saved` is a stored key that cannot be opened. The topic
+    rows are cut to `TOPICS` plus `action_registry.MAX_NAMES`, the window's own bound."""
     return {
         **parts,
         "as_of": stamp(now),
@@ -1200,9 +1197,6 @@ def test_view(result: ModelReply | ModelError) -> dict[str, Any]:
     }
 
 
-# ---- question proposals ------------------------------------------------------------------------
-
-
 def _wording_text(wording: Mapping[str, object]) -> str:
     """A question's wording as its inspector shows it: JSON with sorted keys and a two-space
     indent, text outside ASCII kept as written, cut to `MAX_PROPOSAL_TEXT` keeping its newlines
@@ -1248,9 +1242,6 @@ def question_proposal_view(
     }
 
 
-# ---- change proposals ---------------------------------------------------------------------------
-
-
 def change_act_view(item: Mapping[str, object], draft: str | None) -> dict[str, Any]:
     """POST changes/{proposal_id}'s result: `item` is the acted change's Approvals inbox item,
     the shape the client's `isChangeProposalItem` takes (`changes.ChangeProposals.item`'s own
@@ -1264,9 +1255,6 @@ def change_act_view(item: Mapping[str, object], draft: str | None) -> dict[str, 
         if draft is None
         else _client_safe(draft, MAX_DRAFT_TEXT, allow_newline_tab=True),
     }
-
-
-# ---- parsers -----------------------------------------------------------------------------------
 
 
 def _refuse() -> NoReturn:
@@ -1691,8 +1679,6 @@ def parse_key(raw: object) -> str:
         _refuse()
     return key
 
-
-# ---- the shared examples -----------------------------------------------------------------------
 
 _EXAMPLE_SCOPE = "315d31aa-25ed-45a7-a4b8-5c582ce841fb"
 _EXAMPLE_KEY = "287012d26416912533449255733ff6202b794dcc9c0d7c5d825fba2494a8e906"
@@ -2232,7 +2218,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "send_uncertain",
             "report",
             "list",
-            "A message you sent may not have reached Claude Code.",
+            "A message you sent may not have arrived.",
             "Check the chat before resending. Find the message in Send history.",
             "2026-10-21T07:30:00.000Z",
             (),
@@ -2460,7 +2446,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "inform",
             "list",
             "garden-api's saved checks are running on its new commit.",
-            "Open a worktree's page in Projects, then its Checks tab, to see their output.",
+            "Open a worktree's page in Projects, then Checks, and set Run in to This folder.",
             "2026-10-21T08:10:00.000Z",
             (),
             (
@@ -2630,7 +2616,7 @@ def example_views() -> dict[str, dict[str, Any]]:
         "feedback": "right_to_hold",
     }
     held_back = (
-        {**held, "context": "2 in the inbox · Oldest 2026-10-20 10:00+00:00"},
+        {**held, "context": "2 in the inbox · Oldest 2026-10-20 10:00"},
         {
             "episode_id": "3c6418ec-4ce4-42a8-b6f3-a74dde91a050",
             "created_at": "2026-10-20T18:30:00.000Z",
@@ -2638,7 +2624,7 @@ def example_views() -> dict[str, dict[str, Any]]:
             "level": "silent",
             "reason": "routine_later",
             "why": "a routine runs soon",
-            "context": "Scheduled 2026-10-21 08:00+00:00",
+            "context": "Scheduled 2026-10-21 08:00",
             "feedback": None,
         },
     )

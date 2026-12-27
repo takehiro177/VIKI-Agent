@@ -3,6 +3,7 @@ listing and restore. Reuses `test_roots_api`'s rig (real services) and spy (gate
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -18,7 +20,9 @@ from tests.workspace_code.test_roots_api import (
     ALPHA,
     AUTH,
     BEARER,
+    HANG_GUARD_S,
     ORIGIN,
+    ROOTS,
     WS,
     WT,
     Spy,
@@ -31,6 +35,7 @@ from tests.workspace_code.test_roots_api import (
 )
 from tests.workspace_code.test_worktree_sweep import _age
 from viki_agent.code import roots_api
+from viki_agent.code.roots_api import MAX_PLAN_REQUESTS
 from viki_agent.code.worktrees import Worktree, WorktreeError
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
@@ -68,7 +73,8 @@ class CleanupSpy(Spy):
             raise self.raises
         return []
 
-    async def plan(self, *args: Any) -> list[Any]:
+    async def plan(self, *args: Any, abandoned: Any) -> list[Any]:
+        assert not await abandoned()
         await self._enter("plan", args)
         return []
 
@@ -77,7 +83,30 @@ class CleanupSpy(Spy):
         return self._worktree(WS, "b", "ready")
 
 
-# --- the gate: Bearer, Origin, ids, query, over the spy ------------------------------------------
+@pytest.mark.parametrize("wait_s", [0.01, roots_api.PLAN_WAIT_S])
+async def test_cleanup_plans_have_places_of_their_own_and_one_more_waits(
+    monkeypatch: pytest.MonkeyPatch, wait_s: float
+) -> None:
+    monkeypatch.setattr(roots_api, "PLAN_WAIT_S", wait_s)
+    spy = CleanupSpy()
+    spy.gate, spy.entered, spy.expect = asyncio.Event(), asyncio.Event(), MAX_PLAN_REQUESTS
+    transport = httpx.ASGITransport(app=_spied(spy))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        calls = [
+            asyncio.create_task(client.get(CLEANUP_URL, headers=AUTH))
+            for _ in range(MAX_PLAN_REQUESTS)
+        ]
+        await asyncio.wait_for(spy.entered.wait(), HANG_GUARD_S)
+        one_more = asyncio.create_task(client.get(CLEANUP_URL, headers=AUTH))
+        if wait_s < 1:
+            _refused(await one_more, 429, "overloaded")
+        assert (await client.get(ROOTS, headers=AUTH)).status_code == 200
+        assert one_more.done() is (wait_s < 1)
+        spy.gate.set()
+        assert all(r.status_code == 200 for r in await asyncio.gather(*calls))
+        if wait_s >= 1:
+            assert (await one_more).status_code == 200
+        assert (await client.get(CLEANUP_URL, headers=AUTH)).status_code == 200
 
 
 @pytest.mark.parametrize("url", NEW_GETS)
@@ -172,9 +201,6 @@ def test_a_non_canonical_path_id_is_404_before_the_query_or_the_body(
     assert spy.calls == []
 
 
-# --- refusals over the real services -------------------------------------------------------------
-
-
 def test_cleanup_archives_and_restore_in_an_untrusted_folder_are_409_trust_required(
     tmp_path: Path,
 ) -> None:
@@ -202,7 +228,7 @@ def test_cleanup_archives_and_restore_for_an_unknown_target_are_404(tmp_path: Pa
     _refused(restore, 404, "unknown_worktree", rig)
 
 
-@pytest.mark.parametrize("code", ["no_archive", "branch_moved", "branch_in_use"])
+@pytest.mark.parametrize("code", ["no_archive", "home_changed", "branch_moved", "branch_in_use"])
 def test_each_new_refusal_has_its_status_and_fixed_message(code: str) -> None:
     spy = CleanupSpy(WorktreeError(code))
     with TestClient(_spied(spy)) as client:
@@ -210,9 +236,6 @@ def test_each_new_refusal_has_its_status_and_fixed_message(code: str) -> None:
     error = _refused(response, 409, code)
     assert error["message"] == roots_api._MESSAGES[code]
     assert len(spy.calls) == 1
-
-
-# --- the three shapes, over the real git-backed service ------------------------------------------
 
 
 @needs_git
@@ -239,7 +262,7 @@ def test_get_cleanup_answers_the_decision_shape_for_a_fresh_worktree(tmp_path: P
         "recent",
     )
     rows, _more = rig.store.list_worktrees(100)
-    assert rows[0]["state"] == "ready"  # the dry run changed nothing
+    assert rows[0]["state"] == "ready"
 
 
 @needs_git

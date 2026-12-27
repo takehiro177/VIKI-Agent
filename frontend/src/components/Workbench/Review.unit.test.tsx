@@ -14,6 +14,7 @@ import {
 } from "../../clients/code/reviewApi";
 import type { WorktreeJson } from "../../clients/code/rootsApi";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
+import { hasUnsavedWork } from "../../state/unsavedWork";
 import { Review } from "./Review";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
@@ -379,7 +380,6 @@ describe("shown again", () => {
     rerender(view(api, false, 1));
     rerender(view(api, true, 1));
     await settle();
-    // The pending read is replaced by a fresh one, which lands whatever the user does.
     expect(reviewCalls(api)).toHaveLength(3);
     tick("a.txt");
     backRead.resolve(review({ head_oid: NEXT, entries: [text("a.txt"), text("b.txt", D2)] }));
@@ -1005,13 +1005,16 @@ describe("the commit form", () => {
     });
     await setup(api);
     tick("src/a.ts");
+    expect(hasUnsavedWork()).toBe(false);
     write("Fix a");
+    expect(hasUnsavedWork()).toBe(true);
     await click(COMMIT);
+    expect(hasUnsavedWork()).toBe(false);
     expect(ownStatus().textContent).toBe(`Committed ${NEXT.slice(0, 12)}.`);
     expect(api.review).toHaveBeenCalledTimes(2);
     expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("");
     expect(screen.queryByText("src/a.ts")).toBeNull();
-    expect(screen.getByText("0 of 1 files selected")).toBeTruthy();
+    expect(screen.getByText("0 of 1 file selected")).toBeTruthy();
     expect(screen.getByText(`Branch main at ${NEXT.slice(0, 12)}`)).toBeTruthy();
   });
 
@@ -1051,11 +1054,14 @@ describe("the commit form", () => {
       name: "Committing…",
     }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
+    const box = busy.closest("form")?.querySelector("textarea");
+    expect(box?.readOnly).toBe(true);
     fireEvent.submit(busy.closest("form") as HTMLFormElement);
     expect(api.commit).toHaveBeenCalledTimes(1);
     pending.resolve(committed());
     await settle();
     expect(screen.getByRole("button", { name: COMMIT })).toBeTruthy();
+    expect(box?.readOnly).toBe(false);
   });
 
   test("a stale refusal shows its words and the review is read again", async () => {
@@ -1080,13 +1086,13 @@ describe("the commit form", () => {
     expect(commitButton().disabled).toBe(true);
   });
 
-  test("an unknown failure has the generic words, and Refresh clears a refusal", async () => {
+  test("a commit with no answer says it may have finished, and Refresh clears the words", async () => {
     const api = stub({ commit: vi.fn().mockRejectedValue(new Error("boom")) });
     await setup(api);
     tick("src/a.ts");
     write("Fix a");
     await click(COMMIT);
-    expect(screen.getByRole("alert").textContent).toBe("That did not work. Try again.");
+    expect(screen.getByRole("alert").textContent).toMatch(/^The answer did not arrive/);
     await click("Refresh");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -1559,4 +1565,58 @@ describe("what the screen shows stays what is reviewed", () => {
     await click(COMMIT);
     expect(screen.queryByText(HOOK)).toBeNull();
   });
+});
+
+test("text typed while a commit runs stays in the box", async () => {
+  const pending = deferred<CommitJson>();
+  await setup(stub({ commit: vi.fn().mockReturnValue(pending.promise) }));
+  tick("src/a.ts");
+  write("Fix a");
+  await click(COMMIT);
+  write("The next commit");
+  pending.resolve(committed());
+  await settle();
+  expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe(
+    "The next commit",
+  );
+});
+
+test.each([
+  ["a commit", COMMIT],
+  ["an integration", "Integrate into main"],
+  ["a push", "Push main to origin"],
+])("%s that is refused still tells the page it was answered", async (_name, button) => {
+  const refuse = vi.fn().mockRejectedValue(new ReviewApiError("commit_refused"));
+  const wt = worktree();
+  noteWorktree(wt);
+  const api = stub({
+    review: vi.fn().mockResolvedValue(
+      review({
+        worktree_id: wt.worktree_id,
+        integration: integration(),
+        remote: "origin",
+        remote_state: "ready",
+      }),
+    ),
+    commit: refuse,
+    integrate: refuse,
+    push: refuse,
+  });
+  const onChanged = vi.fn();
+  render(
+    <Review
+      api={api}
+      folder={folder()}
+      initialWorktree={wt.worktree_id}
+      onOpenUrl={vi.fn()}
+      onChanged={onChanged}
+    />,
+  );
+  await settle();
+  tick("src/a.ts");
+  write("Fix a");
+
+  await click(button);
+
+  expect(onChanged).toHaveBeenCalledTimes(1);
 });

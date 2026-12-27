@@ -36,6 +36,8 @@ from viki_agent.messaging.card_runs import (
     LATEST_WORK_SQL,
     MAX_FIXES,
     CardRunError,
+    _id,
+    _live_holder,
     card_ref,
     claim_predicate,
     latest_stopped,
@@ -43,8 +45,7 @@ from viki_agent.messaging.card_runs import (
     resume_card,
     routine_holds,
 )
-from viki_agent.profiles.service import ProfileError, _decode
-from viki_agent.profiles.service import _id as profile_id
+from viki_agent.profiles.service import _decode
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault import VaultError, VaultService
 
@@ -61,26 +62,11 @@ _REVIEW_CONFLICT = (
 )
 
 
-def _id(value: object) -> str:
-    """A 36-character canonical uuid, or `CardRunError("invalid_input")`."""
-    try:
-        return profile_id(value)
-    except ProfileError:
-        raise CardRunError("invalid_input") from None
-
-
 def _review_key(value: object) -> str:
     """64 lowercase hex characters, or `CardRunError("invalid_input")`."""
     if not isinstance(value, str) or _REVIEW_KEY.fullmatch(value) is None:
         raise CardRunError("invalid_input")
     return value
-
-
-def _live_holder(connection: sqlite3.Connection, workspace_id: str, key: str) -> sqlite3.Row | None:
-    return connection.execute(
-        "SELECT run_id FROM card_runs WHERE workspace_id=? AND card_key=? AND state='live'",
-        (workspace_id, key),
-    ).fetchone()
 
 
 def _review_row(

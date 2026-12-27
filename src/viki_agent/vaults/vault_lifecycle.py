@@ -43,6 +43,7 @@ from viki_agent.vaults.vault_mutation import (
     VaultPublication,
     _revalidate_root,
     _safe_ref,
+    read_only_file,
 )
 from viki_agent.vaults.vault_operations import (
     RECOVERY_DAYS,
@@ -51,13 +52,17 @@ from viki_agent.vaults.vault_operations import (
     OperationRow,
     OperationStep,
     RecoveryStore,
+    steps_fit,
 )
 from viki_agent.vaults.vault_publication import (
     PublicationError,
     PublicationJournal,
     ResolveRoot,
+    VaultPublicationService,
     _canonical_uuid,
     _valid_hash,
+    require_same_root,
+    resolve_checked,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,6 +97,8 @@ _RECONCILED: dict[_StepState, OperationStatus] = {
     "pending": "failed",
     "diverged": "recovery_required",
 }
+# Where an archived note may go: a plain vault's folder and the starter's own.
+_ARCHIVES = frozenset({"archive", "90-archive"})
 
 
 @dataclass(frozen=True)
@@ -194,8 +201,8 @@ def _parse(
                 raise PublicationError(exc.code) from None
             if is_bot_memory_ref(path):
                 raise PublicationError("excluded_path")
-    # An archive is a move under the top-level `archive/` folder, and lands nowhere else.
-    if kind == "archive" and to is not None and to.split("/")[0].casefold() != "archive":
+    # An archive is a move under a top-level archive folder, and lands nowhere else.
+    if kind == "archive" and to is not None and to.split("/")[0].casefold() not in _ARCHIVES:
         raise PublicationError("invalid_ref")
     return _Request(cast(OperationKind, kind), ref, recovery_id, to, expected_sha256)
 
@@ -272,6 +279,7 @@ class VaultLifecycleService:
         self._native = native or VaultPublication()
         self._lease_wait_s = lease_wait_s
         self._publications = publications
+        self._saves = VaultPublicationService(publications, resolve_root, coordinator, self._native)
         # (request_sha256, outcome or refusal code) by command id, oldest first. Touched only on
         # the event loop.
         self._receipts: dict[str, tuple[str, OperationOutcome | str]] = {}
@@ -476,8 +484,15 @@ class VaultLifecycleService:
         # The root checks apply's lease runs first, so a preview refuses as apply would, a
         # volume of an unsupported type included.
         _revalidate_root(root)
-        self._require_clear(root, request.paths)
-        return self._draft(root, request)
+        # Apply cleans up after a published save first; a preview writes nothing.
+        self._require_clear(root, request.paths, published=True)
+        draft = self._draft(root, request)
+        # Apply's verified open checks this last, once the draft stands.
+        if request.ref is not None and read_only_file(
+            os.lstat(root.path.joinpath(*request.ref.split("/")))
+        ):
+            raise MutationError("read_only_target")
+        return draft
 
     def _apply_held(
         self,
@@ -488,6 +503,9 @@ class VaultLifecycleService:
         lease: MutationLease,
     ) -> OperationOutcome:
         self._require_same_root(root)
+        self.require_writable(root.workspace_id)
+        for path in request.paths:
+            self._saves.clean_up_last_save(root, path, lease)
         self._require_clear(root, request.paths)
         draft = self._draft(root, request)
         data = draft.data
@@ -724,6 +742,8 @@ class VaultLifecycleService:
         else:
             assert request.ref is not None
             steps.append(OperationStep(n, "move", request.ref, request.to, post, post, None))
+        if not steps_fit(steps):
+            raise PublicationError("path_too_long")
         return _Draft(tuple(steps), source, data)
 
     def _step_state(self, root: OrdinaryMutationRoot, step: OperationStep) -> _StepState:
@@ -806,14 +826,17 @@ class VaultLifecycleService:
                 raise MutationError("unsafe_parent")
         return []
 
-    def _require_clear(self, root: OrdinaryMutationRoot, paths: tuple[str, ...]) -> None:
+    def _require_clear(
+        self, root: OrdinaryMutationRoot, paths: tuple[str, ...], *, published: bool = False
+    ) -> None:
+        """Refuse while a save's row names one of `paths`; `published` lets a landed save's pass."""
         self.require_writable(root.workspace_id)
         # `OperationJournal.plan` does not read `vault_publications`: a save stuck on a path an
         # operation then moved would later recover against the wrong name.
         held = {path.casefold() for path in paths}
         if any(
-            row.workspace_id == root.workspace_id and row.ref.casefold() in held
-            for row in self._publications.list_pending()
+            row.ref.casefold() in held and not (published and row.state == "published")
+            for row in self._publications.list_pending(root.workspace_id)
         ):
             raise PublicationError("publication_busy")
 
@@ -825,15 +848,7 @@ class VaultLifecycleService:
     def _resolve_checked(
         self, workspace_id: str, policy_revision: int, physical_id: str
     ) -> OrdinaryMutationRoot:
-        root = self._resolve_root(workspace_id, policy_revision, physical_id)
-        if (
-            root.workspace_id != workspace_id
-            or root.policy_revision != policy_revision
-            or root.physical_id != physical_id
-        ):
-            raise PublicationError("workspace_changed")
-        return root
+        return resolve_checked(self._resolve_root, workspace_id, policy_revision, physical_id)
 
     def _require_same_root(self, root: OrdinaryMutationRoot) -> None:
-        if self._resolve_checked(root.workspace_id, root.policy_revision, root.physical_id) != root:
-            raise PublicationError("workspace_changed")
+        require_same_root(self._resolve_root, root)

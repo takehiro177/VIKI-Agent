@@ -3,9 +3,9 @@
  *
  * It holds the same React nodes as the docked rail — the session list, agents, VIKI's header,
  * the gates, routines and tiles — so nothing is dropped because a rail is not on screen. The
- * drawer is opened only by its own top-bar toggle, one at a time, and App closes it on anything
- * that takes the user elsewhere (a row opened, forked or closed, a gate picked, a file opened,
- * search opened, or the window growing until that rail docks again).
+ * drawer is opened by its own top-bar toggle or by App, one at a time, and App closes it on
+ * anything that takes the user elsewhere (a row opened, forked or closed, a gate picked, a file
+ * opened, search opened, or the window growing until that rail docks again).
  *
  * Rules:
  * - Closed renders nothing. `useModalFocus` is still called, unconditionally and with

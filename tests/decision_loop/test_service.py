@@ -42,7 +42,15 @@ from tests.decision_loop.fakes import (
 )
 from viki_agent.automation.brief import InboxFacts, TaskFacts, TaskItem, TickedFile, VaultFacts
 from viki_agent.automation.routines import stamp
-from viki_agent.decision_loop import arbiter, detectors, improve, learning, playbook, wire
+from viki_agent.decision_loop import (
+    arbiter,
+    detectors,
+    improve,
+    learning,
+    playbook,
+    second_looks,
+    wire,
+)
 from viki_agent.decision_loop.agenda import CallWrite, DecisionAgenda, ItemWrite
 from viki_agent.decision_loop.changes import change_draft
 from viki_agent.decision_loop.contracts import (
@@ -57,6 +65,7 @@ from viki_agent.decision_loop.contracts import (
     PROJECT_PLANS,
     QUESTION_LIMIT,
     SECOND_LOOK_WINDOW,
+    SECOND_LOOKS,
     ActionSpec,
     Answer,
     CallBody,
@@ -228,7 +237,7 @@ class Rig:
             clock=self.clock,
             attended=lambda: True,
             history_for=self.history,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
         )
         active = SimpleNamespace(
             workspace=SimpleNamespace(workspace_id=scope, kind=kind, persistent=True),
@@ -248,7 +257,7 @@ class Rig:
             self.presence,
             self.settings,
             now=self.clock.wall,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
             seats=seats,
             checks=checks,
             inbox=inbox,
@@ -282,6 +291,11 @@ def task(text: str, due: date = TODAY) -> TaskItem:
     return TaskItem(ref=TASKS, line=1, text=text, due=due, tags=())
 
 
+def key_of(text: str) -> str:
+    """The item key of a task due today."""
+    return item_key("tasks_due", TASKS, f"{TODAY.isoformat()} {text}")
+
+
 def observation(*items: TaskItem, inbox: int = 0, ticked: tuple[str, ...] = ()) -> Observation:
     """The active vault workspace with these tasks due and `inbox` fresh captures, too few for the
     rules to bring up; each tasks file in `ticked` holds five ticked tasks, archived as
@@ -307,7 +321,7 @@ async def decided(rig: Rig) -> tuple[ItemRecord, ItemRecord]:
     """One cycle on the rules: a task due today, listed, and a fresh capture, held back."""
     rig.observation = observation(task(SEEDLINGS), inbox=1)
     await rig.engine.recheck()
-    listed = rig.agenda.item(SCOPE, item_key("tasks_due", TASKS, SEEDLINGS))
+    listed = rig.agenda.item(SCOPE, key_of(SEEDLINGS))
     held = rig.agenda.item(SCOPE, item_key("inbox", SCOPE))
     assert listed is not None and (listed.level, listed.state) == ("list", "open")
     assert held is not None and (held.level, held.state) == ("silent", "open")
@@ -451,7 +465,7 @@ def recorded(
         timing="now",
         work="none",
         reason="rules:due_or_overdue" if p is None else f"model:{level}",
-        item_key=item_key("tasks_due", TASKS, what),
+        item_key=key_of(what),
         model=None if p is None else MODEL_IDS["pinned"],
         answers_json=(
             None if p is None else encode_answers(answers or {}, shadow=shadow, trial=trial)
@@ -478,15 +492,12 @@ def at_start(block: Mapping[str, Any]) -> bool:
     return all(row["now"] == row["start"] for row in rows)
 
 
-# ---- the launcher ------------------------------------------------------------------------------
-
-
 async def test_open_launcher_runs_a_cycle_first(rig: Rig) -> None:
     rig.observation = observation(task(SEEDLINGS))
     before = await rig.service.launcher()
     assert (before["items"], before["checked_at"], before["glow"]) == ([], None, 0)
     view = await rig.service.open_launcher()
-    key = item_key("tasks_due", TASKS, SEEDLINGS)
+    key = key_of(SEEDLINGS)
     assert [(item["item_key"], item["level"]) for item in view["items"]] == [(key, "list")]
     assert whats(view) == ["A task is due today."]
     assert (view["state"], view["level"], view["open"], view["count"]) == ("on", "list", 1, 0)
@@ -514,7 +525,6 @@ async def test_the_launcher_lists_what_the_owner_should_see_now(rig: Rig) -> Non
     assert (view["level"], view["count"], view["open"]) == ("question", 1, 2)
     assert (await rig.service.page())["status"]["open"] == 2
 
-    # At its time the deferred item shows, here at its own level, a badge.
     rig.clock.advance(timedelta(hours=1).total_seconds())
     view = await rig.service.launcher()
     assert sorted(whats(view)) == ["Later", "Listed", "While typing"]
@@ -639,7 +649,7 @@ async def test_a_chat_only_workspace_takes_no_proposal(tmp_path: Path) -> None:
 
 async def test_presence_wakes_the_engine_on_a_change(rig: Rig) -> None:
     await rig.service.presence(WINDOW, looking_at(note=(SCOPE, TASKS)))
-    await rig.service.presence(WINDOW, looking_at(note=(SCOPE, TASKS)))  # nothing changed
+    await rig.service.presence(WINDOW, looking_at(note=(SCOPE, TASKS)))
     await rig.service.presence(WINDOW, looking_at(chat=CHAT))
     assert rig.engine.wakes == ["context", "context"]
 
@@ -654,15 +664,12 @@ async def test_launcher_review(rig: Rig) -> None:
 
     view = await rig.service.feedback(held(last_week[0], "right_to_hold"))
     assert view["review"] == {"due": True, "count": 1}
-    await rig.service.preference("review_seen", None)  # Skip this week
+    await rig.service.preference("review_seen", None)
     assert (await rig.service.launcher())["review"] == {"due": False, "count": 1}
 
     # Next week's check holds this week's decision, and the skip was last week's.
     rig.clock.advance(WEEK.total_seconds())
     assert (await rig.service.launcher())["review"] == {"due": True, "count": 1}
-
-
-# ---- feedback ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -721,7 +728,7 @@ async def test_feedback_on_a_held_back_episode_labels_it_alone(rig: Rig, value: 
     ]
     view = await rig.service.feedback(held(held_back.episode_id, value))
     assert [item["item_key"] for item in view["items"]] == [listed.item_key]
-    assert view["review"] == {"due": False, "count": 0}  # nothing left to check
+    assert view["review"] == {"due": False, "count": 0}
     row = episode(rig, held_back.episode_id)
     assert (row["feedback"], row["feedback_source"]) == (value, "page")
     found = rig.agenda.item(SCOPE, held_back.item_key)
@@ -733,7 +740,7 @@ async def test_feedback_on_a_held_back_episode_labels_it_alone(rig: Rig, value: 
 async def test_feedback_refusals_change_nothing(rig: Rig) -> None:
     listed, held_back = await decided(rig)
     refusals = [
-        (shown(item_key("tasks_due", TASKS, "Not a task"), "useful"), "unknown_item"),
+        (shown(key_of("Not a task"), "useful"), "unknown_item"),
         (shown(listed.item_key, "missed"), "not_applicable"),  # a held value on a shown item
         (shown(held_back.item_key, "useful"), "not_applicable"),  # a shown value on a held one
         (held(listed.episode_id, "right_to_hold"), "not_applicable"),
@@ -753,7 +760,6 @@ async def test_feedback_refusals_change_nothing(rig: Rig) -> None:
         assert rig.agenda.item(SCOPE, found.item_key) == found
     assert rig.engine.wakes == []
 
-    # A closed item takes no more feedback.
     await rig.service.feedback(shown(listed.item_key, "useful"))
     with pytest.raises(DecisionLoopError) as closed:
         await rig.service.feedback(shown(listed.item_key, "wrong"))
@@ -826,9 +832,6 @@ async def test_useful_closes_an_allowed_item_whose_mission_vikis_start_holds(rig
     assert episode(rig, offer.episode_id)["feedback"] == "useful"
 
 
-# ---- page events, reports and preferences ------------------------------------------------------
-
-
 async def test_observe_stamps_items_and_their_episodes(rig: Rig) -> None:
     listed, held_back = await decided(rig)
     # The most keys one observe takes, as many as the launcher lists: the first and the last
@@ -849,7 +852,7 @@ async def test_observe_stamps_items_and_their_episodes(rig: Rig) -> None:
     row = episode(rig, listed.episode_id)
     assert (item_row["opened_at"], row["opened_at"], row["acted_at"]) == (later, later, later)
     assert item_row["state"] == "open"  # acting on an item is no feedback
-    assert episode(rig, held_back.episode_id)["opened_at"] is None  # held back: no page event
+    assert episode(rig, held_back.episode_id)["opened_at"] is None
     with pytest.raises(DecisionLoopError) as refused:
         await rig.service.observe("dismissed", [listed.item_key])
     assert refused.value.code == "invalid_request"
@@ -872,7 +875,8 @@ async def test_reports_and_preferences_answer_the_page(rig: Rig) -> None:
     assert (await rig.service.page())["muted"] == ["tasks_due"]
     assert (await rig.service.preference("unmute", "tasks_due"))["muted"] == []
     await rig.service.preference("review_seen", None)
-    assert rig.store.review_seen_at(SCOPE) == WALL
+    stored = {row["name"]: row["value"] for row in rig.rows("decision_preferences")}
+    assert stored["review_seen"] == stamp(WALL)
     refusals = (
         ("unmute", None),
         ("review_seen", "inbox"),
@@ -889,7 +893,7 @@ async def test_reports_and_preferences_answer_the_page(rig: Rig) -> None:
 async def test_page_counts_the_day(rig: Rig) -> None:
     listed, held_back = await decided(rig)
     midnight = datetime.combine(TODAY, time()).astimezone()
-    other = item_key("tasks_due", TASKS, "Another task")
+    other = key_of("Another task")
     calls = rig.agenda.record_call
     item_newest = calls(
         SCOPE, kept_call(listed.item_key, held_back=1, tokens=200), midnight + timedelta(minutes=2)
@@ -989,7 +993,7 @@ async def test_today_counts_beyond_twenty_calls(rig: Rig) -> None:
     assert (page["today"]["model_calls"], page["today"]["tokens"]) == (2, tokens)
     held_back_today = page["privacy"]["held_back_today"]
 
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     for n in range(MAX_CALLS):  # later requests today, the first one in the shadow
         rig.agenda.record_call(
             SCOPE, kept_call(listed, held_back=1, tokens=10), WALL + timedelta(minutes=n + 1)
@@ -1010,9 +1014,6 @@ async def test_today_counts_beyond_twenty_calls(rig: Rig) -> None:
     assert page["today"]["tokens"] == tokens + 10 * MAX_CALLS
     assert page["today"]["shadow_calls"] == 1
     assert page["privacy"]["held_back_today"] == held_back_today + MAX_CALLS
-
-
-# ---- the key -----------------------------------------------------------------------------------
 
 
 async def test_save_remove_and_test_the_key(rig: Rig) -> None:
@@ -1047,7 +1048,19 @@ async def test_save_remove_and_test_the_key(rig: Rig) -> None:
     assert rig.keys.load() is None and rig.engine.wakes == ["change", "change"]
 
 
-# ---- the Context tab ---------------------------------------------------------------------------
+async def test_a_stored_key_that_does_not_open_reads_saved_without_a_key(rig: Rig) -> None:
+    """Two values every window can read: the row then offers Remove, and Data keeps its date."""
+    await rig.service.save_key(KEY)
+    with rig.state._connection(write=True) as connection:
+        connection.execute("UPDATE decision_key SET body=?", (b"not sealed here",))
+    assert rig.keys.status() == "unreadable"
+    page = await rig.service.page()
+    assert (page["model"]["key"], page["model"]["state"]) == ("saved", "no_key")
+    data = await rig.service.data()
+    assert data["key"] == {"saved": False, "updated": rig.keys.changed_at()}
+    assert data["key"]["updated"] is not None
+    page = await rig.service.remove_key()
+    assert (page["model"]["key"], page["model"]["state"]) == ("missing", "no_key")
 
 
 async def test_calls_and_one_call_in_detail(rig: Rig) -> None:
@@ -1131,7 +1144,7 @@ async def test_an_answer_its_question_cannot_word_is_left_out(rig: Rig) -> None:
     """A stored call whose answers read back but give a question an answer of the wrong shape
     (a body written wrong, never a cycle's own) shows its other answers: a score answer to a
     yes/no question, or to an own question, which has no playbook entry of its own."""
-    kept = kept_call(item_key("tasks_due", TASKS, SEEDLINGS), held_back=0, tokens=10)
+    kept = kept_call(key_of(SEEDLINGS), held_back=0, tokens=10)
     score = ScoreAnswer(2.0, 0.9, {2: 0.9, 1: 0.1})
     answers = {"goal_link": NoulAnswer(0.9), "news": score, "worth_note": score}
     body = replace(kept.body, answers_json=encode_answers(answers))
@@ -1140,9 +1153,6 @@ async def test_an_answer_its_question_cannot_word_is_left_out(rig: Rig) -> None:
     assert detail["questions"] == [
         {"name": "goal_link", "label": "Linked to a goal?", "answer": "Yes, 0.90"}
     ]
-
-
-# ---- missions ----------------------------------------------------------------------------------
 
 
 def holding(use: float, *, status: str = "allowed", reset: int = 2 * 3600) -> dict[str, object]:
@@ -1161,7 +1171,7 @@ def holding(use: float, *, status: str = "allowed", reset: int = 2 * 3600) -> di
 
 async def test_the_page_names_the_plan_brake_while_it_holds(rig: Rig) -> None:
     ends = {"until": "2026-10-21T11:00:00.000Z"}
-    assert (await rig.service.page())["missions"]["hold"] is None  # a reading far below
+    assert (await rig.service.page())["missions"]["hold"] is None
     rig.reading = None  # none yet this launch: held, with no end to name
     assert (await rig.service.page())["missions"]["hold"] == {"until": None}
     assert (await rig.service.missions())["hold"] == {"until": None}
@@ -1403,6 +1413,23 @@ async def test_the_page_counts_todays_project_plans_apart(rig: Rig) -> None:
 def plan_trigger(block: Mapping[str, Any], candidate: str) -> dict[str, Any]:
     (row,) = [row for row in block["project_plans"] if row["candidate"] == candidate]
     return row
+
+
+async def test_two_try_agains_at_once_both_count(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each restarts its own type, however their reads and writes overlap."""
+    both = threading.Barrier(2)
+    restarted = second_looks.restarted
+
+    def together(held: object, **changes: Any) -> dict[str, dict[str, str]]:
+        # A request that waits for the other's write never meets it here.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(0.5)
+        return restarted(held, **changes)
+
+    monkeypatch.setattr(second_looks, "restarted", together)
+    await asyncio.gather(*(rig.service.preference("try_again", look) for look in SECOND_LOOKS))
+    stored = str(rig.store.get_json(SCOPE, "second_looks"))
+    assert [look for look in SECOND_LOOKS if look not in stored] == []
 
 
 async def test_learning_shows_project_plans_and_try_again_restarts_them(rig: Rig) -> None:
@@ -1821,7 +1848,7 @@ async def test_the_owner_starts_and_stops_missions(rig: Rig) -> None:
 
     # Only an open item of the scope takes a start.
     with pytest.raises(DecisionLoopError) as unknown:
-        await rig.service.start_mission(item_key("tasks_due", TASKS, "Not a task"), "prepare")
+        await rig.service.start_mission(key_of("Not a task"), "prepare")
     assert unknown.value.code == "unknown_item"
     await rig.service.feedback(shown(listed.item_key, "useful"))
     with pytest.raises(DecisionLoopError) as closed:
@@ -1842,8 +1869,6 @@ async def test_the_launcher_counts_vikis_chats_whose_plan_waits(rig: Rig) -> Non
     actor.emit(RequestAnswered(tool_use_id="plan-1"))
     assert (await rig.service.launcher())["plans_waiting"] == 0
 
-
-# ---- seats -------------------------------------------------------------------------------------
 
 ROUTINE = "00000000-0000-4000-8000-0000000000f1"
 RIVAL = "00000000-0000-4000-8000-0000000000f2"
@@ -1908,7 +1933,7 @@ async def test_the_owner_starts_a_seat_past_the_brake_and_quiet_hours_but_not_th
     host = seat_host(seat(), newest={ROUTINE: run}, team=SeatTeam(1, 1, ()))
     async with seated(tmp_path, host) as rig:
         rig.reading = holding(0.99)
-        assert (await rig.service.missions())["hold"] is not None  # the brake holds
+        assert (await rig.service.missions())["hold"] is not None
         now = rig.clock.wall().astimezone()
         rig.values["notifications.quiet_start"] = (now - timedelta(hours=1)).strftime("%H:%M")
         rig.values["notifications.quiet_end"] = (now + timedelta(hours=1)).strftime("%H:%M")
@@ -1994,7 +2019,7 @@ async def test_the_seat_routes_need_a_port(tmp_path: Path) -> None:
                 await route(ROUTINE)
             assert refused.value.code == "unavailable"
         assert (await rig.service.stop_missions())["team"] == {"today": 0, "limit": 4, "running": 0}
-        assert rig.engine.wakes == ["mission"]  # Stop all alone
+        assert rig.engine.wakes == ["mission"]
     finally:
         await asyncio.wait_for(rig.engine.stop(), HANG_GUARD_S)
 
@@ -2028,8 +2053,6 @@ async def test_stop_seat_and_stop_all_interrupt_seat_runs(tmp_path: Path) -> Non
         assert ("stop_all",) in host.calls
         assert rig.engine.wakes == ["mission"] * 3
 
-
-# ---- saved checks ------------------------------------------------------------------------------
 
 FOLDER = "00000000-0000-4000-8000-0000000000e5"
 HEAD = "a" * 40
@@ -2109,7 +2132,7 @@ async def test_a_run_that_starts_no_check_is_busy_and_a_refusal_wakes_nothing(
         check_item(rig)
         with pytest.raises(DecisionLoopError) as busy:
             await rig.service.run_checks(FOLDER)
-        assert busy.value.code == "busy" and len(check_starts(host)) == 1  # nothing retried
+        assert busy.value.code == "busy" and len(check_starts(host)) == 1
         host.refuse = "not_applicable"  # the port saw the commit move
         with pytest.raises(DecisionLoopError) as moved:
             await rig.service.run_checks(FOLDER)
@@ -2122,7 +2145,7 @@ async def test_the_owner_runs_checks_past_quiet_hours_and_the_brake(tmp_path: Pa
     async with checked(tmp_path, host) as rig:
         check_item(rig)
         rig.reading = holding(0.99)
-        assert (await rig.service.missions())["hold"] is not None  # the brake holds
+        assert (await rig.service.missions())["hold"] is not None
         now = rig.clock.wall().astimezone()
         rig.values["notifications.quiet_start"] = (now - timedelta(hours=1)).strftime("%H:%M")
         rig.values["notifications.quiet_end"] = (now + timedelta(hours=1)).strftime("%H:%M")
@@ -2189,7 +2212,7 @@ async def test_the_check_routes_need_a_port(tmp_path: Path) -> None:
                 await route(FOLDER)
             assert refused.value.code == "unavailable"
         assert (await rig.service.stop_missions())["checks"] is None
-        assert rig.engine.wakes == ["mission"]  # Stop all alone
+        assert rig.engine.wakes == ["mission"]
     finally:
         await asyncio.wait_for(rig.engine.stop(), HANG_GUARD_S)
 
@@ -2249,8 +2272,6 @@ async def test_the_missions_block_shows_checks_only_where_they_run(tmp_path: Pat
         assert threading.get_ident() not in host.threads
 
 
-# ---- inbox suggestions -------------------------------------------------------------------------
-
 TRIAGE = item_key("inbox_triage", SCOPE, "the inbox as listed")
 
 
@@ -2293,7 +2314,7 @@ async def test_the_owner_suggests_only_for_an_open_waiting_item(
         assert triage_starts(host) == [("start", SCOPE, TRIAGE)]
         assert rig.engine.wakes == ["mission"]
         assert rig.rows("decision_missions") == []  # the suggester's run, never a mission
-        assert threads and threading.get_ident() not in threads  # read in a worker thread
+        assert threads and threading.get_ident() not in threads
 
         # Allowed lets the user's click through too, and so does a protected vault: its plans
         # (prepare) are allowed.
@@ -2308,7 +2329,7 @@ async def test_the_owner_suggests_past_quiet_hours_and_the_brake(tmp_path: Path)
     async with suggesting(tmp_path, host) as rig:
         triage_item(rig)
         rig.reading = holding(0.99)
-        assert (await rig.service.missions())["hold"] is not None  # the brake holds
+        assert (await rig.service.missions())["hold"] is not None
         now = rig.clock.wall().astimezone()
         rig.values["notifications.quiet_start"] = (now - timedelta(hours=1)).strftime("%H:%M")
         rig.values["notifications.quiet_end"] = (now + timedelta(hours=1)).strftime("%H:%M")
@@ -2382,7 +2403,7 @@ async def test_the_hosts_refusals_pass_through_and_wake_nothing(tmp_path: Path) 
             with pytest.raises(DecisionLoopError) as refused:
                 await rig.service.suggest_inbox(TRIAGE)
             assert refused.value.code == code
-        assert len(triage_starts(host)) == 3 and rig.engine.wakes == []  # nothing retried
+        assert len(triage_starts(host)) == 3 and rig.engine.wakes == []
 
 
 async def test_the_inbox_route_needs_a_port_and_stop_all_does_not_reach_the_run(
@@ -2641,13 +2662,12 @@ async def test_delete_all_answers_the_count(rig: Rig) -> None:
     tables = ("decision_episodes", "decision_items", "decision_calls")
     before = [len(rig.rows(table)) for table in tables]
     assert all(before)  # items and calls differ from episodes, so a summed count would show
-    episodes = (await rig.service.page())["data"]["episodes"]  # what the user was asked about
+    episodes = (await rig.service.page())["data"]["episodes"]
     assert await rig.service.delete_all() == {"deleted": episodes}
-    assert [rig.rows(table) for table in tables] == [[], [], []]  # episodes, items and calls gone
-    assert rig.store.spent_on(DAY) > 0  # the spend stays
+    assert [rig.rows(table) for table in tables] == [[], [], []]
+    assert rig.store.spent_on(DAY) > 0
     assert rig.engine.wakes == ["change", "change"]
 
-    # A stopped engine still deletes.
     await rig.engine.stop()
     put(rig, "Listed")
     assert await rig.service.delete_all() == {"deleted": 1}
@@ -2670,7 +2690,7 @@ async def test_delete_all_waits_for_a_cycles_item_and_leaves_none_without_its_ep
     first, second = task("Task a"), task("Task b")
     rig.observation = observation(first, second)
     await rig.engine.recheck()
-    key = item_key("tasks_due", TASKS, first.text)
+    key = key_of(first.text)
     before = rig.agenda.item(SCOPE, key)
     assert before is not None and before.level == "list"
 
@@ -2733,10 +2753,7 @@ async def test_delete_all_cancels_the_model_requests_in_flight(rig: Rig) -> None
     }
     assert rig.model.in_flight == 0
     tables = ("decision_episodes", "decision_items", "decision_calls")
-    assert [rig.rows(table) for table in tables] == [[], [], []]  # the halted cycle wrote none
-
-
-# ---- learning ----------------------------------------------------------------------------------
+    assert [rig.rows(table) for table in tables] == [[], [], []]
 
 
 async def test_page_learning_block(rig: Rig) -> None:
@@ -2889,7 +2906,7 @@ async def test_the_shadow_block_counts_silent_decisions_until_a_reset(rig: Rig) 
         "brier": None,
         "live_brier": None,
     }
-    assert (block["labels"], block["calibration"]["n"]) == (0, 0)  # nothing to fit
+    assert (block["labels"], block["calibration"]["n"]) == (0, 0)
 
     rig.clock.advance(60)
     after = (await rig.service.preference("reset_learning", None))["learning"]
@@ -2925,7 +2942,6 @@ async def test_reset_learning_forgets_numbers_and_keeps_decisions(rig: Rig) -> N
     assert rig.store.get_json(OTHER_SCOPE, "learned") == LEARNED
     assert rig.engine.wakes == ["change"]
 
-    # Decisions from the Reset on count again.
     answers = {"goal_link": NoulAnswer(0.9)}
     recorded(rig, "Afterwards", restart, level="badge", p=0.9, answers=answers, feedback="useful")
     assert (await rig.service.page())["learning"]["labels"] == 1
@@ -2936,7 +2952,7 @@ async def test_reset_learning_waits_for_a_running_cycle(rig: Rig) -> None:
     rig.observation = observation(first, second)
     await rig.engine.recheck()
     rig.store.set_json(SCOPE, "learned", LEARNED, WALL)
-    key = item_key("tasks_due", TASKS, first.text)
+    key = key_of(first.text)
 
     # The next cycle is deciding Task a when Reset lands: Reset halts it and waits for it to
     # stop, as it waits for anything else that holds the engine's cycle lock.
@@ -2953,7 +2969,7 @@ async def test_reset_learning_waits_for_a_running_cycle(rig: Rig) -> None:
     resetting = asyncio.ensure_future(rig.service.preference("reset_learning", None))
     await asyncio.wait((resetting,), timeout=SETTLE_S)
     assert not resetting.done()
-    assert rig.store.get_json(SCOPE, "learned") == LEARNED  # nothing forgotten mid-cycle
+    assert rig.store.get_json(SCOPE, "learned") == LEARNED
     release.set()
     page = await asyncio.wait_for(resetting, HANG_GUARD_S)
     await asyncio.wait_for(cycle, HANG_GUARD_S)
@@ -2980,21 +2996,19 @@ async def test_delete_all_forgets_the_learned_snapshot(rig: Rig) -> None:
     assert rig.store.get_json(OTHER_SCOPE, "learned") == LEARNED
 
 
-# ---- the beat's self-improvement candidates --------------------------------------
-
-
 def retro_states(rig: Rig) -> list[str]:
     """The state of each stored retro_due item."""
     return [row["state"] for row in rig.rows("decision_items") if row["candidate"] == "retro_due"]
 
 
 async def five_marked_wrong(rig: Rig) -> None:
-    """One cycle over five tasks due today, each of which the user then marks Not useful: the
+    """Cycles over five tasks due today, each of which the user then marks Not useful: the
     labels a beat counts toward a retro."""
-    rig.observation = observation(*(task(text) for text in FIVE))
-    await rig.engine.recheck()
-    for text in FIVE:
-        await rig.service.feedback(shown(item_key("tasks_due", TASKS, text), "wrong"))
+    for listed in (FIVE[:3], FIVE[3:]):  # a cycle acts on three tasks at most
+        rig.observation = observation(*(task(text) for text in listed))
+        await rig.engine.recheck()
+        for text in listed:
+            await rig.service.feedback(shown(key_of(text), "wrong"))
 
 
 async def test_delete_all_drops_the_beats_self_improvement_candidates(rig: Rig) -> None:
@@ -3051,7 +3065,7 @@ async def test_delete_all_waits_for_a_beat_and_drops_what_it_counted(
         assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
         deleting = asyncio.ensure_future(rig.service.delete_all())
         await asyncio.wait((deleting,), timeout=SETTLE_S)
-        assert not deleting.done()  # Delete all waits for the beat
+        assert not deleting.done()
     finally:
         release.set()
     await asyncio.wait_for(beat, HANG_GUARD_S)
@@ -3059,9 +3073,6 @@ async def test_delete_all_waits_for_a_beat_and_drops_what_it_counted(
     assert counted == ["retro_due"]  # the beat counted a retro from the rows Delete all removed
     await rig.engine.recheck()
     assert retro_states(rig) == []
-
-
-# ---- question wording proposals -------------------------------------------------
 
 
 def pretty(wording: Mapping[str, object]) -> str:
@@ -3129,7 +3140,7 @@ async def test_act_proposal_runs_between_cycles(rig: Rig) -> None:
     created = (await rig.service.create_proposal("goal_link", PROPOSED))["proposal"]
     first, second = task("Task a"), task("Task b")
     rig.observation = observation(first, second)
-    key = item_key("tasks_due", TASKS, first.text)
+    key = key_of(first.text)
     reached, release = threading.Event(), threading.Event()
 
     def hold(held: str) -> None:
@@ -3150,21 +3161,22 @@ async def test_act_proposal_runs_between_cycles(rig: Rig) -> None:
     approved = (await asyncio.wait_for(approving, HANG_GUARD_S))["proposal"]
     await asyncio.wait_for(cycle, HANG_GUARD_S)
     assert approved["state"] == "approved"
-    assert rig.model.requests == []  # the cycle stopped before its first request
+    assert rig.model.requests == []
 
     rig.hold = None
     await rig.engine.recheck()
     asked = [request.questions for request in rig.model.requests]
     assert playbook.questions_for("tasks_due", {"goal_link": PROPOSED}) in asked
     assert all(questions.get("goal_link", PROPOSED) == PROPOSED for questions in asked)
-    assert {"goal_link": PROPOSED} not in asked  # no trial: nothing is open
+    assert {"goal_link": PROPOSED} not in asked
 
     for action, revision in (("reject", created["revision"]), ("approve", approved["revision"])):
         with pytest.raises(DecisionLoopError) as refused:
             await rig.service.act_proposal(created["id"], action, revision, None)
         assert refused.value.code == "not_applicable"
     assert [record.state for record in rig.engine.proposals.list(SCOPE)] == ["approved"]
-    assert rig.engine.wakes == ["change"] * 3  # the key, the proposal and its approval
+    # The key, the proposal, the wake its halted cycle hands back, and its approval.
+    assert rig.engine.wakes == ["change"] * 4
 
 
 async def test_delete_all_keeps_the_proposals_and_the_wording_in_use(rig: Rig) -> None:
@@ -3180,9 +3192,6 @@ async def test_delete_all_keeps_the_proposals_and_the_wording_in_use(rig: Rig) -
     view = await rig.service.proposal(created["id"])
     assert (view["proposal"], view["tried"]["decisions"]) == (approved["proposal"], 0)
     assert rig.engine.proposals.wording(SCOPE)[0] == {"goal_link": PROPOSED}
-
-
-# ---- vault-change proposals ----------------------------------------------
 
 
 async def filed(rig: Rig, *refs: str) -> dict[str, dict[str, Any]]:
@@ -3333,7 +3342,7 @@ async def test_act_change_runs_between_cycles(rig: Rig) -> None:
     does, so no cycle files a change or labels an episode beside it."""
     plan = (await filed(rig, TASKS))[TASKS]
     rig.observation = observation(task("Task a"))
-    key = item_key("tasks_due", TASKS, "Task a")
+    key = key_of("Task a")
     reached, release = threading.Event(), threading.Event()
 
     def hold(held: str) -> None:
@@ -3410,9 +3419,6 @@ async def test_page_counts_the_days_changes(rig: Rig) -> None:
     assert rig.engine.wakes == []
 
 
-# ---- what no view holds -----------------------------------------------------------
-
-
 async def every_view(rig: Rig) -> dict[str, Any]:
     """Each route's view, by route, over a scope whose one item the Decision model decided and
     which has had a mission."""
@@ -3459,7 +3465,7 @@ async def test_no_view_holds_the_key(rig: Rig, caplog: pytest.LogCaptureFixture)
         views = await every_view(rig)
         with pytest.raises(DecisionLoopError) as refused:
             await rig.service.save_key(f"{KEY} {KEY}")
-    assert rig.model.keys and set(rig.model.keys) == {KEY}  # the key went to the model alone
+    assert rig.model.keys and set(rig.model.keys) == {KEY}
     for route, view in views.items():
         assert KEY not in json.dumps(view), route
     assert (views["POST key"]["model"]["key"], views["DELETE key"]["model"]["key"]) == (

@@ -94,6 +94,11 @@ export function magpieOrigin(value) {
   return new URL(value).origin;
 }
 
+/** A trailing dot names the same host. @param {URL} url */
+function bareHost(url) {
+  return url.hostname.toLowerCase().replace(/\.$/, "");
+}
+
 /**
  * Magpie loads its own HTTP API and HTTPS dashboard assets. It cannot request the VIKI
  * server, another local HTTP service, a file URL or a device protocol.
@@ -121,7 +126,7 @@ export function allowsMagpieRequest(value, origin, appOrigin = APP_ORIGIN, resou
       return new URL(value.replace(/^ws/, "http")).origin === origin;
     }
     if (url.protocol !== "https:") return false;
-    const host = url.hostname.toLowerCase();
+    const host = bareHost(url);
     return !(
       host === "localhost" ||
       host.endsWith(".localhost") ||
@@ -179,7 +184,7 @@ export function allowsMagpieOpenUrl(value, appOrigin = APP_ORIGIN) {
       url.username === "" &&
       url.password === "" &&
       url.origin !== appOrigin &&
-      !(url.port === "8765" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+      !(url.port === "8765" && ["127.0.0.1", "localhost", "[::1]"].includes(bareHost(url)))
     );
   } catch {
     return false;

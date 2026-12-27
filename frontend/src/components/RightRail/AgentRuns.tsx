@@ -34,11 +34,22 @@
  * run's pending tool requests once `onDecide` is given; either prop left out keeps the matching
  * control out of both places. An `ended` row is never treated as running here or in Peek: its
  * face, Peek's own polling loop and Peek's Result section all share one check.
+ *
+ * Focus: a row that leaves its group with focus inside it (its run stopped, Jump reviewed it) and the
+ * Ready for review heading that goes with Mark reviewed hand focus on (`FocusRow`), to a row still in
+ * the group or to the list.
+ *
+ * Handed-over chats (`handedOver`, HandedOverRun.tsx) stand in the same groups and counts, grouped
+ * by their cards' state (state/handedOver.ts `handedOverRuns`): the ones that need the user above
+ * every run, the others after the runs. They have no Peek; Open reviews a finished one, as Jump
+ * does.
  */
 import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { ShellRow } from "../../state/backgroundShells";
+import { type HandedOverRun, type HandoverRecords, handedOverRuns } from "../../state/handedOver";
+import { NO_RECORDS } from "../../state/handovers";
 import {
   groupRuns,
   type RunRequests,
@@ -50,8 +61,10 @@ import { shortAge } from "../../state/shortAge";
 import type { SessionView } from "../../state/view";
 import { visibleLine } from "../Cards/visibleText";
 import { AgentFace } from "../Face/AgentFace";
+import { isRunning } from "../Handover/words";
 import { Icon } from "../Icon/Icon";
-import type { AnswerOutcome } from "./RequestActions";
+import { FocusRow } from "./FocusRow";
+import { HandedOverRunRow } from "./HandedOverRun";
 import { RunPeek } from "./RunPeek";
 import { RunStop, type RunStops, useRunStops } from "./RunStop";
 import { useRunStats } from "./runStats";
@@ -71,11 +84,23 @@ export interface AgentRunsProps {
    * component builds its own, over its own running rows. */
   stops?: RunStops | undefined;
   requests?: RunRequests | undefined;
-  onDecide?(sessionId: string, toolUseId: string, allow: boolean): Promise<AnswerOutcome>;
+  onDecide?(sessionId: string, toolUseId: string, allow: boolean): Promise<void>;
   /** Background shell commands (state/backgroundShells.ts): rows after the running runs in
    * Working, counted there and in the empty check, with Jump only — no Stop, no Peek. Omitted:
    * the list renders as before. */
   shells?: readonly ShellRow[] | undefined;
+  /** What the open chats handed over. Omitted: none is listed. */
+  handedOver?:
+    | {
+        /** The open chats, each once and whole. */
+        chats: Readonly<Record<string, SessionView>>;
+        records: HandoverRecords;
+        /** A chat's name; `card` is what its card calls it, for one the list does not have. */
+        titleOf(sessionId: string, card: string): string;
+        onOpen(parentId: string, childId: string): void;
+        onStop(parentId: string, handover: string): Promise<void>;
+      }
+    | undefined;
 }
 
 export function AgentRuns({
@@ -92,13 +117,26 @@ export function AgentRuns({
   requests,
   onDecide,
   shells = [],
+  handedOver,
 }: AgentRunsProps): ReactElement {
   const groups = useMemo(
     () => groupRuns(sessions, reviewed, requests),
     [sessions, reviewed, requests],
   );
+  const chats = handedOver?.chats ?? sessions;
+  const records = handedOver?.records ?? NO_RECORDS;
+  const handed = useMemo(
+    () => handedOverRuns(chats, records, reviewed),
+    [chats, records, reviewed],
+  );
   const [tick, setTick] = useState<number>(() => Date.now());
-  const active = groups.needs.length > 0 || groups.working.length > 0 || shells.length > 0;
+  const workingCount =
+    groups.needs.length +
+    groups.working.length +
+    handed.needs.length +
+    handed.working.length +
+    shells.length;
+  const active = workingCount > 0;
 
   useEffect(() => {
     if (!active) return;
@@ -122,6 +160,7 @@ export function AgentRuns({
   const [peekKey, setPeekKey] = useState<string | null>(null);
   const [doneOpen, setDoneOpen] = useState(false);
   const runRefs = useRef(new Map<string, HTMLButtonElement>());
+  const listRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
 
   const peekedRow =
@@ -133,10 +172,12 @@ export function AgentRuns({
         groups.done.find((row) => row.key === peekKey));
 
   // The peeked run left the groups entirely (its session closed): there is nothing left to show,
-  // so this returns to the list on its own, the same as Back — see the module doc.
+  // so this returns to the list on its own, the same as Back — see the module doc. Focus follows
+  // only when it was in the Peek that is gone, never out of a box somebody types in.
   useEffect(() => {
     if (peekKey !== null && peekedRow === undefined) {
-      focusKeyRef.current = peekKey;
+      const focused = document.activeElement;
+      if (focused === null || focused === document.body) focusKeyRef.current = peekKey;
       setPeekKey(null);
     }
   }, [peekKey, peekedRow]);
@@ -152,7 +193,8 @@ export function AgentRuns({
 
   useEffect(() => {
     if (peekKey === null && focusKeyRef.current !== null) {
-      runRefs.current.get(focusKeyRef.current)?.focus();
+      // A row that left this list leaves focus to the list.
+      (runRefs.current.get(focusKeyRef.current) ?? listRef.current)?.focus();
       focusKeyRef.current = null;
     }
   }, [peekKey]);
@@ -183,9 +225,8 @@ export function AgentRuns({
     const line2 = [chat, runCounts(row, stats.get(row.key), now)]
       .filter((part) => part !== "")
       .join(" · ");
+    // Codes only for a waiting request: an answer's emoji may hold a joiner.
     const line = runLine(row);
-    // A row waiting on a request names the command that request would run, in the request's own
-    // words: hidden characters are written as their codes and line breaks drawn (visibleText.ts).
     const line3 = !row.ended && row.requests.length > 0 ? visibleLine(line) : line;
     const body: ReactNode = (
       <>
@@ -198,7 +239,7 @@ export function AgentRuns({
       </>
     );
     return (
-      <div className="run" data-run-key={row.key} key={row.key}>
+      <FocusRow className="run" data-run-key={row.key} key={row.key}>
         {api ? (
           <button
             type="button"
@@ -236,7 +277,26 @@ export function AgentRuns({
             onSend={() => runStops.send(row.key, row.sessionId, row.block.id)}
           />
         ) : null}
-      </div>
+      </FocusRow>
+    );
+  }
+
+  function renderHanded(run: HandedOverRun): ReactNode {
+    if (!handedOver) return null;
+    const { parentId, childId, handover, facts } = run;
+    return (
+      <HandedOverRunRow
+        key={run.key}
+        run={run}
+        title={handedOver.titleOf(childId, run.title)}
+        chat={chatLabel(parentId)}
+        nowMs={now}
+        onOpen={() => {
+          handedOver.onOpen(parentId, childId);
+          if (facts.state === null || !isRunning(facts.state)) onReviewed([run.key]);
+        }}
+        onStop={() => handedOver.onStop(parentId, handover)}
+      />
     );
   }
 
@@ -309,57 +369,60 @@ export function AgentRuns({
     );
   }
 
-  const empty =
-    runningRows.length === 0 &&
-    shells.length === 0 &&
-    groups.review.length === 0 &&
-    groups.done.length === 0;
+  const reviewCount = groups.review.length + handed.review.length;
+  const doneCount = groups.done.length + handed.done.length;
+  const empty = workingCount + reviewCount + doneCount === 0;
 
   return (
-    <div className="agent-runs">
+    <div className="agent-runs" ref={listRef} tabIndex={-1}>
       {empty ? (
         <p className="runs-empty">No agent runs in open chats.</p>
       ) : (
         <>
-          {runningRows.length + shells.length > 0 ? (
+          {workingCount > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
                 <span className="lbl">
-                  Working{" "}
-                  <span className="run-group-count">{runningRows.length + shells.length}</span>
+                  Working <span className="run-group-count">{workingCount}</span>
                 </span>
               </div>
+              {handed.needs.map(renderHanded)}
               {runningRows.map(renderRun)}
+              {handed.working.map(renderHanded)}
               {shells.map(renderShell)}
             </div>
           ) : null}
-          {groups.review.length > 0 ? (
+          {reviewCount > 0 ? (
             <div className="run-group">
-              <div className="run-group-head">
+              <FocusRow className="run-group-head">
                 <span className="lbl">
-                  Ready for review <span className="run-group-count">{groups.review.length}</span>
+                  Ready for review <span className="run-group-count">{reviewCount}</span>
                 </span>
                 <button
                   type="button"
                   className="run-mark"
-                  onClick={() => onReviewed(groups.review.map((row) => row.key))}
+                  onClick={() =>
+                    onReviewed([...groups.review, ...handed.review].map((row) => row.key))
+                  }
                 >
                   Mark reviewed
                 </button>
-              </div>
+              </FocusRow>
               {groups.review.map(renderRun)}
+              {handed.review.map(renderHanded)}
             </div>
           ) : null}
-          {groups.done.length > 0 ? (
+          {doneCount > 0 ? (
             <details
               className="run-done"
               open={doneOpen}
               onToggle={(event) => setDoneOpen(event.currentTarget.open)}
             >
               <summary className="lbl">
-                Done <span className="run-group-count">{groups.done.length}</span>
+                Done <span className="run-group-count">{doneCount}</span>
               </summary>
               {groups.done.map(renderRun)}
+              {handed.done.map(renderHanded)}
             </details>
           ) : null}
         </>

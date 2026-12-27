@@ -37,6 +37,39 @@ test("holding Enter after a slash choice cannot send it", () => {
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+test.each(["Send", "Steer", "Stop"])("%s leaves the focus in the message box", async (name) => {
+  const onSend = vi.fn(async () => true);
+  const onStop = vi.fn();
+  render(
+    <Composer
+      value="hello"
+      onEdit={vi.fn()}
+      running={name !== "Send"}
+      steer
+      onSend={onSend}
+      onStop={onStop}
+    />,
+  );
+  const button = screen.getByRole("button", { name });
+  button.focus();
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(name === "Stop" ? onStop : onSend).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+});
+
+test("a file dropped above the box, over its notes and activity line, is attached", () => {
+  const onFiles = vi.fn();
+  render(<Composer running={false} onSend={vi.fn()} onStop={vi.fn()} onFiles={onFiles} />);
+  const image = new File(["x"], "screen.png", { type: "image/png" });
+  const taken = !fireEvent.drop(screen.getByRole("status", { name: "Chat activity" }), {
+    dataTransfer: { files: [image], types: ["Files"] },
+  });
+  expect(taken).toBe(true);
+  expect(onFiles).toHaveBeenCalledExactlyOnceWith([image], "drop");
+});
+
 test("only the focused pane's slash menu reads the composer's keyboard", () => {
   const alphaEdit = vi.fn();
   const betaEdit = vi.fn();
@@ -326,7 +359,7 @@ test("a refused send's text comes back into the box it was cleared from", async 
   fireEvent.change(box, { target: { value: "A long paragraph" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await act(async () => {});
-  expect(box.value).toBe(""); // local handoff completed
+  expect(box.value).toBe("");
   rerender(
     <Composer running={false} onSend={vi.fn()} onStop={vi.fn()} refused="A long paragraph" />,
   );
@@ -550,20 +583,23 @@ test("Enter calls onSend through Steer while a reply runs", async () => {
   expect(onSend).toHaveBeenCalledWith("keep going");
 });
 
-test("a known command is never steered: Steer is disabled and Enter still waits for the reply", () => {
-  const { box, onSend, container } = mount({
-    running: true,
-    steer: true,
-    commands: [command("retro")],
-  });
-  // A trailing argument, as the chip tests above do, so the slash menu (open for a bare "/retro")
-  // does not itself capture Enter before it ever reaches attemptSend.
-  fireEvent.change(box, { target: { value: "/retro now" } });
-  expect((container.querySelector(".composer-steer") as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.keyDown(box, { key: "Enter" });
-  expect(onSend).not.toHaveBeenCalled();
-  expect(blockedText(container)).toBe("A reply is still running. Send when it ends.");
-});
+test.each(["retro", "review-week"])(
+  "a known command is never steered by any of its names: /%s",
+  (name) => {
+    const { box, onSend, container } = mount({
+      running: true,
+      steer: true,
+      commands: [{ ...command("retro"), aliases: ["review-week"] }],
+    });
+    // A trailing argument, as the chip tests above do, so the slash menu (open for a bare "/retro")
+    // does not itself capture Enter before it ever reaches attemptSend.
+    fireEvent.change(box, { target: { value: `/${name} now` } });
+    expect((container.querySelector(".composer-steer") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(blockedText(container)).toBe("A reply is still running. Send when it ends.");
+  },
+);
 
 test("Steer is disabled while the box is empty", () => {
   const { container } = mount({ running: true, steer: true });
@@ -840,7 +876,9 @@ test("a rejected refresh preserves removal of another chip", async () => {
   fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1] as HTMLButtonElement);
   await pending.finish(new Error("unavailable"));
   expect(excerptLabels()).toEqual(["notes/a.md (lines 1–3)"]);
-  expect(screen.getByText("Could not check this excerpt.")).toBeTruthy();
+  expect(
+    screen.getByText("Could not check this excerpt. Refresh or remove it before sending."),
+  ).toBeTruthy();
 });
 
 const WITH_COMMAND = "Commands cannot be sent with excerpts.";
@@ -1334,7 +1372,7 @@ function sharedBudgetHost() {
   slot.insertAdjacentHTML(
     "beforeend",
     `
-    <details class="local-drafts" open data-height="2500" style="padding:10px 12px;border:1px solid;margin:12px 0">
+    <details class="draft-recovery queue" open data-height="2500" style="padding:10px 12px;border:1px solid;margin:12px 0">
       <summary data-height="18">Queue</summary><ol data-height="2400"><li><button>Queued action</button></li></ol>
     </details>
     <div class="draft-status" data-height="24">Saved draft</div>
@@ -1394,7 +1432,7 @@ test("current nested notices, body toggles and added banners recompute the share
     (notice.firstChild as Text).data = "Longer attachment notice";
   });
   expect(slot.style.getPropertyValue("--composer-min-height")).toBe("274px");
-  const localDrafts = slot.querySelector(".local-drafts") as HTMLDetailsElement;
+  const localDrafts = slot.querySelector(".draft-recovery.queue") as HTMLDetailsElement;
   await act(async () => {
     localDrafts.open = false;
   });
@@ -1690,7 +1728,7 @@ test("opening a focused drafts panel preserves its position during content growt
   const metrics = scriptSlotScroll(slot);
   slot.scrollTop = 400;
   const panel = document.createElement("details");
-  panel.className = "local-drafts";
+  panel.className = "draft-recovery";
   panel.innerHTML = "<summary>Queued messages</summary><button>Queued action</button>";
   slot.append(panel);
   const summary = panel.querySelector("summary") as HTMLElement;
@@ -1703,8 +1741,6 @@ test("opening a focused drafts panel preserves its position during content growt
   expect(slot.scrollTop).toBe(400);
   expect(document.activeElement).toBe(summary);
 });
-
-// --- the context ring's slot ---
 
 test("contextControl renders right after the model chip, outside it, before the send control", () => {
   const { container } = mount({

@@ -1,4 +1,4 @@
-// The showcase's first beat lands 285 ms in. Keep fractional frame numbers throughout.
+// The first beat lands 285 ms in, at frame 8.55. Frame numbers stay fractional throughout.
 export const FPS = 30;
 export const BEAT = (60 / 96) * FPS;
 export const SIXTEENTH = BEAT / 4;

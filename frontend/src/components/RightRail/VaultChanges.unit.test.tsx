@@ -125,3 +125,17 @@ test("this chat's changed notes are visible before expanding a long list", () =>
   expect(list[0]?.textContent).toContain("note7.md");
   expect(list[1]?.textContent).toContain("note0.md");
 });
+
+test("a changed file the Vault view cannot open is a plain row", () => {
+  draw({
+    changes: {
+      paths: [
+        { path: "_attachments/plan.png", change: "modified" },
+        { path: "n/a.markdown", change: "modified" },
+      ],
+      truncated: false,
+    },
+  });
+  expect(screen.getByText("plan.png")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /Modified/ })).toHaveLength(1);
+});

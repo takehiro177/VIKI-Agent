@@ -78,8 +78,7 @@ def write(path: Path, text: str) -> None:
 
 
 def workspaces(root: Path, *, kind: str = "vault", chat_only: bool = False) -> WorkspaceService:
-    """A fake `WorkspaceService` whose active workspace is `root`, the same shape
-    `tests/automation/test_jev_service.py` builds."""
+    """A fake `WorkspaceService` whose active workspace is `root`."""
     info = os.stat(root)
     canonical = CanonicalRoot(
         key=root_key(root.resolve()),
@@ -321,7 +320,7 @@ _LINK_CAPTURE = InboxItem(
 
 
 def _note(ref: str, *, tags: tuple[str, ...] | None = (), opening: str = "An opening") -> NoteFacts:
-    return NoteFacts(ref=ref, title="A title", tags=tags, opening=opening, linked_stems=())
+    return NoteFacts(ref=ref, title="A title", tags=tags, opening=opening)
 
 
 _CHANGE_A = _note("30-knowledge/alpha.md", tags=("x",))
@@ -397,7 +396,10 @@ def observation_with_improve_hints() -> Observation:
     )
 
 
-# ---- gather ----------------------------------------------------------------------------------
+def goals_of(obs: Observation) -> tuple[Goal, ...]:
+    """The goals' read `gather` left to run, with none read before."""
+    assert obs.goals == () and obs.read_goals is not None
+    return obs.read_goals(())
 
 
 def test_gather_reads_vault_facts_goals_and_approvals_for_a_vault_workspace(tmp_path: Path) -> None:
@@ -416,7 +418,7 @@ def test_gather_reads_vault_facts_goals_and_approvals_for_a_vault_workspace(tmp_
     assert obs.vault is not None
     assert len(obs.vault.tasks.items) == 1
     assert len(obs.vault.inbox.items) == 1
-    assert [goal.ref for goal in obs.goals] == ["10-projects/alpha/alpha.md"]
+    assert [goal.ref for goal in goals_of(obs)] == ["10-projects/alpha/alpha.md"]
     assert len(obs.approvals) == 1
     assert obs.failures == ()
     assert decisions.calls == 1
@@ -497,8 +499,8 @@ def test_gather_lists_the_inbox_from_the_shared_scan(
     refs = [ref for ref, _ in obs.inbox_listed]
     assert len(refs) == 100
     assert refs == sorted(refs, key=str.casefold)
-    assert refs[0] == "00-inbox/a/b.md"  # nested, and sorted among the flat ones
-    assert "00-inbox/c098.md" in refs and "00-inbox/c099.md" not in refs  # cut after 100
+    assert refs[0] == "00-inbox/a/b.md"
+    assert "00-inbox/c098.md" in refs and "00-inbox/c099.md" not in refs
     assert all(not ref.startswith("30-knowledge/") for ref in refs)
     scan = VaultService(owner).scan(WID)
     modified = {entry.ref: entry.modified for entry in scan.entries}
@@ -559,7 +561,7 @@ def test_gather_skips_vault_reads_outside_a_vault_workspace(
     assert obs.vault is None
     assert obs.goals == ()
     assert obs.approvals == ()
-    assert obs.policy is None  # no vault change and no work outside a vault workspace
+    assert obs.policy is None
     assert decisions.calls == 0  # never called: jev_service's own gate
 
 
@@ -703,7 +705,7 @@ def test_gather_leaves_the_vault_look_to_the_cycle(
 
     monkeypatch.setattr(reader, "scan", keep_scan)
     obs = gather_with(owner, reader, look=spy)
-    assert (obs.look, calls) == (None, [])  # nothing ran inside gather
+    assert (obs.look, calls) == (None, [])
     assert obs.read_look is not None
     assert obs.read_look() is found
     assert calls == [(WID, scans[0], True)]
@@ -755,7 +757,7 @@ def test_gather_leaves_the_decision_notes_to_the_cycle(tmp_path: Path) -> None:
     stored.policy = "protected"
     decisions = cast(DecisionService, FakeDecisions())
     obs = gather(owner, VaultService(owner), decisions, None, TODAY, decision_notes=spy)
-    assert (obs.decisions, calls) == (None, [])  # nothing ran inside gather
+    assert (obs.decisions, calls) == (None, [])
     assert obs.read_decisions is not None and obs.read_decisions() is _DECISIONS
     assert calls == [WID]
 
@@ -785,9 +787,6 @@ def test_gather_leaves_no_vault_look_outside_a_vault_workspace(
         owner, VaultService(owner), cast(DecisionService, FakeDecisions()), None, TODAY, look=never
     )
     assert (obs.look, obs.read_look) == (None, None)
-
-
-# ---- gather: the vault's own skills, for a skill suggestion ----------------------------------
 
 
 def skill_asset(
@@ -933,7 +932,7 @@ def test_gather_records_skills_unknown_when_the_catalog_fails(
     assert catalog.calls == [f"claude:workspace:{WID}"]
     assert obs.skills == ()
     assert _SKILL_CODES & set(obs.failures) == {"skills_unknown"}
-    assert obs.vault is not None  # the rest of the cycle still read
+    assert obs.vault is not None
 
 
 def test_gather_keeps_a_partial_catalogs_skills_and_says_so(tmp_path: Path) -> None:
@@ -1004,9 +1003,6 @@ def test_drafts_stay_in_every_vault_but_vault_changes_need_an_ordinary_one() -> 
         assert (types >= _CHANGE_TYPES) if policy == "ordinary" else not (types & _CHANGE_TYPES)
 
 
-# ---- detect: tasks_due (the one topic that fans out) -----------------------------------------
-
-
 def test_tasks_due_is_one_candidate_per_kept_task_sharing_the_aggregate_evidence() -> None:
     today_item = TaskItem(
         ref=TASKS_REF, line=1, text="Renew the passport", due=TODAY, tags=("alpha",)
@@ -1039,7 +1035,33 @@ def test_tasks_due_is_one_candidate_per_kept_task_sharing_the_aggregate_evidence
     assert overdue_candidate.facts["overdue"] is True
 
 
-def test_tasks_due_item_key_depends_on_ref_and_text_and_is_stable() -> None:
+def test_a_due_task_says_when_some_task_lists_were_not_read() -> None:
+    item = TaskItem(ref=TASKS_REF, line=1, text="Renew the passport", due=TODAY, tags=())
+    obs = tasks_observation(item)
+    assert obs.vault is not None
+    unread = replace(obs.vault, tasks=replace(obs.vault.tasks, partial=True))
+    [whole] = detect(obs, settings(), (), NOW)
+    [partial] = detect(replace(obs, vault=unread), settings(), (), NOW)
+    assert "partial" not in whole.facts and partial.facts["partial"] is True
+    assert partial.item_key == whole.item_key
+
+
+def test_an_answered_task_makes_room_for_the_next_one() -> None:
+    items = [TaskItem(TASKS_REF, n, f"Task {n}", TODAY, ()) for n in range(1, 7)]
+    obs = tasks_observation(*items[:5])
+    assert obs.vault is not None
+    more = replace(obs.vault, tasks=replace(obs.vault.tasks, more=tuple(items[5:])))
+    obs = replace(obs, vault=more)
+    first = detect(obs, settings(), (), NOW)
+    assert [c.title for c in first] == ["Task 1", "Task 2", "Task 3"]
+    answered = replace(obs, answered=frozenset(c.item_key for c in first))
+    assert [c.title for c in detect(answered, settings(), (), NOW)] == [i.text for i in items]
+    # A task whose chat runs is still open, so it keeps its place.
+    started = replace(obs, started=frozenset(c.item_key for c in first))
+    assert detect(started, settings(), (), NOW) == first
+
+
+def test_tasks_due_item_key_depends_on_ref_date_and_text_and_is_stable() -> None:
     a = TaskItem(ref=TASKS_REF, line=1, text="Call the dentist", due=TODAY, tags=None)
     b = TaskItem(ref=TASKS_REF, line=2, text="Call the vet", due=TODAY, tags=None)
     obs = tasks_observation(a, b)
@@ -1047,6 +1069,20 @@ def test_tasks_due_item_key_depends_on_ref_and_text_and_is_stable() -> None:
     second = detect(obs, settings(), (), NOW)
     assert [c.item_key for c in first] == [c.item_key for c in second]
     assert len({c.item_key for c in first}) == 2  # same ref, different text -> different key
+    next_week = replace(a, due=TODAY + timedelta(days=7))
+    (repeat,) = detect(tasks_observation(next_week), settings(), (), NOW)
+    assert repeat.item_key not in {c.item_key for c in first}
+
+
+def test_tasks_due_names_only_the_three_most_overdue_of_the_listed_tasks() -> None:
+    listed = tuple(
+        TaskItem(ref=TASKS_REF, line=n, text=f"Task {n}", due=TODAY, tags=None) for n in range(5)
+    )
+    found = detect(tasks_observation(*listed), settings(), (), NOW)
+    assert [c.title for c in found if c.type == "tasks_due"] == ["Task 0", "Task 1", "Task 2"]
+    twice = replace(listed[0], line=9)  # the same line written again is one item, one place
+    found = detect(tasks_observation(twice, *listed), settings(), (), NOW)
+    assert [c.title for c in found if c.type == "tasks_due"] == ["Task 0", "Task 1", "Task 2"]
 
 
 def test_tasks_due_absent_without_kept_tasks_or_with_its_watch_off() -> None:
@@ -1095,9 +1131,6 @@ def test_unknown_task_tags_reach_the_evidence_and_a_tag_rule_blocks_the_task(
     assert due.evidence[0].tags is None
     assert built_state(due).blocked is False
     assert built_state(due, "#private").blocked is True
-
-
-# ---- detect: inbox (one aggregate candidate) --------------------------------------------------
 
 
 def test_inbox_aggregates_with_the_oldest_kept_item_as_related_ref() -> None:
@@ -1149,9 +1182,6 @@ def test_inbox_absent_when_empty_or_watch_off() -> None:
     assert "inbox" not in {c.type for c in off}
 
 
-# ---- detect: the remaining aggregate topics ---------------------------------------------------
-
-
 def test_uncommitted_needs_vault_and_a_known_dirty_count() -> None:
     present = detect(rich_observation(), settings(), (), NOW)
     [uncommitted] = [c for c in present if c.type == "uncommitted"]
@@ -1192,12 +1222,22 @@ def test_routine_word_matches_the_rules_own_threshold(delta: timedelta, word: st
     assert candidate.facts == {"workspace_id": WID, "routine_id": "r-1", "paused": False}
 
 
+def test_each_run_of_a_routine_has_its_own_key() -> None:
+    def key(routine_id: str, at: datetime) -> str:
+        found = rich_observation(
+            page=page(routine_id=routine_id, next_run=at, routines_paused=False)
+        )
+        [candidate] = [c for c in detect(found, settings(), (), NOW) if c.type == "routine"]
+        return candidate.item_key
+
+    soon = NOW + timedelta(hours=1)
+    assert key("r-1", soon) == key("r-1", soon)
+    assert len({key("r-1", soon), key("r-1", soon + timedelta(days=1)), key("r-2", soon)}) == 3
+
+
 def test_routine_absent_without_a_routine_on_the_page() -> None:
     obs = rich_observation(page=page())
     assert "routine" not in {c.type for c in detect(obs, settings(), (), NOW)}
-
-
-# ---- detect: self-improvement (skill_offer, learn_source; improve.py) --------------------
 
 
 def test_detect_includes_skill_offer_from_the_page_hint() -> None:
@@ -1394,7 +1434,7 @@ def test_a_change_rows_second_note_stays_out_under_never_send() -> None:
         change_item("note_link", payroll, alpha),
         proposal("30-knowledge/mine.md", WID),
     )
-    assert "payroll planning" in str(approvals[0]["title"])  # the title names B
+    assert "payroll planning" in str(approvals[0]["title"])
     obs = Observation(WID, "vault", None, (), approvals, page(), ())
     [candidate] = detect(obs, settings(), (), NOW)
     excerpts = [entry.excerpt for entry in candidate.evidence]
@@ -1405,9 +1445,6 @@ def test_a_change_rows_second_note_stays_out_under_never_send() -> None:
     assert not built.blocked and built.held_back == 1  # the row whose own ref is under people/
     assert "payroll" not in sent
     assert alpha in sent and "30-knowledge/mine.md" in sent
-
-
-# ---- detect: mission_report (unconditional; no watch switch) ----------------------------------
 
 
 def test_mission_report_is_one_per_ended_mission_regardless_of_watch_settings() -> None:
@@ -1497,9 +1534,6 @@ def test_a_nothing_report_adds_the_chat_title_to_facts() -> None:
     assert "chat" not in other.facts
 
 
-# ---- detect: switches, chat-only, and ordering -------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("flag", "absent_type"),
     [
@@ -1544,9 +1578,6 @@ def test_detect_output_is_deterministic_and_follows_candidates_order() -> None:
     assert {"skill_offer", "learn_source"} <= {c.type for c in first}
     order = [contracts.CANDIDATES.index(c.type) for c in first]
     assert order == sorted(order)
-
-
-# ---- detect: Kanban cards ----------------------------------------------------
 
 
 def kanban_observation(
@@ -1800,7 +1831,7 @@ def test_gather_reads_kanban_on_the_shared_scan(
     assert obs.kanban is not None
     assert [one.ref for one in obs.kanban.cards] == [f"kanban/n{n:03}.md" for n in range(128)]
     assert (obs.kanban.unread, obs.kanban.complete) == (("kanban/n128.md", "kanban/n129.md"), True)
-    assert [goal.ref for goal in obs.goals] == ["10-projects/alpha/alpha.md"]
+    assert [goal.ref for goal in goals_of(obs)] == ["10-projects/alpha/alpha.md"]
     assert "kanban_partial" in obs.failures
     assert "kanban_unknown" not in obs.failures
 
@@ -1875,9 +1906,6 @@ def test_a_failed_shared_scan_keeps_every_card_item(tmp_path: Path) -> None:
     assert card_candidates(listed) == []
 
 
-# ---- the vault's Look items -------------------------------------------------------------------
-
-
 def look_types(obs: Observation, **overrides: Any) -> list[str]:
     return [
         c.type for c in detect(obs, settings(**overrides), (), NOW) if c.type in contracts.LOOKS
@@ -1888,7 +1916,7 @@ def test_vault_looks_need_vault_health() -> None:
     obs = rich_observation(look=_VAULT_LOOK)
     assert look_types(obs) == ["vault_recovery", "memory_drift"]
     assert look_types(obs, **{"decision.watch.vault_health": False}) == []
-    assert look_types(replace(obs, look=None)) == []  # the cycle did not read the Look
+    assert look_types(replace(obs, look=None)) == []
     assert look_types(replace(obs, policy="protected")) == []  # `looks` lists only ordinary vaults
 
 
@@ -1913,7 +1941,7 @@ def test_code_looks_need_the_look_grant_and_follow_the_policy() -> None:
         assert [c.facts["folder_id"] for c in found] == ["code-1"], grant
         assert found[0].work_allowed == ("prepare",), grant
     assert code_types(obs, **{"decision.grant.look": "off"}) == []
-    assert code_types(replace(obs, code=None)) == []  # the cycle did not read the folders
+    assert code_types(replace(obs, code=None)) == []
     # `detect` keeps the item under every policy; the cut takes only what the policy forbids.
     assert code_types(replace(obs, policy="protected"))[0].work_allowed == ("prepare",)
     assert code_types(replace(obs, policy="existing_readonly"))[0].work_allowed == ()
@@ -1965,9 +1993,6 @@ def test_message_drafts_list_only_while_prepare_drafts_and_the_policy_allow() ->
     assert draft_types(replace(obs, kind="folder", policy=None)) == set()
     assert draft_types(replace(obs, kind="chat_only", policy=None)) == set()
     assert draft_types(obs, **{"decision.launcher_session": chat}) == set()
-
-
-# ---- every produced candidate still renders (templates.py) --------------
 
 
 def test_every_candidate_type_renders_through_templates_on_the_rules_path() -> None:
@@ -2052,8 +2077,6 @@ def test_every_candidate_type_renders_through_templates_on_the_rules_path() -> N
         body = templates.render(candidate, outcome, {}, mission=None, grants={})
         assert body.what
 
-
-# ---- seat items -------------------------------------------------------------------------------
 
 SEAT_PLAN = SeatPlan(
     asks=(SeatAsk("routine-ask", "research", "att-1", "ses-1", True),),

@@ -181,9 +181,7 @@ async function doubleClick(element: Element): Promise<void> {
 const paneSections = () => [...document.querySelectorAll<HTMLElement>("section.conversation.pane")];
 const pane = (index: number) => paneSections()[index] as HTMLElement;
 
-/** The chat alone in one pane. */
 const chatAlone = () => openTab(singlePane(), CHAT);
-/** The chat, and beside it a file pane holding `ref` of the code folder (file pane focused). */
 function chatAndFile(ref = "src/a.ts"): PaneLayout {
   const layout = openFile(chatAlone(), { workspaceId: W, ref }, () => true);
   if (!layout) throw new Error("no file pane");
@@ -204,12 +202,12 @@ test("closing the chat tab with one file pane open keeps the Message box in the 
 
   expect(paneSections()).toHaveLength(2); // the chat pane survives, empty, not pruned
   expect(within(pane(0)).queryAllByRole("tab")).toHaveLength(0);
-  expect(within(pane(1)).getAllByRole("tab")).toHaveLength(1); // the file pane, untouched
+  expect(within(pane(1)).getAllByRole("tab")).toHaveLength(1);
   expect(screen.getAllByLabelText("Message")).toHaveLength(1); // exactly one Message box anywhere
   expect(screen.getByLabelText("Message").closest("section.pane")).toBe(pane(0)); // never the file pane
 
   await click(screen.getByRole("button", { name: "New session" }));
-  expect(within(pane(0)).getAllByRole("tab")).toHaveLength(1); // the new chat lands back in pane 0
+  expect(within(pane(0)).getAllByRole("tab")).toHaveLength(1);
   expect(screen.getByLabelText("Message").closest("section.pane")).toBe(pane(0));
 });
 

@@ -5,7 +5,7 @@
  * default. App's own chat path never passes them yet; this file is the only place that
  * exercises them.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Composer } from "./Composer";
 
@@ -91,4 +91,25 @@ test("recipient renders first in composer-actions, ahead of mcpControl, and only
   expect(container.querySelector(".composer-actions")?.firstElementChild).toBe(
     screen.getByTestId("mcp-trigger"),
   );
+});
+
+const CUT_LINE =
+  "Only 8,000 characters fit in this message. The end of the added text was left out.";
+
+test("a paste past maxLength says the end was left out, until the next edit", () => {
+  render(<Composer running={false} maxLength={8000} onSend={vi.fn()} onStop={vi.fn()} />);
+  const box = screen.getByRole("textbox", { name: "Message" });
+  const paste = (text: string) =>
+    fireEvent.paste(box, { clipboardData: { files: [], getData: () => text } });
+
+  paste("short");
+  expect(screen.queryByText(CUT_LINE)).toBeNull();
+
+  paste("a".repeat(9000));
+  // The browser's own cut arrives as the paste's change.
+  fireEvent.change(box, { target: { value: "a".repeat(8000) } });
+  expect(screen.getByText(CUT_LINE)).toBeTruthy();
+
+  fireEvent.change(box, { target: { value: "a".repeat(7999) } });
+  expect(screen.queryByText(CUT_LINE)).toBeNull();
 });

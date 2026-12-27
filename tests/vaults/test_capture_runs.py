@@ -52,9 +52,6 @@ def test_scenario_36_is_registered_named_only_and_absent_from_default() -> None:
     assert "interrupt_when" in source
 
 
-# --- _agent_meta_stopped_by_user: the one key read from agent-<id>.meta.json -----------------
-
-
 def test_agent_meta_stopped_by_user_reads_the_matching_file_only(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     # Never created. A short root keeps the project folder, whose name repeats the root, under
@@ -79,16 +76,14 @@ def test_agent_meta_stopped_by_user_missing_folder_file_or_match(tmp_path: Path)
     # Never created. A short root keeps the project folder, whose name repeats the root, under
     # Windows' MAX_PATH.
     root = Path("scratch")
-    assert capture._agent_meta_stopped_by_user(cfg, root, "sess-1", "toolu_a") is None  # no folder
+    assert capture._agent_meta_stopped_by_user(cfg, root, "sess-1", "toolu_a") is None
 
     folder = capture._project_dir(cfg, root) / "sess-1" / "subagents"
     folder.mkdir(parents=True)
     (folder / "agent-a.meta.json").write_text("not json", encoding="utf-8")
-    assert capture._agent_meta_stopped_by_user(cfg, root, "sess-1", "toolu_a") is None  # bad file
-    assert capture._agent_meta_stopped_by_user(cfg, root, "sess-1", None) is None  # no id to match
+    assert capture._agent_meta_stopped_by_user(cfg, root, "sess-1", "toolu_a") is None
+    assert capture._agent_meta_stopped_by_user(cfg, root, "sess-1", None) is None
 
-
-# --- s36 itself, driven end to end with fakes -------------------------------------------------
 
 HANG_GUARD_S = 30  # the bound for a collect that must finish its frames; only a hang reaches it
 
@@ -437,9 +432,6 @@ def test_scenario_36_a_stopped_by_notification_alone_with_no_update(
     assert obs["a_task_notification_statuses"] == ["stopped"]
     assert obs["b_completed"] is True
     assert obs["pass"] is True
-
-
-# --- TappedTransport.write: the tap must show what claude receives, declaration included -------
 
 
 async def test_tapped_transport_records_the_stop_declaration_on_initialize(tmp_path: Path) -> None:

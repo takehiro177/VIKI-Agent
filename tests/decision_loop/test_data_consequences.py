@@ -23,8 +23,8 @@ from tests.decision_loop.test_service import (
     filed,
     filed_episode,
     five_marked_wrong,
-    item_key,
     kept_call,
+    key_of,
     look_row,
     observation,
     put,
@@ -94,7 +94,7 @@ async def test_delete_all_decision_history_removes_and_keeps(rig: Rig) -> None:
     await rig.service.delete_all()
 
     assert rig.rows("decision_episodes") == [] and rig.rows("decision_calls") == []
-    assert rig.rows("decision_items") == []  # the open suggestion is removed too
+    assert rig.rows("decision_items") == []
     with rig.state._connection() as connection:
         after_preferences = [
             tuple(row)
@@ -111,7 +111,7 @@ async def test_delete_all_decision_history_removes_and_keeps(rig: Rig) -> None:
 
 
 async def test_delete_all_brings_a_not_useful_item_back_open(rig: Rig) -> None:
-    item = put(rig, "Not useful")
+    item = put(rig, "Not useful", key=key_of("Not useful"))
     await rig.service.feedback(shown(item.item_key, "wrong", "bad_timing"))
     await rig.service.delete_all()
     rig.observation = observation(task("Not useful"))
@@ -211,13 +211,13 @@ async def test_deleted_decisions_leave_what_the_model_hears(rig: Rig) -> None:
     stats: DecisionLoopStats = rig.service._stats
     before = stats.owner_rows(SCOPE, WALL - timedelta(days=1))
     assert len(before.seen) == len(before.marked) == len(before.feedback) == 2
-    removed_key = item_key("tasks_due", TASKS, "Removed")
+    removed_key = key_of("Removed")
     assert removed_key in {key for key, _level in before.seen}
 
     assert await delete_decisions(rig, removed) == {"deleted": 1, "kept": 0}
 
     after = stats.owner_rows(SCOPE, WALL - timedelta(days=1))
-    kept_key = item_key("tasks_due", TASKS, "Kept")
+    kept_key = key_of("Kept")
     assert len(after.seen) == len(after.marked) == len(after.feedback) == 1
     assert after.seen == ((kept_key, "list"),)
     assert after.marked == (kept_key,)
@@ -237,7 +237,7 @@ async def test_deleted_decisions_leave_the_last_days_showings(rig: Rig) -> None:
 
     assert rig.store.showings_since(SCOPE, WALL - timedelta(days=1)) == 2
     exposures = rig.store.exposures_since(SCOPE, WALL - timedelta(days=1))
-    assert exposures == {item_key("tasks_due", TASKS, "Kept"): 1}
+    assert exposures == {key_of("Kept"): 1}
 
 
 async def test_deleted_decisions_leave_the_version_and_wording_comparisons(rig: Rig) -> None:

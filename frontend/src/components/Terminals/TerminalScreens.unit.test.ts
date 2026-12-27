@@ -68,6 +68,8 @@ function fakeTerminal() {
   const focus = vi.fn<() => void>();
   const dispose = vi.fn<() => void>();
   const hasSelection = vi.fn<() => boolean>(() => false);
+  const getSelection = vi.fn<() => string>(() => "");
+  const clearSelection = vi.fn<() => void>();
   const resize = vi.fn<(cols: number, rows: number) => void>((cols, rows) => {
     size.cols = cols;
     size.rows = rows;
@@ -99,6 +101,8 @@ function fakeTerminal() {
     focus,
     dispose,
     hasSelection,
+    getSelection,
+    clearSelection,
     input,
   };
   return {
@@ -122,6 +126,8 @@ function fakeTerminal() {
     focus,
     dispose,
     hasSelection,
+    getSelection,
+    clearSelection,
     input,
   };
 }
@@ -137,7 +143,7 @@ function fakeStreams() {
   });
   const input = vi.fn();
   const resize = vi.fn();
-  const streams: TerminalStreams = { attach, input, resize };
+  const streams: TerminalStreams = { attach, input, resize, claim: vi.fn() };
   return { streams, attach, detach, input, resize, sinkCalls };
 }
 
@@ -304,6 +310,7 @@ function setupReal() {
     },
     input,
     resize: vi.fn(),
+    claim: vi.fn(),
   };
   new TerminalScreens(streams, { fontSize: 13, openUrl: vi.fn() }, (options) => {
     const term = new Terminal(options);
@@ -373,7 +380,7 @@ test("an empty replay frame still completes and stops dropping", async () => {
   const { sink, write, input } = setupReal();
 
   sink.reset();
-  await write("", true); // the ring had nothing to replay
+  await write("", true);
   await write("\x1b[6n", false);
   expect(input).toHaveBeenCalledTimes(1);
 });
@@ -406,6 +413,16 @@ test("Shift+Enter alone sends ESC CR and is not processed by xterm", () => {
   expect(streamsInput).toHaveBeenCalledWith("t1", new TextEncoder().encode("\x1b\r"));
 });
 
+test("a Shift+Enter that confirms a Japanese conversion sends no newline", () => {
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const { mountFake, input: streamsInput } = setup();
+  const onKey = keyHandlerOf(mountFake("t1", host));
+  const event = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, isComposing: true });
+  expect(onKey(event)).toBe(true);
+  expect(streamsInput).not.toHaveBeenCalled();
+});
+
 test("plain Enter and non-keydown events are left to xterm's own handling", () => {
   const host = document.createElement("div");
   stubComputedStyle("mono", {});
@@ -416,7 +433,6 @@ test("plain Enter and non-keydown events are left to xterm's own handling", () =
 });
 
 test.each([
-  ["Ctrl+Shift+C", { key: "C", ctrlKey: true, shiftKey: true }],
   ["Ctrl+V", { key: "v", ctrlKey: true }],
   ["Ctrl+Shift+V", { key: "V", ctrlKey: true, shiftKey: true }],
 ])("%s returns false without touching the event further", (_name, init) => {
@@ -431,6 +447,23 @@ test.each([
   expect(onKey(event)).toBe(false);
   expect(preventDefault).not.toHaveBeenCalled();
   expect(fake.input).not.toHaveBeenCalled();
+});
+
+test("Ctrl+Shift+C copies the selection and keeps the key from the browser", () => {
+  const writeText = vi.fn(async () => undefined);
+  vi.stubGlobal("navigator", { platform: "Win32", clipboard: { writeText } });
+  const host = document.createElement("div");
+  stubComputedStyle("mono", {});
+  const { mountFake } = setup();
+  const fake = mountFake("t1", host);
+  fake.hasSelection.mockReturnValue(true);
+  fake.getSelection.mockReturnValue("npm test");
+  const event = new KeyboardEvent("keydown", { key: "C", ctrlKey: true, shiftKey: true });
+  const preventDefault = vi.spyOn(event, "preventDefault");
+
+  expect(keyHandlerOf(fake)(event)).toBe(false);
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  expect(writeText).toHaveBeenCalledWith("npm test");
 });
 
 test("Ctrl+C only returns false when a selection is active", () => {
@@ -450,7 +483,18 @@ test("Ctrl+C only returns false when a selection is active", () => {
   expect(onKey(new KeyboardEvent("keydown", { key: "c", metaKey: true }))).toBe(true);
 });
 
-test("Cmd+C with a selection on macOS is treated the same as Ctrl+C", () => {
+test("Ctrl+C and Ctrl+V reach the program on macOS, also with a selection", () => {
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+  stubComputedStyle("mono", {});
+  const { mountFake } = setup();
+  const fake = mountFake("t1", document.createElement("div"));
+  fake.hasSelection.mockReturnValue(true);
+  const onKey = keyHandlerOf(fake);
+  expect(onKey(new KeyboardEvent("keydown", { key: "c", ctrlKey: true }))).toBe(true);
+  expect(onKey(new KeyboardEvent("keydown", { key: "v", ctrlKey: true }))).toBe(true);
+});
+
+test("Cmd+C with a selection on macOS is left to the browser's copy", () => {
   vi.stubGlobal("navigator", { platform: "MacIntel" });
   const host = document.createElement("div");
   stubComputedStyle("mono", {});
@@ -465,7 +509,6 @@ test.each([
   { cols: Number.NaN, rows: 24 },
   { cols: 80, rows: Number.NaN },
   { cols: 0, rows: 24 },
-  { cols: 80, rows: 201 },
   { cols: 80.5, rows: 30 },
 ])("an unusable fit ($cols x $rows) keeps xterm's size on mount and refit", (size) => {
   const frames = stubFrames();
@@ -652,6 +695,18 @@ test("setFontSize updates every existing screen and seeds screens created afterw
   expect(fakeB.options.fontSize).toBe(18);
 });
 
+test("setFontSize refits a shown screen and leaves a parked one alone", () => {
+  stubComputedStyle("mono", {});
+  const { screens, mountFake, resize: streamsResize } = setup();
+  mountFake("shown", document.createElement("div"));
+  mountFake("parked", document.createElement("div"));
+  screens.unmount("parked");
+  vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 100, rows: 30 });
+
+  screens.setFontSize(18);
+  expect(streamsResize.mock.calls).toEqual([["shown", 100, 30]]);
+});
+
 test("a documentElement data-theme change re-reads every screen's holder theme", async () => {
   const host = document.createElement("div");
   const theme: Record<string, string> = { "--term-bg": "#111111" };
@@ -741,4 +796,35 @@ test.each([
   const onKey = keyHandlerOf(mountFake("t1", host));
   expect(onKey(new KeyboardEvent("keydown", init))).toBe(true);
   expect(onKey(new KeyboardEvent("keyup", init))).toBe(true);
+});
+
+test("Ctrl+C drops the selection once the browser's copy has had it", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", { platform: "Win32" });
+  stubComputedStyle("mono", {});
+  const { mountFake } = setup();
+  const fake = mountFake("t1", document.createElement("div"));
+  fake.hasSelection.mockReturnValue(true);
+
+  keyHandlerOf(fake)(new KeyboardEvent("keydown", { key: "c", ctrlKey: true }));
+
+  expect(fake.clearSelection).not.toHaveBeenCalled();
+  vi.runAllTimers();
+  expect(fake.clearSelection).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
+});
+
+test("a box larger than the server takes is held to its limits", () => {
+  stubComputedStyle("mono", {});
+  const propose = vi
+    .spyOn(FitAddon.prototype, "proposeDimensions")
+    .mockReturnValue({ cols: 577, rows: 250 });
+  const { screens, mountFake, sinkCalls, resize: streamsResize } = setup();
+  const fake = mountFake("t1", document.createElement("div"));
+  expect(defined(sinkCalls[0], "an attach").size).toEqual({ cols: 500, rows: 200 });
+  expect(fake.resize).toHaveBeenCalledWith(500, 200);
+
+  propose.mockReturnValue({ cols: 600, rows: 60 });
+  screens.fit("t1");
+  expect(streamsResize).toHaveBeenLastCalledWith("t1", 500, 60);
 });

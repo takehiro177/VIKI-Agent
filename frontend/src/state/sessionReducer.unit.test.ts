@@ -274,6 +274,44 @@ test("status with an empty mode keeps the current mode", () => {
   expect(unchanged.mode).toBe("plan");
 });
 
+test("the effort that waits follows the server's last word on it, and a snapshot carries it", () => {
+  expect(emptyView(SID).nextEffort).toBeUndefined(); // an older server never says
+  const picked = run([
+    { type: "status", data: { state: "compacting", mode: "", next_effort: "max" } },
+    { type: "status", data: { state: "compacting", mode: "plan" } },
+  ]);
+  expect(picked).toMatchObject({ nextEffort: "max", compacting: true });
+  const started = run([{ type: "status", data: { state: "", mode: "", next_effort: "" } }], picked);
+  expect(started.nextEffort).toBe("");
+
+  const snapshot = (nextEffort?: string): SessionSnapshot => ({
+    v: 2,
+    type: "session.snapshot",
+    session_id: SID,
+    generation: "11111111-1111-4111-8111-111111111111",
+    request_id: "",
+    seq: 100,
+    data: {
+      events: [],
+      state: {
+        live: true,
+        info: null,
+        mode: "default",
+        blocked: null,
+        closed: false,
+        error: null,
+        compacting: false,
+        ...(nextEffort !== undefined ? { next_effort: nextEffort } : {}),
+        context_percent: null,
+        rate_limit: null,
+      },
+      truncated: false,
+    },
+  });
+  expect(applySnapshot(emptyView(SID), snapshot("high")).nextEffort).toBe("high");
+  expect(applySnapshot(picked, snapshot()).nextEffort).toBeUndefined();
+});
+
 test("turn.done with a null context_percent keeps the last known value", () => {
   const withPercent = run([...userTurn, turnDone("success", 40)]);
   expect(withPercent.contextPercent).toBe(40);
@@ -361,6 +399,11 @@ test("a background count follows background.changed, survives a re-sent session.
     held,
   );
   expect(resent.background).toBe(1);
+
+  const added = { name: "mcp__notes__save", description: "", argument_hint: "", skill: false };
+  const grown = run([{ type: "commands.changed", data: { commands: [added] } }], resent);
+  expect(grown.info).toEqual({ ...resent.info, commands: [added] });
+  expect(grown.background).toBe(1);
 
   const closed = run([{ type: "session.closed", data: { reason: "requested" } }], resent);
   expect(closed.background).toBe(0);
@@ -854,7 +897,7 @@ test.each(["before", "after", "snapshot", "background"])(
 
 test("a duplicate seq for a known session is a no-op", () => {
   const view = run(userTurn);
-  const [dup] = envelopes(userTurn.slice(1), view.seq); // seq <= view.seq
+  const [dup] = envelopes(userTurn.slice(1), view.seq);
   expect(applyEnvelope(view, dup as Envelope)).toBe(view);
 });
 
@@ -1146,6 +1189,15 @@ test("a Codex mode change retires the previous process details", () => {
   expect(changed.info).toBeNull();
 });
 
+test("a model saved with no process running shows as the chat's model", () => {
+  const view = run([
+    { type: "session.started", data: { provider: "claude", mode: "default", model: "sonnet" } },
+    { type: "status", data: { state: "", mode: "", model: "opus" } },
+  ]);
+  expect(view.info?.model).toBe("opus");
+  expect(view.mode).toBe("default");
+});
+
 test("a dropped steer names its chat provider during replay", () => {
   const events = [
     ...userTurn,
@@ -1174,3 +1226,29 @@ test.each([{}, { agent: null }, { agent: 7 }, { agent: "" }, { agent: "reviewer"
     expect(view.cards).toHaveLength("agent" in fields && fields.agent === "reviewer" ? 1 : 0);
   },
 );
+
+test("a reply cut by the snapshot shows where words are missing until the whole one lands", () => {
+  const cut = {
+    type: "text.delta",
+    data: { block_id: "b1", text: "Start" },
+    original_chars: 20_000,
+  };
+  const text = (view: SessionView) =>
+    view.turns.at(-1)?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : []));
+  const started = { type: "turn.started", data: { turn_id: "t1" } } as Item;
+  let view = applySnapshot(emptyView(SID), snapshotOf([started, cut as Item]));
+  const live = (seq: number, type: string, words: string) =>
+    ({
+      v: 2,
+      type,
+      session_id: SID,
+      generation: GENERATION,
+      request_id: "",
+      seq,
+      data: { block_id: "b1", text: words },
+    }) as Envelope;
+  view = applyEnvelope(view, live(3, "text.delta", "end"));
+  expect(text(view)).toEqual(["Start\n\n[\u2026]\n\nend"]);
+  view = applyEnvelope(view, live(4, "text.done", "Start, middle and end"));
+  expect(text(view)).toEqual(["Start, middle and end"]);
+});

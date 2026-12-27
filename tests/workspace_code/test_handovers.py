@@ -26,14 +26,22 @@ from tests.workspace_code.test_worker_chats import (
     tree_id,
     uid,
 )
+from viki_agent import storage
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
-from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, handover_mode, worker_row
+from viki_agent.code.worker_chats import (
+    CodexWorkers,
+    Role,
+    WorkerChats,
+    handover_mode,
+    worker_row,
+)
 from viki_agent.code.worker_read import row_view
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.messaging.bot_fence import fence_reason
+from viki_agent.session import WorkerLaunch
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import CodexSessionRow, SessionStore, StateError
 
@@ -50,9 +58,10 @@ class Chats(Rig):
         self.asked: list[str] = []  # whose transcript was read
         self.bindings: list[CodexSessionRow] = []
         self.calls = 0
-        self.asking: dict[str, AskingChat] = {}  # the asking chats that are open
+        self.asking: dict[str, AskingChat] = {}
         self.attended = True
         self.plan_known = True
+        self.plans_asked: list[str] = []  # whose account's plan was asked for
         self.mode("auto")
         self.restart()
 
@@ -73,10 +82,10 @@ class Chats(Rig):
 
         self.codex = CodexWorkers("scope", ready, attach)
         self.service: WorkerChats = self.make(codex=self.codex)
-        self.service.bind_hold(self.hold, lambda: self.stops, lambda: self.plan_known)
+        self.service.bind_hold(self.hold, lambda: self.stops, self.plan_of)
         self.returns = HandoverReturns(
             chat=lambda session_id: self.asking.get(session_id),
-            held=lambda plan: self.settings.worker_mode == "off" or self.hold(plan=plan),
+            held=lambda _chat, plan: self.settings.worker_mode == "off" or self.hold(plan=plan),
             stops=lambda: self.stops,
             attended=lambda: self.attended,
             sleep=self.join,
@@ -85,6 +94,10 @@ class Chats(Rig):
             self.store, self.service, last_message, self.returns, now=lambda: STAMP
         )
         self.handovers.recover()
+
+    def plan_of(self, session_id: str) -> dict[str, object] | None:
+        self.plans_asked.append(session_id)
+        return {} if self.plan_known else None
 
     async def join(self, _seconds: float) -> None:
         """The wait before a return, which a test ends."""
@@ -109,6 +122,7 @@ class Chats(Rig):
         caller: str = CALLER,
         model: str | None = None,
         effort: str | None = None,
+        role: Role = "work",
     ) -> HandoverView:
         self.calls += 1
         return await self.handovers.start(
@@ -118,6 +132,7 @@ class Chats(Rig):
             task="Write the tests.",
             model=model,
             effort=effort,
+            role=role,
         )
 
     async def follow_up(self, number: int = 1, caller: str = CALLER) -> HandoverView:
@@ -173,12 +188,17 @@ class Chats(Rig):
             ).fetchall()
 
 
+def patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The service writes the store from its own threads while a test reads it on the event loop,
+    where the store hardly waits. A slow disk can hold the write lock for longer, which no test
+    of this rig is about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
+
+
 @pytest.fixture
-def chats(tmp_path: Path) -> Chats:
+def chats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Chats:
+    patient_store(monkeypatch)
     return Chats(AppState(tmp_path / "state.json", Prefs()).store, tmp_path)
-
-
-# ---- start and result --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("agent", "mode"), [("claude", "auto"), ("codex", "auto_review")])
@@ -269,9 +289,6 @@ async def test_a_long_result_is_held_only_as_far_as_it_can_be_given(chats: Chats
     assert len(text) == MAX_HELD_CHARS
 
 
-# ---- when it is done ---------------------------------------------------------------------------
-
-
 async def test_a_background_agent_keeps_the_ask_open_past_its_turn(chats: Chats) -> None:
     child = (await chats.ask()).child
     waiting = await chats.waiting()
@@ -342,9 +359,6 @@ async def test_a_request_to_the_owner_is_a_state_and_not_the_end(chats: Chats) -
     assert await waiting == [(1, "finished", "Done.")]
 
 
-# ---- the asking chat ---------------------------------------------------------------------------
-
-
 async def test_the_wait_ends_when_the_owner_writes_in_the_asking_chat(chats: Chats) -> None:
     child = (await chats.ask()).child
     waiting = await chats.waiting()
@@ -408,7 +422,7 @@ async def test_the_agents_stop_ends_one_handover(chats: Chats) -> None:
     chats.turn(second.child, "Done.")
     assert await chats.wait(2) == [(2, "finished", "Done.")]
     assert (await chats.handovers.stop(CALLER, 2)).state == "finished"
-    assert chats.host.get(second.child) is not None  # it can still be followed up
+    assert chats.host.get(second.child) is not None
     assert await chats.refusal(chats.handovers.stop(CALLER, 3)) == "unknown_handover"
 
 
@@ -426,9 +440,6 @@ async def test_a_start_whose_call_is_cancelled_sends_nothing(chats: Chats) -> No
     assert not chats.host.actors and chats.handovers.views(CALLER) == [] and chats.stored() == []
 
 
-# ---- admission ---------------------------------------------------------------------------------
-
-
 async def test_three_at_once_and_a_finished_one_makes_room(chats: Chats) -> None:
     children = [(await chats.ask()).child for _ in range(3)]
     assert await chats.refusal(chats.ask()) == "full"
@@ -438,7 +449,7 @@ async def test_three_at_once_and_a_finished_one_makes_room(chats: Chats) -> None
     assert await chats.refusal(chats.ask()) == "full"
     chats.turn(children[0], "Done.")
     await chats.settle()
-    for state in ("busy", "waiting", "background"):  # the owner goes on there
+    for state in ("busy", "waiting", "agents"):  # the owner goes on there
         setattr(first, state, True)
         assert await chats.refusal(chats.ask()) == "full", state
         setattr(first, state, False)
@@ -454,9 +465,9 @@ async def test_three_that_ended_in_an_earlier_run_make_room(chats: Chats, caller
     chats.mode("auto", caller)
     for child in children:
         chats.host.open(child).live = True  # the owner wrote there
-        chats.actor(child).background = True
+        chats.actor(child).agents = 1
     assert await chats.refusal(chats.ask(caller=caller)) == "full"
-    chats.actor(children[1]).background = False
+    chats.actor(children[1]).agents = 0
     assert not await chats.handovers.check(caller, agent="claude", task="Look.")
     await chats.ask(caller=caller)
     assert [chats.host.get(child) is None for child in children] == [False, True, False]
@@ -518,7 +529,7 @@ async def test_a_follow_up_to_a_chat_with_a_process_needs_a_place_too(chats: Cha
     chats.turn(first, "Yes.")
     await chats.settle()
     check = chats.handovers.check(CALLER, agent="claude", task="Look.")
-    assert await chats.refusal(check) == "full"  # before the owner is asked
+    assert await chats.refusal(check) == "full"
     assert await chats.refusal(chats.follow_up(1)) == "full"
 
 
@@ -543,7 +554,7 @@ async def test_decision_lists_handed_over_work_while_it_goes_on(chats: Chats) ->
 
 async def test_a_worker_in_a_worktree_is_never_closed_to_make_room(chats: Chats) -> None:
     for n in (1, 2, 3):
-        chats.host.open(insert(chats.store, n))
+        chats.host.open(insert(chats.store, n)).live = True
     assert await chats.refusal(chats.ask()) == "full"
 
 
@@ -650,6 +661,16 @@ async def test_the_plan_pause_holds_only_an_agent_whose_plan_it_measures(chats: 
     assert await chats.refusal(chats.follow_up()) == "held"
 
 
+async def test_a_handed_over_chat_is_held_by_the_plan_of_its_own_account(chats: Chats) -> None:
+    child = (await chats.ask("claude")).child
+    assert set(chats.plans_asked) == {CALLER}
+    chats.turn(child, "Done.")
+    await chats.settle()
+    chats.plans_asked.clear()
+    assert (await chats.follow_up()).state == "working"
+    assert set(chats.plans_asked) == {child}
+
+
 async def test_before_claude_code_reported_its_plan_a_codex_chat_asks_the_owner(
     chats: Chats,
 ) -> None:
@@ -700,9 +721,6 @@ async def test_a_task_that_makes_no_turn_is_refused(chats: Chats) -> None:
     assert await chats.refusal(attempt) == "too_long"
 
 
-# ---- follow-up ---------------------------------------------------------------------------------
-
-
 async def test_a_follow_up_goes_to_the_same_chat_and_gives_its_own_result(chats: Chats) -> None:
     child = (await chats.ask()).child
     assert await chats.refusal(chats.follow_up()) == "busy"
@@ -720,7 +738,7 @@ async def test_a_follow_up_goes_to_the_same_chat_and_gives_its_own_result(chats:
         ("toolu_1", 1, "finished"),
         (again.call_id, 1, "finished"),
     ]
-    assert len(rows(chats.store)) == 1  # it counts once
+    assert len(rows(chats.store)) == 1
     assert await chats.refusal(chats.follow_up(2)) == "unknown_handover"
     assert await chats.refusal(chats.follow_up(1, OTHER)) == "unknown_handover"
 
@@ -752,7 +770,7 @@ async def test_every_call_keeps_its_own_state_after_a_follow_up(chats: Chats) ->
     kept = [first, (second.call_id, 2, "interrupted", None, None)]
     assert calls() == [*kept, (again.call_id, 1, "interrupted", None, None)]
     chats.transcripts = {child: "Half of it.", second.child: ""}
-    assert await chats.wait(1) == [(1, "interrupted", "Half of it.")]  # the newest ask's
+    assert await chats.wait(1) == [(1, "interrupted", "Half of it.")]
     assert calls()[0] == first and calls()[2][4] == STAMP
 
 
@@ -765,7 +783,7 @@ async def test_a_follow_up_reopens_a_closed_chat(chats: Chats) -> None:
     await chats.follow_up()
     assert chats.host.calls[-1] == ("open", child, False, False)
     chats.turn(child, "", "error")
-    assert await chats.wait() == [(1, "failed", "")]  # never the first ask's text
+    assert await chats.wait() == [(1, "failed", "")]
     assert chats.asked == []
 
 
@@ -844,7 +862,7 @@ async def test_a_later_start_works_without_questions_only_while_the_asking_chat_
         chats.store.save_codex_mode(caller, mode)
     chats.settings.worker_mode, chats.settings.default_mode = setting, "auto"
     launch = chats.service.spawn_guard(claude.child)
-    assert launch is not None and launch.auto_allowed is allowed
+    assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
     worker = worker_row(chats.store, codex.child)
     assert worker is not None
     chats.service.check_codex(worker, "ask")  # the owner still answers each request
@@ -864,9 +882,6 @@ async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -
     chats.service._codex = replace(chats.codex, ready=ready)
     assert await chats.refusal(chats.ask("codex")) == "mode_changed"
     assert rows(chats.store) == [] and not chats.host.actors
-
-
-# ---- restart -----------------------------------------------------------------------------------
 
 
 async def test_after_a_restart_open_work_is_interrupted_and_can_be_followed_up(
@@ -915,9 +930,6 @@ async def test_events_read_no_store(chats: Chats, monkeypatch: pytest.MonkeyPatc
     chats.emit(uid(900), "turn.done", status="cancelled")
     chats.emit(CALLER, "turn.done", status="success")
     assert chats.view().state == "working" and not chats.handovers._tasks
-
-
-# ---- mode and guard ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -987,7 +999,7 @@ async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> N
     child = (await chats.ask("codex")).child
     assert chats.bindings[0]["rooted"]
     launch = chats.service.spawn_guard(child)
-    assert launch is not None and launch.fence.roots.cwd == root
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.cwd == root
     [worker] = rows(chats.store)
     chats.service.check_codex(worker, "auto_review")
     chats.settings.worker_mode = "ask"
@@ -1004,7 +1016,7 @@ async def test_in_the_vault_the_other_chat_writes_notes_and_no_protected_place(
     chats.service._claude_homes = (home,)
     child = (await chats.ask()).child
     launch = chats.service.spawn_guard(child)
-    assert launch is not None and launch.fence.roots.cwd == vault
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.cwd == vault
     roots = launch.fence.roots
 
     def refused(path: Path) -> bool:

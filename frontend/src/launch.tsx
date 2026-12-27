@@ -110,7 +110,9 @@ const onLaunchChange = (status: string | null) => {
 };
 
 const fail = (error?: unknown) => {
-  if (!launch.isConnected) return window.reportError(error);
+  // The boot's `catch` and React's root both replace the browser's own report.
+  if (error !== undefined) window.reportError(error);
+  if (!launch.isConnected) return;
   clearTimeout(slow);
   clearTimeout(pendingLabel);
   modal.disconnect();

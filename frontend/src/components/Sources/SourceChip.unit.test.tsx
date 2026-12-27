@@ -538,3 +538,17 @@ test("search: without resolve renders a plain span with a title", () => {
   expect(span.tagName).toBe("SPAN");
   expect(span.getAttribute("title")).toBe("Searched foo in bar");
 });
+
+test("note: a failed peek is read again at the next hover", async () => {
+  const { peek, calls, pending } = peekSpy();
+  publishSourcesEnv(fakeEnv({ peek }).env);
+  render(<SourceChip source={noteSource("c.md")} sessionId={SID} />);
+  fireEvent.mouseEnter(screen.getByRole("button"));
+  await advance(OPEN_DELAY_MS);
+  pending[0]?.reject(new Error("overloaded"));
+  await settle();
+  fireEvent.mouseLeave(screen.getByRole("button"));
+  fireEvent.mouseEnter(screen.getByRole("button"));
+  await advance(OPEN_DELAY_MS);
+  expect(calls).toHaveLength(2);
+});

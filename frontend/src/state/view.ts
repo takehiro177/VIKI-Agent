@@ -97,6 +97,8 @@ export interface HandoverBlock {
   title: string;
   model: string;
   followUpTo: string;
+  /** Set for a check: the other agent reads a copy and changes nothing. */
+  review?: boolean;
   /** "h1" once started; "" before the answer and after a refusal. */
   handover: string;
   childId: string;
@@ -123,11 +125,14 @@ export type Block =
   | HandbackBlock;
 
 export interface Turn {
-  earlier?: import("./chatHandoff").EarlierMessages;
+  earlier?: import("../protocol").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
-  /** `fromAgent`: the agent that handed this task over, when no person wrote it. */
-  user: (import("../protocol").UserMessageData & { fromAgent?: AgentProvider }) | null;
+  /** `fromAgent`: the agent that handed this task over, when no person wrote it; `fromTitle`: the
+   * title it gave the work. */
+  user:
+    | (import("../protocol").UserMessageData & { fromAgent?: AgentProvider; fromTitle?: string })
+    | null;
   /** A turn the app opened because handed-over work ended (`user` is null): each handover and
    * how it ended, and when. */
   returned?: readonly (readonly [string, string])[];
@@ -157,6 +162,9 @@ export interface Turn {
   asked?: true;
   /** A history page's oldest turn only: how many tool steps the server left out of it. */
   omittedSteps?: number;
+  /** Set on a turn of an earlier part of a chat whose agent changed (chatParts.ts): the session
+   * that holds it, whose agent wrote it. */
+  part?: { sessionId: string; provider: AgentProvider };
 }
 
 /** When the turn was asked for; undefined for one the CLI opened by itself. */
@@ -221,6 +229,9 @@ export interface SessionView {
   /** The latest error that is not part of a running turn (start failures, crashes). */
   error: ErrorData | null;
   compacting: boolean;
+  /** The saved effort a later Claude Code process starts with, "" when none waits; undefined
+   * when the server does not say. */
+  nextEffort?: string | undefined;
   contextPercent: number | null;
   rateLimit: RateLimitData | null;
   /** The chat's agents running in the background, from the last `background.changed`
@@ -241,6 +252,8 @@ export interface SessionView {
   /** The cursor of the page that failed as "unavailable" (undefined = the first page). Kept apart
    * from historyCursor, which stays null so that nothing but Try again re-requests it. */
   historyRetryCursor?: string | undefined;
+  /** The history turns end at a searched page: saved turns after them are not in this view. */
+  historyGap?: boolean;
 }
 
 export type Presence = "idle" | "writing" | "thinking" | "waiting";

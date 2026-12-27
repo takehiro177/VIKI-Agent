@@ -86,9 +86,6 @@ def _names(directory: Path) -> list[str]:
     return sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*"))
 
 
-# ---- fetch ---------------------------------------------------------------------------------
-
-
 def test_a_fresh_fetch_creates_the_parents_and_lands_the_file(tmp_path: Path) -> None:
     server = Server()
 
@@ -253,9 +250,6 @@ def test_a_local_error_is_write_failed_and_the_whole_part_needs_no_request(
     assert _names(tmp_path) == ["voices", "voices/af.bin"]
 
 
-# ---- open_range, through a real director whose only way out is a fake host -------------------
-
-
 class Host(BaseHandler):
     """Answers http and https from memory, so no socket opens; `seen` holds each request."""
 
@@ -304,7 +298,6 @@ def test_redirects_are_followed_only_to_https(monkeypatch: pytest.MonkeyPatch) -
 
     voice_pack_fetch.open_range(URL, 700).close()
 
-    # The Range header rides along to the CDN.
     assert _asked(host) == [(URL, "bytes=700-"), (cdn, "bytes=700-")]
 
     plain = Host(location="http://cdn.example.invalid/af.bin")

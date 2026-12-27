@@ -245,7 +245,8 @@ class SeatHost:
         return bound, routines.max_tasks()
 
     async def stop(self, routine_id: str) -> bool:
-        """Stop the routine's starting and busy decision runs. False when none was stopped."""
+        """Stop the routine's starting and busy decision runs, and those that only wait for the
+        agents they started. False when none was stopped."""
         return await self._stop(routine_id) > 0
 
     async def stop_all(self) -> int:
@@ -286,6 +287,7 @@ class SeatHost:
         for _, session_id in runs:
             session = self.manager.get(session_id)
             if session is None or not session.busy:
+                stopped += self.runner.stop_waiting(session_id)
                 continue
             try:
                 await session.interrupt()
@@ -322,6 +324,13 @@ def _vault_routines(
         "WHERE r.state<>'archived' ORDER BY r.created_at,r.routine_id LIMIT ?",
         (MAX_ROUTINES + 1,),
     ).fetchall()
+    # As `ProfileLaunchService.bot_for` finds the Bot a routine's run is prepared for.
+    bots: dict[str, str] = {
+        row["profile_id"]: row["bot_id"]
+        for row in connection.execute(
+            "SELECT profile_id,bot_id FROM bots WHERE workspace_id=?", (workspace_id,)
+        )
+    }
     complete = len(rows) <= MAX_ROUTINES
     found: list[SeatRoutine] = []
     for row in rows[:MAX_ROUTINES]:
@@ -342,6 +351,7 @@ def _vault_routines(
                 tested_revision=row["tested_revision"],
                 seat=document.get("run_only_if", {}).get("seat"),
                 stop_at_draft=document.get("on_confirmation") == "stop",
+                bot_id=bots.get(document["profile_id"]),
             )
         )
     return tuple(found), complete

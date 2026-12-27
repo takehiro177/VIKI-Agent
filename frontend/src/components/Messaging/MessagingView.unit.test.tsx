@@ -42,7 +42,6 @@ const api = (state: MessagingStatus["mattermost"]["state"]): MessagingApi => ({
   get: vi.fn(async () => reading(state)),
   enable: vi.fn(async () => reading("connected")),
   disable: vi.fn(async () => reading("disabled")),
-  disableMattermost: vi.fn(async () => reading("disabled")),
   config: vi.fn(async () => allConfig("none")),
   save: vi.fn(async () => reading("disabled")),
   remove: vi.fn(async () => reading("not_configured")),
@@ -468,6 +467,52 @@ test("source pill reflects saved, unreadable and missing settings only once read
   expect(card("discord").getByText("Needs setup")).toBeTruthy();
 });
 
+test("settings a busy store could not give are read again, and never called unreadable", async () => {
+  vi.useFakeTimers();
+  const service = api("disabled");
+  const saved = providerConfig("saved", { owner_id: "U12345678" });
+  vi.mocked(service.config)
+    .mockResolvedValueOnce({ ...allConfig("none"), slack: providerConfig("busy") })
+    .mockResolvedValue({ ...allConfig("none"), slack: saved });
+  render(<MessagingView api={service} />);
+  await settled();
+  openRow("slack");
+  expect(card("slack").getByText(/data is busy right now/)).toBeTruthy();
+  expect(card("slack").queryByText(/Settings unreadable|Needs setup|can't be read/)).toBeNull();
+  expect(card("slack").queryByRole("textbox")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(service.config).toHaveBeenCalledTimes(2);
+  expect(card("slack").queryByText(/data is busy right now/)).toBeNull();
+  expect(
+    card("slack").getByRole<HTMLInputElement>("textbox", { name: "Your member ID" }).value,
+  ).toBe("U12345678");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(service.config).toHaveBeenCalledTimes(2);
+});
+
+test("a busy store keeps the settings on screen and what is typed over them", async () => {
+  const service = api("disabled");
+  const saved = { ...allConfig("none"), slack: providerConfig("saved", { owner_id: "U12345678" }) };
+  vi.mocked(service.config).mockResolvedValueOnce(saved).mockResolvedValue(allConfig("busy"));
+  render(<MessagingView api={service} />);
+  await settled();
+  openRow("slack");
+  const owner = () =>
+    card("slack").getByRole<HTMLInputElement>("textbox", { name: "Your member ID" });
+  fireEvent.change(owner(), { target: { value: "U87654321" } });
+  await act(
+    async () => void fireEvent.click(screen.getByRole("button", { name: "Refresh status" })),
+  );
+  await settled();
+  expect(service.config).toHaveBeenCalledTimes(2);
+  expect(owner().value).toBe("U87654321");
+  expect(card("slack").getByText("Saved settings")).toBeTruthy();
+});
+
 test("a failed settings read shows a retry note and never touches provider status", async () => {
   const service = api("connected");
   vi.mocked(service.config).mockRejectedValue(new Error("unavailable"));
@@ -574,12 +619,38 @@ test("an invalid save shows the field-specific message, a plain failure shows th
   expect(card().getByRole("alert").textContent).toBe(
     "Check the Mattermost settings. A value is missing or in the wrong format.",
   );
-  vi.mocked(service.save).mockRejectedValueOnce(new Error("private backend detail"));
+  vi.mocked(service.save).mockRejectedValueOnce(new MessagingApiError(503, "unavailable"));
   await act(async () => void fireEvent.click(card().getByRole("button", { name: "Save changes" })));
   expect(card().getByRole("alert").textContent).toBe(
     "Couldn't save the Mattermost settings. Try again.",
   );
-  expect(card().getByRole("alert").textContent).not.toContain("private backend detail");
+  vi.mocked(service.save).mockRejectedValueOnce(new Error("private backend detail"));
+  vi.mocked(service.config).mockClear();
+  await act(async () => void fireEvent.click(card().getByRole("button", { name: "Save changes" })));
+  expect(card().getByRole("alert").textContent).toBe(
+    "Couldn't confirm that the Mattermost settings were saved. Refresh status or try again.",
+  );
+  expect(service.config).toHaveBeenCalledOnce();
+});
+
+test("a removal with no answer does not say it failed, and reads the settings again", async () => {
+  const service = api("disabled");
+  const stored = providerConfig("saved", { url: "https://mm.example.com", owner_id: "abc123" });
+  vi.mocked(service.config)
+    .mockResolvedValueOnce({ ...allConfig("none"), mattermost: stored })
+    .mockResolvedValue(allConfig("none"));
+  render(<MessagingView api={service} />);
+  await settled();
+  openRow();
+  vi.mocked(service.remove).mockRejectedValueOnce(new MessagingApiError(0, "timeout"));
+  await act(
+    async () => void fireEvent.click(card().getByRole("button", { name: "Remove saved settings" })),
+  );
+  await settled();
+  expect(card().getByRole("alert").textContent).toBe(
+    "Couldn't confirm that the Mattermost settings were removed. Refresh status or try again.",
+  );
+  expect(card().queryByRole("button", { name: "Remove saved settings" })).toBeNull();
 });
 
 test("Remove saved settings shows Removing…, surfaces a failure, then reloads settings on success", async () => {
@@ -599,7 +670,7 @@ test("Remove saved settings shows Removing…, surfaces a failure, then reloads 
   render(<MessagingView api={service} />);
   await settled();
   openRow();
-  vi.mocked(service.remove).mockRejectedValueOnce(new Error("private backend detail"));
+  vi.mocked(service.remove).mockRejectedValueOnce(new MessagingApiError(503, "unavailable"));
   await act(
     async () => void fireEvent.click(card().getByRole("button", { name: "Remove saved settings" })),
   );
@@ -740,7 +811,6 @@ test("a settings refresh racing a save still reaches the saved settings afterwar
   await act(async () =>
     savePending.resolve({ ...reading("disabled"), mattermost: status("disabled") }),
   );
-  // The in-flight read settles with the pre-save snapshot it actually fetched.
   await act(async () => refreshRead.resolve(initial));
   await settled();
   expect(card().getByText("Saved settings")).toBeTruthy();
@@ -773,7 +843,6 @@ test("the first save from none refills the fields with the saved values once the
   fireEvent.change(card().getByLabelText("Bot token"), { target: { value: "mm-token" } });
   // The save lands and bumps resetSignal while the reload it triggered is still pending.
   await act(async () => void fireEvent.click(card().getByRole("button", { name: "Save changes" })));
-  // The reload answers later, with the real saved values.
   await act(async () =>
     configReload.resolve({
       mattermost: providerConfig("saved", { url: "https://mm.example.com", owner_id: "abc123" }),

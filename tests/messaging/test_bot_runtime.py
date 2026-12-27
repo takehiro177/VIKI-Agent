@@ -235,6 +235,22 @@ async def test_success_sends_final_text_with_pinned_identity_and_metadata_only(
         assert connection.execute("SELECT count(*) FROM decision_episodes").fetchone() == (0,)
 
 
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [("needs_decision", "approval is needed"), ("quota", "could not start or finish")],
+)
+async def test_only_a_run_that_waits_for_an_answer_asks_for_one(
+    harness: Harness, reason: str, words: str
+) -> None:
+    await harness.enable()
+    attempt = await harness.begin()
+    harness.observe(attempt)
+    harness.commit(attempt)
+    await harness.runtime.attempt_finished(attempt, "blocked", reason)
+    [message] = harness.bridge.sent
+    assert words in message
+
+
 @pytest.mark.parametrize("outcome", ["succeeded", "failed", "blocked", "expired"])
 async def test_relay_message_puts_the_run_line_after_the_body(
     harness: Harness, outcome: Outcome
@@ -491,7 +507,7 @@ async def test_observer_retains_no_actor_preview_or_history(harness: Harness) ->
 
 
 @pytest.mark.parametrize("cap", ["distinct", "events", "block_id", "unicode", "url", "fence"])
-async def test_collector_caps_actual_escaped_output_and_empty_duplicate_events(
+async def test_the_result_after_much_other_output_is_in_the_notice_within_its_cap(
     harness: Harness, cap: str
 ) -> None:
     await harness.enable()
@@ -522,13 +538,18 @@ async def test_collector_caps_actual_escaped_output_and_empty_duplicate_events(
     else:
         harness.event(actor, observer, TextDone(block_id="large", text="@\U0001f642" * 100_000))
     context = harness.runtime._contexts[attempt.attempt_id]
-    assert not context.collecting and len(context.block_ids) <= 64
-    harness.event(actor, observer, TextDone(block_id="late", text="Must not be collected"))
+    assert len(context.block_ids) <= 64 and len(context.text.encode("utf-8")) <= 8192
+    harness.event(actor, observer, TextDone(block_id="late", text="The result"))
     harness.event(actor, observer, TurnDone(status="success", usage=Usage()))
     harness.commit(attempt)
     await harness.runtime.attempt_finished(attempt, "succeeded", "")
     [message] = harness.bridge.sent
-    assert "shortened" in message and "Must not be collected" not in message
+    large = cap in ("unicode", "url", "fence")
+    assert ("shortened" in message) is (large or cap == "block_id")
+    # A block the app did not write ends the reading; anything else only makes room.
+    assert ("The result" in message) is (cap != "block_id")
+    if cap == "fence":
+        assert "a\n```\n\nThe result" in message  # not part of the cut code
     assert len(chat_text(message).encode("utf-8")) <= 8192
 
 
@@ -544,11 +565,11 @@ async def test_full_buffer_plus_next_block_separator_stays_within_actual_cap(
     context = harness.runtime._contexts[attempt.attempt_id]
     harness.event(actor, observer, TurnStarted(turn_id=_id()))
     harness.event(actor, observer, TextDone(block_id="full", text="x" * context.budget))
-    harness.event(actor, observer, TextDone(block_id="overflow", text="Private overflow"))
+    harness.event(actor, observer, TextDone(block_id="overflow", text="The result"))
     harness.commit(attempt)
     await harness.runtime.attempt_finished(attempt, "succeeded", "")
     [message] = harness.bridge.sent
-    assert "Private overflow" not in message and "shortened" in message
+    assert "xxx\n\nThe result" in message and "shortened" in message
     assert len(chat_text(message).encode("utf-8")) == 8192
 
 
@@ -575,7 +596,9 @@ async def test_cancellation_during_queued_delivery_discards_and_never_replays(
     assert receipt is not None and receipt["state"] == "unknown"
 
 
-async def test_history_foreign_generation_and_second_turn_are_ignored(harness: Harness) -> None:
+async def test_history_and_a_foreign_generation_are_ignored_and_the_last_turn_is_the_result(
+    harness: Harness,
+) -> None:
     await harness.enable()
     attempt = await harness.begin()
     actor, _, observer = harness.observe(attempt)
@@ -588,19 +611,40 @@ async def test_history_foreign_generation_and_second_turn_are_ignored(harness: H
     observer(TurnStarted(turn_id=_id()).envelope(_id(), 1, actor.generation))
     observer(TurnStarted(turn_id=_id()).envelope(actor.session_id, 1, _id()))
     harness.event(actor, observer, TextDone(block_id="before", text="Before this attempt"))
+    harness.text(actor, observer, "I started an agent")
+    harness.event(actor, observer, TextDone(block_id="between", text="Between two turns"))
     harness.event(actor, observer, TurnStarted(turn_id=_id()))
     harness.event(actor, observer, TextDone(block_id="final", text="Correct result"))
     harness.event(actor, observer, TextDone(block_id="final", text="Duplicate result"))
-    harness.event(actor, observer, TurnStarted(turn_id=_id()))
-    harness.event(actor, observer, TextDone(block_id="another", text="Another turn"))
+    harness.event(actor, observer, TurnDone(status="success", usage=Usage()))
     harness.commit(attempt)
     await harness.runtime.attempt_finished(attempt, "succeeded", "")
     [message] = harness.bridge.sent
     assert "Correct result" in message
     assert all(
         text not in message
-        for text in ("Private history", "Before this attempt", "Duplicate result", "Another turn")
+        for text in (
+            "Private history",
+            "Before this attempt",
+            "I started an agent",
+            "Between two turns",
+            "Duplicate result",
+        )
     )
+
+
+async def test_a_long_first_turn_leaves_the_last_turn_whole(harness: Harness) -> None:
+    await harness.enable()
+    attempt = await harness.begin()
+    actor, _, observer = harness.observe(attempt)
+    assert observer is not None
+    harness.text(actor, observer, "a" * 100_000)
+    harness.text(actor, observer, "The answer")
+    harness.commit(attempt)
+    await harness.runtime.attempt_finished(attempt, "succeeded", "")
+    [message] = harness.bridge.sent
+    assert "The answer" in message
+    assert "aaaa" not in message and "shortened" not in message
 
 
 async def test_actual_shared_writer_context_peak_includes_receipt_waits(

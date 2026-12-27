@@ -23,8 +23,6 @@ function renderRow(open: boolean, onToggle = vi.fn()) {
   return onToggle;
 }
 
-// --- DecisionRow ---
-
 test("DecisionRow is a section named by its disclosure button, with the status and control beside it", () => {
   renderRow(false);
   const section = within(screen.getByRole("region", { name: "Proactive VIKI" }));
@@ -57,8 +55,6 @@ test("DecisionRow calls onToggle when its disclosure is clicked", () => {
   fireEvent.click(screen.getByRole("button", { name: "Proactive VIKI" }));
   expect(onToggle).toHaveBeenCalledTimes(1);
 });
-
-// --- Switch ---
 
 function SwitchHarness({ initial, disabled = false }: { initial: boolean; disabled?: boolean }) {
   const [checked, setChecked] = useState(initial);
@@ -116,8 +112,6 @@ test("Switch hands its button to a ref", () => {
   render(<Switch ref={ref} checked={false} labelledBy="x" onChange={vi.fn()} />);
   expect(ref.current).toBe(screen.getByRole("switch"));
 });
-
-// --- Choice ---
 
 test("Choice sets aria-describedby on its fieldset only when given describedBy", () => {
   const { rerender } = render(
@@ -192,6 +186,21 @@ test("Choice's disabled prop disables the fieldset and every radio", () => {
   expect(radios.every((radio) => radio.disabled)).toBe(true);
 });
 
+test("while its change is saved, Choice keeps the focus, says so and ignores another choice", () => {
+  const onChange = vi.fn();
+  render(<Choice label="Pick one" options={OPTIONS} value="a" onChange={onChange} saving />);
+  const radio = screen.getByRole<HTMLInputElement>("radio", { name: "Option B" });
+  radio.focus();
+  expect(radio.disabled).toBe(false);
+  expect(radio.getAttribute("aria-disabled")).toBe("true");
+  // `fireEvent` answers false for a prevented key: the browser then leaves the focus where it is.
+  expect(fireEvent.keyDown(radio, { key: "ArrowDown" })).toBe(false);
+  expect(fireEvent.keyDown(radio, { key: "Tab" })).toBe(true);
+  fireEvent.click(radio);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(radio);
+});
+
 test("Choice carries no disabled attribute on the fieldset or its radios when not given", () => {
   render(<ChoiceHarness initial="a" />);
   const group = screen.getByRole("group", { name: "Pick one" }) as HTMLFieldSetElement;
@@ -200,8 +209,6 @@ test("Choice carries no disabled attribute on the fieldset or its radios when no
     expect(radio.disabled).toBe(false);
   }
 });
-
-// --- useRowOpen ---
 
 function RowOpenHarness({ open, onToggle }: { open?: boolean; onToggle?: () => void }) {
   const [resolvedOpen, toggle] = useRowOpen(false, open, onToggle);

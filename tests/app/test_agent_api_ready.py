@@ -117,9 +117,6 @@ def setup_summary(found: Any, reason: str, *, project: str = "proj") -> dict[str
     }
 
 
-# --- worktree new ---------------------------------------------------------------------------------
-
-
 def test_new_holds_the_setup_as_chat_made_and_apply_starts_it(tmp_path: Path) -> None:
     rig, fake, ready, workspace_id = ready_rig(tmp_path)
     response = post(rig, "worktrees", new_body())
@@ -247,9 +244,6 @@ def test_without_the_ready_service_every_reply_is_as_before(tmp_path: Path) -> N
     assert ready.calls == [] and rig.held() == []
 
 
-# --- Apply of a held setup ----------------------------------------------------------------------
-
-
 def test_apply_refuses_a_tree_that_is_no_longer_ready_and_starts_nothing(tmp_path: Path) -> None:
     rig, fake, ready, _workspace_id = ready_rig(tmp_path)
     change_id = post(rig, "worktrees", new_body()).json()["setup"]["pending"]["change_id"]
@@ -287,9 +281,6 @@ def test_apply_answers_a_refused_start_with_its_fixed_message(
         assert answer.json()["error"]["message"] == (
             "That check no longer runs in every new worktree. Run it from Checks."
         )
-
-
-# --- restore --------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("origin", ["cli", "ui"], ids=["cli", "ui"])
@@ -348,9 +339,6 @@ def test_a_refused_restore_copies_and_holds_nothing(tmp_path: Path) -> None:
     fake.failing["restore"] = WorktreeError("worktree_busy")
     assert post(rig, f"worktrees/{gone.worktree_id}/restore").status_code == 409
     assert ready.calls == [] and rig.held() == []
-
-
-# --- worktree list --------------------------------------------------------------------------------
 
 
 def test_list_shows_each_trees_setup(tmp_path: Path) -> None:

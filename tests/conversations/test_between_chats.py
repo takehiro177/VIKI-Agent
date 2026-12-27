@@ -35,9 +35,6 @@ R1 = "55555555-1111-4111-8111-111111111111"
 R2 = "66666666-1111-4111-8111-111111111111"
 
 
-# --- helpers --------------------------------------------------------------------------------------
-
-
 def _home(tmp_path: Path, name: str = "home") -> tuple[Path, Path]:
     home = tmp_path / name
     folder = project_dir(home, VAULT)
@@ -120,7 +117,28 @@ def _messages(result: dict[str, object]) -> list[Any]:
     return messages
 
 
-# --- _tail_window's `window` parameter (catalog.py) -----------------------------------------------
+def test_a_message_without_a_time_of_its_own_takes_its_entrys() -> None:
+    """The shapes Claude Code writes: no `timestamp` on the element, and `hop-chain` only on the
+    queue entry."""
+
+    def tag(extra: str = "") -> str:
+        return (
+            f'<cross-session-message from="uds:/sock-a"{extra} from-name="chat-a" '
+            'from-mode="auto">\nhello there\n</cross-session-message>'
+        )
+
+    raw = _lines(
+        {**_enqueue(tag(' hop-chain="a"')), "timestamp": "2026-10-20T10:00:00.000Z"},
+        {**_queued_command(tag()), "timestamp": "2026-10-20T10:00:01.000Z"},
+        {**_meta_user(tag()), "timestamp": "2026-10-20T10:00:02.000Z"},
+        {**_enqueue(tag().replace("hello", "no time for")), "timestamp": None},
+    )
+    [message] = received_messages(raw)
+    assert (message.at, message.from_name, message.text) == (
+        "2026-10-20T10:00:00.000Z",
+        "chat-a",
+        "hello there",
+    )
 
 
 def test_tail_window_takes_a_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,9 +151,6 @@ def test_tail_window_takes_a_window(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     # None reads TAIL_WINDOW_BYTES at call time, not a value frozen when the module was imported.
     monkeypatch.setattr(catalog_module, "TAIL_WINDOW_BYTES", 4)
     assert _tail_window(path, size) == b"ccc\n"
-
-
-# --- one row per message, text is the first non-blank body line -----------------------------------
 
 
 def test_one_row_per_message_across_carriers() -> None:
@@ -158,9 +173,6 @@ def test_text_is_the_first_body_line_clipped() -> None:
 
     assert msg.text == "hello world " + "x" * 187 + "…"
     assert len(msg.text) == TEXT_CHARS
-
-
-# --- fail closed ------------------------------------------------------------------------------
 
 
 def test_quotes_and_malformed_elements_give_no_row() -> None:
@@ -206,9 +218,6 @@ def test_quotes_and_malformed_elements_give_no_row() -> None:
     assert [r.text for r in received] == ["valid message"]
 
 
-# --- sender resolution -------------------------------------------------------------------------
-
-
 def test_sender_resolves_only_to_a_listed_chat(tmp_path: Path) -> None:
     home, folder = _home(tmp_path)
     _write(folder, S, [_listed_entry()])
@@ -231,6 +240,15 @@ def test_sender_resolves_only_to_a_listed_chat(tmp_path: Path) -> None:
     assert by_text["from other"]["from_session_id"] is None
     assert by_text["from ghost"]["from_session_id"] is None
     assert by_text["not uds"]["from_session_id"] is None
+
+
+def test_an_earlier_part_of_a_chat_points_at_its_newest(tmp_path: Path) -> None:
+    home, folder = _home(tmp_path)
+    _write(folder, S, [_listed_entry()])
+    _write(folder, R, [_listed_entry(), _enqueue(_tag(from_="uds:/sock-s"))])
+    _registry_entry(home, "1.json", pid=1, session_id=S, socket="/sock-s")
+    [message] = _messages(between_chats(Catalog(home, VAULT), {S: R1, R: R2}))
+    assert (message["from_session_id"], message["to_session_id"]) == (R1, R2)
 
 
 def test_registry_key_files_are_never_opened(
@@ -263,10 +281,7 @@ def test_registry_key_files_are_never_opened(
     between_chats(Catalog(home, VAULT))
 
     assert not any(p.suffix == ".key" for p in opened)
-    assert any(p.name == "peer.json" for p in opened)  # the spy did see the registry read
-
-
-# --- newest first, capped, bounded, broadcasts --------------------------------------------------
+    assert any(p.name == "peer.json" for p in opened)
 
 
 def test_newest_first_and_capped(tmp_path: Path) -> None:
@@ -324,8 +339,8 @@ def test_between_chats_resolves_paths_from_one_roots_snapshot(tmp_path: Path) ->
         def roots_for(self, session_ids: list[str]) -> dict[str, Path]:
             return {}
 
-        def transcript_roots(self) -> dict[str, Path]:
-            return {}
+        def transcript_roots_page(self) -> tuple[dict[str, Path], bool]:
+            return {}, False
 
     home, folder = _home(tmp_path)
     for n, sid in enumerate((R, R1, R2)):
@@ -384,9 +399,6 @@ def test_broadcast_is_one_row_per_receiver(tmp_path: Path) -> None:
     assert receivers == {R1, R2}
 
 
-# --- partial --------------------------------------------------------------------------------------
-
-
 def test_unreadable_marks_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home, folder = _home(tmp_path)
     _write(folder, R, [_listed_entry()])
@@ -430,9 +442,6 @@ def test_permission_error_after_a_good_stat_marks_partial_and_others_still_answe
     assert [m["text"] for m in _messages(result)] == ["still answers"]
 
 
-# --- name/text are clipped in UTF-16 units (the client's `.length`), not code points ------------
-
-
 def test_name_and_text_clip_in_utf16_units_not_code_points() -> None:
     emoji = "\U0001f600"
     long_name = emoji * 64  # 64 code points = 128 UTF-16 units: over NAME_CHARS, must clip
@@ -452,17 +461,11 @@ def test_name_and_text_clip_in_utf16_units_not_code_points() -> None:
     msg.text.encode("utf-16-le").decode("utf-16-le")
 
 
-# --- the timestamp and tag regexes are ASCII-only ------------------------------------------------
-
-
 def test_full_width_digit_timestamp_gives_no_row() -> None:
     full_width_ts = "２０２６-１０-２０T１０:００:００Z"
     raw = _lines(_enqueue(_tag(ts=full_width_ts)))
 
     assert received_messages(raw) == []
-
-
-# --- every row the server returns must pass the client's own checks ------------------------------
 
 
 def test_whitespace_only_from_name_gives_no_row() -> None:
@@ -495,9 +498,6 @@ def test_non_uuid_listed_receiver_contributes_no_row(tmp_path: Path) -> None:
     assert _messages(result) == []
 
 
-# --- bounded cost regardless of content ----------------------------------------------------------
-
-
 def test_long_open_tag_attribute_run_with_no_close_tag_gives_no_row() -> None:
     # Far more attribute characters than OPEN_TAG_MAX_CHARS, and no '>' anywhere: the bounded,
     # possessive match must fail outright (functional check only; no wall-clock assertion).
@@ -519,9 +519,6 @@ def test_tail_contributes_only_its_newest_max_messages(
     result = between_chats(Catalog(home, VAULT))
 
     assert [m["text"] for m in _messages(result)] == ["msg-04", "msg-03"]
-
-
-# --- a non-meta user turn and a suffixed timestamp give no row ------------------------------------
 
 
 def test_non_meta_user_turn_with_the_prefix_gives_no_row() -> None:

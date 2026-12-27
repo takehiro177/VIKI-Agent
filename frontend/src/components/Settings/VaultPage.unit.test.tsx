@@ -45,6 +45,7 @@ function fakeStore(
     refreshCapabilities: vi.fn(async () => {}),
     refreshSettings: vi.fn(async () => {}),
     refreshWorkspaces: vi.fn(async () => {}),
+    rereadWorkspaces: vi.fn(async () => {}),
     patch: vi.fn(async () => ({ ...settingsFixture(), command_id: "cmd", replayed: false })),
     adoptSettings: vi.fn(),
     runCheck: vi.fn(async () => {

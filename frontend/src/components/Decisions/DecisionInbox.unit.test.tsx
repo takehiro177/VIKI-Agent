@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { NativeDecision } from "../../state/decisions";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
+import { DEFAULT_IDENTITY, IdentityContext } from "../Avatar/identity";
 import { DecisionInbox } from "./DecisionInbox";
 
 // Keyboard triage arms decisionQueue.tsx's 5 s undo window; the fake-timer
@@ -110,6 +111,25 @@ test("a row shows the workspace's name, never the raw workspace id", () => {
   const meta = document.querySelector(".decision-row-meta");
   expect(meta?.textContent).toBe("VIKI Notes · Claude Code · VIKI");
   expect(meta?.textContent).not.toContain(item.origin.workspace_id ?? "");
+});
+
+test.each([
+  ["a Bot's request under the Bot's name", "Verifier", "Claude Code · Verifier"],
+  ["the assistant's request under the name the user gave it", null, "Claude Code · Nova"],
+])("a row lists %s", (_name, actor, words) => {
+  render(
+    <IdentityContext.Provider value={{ ...DEFAULT_IDENTITY, assistantName: "Nova" }}>
+      <DecisionInbox
+        items={[toolItem({ actor })]}
+        sessionLabel={() => "Untitled session"}
+        workspaceName={null}
+        renderAnswer={() => null}
+        onOpenConversation={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </IdentityContext.Provider>,
+  );
+  expect(document.querySelector(".decision-row-meta")?.textContent).toBe(words);
 });
 
 test("an unknown workspace name shows no workspace part in the row's meta", () => {
@@ -895,6 +915,29 @@ test("pressing a moves focus to the next row after arming the undo", () => {
   expect(document.activeElement).toBe(rows[1]);
 });
 
+test("a held key answers only the row it was pressed on", async () => {
+  const onDecide = vi.fn().mockResolvedValue(undefined);
+  render(
+    <DecisionInbox
+      items={[toolItem(), secondItem()]}
+      sessionLabel={(id) => id}
+      workspaceName={null}
+      renderAnswer={() => null}
+      onOpenConversation={vi.fn()}
+      onClose={vi.fn()}
+      onDecide={onDecide}
+    />,
+  );
+  const rows = document.querySelectorAll<HTMLElement>("[data-approval-row]");
+  rows[0]?.focus();
+  fireEvent.keyDown(rows[0] as HTMLElement, { key: "a" });
+  fireEvent.keyDown(rows[1] as HTMLElement, { key: "a", repeat: true });
+  expect(document.activeElement).toBe(rows[1]);
+  await advance(5000); // past Undo
+  expect(onDecide).toHaveBeenCalledTimes(1);
+  expect(onDecide).toHaveBeenCalledWith(toolItem(), true);
+});
+
 test("without onDecide, a shows the note instead of deciding anything", () => {
   render(
     <DecisionInbox
@@ -959,28 +1002,6 @@ test("e always shows its own note on a native row", () => {
   expect(document.querySelector(".decision-inbox-status")?.textContent).toBe(
     "Edit is not available for this item.",
   );
-});
-
-test("l just moves focus to the next row, with no note and no decision", async () => {
-  const onDecide = vi.fn().mockResolvedValue(undefined);
-  render(
-    <DecisionInbox
-      items={[toolItem(), secondItem()]}
-      sessionLabel={(id) => id}
-      workspaceName={null}
-      renderAnswer={() => null}
-      onOpenConversation={vi.fn()}
-      onClose={vi.fn()}
-      onDecide={onDecide}
-    />,
-  );
-  const rows = document.querySelectorAll<HTMLElement>("[data-approval-row]");
-  rows[0]?.focus();
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "l" });
-  expect(document.activeElement).toBe(rows[1]);
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe("");
-  await advance(5000);
-  expect(onDecide).not.toHaveBeenCalled();
 });
 
 test("a composing keydown is ignored", () => {
@@ -1106,14 +1127,13 @@ test("a focus ring marks the keyboard-focused row", () => {
 
 // Section rows: a focused row that is not a native is treated as a section row
 // (DecisionSection's) — it carries its own [data-approval-action] buttons, one per action it
-// offers. Fixtures below mark rows up the same way: a vault row never offers Later; a snoozed or
-// stale retro row's Later is gated off while approve/edit/reject remain; an owner-applies row
-// offers only Later; a fully recorded row offers nothing.
+// offers. Fixtures below mark rows up the same way: all three enabled, all three disabled, or a
+// recorded row that offers nothing.
 
 function sectionRow(
   id: string,
   buttons: readonly {
-    action: "approve" | "edit" | "reject" | "later";
+    action: "approve" | "edit" | "reject";
     label: string;
     disabled?: boolean;
     onClick?: () => void;
@@ -1163,7 +1183,7 @@ function RetroLikeRow({ id }: { id: string }): ReactElement {
   );
 }
 
-test("a vault-shaped row (no Later): an enabled a clicks its button and moves on; l moves on too", () => {
+test("a vault-shaped row: an enabled a clicks its button and moves on", () => {
   const onApprove = vi.fn();
   render(
     <DecisionInbox
@@ -1188,13 +1208,9 @@ test("a vault-shaped row (no Later): an enabled a clicks its button and moves on
   expect(onApprove).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(rows[1]);
   expect(document.querySelector(".decision-inbox-status")?.textContent).toBe("");
-  rows[0]?.focus();
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "l" });
-  expect(document.activeElement).toBe(rows[1]);
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe("");
 });
 
-test("a snoozed-or-stale-shaped retro row: a disabled approve, edit or reject each show their own note; l still moves on since Later is missing", () => {
+test("a snoozed-or-stale-shaped retro row: a disabled approve, edit or reject each show their own note", () => {
   const onApprove = vi.fn();
   render(
     <DecisionInbox
@@ -1229,48 +1245,9 @@ test("a snoozed-or-stale-shaped retro row: a disabled approve, edit or reject ea
     "Reject is not available for this item.",
   );
   expect(document.activeElement).toBe(rows[0]);
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "l" });
-  expect(document.activeElement).toBe(rows[1]);
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe("");
 });
 
-test("an owner-applies-shaped retro row offering only Later: a, r and e each show the note; the enabled l clicks and moves on", () => {
-  const onLater = vi.fn();
-  render(
-    <DecisionInbox
-      items={[]}
-      sessionLabel={() => "Untitled session"}
-      workspaceName={null}
-      renderAnswer={() => null}
-      onOpenConversation={vi.fn()}
-      onClose={vi.fn()}
-    >
-      {sectionRow("retro-owner-1", [{ action: "later", label: "Later", onClick: onLater }])}
-      {plainRow("retro-owner-2")}
-    </DecisionInbox>,
-  );
-  const rows = document.querySelectorAll<HTMLElement>("[data-approval-row]");
-  rows[0]?.focus();
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "a" });
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe(
-    "Approve is not available for this item.",
-  );
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "r" });
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe(
-    "Reject is not available for this item.",
-  );
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "e" });
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe(
-    "Edit is not available for this item.",
-  );
-  expect(onLater).not.toHaveBeenCalled();
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "l" });
-  expect(onLater).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(rows[1]);
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe("");
-});
-
-test("a fully recorded row with no buttons at all: a, r and e show the note; l just moves on", () => {
+test("a fully recorded row with no buttons at all: a, r and e show the note", () => {
   render(
     <DecisionInbox
       items={[]}
@@ -1297,36 +1274,6 @@ test("a fully recorded row with no buttons at all: a, r and e show the note; l j
   fireEvent.keyDown(rows[0] as HTMLElement, { key: "e" });
   expect(document.querySelector(".decision-inbox-status")?.textContent).toBe(
     "Edit is not available for this item.",
-  );
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "l" });
-  expect(document.activeElement).toBe(rows[1]);
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe("");
-});
-
-test("a present but disabled Later shows the note, unlike a missing one which just moves on", () => {
-  const onLater = vi.fn();
-  render(
-    <DecisionInbox
-      items={[]}
-      sessionLabel={() => "Untitled session"}
-      workspaceName={null}
-      renderAnswer={() => null}
-      onOpenConversation={vi.fn()}
-      onClose={vi.fn()}
-    >
-      {sectionRow("retro-disabled-later-1", [
-        { action: "later", label: "Later", disabled: true, onClick: onLater },
-      ])}
-      {plainRow("retro-disabled-later-2")}
-    </DecisionInbox>,
-  );
-  const rows = document.querySelectorAll<HTMLElement>("[data-approval-row]");
-  rows[0]?.focus();
-  fireEvent.keyDown(rows[0] as HTMLElement, { key: "l" });
-  expect(onLater).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(rows[0]);
-  expect(document.querySelector(".decision-inbox-status")?.textContent).toBe(
-    "Later is not available for this item.",
   );
 });
 

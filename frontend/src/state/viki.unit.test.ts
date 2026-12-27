@@ -7,8 +7,8 @@ import { expect, test, vi } from "vitest";
 import { FakeSocket, GENERATION, snapshotData } from "../accept/m3b/fakes";
 import { createViki, readToken } from "./viki";
 
-function connected() {
-  const socket = new FakeSocket();
+function connected(automatic = true) {
+  const socket = new FakeSocket(automatic);
   const viki = createViki({
     url: "ws://127.0.0.1:8765/ws",
     token: "tok",
@@ -16,7 +16,7 @@ function connected() {
   });
   viki.client.connect();
   socket.onopen?.({});
-  socket.sent.length = 0; // drop auth
+  socket.sent.length = 0;
   return { viki, socket };
 }
 
@@ -251,13 +251,195 @@ test("a close receipt with no session.closed keeps the id out of the window unti
     });
   vaultSessions([id]); // the poll has not caught up with the close yet
   expect(socket.sent).toEqual([]);
-  vaultSessions([]); // the poll catches up
+  vaultSessions([]);
   vaultSessions([id]); // live again elsewhere: discovered like any other session
   // Manual mode: reopening resubscribes but does not auto-synchronize, so only session.open
   // is sent (history.more waits for a session.synced this test never delivers).
   expect(socket.sent).toEqual([
     { type: "session.open", session_id: id, after_seq: 0, request_id: expect.any(String) },
   ]);
+});
+
+// An agent's process can take seconds to end. The server answers an open that comes meanwhile
+// after that, so what it still says of the close is about the subscription before.
+test.each(["newSession", "openExistingSession"] as const)(
+  "a session opened again while it closes stays open, also one from %s",
+  async (first) => {
+    const socket = new FakeSocket(false);
+    const viki = createViki({
+      url: "ws://127.0.0.1:8765/ws",
+      token: "tok",
+      createSocket: () => socket,
+    });
+    viki.client.connect();
+    socket.onopen?.({});
+    viki.actions[first]("a");
+    socket.synchronize("a");
+    const before = viki.client.subscriptionId("a");
+    const closed = viki.actions.closeSession("a");
+    const close = socket.sent.find((message) => message.type === "session.close");
+    if (!close) throw new Error("missing session.close");
+
+    viki.actions.openExistingSession("a");
+    expect(socket.sent.at(-1)).toMatchObject({ type: "session.open", existing_only: true });
+    socket.receive({
+      v: 2,
+      type: "session.closed",
+      session_id: "a",
+      generation: GENERATION,
+      request_id: before,
+      seq: 1,
+      data: { reason: "requested" },
+    });
+    socket.acknowledge(close, "applied");
+    expect(await closed).toBe("applied");
+    const again = "44444444-4444-4444-8444-444444444444";
+    socket.synchronize("a", again);
+    expect(viki.store.getSnapshot().sessions.a).toMatchObject({ generation: again, synced: true });
+
+    // The next close ends it as ever.
+    const last = viki.actions.closeSession("a");
+    const next = socket.sent.findLast((message) => message.type === "session.close");
+    socket.acknowledge(next ?? {}, "applied");
+    expect(await last).toBe("applied");
+    expect(viki.store.getSnapshot().sessions.a).toBeUndefined();
+  },
+);
+
+test("an open that meets the session while it ends is asked again after that", async () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => socket,
+  });
+  viki.client.connect();
+  socket.onopen?.({});
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  const closed = viki.actions.closeSession("a");
+  const close = socket.sent.find((message) => message.type === "session.close");
+  if (!close) throw new Error("missing session.close");
+
+  viki.actions.openExistingSession("a");
+  // The process still runs: the server answers with the session as it was. Its model or mode
+  // must not be offered, for the session refuses a choice now.
+  socket.synchronize("a");
+  expect(viki.store.getSnapshot().sessions.a).toMatchObject({ synced: false });
+  let target: unknown = "waits";
+  void viki.actions.prepareTarget("a").then((value) => {
+    target = value;
+  });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(target).toBe("waits");
+  const opens = () => socket.sent.filter((message) => message.type === "session.open").length;
+  expect(opens()).toBe(2);
+  socket.receive({
+    v: 2,
+    type: "session.closed",
+    session_id: "a",
+    generation: GENERATION,
+    request_id: viki.client.subscriptionId("a"),
+    seq: 1,
+    data: { reason: "requested" },
+  });
+  expect(opens()).toBe(3);
+  socket.acknowledge(close, "applied");
+  expect(await closed).toBe("applied");
+  const again = "44444444-4444-4444-8444-444444444444";
+  socket.synchronize("a", again);
+  await vi.waitFor(() => expect(target).toEqual({ session_id: "a", generation: again }));
+  expect(viki.store.getSnapshot().sessions.a).toMatchObject({ synced: true });
+});
+
+// The view goes with its last observer, and the new one knows nothing of the session that ends.
+test("a session that was let go while it closes and is opened again comes back", async () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => socket,
+  });
+  viki.client.connect();
+  socket.onopen?.({});
+  const release = viki.actions.observeHistorySession?.("a");
+  socket.synchronize("a");
+  const closed = viki.actions.closeSession("a");
+  const close = socket.sent.find((message) => message.type === "session.close");
+  if (!close) throw new Error("missing session.close");
+  release?.();
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  socket.receive({
+    v: 2,
+    type: "session.closed",
+    session_id: "a",
+    generation: GENERATION,
+    request_id: viki.client.subscriptionId("a"),
+    seq: 1,
+    data: { reason: "requested" },
+  });
+  // Its answer may come before that of the close.
+  const again = "44444444-4444-4444-8444-444444444444";
+  socket.synchronize("a", again);
+  socket.acknowledge(close, "applied");
+  expect(await closed).toBe("applied");
+  expect(viki.store.getSnapshot().sessions.a).toMatchObject({ generation: again, synced: true });
+});
+
+test("a session that is opened and closed again while it closes ends with that close", async () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => socket,
+  });
+  viki.client.connect();
+  socket.onopen?.({});
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  const closed = viki.actions.closeSession("a");
+  const closes = () => socket.sent.filter((message) => message.type === "session.close");
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  const closedAgain = viki.actions.closeSession("a");
+  expect(closes()).toHaveLength(1);
+  socket.receive({
+    v: 2,
+    type: "session.closed",
+    session_id: "a",
+    generation: GENERATION,
+    request_id: viki.client.subscriptionId("a"),
+    seq: 1,
+    data: { reason: "requested" },
+  });
+  socket.acknowledge(closes()[0] ?? {}, "applied");
+  expect(await Promise.all([closed, closedAgain])).toEqual(["applied", "applied"]);
+  expect(viki.store.getSnapshot().sessions.a).toBeUndefined();
+  expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(2);
+});
+
+test("a session that was opened again and did not close is read again", async () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => socket,
+  });
+  viki.client.connect();
+  socket.onopen?.({});
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  const closed = viki.actions.closeSession("a");
+  const close = socket.sent.find((message) => message.type === "session.close");
+  if (!close) throw new Error("missing session.close");
+  viki.actions.openExistingSession("a");
+  socket.synchronize("a");
+  socket.acknowledge(close, "rejected");
+  expect(await closed).toBe("rejected");
+  socket.synchronize("a");
+  expect(viki.store.getSnapshot().sessions.a).toMatchObject({ synced: true });
+  expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(3);
 });
 
 test("a closed id leaves closing at the first vault.sessions frame after session.closed, so a later live frame re-tracks it", () => {
@@ -389,15 +571,48 @@ test("loadOlder does not resend a busy later page; reloadHistory does", () => {
 
   viki.actions.reloadHistory("a"); // the note's own button does
   expect(viki.store.getSnapshot().sessions.a?.historyError).toBeNull();
-  expect(socket.sent).toEqual([
-    {
-      type: "history.more",
-      session_id: "a",
-      generation: expect.any(String),
-      request_id: expect.any(String),
-      before_uuid: "cursor-1",
-    },
-  ]);
+  const again = {
+    type: "history.more",
+    session_id: "a",
+    generation: expect.any(String),
+    request_id: expect.any(String),
+    before_uuid: "cursor-1",
+  };
+  expect(socket.sent).toEqual([again]);
+
+  const third = socket.sent[0] as { generation: string; request_id: string };
+  socket.receive({
+    v: 2,
+    generation: third.generation,
+    request_id: third.request_id,
+    type: "history.page",
+    session_id: "a",
+    seq: 3,
+    data: { events: [], next_before_uuid: null, error: "unavailable" },
+  });
+  expect(viki.store.getSnapshot().sessions.a?.historyCursor).toBeNull();
+  socket.sent.length = 0;
+  viki.actions.reloadHistory("a"); // the page that failed, not the newest one
+  expect(socket.sent).toEqual([again]);
+});
+
+test("a restored tab asks for a running chat's history again, since its reopen drops the page under way", () => {
+  const { viki, socket } = connected(false);
+  const id = "0b1f3c52-5a6e-4d0e-9a53-6b1c1b6f0a11";
+  const frame = { v: 2, session_id: id, generation: GENERATION, seq: 0 };
+  const asked = (type: string) => socket.sent.filter((message) => message.type === type);
+  viki.actions.openSession(id);
+  const first = asked("session.open").at(-1)?.request_id;
+  socket.receive({ ...frame, request_id: first, type: "session.snapshot", data: snapshotData() });
+  socket.receive({ ...frame, request_id: first, type: "session.synced", data: {} });
+  expect(asked("history.more")).toHaveLength(1);
+
+  viki.actions.openExistingSession(id);
+  const second = asked("session.open").at(-1)?.request_id;
+  expect(second).not.toBe(first);
+  socket.receive({ ...frame, request_id: second, type: "session.synced", data: {} });
+
+  expect(asked("history.more")).toHaveLength(2);
 });
 
 test("reconnect and replay retain the limit while stale snapshots cannot change it", () => {
@@ -488,4 +703,35 @@ test("kanban.changed reaches the store even with no tracked session (routed befo
     data: { workspace_id: "w1" },
   });
   expect(viki.store.getSnapshot().kanban).toEqual({ w1: 1 });
+});
+
+test("a new chat the busy store refused says so, and is asked for again as a new one", () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://synthetic",
+    token: "synthetic",
+    createSocket: () => socket,
+  });
+  try {
+    viki.client.connect();
+    socket.open();
+    viki.actions.newSession("a");
+    const first = socket.sent.at(-1);
+    socket.receive({
+      v: 2,
+      type: "session.open.refused",
+      session_id: "a",
+      request_id: viki.client.subscriptionId("a"),
+      generation: "",
+      seq: 0,
+      data: { reason: "storage_unavailable" },
+    });
+    expect(viki.store.getSnapshot().sessions.a?.openRefused).toBe("storage_unavailable");
+    viki.actions.openExistingSession("a");
+    const again = socket.sent.at(-1);
+    expect(again).toEqual({ ...first, request_id: viki.client.subscriptionId("a") });
+    expect(viki.store.getSnapshot().sessions.a?.openRefused).toBeNull();
+  } finally {
+    viki.client.close();
+  }
 });

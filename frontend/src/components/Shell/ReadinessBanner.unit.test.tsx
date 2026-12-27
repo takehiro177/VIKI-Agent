@@ -46,7 +46,7 @@ describe("one reason at a time, in order", () => {
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
     screen.getByText(
       "CLAUDE_CONFIG_DIR isn't an absolute folder path; sessions cannot start until it is fixed or removed.",
-    ); // throws if absent
+    );
   });
 
   it("unusable (batch shim) is next", () => {
@@ -54,19 +54,19 @@ describe("one reason at a time, in order", () => {
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
     screen.getByText(
       "The configured Claude Code path is a batch wrapper, not claude.exe; sessions cannot start.",
-    ); // throws if absent
+    );
   });
 
   it("missing is next", () => {
     const snapshot = snapshotWith({ provider: { can_start: false, cli: "missing" } });
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("Claude Code was not found; sessions cannot start."); // throws if absent
+    screen.getByText("Claude Code was not found; sessions cannot start.");
   });
 
   it("billing blocked is next", () => {
     const snapshot = snapshotWith({ provider: { can_start: false, billing: "blocked" } });
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("Billing is blocked for this account; sessions cannot start."); // throws if absent
+    screen.getByText("Billing is blocked for this account; sessions cannot start.");
   });
 
   it("storage is next", () => {
@@ -75,7 +75,7 @@ describe("one reason at a time, in order", () => {
       storage: { state: "unavailable" },
     });
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("The app store is not ready; sessions cannot start."); // throws if absent
+    screen.getByText("The app store is not ready; sessions cannot start.");
   });
 
   it("storage wins over a stale signed-out latch, because can_start has no login term", () => {
@@ -90,7 +90,7 @@ describe("one reason at a time, in order", () => {
       storage: { state: "unavailable" },
     });
     render(<ReadinessBanner snapshot={snapshot} onCommand={vi.fn()} />);
-    screen.getByText("The app store is not ready; sessions cannot start."); // throws if absent
+    screen.getByText("The app store is not ready; sessions cannot start.");
     expect(screen.queryByText("Not signed in to Claude Code; sessions cannot start.")).toBeNull();
   });
 

@@ -1,6 +1,7 @@
 /** Renders grouped session rows with selection, live state, listing status and optional archive and menu actions. The parent owns session actions; this component reports row and control interactions. */
 
 import {
+  Fragment,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
@@ -13,9 +14,11 @@ import type { SessionColor } from "../../clients/conversations/sessionMetadataAp
 import type { SessionRow } from "../../protocol";
 import { SESSION_COLOR_LABELS } from "../../state/accentLabels";
 import { agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
+import { agentsWords, rowAgents } from "../../state/rowAgents";
 import type { SessionGroup } from "../../state/rows";
 import { rowTitle, timeLabel } from "../../state/rows";
 import { AgentIcon } from "../AgentMark/AgentMark";
+import { RowAgents } from "../AgentMark/RowAgents";
 import { Icon } from "../Icon/Icon";
 import { CHAT_DRAG_TYPE } from "../Panes/paneDrop";
 import { RootLabel } from "../RootLabel/RootLabel";
@@ -27,6 +30,8 @@ import { StateMark } from "./StateMark";
 import type { TestWait } from "./useTestWaits";
 
 export interface SessionRowMenu {
+  /** Omitted: every chat whose agent can. */
+  canFork?: (sessionId: string) => boolean;
   onFork: (sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
 }
@@ -83,6 +88,8 @@ export interface SessionListProps {
   /** Each row is a drag source carrying its chat id as `CHAT_DRAG_TYPE`, for a pane or tab
    * strip to drop. */
   dragRows?: boolean;
+  /** What stands under a chat's row: the chats it handed work to. */
+  under?: (sessionId: string) => ReactNode;
 }
 
 export function SessionList({
@@ -101,6 +108,7 @@ export function SessionList({
   organization,
   testWaitOf,
   dragRows,
+  under,
 }: SessionListProps): ReactElement {
   const [showOther, setShowOther] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -244,6 +252,12 @@ export function SessionList({
     const testWait = state === "live" && organized && !archived ? testWaitOf?.(id) : undefined;
     const hasMenu = !organized && menu !== undefined && live;
     const folder = folderOf?.(id) ?? null;
+    const provider = session.provider ?? "claude";
+    const forks = menu?.canFork?.(id) ?? CHAT_CAPABILITIES[provider].fork;
+    const agents = rowAgents(provider, session.parts);
+    const before = agents.slice(1);
+    const agentWords = before.length ? agentsWords(agents) : agentLabel(provider);
+    const mark = <AgentIcon agent={provider} size={14} />;
     const meta =
       (rowContext
         ? stateMeta(session, rowContext, testWait?.marked ? "testQueue" : state)
@@ -261,7 +275,7 @@ export function SessionList({
         tabIndex={0}
         data-session-id={id}
         title={rowTitle(session)}
-        aria-description={agentLabel(session.provider ?? "claude")}
+        aria-description={agentWords}
         data-unread={unread || undefined}
         draggable={dragRows || undefined}
         onDragStart={
@@ -287,12 +301,8 @@ export function SessionList({
             aria-label={`${SESSION_COLOR_LABELS[color]} color label`}
           />
         ) : null}
-        <span
-          className="session-provider"
-          aria-hidden="true"
-          title={agentLabel(session.provider ?? "claude")}
-        >
-          <AgentIcon agent={session.provider ?? "claude"} size={14} />
+        <span className="session-provider" aria-hidden="true" title={agentWords}>
+          {before.length ? <RowAgents now={mark} before={before} /> : mark}
         </span>
         {started ? (
           <span className="t jp sess-title-chip">
@@ -320,9 +330,7 @@ export function SessionList({
                 {...(testWait ? { testWait } : {})}
                 {...(live && menu
                   ? {
-                      ...(CHAT_CAPABILITIES[session.provider ?? "claude"].fork
-                        ? { onFork: () => menu.onFork(id) }
-                        : {}),
+                      ...(forks ? { onFork: () => menu.onFork(id) } : {}),
                       onClose: () => menu.onCloseSession(id),
                     }
                   : {})}
@@ -370,11 +378,7 @@ export function SessionList({
           // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard reaches the items themselves
           <div onClick={(event) => event.stopPropagation()}>
             <RowMenu
-              {...(!CHAT_CAPABILITIES[session.provider ?? "claude"].fork
-                ? {}
-                : {
-                    onFork: () => act(id, menu.onFork),
-                  })}
+              {...(forks ? { onFork: () => act(id, menu.onFork) } : {})}
               onClose={() => act(id, menu.onCloseSession)}
               archived={archived}
               // exactOptionalPropertyTypes: omit the key entirely rather than pass `undefined`.
@@ -394,7 +398,12 @@ export function SessionList({
       {groups.map((group) => (
         <div className="sess-group" key={group.label}>
           <div className="lbl">{group.label}</div>
-          {group.rows.map((session) => row(session, group.label === "Today"))}
+          {group.rows.map((session) => (
+            <Fragment key={session.session_id}>
+              {row(session, group.label === "Today")}
+              {under?.(session.session_id)}
+            </Fragment>
+          ))}
         </div>
       ))}
       {other.length > 0 ? (
@@ -402,6 +411,7 @@ export function SessionList({
           <button
             type="button"
             className="lbl sess-other"
+            aria-expanded={showOther}
             onClick={() => setShowOther((shown) => !shown)}
           >
             {`Other (${other.length})`}

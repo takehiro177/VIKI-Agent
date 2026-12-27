@@ -30,6 +30,7 @@ import {
   skillHint,
 } from "../../state/skillTriggers";
 import type { SessionView, Turn } from "../../state/view";
+import { unanswered } from "../Decisions/approvalExecutor";
 
 export interface SkillTurnActionsProps {
   turn: Turn;
@@ -59,14 +60,21 @@ export interface SkillTurnActionsProps {
 type ProposeStatus = "idle" | "proposing" | "done" | "failed";
 
 const QUESTION_REFUSALS: Record<string, string> = {
-  not_applicable: "Not added: another wording is being tried, or this one is already in use.",
+  not_applicable:
+    "Not added: Decision takes one wording at a time and one is waiting in Approvals, or this one is already in use.",
   invalid_request: "That wording doesn't fit the rules for Decision's questions.",
 };
 const QUESTION_FALLBACK_REFUSAL = "Couldn't add it to Approvals.";
+const QUESTION_UNANSWERED =
+  "VIKI Agent did not hear back. If the wording was added, it shows in Approvals.";
+
+const SKILL_UNANSWERED =
+  "VIKI Agent did not hear back. If the skill was added, it shows in Approvals.";
 
 /** The line for a proposal refusal's code; the fallback for anything else. */
 function questionRefusal(error: unknown): string {
   const code = error instanceof DecisionLoopApiError ? error.code : "";
+  if (unanswered(error) && code !== "invalid_input") return QUESTION_UNANSWERED;
   return QUESTION_REFUSALS[code] ?? QUESTION_FALLBACK_REFUSAL;
 }
 
@@ -120,7 +128,7 @@ export function SkillTurnActions({
       setResult(created);
       setStatus("done");
     } catch (error) {
-      setFailure(skillRefusal(error));
+      setFailure(unanswered(error) ? SKILL_UNANSWERED : skillRefusal(error));
       setStatus("failed");
     }
   }

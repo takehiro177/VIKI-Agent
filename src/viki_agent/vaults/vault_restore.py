@@ -50,8 +50,8 @@ from viki_agent.vaults.vault_backup import (
     MAX_BACKUP_BYTES,
     MAX_BACKUP_FILES,
     MAX_MANIFEST_BYTES,
-    MAX_RECEIPTS,
     PARTIAL_SUFFIX,
+    OncePerCommand,
     _fold,
     manifest_parts,
 )
@@ -294,9 +294,7 @@ class BackupRestoreService:
     ) -> None:
         self._workspaces = workspaces
         self._denied_roots = denied_roots
-        # (result) by command_id, so a repeated request answers with the copy the first one made
-        # instead of making a second one. Touched only on the event loop.
-        self._receipts: dict[str, BackupRestoreResult] = {}
+        self._commands = OncePerCommand[BackupRestoreResult]()
 
     async def preview(self, backup: str) -> BackupRestorePreview:
         """Read the manifest and verify every listed file against it. Writes nothing."""
@@ -308,14 +306,9 @@ class BackupRestoreService:
         """Copy the backup into `<parent>/<folder>`, a folder this call creates, and register it."""
         if not isinstance(command_id, str) or not command_id:
             raise BackupRestoreError("invalid_request")
-        replayed = self._receipts.get(command_id)
-        if replayed is not None:
-            return replayed, True
-        result = await run_sync(lambda: self._apply(command_id, backup, parent, folder))
-        if len(self._receipts) >= MAX_RECEIPTS:
-            del self._receipts[next(iter(self._receipts))]  # insertion order: the oldest
-        self._receipts[command_id] = result
-        return result, False
+        return await self._commands.run(
+            command_id, lambda: run_sync(lambda: self._apply(command_id, backup, parent, folder))
+        )
 
     def _preview(self, backup: str) -> BackupRestorePreview:
         source = self._backup_folder(backup)
@@ -454,9 +447,12 @@ class BackupRestoreService:
             raise BackupRestoreError("invalid_path")
         target = base / leaf
         roots = self._denied_roots()
-        for path in (target, target.with_name(leaf + PARTIAL_SUFFIX)):
+        for path, taken in (
+            (target, "conflict"),
+            (target.with_name(leaf + PARTIAL_SUFFIX), "restore_unfinished"),
+        ):
             if os.path.lexists(path):
-                raise BackupRestoreError("conflict")  # never an existing folder, empty or not
+                raise BackupRestoreError(taken)  # never an existing folder, empty or not
             # `VaultBootstrap._destination`'s judgement of a folder the app is about to create.
             self._workspaces.refuse_inside_registration(self._workspaces.planned_key(path))
             if denied_destination(path, roots):

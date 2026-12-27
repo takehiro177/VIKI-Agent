@@ -8,9 +8,9 @@
  * settle: a read issued while the run was still "running" is always followed by one more read,
  * even if the run finished while that read was in flight, so Result normally comes from a read
  * made after the run's end; if that one read fails, the transcript already on screen stays in
- * place under the paused note below (see renderBody) rather than being cleared. The first read
- * issued once the row is no longer running schedules no further read, so polling stops for good
- * once that happens. `row` is read through a ref rather than a dependency, so a parent re-render
+ * place under the paused note below (see renderBody) and the read is tried again. The first good
+ * read issued once the row is no longer running schedules no further read; a run that starts again
+ * starts a new round. `row` is read through a ref rather than a dependency, so a parent re-render
  * that only updates `row` (the common case, as the underlying session data changes) does not
  * restart or abort the loop; the loop simply sees the fresh value the next time it runs.
  *
@@ -28,7 +28,8 @@
  * next request's Allow once, which a key already on its way down would press. `liveRunning`
  * below is the one place that decides whether a row counts as running — an `ended` row (its
  * session closed while the block was still "running") never does, for the header's `AgentFace`,
- * the polling loop, and the Result section alike.
+ * the polling loop, and the Result section alike. Stop goes when the run ends; focus inside it then
+ * goes to Back (`FocusRow`).
  */
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import type {
@@ -45,7 +46,8 @@ import { visibleTimeout } from "../../state/visibility";
 import { AgentFace } from "../Face/AgentFace";
 import { Loading } from "../Loading/Loading";
 import { CheckGlyph } from "./CheckGlyph";
-import { type AnswerOutcome, RequestActions } from "./RequestActions";
+import { FocusRow } from "./FocusRow";
+import { RequestActions } from "./RequestActions";
 import { RunStop, type StopPhase } from "./RunStop";
 import "./RunPeek.css";
 
@@ -71,7 +73,7 @@ export interface RunPeekProps {
     | {
         items: readonly PermissionRequestedData[];
         waitingSince: number | null;
-        onDecide(toolUseId: string, allow: boolean): Promise<AnswerOutcome>;
+        onDecide(toolUseId: string, allow: boolean): Promise<void>;
       }
     | undefined;
 }
@@ -178,11 +180,27 @@ export function RunPeek({
   const [lastError, setLastError] = useState<string | null>(null);
   const rowRef = useRef(row);
   rowRef.current = row;
+  // Set once an ended run's last read arms no other. Claude Code can start that run again under the
+  // same block, which begins a new round of reads.
+  const idle = useRef(false);
+  const [round, setRound] = useState(0);
+  const running = liveRunning(row);
+  useEffect(() => {
+    if (running && idle.current) setRound((value) => value + 1);
+  }, [running]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new round restarts the reads.
   useEffect(() => {
     let stopped = false;
     const controller = new AbortController();
     let cancelTimer: (() => void) | undefined;
+
+    idle.current = false;
+    /** Reads again later while the run is live or `more` is owed, else rests. */
+    function again(more: boolean): void {
+      if (more || liveRunning(rowRef.current)) cancelTimer = visibleTimeout(run, pollMs);
+      else idle.current = true;
+    }
 
     function run(): void {
       if (stopped) return;
@@ -195,16 +213,15 @@ export function RunPeek({
           if (stopped) return;
           setTranscript(result);
           setLastError(null);
-          if (issuedRunning || liveRunning(rowRef.current)) {
-            cancelTimer = visibleTimeout(run, pollMs);
-          }
+          again(issuedRunning);
         },
         (error: unknown) => {
           if (stopped) return;
-          setLastError(errorCode(error));
-          if (issuedRunning || liveRunning(rowRef.current)) {
-            cancelTimer = visibleTimeout(run, pollMs);
-          }
+          const code = errorCode(error);
+          setLastError(code);
+          // The last read of an ended run is the one that holds its result, so it is tried again
+          // unless there is no transcript.
+          again(issuedRunning || code !== "not_found");
         },
       );
     }
@@ -216,12 +233,11 @@ export function RunPeek({
       controller.abort();
       cancelTimer?.();
     };
-    // row is read through rowRef on purpose (see the module doc): only a new api or poll
-    // interval should restart this loop, never a row update by itself.
-  }, [api, pollMs]);
+    // row is read through rowRef on purpose (see the module doc): only a new api, poll interval or
+    // round should restart this loop, never a row update by itself.
+  }, [api, pollMs, round]);
 
   const agent = row.block.agent;
-  const running = liveRunning(row);
   const toolRequests = requests?.items.filter(canAnswerFromSummary) ?? [];
   const startedLabel =
     transcript !== null && transcript.startedAt !== null
@@ -267,17 +283,27 @@ export function RunPeek({
           <p className="run-peek-note">Showing the newest part of a long transcript.</p>
         ) : null}
         {transcript.omitted > 0 ? (
-          <p className="run-peek-note">{`${transcript.omitted} earlier entries are not shown.`}</p>
+          <p className="run-peek-note">
+            {transcript.omitted === 1
+              ? "1 earlier entry is not shown."
+              : `${transcript.omitted} earlier entries are not shown.`}
+          </p>
         ) : null}
         {transcript.lines.map(renderLine)}
-        {!running && lastText ? (
+        {!running && lastError === null && lastText ? (
           <div className="run-peek-result">
             <p className="run-peek-result-head">Result</p>
             <p className="run-peek-text">{lastText.text}</p>
           </div>
         ) : null}
         {lastError !== null ? (
-          <p className="run-peek-note">Live updates paused: the transcript could not be read.</p>
+          <p className="run-peek-note">
+            {running
+              ? "Live updates paused: the transcript could not be read."
+              : lastError === "not_found"
+                ? "This run's transcript is gone. Showing what was read before."
+                : "The end of this run could not be read yet. Trying again…"}
+          </p>
         ) : null}
       </>
     );
@@ -285,43 +311,47 @@ export function RunPeek({
 
   return (
     <section className="run-peek" aria-label={`Peek: ${agent}`}>
-      <header className="run-peek-header">
-        <button type="button" className="run-peek-back" ref={focusOnMount} onClick={onBack}>
-          Back
-        </button>
-        <AgentFace name={agent} size={18} active={running} />
-        <div className="run-peek-id">
-          <p className="run-peek-title">{`${agent} · ${row.block.model}`}</p>
-          <p className="run-peek-meta">{metaParts.join(" · ")}</p>
-        </div>
-        <button type="button" className="run-peek-jump" onClick={onJump}>
-          Jump to chat
-        </button>
-        {stop ? (
-          <RunStop
-            agent={agent}
-            chat={chat}
-            phase={stop.phase}
-            nowMs={nowMs}
-            onAsk={stop.onAsk}
-            onCancel={stop.onCancel}
-            onSend={stop.onSend}
-          />
+      <div className="run-peek-top">
+        <header className="run-peek-header">
+          <button type="button" className="run-peek-back" ref={focusOnMount} onClick={onBack}>
+            Back
+          </button>
+          <AgentFace name={agent} size={18} active={running} />
+          <div className="run-peek-id">
+            <p className="run-peek-title">{`${agent} · ${row.block.model}`}</p>
+            <p className="run-peek-meta">{metaParts.join(" · ")}</p>
+          </div>
+          <button type="button" className="run-peek-jump" onClick={onJump}>
+            Jump to chat
+          </button>
+          {stop ? (
+            <FocusRow className="run-peek-stop">
+              <RunStop
+                agent={agent}
+                chat={chat}
+                phase={stop.phase}
+                nowMs={nowMs}
+                onAsk={stop.onAsk}
+                onCancel={stop.onCancel}
+                onSend={stop.onSend}
+              />
+            </FocusRow>
+          ) : null}
+        </header>
+        {requests && toolRequests.length > 0 ? (
+          <section className="run-peek-requests" aria-label="Waiting for you" tabIndex={-1}>
+            {toolRequests.map((item) => (
+              <RequestActions
+                key={item.tool_use_id}
+                request={item}
+                waitingSince={requests.waitingSince}
+                nowMs={nowMs}
+                onDecide={(allow) => requests.onDecide(item.tool_use_id, allow)}
+              />
+            ))}
+          </section>
         ) : null}
-      </header>
-      {requests && toolRequests.length > 0 ? (
-        <section className="run-peek-requests" aria-label="Waiting for you" tabIndex={-1}>
-          {toolRequests.map((item) => (
-            <RequestActions
-              key={item.tool_use_id}
-              request={item}
-              waitingSince={requests.waitingSince}
-              nowMs={nowMs}
-              onDecide={(allow) => requests.onDecide(item.tool_use_id, allow)}
-            />
-          ))}
-        </section>
-      ) : null}
+      </div>
       <div className="run-peek-body">{renderBody()}</div>
     </section>
   );

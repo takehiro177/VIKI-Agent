@@ -21,8 +21,6 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from viki_agent.vaults.note_metadata import extract_display
-
 # JS `String.prototype.trim` and regex `\s`: white space and line terminators, U+FEFF included.
 # The ideographic space is the one Japanese-class character among them: it stands alone as a
 # literal so tests/test_english_only.py can list it in DATA.
@@ -42,8 +40,8 @@ _OWNER_LINE = re.compile(r"\*\*Owner, [0-9]{4}-[0-9]{2}-[0-9]{2}:\*\*")
 _DONE_ITEM = re.compile(rf"-{_S}*\[([ xX])\]")
 _VERDICTS = ("PASS", "FAIL", "PROVEN", "NOT PROVEN")
 _CARD_SECTIONS = {"summary", "request", *_NEEDS_NAMES, "done when", "handoff", "check"}
-_FENCE = re.compile(r"`{3,}|~{3,}")
 _LINE_TERMINATOR = re.compile("[\n\r\u2028\u2029]")
+_FENCE_RUN = re.compile(r"`{3,}|~{3,}")
 
 
 @dataclass(frozen=True)
@@ -86,28 +84,36 @@ def _without_front_matter(lines: list[str]) -> list[str]:
     return lines
 
 
-def _is_fence(line: str) -> bool:
-    return line.lstrip(_WS).startswith("```")
+def fence_after(fence: str, line: str, tildes: bool = False) -> str:
+    """The run of the code fence open after `line` (given without its indent), "" when none;
+    `fence` is the one open before it. By CommonMark: a backtick opener has no further backtick
+    on its line, and a closer is a run of the same character, at least as long, with nothing
+    after it. A card's sections read backtick fences only, its verdict `~` fences too."""
+    found = _FENCE_RUN.match(line)
+    if found is None or (not tildes and found[0][0] == "~"):
+        return fence
+    rest = line[found.end() :]
+    if not fence:
+        return "" if found[0][0] == "`" and "`" in rest else found[0]
+    return "" if found[0].startswith(fence) and not rest.strip(_WS) else fence
 
 
 def _find_section(lines: list[str], name: str) -> tuple[int, int] | None:
     """The first `## <name>` heading (any case) outside a fence, with the line of the next `#` or
     `##` heading outside a fence (or the end): a heading-looking line in a fence is text."""
-    in_fence = False
+    fence = ""
     for start, line in enumerate(lines):
-        if _is_fence(line):
-            in_fence = not in_fence
-        elif not in_fence and line.startswith("## ") and line[3:].strip(_WS).lower() == name:
+        fence = fence_after(fence, line.lstrip(_WS))
+        if not fence and line.startswith("## ") and line[3:].strip(_WS).lower() == name:
             return start, _section_end(lines, start)
     return None
 
 
 def _section_end(lines: list[str], start: int) -> int:
-    in_fence = False
+    fence = ""
     for at in range(start + 1, len(lines)):
-        if _is_fence(lines[at]):
-            in_fence = not in_fence
-        elif not in_fence and lines[at].startswith(("# ", "## ")):
+        fence = fence_after(fence, lines[at].lstrip(_WS))
+        if not fence and lines[at].startswith(("# ", "## ")):
             return at
     return len(lines)
 
@@ -194,14 +200,8 @@ def _verdict_span(lines: list[str]) -> Iterator[str]:
     checking = False
     fence = ""
     for line in _without_comments("\n".join(lines)).split("\n"):
-        content = line.lstrip(_WS)
-        run = _FENCE.match(content)
-        if fence:
-            if run and run[0].startswith(fence) and not content[run.end() :].strip(" \t"):
-                fence = ""
-            continue
-        if run:
-            fence = run[0]
+        opened, fence = fence, fence_after(fence, line.lstrip(_WS), tildes=True)
+        if opened or fence:
             continue
         if line.startswith(("# ", "## ")):
             name = line.split(" ", 1)[1].strip(_WS).lower()
@@ -345,6 +345,9 @@ _VERIFIER_DONE = re.compile(r"- [0-9]{4}-[0-9]{2}-[0-9]{2} · verifier · done �
 
 def project_tags(source: str) -> tuple[str, ...]:
     """Use the same bounded metadata reader as the vault and Kanban."""
+    # note_metadata reads fences with `fence_after`, so a module-level import cycles.
+    from viki_agent.vaults.note_metadata import extract_display
+
     display = extract_display(source.encode(), complete=True)
     return tuple(tag for tag in display.tags or () if tag.startswith("project/"))
 

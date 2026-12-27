@@ -39,13 +39,14 @@ async function renderField(
   controller: ReadAloud,
   props: { value?: unknown; readOnlyNoticeId?: string | null } = {},
 ): Promise<ReturnType<typeof vi.fn>> {
+  // What a change saves, built on the value the field was drawn with.
   const onChange = vi.fn();
   render(
     <ReadAloudVoicesField
       value={props.value ?? "{}"}
       labelId="label"
       readOnlyNoticeId={props.readOnlyNoticeId ?? null}
-      onChange={onChange}
+      onChange={(update) => onChange(update(props.value ?? "{}"))}
       controller={controller}
     />,
   );
@@ -192,4 +193,21 @@ test("DocumentPage's Chat page has the speed select and the voices row", async (
   expect(row?.textContent).toContain("the browser's online voices are not used");
   // jsdom has no speechSynthesis, so the shared controller is unsupported.
   expect(row?.textContent).toContain("This browser cannot read aloud.");
+});
+
+test("a pick is added to the newest map, not to the one the field was drawn with", async () => {
+  const onChange = vi.fn<(update: (current: unknown) => string | null) => void>();
+  render(
+    <ReadAloudVoicesField
+      value="{}"
+      labelId="label"
+      readOnlyNoticeId={null}
+      onChange={onChange}
+      controller={fakeController([JA, ZIRA])}
+    />,
+  );
+  await act(async () => {});
+  fireEvent.change(screen.getByLabelText("English"), { target: { value: "Fake Zira" } });
+  const update = onChange.mock.calls[0]?.[0];
+  expect(update?.('{"ja":"Fake Haruka"}')).toBe('{"en":"Fake Zira","ja":"Fake Haruka"}');
 });

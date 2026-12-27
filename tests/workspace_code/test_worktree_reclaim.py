@@ -76,9 +76,6 @@ def _trees(tmp_path: Path, ignore: str = IGNORE) -> tuple[CodeGit, Path, Path]:
     return git, main, tree
 
 
-# --- ignored_folders (AC-7) ----------------------------------------------------------------------
-
-
 @needs_git
 def test_only_ignored_untracked_folders_are_listed(tmp_path: Path) -> None:
     git, main, tree = _trees(tmp_path)
@@ -369,9 +366,6 @@ def test_a_folder_git_quotes_or_a_failed_question_is_kept(
     assert ignored_folders(git, tree, main) == []
 
 
-# --- delete_folder (AC-8) ------------------------------------------------------------------------
-
-
 def _outside(tmp_path: Path) -> Path:
     target = tmp_path / "outside"
     _write(target, "lib/precious.txt")
@@ -595,7 +589,7 @@ def test_a_refused_move_deletes_nothing(tmp_path: Path, monkeypatch: pytest.Monk
         shutil, "rmtree", lambda path, **kw: deleted.append(path) or rmtree(path, **kw)
     )
     if sys.platform == "win32":
-        with held.open("rb"):  # a program holds a file open inside
+        with held.open("rb"):
             found = delete_folder(tree, "node_modules/", _trash(tree))
     else:
         _refuse_moves(monkeypatch)
@@ -624,9 +618,6 @@ def test_folder_bytes_counts_regular_file_bytes(tmp_path: Path) -> None:
 
     assert folder_bytes(tree, "build/") == 340
     assert folder_bytes(tree, "missing/") is None
-
-
-# --- Reclaimer (AC-9) ----------------------------------------------------------------------------
 
 
 class Clock:
@@ -812,7 +803,7 @@ async def test_the_token_is_single_use(tmp_path: Path) -> None:
     token = preview["token"]
 
     assert await _refused(rig.reclaimer.reclaim("0" * 43)) == "reclaim_expired"
-    assert (rig.tree / "dist").is_dir()  # a wrong token deletes nothing
+    assert (rig.tree / "dist").is_dir()
     await rig.reclaimer.reclaim(token)
     _write(rig.tree, "dist/blob.bin")  # back again
 
@@ -907,6 +898,31 @@ async def test_trees_past_the_deadline_are_not_reached(
 
 
 @needs_git
+@pytest.mark.parametrize(("late", "reason"), [(True, "not_reached"), (False, "unmeasured")])
+async def test_a_tree_with_no_measured_folder_is_skipped_with_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool, reason: str
+) -> None:
+    rig = Setup(tmp_path)
+    _write(rig.tree, "dist/blob.bin")
+    if late:
+        rig.fake.idle_cost = 99.5
+        listed = worktree_reclaim.ignored_folders
+
+        def slow(*args: Any) -> list[str]:
+            rig.clock.t += 1
+            return list(listed(*args))
+
+        monkeypatch.setattr(worktree_reclaim, "ignored_folders", slow)
+    else:
+        monkeypatch.setattr(worktree_reclaim, "folder_bytes", lambda tree, name: None)
+
+    reply = await rig.reclaimer.preview()
+
+    assert reply["token"] is None
+    assert reply["skipped"] == [{"worktree_id": TREE_A, "reason": reason}]
+
+
+@needs_git
 async def test_refused_and_failed_trees_are_skipped_or_partial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -967,7 +983,7 @@ async def test_a_folder_a_program_holds_is_left_and_the_rest_go(
         rename(source, target)
 
     if sys.platform == "win32":
-        with held.open("rb"):  # a program holds a file open inside
+        with held.open("rb"):
             reply = await rig.reclaimer.reclaim(preview["token"])
     else:
         monkeypatch.setattr(os, "rename", refuse_held)
@@ -1060,7 +1076,7 @@ async def test_what_a_failed_delete_leaves_is_purged_with_the_sweeps_trash(
     _write(tree, "node_modules/pkg/index.js", b"x" * 64)
     _age(tree, OLD)
     rig.store.update_worktree_state(worktree.worktree_id, "ready", "ready", STAMP)
-    monkeypatch.setattr(worktree_reclaim, "_delete_trash", lambda _trash: False)  # it fails
+    monkeypatch.setattr(worktree_reclaim, "_delete_trash", lambda _trash: False)
     reclaimer = Reclaimer(rig.service, rig.git)
 
     preview = await reclaimer.preview()

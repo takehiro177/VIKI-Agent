@@ -266,7 +266,7 @@ async def test_failed_close_keeps_copy_in_use(tmp_path: Path) -> None:
         assert rt.in_use()
     finally:
         await rt.aclose()
-    assert rt.in_use()  # no later close of that driver ever completed
+    assert rt.in_use()
 
 
 async def test_use_survives_manager_removal_until_close_completes(tmp_path: Path) -> None:

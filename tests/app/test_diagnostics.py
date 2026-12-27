@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import inspect
 import io
 import json
 import logging
@@ -143,7 +144,6 @@ def test_readiness_matrix_reports_each_fact_independently() -> None:
     assert caps.git.state == "missing"
     assert caps.storage.state == "unavailable"
 
-    # batch shim
     readiness = Readiness(
         config=_FakeConfig(cli=Path("claude.cmd"), cli_problem="batch_shim"),
         launch_id="l2",
@@ -349,7 +349,7 @@ async def test_provider_cli_check_is_unsupported_and_spawns_nothing_under_config
     )
     with pytest.raises(CheckUnsupported):
         await checks.run("provider_cli")
-    assert calls == []  # the probe was never invoked
+    assert calls == []
 
 
 async def test_checks_serialise_a_second_run_while_one_is_in_flight() -> None:
@@ -386,6 +386,11 @@ async def test_check_status_is_failed_when_the_probe_returns_an_empty_version() 
     assert readiness.capabilities(None, _READY_STORAGE).git.state == "missing"
 
 
+def test_the_checks_own_limit_is_under_the_probes() -> None:
+    """A hung probe must end here: at its own 15 s it answers empty, which reads as missing."""
+    assert inspect.signature(ProviderChecks).parameters["timeout_s"].default < 15
+
+
 async def test_check_times_out_reports_failed_and_clears_busy() -> None:
     readiness = Readiness(
         config=_FakeConfig(cli=Path("claude.exe")), launch_id="l", git_available=lambda: True
@@ -407,6 +412,43 @@ async def test_check_times_out_reports_failed_and_clears_busy() -> None:
     second = await checks.run("git")
     assert second.status == "failed"
     release.set()  # let the still-running probe thread finish so it doesn't outlive the test
+
+
+@pytest.mark.parametrize("check", ["provider_cli", "git"])
+@pytest.mark.parametrize("probe", ["slow", "raises"])
+async def test_a_probe_that_gives_no_answer_keeps_the_version_known_before(
+    check: str, probe: str
+) -> None:
+    readiness = Readiness(
+        config=_FakeConfig(cli=Path("claude.exe")), launch_id="l", git_available=lambda: True
+    )
+    readiness.observe_version("2.1.358")
+    readiness.observe_git("2.40.0")
+    release = threading.Event()
+
+    def fail() -> str:
+        if probe == "raises":
+            raise OSError("synthetic")
+        release.wait(2)
+        return ""
+
+    checks = ProviderChecks(readiness=readiness, cli_version=fail, git_version=fail, timeout_s=0.01)
+    result = await checks.run(check)
+    release.set()
+    assert result.status == "failed"
+    assert readiness.version == "2.1.358"
+    git = readiness.capabilities(None, _READY_STORAGE).git
+    assert (git.state, git.version) == ("ready", "2.40.0")
+
+
+async def test_an_empty_claude_code_version_keeps_the_one_known_before() -> None:
+    readiness = Readiness(
+        config=_FakeConfig(cli=Path("claude.exe")), launch_id="l", git_available=lambda: True
+    )
+    readiness.observe_version("2.1.358")
+    checks = ProviderChecks(readiness=readiness, cli_version=lambda: "", git_version=lambda: "")
+    assert (await checks.run("provider_cli")).status == "failed"
+    assert readiness.version == "2.1.358"
 
 
 async def test_check_probe_exception_is_reported_failed_and_logs_only_the_type(
@@ -692,7 +734,7 @@ def test_redact_removes_planted_token_home_path_and_prompt_line() -> None:
     assert "Bearer " not in redacted
     assert "synthuser" not in redacted
     assert "<vault:1>\\notes.md" in redacted
-    assert "ok\n" in redacted  # an unrelated line survives untouched
+    assert "ok\n" in redacted
 
 
 def test_redact_handles_slash_case_and_json_escaped_root_spellings() -> None:
@@ -783,7 +825,7 @@ def test_redact_removes_username_from_a_real_traceback() -> None:
         raise FileNotFoundError(r"C:\Users\synthuser\.claude\.credentials.json")
     except FileNotFoundError:
         rendered = traceback.format_exc()
-    assert "synthuser" in rendered  # sanity: the planted name is really there before redaction
+    assert "synthuser" in rendered
     redacted, count = diagnostics.redact(rendered, roots=[])
     assert count > 0
     assert "synthuser" not in redacted

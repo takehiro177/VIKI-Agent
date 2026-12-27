@@ -157,9 +157,6 @@ def _answer(response: Any, status: int = 200) -> Any:
     return response.json()
 
 
-# --- the routes and their answers ---------------------------------------------------------------
-
-
 def test_the_routes_are_exactly_the_owner_gates() -> None:
     app = _app(Stub())
     routes = {
@@ -222,9 +219,6 @@ def test_a_created_draft_without_a_link_answers_nulls() -> None:
     assert body == {"outcome": "created", "number": None, "url": None}
 
 
-# --- the gate: Bearer, Origin, path id, query, method -------------------------------------------
-
-
 @pytest.mark.parametrize("route", ROUTES)
 def test_every_route_needs_the_window_bearer(route: str) -> None:
     stub = Stub()
@@ -276,8 +270,6 @@ def test_another_method_is_405() -> None:
             assert client.put(url, headers=JSON).status_code == 405
     assert stub.calls == []
 
-
-# --- the body -----------------------------------------------------------------------------------
 
 DROP = object()
 OIDS_BAD: list[Any] = ["a" * 39, "a" * 41, "A" * 40, "g" * 40, "a" * 64, "", 5, None]
@@ -361,8 +353,6 @@ def test_a_body_over_the_limit_is_413_too_large(route: str) -> None:
     assert [name for name, _args in stub.calls] == [route]
 
 
-# --- every code the service can raise -----------------------------------------------------------
-
 _REFUSED = "GitHub didn't accept it. Open the pull request on GitHub to see why."
 # The plan's table: each code's status, and the words it fixes.
 STATUS = {
@@ -384,7 +374,10 @@ MESSAGES = {
     "pr_exists": "This branch already has an open pull request.",
     "no_base": "This project's base branch isn't on the same GitHub repository.",
     "pr_changed": "The pull request changed on GitHub. Refresh and try again.",
-    "create_refused": _REFUSED,
+    "create_refused": (
+        "The draft pull request wasn't opened. The branch is on GitHub: open the pull request "
+        "there, or run gh pr create in a terminal to see why."
+    ),
     "ready_refused": _REFUSED,
     "merge_refused": _REFUSED,
     "gh_timeout": "GitHub didn't answer in time. Refresh to see whether it went through.",
@@ -439,9 +432,6 @@ def test_a_value_error_is_400_and_anything_else_503_with_one_warning_naming_the_
     ]
 
 
-# --- capacity and cancellation ------------------------------------------------------------------
-
-
 async def test_a_third_request_is_429_overloaded_and_the_permits_come_back() -> None:
     assert MAX_PR_ACTION_REQUESTS == 2
     stub = Stub()
@@ -483,9 +473,6 @@ async def test_a_client_that_leaves_does_not_cancel_the_write(route: str) -> Non
         await asyncio.wait_for(asyncio.gather(*workers), HANG_GUARD_S)
         await asyncio.sleep(0)
     assert stub.log == ["started", "finished"] and not workers
-
-
-# --- over the real service ----------------------------------------------------------------------
 
 
 def _real(rig: Rig, route: str, **fields: Any) -> tuple[str, dict[str, Any]]:
@@ -543,9 +530,6 @@ def test_a_real_create_for_another_base_than_the_checkouts_is_409_pr_changed(
     with TestClient(_app(rig.actions)) as client:
         _refused(post(client, *_real(rig, "create", **fields)), 409, "pr_changed")
     assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
-
-
-# --- mounted in the real app --------------------------------------------------------------------
 
 
 def test_the_real_app_mounts_the_gates_for_the_window_token_only(

@@ -18,6 +18,7 @@ from tests.workspace_code.test_worktree_removal import SESSION, FakeActor
 from tests.workspace_code.test_worktree_sweep import _archive, _branches
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
 from viki_agent.code.merge_proof import PrAnswer
@@ -68,7 +69,7 @@ def _merged_on_github(tmp_path: Path, home: Home, worktree: Worktree) -> str:
     _git(clone, "merge", "-q", "--squash", f"origin/{worktree.branch}")
     _git(clone, "commit", "-q", "-m", f"work (#{NUMBER})")
     _git(clone, "push", "-q", "origin", "main")
-    assert _head(bare, "main") != _head(home.rig.repo, "refs/remotes/origin/main")  # not fetched
+    assert _head(bare, "main") != _head(home.rig.repo, "refs/remotes/origin/main")
     return _head(tree)
 
 
@@ -95,6 +96,7 @@ async def test_a_known_merge_removes_the_tree_its_scratch_and_its_local_branch(
         "merged",
     )
     assert not Path(worktree.path).exists() and not note.exists()
+    await deleted(home.rig.service)
     assert home.names() == [".scratch"] and list(home.scratch_root.iterdir()) == []
     assert home.rig.state(worktree.worktree_id) == "removed"
     assert _branches(home.rig) == {"main"}

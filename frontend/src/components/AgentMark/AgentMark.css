@@ -71,6 +71,14 @@
   }
 }
 
+/* A row whose chat two agents wrote: the logos side by side, never pressed by the title. */
+.row-agents {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 /* Codex ships a single light-on-black icon. Give its edge contrast on dark surfaces. */
 html:not([data-theme="light"]) .agent-icon[src$="/codex.svg"] {
   filter: invert(1);
@@ -78,6 +86,6 @@ html:not([data-theme="light"]) .agent-icon[src$="/codex.svg"] {
 
 /* Its disc is white, so on a light surface only the glyph shows, two thirds of the box: even it
    out beside the other marks where two sit together. */
-[data-theme="light"] :is(.agent-pair, .handover-logos) .agent-icon[src$="/codex.svg"] {
+[data-theme="light"] :is(.agent-pair, .handover-logos, .row-agents) .agent-icon[src$="/codex.svg"] {
   transform: scale(1.35);
 }

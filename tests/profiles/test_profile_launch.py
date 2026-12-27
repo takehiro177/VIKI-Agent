@@ -101,6 +101,7 @@ def setup(tmp_path: Path):
         lambda: readiness,
         vault,
         lambda _: False,
+        last_cli_version=lambda _: None,
         connections=Connections(settings),
         route_can_start=lambda: True,
     )
@@ -284,6 +285,81 @@ def test_prepare_capacity_when_binding_cap_reached(
     with pytest.raises(ProfileError, match="capacity"):
         service.prepare(pid, cid, sid, 1, wid)
     assert_nothing_prepared(service, state, sid)
+
+
+@pytest.mark.parametrize("cap", ["MAX_BINDINGS", "MAX_TITLES"])
+def test_a_full_store_takes_the_places_of_old_routine_runs_whose_transcript_is_gone(
+    setup: Any, monkeypatch: pytest.MonkeyPatch, cap: str
+) -> None:
+    service, state, _vault, pid, wid = setup
+    held = (
+        "card",
+        "copy",
+        "thread",
+        "running",
+        "codex",
+        "current",
+    )  # each still needed for its own reason
+    names = ("gone", "kept", "unread", "young", "interactive", *held)
+    chats = {name: ident() for name in names}
+    for name, sid in chats.items():
+        origin = "interactive" if name == "interactive" else "routine"
+        service.prepare(pid, ident(), sid, 1, wid, launch_origin=origin)
+    with state.store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE session_profile_bindings SET created_at='2026-01-01T00:00:00.000Z' "
+            "WHERE session_id<>?",
+            (chats["young"],),
+        )
+        connection.execute(
+            "UPDATE session_metadata SET pinned=1 WHERE session_id=?", (chats["kept"],)
+        )
+        now, digest = "2026-01-01T00:00:00.000Z", "0" * 64
+        connection.execute(
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,card_key,ref,kind,state,"
+            "started_at,ended_at) VALUES (?,?,?,?,?,'kanban/a.md','routine','ended',?,?)",
+            (ident(), wid, ident(), chats["card"], digest, now, now),
+        )
+        connection.execute(
+            "INSERT INTO bot_code_copies(worktree_id,workspace_id,bot_id,session_id,state,"
+            "created_at) VALUES (?,?,?,?,'former',?)",
+            (ident(), wid, ident(), chats["copy"], now),
+        )
+        connection.execute(
+            "INSERT INTO bot_thread_sessions VALUES (?,?)", (ident(), chats["thread"])
+        )
+        connection.execute(
+            "INSERT INTO task_attempts(attempt_id,origin_kind,origin_id,scope,session_id,owner,"
+            "state,reason,created_at) VALUES (?,'routine',?,?,?,?,'running','',?)",
+            (ident(), ident(), digest, chats["running"], ident(), now),
+        )
+        connection.execute(
+            "INSERT INTO bots VALUES (?,?,?,?,?,1,?,?)",
+            (ident(), pid, wid, chats["current"], digest, now, now),
+        )
+        connection.execute(
+            "UPDATE session_profile_bindings SET runtime='codex' WHERE session_id=?",
+            (chats["codex"],),
+        )
+
+    def gone(session_id: str) -> bool:
+        if session_id == chats["unread"]:
+            raise OSError
+        return True
+
+    service.transcript_gone = gone
+    monkeypatch.setattr(profile_launch, cap, len(names))
+    new = ident()
+    service.prepare(pid, ident(), new, 1, wid, launch_origin="routine")
+    with state.store._connection() as connection:
+        left = {row[0] for row in connection.execute("SELECT session_id FROM session_metadata")}
+        bound = {
+            row[0] for row in connection.execute("SELECT session_id FROM session_profile_bindings")
+        }
+    assert left == bound == {new, *chats.values()} - {chats["gone"]}
+    service.transcript_gone = lambda _session_id: False
+    with pytest.raises(ProfileError, match="capacity"):
+        service.prepare(pid, ident(), ident(), 1, wid)
 
 
 def test_prepare_capacity_when_title_cap_reached(
@@ -684,7 +760,7 @@ def test_ordinary_workspace_launches_and_the_preview_names_the_written_file(
     prepared = service.prepare(pid, ident(), sid, 2, wid)
     assert prepared["launchable"] and mcp_row(prepared)["status"] == "supported"
     preview = prepared["mcp_config"]
-    assert not service.mcp_directory.exists()  # the preview writes nothing
+    assert not service.mcp_directory.exists()
     service.validate_launch(sid, state.prefs(sid))
     path = service.mcp_config_path(sid)
     assert path is not None and Path(path).is_absolute()
@@ -908,7 +984,6 @@ def test_another_blocker_never_hides_a_revoked_server(mcp_setup: Any) -> None:
 def test_a_code_two_checks_raise_is_listed_once(
     setup: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The client refuses a review whose blockers repeat a code.
     service, _state, _vault, pid, wid = setup
     sid = ident()
     service.prepare(pid, ident(), sid, 1, wid)
@@ -1088,7 +1163,6 @@ def test_a_start_that_confirms_the_profile_marks_it_started(newer_setup: Any) ->
     service.native_initialized(sid, facts(version="2.1.312"))
     with pytest.raises(ProfileError) as caught:
         service.native_initialized(sid, facts(mode="default"))
-    # A refused respawn leaves the session started.
     assert caught.value.code == "plan_mode_unconfirmed" and native_started(state, sid) == 1
 
 
@@ -1229,6 +1303,7 @@ def test_a_2x_binding_holds_across_updates_and_menu_changes(setup: Any) -> None:
     observe_menu(service, NEWER)  # an ordinary chat records a new model menu
     service.validate_launch(sid, prefs)
     assert service.inspect_session(sid)["warnings"] == []
+    # Nothing shows which 2.x the chat was bound on, so FIXTURE_VERSION may be a downgrade.
     for version in (FIXTURE_VERSION, "2.1.259", "3.0.0"):
         service.readiness = lambda version=version: ready(version)
         with pytest.raises(ProfileError, match="capability_changed"):
@@ -1363,6 +1438,114 @@ def test_a_proven_profile_can_resume_after_a_cli_update(
     service.native_initialized(sid, StartFacts(UPDATED_CLI, "default", (), None))
     service.validate_launch(sid, state.prefs(sid))
     assert snapshot() == after
+
+
+def _binding_row(state: Any, sid: str) -> tuple[str, str]:
+    with sqlite3.connect(state.store.path) as connection:
+        return connection.execute(
+            "SELECT capability_key,launch_spec_hash FROM session_profile_bindings "
+            "WHERE session_id=?",
+            (sid,),
+        ).fetchone()
+
+
+@pytest.fixture
+def unproven_chat(setup: Any):
+    """A started chat bound on the unproven 2.1.300, under the "2.x" label."""
+    service, state, _vault, pid, wid = setup
+    service.readiness = lambda: ready("2.1.300")
+    sid = ident()
+    service.prepare(pid, ident(), sid, 1, wid)
+    service.native_initialized(sid, StartFacts("2.1.300", "default", (), None))
+    return service, state, sid
+
+
+# FIXTURE_VERSION last: a released build bound chats as "2.x" on a version proven since then.
+@pytest.mark.parametrize("last_run", ["2.1.300", FIXTURE_VERSION])
+@pytest.mark.parametrize("evicted", [False, True])
+def test_an_unproven_binding_continues_on_a_proven_update(
+    unproven_chat: Any, evicted: bool, last_run: str
+) -> None:
+    service, state, sid = unproven_chat
+    prefs = state.prefs(sid)
+    if evicted:
+        with sqlite3.connect(state.store.path) as connection:
+            connection.execute("DELETE FROM provider_catalogs")
+    service.readiness = lambda: ready(FIXTURE_VERSION)
+    service.last_cli_version = lambda _: last_run
+    before = _binding_row(state, sid)
+    assert service.inspect_session(sid)["launchable"]
+    assert _binding_row(state, sid) == before
+    service.validate_launch(sid, prefs)
+    after = _binding_row(state, sid)
+    assert after != before
+    assert service.catalogs.get(after[0])["native_version"] == FIXTURE_VERSION
+    assert state.prefs(sid) == prefs
+    service.native_initialized(sid, StartFacts(FIXTURE_VERSION, "default", (), None))
+    service.validate_launch(sid, prefs)
+    assert _binding_row(state, sid) == after
+
+
+@pytest.mark.parametrize("evicted", [False, True])
+@pytest.mark.parametrize(
+    ("last_run", "version"),
+    [
+        (UPDATED_CLI, FIXTURE_VERSION),  # a downgrade from a newer unproven version
+        ("2.1.300", PROVEN_VERSIONS[0]),  # a downgrade to an older proven one
+        (None, FIXTURE_VERSION),  # no transcript names a version
+        ("not a version", FIXTURE_VERSION),
+        ("2.x", FIXTURE_VERSION),
+        ("2.1.300", "2.1.252"),
+        ("2.1.300", "2.x"),
+        ("2.1.300", "3.0.0"),
+    ],
+)
+def test_an_unproven_binding_is_kept_without_a_proven_update(
+    unproven_chat: Any, evicted: bool, last_run: str | None, version: str
+) -> None:
+    service, state, sid = unproven_chat
+    if evicted:
+        with sqlite3.connect(state.store.path) as connection:
+            connection.execute("DELETE FROM provider_catalogs")
+    service.readiness = lambda: ready(version)
+    service.last_cli_version = lambda _: last_run
+    before = _binding_row(state, sid)
+    with pytest.raises(ProfileError, match="capability_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+    assert _binding_row(state, sid) == before
+
+
+def test_an_unproven_binding_reviewed_with_other_rows_is_refused_on_an_update(
+    setup: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, state, _vault, pid, wid = setup
+    service.readiness = lambda: ready("2.1.300")
+    sid = ident()
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_launch, "baseline", old_rows)
+        assert service.prepare(pid, ident(), sid, 1, wid)["launchable"]
+    service.readiness = lambda: ready(FIXTURE_VERSION)
+    service.last_cli_version = lambda _: "2.1.300"
+    before = _binding_row(state, sid)
+    with pytest.raises(ProfileError, match="capability_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+    assert _binding_row(state, sid) == before
+
+
+def test_an_unproven_binding_with_a_changed_launch_is_refused_on_an_update(
+    unproven_chat: Any,
+) -> None:
+    service, state, sid = unproven_chat
+    with sqlite3.connect(state.store.path) as connection:
+        connection.execute(
+            "UPDATE session_profile_bindings SET launch_spec_hash=? WHERE session_id=?",
+            ("0" * 64, sid),
+        )
+    service.readiness = lambda: ready(FIXTURE_VERSION)
+    service.last_cli_version = lambda _: "2.1.300"
+    with pytest.raises(ProfileError, match="launch_changed"):
+        service.validate_launch(sid, state.prefs(sid))
+    assert _binding_row(state, sid)[1] == "0" * 64
 
 
 def test_cli_update_requires_a_new_menu_and_all_start_facts(mcp_setup: Any) -> None:

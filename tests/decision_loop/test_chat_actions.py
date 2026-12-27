@@ -69,9 +69,6 @@ def raised(name: str, picture: Picture | None, now: datetime) -> list[str]:
     return [str(one.facts["session"]) for one in found if one.type == name]
 
 
-# ---- AC-2: the limit --------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("name", "flag"), ACTIONS)
 def test_an_action_is_raised_at_its_limit_and_not_one_second_before(name: str, flag: str) -> None:
     p = view(line(flag=flag))
@@ -82,8 +79,6 @@ def test_an_action_is_raised_at_its_limit_and_not_one_second_before(name: str, f
     assert raised(name, p, SINCE + ONE_HOUR * 5) == ["c1"]
     assert raised(name, p, SINCE + timedelta(days=3)) == ["c1"]
 
-
-# ---- AC-3: since as the picture builds it -----------------------------------------------------
 
 _STALLED_QUIET = 2000.0
 _FAILED_AGO = 60.0
@@ -157,9 +152,6 @@ def test_a_failed_chat_opened_since_its_end_gives_no_action() -> None:
     assert raised(FAILED, p, WALL + timedelta(days=3)) == []
 
 
-# ---- AC-4: only its own flag, kind, scope and known since ------------------------------------
-
-
 @pytest.mark.parametrize(("name", "flag"), ACTIONS)
 def test_an_action_ignores_other_flags_kinds_scopes_and_unknown_since(name: str, flag: str) -> None:
     late = SINCE + timedelta(days=3)
@@ -180,9 +172,6 @@ def test_one_chat_per_key_and_the_order_is_the_pictures(name: str, flag: str) ->
     assert raised(name, p, late) == ["c2", "c1"]
     keys = [one.item_key for one in action_registry.candidates(p, SCOPE, late)]
     assert len(set(keys)) == 2
-
-
-# ---- AC-5: the rendered body ------------------------------------------------------------------
 
 
 def _outcome(name: str) -> Outcome:
@@ -251,11 +240,10 @@ def test_the_failed_action_offers_open_then_a_carry_on_draft() -> None:
     ]
 
 
-def test_the_context_action_offers_the_handoff_draft_first_and_it_is_the_one_in_templates() -> None:
-    assert action_registry._HANDOFF == templates._HANDOFF_DRAFT
+def test_the_context_action_offers_the_handoff_draft_first() -> None:
     body = _render(NEARLY_FULL, "context_full", ONE_HOUR)
     assert [(a.type, a.label, a.text) for a in body.actions] == [
-        ("draft_chat", "Draft a handoff", templates._HANDOFF_DRAFT),
+        ("draft_chat", "Draft a handoff", action_registry.DRAFTS["handoff"]),
         ("open_chat", "Open the chat", None),
     ]
 

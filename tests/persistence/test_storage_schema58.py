@@ -1,107 +1,156 @@
-"""Proof migration keeps prior runs as history. It cannot bless a pre-upgrade check."""
+"""Schema step 58: the parts of a chat whose agent changed (`chat_parts`), and whether a Codex
+chat's thread has the app's own tools. A build through 57 refuses the store by its header."""
 
 from __future__ import annotations
 
 import contextlib
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, _downgrade_card_proof
-from tests.persistence.test_storage_schema45 import _insert, _run
+from tests.persistence.test_storage import _STAMP, OTHER, SID, _downgrade_chat_parts
+from tests.persistence.test_storage_schema46 import _id
+from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
 
+THIRD = _id(6001)
+_FIRST = {
+    "chat_id": SID,
+    "position": 1,
+    "session_id": SID,
+    "provider": "claude",
+    "model": None,
+    "command_id": None,
+    "started_at": None,
+}
+_NEXT = {
+    **_FIRST,
+    "position": 2,
+    "session_id": OTHER,
+    "provider": "codex",
+    "model": "gpt-synthetic",
+    "command_id": _id(6002),
+    "started_at": _STAMP,
+}
+_INSERT = f"INSERT INTO chat_parts ({','.join(_FIRST)}) VALUES ({','.join('?' * len(_FIRST))})"
 
-def _v57_store(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
-    """A v57 store with a check that a note once passed, and the card's approval."""
+
+def _insert(connection: sqlite3.Connection, *parts: dict[str, Any]) -> None:
+    for part in parts:
+        connection.execute(_INSERT, tuple(part.values()))
+
+
+def _v57_store(tmp_path: Path) -> Path:
+    """A v57 store as that build left it: a Codex chat whose thread runs, and work it handed on."""
     state = AppState(tmp_path / "state.json", Prefs())
-    run = _run(kind="check", state="ended", review_key="e" * 64, ended_at=_STAMP)
-    with contextlib.closing(sqlite3.connect(state.database_path)) as old:
-        _downgrade_card_proof(old)
-        old.execute("PRAGMA user_version=57")
-        _insert(old, "card_runs", run)
-        old.execute(
-            "INSERT INTO card_approvals VALUES (?,?,?)",
-            (run["workspace_id"], run["card_key"], _STAMP),
+    state.store.create_codex_session(OTHER, "a" * 64, None, _STAMP)
+    state.store.bind_codex_thread(OTHER, "thread-1", app_tools=True)
+    with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
+        _downgrade_chat_parts(connection)
+        connection.execute("PRAGMA user_version=57")
+        connection.execute(
+            "INSERT INTO handovers (parent_session,call_id,number,child_session,agent,asked_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (OTHER, "call_1", 1, SID, "claude", _STAMP),
         )
-        old.commit()
-        state.store._validate(old, (57,))
-    return state.database_path, run
+        connection.commit()
+        state.store._validate(connection, (57,))
+    return state.database_path
 
 
-def test_step_58_preserves_card_rows_approvals_and_the_verified_57_backup(tmp_path: Path) -> None:
-    _database, run = _v57_store(tmp_path)
-    approval = (run["workspace_id"], run["card_key"], _STAMP)
+def test_v57_store_upgrades_with_backup_and_keeps_every_row(tmp_path: Path) -> None:
+    database = _v57_store(tmp_path)
+    before = _read(database)
+    assert len(before["codex_sessions"]) == 1 and "chat_parts" not in before
+
     store = AppState(tmp_path / "state.json", Prefs()).store
-    assert storage.SCHEMA_VERSION == storage.CARD_PROOF_SCHEMA_STEP == 58
-    assert storage.HANDOVER_SCHEMA_STEP == 57
-    with store._connection() as current:
-        assert current.execute("SELECT * FROM card_runs").fetchall() == [
-            (*run.values(), *(None for _ in storage.CARD_PROOF_COLUMNS))
-        ]
-        assert current.execute("SELECT count(*) FROM card_send_backs").fetchone() == (0,)
-        assert current.execute("SELECT * FROM card_approvals").fetchall() == [approval]
-        assert current.execute(
-            "SELECT sql FROM sqlite_schema WHERE name='card_runs_review'"
-        ).fetchone() == (storage.CARD_RUN_INDEXES["card_runs_review"],)
-    with pytest.raises(storage.StateError) as failed, store._connection(versions=(57,)):
-        pytest.fail("The previous build accepted the new proof database")
-    assert failed.value.code == "incompatible"
+    (tmp_path / "fresh").mkdir()
+    fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
+    schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
+    with store._connection() as connection, fresh._connection() as empty:
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
+        # A thread keeps the tools it started with, and nothing says that this one had any.
+        threads = [(*row, 0) for row in before["codex_sessions"]]
+        assert _every_row(connection) == {
+            **before,
+            "codex_sessions": threads,
+            "handovers": [(*row, None, None) for row in before["handovers"]],  # step 59
+            "chat_parts": [],
+            "card_send_backs": [],
+        }
+
     (backup,) = tmp_path.glob("app.sqlite3.v57-backup-*.sqlite3")
-    with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as old:
-        store._validate(old, (57,))
-        assert old.execute("PRAGMA quick_check").fetchall() == [("ok",)]
-        assert old.execute("SELECT * FROM card_runs").fetchall() == [tuple(run.values())]
-        assert old.execute("SELECT * FROM card_approvals").fetchall() == [approval]
+    upgraded = database.read_bytes()
+    with (
+        pytest.raises(storage.StateError) as failure,
+        store._connection(versions=tuple(range(1, 58))),
+    ):
+        pytest.fail("A v57 build opened the upgraded store")
+    assert failure.value.code == "incompatible" and database.read_bytes() == upgraded
+    shutil.copyfile(backup, database)
+    with store._connection(versions=tuple(range(1, 58))) as connection:
+        assert _every_row(connection) == before
 
 
-@pytest.mark.parametrize("table", ["card_runs", "card_approvals"])
-def test_step_58_rolls_back_a_count_mismatch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str
+def test_a_step_that_fails_leaves_v57_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    database, _run_row = _v57_store(tmp_path)
+    database = _v57_store(tmp_path)
     before = database.read_bytes()
     connect = sqlite3.connect
 
     class Connection(sqlite3.Connection):
         def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
-            cursor = super().execute(sql, parameters)
-            if sql == storage.CARD_SEND_BACK_SCHEMA:
-                super().execute(f"DELETE FROM {table}")
-            return cursor
+            if sql.startswith("CREATE INDEX chat_parts_session"):
+                raise sqlite3.OperationalError("synthetic interrupted migration")
+            return super().execute(sql, parameters)
 
-    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Connection, **kw))
-    with pytest.raises(storage.StateError) as failure:
-        AppState(tmp_path / "state.json", Prefs())
-    assert failure.value.code == "corrupt"
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Connection, **kw))
+        with pytest.raises(storage.StateError):
+            AppState(tmp_path / "state.json", Prefs())
     assert database.read_bytes() == before
 
 
 @pytest.mark.parametrize(
-    "column,value",
+    "changes",
     [
-        ("proof_key", "f" * 65),
-        ("head_oid", "X" * 40),
-        ("base_oid", ""),
-        ("verdict", "PASS"),
-        ("landing_pr", -1),
-        ("landing_context", "X" * 64),
-        ("landing_at", "bad"),
-        ("completion_at", "bad"),
-        ("restored_oid", "Z" * 40),
-        ("landing_detail", "x" * 161),
-        ("revert_head", "X" * 40),
-        ("revert_creating", 0),
-        ("revert_pr", 0),
-        ("interrupted", 2),
-        ("owner_stopped", 2),
-        ("auto_kind", "request"),
+        {"chat_id": "short"},
+        {"position": 0},
+        {"session_id": "short"},
+        {"provider": ""},
+        {"model": ""},
+        {"command_id": "short"},
+        {"command_id": None},
+        {"started_at": "2026"},
+        {"started_at": None},
+        {"position": 1},
+        {"position": 1, "session_id": SID},
+        {"position": 1, "command_id": None, "started_at": None},
     ],
+    ids=str,
 )
-def test_step_58_rejects_invalid_proof_fields(tmp_path: Path, column: str, value: object) -> None:
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    with store._connection(write=True) as connection, pytest.raises(sqlite3.IntegrityError):
-        _insert(connection, "card_runs", _run(**{column: value}))
+def test_the_table_checks_refuse_bad_values(tmp_path: Path, changes: dict[str, Any]) -> None:
+    with AppState(tmp_path / "state.json", Prefs()).store._connection(write=True) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            _insert(connection, {**_NEXT, **changes})
+        _insert(connection, _FIRST, _NEXT)
+
+
+def test_a_session_belongs_to_one_chat_and_may_come_back_in_it(tmp_path: Path) -> None:
+    with AppState(tmp_path / "state.json", Prefs()).store._connection(write=True) as connection:
+        _insert(connection, _FIRST, _NEXT, {**_NEXT, "position": 3, "session_id": SID})
+        other_chat = {**_FIRST, "chat_id": THIRD, "session_id": THIRD}
+        _insert(connection, other_chat)
+        for session_id in (SID, OTHER):
+            taken = {**_NEXT, "chat_id": THIRD, "session_id": session_id}
+            with pytest.raises(sqlite3.IntegrityError, match="belongs to one chat"):
+                _insert(connection, taken)
+        own = {**_FIRST, "chat_id": OTHER, "session_id": OTHER}
+        with pytest.raises(sqlite3.IntegrityError, match="belongs to one chat"):
+            _insert(connection, own)

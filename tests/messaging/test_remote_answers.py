@@ -274,7 +274,7 @@ async def test_desktop_question_answered_while_being_posted_does_not_block_answe
     desk = Desk(rig, monkeypatch)
     await on(rig)
     _, driver = await rig.chat()
-    await question(rig, driver, "own")  # The own question is shown.
+    await question(rig, driver, "own")
     _, desk_driver = await desk.chat()
     rig.http.gate.clear()
     desk_ask(desk_driver)
@@ -296,7 +296,7 @@ async def test_plain_picks_beside_a_desktop_question_being_posted_answer_nothing
     desk = Desk(rig, monkeypatch)
     await on(rig)
     _, driver = await rig.chat()
-    await question(rig, driver, "own")  # The own question is shown.
+    await question(rig, driver, "own")
     _, desk_driver = await desk.chat()
     confirmed = reads(rig, monkeypatch)
     rig.http.gate.clear()
@@ -451,7 +451,6 @@ async def test_chat_answer_after_the_desktop_choice_is_recorded_keeps_the_bridge
     assert reply == NOT_WAITING and root  # Under the command's own post.
     assert rig.bot._cards == {} and driver.answers.empty() and driver.sent.empty()
     assert choices(rig) == [PermissionChoice(True)]
-    # The bridge still answers: a new request is shown and decided.
     driver.ask("next")
     await take(rig.http.sent)
     nonce = (await take(rig.http.sent))[0].split("!viki deny ")[1].split()[0]
@@ -505,7 +504,7 @@ async def test_reaction_after_the_desktop_choice_is_recorded_keeps_the_bridge(
     detail, _ = await permission(rig, driver, "card")
     (nonce,) = rig.bot._cards
     desktop, release = await hold_desktop_choice(rig, monkeypatch, actor, nonce)
-    react(rig, detail, "-1")  # The owner also reacts with a thumbs down in the chat.
+    react(rig, detail, "-1")
     try:
         reply, root = await take(rig.http.sent)
     finally:
@@ -521,6 +520,59 @@ async def test_reaction_after_the_desktop_choice_is_recorded_keeps_the_bridge(
     assert choices(rig) == [PermissionChoice(True)] and driver.answers.empty()
 
 
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        ApprovalError("busy", "Busy."),
+        approval_runtime.ApprovalDispatchRejected("overloaded"),
+    ],
+)
+async def test_an_answer_the_busy_store_refused_can_be_sent_again(
+    rig: Rig, refusal: Exception
+) -> None:
+    _, driver = await rig.chat()
+    nonce = await rig.nonce(driver)
+    decide = rig.approvals.decide
+
+    async def refused(_: object) -> None:
+        rig.approvals.decide = decide  # type: ignore[method-assign]
+        raise refusal
+
+    rig.approvals.decide = refused  # type: ignore[method-assign,assignment]
+    rig.post(f"!viki allow {nonce}")
+    reply, _ = await take(rig.http.sent)
+    assert reply == module._ANSWER_AGAIN
+    assert rig.bot._armed and driver.answers.empty()
+
+    rig.post(f"!viki allow {nonce}")
+    assert await take(driver.answers) == ("card", PermissionAnswer(True))
+
+
+async def test_a_second_answer_while_the_first_waits_for_the_store_is_not_steered(
+    rig: Rig,
+) -> None:
+    _, driver = await rig.chat()
+    nonce = await rig.nonce(driver)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(_: object) -> None:
+        started.set()
+        await release.wait()
+        raise ApprovalError("busy", "Busy.")
+
+    rig.approvals.decide = slow  # type: ignore[method-assign,assignment]
+    rig.post(f"!viki allow {nonce}")
+    async with asyncio.timeout(HANG_GUARD_S):
+        await started.wait()
+        rig.post("allow")
+        while rig.bot._input.empty():  # read, and queued behind the first answer
+            await asyncio.sleep(0)
+    release.set()
+    replies = [(await take(rig.http.sent))[0] for _ in range(2)]
+    assert replies == [module._ANSWER_AGAIN, module._SHOWING]
+    assert rig.bot._armed and driver.answers.empty()
+
+
 async def test_other_approval_errors_on_an_own_card_still_stop_the_bridge(rig: Rig) -> None:
     _, driver = await rig.chat()
     nonce = await rig.nonce(driver)
@@ -534,4 +586,4 @@ async def test_other_approval_errors_on_an_own_card_still_stop_the_bridge(rig: R
         assert rig.run is not None
         await rig.run
     assert (rig.bot.state, rig.bot.stop_reason) == ("stopped", "internal_error")
-    assert await take(driver.answers) == ("card", PermissionAnswer(False))  # The stop denies it.
+    assert await take(driver.answers) == ("card", PermissionAnswer(False))

@@ -179,7 +179,7 @@ class Rig:
         monkeypatch.setattr(self.code.git, "git", recording)
         # The automatic Publish's switch and hold: the folders it was asked about, and the
         # code it refuses with (None: switched on and not held).
-        self.gated: list[str] = []
+        self.gated: list[tuple[str, str]] = []
         self.gate_code: str | None = None
         self.publisher = self.build(self.area)
 
@@ -197,8 +197,8 @@ class Rig:
             **options,
         )
 
-    def gate(self, folder_id: str) -> None:
-        self.gated.append(folder_id)
+    def gate(self, folder_id: str, bot_id: str) -> None:
+        self.gated.append((folder_id, bot_id))
         if self.gate_code is not None:
             raise CodeError(self.gate_code)
 
@@ -396,9 +396,6 @@ def test_the_scans_catch_force_a_plus_refspec_the_base_and_other_values() -> Non
                          "--base=main", "--title=Something else", "--body="]) != []  # fmt: skip
 
 
-# --- publish ------------------------------------------------------------------------------------
-
-
 async def test_publish_pushes_that_commit_then_opens_the_draft_with_the_title_shown(
     rig: Rig,
 ) -> None:
@@ -443,10 +440,10 @@ async def test_u1_the_push_moves_the_remote_tracking_branch_so_create_sees_it_pu
     assert tracking == rig.head
 
 
-async def test_with_a_fetch_refspec_that_leaves_the_branch_out_create_refuses_not_pushed(
+async def test_with_a_fetch_refspec_that_leaves_the_branch_out_the_draft_opens(
     rig: Rig,
 ) -> None:
-    # Neither the push nor a one-ref fetch writes a tracking ref no refspec maps.
+    # A shallow or single-branch clone: Git's own push writes no tracking ref there.
     _git(
         rig.code.folder,
         "config",
@@ -454,9 +451,10 @@ async def test_with_a_fetch_refspec_that_leaves_the_branch_out_create_refuses_no
         "+refs/heads/main:refs/remotes/origin/main",
     )
     rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
-    assert await rig.refused() == "not_pushed"
+    assert (await rig.publish()).number == 41
     assert rig.remote_branch().strip() == rig.head
-    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"], ["pr", "list"]]
+    tracking = _git(rig.code.folder, "rev-parse", f"refs/remotes/origin/{BRANCH}").strip()
+    assert tracking == rig.head
 
 
 async def test_a_retry_pushes_again_and_creates(rig: Rig) -> None:
@@ -531,11 +529,7 @@ async def test_a_push_whose_outcome_is_unknown_opens_no_pull_request(
     monkeypatch.setattr(rig.integration, "push", unknown)
     rig.answer(_out([]))
     assert await rig.refused() == "push_unknown"
-    # Only the read before the push ran: no create.
     assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
-
-
-# --- the pins, each on its own, before any push -------------------------------------------------
 
 
 async def test_another_worktree_is_not_the_cards(rig: Rig) -> None:
@@ -818,8 +812,6 @@ async def test_a_bad_body_is_refused_before_anything(
     rig.nothing_left()
 
 
-# --- automatic Publish --------------------------------------------------------------------------
-
 KEY = (VAULT, card_key(VAULT, REF))
 NEXT = _id(3)  # a later run's session
 # The owner's kind of release workflow: it fires on a pushed tag or by hand, never on a branch
@@ -871,10 +863,9 @@ async def test_auto_publish(rig: Rig) -> None:
     rig.check()
     _published(rig)
     assert await rig.publish(auto=True) == Published(rig.head, 41, f"{PULL}/41")
-    assert rig.gated == [rig.code.workspace_id]
+    assert rig.gated == [(rig.code.workspace_id, ENGINEER)]
     assert rig.remote_branch().strip() == rig.head
     assert rig.publisher.published_cards() == frozenset({KEY})
-    # Marked: the same check never publishes by itself again.
     assert await rig.refused(auto=True) == "auto_done"
 
 
@@ -1192,7 +1183,6 @@ async def test_auto_refusals(
     await setup(rig, monkeypatch)
     pushes, calls = len(rig.pushes), len(rig.run.calls)
     assert await rig.refused(auto=True) == code
-    # Refused before anything is read from GitHub or pushed.
     assert (len(rig.pushes), len(rig.run.calls)) == (pushes, calls)
     assert rig.publisher.published_cards() == frozenset(
         {KEY} if setup is _published_by_itself else ()

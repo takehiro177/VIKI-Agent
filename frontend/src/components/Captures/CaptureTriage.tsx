@@ -15,7 +15,7 @@ import type {
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { Loading } from "../Loading/Loading";
 import { CaptureCard } from "./CaptureCard";
-import { captureHandoffText, pruneChoices, type TriageChoice } from "./triage";
+import { captureHandoffText, choiceFits, pruneChoices, type TriageChoice } from "./triage";
 import { useCaptureListing } from "./useCaptureListing";
 import "./CaptureTriage.css";
 
@@ -53,6 +53,9 @@ function startErrorText(code: string): string {
       return "There is nothing to suggest for.";
     case "not_active_vault":
       return "This vault is not the one open in this window.";
+    case "unavailable":
+    case "invalid_response":
+      return "No answer came. If no suggestion run shows here, ask again.";
     default:
       return "Could not ask VIKI.";
   }
@@ -62,18 +65,27 @@ function startErrorText(code: string): string {
  * period on the count form. */
 function listingStatusText(listing: CaptureListing): string {
   const n = listing.captures.length;
-  if (n === 0 && !listing.partial && listing.omitted === 0) return "00-inbox/ is empty.";
+  if (n === 0 && !listing.partial && listing.omitted === 0) return "No notes in 00-inbox/.";
   const omitted = listing.omitted > 0 ? ` · ${listing.omitted} more not listed` : "";
   const partial = listing.partial ? " · some files were not read" : "";
-  const count = n === 0 ? "No notes listed in 00-inbox/" : `${n} notes in 00-inbox/`;
-  return `${count}${omitted}${partial}`;
+  const projects =
+    listing.omitted_projects > 0
+      ? ` · ${listing.omitted_projects} more ${listing.omitted_projects === 1 ? "project" : "projects"} not listed`
+      : "";
+  const count =
+    n === 0 ? "No notes listed in 00-inbox/" : `${n} ${n === 1 ? "note" : "notes"} in 00-inbox/`;
+  return `${count}${omitted}${partial}${projects}`;
 }
 
 /** The done sentence, with the "could not be used" addendum only when some suggestions were
  * rejected. */
-function doneText(run: SuggestionRun, totalCaptures: number): string {
+function doneText(run: SuggestionRun): string {
+  const when = new Date(run.finished_at ?? run.started_at).toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
   const rejected = run.rejected > 0 ? ` ${run.rejected} could not be used.` : "";
-  return `Suggestions from ${run.finished_at}: ${run.suggested} of ${totalCaptures} captures.${rejected}`;
+  return `Suggestions from ${when}: ${run.suggested} ${run.suggested === 1 ? "capture" : "captures"}.${rejected}`;
 }
 
 /** Captures VIKI suggested a destination for that the user has not already chosen one for —
@@ -93,9 +105,10 @@ export interface CaptureTriageProps {
   workspaceId: string;
   choices: readonly TriageChoice[];
   onChoices: (choices: readonly TriageChoice[]) => void;
-  /** Opens the filing draft; returns whether it opened. */
-  onFile: (text: string) => boolean;
-  onOpenChat?: (sessionId: string) => void;
+  /** Opens the filing draft; returns whether it opened. `origin`, here and below, is this
+   * dialog: the Vault refuses to be left under a modal the navigation does not name. */
+  onFile: (text: string, origin?: HTMLElement) => boolean;
+  onOpenChat?: (sessionId: string, origin?: HTMLElement) => void;
   onOpenNote?: (ref: string, origin?: HTMLElement) => void;
   onBrowse?: () => void;
   onClose: () => void;
@@ -141,7 +154,7 @@ export function CaptureTriage({
   // biome-ignore lint/correctness/useExhaustiveDependencies: see comment above.
   useEffect(() => {
     if (!listing) return;
-    const pruned = pruneChoices(choices, listing.captures);
+    const pruned = pruneChoices(choices, listing.captures, listing.partial);
     if (pruned !== choices) onChoices(pruned);
   }, [listing]);
 
@@ -182,15 +195,21 @@ export function CaptureTriage({
       }
     }
     if (controller.signal.aborted) return;
-    const kept = pruneChoices(choices, current.captures);
+    const kept = pruneChoices(choices, current.captures, current.partial);
     if (kept !== choices) {
       onChoices(kept);
       setFileError("A capture changed since you chose. Check the choices and file again.");
       reload();
       return;
     }
-    if (onFile(captureHandoffText(chosen))) {
-      onChoices([]);
+    // A partial listing says nothing about a capture it left out.
+    if (chosen.some((choice) => !current.captures.some((capture) => capture.ref === choice.ref))) {
+      setFileError("Could not check the captures. Try again.");
+      return;
+    }
+    if (onFile(captureHandoffText(chosen), dialogRef.current ?? undefined)) {
+      // A choice whose capture a partial listing left out stays for later.
+      onChoices(choices.filter((choice) => !chosen.includes(choice)));
       onClose();
     } else {
       setFileError("The draft did not open. Nothing was sent.");
@@ -199,10 +218,10 @@ export function CaptureTriage({
 
   const run = listing?.run ?? null;
   const suggestable = listing ? acceptableCaptures(listing.captures, choices) : [];
+  const choiceOf = (capture: Capture): TriageChoice | null =>
+    choices.find((choice) => choice.ref === capture.ref && choiceFits(choice, capture)) ?? null;
   const chosenInOrder = listing
-    ? listing.captures
-        .map((capture) => choices.find((choice) => choice.ref === capture.ref))
-        .filter((choice): choice is TriageChoice => choice !== undefined)
+    ? listing.captures.map(choiceOf).filter((choice): choice is TriageChoice => choice !== null)
     : [];
   const noCaptures = !listing || listing.captures.length === 0;
 
@@ -263,7 +282,7 @@ export function CaptureTriage({
               <p className="capture-triage-hint">
                 Runs one VIKI turn in a background chat. The app denies any permission it asks for.
               </p>
-              <p className="capture-triage-hint">Suggestions are kept until VIKI Agent closes.</p>
+              <p className="capture-triage-hint">Suggestions are kept until VIKI suggests again.</p>
               {startError ? <p role="alert">{startErrorText(startError)}</p> : null}
               {run && run.state === "running" ? (
                 <div className="capture-triage-line">
@@ -272,7 +291,7 @@ export function CaptureTriage({
                     <button
                       type="button"
                       className="btn alt sm"
-                      onClick={() => onOpenChat(run.session_id)}
+                      onClick={() => onOpenChat(run.session_id, dialogRef.current ?? undefined)}
                     >
                       Open chat
                     </button>
@@ -281,14 +300,16 @@ export function CaptureTriage({
               ) : null}
               {run && run.state === "done" ? (
                 <div className="capture-triage-line">
-                  <p role="status">{doneText(run, listing.captures.length)}</p>
+                  <p role="status">{doneText(run)}</p>
                   <button
                     type="button"
                     className="btn alt sm"
                     disabled={suggestable.length === 0}
                     onClick={() => acceptAll(suggestable)}
                   >
-                    {`Accept all ${suggestable.length} suggestions`}
+                    {suggestable.length === 1
+                      ? "Accept 1 suggestion"
+                      : `Accept all ${suggestable.length} suggestions`}
                   </button>
                 </div>
               ) : null}
@@ -299,7 +320,7 @@ export function CaptureTriage({
                     <button
                       type="button"
                       className="btn alt sm"
-                      onClick={() => onOpenChat(run.session_id)}
+                      onClick={() => onOpenChat(run.session_id, dialogRef.current ?? undefined)}
                     >
                       Open chat
                     </button>
@@ -314,12 +335,7 @@ export function CaptureTriage({
                 <CaptureCard
                   key={capture.ref}
                   capture={capture}
-                  choice={
-                    choices.find(
-                      (choice) =>
-                        choice.ref === capture.ref && choice.revision === capture.revision,
-                    ) ?? null
-                  }
+                  choice={choiceOf(capture)}
                   projects={listing.projects}
                   onChoose={(choice) => setChoice(capture.ref, choice)}
                   {...(onOpenNote

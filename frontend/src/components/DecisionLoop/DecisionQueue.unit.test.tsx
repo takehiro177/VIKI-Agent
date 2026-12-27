@@ -69,11 +69,15 @@ function idea(key: string, what: string): ItemView {
   return { ...base, item_key: key, what, why: `why ${key}`, created_at: ago(8), evidence: [] };
 }
 
-function store(items: ItemView[] | null = [], extra: Partial<LauncherItems> = {}) {
-  const launcher = createLauncherItems();
+function store(
+  items: ItemView[] | null = [],
+  extra: Partial<LauncherItems> = {},
+  launcher = createLauncherItems(),
+) {
   launcher.set({
     items,
     error: null,
+    pending: new Set(),
     act: vi.fn(),
     feedback: vi.fn(),
     shown: vi.fn(),
@@ -136,7 +140,7 @@ function props(overrides: Partial<DecisionQueueProps> = {}): DecisionQueueProps 
 function mount(overrides: Partial<DecisionQueueProps> = {}) {
   const initial = props(overrides);
   const view = render(<DecisionQueue {...initial} />);
-  now += OPEN_HOLD_MS; // past the first hold
+  now += OPEN_HOLD_MS;
   return {
     ...view,
     update(next: Partial<DecisionQueueProps>) {
@@ -448,7 +452,7 @@ test("j and k move, digits choose and Enter submits", async () => {
   expect(onAnswer).not.toHaveBeenCalled();
   press("1");
   expect(pressed()).toEqual(["West", "Tonight"]);
-  press("1", {}, button(/^West/)); // the question the focus is in
+  press("1", {}, button(/^West/));
   expect(pressed()).toEqual(["East", "Tonight"]);
   press("Enter", { repeat: true });
   expect(onAnswer).not.toHaveBeenCalled();
@@ -470,7 +474,7 @@ test("Enter submits after a mouse click, and stays a control's own once Tab reac
   const saturday = focusOn(button("Saturday"), { ring: true });
   expect(press("Enter", {}, saturday)).toBe(true);
   expect(onAnswer).not.toHaveBeenCalled();
-  press("2", {}, saturday); // a shortcut takes Enter back
+  press("2", {}, saturday);
   expect(pressed()).toEqual(["West", "Saturday"]);
   await act(async () => void press("Enter", {}, saturday));
   expect(onAnswer).toHaveBeenCalledTimes(1);
@@ -500,7 +504,6 @@ test("keys do nothing while composing, with a modifier, in a text field or durin
   view.update({
     rows: [{ ...asking("a", "question", "q2") }, row("b", "terminal")],
   });
-  // The requests just changed.
   for (const target of [title(), button(/^East/)]) press("1", {}, target);
   expect(pressed()).toEqual([]);
 });
@@ -533,8 +536,8 @@ test("suggestions count as seen once, together, when most of an entry or of the 
   );
   const shown = vi.fn();
   const ideas = ["i1", "i2", "i3"].map((key) => idea(key, `what ${key}`));
-  mount({ launcher: store(ideas, { shown }) });
-  // The three entries, and the pane with the first one open.
+  const launcher = store(ideas, { shown });
+  mount({ launcher });
   await waitFor(() => expect(observed).toHaveLength(4), { timeout: HANG_GUARD_MS });
   expect(options?.threshold).toBe(0.6);
   expect(shown).not.toHaveBeenCalled();
@@ -551,6 +554,17 @@ test("suggestions count as seen once, together, when most of an entry or of the 
   see(0.7, 1, 0, 1);
   see(1, 1, 0.6, 1);
   expect(shown.mock.calls).toEqual([[["i1", "i2"]], [["i3"]]]);
+
+  // Decided again while the page stays open: the new decision is seen once too.
+  observed.length = 0;
+  const [first, ...others] = ideas as [ItemView, ...ItemView[]];
+  act(() => {
+    store([{ ...first, episode_id: "another" }, ...others], { shown }, launcher);
+  });
+  await waitFor(() => expect(observed).toHaveLength(4), { timeout: HANG_GUARD_MS });
+  see(1, 1, 1, 1);
+  see(1, 1, 1, 1);
+  expect(shown.mock.calls.slice(2)).toEqual([[["i1"]]]);
 });
 
 test("a suggestion that opens after an answer takes no click until it can be read", async () => {

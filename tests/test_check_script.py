@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import itertools
@@ -12,6 +13,7 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,8 +80,9 @@ def _isolated_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     # The private-word list is present unless a test says otherwise: no `[NOT RUN]` line.
     words = tmp_path / ".private-words.json"
-    words.write_text("{}", encoding="utf-8")
+    words.write_text('{"replace": {"made-up-word": "placeholder"}}', encoding="utf-8")
     monkeypatch.setattr(check, "_private_words_file", lambda: words)
+    monkeypatch.setattr(check, "DESKTOP_MODULES", tmp_path)  # there, as after `npm ci`
     FE_COMMANDS[4] = _unit_command(tmp_path / ".check" / "unit.json")
     FE_COMMANDS[6] = _e2e_command(tmp_path / ".check" / "e2e.json")
 
@@ -93,9 +96,18 @@ def _fake_runs(monkeypatch: pytest.MonkeyPatch, run) -> None:
         watch_disk: bool | None = None,
         env: dict[str, str] | None = None,
     ) -> int | None:
-        return 0 if run(cmd, cwd) else 1
+        passed = run(cmd, cwd)
+        _rerun_leaves(cmd)
+        return 0 if passed else 1
 
     monkeypatch.setattr(check, "_run_code", run_code)
+
+
+def _rerun_leaves(cmd: list[str]) -> None:
+    """The log and the emptied failed list that a real passing pytest rerun leaves."""
+    if cmd[:3] == PYTEST_RERUN[:3]:
+        check._log_path(cmd).write_text("1 passed in 0.10s\n", encoding="utf-8")
+        check.PYTEST_LASTFAILED.write_text("{}", encoding="utf-8")
 
 
 def _python(code: str) -> list[str]:
@@ -276,8 +288,8 @@ def test_abnormal_exit_stops_new_parallel_stages(
 
     def run(cmd: list[str], cwd: Path) -> bool:
         calls.append((cmd, cwd))
-        # Stands in for a real check._run, which would still have this stage in _running: main's
-        # abnormal-exit cleanup must find and kill it before the pool joins.
+        # Stands in for a real check._run_code, which would still have this stage in _running:
+        # main's abnormal-exit cleanup must find and kill it before the pool joins.
         stage = Mock() if cmd in (PY_COMMANDS[0], FE_COMMANDS[0]) else None
         if stage is not None:
             registered.append(stage)
@@ -339,20 +351,20 @@ def test_pytest_writes_junit_and_adds_no_basetemp(monkeypatch: pytest.MonkeyPatc
     cmd, label = check._python_commands()[-1]
     assert cmd == PYTEST_COMMAND
     assert label.startswith("pytest ")  # scripts/linux_results.py reads a pytest label by prefix
-    assert check.PY_CHECKS[-1] == PYTEST_COMMAND[:-1]  # building the command leaves the list alone
+    assert check.PY_CHECKS[-1] == PYTEST_COMMAND[:-1]
     monkeypatch.setenv("PYTEST_ADDOPTS", "-rfEsp --basetemp=C:/work/pt")  # theirs, not ours
     assert check._python_commands()[-1][0] == PYTEST_COMMAND
 
 
-@pytest.mark.parametrize(("exit_code", "passed", "label"), [(0, True, "PASS"), (3, False, "FAIL")])
+@pytest.mark.parametrize(("exit_code", "label"), [(0, "PASS"), (3, "FAIL")])
 def test_run_tees_output_to_the_console_and_a_log_and_reports_the_result(
-    exit_code: int, passed: bool, label: str, monkeypatch: pytest.MonkeyPatch, capsys
+    exit_code: int, label: str, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(check, "_running", set())
     original_wait = check._wait
 
     def wait(*args):
-        # Pins that _run keeps the stage in _running while it waits: a mutant that deletes
+        # Pins that _run_code keeps the stage in _running while it waits: a mutant that deletes
         # _running.add(process) would otherwise pass every test here, and main's --parallel
         # cleanup would then kill nothing on an abnormal exit.
         assert len(check._running) == 1
@@ -361,7 +373,7 @@ def test_run_tees_output_to_the_console_and_a_log_and_reports_the_result(
     monkeypatch.setattr(check, "_wait", wait)
     code = "import sys; print('to stdout'); print('to stderr', file=sys.stderr); sys.exit({})"
     cmd = _python(code.format(exit_code))
-    assert check._run(cmd, check.REPO) is passed
+    assert check._run_code(cmd, check.REPO) == exit_code
     [log] = check.CHECK_DIR.glob("01-*.log")
     assert sorted(log.read_text(encoding="utf-8").splitlines()) == ["to stderr", "to stdout"]
     lines = capsys.readouterr().out.splitlines()
@@ -379,7 +391,7 @@ def test_a_silent_stage_is_killed_as_hung(monkeypatch: pytest.MonkeyPatch, capsy
     monkeypatch.setattr(check, "POLL_S", 0.05)
     cmd = _python("import time; time.sleep(60)")
     started = time.monotonic()
-    assert check._run(cmd, check.REPO) is False
+    assert check._run_code(cmd, check.REPO) is None
     assert time.monotonic() - started < HANG_GUARD_S  # the 60 s sleep was cut short
     lines = capsys.readouterr().out.splitlines()
     assert f"[HUNG] {' '.join(cmd)} wrote no output for 0.5s: killed its process tree" in lines
@@ -391,7 +403,7 @@ def test_a_stage_that_keeps_writing_is_not_hung(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(check, "IDLE_LIMIT_S", 4)
     monkeypatch.setattr(check, "POLL_S", 0.05)
     code = "import time\nfor _ in range(14):\n    print('beat', flush=True)\n    time.sleep(0.4)\n"
-    assert check._run(_python(code), check.REPO) is True
+    assert check._run_code(_python(code), check.REPO) == 0
 
 
 def test_a_stage_past_the_total_limit_is_killed_with_its_children_and_fails(
@@ -410,7 +422,7 @@ def test_a_stage_past_the_total_limit_is_killed_with_its_children_and_fails(
     )
     cmd = _python(code)
     started = time.monotonic()
-    assert check._run(cmd, check.REPO) is False
+    assert check._run_code(cmd, check.REPO) is None
     assert time.monotonic() - started < HANG_GUARD_S
     out = capsys.readouterr().out  # the command text holds newlines here, so compare whole text
     assert f"[TIMEOUT] {' '.join(cmd)} ran past 1s: killed its process tree\n" in out
@@ -525,7 +537,7 @@ def test_an_interrupt_kills_the_running_stage_and_propagates(
     monkeypatch.setattr(check, "_kill_tree", kill)
     monkeypatch.setattr(check, "_wait", Mock(side_effect=KeyboardInterrupt))
     with pytest.raises(KeyboardInterrupt):
-        check._run(_python("import time; time.sleep(60)"), check.REPO)
+        check._run_code(_python("import time; time.sleep(60)"), check.REPO)
     [stage] = stages
     assert stage.poll() is not None
     assert check._running == set()
@@ -543,10 +555,36 @@ def test_main_empties_the_log_folder_of_files_and_numbers_stage_logs_in_launch_o
     logs = sorted(check.CHECK_DIR.glob("*.log"))
     assert [log.name[:2] for log in logs] == ["01", "02", "03", "04", "05", "06"]
     texts = [log.read_text(encoding="utf-8").strip() for log in logs]
-    assert texts[:2] == ["stage 0", "stage 1"]  # the serial stages
+    assert texts[:2] == ["stage 0", "stage 1"]
     assert sorted(texts[2:]) == ["stage 2", "stage 3", "stage 4", "stage 5"]
     assert (check.CHECK_DIR / "kept" / "inner.txt").read_text(encoding="utf-8") == "keep"
     assert capsys.readouterr().out.endswith("\nAll checks passed.\n")
+
+
+def test_a_second_check_of_one_checkout_is_refused_and_touches_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py"])
+    ran: list[list[str]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        ran.append(cmd)
+        assert check._run_lock() is None  # a run keeps the lock through its stages
+        return True
+
+    _fake_runs(monkeypatch, run)
+    first = check._run_lock()
+    assert first is not None
+    report = check.CHECK_DIR / "pytest.xml"
+    report.write_text("the first run's", encoding="utf-8")
+    with first:
+        assert check.main() == 2
+    assert ran == [] and report.exists()
+    assert capsys.readouterr().out.startswith("Another check of this checkout is running.")
+
+    for _ in range(2):  # the lock is free once the run that held it has ended
+        assert check.main() == 0
+    assert not report.exists()
 
 
 @pytest.mark.parametrize("failing", [False, True])
@@ -576,7 +614,9 @@ def test_the_last_line_is_the_result_line_that_linux_results_reads(
     (tmp_path / "pytest-first.json").write_text(
         '{"tests/test_a.py::test_one": true}', encoding="utf-8"
     )
-    first, still = linux_results._python_failures("check", tmp_path)
+    record = (check.CHECK_DIR / check.PYTEST_EXIT).read_bytes()
+    (tmp_path / "pytest-exit.txt").write_bytes(record)
+    first, still = linux_results._python_failures("check", tmp_path, 1)
     expected = {"check python: ruff check src tests scripts", "check tests/test_a.py::test_one"}
     assert first == still == expected
 
@@ -660,6 +700,12 @@ def test_a_failed_unit_stage_reruns_only_its_failed_files_once(
                 (check.CHECK_DIR / "unit.json").write_text(text, encoding="utf-8")
             return first_ok
         assert rerun_ok is not None
+        check._log_path(command).write_text("ok\n", encoding="utf-8")
+        passed_report = json.loads(_failed_unit_report())
+        for result in passed_report["testResults"]:
+            result["status"] = "passed"
+            result["assertionResults"] = [{"fullName": "A does b", "status": "passed"}]
+        (check.CHECK_DIR / "unit-rerun.json").write_text(json.dumps(passed_report), "utf-8")
         return rerun_ok
 
     _fake_runs(monkeypatch, run)
@@ -786,6 +832,11 @@ def test_a_unit_stage_that_reported_unhandled_errors_is_not_rerun(
     def run(command: list[str], cwd: Path) -> bool:
         calls.append(command)
         if command is not cmd:
+            check._log_path(command).write_text("ok\n", encoding="utf-8")
+            passing = json.loads(_failed_unit_report())["testResults"][0]
+            passing["status"] = passing["assertionResults"][0]["status"] = "passed"
+            report = json.dumps({"testResults": [passing]})
+            (check.CHECK_DIR / "unit-rerun.json").write_text(report, encoding="utf-8")
             return True
         # What a real stage leaves: its own log, and a report with one failed file. Another
         # stage's log holds the banner too, and must not count.
@@ -889,6 +940,7 @@ def test_pytest_is_rerun_only_after_exit_1_and_a_list_this_run_wrote(
     ) -> int | None:
         if age == "fresh" and cmd is PYTEST_COMMAND:
             check.PYTEST_LASTFAILED.write_text(lastfailed, encoding="utf-8")  # pytest writes it
+        _rerun_leaves(cmd)
         return run(cmd)
 
     monkeypatch.setattr(check, "_run_code", run_code)
@@ -1026,11 +1078,13 @@ def _e2e_report(
     missing: tuple[str, ...] = (),
     slash: str = "/",
     shapes: dict[str, str] | None = None,
+    passed: dict[str, list[str]] | None = None,
 ) -> str:
     """A Vitest report with an entry for every e2e file but `missing`; `failed` maps a file to the
     names of its failed tests (none: the file failed without naming a test). A file not in
     `failed` passed with one passed test, unless `shapes` gives it another: `pending` (what a dead
-    worker leaves: the file's status stays `passed`), `skipped` (only skipped tests) or `empty`."""
+    worker leaves: the file's status stays `passed`), `skipped` (only skipped tests) or `empty`.
+    `passed` names further passed tests of a file."""
     statuses = {"pending": ["passed", "pending"], "skipped": ["skipped"], "empty": []}
     results = []
     for name in E2E_FILES:
@@ -1041,6 +1095,9 @@ def _e2e_report(
         if names is None:
             kinds = statuses.get((shapes or {}).get(name, ""), ["passed"])
             tests = [{"fullName": f"test {n}", "status": kind} for n, kind in enumerate(kinds)]
+            tests += [
+                {"fullName": text, "status": "passed"} for text in (passed or {}).get(name, [])
+            ]
         results.append(
             {
                 "name": str(root / name).replace("\\", "/").replace("/", slash),
@@ -1127,7 +1184,8 @@ def test_a_browser_test_that_fails_once_and_passes_alone_is_flaky(
     # Vitest's report holds absolute paths with either slash.
     scroll, projects, tabs = E2E_FILES
     first = _e2e_report(frontend, {scroll: ["Scroll sticks", "Scroll jumps"], tabs: []}, (), slash)
-    rerun = _e2e_report(frontend, missing=(projects,), slash=slash)
+    names = {scroll: ["Scroll sticks", "Scroll jumps"]}
+    rerun = _e2e_report(frontend, missing=(projects,), slash=slash, passed=names)
     calls = _fake_e2e(monkeypatch, (1, "FAIL scroll\n", first), (0, "ok\n", rerun))
     assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
     assert [cmd for cmd, _ in calls] == [FE_COMMANDS[6], _rerun_command(scroll, tabs)]
@@ -1226,7 +1284,7 @@ def test_a_file_with_only_skipped_tests_is_finished_and_not_rerun(
 ) -> None:
     scroll, _, tabs = E2E_FILES
     first = _e2e_report(frontend, {scroll: ["Scroll sticks"]}, shapes={tabs: "skipped"})
-    rerun = _e2e_report(frontend, missing=E2E_FILES[1:])
+    rerun = _e2e_report(frontend, missing=E2E_FILES[1:], passed={scroll: ["Scroll sticks"]})
     calls = _fake_e2e(monkeypatch, (1, "FAIL\n", first), (0, "ok\n", rerun))
     assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
     assert [cmd for cmd, _ in calls] == [FE_COMMANDS[6], _rerun_command(scroll)]
@@ -1339,7 +1397,7 @@ def test_the_browser_rerun_runs_only_the_planned_files_in_its_own_evidence_folde
     before = dict(os.environ)
     scroll, projects, tabs = E2E_FILES
     first = _e2e_report(frontend, {scroll: ["Scroll sticks"]}, (projects,))
-    rerun = _e2e_report(frontend, missing=(tabs,))
+    rerun = _e2e_report(frontend, missing=(tabs,), passed={scroll: ["Scroll sticks"]})
     calls = _fake_e2e(monkeypatch, (1, _dead_log(frontend, (projects,)), first), (0, "ok\n", rerun))
     assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is True
     (first_cmd, first_env), (rerun_cmd, rerun_env) = calls
@@ -1379,6 +1437,8 @@ def test_the_disk_guard_watches_the_drive_of_pytests_temp_root(
     assert check._pytest_temp_root() == Path(check.tempfile.gettempdir())
     monkeypatch.setenv("PYTEST_ADDOPTS", "-rfEsp --basetemp=D:/work/pt -q")
     assert check._pytest_temp_root() == Path("D:/work/pt")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--basetemp '/a/old' '--basetemp=/b/my work' -q")
+    assert check._pytest_temp_root() == Path("/b/my work")
     monkeypatch.setenv("PYTEST_ADDOPTS", "--basetemp C:/other")
     assert check._pytest_temp_root() == Path("C:/other")
 
@@ -1397,7 +1457,7 @@ def test_pytest_is_not_started_with_under_15_gb_free(
     started = Mock(side_effect=AssertionError("a process was started"))
     monkeypatch.setattr(check.subprocess, "Popen", started)
     cmd = _python("pass")
-    assert check._run(cmd, check.REPO, watch_disk=True) is False
+    assert check._run_code(cmd, check.REPO, watch_disk=True) is None
     started.assert_not_called()
     [line] = [line for line in capsys.readouterr().out.splitlines() if line]
     assert re.fullmatch(r"\[DISK\] .* not started: 14\.5 GB free on .*, under 15 GB", line)
@@ -1413,7 +1473,7 @@ def test_a_running_pytest_is_killed_with_under_3_gb_free_and_the_guard_deletes_n
     keep.mkdir()
     cmd = _python("import time; time.sleep(60)")
     started = time.monotonic()
-    assert check._run(cmd, check.REPO, watch_disk=True) is False
+    assert check._run_code(cmd, check.REPO, watch_disk=True) is None
     assert time.monotonic() - started < HANG_GUARD_S
     out = capsys.readouterr().out
     assert f"[DISK] {' '.join(cmd)} killed its process tree: 2.5 GB free on " in out
@@ -1424,7 +1484,7 @@ def test_a_running_pytest_is_killed_with_under_3_gb_free_and_the_guard_deletes_n
 def test_only_the_pytest_stage_is_watched_for_disk(monkeypatch: pytest.MonkeyPatch) -> None:
     disk = _free(1)  # would refuse any watched stage
     monkeypatch.setattr(check.shutil, "disk_usage", disk)
-    assert check._run(_python("pass"), check.REPO) is True
+    assert check._run_code(_python("pass"), check.REPO) == 0
     disk.assert_not_called()
 
 
@@ -1756,7 +1816,9 @@ def test_a_selected_run_is_one_pytest_stage_that_reads_its_files_from_an_argfile
     (tmp_path / "pytest-first.json").write_text(
         '{"tests/test_a.py::test_one": true}', encoding="utf-8"
     )
-    first, still = linux_results._python_failures("check", tmp_path)
+    record = (check.CHECK_DIR / check.PYTEST_EXIT).read_bytes()
+    (tmp_path / "pytest-exit.txt").write_bytes(record)
+    first, still = linux_results._python_failures("check", tmp_path, 1)
     assert first == still == {"check tests/test_a.py::test_one"}
 
 
@@ -1835,8 +1897,7 @@ def test_docker_runs_everything_and_since_needs_the_python_lane(
 
 
 def test_stop_signals_raise_keyboard_interrupt() -> None:
-    # SIGHUP doesn't exist on win32 (same condition as hasattr(signal, "SIGHUP") there); pyright
-    # only resolves it typed this way, inline, per platform.
+    # pyright only resolves SIGHUP, which win32 lacks, typed this way, inline, per platform.
     saved_sigterm = signal.getsignal(signal.SIGTERM)
     saved_sighup = signal.getsignal(signal.SIGHUP) if sys.platform != "win32" else None
     try:
@@ -1958,8 +2019,6 @@ def test_an_environment_a_stage_is_given_reaches_its_process_unchanged(
         assert popen.call_args.kwargs.get("env") == given
 
 
-# --- what this computer could not run, and the many-flaky rule ------------------------------
-
 SKIP_MESSAGES = [  # each is the message of a real skip in tests/
     ("this account may not make symbolic links", "this account may not create symbolic links"),
     (
@@ -1983,6 +2042,29 @@ SKIP_MESSAGES = [  # each is the message of a real skip in tests/
     ),
     ("no free drive letter for subst", "no free drive letter for subst"),
     ("sh, node or bash is not on PATH", "no sh on PATH"),
+    ("git is not available", "git not installed"),
+    ("the speech engine is not installed", "no engine installed"),
+    (
+        "the temporary folder's path looks like a secret",
+        "tmp_path looks secret-shaped to the schema's screen",
+    ),
+]
+WINDOWS_SKIP_MESSAGES = [  # the same for tests that only Windows runs
+    ("long paths are switched on", "needs long paths off"),
+    ("long paths are switched on", "needs Windows with long paths off (the Windows default)"),
+    ("Git Bash is not in its default folder", "no Git Bash"),
+    ("git is not available", "the setup check runs through cmd.exe, and these need git"),
+    ("git is not available", "checks run on Windows only, and these need git"),
+    (
+        "git is not available",
+        "git is not available, or not Windows (checks and previews run on Windows only)",
+    ),
+    (
+        "git is not available",
+        "git is not available, or not Windows (8.3 short names exist only on NTFS)",
+    ),
+    ("there is no IPv6 loopback", "no IPv6 loopback"),
+    ("the code page lacks a letter", "this computer's code page has no é"),
 ]
 SKIP_NOT_FOR_THE_COMPUTER = [  # real fixed skips: they skip on every machine of a platform
     "junctions are Windows only",
@@ -1994,11 +2076,97 @@ SKIP_NOT_FOR_THE_COMPUTER = [  # real fixed skips: they skip on every machine of
     "symlinks need privileges on Windows",
     "a dangling link needs symlink rights on Windows",
     "a plain user cannot always create a symlink",
-    "git is not available, or not Windows (checks and previews run on Windows only)",
-    "git is not available, or not Windows (8.3 short names exist only on NTFS)",
     "needs an NTFS junction; the POSIX symlink twin is test_vault_mutation_posix.py",
     "8.3 short names are Windows only",
 ]
+# Every other message of a skip that no plain platform condition decides, and why it may skip.
+RIGHT_TO_SKIP = {
+    # One system's own test, with one more condition.
+    "Linux walks a traverse-only parent; root ignores mode bits",
+    "find has no -printf",
+    "junctions are Windows only",
+    "mode bits stop no Windows user, no root",
+    "opens a real Terminal window: macOS CI only",
+    "root bypasses the mode bits",
+    # A run that someone has to ask for.
+    "VIKI_VOICE_CUDA_DIR names no cuda folder",
+    "set VIKI_TEST_MAGPIE=1 for binary compatibility",
+    "set VIKI_VAULT to a vault to run this check",
+    # What a system's usual file system does with a name or a date.
+    "needs a case-insensitive volume",
+    "the temporary filesystem distinguishes these letter-case spellings",
+    "the temporary fixture volume keeps the two spellings distinct",
+    "this filesystem cannot store an mtime past year 9999 (ext4 reads back 2446, APFS 2262);"
+    " test_modified_stamp_clamps_past_year_9999_and_before_year_1 covers the clamp",
+    "this filesystem does not expose canonical normalization aliases",
+    "this filesystem does not expose this case/normalization alias",
+    "this filesystem refuses a DEL-named file",
+    "this filesystem stores the two names as one",
+    "this volume is case-sensitive",
+    "this volume tells names apart by letter case",
+}
+
+
+def _platform_only(condition: ast.expr) -> bool:
+    """Whether a condition reads nothing but the platform's name."""
+    read = {ast.unparse(node) for node in ast.walk(condition) if isinstance(node, ast.Attribute)}
+    calls = any(isinstance(node, ast.Call) for node in ast.walk(condition))
+    return bool(read) and read <= {"sys.platform", "os.name"} and not calls
+
+
+def _skip_text(node: ast.expr | None) -> str:
+    """The message a skip gives, `{}` for each value an f-string fills in; the source of anything
+    else, which no list holds."""
+    if isinstance(node, ast.JoinedStr):
+        parts = [part.value if isinstance(part, ast.Constant) else "{}" for part in node.values]
+        return "".join(map(str, parts))
+    if isinstance(node, ast.Constant):
+        return str(node.value)
+    return ast.unparse(node) if node else "no reason"
+
+
+def _skips(source: str) -> Iterator[tuple[str, bool]]:
+    """The message of every skip in a test file, and whether only the platform decides it."""
+    tree = ast.parse(source)
+    by_platform = {
+        id(line.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If) and _platform_only(node.test)
+        for line in node.body
+        if isinstance(line, ast.Expr)
+    }
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name | ast.Attribute):
+            continue
+        name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+        reason = next((word.value for word in node.keywords if word.arg == "reason"), None)
+        if name == "skipif":
+            yield _skip_text(reason), _platform_only(node.args[0])
+        elif name in ("skip", "skipTest", "SkipTest", "importorskip"):
+            yield _skip_text(reason or next(iter(node.args), None)), id(node) in by_platform
+
+
+def test_every_skip_message_is_known_to_the_gate_or_right_to_skip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform_only: set[str] = set()
+    others: set[str] = set()
+    for path in sorted((check.REPO / "tests").rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "skip" in source.lower():
+            for message, fixed in _skips(source):
+                (platform_only if fixed else others).add(message)
+    assert len(others) > 30, "the skips were not found"
+
+    def named_on(platform: str, messages: set[str]) -> set[str]:
+        monkeypatch.setattr(check.sys, "platform", platform)
+        return {message for message in messages if check._computer_reason(message)}
+
+    named = named_on("win32", others)
+    assert others - named - RIGHT_TO_SKIP == set()
+    assert RIGHT_TO_SKIP & named == set() and others >= RIGHT_TO_SKIP
+    for platform in ("win32", "linux"):
+        assert named_on(platform, platform_only - others) == set()
 
 
 def _pytest_xml(*messages: str) -> str:
@@ -2048,6 +2216,104 @@ def test_a_skip_that_is_not_about_this_computer_prints_nothing(
     assert capsys.readouterr().out == "\nAll checks passed.\n"
 
 
+@pytest.mark.parametrize(("reason", "message"), WINDOWS_SKIP_MESSAGES)
+def test_a_windows_tests_skip_names_the_computer_on_windows_alone(
+    reason: str, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(check.sys, "platform", "win32")
+    assert check._computer_reason(message) == reason
+    monkeypatch.setattr(check.sys, "platform", "linux")
+    assert check._computer_reason(message) is None
+
+
+def _run_fe(monkeypatch: pytest.MonkeyPatch, desktop_log: str, *flags: str) -> int:
+    """`check.py --fe` with every stage faked; desktop's `npm run test` leaves `desktop_log`."""
+    monkeypatch.setattr(sys, "argv", ["check.py", "--fe", "--no-rerun", *flags])
+    monkeypatch.setattr(check.shutil, "which", Mock(return_value="npm"))  # it names the logs
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        text = desktop_log if (cmd, cwd) == (["npm", "run", "test"], check.DESKTOP) else "ok"
+        check._log_path(cmd).write_text(text, encoding="utf-8")
+        return True
+
+    _fake_runs(monkeypatch, run)
+    return check.main()
+
+
+@pytest.mark.parametrize(
+    ("installed", "log", "line"),
+    [
+        (
+            True,
+            "\ufe63 a test # node_modules is not installed in both frontend/ and desktop/",
+            True,
+        ),
+        (False, "ok", True),
+        (True, "# skipped 0", False),
+    ],
+    ids=["its log says so", "no folder", "installed"],
+)
+def test_desktop_tests_without_node_modules_are_not_run(
+    installed: bool,
+    log: str,
+    line: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    if not installed:
+        monkeypatch.setattr(check, "DESKTOP_MODULES", tmp_path / "absent")
+    said = "[NOT RUN] desktop tests skipped because of this computer: "
+    assert _run_fe(monkeypatch, log) == 0
+    assert (said in capsys.readouterr().out) is line
+    assert _run_fe(monkeypatch, log, "--require-env") == (1 if line else 0)
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert last == ("FAILED: skipped for this computer" if line else "All checks passed.")
+
+
+@pytest.mark.parametrize(
+    ("addopts", "option"),
+    [
+        ("-k name", "-k"),
+        ("-qkname", "-qkname"),
+        ("-m live", "-m"),
+        ("-rfEsp -x", "-x"),
+        ("--maxfail=1", "--maxfail=1"),
+        ("--basetemp C:/t --lf", "--lf"),
+        ("--ff --exitfirst", "--exitfirst"),
+        ("--deselect tests/a.py::t", "--deselect"),
+        ("--ignore=tests/app", "--ignore=tests/app"),
+        ("-q tests/test_check_script.py::test_x", "tests/test_check_script.py::test_x"),
+        ("-p no:cacheprovider tests", "tests"),
+    ],
+)
+def test_pytest_options_that_narrow_the_run_stop_the_check_at_the_start(
+    addopts: str, option: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+    monkeypatch.setattr(sys, "argv", ["check.py"])
+    _fake_runs(monkeypatch, Mock(side_effect=AssertionError("a stage started")))
+    assert check.main() == 2
+    assert f"PYTEST_ADDOPTS holds {option}," in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "addopts",
+    ["", "-rfEsp", "-p no:cacheprovider", "-n 4", "--basetemp=C:/t", "--ff", "-n4 -vv --tb short"],
+)
+def test_pytest_options_that_leave_the_run_whole_are_allowed(
+    addopts: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+    assert _run_py(monkeypatch, None) == 0
+
+
+def test_a_separate_basetemp_that_exists_is_not_a_test_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert check._narrowing_option(f"--basetemp '{tmp_path}' -q") is None
+
+
 @pytest.mark.parametrize("junit", [None, "{not xml"])
 def test_a_missing_or_unreadable_junit_file_prints_nothing(
     junit: str | None, monkeypatch: pytest.MonkeyPatch, capsys
@@ -2077,12 +2343,24 @@ def test_a_missing_private_word_list_prints_the_scan_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(check, "_private_words_file", lambda: tmp_path / "absent.json")
-    assert _run_py(monkeypatch, None) == 0  # it never changes the exit code
+    assert _run_py(monkeypatch, None) == 0
     assert capsys.readouterr().out.splitlines() == [
         "[NOT RUN] the private-word scan is off: no .private-words.json",
         "",
         "All checks passed.",
     ]
+    assert _run_py(monkeypatch, None, "--require-env") == 1
+
+
+def test_a_private_word_list_with_no_words_counts_as_not_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    empty = tmp_path / "empty.json"
+    empty.write_text('{"replace": {}}', encoding="utf-8")
+    monkeypatch.setattr(check, "_private_words_file", lambda: empty)
+    assert _run_py(monkeypatch, None, "--require-env") == 1
+    out = capsys.readouterr().out
+    assert "[NOT RUN] the private-word scan is off: no `replace` words" in out
 
 
 def test_the_frontend_lane_runs_check_docs_right_after_test_docs() -> None:
@@ -2117,10 +2395,10 @@ def test_two_flaky_ids_print_no_rule(monkeypatch: pytest.MonkeyPatch, capsys) ->
     ]
 
 
-def test_a_broken_private_word_list_is_still_just_present(
+def test_a_broken_private_word_list_is_reported_and_does_not_raise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    """The scan line only asks whether the file is there; reading it must not raise."""
+    """A list that does not read has no word to look for, which the report says."""
     broken = tmp_path / "words.json"
     broken.write_text("{not json", encoding="utf-8")
     monkeypatch.undo()  # the fixture's stub off, so the real lookup runs
@@ -2128,4 +2406,101 @@ def test_a_broken_private_word_list_is_still_just_present(
     assert check._private_words_file() == broken
     monkeypatch.setattr(check, "CHECK_DIR", tmp_path / ".check")
     assert check._report_not_run(False) == []
-    assert "private-word" not in capsys.readouterr().out
+    assert "the private-word scan is off: no `replace` words" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("source", "rerun"),
+    [
+        (
+            "from pathlib import Path\n"
+            "import pytest\n"
+            "def test_a():\n"
+            "    if Path('ran').exists():\n"
+            "        pytest.skip('not this time')\n"
+            "    Path('ran').touch()\n"
+            "    assert False\n",
+            "1 skipped",
+        ),
+        (  # the rerun finds test_b but not the first run's test_a[<process id>]
+            "import os\n"
+            "from pathlib import Path\n"
+            "import pytest\n"
+            "@pytest.mark.parametrize('name', [str(os.getpid())])\n"
+            "def test_a(name):\n"
+            "    assert False\n"
+            "def test_b():\n"
+            "    again = Path('ran').exists()\n"
+            "    Path('ran').touch()\n"
+            "    assert again\n",
+            "1 passed in",
+        ),
+    ],
+    ids=["skips", "changes its id"],
+)
+def test_a_failed_test_that_does_not_pass_on_the_rerun_is_not_flaky(
+    source: str, rerun: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (work / "test_x.py").write_text(source, encoding="utf-8")
+    monkeypatch.setattr(check, "PYTEST_LASTFAILED", work / ".pytest_cache/v/cache/lastfailed")
+    assert check._run_stage(["pytest", "-q"], work) is False
+    out = capsys.readouterr().out
+    assert rerun in out and "FLAKY" not in out
+
+
+def test_a_coloured_summary_still_counts_its_skipped_test() -> None:
+    line = "\x1b[33m\x1b[1m1 {}\x1b[0m\x1b[33m in 0.02s\x1b[0m"
+    assert check.rerun_skipped(line.format("skipped"))
+    assert not check.rerun_skipped(line.format("passed"))
+
+
+@pytest.mark.parametrize("status", ["skipped", "todo", "missing"])
+def test_a_unit_test_that_does_not_pass_on_the_rerun_is_not_flaky(
+    status: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    cmd = FE_COMMANDS[4]
+
+    def run(command: list[str], cwd: Path) -> bool:
+        check._log_path(command).write_text("ok\n", encoding="utf-8")
+        name = "unit.json" if command is cmd else "unit-rerun.json"
+        report = json.loads(_failed_unit_report())
+        if command is not cmd:
+            a, b, _ = report["testResults"]
+            a["status"] = b["status"] = "passed"
+            a["assertionResults"][0]["status"] = status
+            b["assertionResults"] = [{"fullName": "B", "status": "passed"}]
+            if status == "missing":
+                del a["assertionResults"][0]
+        (check.CHECK_DIR / name).write_text(json.dumps(report), encoding="utf-8")
+        return command is not cmd
+
+    _fake_runs(monkeypatch, run)
+    assert check._run_stage(cmd, check.FRONTEND) is False
+    out = capsys.readouterr().out
+    assert "FLAKY" not in out and "stays failed: its rerun did not pass" in out
+
+
+def test_a_browser_test_that_skips_on_the_rerun_is_not_flaky(
+    frontend: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    scroll, projects, tabs = E2E_FILES
+    first = _e2e_report(frontend, {scroll: ["test 0"]})
+    rerun = _e2e_report(frontend, missing=(projects, tabs), shapes={scroll: "skipped"})
+    _fake_e2e(monkeypatch, (1, "FAIL\n", first), (0, "ok\n", rerun))
+    assert check._run_stage(FE_COMMANDS[6], check.FRONTEND) is False
+    assert _flaky(capsys.readouterr().out) == []
+
+
+@pytest.mark.parametrize("code", [1, 3, None])
+def test_the_pytest_stages_own_exit_code_is_left_for_the_linux_check(
+    code: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(check, "_rerun", False)
+    monkeypatch.setattr(check, "_run_code", lambda cmd, cwd: code)
+    assert check._run_stage(PYTEST_COMMAND, check.REPO) is False
+    assert (check.CHECK_DIR / "pytest-exit.txt").read_text("utf-8") == f"{code}\n"
+    run_sh = (REPO / "scripts" / "linux" / "run.sh").read_text("utf-8")
+    assert 'keep_report_file "$WORK/.check/pytest-exit.txt" pytest-exit.txt' in run_sh

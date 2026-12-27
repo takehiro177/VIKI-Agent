@@ -6,7 +6,6 @@ import type {
   NativeCatalog,
   NativeSource,
 } from "../../clients/profiles/nativeAssetsApi";
-import { PanelHost } from "../Shell/PanelHost";
 import { SkillsSummary, VaultSkillReferences } from "./SkillsSummary";
 
 afterEach(cleanup);
@@ -200,7 +199,7 @@ test.each(["sources", "catalog"] as const)(
         ? "Skill sources could not be read."
         : "Skills catalog could not be read.",
     );
-    expect(screen.queryByText(/Skills returned:/)).toBeNull();
+    expect(screen.queryByText("Skills returned: 0")).toBeNull();
     expect(screen.queryByText(/No skills were returned/)).toBeNull();
     if (stage === "sources") expect(client.catalog).not.toHaveBeenCalled();
   },
@@ -211,7 +210,7 @@ test("a successful no-source response does not invent an empty catalog", async (
   await read(client);
   expect(screen.getByText("No native sources are available.")).toBeTruthy();
   expect(client.catalog).not.toHaveBeenCalled();
-  expect(screen.queryByText(/Skills returned:/)).toBeNull();
+  expect(screen.queryByText("Skills returned: 0")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -325,7 +324,7 @@ test.each([
         onOpen={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/Skills returned:/)).toBeNull();
+    expect(screen.queryByText("Skills returned: 1")).toBeNull();
     expect(screen.queryByText(/Last successful read/)).toBeNull();
     expect(oldSignal?.aborted).toBe(true);
     await act(async () => next.resolve(catalog(user)));
@@ -353,7 +352,7 @@ test("ignored-abort source completion after unmount never starts a catalog", asy
   expect(client.catalog).not.toHaveBeenCalled();
 });
 
-test("compact count and coverage stay outside collapsed long source details", async () => {
+test("count and coverage stay outside collapsed long source details", async () => {
   const longSource = { ...workspace, source_id: `workspace:${"long name".repeat(80)}<b>` };
   const onOpen = vi.fn();
   const client = api({
@@ -367,9 +366,7 @@ test("compact count and coverage stay outside collapsed long source details", as
       }),
     ),
   });
-  const view = render(
-    <SkillsSummary api={client} contextKey="workspace:1" compact onOpen={onOpen} />,
-  );
+  const view = render(<SkillsSummary api={client} contextKey="workspace:1" onOpen={onOpen} />);
   await act(async () => {});
   const details = view.container.querySelector("details");
   expect(details?.open).toBe(false);
@@ -389,7 +386,7 @@ test("compact count and coverage stay outside collapsed long source details", as
 });
 
 test.each(["sources", "catalog", "empty", "pending"] as const)(
-  "compact %s absence or failure remains an unknown count",
+  "%s absence or failure remains an unknown count",
   async (stage) => {
     const client = api(
       stage === "pending"
@@ -402,7 +399,7 @@ test.each(["sources", "catalog", "empty", "pending"] as const)(
               }),
             },
     );
-    render(<SkillsSummary api={client} contextKey="workspace:1" compact onOpen={vi.fn()} />);
+    render(<SkillsSummary api={client} contextKey="workspace:1" onOpen={vi.fn()} />);
     await act(async () => {});
     expect(screen.getByText("Skills returned: unknown").closest("details")).toBeNull();
     expect(screen.queryByText("Skills returned: 0")).toBeNull();
@@ -419,12 +416,11 @@ test.each(["sources", "catalog", "empty", "pending"] as const)(
   },
 );
 
-test.each([false, true])("compact empty catalog keeps coverage partial=%s", async (partial) => {
+test.each([false, true])("an empty catalog keeps coverage partial=%s", async (partial) => {
   render(
     <SkillsSummary
       api={api({ catalog: vi.fn(async () => catalog(workspace, { partial })) })}
       contextKey="workspace:1"
-      compact
       onOpen={vi.fn()}
     />,
   );
@@ -444,7 +440,7 @@ test.each([false, true])("compact empty catalog keeps coverage partial=%s", asyn
   ).toBeTruthy();
 });
 
-test("compact Retry retains count and freshness outside details through pending and failure", async () => {
+test("Retry retains count and freshness outside details through pending and failure", async () => {
   const pending = deferred<NativeCatalog>();
   const client = api({
     catalog: vi
@@ -458,7 +454,7 @@ test("compact Retry retains count and freshness outside details through pending 
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce(catalog()),
   });
-  render(<SkillsSummary api={client} contextKey="workspace:1" compact onOpen={vi.fn()} />);
+  render(<SkillsSummary api={client} contextKey="workspace:1" onOpen={vi.fn()} />);
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(screen.getByText("Skills returned: 1").closest("details")).toBeNull();
@@ -480,13 +476,11 @@ test("compact Retry retains count and freshness outside details through pending 
 });
 
 test.each(["api", "context"] as const)(
-  "compact %s replacement ignores an obsolete catalog",
+  "%s replacement ignores an obsolete catalog",
   async (boundary) => {
     const old = deferred<NativeCatalog>();
     const client = api({ catalog: vi.fn(() => old.promise) });
-    const view = render(
-      <SkillsSummary api={client} contextKey="workspace:1" compact onOpen={vi.fn()} />,
-    );
+    const view = render(<SkillsSummary api={client} contextKey="workspace:1" onOpen={vi.fn()} />);
     await act(async () => {});
     const signal = vi.mocked(client.catalog).mock.calls[0]?.[1];
     const fresh = boundary === "api" ? api() : client;
@@ -495,7 +489,6 @@ test.each(["api", "context"] as const)(
       <SkillsSummary
         api={fresh}
         contextKey={boundary === "api" ? "workspace:1" : "workspace:2"}
-        compact
         onOpen={vi.fn()}
       />,
     );
@@ -508,7 +501,7 @@ test.each(["api", "context"] as const)(
   },
 );
 
-test("compact footer prioritizes observed activity and browses all returned exact refs without another read", async () => {
+test("the footer prioritizes observed activity and browses all returned exact refs without another read", async () => {
   const items = [
     { name: "Same", relative_id: "skills/one/SKILL.md", description: "First" },
     { name: "Same", relative_id: "skills/two/SKILL.md", description: "Second" },
@@ -528,9 +521,7 @@ test("compact footer prioritizes observed activity and browses all returned exac
     ),
   });
   const activity = <p>Current skill activity</p>;
-  const view = render(
-    <SkillsSummary api={client} contextKey="workspace:1" compact activity={activity} />,
-  );
+  const view = render(<SkillsSummary api={client} contextKey="workspace:1" activity={activity} />);
   await act(async () => {});
   expect(view.container.querySelector(".skills-preview-row")).toBeNull();
   expect(screen.getByText("Current skill activity")).toBeTruthy();
@@ -559,380 +550,62 @@ test("compact footer prioritizes observed activity and browses all returned exac
   expect(client.catalog).toHaveBeenCalledTimes(1);
 });
 
-test.each([false, true])(
-  "missing Skills opener preserves known data with compact=%s",
-  async (compact) => {
-    const client = api({
-      catalog: vi.fn(async () => catalog(workspace, { assets: [asset("skill", workspace)] })),
-    });
-    render(<SkillsSummary api={client} contextKey="workspace:1" compact={compact} />);
-    await act(async () => {});
-    expect(screen.getByText("Skills returned: 1")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
-    expect(client.sources).toHaveBeenCalledTimes(1);
-    expect(client.catalog).toHaveBeenCalledTimes(1);
-  },
-);
-
-test("changing only presentation preserves the same read and the full default source placement", async () => {
-  const client = api();
-  const props = { api: client, contextKey: "workspace:1", onOpen: vi.fn() };
-  const view = render(<SkillsSummary {...props} />);
-  await act(async () => {});
-  expect(screen.getByText("Folder source: workspace:a").closest("details")).toBeNull();
-  expect(screen.queryByText("Skills details")).toBeNull();
-  view.rerender(<SkillsSummary {...props} compact />);
-  expect(screen.getByText("Folder source: workspace:a").closest("details")).toBeTruthy();
-  expect(client.sources).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledTimes(1);
-});
-
-test("a Skills portal uses the same catalog and exposes literal names and exact identities", async () => {
-  const target = document.createElement("div");
-  const host = document.createElement("div");
-  document.body.append(host);
-  const first = {
-    ...asset("skill", workspace),
-    name: "SKILL",
-    description: "<b>A description</b>",
-  };
-  const second = { ...first, relative_id: "skills/alias/SKILL.md" };
-  const client = api({
-    catalog: vi.fn(async () =>
-      catalog(workspace, { assets: [asset("agent", workspace), first, second], partial: true }),
-    ),
-  });
-  const onOpen = vi.fn();
-  const view = render(
-    <>
-      <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} onOpen={onOpen} />
-      <PanelHost
-        panels={{ skills: <div ref={(node) => node?.append(target)} /> }}
-        hosts={{ left: null, right: host }}
-      />
-    </>,
-  );
-  await act(async () => {});
-  const rows = within(target).getAllByRole("listitem");
-  expect(rows).toHaveLength(2);
-  expect(host.contains(target)).toBe(true);
-  const [firstRow, secondRow] = rows;
-  if (!firstRow || !secondRow) throw new Error("Missing returned skills");
-  expect(within(firstRow).getByText("SKILL")).toBeTruthy();
-  expect(within(firstRow).getByText(first.description)).toBeTruthy();
-  expect(within(firstRow).getByText(`Ref: ${first.relative_id}`)).toBeTruthy();
-  expect(within(secondRow).getByText(`Ref: ${second.relative_id}`)).toBeTruthy();
-  for (const row of rows)
-    expect(within(row).getByText(`Source: ${workspace.source_id}`)).toBeTruthy();
-  expect(target.querySelector("b")).toBeNull();
-  expect(view.container.textContent).toContain("Skills returned: 2");
-  expect(view.container.textContent).toContain("Catalog coverage: partial");
-  expect(view.container.querySelector("details")).toBeNull();
-  expect(within(target).queryByRole("button")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Open Skills" }));
-  expect(onOpen).toHaveBeenCalledTimes(1);
-  expect(client.sources).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledWith(workspace.source_id, expect.any(AbortSignal));
-  view.unmount();
-  expect(target.childElementCount).toBe(0);
-  expect(host.childElementCount).toBe(0);
-  target.remove();
-  host.remove();
-});
-
-test("real panel movement retains Skills detail focus and expanded state during the same read", async () => {
-  const target = document.createElement("div");
-  const left = document.createElement("div");
-  const right = document.createElement("div");
-  document.body.append(left, right);
+test("the catalog is read again when its tab comes to the front, with the list on screen", async () => {
   const pending = deferred<NativeCatalog>();
+  const one = asset("skill", workspace);
   const client = api({
     catalog: vi
       .fn()
-      .mockResolvedValueOnce(
-        catalog(workspace, {
-          assets: [asset("skill", workspace)],
-          partial: true,
-          omitted: 1,
-          partial_reasons: ["entry_limit"],
-        }),
-      )
+      .mockResolvedValueOnce(catalog(workspace, { assets: [one] }))
       .mockReturnValueOnce(pending.promise),
   });
-  const view = render(
-    <>
-      <SkillsSummary api={client} contextKey="workspace:1" compact detailsHost={target} />
-      <PanelHost
-        panels={{ skills: <div ref={(node) => node?.append(target)} /> }}
-        hosts={{ left, right }}
-      />
-    </>,
+  const summary = (active: boolean) => (
+    <SkillsSummary api={client} contextKey="workspace:1" active={active} />
   );
+  const view = render(summary(false));
   await act(async () => {});
-  const detail = within(target).getByText("Catalog read details").closest("details");
-  const summary = within(target).getByText("Catalog read details");
-  if (!detail) throw new Error("Missing catalog detail");
-  detail.open = true;
-  summary.focus();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  const signal = vi.mocked(client.catalog).mock.calls[1]?.[1];
-  fireEvent.click(screen.getByRole("button", { name: "Move Skills left" }));
-  expect(left.contains(target)).toBe(true);
-  expect(within(target).getByText("Catalog read details")).toBe(summary);
-  expect(detail.open).toBe(true);
-  expect(document.activeElement).toBe(summary);
-  expect(signal?.aborted).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Reset all panels from Skills" }));
-  expect(right.contains(target)).toBe(true);
-  expect(document.activeElement).toBe(summary);
-  expect(detail.open).toBe(true);
+  expect(screen.getByText("Skills returned: 1")).toBeTruthy();
+  view.rerender(summary(true));
+  expect(client.catalog).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Skills returned: 1")).toBeTruthy();
+  const written = { ...one, name: "Written", relative_id: "skills/written/SKILL.md" };
+  await act(async () => pending.resolve(catalog(workspace, { assets: [one, written] })));
+  expect(screen.getByText("Skills returned: 2")).toBeTruthy();
+  expect(screen.getByText("Written")).toBeTruthy();
+  // Leaving the tab reads nothing.
+  view.rerender(summary(false));
+  expect(client.catalog).toHaveBeenCalledTimes(2);
   expect(client.sources).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledTimes(2);
-  await act(async () =>
-    pending.resolve(
-      catalog(workspace, {
-        assets: [asset("skill", workspace)],
-        partial: true,
-        omitted: 2,
-        partial_reasons: ["entry_limit"],
-      }),
-    ),
-  );
-  expect(detail.open).toBe(true);
-  expect(within(target).getByText("Omitted catalog entries: 2")).toBeTruthy();
-  expect(client.catalog).toHaveBeenCalledTimes(2);
-  view.unmount();
-  expect(target.childElementCount).toBe(0);
-  expect(left.childElementCount).toBe(0);
-  expect(right.childElementCount).toBe(0);
-  left.remove();
-  right.remove();
 });
 
-test.each(["sources", "catalog", "empty", "pending"] as const)(
-  "portal %s keeps unknown coverage in the pinned overview",
-  async (stage) => {
-    const target = document.createElement("div");
-    document.body.append(target);
-    const client = api(
-      stage === "pending"
-        ? { sources: vi.fn(() => deferred<NativeSource[]>().promise) }
-        : stage === "empty"
-          ? { sources: vi.fn(async () => []) }
-          : {
-              [stage]: vi.fn(async () => {
-                throw new Error("synthetic read failure");
-              }),
-            },
-    );
-    const view = render(
-      <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-    );
+test("missing Skills opener preserves known data", async () => {
+  const client = api({
+    catalog: vi.fn(async () => catalog(workspace, { assets: [asset("skill", workspace)] })),
+  });
+  render(<SkillsSummary api={client} contextKey="workspace:1" />);
+  await act(async () => {});
+  expect(screen.getByText("Skills returned: 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
+  expect(client.sources).toHaveBeenCalledTimes(1);
+  expect(client.catalog).toHaveBeenCalledTimes(1);
+});
+
+test.each([false, true])(
+  "unmount aborts the catalog read and ignores a late failure=%s",
+  async (failure) => {
+    const pending = deferred<NativeCatalog>();
+    const client = api({ catalog: vi.fn(() => pending.promise) });
+    const view = render(<SkillsSummary api={client} contextKey="workspace:1" />);
     await act(async () => {});
-    expect(view.container.textContent).toContain("Skills returned: unknown");
-    expect(view.container.textContent).not.toContain("Catalog coverage:");
-    expect(within(target).queryByRole("list")).toBeNull();
-    expect(target.textContent).not.toContain("No skills were returned");
-    expect(screen.queryByRole("button", { name: "Open Skills" })).toBeNull();
-    if (stage === "sources" || stage === "catalog")
-      expect(within(target).getByRole("alert")).toBeTruthy();
-    if (stage !== "catalog") expect(client.catalog).not.toHaveBeenCalled();
+    const signal = vi.mocked(client.catalog).mock.calls[0]?.[1];
     view.unmount();
-    expect(target.childElementCount).toBe(0);
-    target.remove();
-  },
-);
-
-test.each([false, true])("portal empty catalog keeps partial=%s qualified", async (partial) => {
-  const target = document.createElement("div");
-  document.body.append(target);
-  const client = api({
-    catalog: vi.fn(async () =>
-      catalog(workspace, {
-        partial,
-        omitted: partial ? 3 : 0,
-        partial_reasons: partial ? ["entry_limit"] : [],
-      }),
-    ),
-  });
-  const view = render(<SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />);
-  await act(async () => {});
-  expect(view.container.textContent).toContain("Skills returned: 0");
-  expect(view.container.textContent).toContain(
-    `Catalog coverage: ${partial ? "partial" : "complete"}`,
-  );
-  expect(
-    within(target).getByText(
-      partial
-        ? "No skills were returned; this catalog is partial."
-        : "No skills were returned by this complete catalog.",
-    ),
-  ).toBeTruthy();
-  if (partial) {
-    expect(within(target).getByText("Omitted catalog entries: 3")).toBeTruthy();
-    expect(within(target).getByText("entry_limit")).toBeTruthy();
-  }
-  expect(within(target).queryByRole("list")).toBeNull();
-  expect(client.sources).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledTimes(1);
-  view.unmount();
-  target.remove();
-});
-
-test.each(["api", "context"] as const)(
-  "portal %s replacement discards both obsolete read outcomes",
-  async (boundary) => {
-    for (const failure of [false, true]) {
-      const target = document.createElement("div");
-      document.body.append(target);
-      const old = deferred<NativeCatalog>();
-      const freshRead = deferred<NativeCatalog>();
-      const client = api({ catalog: vi.fn(() => old.promise) });
-      const view = render(
-        <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-      );
-      await act(async () => {});
-      const signal = vi.mocked(client.catalog).mock.calls[0]?.[1];
-      const fresh = boundary === "api" ? api({ catalog: vi.fn(() => freshRead.promise) }) : client;
-      if (boundary === "context") vi.mocked(client.catalog).mockReturnValueOnce(freshRead.promise);
-      view.rerender(
-        <SkillsSummary
-          api={fresh}
-          contextKey={boundary === "api" ? "workspace:1" : "workspace:2"}
-          detailsHost={target}
-        />,
-      );
-      await act(async () => {});
-      expect(signal?.aborted).toBe(true);
-      expect(view.container.textContent).toContain("Skills returned: unknown");
-      expect(within(target).queryByRole("list")).toBeNull();
-      const current = { ...asset("skill", workspace), name: "Current name" };
-      await act(async () => freshRead.resolve(catalog(workspace, { assets: [current] })));
-      const row = within(target).getByRole("listitem");
-      await act(async () => {
-        if (failure) old.reject(new Error("obsolete catalog failure"));
-        else old.resolve(catalog(workspace, { assets: [asset("skill", workspace)] }));
-      });
-      expect(within(target).getByRole("listitem")).toBe(row);
-      expect(within(row).getByText(current.name)).toBeTruthy();
-      expect(within(target).queryByText("Example")).toBeNull();
-      expect(within(target).queryByRole("alert")).toBeNull();
-      expect(vi.mocked(fresh.catalog).mock.calls.length).toBe(boundary === "api" ? 1 : 2);
-      view.unmount();
-      expect(target.childElementCount).toBe(0);
-      target.remove();
-    }
-  },
-);
-
-test("portal Retry keeps last-read details through failure and clears them on success", async () => {
-  const target = document.createElement("div");
-  document.body.append(target);
-  const pending = deferred<NativeCatalog>();
-  const client = api({
-    catalog: vi
-      .fn()
-      .mockResolvedValueOnce(
-        catalog(workspace, {
-          assets: [asset("skill", workspace)],
-          partial: true,
-        }),
-      )
-      .mockReturnValueOnce(pending.promise)
-      .mockResolvedValueOnce(catalog()),
-  });
-  const view = render(<SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />);
-  await act(async () => {});
-  const row = within(target).getByRole("listitem");
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(view.container.textContent).toContain(
-    "Last successful read; current catalog read is pending.",
-  );
-  expect(within(target).getByRole("listitem")).toBe(row);
-  await act(async () => pending.reject(new Error("synthetic catalog failure")));
-  expect(view.container.textContent).toContain(
-    "Last successful read; current catalog read failed.",
-  );
-  expect(within(target).getByRole("listitem")).toBe(row);
-  expect(within(target).getByRole("alert")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await act(async () => {});
-  expect(view.container.textContent).toContain("Skills returned: 0");
-  expect(view.container.textContent).not.toContain("Last successful read");
-  expect(within(target).queryByRole("list")).toBeNull();
-  expect(client.sources).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledTimes(3);
-  view.unmount();
-  target.remove();
-});
-
-test("attaching and replacing only the portal target keeps the read owner and cleans old DOM", async () => {
-  const first = document.createElement("div");
-  const second = document.createElement("div");
-  document.body.append(first, second);
-  const pending = deferred<NativeCatalog>();
-  const client = api({ catalog: vi.fn(() => pending.promise) });
-  const props = { api: client, contextKey: "workspace:1", compact: true };
-  const view = render(<SkillsSummary {...props} />);
-  await act(async () => {});
-  const signal = vi.mocked(client.catalog).mock.calls[0]?.[1];
-  view.rerender(<SkillsSummary {...props} detailsHost={first} />);
-  expect(within(first).getByText("Loading Skills catalog…")).toBeTruthy();
-  view.rerender(<SkillsSummary {...props} detailsHost={second} />);
-  expect(first.childElementCount).toBe(0);
-  expect(within(second).getByText("Loading Skills catalog…")).toBeTruthy();
-  expect(signal?.aborted).toBe(false);
-  expect(client.sources).toHaveBeenCalledTimes(1);
-  expect(client.catalog).toHaveBeenCalledTimes(1);
-  await act(async () =>
-    pending.resolve(catalog(workspace, { assets: [asset("skill", workspace)] })),
-  );
-  expect(within(second).getByRole("listitem")).toBeTruthy();
-  view.rerender(<SkillsSummary {...props} detailsHost={null} />);
-  expect(second.childElementCount).toBe(0);
-  expect(view.container.querySelector("details")).toBeTruthy();
-  expect(client.catalog).toHaveBeenCalledTimes(1);
-  view.unmount();
-  first.remove();
-  second.remove();
-});
-
-test.each(["sources", "catalog"] as const)(
-  "unmount aborts portal %s and ignores both late outcomes",
-  async (stage) => {
-    for (const failure of [false, true]) {
-      const target = document.createElement("div");
-      document.body.append(target);
-      const sourceRead = deferred<NativeSource[]>();
-      const catalogRead = deferred<NativeCatalog>();
-      const client = api(
-        stage === "sources"
-          ? { sources: vi.fn(() => sourceRead.promise) }
-          : { catalog: vi.fn(() => catalogRead.promise) },
-      );
-      const view = render(
-        <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-      );
-      await act(async () => {});
-      const signal =
-        stage === "sources"
-          ? vi.mocked(client.sources).mock.calls[0]?.[0]
-          : vi.mocked(client.catalog).mock.calls[0]?.[1];
-      view.unmount();
-      expect(signal?.aborted).toBe(true);
-      expect(target.childElementCount).toBe(0);
-      await act(async () => {
-        if (stage === "sources") {
-          if (failure) sourceRead.reject(new Error("late sources failure"));
-          else sourceRead.resolve([workspace]);
-        } else if (failure) catalogRead.reject(new Error("late catalog failure"));
-        else catalogRead.resolve(catalog(workspace, { assets: [asset("skill", workspace)] }));
-      });
-      expect(target.childElementCount).toBe(0);
-      expect(client.catalog).toHaveBeenCalledTimes(stage === "sources" ? 0 : 1);
-      target.remove();
-    }
+    expect(signal?.aborted).toBe(true);
+    await act(async () => {
+      if (failure) pending.reject(new Error("late catalog failure"));
+      else pending.resolve(catalog(workspace, { assets: [asset("skill", workspace)] }));
+    });
+    expect(view.container.childElementCount).toBe(0);
+    expect(client.catalog).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -948,8 +621,6 @@ test.each([
 ])(
   "Skills search filters only the current catalog's $field without another read",
   async ({ query, refs }) => {
-    const target = document.createElement("div");
-    document.body.append(target);
     const client = api({
       catalog: vi.fn(async () =>
         catalog(workspace, {
@@ -968,104 +639,23 @@ test.each([
         }),
       ),
     });
-    const view = render(
-      <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-    );
+    const view = render(<SkillsSummary api={client} contextKey="workspace:1" />);
     await act(async () => {});
-    const input = within(target).getByRole("searchbox", { name: "Search Skills" });
+    const input = screen.getByRole("searchbox", { name: "Search Skills", hidden: true });
     fireEvent.change(input, { target: { value: query } });
-    const rows = within(target).getAllByRole("listitem");
-    expect(rows.map((row) => within(row).getByText(/^Ref:/).textContent)).toEqual(
-      refs.map((ref) => `Ref: ${ref}`),
-    );
-    expect(view.container.textContent).toContain("Skills returned: 2");
-    expect(view.container.textContent).toContain("Catalog coverage: partial");
-    expect(within(target).getByText(`Skills shown: ${refs.length} of 2 returned`)).toBeTruthy();
-    for (const row of rows)
-      expect(within(row).getByText(`Source: ${workspace.source_id}`)).toBeTruthy();
-    expect(within(target).queryByRole("button")).toBeNull();
+    const rows = view.container.querySelectorAll(".skills-browser-row");
+    expect(
+      [...rows].map((row) => within(row as HTMLElement).getByText(/^Ref:/).textContent),
+    ).toEqual(refs.map((ref) => `Ref: ${ref}`));
+    expect(screen.getByText("Skills returned: 2")).toBeTruthy();
+    expect(screen.getByText("Catalog coverage: partial")).toBeTruthy();
+    expect(screen.getByText(`Skills shown: ${refs.length} of 2 returned`)).toBeTruthy();
     expect(client.sources).toHaveBeenCalledTimes(1);
     expect(client.catalog).toHaveBeenCalledTimes(1);
-    expect(client.catalog).toHaveBeenCalledWith(workspace.source_id, expect.any(AbortSignal));
-    view.unmount();
-    target.remove();
-  },
-);
-
-test.each([false, true])(
-  "Skills query, caret and exact input survive real move/reset/Retry failure=%s",
-  async (failure) => {
-    const target = document.createElement("div");
-    const left = document.createElement("div");
-    const right = document.createElement("div");
-    document.body.append(left, right);
-    const pending = deferred<NativeCatalog>();
-    const current = catalog(workspace, {
-      assets: [
-        { ...asset("skill", workspace), name: "日本語の灯り", relative_id: "skills/日本/SKILL.md" },
-        { ...asset("skill", workspace), name: "Other", relative_id: "skills/other/SKILL.md" },
-      ],
-      partial: true,
-    });
-    const client = api({
-      catalog: vi.fn().mockResolvedValueOnce(current).mockReturnValueOnce(pending.promise),
-    });
-    const view = render(
-      <>
-        <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />
-        <PanelHost
-          panels={{ skills: <div ref={(node) => node?.append(target)} /> }}
-          hosts={{ left, right }}
-        />
-      </>,
-    );
-    await act(async () => {});
-    const input = within(target).getByRole("searchbox", { name: "Search Skills" });
-    if (!(input instanceof HTMLInputElement)) throw new Error("Missing native search input");
-    fireEvent.change(input, { target: { value: "日本語" } });
-    input.focus();
-    input.setSelectionRange(1, 2);
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    const signal = vi.mocked(client.catalog).mock.calls[1]?.[1];
-    for (const name of ["Move Skills left", "Reset all panels from Skills"]) {
-      fireEvent.click(screen.getByRole("button", { name }));
-      expect(within(target).getByRole("searchbox", { name: "Search Skills" })).toBe(input);
-      expect(input.value).toBe("日本語");
-      expect(input.selectionStart).toBe(1);
-      expect(input.selectionEnd).toBe(2);
-      expect(document.activeElement).toBe(input);
-      expect(signal?.aborted).toBe(false);
-      expect(client.catalog).toHaveBeenCalledTimes(2);
-    }
-    expect(right.contains(target)).toBe(true);
-    await act(async () => {
-      if (failure) pending.reject(new Error("synthetic Retry failure"));
-      else pending.resolve(current);
-    });
-    expect(within(target).getByRole("searchbox", { name: "Search Skills" })).toBe(input);
-    expect(input.value).toBe("日本語");
-    expect(input.selectionStart).toBe(1);
-    expect(input.selectionEnd).toBe(2);
-    expect(document.activeElement).toBe(input);
-    expect(within(target).getByText("Ref: skills/日本/SKILL.md")).toBeTruthy();
-    expect(within(target).getByText("Skills shown: 1 of 2 returned")).toBeTruthy();
-    expect(view.container.textContent).toContain("Skills returned: 2");
-    if (failure)
-      expect(view.container.textContent).toContain(
-        "Last successful read; current catalog read failed.",
-      );
-    expect(client.sources).toHaveBeenCalledTimes(1);
-    expect(client.catalog).toHaveBeenCalledTimes(2);
-    view.unmount();
-    expect(target.childElementCount).toBe(0);
-    left.remove();
-    right.remove();
   },
 );
 
 test("clearing a Skills no-match search restores exact rows without changing catalog coverage", async () => {
-  const target = document.createElement("div");
-  document.body.append(target);
   const client = api({
     catalog: vi.fn(async () =>
       catalog(workspace, {
@@ -1075,154 +665,64 @@ test("clearing a Skills no-match search restores exact rows without changing cat
       }),
     ),
   });
-  const view = render(<SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />);
+  const view = render(<SkillsSummary api={client} contextKey="workspace:1" />);
   await act(async () => {});
-  const input = within(target).getByRole("searchbox", { name: "Search Skills" });
+  const input = screen.getByRole("searchbox", { name: "Search Skills", hidden: true });
   fireEvent.change(input, { target: { value: "no such skill" } });
-  expect(within(target).queryByRole("listitem")).toBeNull();
-  expect(within(target).getByText("Skills shown: 0 of 1 returned")).toBeTruthy();
-  expect(within(target).getByText("No returned Skills match this search.")).toBeTruthy();
-  expect(view.container.textContent).toContain("Skills returned: 1");
-  expect(view.container.textContent).toContain("Catalog coverage: partial");
+  expect(view.container.querySelector(".skills-browser-row")).toBeNull();
+  expect(screen.getByText("Skills shown: 0 of 1 returned")).toBeTruthy();
+  expect(screen.getByText("No returned Skills match this search.")).toBeTruthy();
+  expect(screen.getByText("Skills returned: 1")).toBeTruthy();
+  expect(screen.getByText("Catalog coverage: partial")).toBeTruthy();
   fireEvent.change(input, { target: { value: "" } });
-  expect(within(target).getByText("Ref: skills/example/SKILL.md")).toBeTruthy();
-  expect(within(target).getByText("Skills shown: 1 of 1 returned")).toBeTruthy();
-  expect(within(target).queryByText("No returned Skills match this search.")).toBeNull();
+  expect(screen.getByText("Ref: skills/example/SKILL.md")).toBeTruthy();
+  expect(screen.getByText("Skills shown: 1 of 1 returned")).toBeTruthy();
+  expect(screen.queryByText("No returned Skills match this search.")).toBeNull();
   expect(client.sources).toHaveBeenCalledTimes(1);
   expect(client.catalog).toHaveBeenCalledTimes(1);
-  view.unmount();
-  target.remove();
 });
-
-test.each(["sources", "catalog", "empty", "pending"] as const)(
-  "search of an unknown %s read keeps filtered count unknown",
-  async (stage) => {
-    const target = document.createElement("div");
-    document.body.append(target);
-    const client = api(
-      stage === "pending"
-        ? { sources: vi.fn(() => deferred<NativeSource[]>().promise) }
-        : stage === "empty"
-          ? { sources: vi.fn(async () => []) }
-          : {
-              [stage]: vi.fn(async () => {
-                throw new Error("synthetic read failure");
-              }),
-            },
-    );
-    const view = render(
-      <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-    );
-    await act(async () => {});
-    fireEvent.change(within(target).getByRole("searchbox", { name: "Search Skills" }), {
-      target: { value: "日本語" },
-    });
-    expect(within(target).getByText("Skills shown: unknown")).toBeTruthy();
-    expect(target.textContent).not.toContain("Skills shown: 0");
-    expect(within(target).queryByText("No returned Skills match this search.")).toBeNull();
-    expect(view.container.textContent).toContain("Skills returned: unknown");
-    expect(view.container.textContent).not.toContain("Catalog coverage:");
-    expect(client.sources).toHaveBeenCalledTimes(1);
-    expect(client.catalog).toHaveBeenCalledTimes(stage === "catalog" ? 1 : 0);
-    view.unmount();
-    target.remove();
-  },
-);
 
 test.each([false, true])(
   "search of a known empty catalog preserves partial=%s",
   async (partial) => {
-    const target = document.createElement("div");
-    document.body.append(target);
     const client = api({ catalog: vi.fn(async () => catalog(workspace, { partial })) });
-    const view = render(
-      <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-    );
+    render(<SkillsSummary api={client} contextKey="workspace:1" />);
     await act(async () => {});
-    fireEvent.change(within(target).getByRole("searchbox", { name: "Search Skills" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search Skills", hidden: true }), {
       target: { value: "日本語" },
     });
-    expect(within(target).getByText("Skills shown: 0 of 0 returned")).toBeTruthy();
-    expect(within(target).queryByText("No returned Skills match this search.")).toBeNull();
-    expect(view.container.textContent).toContain("Skills returned: 0");
-    expect(view.container.textContent).toContain(
-      `Catalog coverage: ${partial ? "partial" : "complete"}`,
-    );
-    expect(client.sources).toHaveBeenCalledTimes(1);
-    expect(client.catalog).toHaveBeenCalledTimes(1);
-    view.unmount();
-    target.remove();
+    expect(screen.getByText("Skills shown: 0 of 0 returned")).toBeTruthy();
+    expect(screen.queryByText("No returned Skills match this search.")).toBeNull();
+    expect(screen.getByText("Skills returned: 0")).toBeTruthy();
+    expect(screen.getByText(`Catalog coverage: ${partial ? "partial" : "complete"}`)).toBeTruthy();
   },
 );
 
 test.each(["api", "context"] as const)(
-  "the search query stays local while %s discards both obsolete read outcomes",
+  "the search query stays when the %s changes and filters the next catalog",
   async (boundary) => {
-    for (const failure of [false, true]) {
-      const target = document.createElement("div");
-      document.body.append(target);
-      const old = deferred<NativeCatalog>();
-      const freshRead = deferred<NativeCatalog>();
-      const client = api({ catalog: vi.fn(() => old.promise) });
-      const view = render(
-        <SkillsSummary api={client} contextKey="workspace:1" detailsHost={target} />,
-      );
-      await act(async () => {});
-      const input = within(target).getByRole("searchbox", { name: "Search Skills" });
-      if (!(input instanceof HTMLInputElement)) throw new Error("Missing native search input");
-      fireEvent.change(input, { target: { value: "日本語" } });
-      const oldSignal = vi.mocked(client.catalog).mock.calls[0]?.[1];
-      const fresh = boundary === "api" ? api({ catalog: vi.fn(() => freshRead.promise) }) : client;
-      if (boundary === "context") vi.mocked(client.catalog).mockReturnValueOnce(freshRead.promise);
-      view.rerender(
-        <SkillsSummary
-          api={fresh}
-          contextKey={boundary === "api" ? "workspace:1" : "workspace:2"}
-          detailsHost={target}
-        />,
-      );
-      await act(async () => {});
-      expect(oldSignal?.aborted).toBe(true);
-      expect(within(target).getByRole("searchbox", { name: "Search Skills" })).toBe(input);
-      expect(input.value).toBe("日本語");
-      expect(within(target).getByText("Skills shown: unknown")).toBeTruthy();
-      const current = {
-        ...asset("skill", workspace),
-        name: "日本語 Current",
-        relative_id: "skills/current/SKILL.md",
-      };
-      await act(async () =>
-        freshRead.resolve(
-          catalog(workspace, {
-            assets: [
-              current,
-              {
-                ...asset("skill", workspace),
-                name: "Other",
-                relative_id: "skills/other/SKILL.md",
-              },
-            ],
-          }),
-        ),
-      );
-      const row = within(target).getByRole("listitem");
-      await act(async () => {
-        if (failure) old.reject(new Error("obsolete failure"));
-        else
-          old.resolve(
-            catalog(workspace, { assets: [{ ...asset("skill", workspace), name: "日本語 Old" }] }),
-          );
-      });
-      expect(within(target).getByRole("listitem")).toBe(row);
-      expect(within(row).getByText("Ref: skills/current/SKILL.md")).toBeTruthy();
-      expect(within(row).getByText(current.name)).toBeTruthy();
-      expect(within(target).queryByText("日本語 Old")).toBeNull();
-      expect(within(target).queryByRole("alert")).toBeNull();
-      expect(within(target).getByText("Skills shown: 1 of 2 returned")).toBeTruthy();
-      expect(view.container.textContent).toContain("Skills returned: 2");
-      expect(fresh.catalog).toHaveBeenCalledTimes(boundary === "api" ? 1 : 2);
-      view.unmount();
-      target.remove();
-    }
+    const current = [
+      { ...asset("skill", workspace), name: "日本語 Current" },
+      { ...asset("skill", workspace), name: "Other", relative_id: "skills/other/SKILL.md" },
+    ];
+    const client = api({
+      catalog: vi.fn(async () => catalog(workspace, { assets: [asset("skill", workspace)] })),
+    });
+    const view = render(<SkillsSummary api={client} contextKey="workspace:1" />);
+    await act(async () => {});
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search Skills", hidden: true }), {
+      target: { value: "日本語" },
+    });
+    const next = vi.fn(async () => catalog(workspace, { assets: current }));
+    const fresh = boundary === "api" ? api({ catalog: next }) : client;
+    if (boundary === "context") vi.mocked(client.catalog).mockImplementationOnce(next);
+    view.rerender(
+      <SkillsSummary api={fresh} contextKey={boundary === "api" ? "workspace:1" : "workspace:2"} />,
+    );
+    await act(async () => {});
+    const input = screen.getByRole("searchbox", { name: "Search Skills", hidden: true });
+    expect((input as HTMLInputElement).value).toBe("日本語");
+    expect(screen.getByText("Skills shown: 1 of 2 returned")).toBeTruthy();
+    expect(screen.getByText("日本語 Current")).toBeTruthy();
   },
 );

@@ -62,10 +62,8 @@ _TOKEN_RE = re.compile(r"#token=([A-Za-z0-9_-]{20,})")
 # A launch token is 43 URL-safe characters (secrets.token_urlsafe(32)); an asset id or a UUID
 # (hyphens included -- they are in this character class too) looks exactly like a shorter one.
 _SECRET_RE = re.compile(r"[A-Za-z0-9_-]{20,}")
-_ENV_EXACT_DROPPED = frozenset({"VIRTUAL_ENV", "PYTHONHOME"})
-
-
-# --- pure helpers, unit tested -----------------------------------------------------------------
+# The last two would point the app at a developer's own vault and Claude home.
+_ENV_EXACT_DROPPED = frozenset({"VIRTUAL_ENV", "PYTHONHOME", "VIKI_VAULT", "CLAUDE_CONFIG_DIR"})
 
 
 def token(argv: Sequence[str]) -> str:
@@ -133,7 +131,7 @@ def app_env(
     platform: str = sys.platform,
 ) -> dict[str, str]:
     """The environment a real launch -- double-clicked, with no dev tooling around it -- would
-    have: this session's own VIRTUAL_ENV/PYTHONHOME/every UV_* dropped, PATH replaced with the
+    have: `_ENV_EXACT_DROPPED` and every UV_* dropped, PATH replaced with the
     OS's own minimal one, a private temp HOME/USERPROFILE, and VIKI_DATA_DIR/VIKI_CLAUDE_CLI/
     VIKI_EDGE pointed at this run's own temp folder and stand-ins (`config.load`,
     `config._browser_for`: VIKI_EDGE "may name any Chromium-family executable" and wins on every
@@ -204,8 +202,9 @@ def stand_in_nuitka_argv(python: str, script: Path, out_dir: Path) -> list[str]:
 
 def cli_dispatch_result(returncode: int, stdout: str, stderr: str) -> tuple[bool, str]:
     """Whether a `[app, "status", "--json"]` run, with every VIKI_AGENT_* variable removed,
-    matches AC-10's promise: exit `agent_cli.EXIT_NO_KEY`, exactly one stdout line, parsing to
-    a JSON object whose `error.code` is `agent_cli`'s own "no chat" refusal, `"no_agent_chat"`."""
+    answered as a plain terminal's does: exit `agent_cli.EXIT_NO_KEY`, exactly one stdout line,
+    parsing to a JSON object whose `error.code` is `agent_cli`'s own "no chat" refusal,
+    `"no_agent_chat"`."""
     if returncode != agent_cli.EXIT_NO_KEY:
         return False, f"exit {returncode}, expected {agent_cli.EXIT_NO_KEY}: {stderr[-400:]!r}"
     lines = stdout.splitlines()
@@ -222,7 +221,7 @@ def cli_dispatch_result(returncode: int, stdout: str, stderr: str) -> tuple[bool
     return True, ""
 
 
-# --- stand-in preparation (no test invokes Nuitka; this path is exercised live only) ------------
+# No test runs Nuitka: only a live smoke run reaches this.
 
 
 def _compile_stand_in(script: Path, out_dir: Path) -> Path:
@@ -266,21 +265,19 @@ def _prepare_stand_ins(root: Path) -> tuple[Path, Path]:
     )
 
 
-# --- the installed binary's own CLI dispatch (AC-10): no port, no app data ---------------------
-
-
 def _check_cli_dispatch(app: Path, data_dir: Path, home: Path) -> tuple[bool, str]:
     """`__main__.main` dispatches a CLI command (any argv but the app's own) before anything else,
     including the VIKI_AGENT_* scrub and the single-instance/port/data start-up below it, so
     this runs apart from the steps that need the running server: it never binds a port or
     touches app data. Runs against this run's own temp `data_dir` and `home`, a minimal PATH,
-    and every inherited VIKI_AGENT_* variable removed (`winproc.scrub_env`) -- so a regressed
-    dispatch starts, at worst, a throwaway app rather than a developer's own data, lock, port
-    8765 or browser. `status --json` must still refuse the way a plain terminal's
-    `agent_cli.main` does with no chat connection (`cli_dispatch_result` checks the reply), and
-    `data_dir` must still hold nothing afterward, which proves the dispatch ran before any
-    start-up ever reached it."""
-    env = winproc.scrub_env(os.environ)
+    and every inherited VIKI_AGENT_* variable (`winproc.scrub_env`) and `_ENV_EXACT_DROPPED`
+    removed -- so a regressed dispatch starts, at worst, a throwaway app rather than one on a
+    developer's own data, vault or lock. `status --json` must still refuse the way a plain
+    terminal's `agent_cli.main` does with no chat connection (`cli_dispatch_result` checks the
+    reply), and `data_dir` must still hold nothing afterward, which proves the dispatch ran before
+    any start-up ever reached it."""
+    inherited = winproc.scrub_env(os.environ)
+    env = {key: value for key, value in inherited.items() if key not in _ENV_EXACT_DROPPED}
     env["PATH"] = system_path()
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
@@ -290,9 +287,6 @@ def _check_cli_dispatch(app: Path, data_dir: Path, home: Path) -> tuple[bool, st
     if data_dir.exists() and any(data_dir.iterdir()):
         return False, f"the temp data folder was not empty after cli_dispatch: {data_dir}"
     return ok, detail
-
-
-# --- the app's own HTTP/WebSocket surface --------------------------------------------------------
 
 
 def _http(
@@ -424,9 +418,6 @@ async def _check_markers(isolation_root: Path) -> tuple[bool, str]:
     return True, ""
 
 
-# --- orchestration --------------------------------------------------------------------------
-
-
 async def _check_started(data_dir: Path) -> tuple[bool, str, str | None]:
     argv_file = data_dir / "edge" / "stand-in.argv.json"
     try:
@@ -514,12 +505,12 @@ async def _run(app: Path, root: Path) -> tuple[list[tuple[str, bool, str]], Path
     return results, data_dir
 
 
-def _log_tail(log_file: Path, lines: int = 40) -> str:
+def _log_tail(log_file: Path) -> str:
     try:
         text = log_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "(no log file)"
-    return "\n".join(text.splitlines()[-lines:])
+    return "\n".join(text.splitlines()[-40:])
 
 
 async def _main(app: Path) -> int:

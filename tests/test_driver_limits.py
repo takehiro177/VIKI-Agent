@@ -138,6 +138,31 @@ async def test_exact_admission_boundary_reserves_overflow_and_exit_slots(
     assert driver._frames.empty() and driver._queued_bytes == 0
 
 
+async def test_one_frame_past_the_byte_budget_is_mapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits(monkeypatch, count=100, size=1024)
+    script = [user_in(), out(init_frame()), out(text_delta("x" * 5000)), out(result_frame())]
+    driver, _, events = make_driver(script)
+    try:
+        await driver.open()
+        await driver.send("synthetic")
+        await events.until(TurnDone)
+        assert not [event for event in events if isinstance(event, Error)]
+        assert [event.status for event in events if isinstance(event, TurnDone)] == ["success"]
+    finally:
+        await driver.close()
+
+
+async def test_four_long_frames_fill_the_byte_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits(monkeypatch, count=100, size=100)
+    driver, _, _ = make_driver([])
+    for _ in range(4):
+        driver._enqueue_frame(text_delta("long"), 5000)
+    assert not driver._overflowed and driver._queued_count == 4
+    driver._enqueue_frame(text_delta("over"), 1)
+    assert driver._overflowed and driver._queued_count == 4
+    await driver.close()
+
+
 async def test_transport_frame_limit_is_terminal_before_a_later_success_result() -> None:
     driver, spawner, events = make_driver(
         [user_in(), out(init_frame()), out(text_delta("x" * 5000)), out(result_frame())]
@@ -473,8 +498,6 @@ async def test_started_mode_is_the_mode_the_cli_reports() -> None:
     finally:
         await driver.close()
 
-
-# --- what a permission card shows ----------------------------------------------------------------
 
 # The card text bound and the refusal the owner's chat shows, as the driver states them.
 CARD_TEXT_LIMIT = 16_000
@@ -900,7 +923,6 @@ async def test_two_cards_without_a_tool_use_id_never_share_a_key() -> None:
         first, second = (e.tool_use_id for e in events if isinstance(e, PermissionRequested))
         [cancelled] = [e.tool_use_id for e in events if isinstance(e, RequestCancelled)]
         assert first and second and first != second and cancelled == first
-        # A late decision for the first card never answers the second.
         assert not driver.respond(first, PermissionAnswer(allow=True))
         assert driver.pending() == [second]
         assert driver.respond(second, PermissionAnswer(allow=False))
@@ -908,9 +930,6 @@ async def test_two_cards_without_a_tool_use_id_never_share_a_key() -> None:
     finally:
         await driver.close()
         await asyncio.gather(*tasks, return_exceptions=True)
-
-
-# --- what the owner reads, through the session's stream ---------------------------------------
 
 
 async def session_card(tmp_path: Path, tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -982,9 +1001,6 @@ async def test_the_stream_card_shows_the_workflow_script(tmp_path: Path) -> None
     assert card["summary"] == f"Tidy the inbox\n{script}"
 
 
-# --- plan cards ---------------------------------------------------------------------------------
-
-
 def status(mode: str) -> dict[str, Any]:
     return {"type": "system", "subtype": "status", "permissionMode": mode, "session_id": SID}
 
@@ -1012,7 +1028,7 @@ async def test_plan_approval_does_not_widen_past_the_owners_latest_pick() -> Non
         assert driver.respond("toolu_plan", PermissionAnswer(allow=True))
         result = await task
         assert isinstance(result, PermissionResultAllow)
-        assert not result.updated_permissions  # the owner's pick stands
+        assert not result.updated_permissions
     finally:
         await driver.close()
         if task is not None:
@@ -1054,3 +1070,34 @@ def test_deny_on_a_plan_card_denies_and_never_sets_a_mode() -> None:
     result = driver._decide(card, {}, PermissionAnswer(allow=False))
     assert isinstance(result, PermissionResultDeny)
     assert result.message == "The owner wants to keep planning."
+
+
+async def test_a_stop_after_a_mode_switch_still_waits_for_the_turn_to_start() -> None:
+    driver, spawner, events = make_driver([user_in()])
+    calls: list[str] = []
+
+    async def interrupt() -> None:
+        calls.append("interrupt")
+
+    driver._control.interrupt = interrupt  # type: ignore[method-assign]
+    try:
+        await driver.open()
+        await driver.send("synthetic")
+        # As recorded in plan-mode-exit.jsonl: the switch is answered before system/init.
+        feed(
+            spawner,
+            {"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"},
+        )
+        async with asyncio.timeout(30):
+            while not any(isinstance(event, Status) for event in events):
+                await asyncio.sleep(0.01)
+        assert not driver._in_turn.is_set()
+        await driver.interrupt()
+        assert calls == []
+        feed(spawner, init_frame())
+        async with asyncio.timeout(30):
+            while not calls:
+                await asyncio.sleep(0.01)
+        assert calls == ["interrupt"]
+    finally:
+        await driver.close()

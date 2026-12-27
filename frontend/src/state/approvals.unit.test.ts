@@ -102,6 +102,7 @@ function fakeApi(overrides: Partial<DurableApi> = {}): DurableApi {
     saveDraft: vi.fn(),
     clearDraft: vi.fn(),
     getTarget: vi.fn(),
+    getChatParts: vi.fn(),
     getDraftCommand: vi.fn(),
     submitCommand: vi.fn(),
     getCommand: vi.fn(),
@@ -314,7 +315,6 @@ test("an ambiguous post retains one choice id and blocks a second choice", async
   expect(retained.choice_id).toMatch(/^[0-9a-f-]{36}$/);
   expect(retained.choice).toBeUndefined(); // identifiers only: no choice body in browser storage
 
-  // The opposite answer, immediately afterwards: it inspects the retained ID and records nothing.
   expect(
     await store.decide(card(), SESSION, GENERATION, { kind: "permission", allow: false }),
   ).toBe("unknown");
@@ -344,9 +344,9 @@ test("a capacity refusal is distinct from a save failure, but still releases the
 });
 
 test.each([
-  ["protection", 503],
-  ["too_large", 413],
-])("a definite %s refusal releases the latch with a fresh id", async (code, status) => {
+  ["protection", 503, "save"],
+  ["too_large", 413, "too_large"],
+])("a definite %s refusal releases the latch with a fresh id", async (code, status, refusal) => {
   const storage = memoryStorage();
   const recordApproval = vi
     .fn<DurableApi["recordApproval"]>()
@@ -361,7 +361,7 @@ test.each([
   );
   expect(store.getSnapshot().approvals[REQUEST]).toMatchObject({
     phase: "refused",
-    refusal: "save",
+    refusal,
   });
   expect(storage.getItem(KEY)).toBeNull();
 

@@ -239,13 +239,10 @@ def _link(kind: str, target: Path, link: Path) -> None:
         pytest.skip("this account cannot create symbolic links")
 
 
-# --- the fixed texts --------------------------------------------------------------------------
-
-
 def test_refusal_texts_are_the_fixed_sentences() -> None:
     assert MSG_UNTRUSTED == (
-        "This chat's project is no longer trusted or was removed from VIKI Agent, so it "
-        "can't start. Trust it again in Settings, or start a new conversation."
+        "This chat's project is no longer trusted or was removed from VIKI Agent, so it can't "
+        "start. Trust it on its page in Projects. If it was removed, start a new conversation."
     )
     assert MSG_MISSING == (
         "This chat's project isn't where it was registered, so it can't start. Put the "
@@ -261,16 +258,12 @@ def test_refusal_texts_are_the_fixed_sentences() -> None:
     )
 
 
-# --- resolving a bound copy -------------------------------------------------------------------
-
-
 async def test_main_and_task_sessions_each_resolve_their_own_copy(rig: Rig) -> None:
     task = rig.session(rig.bot)
     main_copy, task_copy = rig.copy(session=rig.main), rig.copy(session=task)
     assert await rig.resolve(rig.main) == rig.expected(main_copy)
     assert await rig.resolve(task) == rig.expected(task_copy)
     assert rig.expected(main_copy).path != rig.expected(task_copy).path
-    # Resume rechecks the same facts and keeps the same copy.
     assert await rig.resolve(rig.main) == rig.expected(main_copy)
 
 
@@ -292,7 +285,6 @@ async def test_sessions_without_a_bound_copy_keep_their_native_launch(rig: Rig, 
     before = rig.store.profile_launch_origin(session_id)
     assert await rig.resolve(session_id) is None
     assert await rig.resolve(session_id, "") is None
-    # A read only: nothing promotes or rewrites the stored provenance.
     assert rig.store.profile_launch_origin(session_id) == before
 
 
@@ -468,9 +460,6 @@ async def test_a_session_whose_copy_was_released_never_runs_without_it(rig: Rig)
     assert await rig.resolve(rig.main) == rig.expected(fresh)
 
 
-# --- Bot-thread copies and a card's other sessions ---------------------------------------------
-
-
 async def test_a_bot_threads_copy_is_not_reached_and_its_turns_run_without_one(rig: Rig) -> None:
     verifier, writer = rig.other_bot("Verifier"), rig.other_bot("Writer")
     rig.grant(verifier, rig.folder)
@@ -555,9 +544,6 @@ async def test_refusals_log_fixed_codes_only(rig: Rig, caplog: pytest.LogCapture
         assert record.exc_info is None
 
 
-# --- making a copy over a real repository ------------------------------------------------------
-
-
 @pytest.fixture
 def git_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A synthetic host for real Git: no developer `GIT_*` variable, and an empty global and no
@@ -614,7 +600,7 @@ def _granted_repository(rig: Rig) -> tuple[Path, str, CodeGit]:
 
 async def _make(rig: Rig, folder: str, session_id: str) -> Any:
     """A copy of `folder` bound to `session_id`, made as a card's Start makes one."""
-    return await rig.code._make(_Make(rig.bot["bot_id"], folder, session_id, None))
+    return await rig.code._make(_Make(rig.bot["bot_id"], folder, session_id))
 
 
 async def _make_refused(rig: Rig, folder: str, session_id: str, message: str) -> None:
@@ -713,9 +699,6 @@ async def test_a_baseline_another_spawn_saves_during_the_first_check_is_compared
     assert saved is not None and saved["git_fingerprint"] == "0" * 64
 
 
-# --- describing copies for the worktree lists ------------------------------------------------
-
-
 async def test_describe_names_each_copy_by_stored_names_in_one_batch(rig: Rig) -> None:
     task = rig.session(rig.bot)
     metadata = SessionMetadataService(rig.store, _scope(rig))
@@ -733,18 +716,21 @@ async def test_describe_names_each_copy_by_stored_names_in_one_batch(rig: Rig) -
         main_copy: {
             "kind": "session",
             "bot_name": "Synthetic Engineer",
+            "bot_id": rig.bot["bot_id"],
             "title": None,  # an empty stored title is no label
             "released": False,
         },
         task_copy: {
             "kind": "task",
             "bot_name": "Synthetic Engineer",
+            "bot_id": rig.bot["bot_id"],
             "title": "Fix the parser",
             "released": True,
         },
         thread_copy: {
             "kind": "thread",
             "bot_name": "Synthetic Engineer",
+            "bot_id": rig.bot["bot_id"],
             "title": "Review",
             "released": False,
         },

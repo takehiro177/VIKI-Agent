@@ -80,7 +80,7 @@ MUTEX_NAME = "Local\\viki-agent"
 OPEN_EVENT = "Local\\viki-agent-open"
 OPENED_EVENT = "Local\\viki-agent-opened"
 WAKE_MUTEX = "Local\\viki-agent-wake"
-WINDOW_GRACE_S = 300.0  # a turn that was running when the last window closed may finish
+WINDOW_GRACE_S = 300.0  # a turn or agents running when the last window closed may finish
 TASK_HOLD_S = 12 * 3600.0  # a retained chat keeps the app at most this long after the last window
 WAKE_WAIT_S = 2.0  # a second launch gives the lock's holder this long to go away
 BROWSER_RECHECK_S = 0.5  # a browser killed just now stops answering within milliseconds
@@ -97,6 +97,13 @@ MSG_NO_EDGE = (
     )
 )
 MSG_NOT_LISTENING = "VIKI Agent is already running, but a new window could not be opened."
+MSG_OTHER_ACCOUNT = (
+    "VIKI Agent is already running as administrator or under another account.\n"
+    "Close it there, then open VIKI Agent again."
+)
+MSG_START_FAILED = (
+    "VIKI Agent stopped because of an error. The newest log in {logs} has the details."
+)
 MSG_NO_WINDOW = "VIKI Agent closed because its window could not be opened."
 MSG_BAD_DATA_DIR = (
     "VIKI Agent can't start: its data folder is in a place it must not be "
@@ -147,7 +154,7 @@ def _msg_browser_left_open(platform: str) -> str:
     )
 
 
-MSG_BROWSER_LEFT_OPEN = _msg_browser_left_open(sys.platform)  # macOS and Linux only
+MSG_BROWSER_LEFT_OPEN = _msg_browser_left_open(sys.platform)
 # There is no message box for a missing vault, a missing CLI, a signed-out CLI or a billing
 # problem: none of them stops a launch. They are readiness facts the shell
 # shows, and a session start refuses with its own error code.
@@ -297,15 +304,6 @@ def _listen(host: str, port: int) -> socket.socket | None:
     return sock
 
 
-def _port_free(host: str, port: int) -> bool:
-    """Probe whether a listener can bind `host:port` without retaining the socket."""
-    sock = _listen(host, port)
-    if sock is None:
-        return False
-    sock.close()
-    return True
-
-
 def _raise_nofile_limit() -> None:
     """POSIX only: a deep vault scan holds two descriptors per level, and up to four scans can
     run at once, which can exceed macOS's default soft RLIMIT_NOFILE of 256 and fail an unrelated
@@ -398,7 +396,8 @@ def _wake_running_instance() -> bool:
         return False
     with contextlib.ExitStack() as cleanup:
         cleanup.callback(signal.close)
-        caller = winproc.single_instance(WAKE_MUTEX)
+        # Another launch may be asking right now: the app answers one at a time.
+        caller = winproc.single_instance(WAKE_MUTEX) or _lock_when_free(WAKE_MUTEX, WAKE_WAIT_S)
         if caller is None:
             return False
         cleanup.callback(caller.release)
@@ -690,7 +689,7 @@ def _serve(
         return _give_up(MSG_PORT_TAKEN.format(port=config.PORT), 4, later)
     run_dir = cfg.data_dir / "run"
     if sys.platform != "win32":
-        _clear_redirects(run_dir)  # pages a crashed launch left behind
+        _clear_redirects(run_dir)
         found = {signum: signal.getsignal(signum) for signum in _STOP_SIGNALS}
     wake = winproc.Signal.create(OPEN_EVENT)
     try:
@@ -882,7 +881,7 @@ def _serve_on(
         # after they appeared, silently, for the rest of the grace.
         await manager.settle(WINDOW_GRACE_S, until=lambda: windows.admitted_count == 0)
         if windows.admitted_count:
-            return  # a second launch opened a window during the grace: serve on
+            return
         try:
             if manager.retaining():
                 # A chat the manager retains keeps its process, its cards and the app: the
@@ -891,7 +890,7 @@ def _serve_on(
                 await manager.close_unretained()
                 await manager.hold(TASK_HOLD_S, until=lambda: windows.admitted_count == 0)
                 if windows.admitted_count:
-                    return  # a second launch opened a window during the hold: serve on
+                    return
             await manager.close_all()
         finally:
             # Checked again after the close, not only after the settle: closing every session
@@ -970,7 +969,7 @@ def _serve_on(
             return
         try:
             magpie.stop()
-        except Exception as exc:  # the shutdown goes on whatever Magpie's stop does
+        except Exception as exc:
             logging.warning("magpie stop failed (%s)", type(exc).__name__)
 
     def before_exit() -> None:
@@ -997,7 +996,6 @@ def _serve_on(
             stop_magpie()
             _kill_windows(windows)
     if windows.first_failed:
-        # The window never opened, so the app served nothing and has just shut itself down.
         return _give_up(MSG_NO_WINDOW, 6, later)
     return VAULT_SWITCH_EXIT if switching else 0
 
@@ -1156,6 +1154,7 @@ def build_services(
         # Settings and new chats both see provider edits made since launch.
         provider_defaults=lambda: user_defaults(cfg.claude_home, cfg.vault, env=env),
         on_chat_defaults=state.set_defaults,
+        claude_home=cfg.claude_home,
     )
     state.set_defaults(settings.chat_defaults())
     state.bind_defaults(settings.chat_defaults)
@@ -1204,8 +1203,6 @@ def build_services(
     )
 
 
-# --- the adapters the services are built from ------------------------------------------------
-#
 # Each service module is written without importing its peers, so the callables that join them
 # up live here, where every service is in scope, and in none of those modules.
 
@@ -1457,6 +1454,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _main(argv: Sequence[str] | None, later: list[str]) -> int:
     # Once, in the process environment, so every child (checks, claude and its MCP servers and
     # hooks) inherits it.
+    winproc.drop_own_venv(os.environ)
+    winproc.drop_newer_powershell_modules(os.environ)
     winproc.prepend_user_bin(os.environ)
     env = winproc.scrub_env(os.environ)
     # scrub_env returns a copy. External URL handlers inherit the launcher's environment,
@@ -1502,7 +1501,8 @@ def _main(argv: Sequence[str] | None, later: list[str]) -> int:
             lock = winproc.single_instance(MUTEX_NAME)
         except PermissionError:
             if sys.platform == "win32":
-                raise  # a mutex this account may not open, not a runtime folder: logged below
+                logging.error("the instance lock belongs to another account")
+                return _give_up(MSG_OTHER_ACCOUNT, 3, later)
             logging.error("runtime folder is not private")
             return _give_up(MSG_RUNTIME_DIR, 2, later)
         if lock is None:
@@ -1528,6 +1528,8 @@ def _main(argv: Sequence[str] | None, later: list[str]) -> int:
         # Nothing else surfaces this in the windowless launcher: no console, no parent to report
         # to. Logged with the full traceback, then re-raised so the exit code still reflects it.
         logging.exception("viki-agent failed to start")
+        if not later:
+            later.append(MSG_START_FAILED.format(logs=log_dir))
         raise
     finally:
         if lock is not None:

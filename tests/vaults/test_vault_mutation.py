@@ -803,13 +803,10 @@ print(ctypes.get_last_error() if h == ctypes.c_void_p(-1).value else 0, flush=Tr
     stdout, stderr = await _finish(child)
     assert stdout.strip() == b"32"  # ERROR_SHARING_VIOLATION
     assert stderr == b""
-    stage_handle = native._open_file(stage, native._GENERIC_READ | native._DELETE)
     try:
-        with pytest.raises(OSError) as caught:
-            native._rename_handle(stage_handle, target, replace=True)
-        assert caught.value.winerror == 32
+        with pytest.raises(PermissionError):
+            os.replace(stage, target)
     finally:
-        native._CloseHandle(stage_handle)
         native._CloseHandle(target_handle)
     assert target.read_bytes() == b"old"
     assert stage.read_bytes() == b"new"
@@ -1156,7 +1153,6 @@ async def test_folders_are_created_only_when_a_write_needs_them(tmp_path: Path) 
     async with MutationCoordinator().lease(root, ("a/b/n.md",)) as lease:
         assert publication.ensure_folders(lease, root, ("a", "b")) == ("a", "a/b")
         assert (tmp_path / "a" / "b").is_dir()
-        # Already there: nothing created, nothing reported, nothing removed.
         assert publication.ensure_folders(lease, root, ("a", "b")) == ()
         assert publication.ensure_folders(lease, root, ()) == ()
     assert (tmp_path / "a" / "b").is_dir()
@@ -1222,6 +1218,7 @@ PER_PART_CASES = (
     ('"q"', "invalid_ref"),
     ("a*b", "invalid_ref"),
     ("\x01", "invalid_ref"),
+    ("m\ud800", "invalid_ref"),
 )
 
 
@@ -1379,7 +1376,6 @@ async def test_an_attachment_hash_is_verified_streamed_and_none_when_absent(
     publication = VaultPublication()
     ref = "attachments/a.png"
     async with MutationCoordinator().lease(root, (ref,)) as lease:
-        # No folder and no file are both absent, and neither is created.
         assert publication.attachment_sha256(lease, root, ref) is None
         (tmp_path / "attachments").mkdir()
         assert publication.attachment_sha256(lease, root, ref) is None
@@ -1525,7 +1521,7 @@ async def test_a_folder_chain_past_the_folder_limit_creates_no_folder(tmp_path: 
         with pytest.raises(MutationError) as caught:
             publication.ensure_folders(lease, root, ("a", deep))
         assert caught.value.code == "path_too_long"
-    assert list(tmp_path.iterdir()) == []  # not even the short first folder
+    assert list(tmp_path.iterdir()) == []
     fits = _leaf_of_units(tmp_path / "a", 247, suffix="")
     async with MutationCoordinator().lease(root, (f"a/{fits}/n.md",)) as lease:
         assert publication.ensure_folders(lease, root, ("a", fits)) == ("a", f"a/{fits}")
@@ -1574,37 +1570,47 @@ async def test_a_replace_under_a_stale_letter_case_is_a_conflict(tmp_path: Path,
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="needs a case-insensitive volume (NTFS)")
-async def test_a_save_under_a_stale_letter_case_keeps_the_other_programs_rename(
-    tmp_path: Path,
-) -> None:
+async def test_a_save_under_a_stale_letter_case_names_the_note_on_disk(tmp_path: Path) -> None:
     """The editor read `note.md`; the user renamed it `Note.md` in Explorer; the editor's save
-    with the hash it read answers `conflict` and the rename stays."""
+    with the hash it read answers `conflict` with the name on disk, the rename stays, and the
+    same save under that name lands."""
     from viki_agent.storage import SessionStore
-    from viki_agent.vaults.vault_publication import PublicationJournal, VaultPublicationService
+    from viki_agent.vaults.vault_publication import (
+        PublicationJournal,
+        PublicationOutcome,
+        RenamedOutcome,
+        VaultPublicationService,
+    )
 
     vault = (tmp_path / "vault").resolve()
-    vault.mkdir()
-    (vault / "note.md").write_bytes(b"old")
+    folder = vault / "a"
+    folder.mkdir(parents=True)
+    (folder / "note.md").write_bytes(b"old")
     root = _root(vault)
     journal = PublicationJournal(SessionStore(tmp_path / "state.sqlite3", lambda: {}))
     service = VaultPublicationService(journal, lambda *_: root, MutationCoordinator())
 
-    (vault / "note.md").rename(vault / "Note.md")  # another program's case-only rename
+    async def save(ref: str) -> PublicationOutcome:
+        return await service.save(
+            root.workspace_id,
+            root.policy_revision,
+            root.physical_id,
+            ref,
+            b"new",
+            expected_sha256=hashlib.sha256(b"old").hexdigest(),
+        )
 
-    outcome = await service.save(
-        root.workspace_id,
-        root.policy_revision,
-        root.physical_id,
-        "note.md",
-        b"new",
-        expected_sha256=hashlib.sha256(b"old").hexdigest(),
-    )
-    assert outcome.status == "conflict"
-    assert [(entry.name, entry.read_bytes()) for entry in vault.iterdir()] == [("Note.md", b"old")]
+    (folder / "note.md").rename(folder / "Note.md")  # another program's case-only rename
+
+    outcome = await save("a/note.md")
+    assert isinstance(outcome, RenamedOutcome)
+    assert (outcome.status, outcome.cleanup_pending) == ("conflict", False)
+    assert outcome.renamed_to == "a/Note.md"
+    assert [(entry.name, entry.read_bytes()) for entry in folder.iterdir()] == [("Note.md", b"old")]
     assert journal.list_pending() == []
 
-
-# Hard rule 1 admission: each of its conditions is held by a test of its own.
+    assert (await save(outcome.renamed_to)).status == "saved"
+    assert [(entry.name, entry.read_bytes()) for entry in folder.iterdir()] == [("Note.md", b"new")]
 
 
 def test_a_non_persistent_vault_is_not_admitted(tmp_path: Path) -> None:
@@ -1732,7 +1738,7 @@ async def test_a_write_through_a_protected_vaults_folder_is_refused_and_changes_
         "ordinary_workspace_required",
         False,
     )
-    assert _tree(outer) == before  # nothing written, created, renamed or deleted
+    assert _tree(outer) == before
 
 
 async def test_a_stage_made_before_the_folder_became_protected_is_never_published(
@@ -2005,9 +2011,6 @@ def test_another_writers_check_opens_each_folder_once(
         + ["notes/n.md", "top.md", "gone/a/b/c.md", "gone/x/y.md"],
     )
     assert sorted(opened) == ["deeper", "gone", "notes"]
-
-
-# The same, end to end: the registry, the resolver and the save services a user's Save reaches.
 
 
 def _junction(link: Path, target: Path) -> None:

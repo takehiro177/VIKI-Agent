@@ -191,8 +191,8 @@ const LANGUAGE_OF_SCRIPT: Record<string, ReadAloudLanguage> = {
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 const URDU_LETTERS = /[ٹڈڑںھہے]/;
 const PERSIAN_LETTERS = /[پچژگکی]/;
-const VIETNAMESE_LETTERS = /[ăđơưĂĐƠƯẠ-ỹ]/g;
-const TURKISH_LETTERS = /[ıİğĞşŞ]/g;
+const VIETNAMESE_LETTERS = "[ăđơưĂĐƠƯẠ-ỹ]";
+const TURKISH_LETTERS = "[ıİğĞşŞ]";
 
 /** Common words that tell the Latin-script languages apart. A word may sit in two lists. */
 const WORDS: Record<string, ReadonlySet<string>> = {
@@ -215,8 +215,6 @@ function arabicScriptLanguage(prose: string): ReadAloudLanguage {
 
 // Every threshold and word list here is a heuristic; tune on real replies.
 function latinLanguage(prose: string, latin: number): ReadAloudLanguage {
-  if (count(prose, VIETNAMESE_LETTERS) >= 0.05 * latin) return "vi";
-  if (count(prose, TURKISH_LETTERS) >= 0.02 * latin) return "tr";
   const hits = new Map<string, number>();
   for (const word of prose.toLowerCase().match(/\p{L}+/gu) ?? []) {
     for (const [language, words] of Object.entries(WORDS)) {
@@ -225,6 +223,12 @@ function latinLanguage(prose: string, latin: number): ReadAloudLanguage {
   }
   const ranked = [...hits].sort((a, b) => b[1] - a[1]);
   const best = ranked[0];
+  // A name or two inside another language's sentence is outnumbered by that language's own words.
+  const written = (letters: string, share: number) =>
+    count(prose, new RegExp(letters, "g")) >= share * latin &&
+    count(prose, new RegExp(`\\p{L}*${letters}\\p{L}*`, "gu")) > (best?.[1] ?? 0);
+  if (written(VIETNAMESE_LETTERS, 0.05)) return "vi";
+  if (written(TURKISH_LETTERS, 0.02)) return "tr";
   if (best && best[1] >= 2 && best[1] > (ranked[1]?.[1] ?? 0)) return best[0] as ReadAloudLanguage;
   return "en";
 }

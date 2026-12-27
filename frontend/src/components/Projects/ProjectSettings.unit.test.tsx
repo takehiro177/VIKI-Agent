@@ -12,6 +12,7 @@ import type {
   WorkspacesListing,
 } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
+import { t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import {
   capabilitiesFixture,
@@ -31,6 +32,12 @@ const SHARE_KEY = "chat.workspace_ids";
 const AUTO_KEY = "bots.auto_projects";
 const WORK = "11111111-1111-4111-8111-111111111111";
 const GONE = "99999999-9999-4999-8999-999999999999";
+
+/** Protected only because it matched a protected folder when it was added. */
+const MATCHED: Partial<WorkspaceJson> = {
+  policy: "protected",
+  identity: { established: false, git_root_oids: 0, inherits_from: GONE, probed_at: "" },
+};
 
 function codeRow(over: Partial<WorkspaceJson> = {}): WorkspaceJson {
   return workspaceFixture({
@@ -191,6 +198,22 @@ describe("ProjectSettings trust", () => {
     const onFocusDone = vi.fn();
     setup({ props: { focusTrust: true, onFocusDone } });
     expect(onFocusDone).toHaveBeenCalledTimes(1);
+  });
+
+  test("a project protected by a match says why, offers Remove and takes the focus there", async () => {
+    const onFocusDone = vi.fn();
+    const { api } = setup({
+      api: fakeShellApi({
+        inspection: inspectionFixture({ workspace_id: "row-a", policy: "protected" }),
+      }),
+      folder: MATCHED,
+      props: { focusTrust: true, onFocusDone },
+    });
+    expect(screen.getByText(t("projects.why.protected_match"), { selector: "p" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove from list" }));
+    expect(onFocusDone).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.calls.some((call) => call.method === "policy")).toBe(true));
+    expect(screen.queryByRole("button", { name: "Trust this folder" })).toBeNull();
   });
 
   test("focusTrust on a missing folder lands on Remove from list, then reports done", async () => {
@@ -376,8 +399,25 @@ describe("ProjectSettings Remove from list", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
   }
 
-  test("a protected project offers no Remove", () => {
+  test("a remove refused because a neighbour needs the protection names it", async () => {
+    const api = fakeShellApi();
+    api.fail(
+      "removeWorkspace",
+      new ShellApiError(409, "protected_nested", { extra: { name: "outer", path: "C:/outer" } }),
+    );
+    setup({ api, folder: MATCHED });
+    openRemove();
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    expect(
+      await screen.findByText(/^outer, at C:\/outer, holds this protected project/),
+    ).toBeTruthy();
+  });
+
+  test("a project its user protected offers no Remove", () => {
     setup({ folder: { policy: "protected" } });
+    expect(screen.getByText(t("projects.why.protected"), { selector: "p" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove from list" })).toBeNull();
   });
 
@@ -391,7 +431,7 @@ describe("ProjectSettings Remove from list", () => {
     openRemove();
     const dialog = screen.getByRole("alertdialog", { name: "Remove Row A" });
     expect(dialog.textContent).toContain(
-      "Remove Row A from VIKI Agent? Nothing on disk changes, and you can add the project again later.",
+      "Remove Row A from VIKI Agent? Nothing on disk changes, and you can add the project again later. Its chats can't continue then, and its archived worktrees can't be restored here.",
     );
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -418,6 +458,17 @@ describe("ProjectSettings Remove from list", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  test("Remove keeps the share of a project this page does not list yet", async () => {
+    const { store } = setup({ settings: sharedSettings(["row-a", "row-new"]) });
+    openRemove();
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() =>
+      expect(store.patch).toHaveBeenCalledWith({ [SHARE_KEY]: JSON.stringify(["row-new"]) }),
+    );
+  });
+
   test("removing an unshared project writes no share change", async () => {
     const { store, props } = setup({ props: { onRemoved: vi.fn() } });
     openRemove();
@@ -441,6 +492,19 @@ describe("ProjectSettings Remove from list", () => {
     openRemove();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("a remove refused by an unfinished save names where to resolve it", async () => {
+    const api = fakeShellApi();
+    api.fail("removeWorkspace", new ShellApiError(409, "unfinished_save"));
+    setup({ api });
+    openRemove();
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    expect(
+      await screen.findByText(/Resolve it under Recovery in that vault's Vault view/),
+    ).toBeTruthy();
   });
 
   test("a 404 on remove means already gone, not an error", async () => {
@@ -553,6 +617,15 @@ describe("ProjectSettings Claude account", () => {
     const select = screen.getByRole("combobox", { name: "Claude account" }) as HTMLSelectElement;
     expect(select.value).toBe(GONE);
     expect(select.selectedOptions[0]?.text).toBe("An account that is no longer set up");
+  });
+
+  test("a gone pick keeps its select when no extra account runs, for this project only", () => {
+    setup({ settings: withPicks({ "workspace:row-a": GONE }) });
+    const select = screen.getByRole("combobox", { name: "Claude account" }) as HTMLSelectElement;
+    expect(select.value).toBe(GONE);
+    cleanup();
+    setup({ settings: withPicks({ "workspace:row-b": GONE }) });
+    expect(screen.queryByRole("combobox", { name: "Claude account" })).toBeNull();
   });
 
   test("a refused write says why", async () => {

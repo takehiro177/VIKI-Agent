@@ -522,6 +522,53 @@ def test_hooks_without_the_worker_flag_still_need_a_bot_session(tmp_path: Path) 
         build_argv(["claude.exe"], _worker(tmp_path, worker=False), mode="auto", effort="low")
 
 
+# A handed-over chat that only reads: the three file tools in the folder of its copy, and nothing of
+# a worker's, a Bot's or a project's.
+def _reader(tmp_path: Path, **changes: Any) -> Launch:
+    launch = Launch(NEW, cwd=tmp_path / "copy", read_only_tools=True, reader=True)
+    return replace(launch, **changes)
+
+
+def test_a_reader_launch_is_the_read_only_one_at_every_start(tmp_path: Path) -> None:
+    for resume in (False, True):
+        for config_dir in (None, str(tmp_path / "home2")):
+            reader = _reader(tmp_path, resume=resume, claude_config_dir=config_dir)
+            argv = build_argv(["claude.exe"], reader, mode="manual", effort="low")
+            plain = Launch(NEW, resume=resume, read_only_tools=True)
+            assert argv == build_argv(["claude.exe"], plain, mode="manual", effort="low")
+            assert argv[-2:] == READ_ONLY
+    assert Launch(NEW).reader is False
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"read_only_tools": False},
+        {"cwd": None},
+        {"worker": True},
+        {"hooks": WORKER_HOOKS},
+        {"no_tools": True, "hooks": no_tools.hooks()},
+        {"agent_cli": True},
+        {"fork_of": OLD},
+        {"mcp_config": "mcp.json"},
+        {"add_dirs": ("extra",)},
+        {"bot_memory_settings": "memory.json"},
+        {"code_worktree": "tree"},
+        {"append_system_prompt": "Be brief."},
+    ],
+    ids=lambda changes: next(iter(changes)),
+)
+def test_a_reader_launch_refuses_every_companion(tmp_path: Path, changes: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match=r"invalid (reader|worker) launch"):
+        build_argv(["claude.exe"], _reader(tmp_path, **changes), mode="manual", effort="low")
+
+
+@pytest.mark.parametrize("mode", ["auto", "acceptEdits", "plan", "default"])
+def test_a_reader_starts_only_in_the_mode_that_asks_the_app(tmp_path: Path, mode: str) -> None:
+    with pytest.raises(ValueError, match="invalid reader launch"):
+        build_argv(["claude.exe"], _reader(tmp_path), mode=mode, effort="low")
+
+
 # Decision's idea run: read-only tools, and one PreToolUse hook that denies every tool call.
 async def _allow_hook(input_data: Any, tool_use_id: str | None, context: Any) -> HookJSONOutput:
     return {}

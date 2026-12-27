@@ -112,7 +112,7 @@ async def test_acceptance_then_start_then_intent_then_exact_native_text(tmp_path
     )
     assert driver.calls == ["accepted", "open", "opened", "intent committed", f"send {text}"]
     assert result == CommandDispatchResult("unknown", "native_unconfirmed")
-    assert actor.busy is False  # Fake send returning does not manufacture an observed turn.
+    assert actor.busy is False
     await actor.close()
 
 
@@ -601,7 +601,6 @@ async def test_unavailable_attachment_is_not_dispatched_and_keeps_the_runtime(
     assert result == CommandDispatchResult("not_dispatched", "attachment_unavailable")
     driver = drivers.made[0][0]
     assert actor.live and driver.alive and "close" not in driver.calls
-    # The turn the view opened is closed by exactly one terminal pair.
     assert seen.types[-4:] == ["user.message", "turn.started", "turn.done", "error"]
     assert seen[-2]["data"]["status"] == "error"
     assert seen[-1]["data"] == {
@@ -628,6 +627,21 @@ async def test_refused_first_turn_leaves_no_transcript_to_resume(tmp_path: Path)
     drivers.made[0][3](Error(code="crashed", message="synthetic loss", recoverable=False))
     assert await actor.start()
     assert drivers.made[1][1] == Launch(SID)  # a fresh start, never --resume
+    await actor.close()
+
+
+async def test_a_message_the_driver_refused_unwritten_is_not_sent(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.start()
+    drivers.made[0][0].send_error = SendError("bad_request", "synthetic refusal", unsent=True)
+    result = await actor.send_command(
+        expected_generation=actor.generation, accept=_accept, dispatch_intent=_intent
+    )
+    assert result == CommandDispatchResult("not_dispatched", "send_failed")
+    assert not actor.live
+    assert await actor.start()
+    assert drivers.made[1][1] == Launch(SID)  # nothing was written: a fresh start, no --resume
     await actor.close()
 
 

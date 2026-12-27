@@ -29,6 +29,7 @@ from tests.workspace_code.test_worktree_removal import FakeActor
 from tests.workspace_code.test_worktree_sweep import Rig, _archive, _branches, push_commit
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
 from viki_agent.automation.kanban import card_key
@@ -132,6 +133,7 @@ async def test_a_proven_merge_releases_the_card_copy_and_removes_it(tmp_path: Pa
     assert _archive(rig, worktree.worktree_id) == ""
     assert _binding_state(rig, worktree) == "former"
     assert not rig.roots.blocked(worktree.worktree_id)
+    await deleted(rig.service)
     assert list(rig.area.iterdir()) == []
 
 

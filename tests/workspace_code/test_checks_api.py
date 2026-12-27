@@ -132,6 +132,8 @@ class Stub:
         self.entered: asyncio.Event | None = None
         self.expect = 1  # `entered` is set by this many calls
         self.log: list[str] = []
+        self.waits: set[tuple[str, str | None]] = set()
+        self.unsaved: dict[str, CheckRunRow] = {}  # by run id
 
     def _record(self, name: str, args: tuple[Any, ...]) -> None:
         self.calls.append((name, args))
@@ -141,6 +143,15 @@ class Stub:
     def list(self, *args: Any) -> list[tuple[CheckView, CheckRunRow | None]]:
         self._record("list", args)
         return [(VIEW, RUNNING), (UNREADABLE, None)]
+
+    async def save_finished(self) -> None:
+        pass
+
+    def known(self, row: CheckRunRow) -> CheckRunRow:
+        return self.unsaved.get(row["run_id"], row)
+
+    def waiting(self, check_id: str, worktree_id: str | None) -> bool:
+        return (check_id, worktree_id) in self.waits
 
     def add_check(self, *args: Any) -> CheckView:
         self._record("add_check", args)
@@ -232,9 +243,6 @@ def _answer(response: Any, status: int = 200) -> Any:
     return response.json()
 
 
-# --- the seven answers --------------------------------------------------------------------------
-
-
 def test_checks_list_answers_the_contract() -> None:
     stub = Stub()
     with TestClient(_app(stub)) as client:
@@ -269,6 +277,24 @@ def test_checks_list_answers_the_contract() -> None:
     }
     assert plain == body
     assert stub.calls == [("list", (WS, WT)), ("list", (WS, None))]
+
+
+def test_the_list_shows_a_finished_run_the_store_still_calls_running() -> None:
+    stub = Stub()
+    stub.unsaved = {RUN: _row(RUN, outcome="failed", dirty=1)}
+    with TestClient(_app(stub)) as client:
+        body = _answer(client.get(GETS["list"], headers=AUTH))
+    assert body["checks"][0]["last_run"]["outcome"] == "failed"
+
+
+def test_only_a_check_that_waits_in_the_listed_worktree_carries_waiting() -> None:
+    stub = Stub()
+    stub.waits = {(CHECK, WT)}
+    with TestClient(_app(stub)) as client:
+        there = _answer(client.get(GETS["list"], headers=AUTH))["checks"]
+        here = _answer(client.get(CHECKS, headers=BEARER))["checks"]
+    assert [check.get("waiting") for check in there] == [True, None]
+    assert [list(check) for check in here] == [C_KEYS, C_KEYS]
 
 
 def test_create_answers_201_with_the_check_and_leaves_its_content_to_the_service() -> None:
@@ -348,9 +374,6 @@ def test_output_reads_from_the_offset_asked(query: str, after: int) -> None:
     with TestClient(_app(stub)) as client:
         _answer(client.get(f"/api/v2/check-runs/{RUN}/output{query}", headers=AUTH))
     assert stub.calls == [("output", (RUN, after))]
-
-
-# --- the gate: Bearer, Origin, the platform, path ids -------------------------------------------
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -445,8 +468,6 @@ def test_another_method_is_405() -> None:
     assert stub.calls == []
 
 
-# --- the query ----------------------------------------------------------------------------------
-
 BAD_QUERIES = {
     "list": [
         f"worktree={WT}&worktree={WT}",
@@ -499,8 +520,6 @@ def test_any_query_on_a_post_is_400_invalid_query(route: str, query: str) -> Non
         _refused(post(client, url + query, fields), 400, "invalid_query")
     assert stub.calls == []
 
-
-# --- the body -----------------------------------------------------------------------------------
 
 DROP = object()
 BAD_VALUES: dict[str, list[Any]] = {
@@ -594,8 +613,6 @@ def test_a_body_over_65536_bytes_is_413_too_large_and_exactly_65536_passes(route
     assert len(stub.calls) == 1
 
 
-# --- every code a service can raise -------------------------------------------------------------
-
 STATUS = {
     code: status
     for status, codes in {
@@ -617,7 +634,7 @@ MESSAGES = {
     "invalid_command": "Write the command on one line, up to 8,000 characters.",
     "invalid_timeout": "Set a time limit of 1 to 60 minutes.",
     "unknown_check": "This check no longer exists. Refresh the list.",
-    "unknown_run": "This check no longer exists. Refresh the list.",
+    "unknown_run": "This run is no longer kept. Refresh the list.",
     "check_limit": "A folder keeps at most 32 checks. Delete one first.",
     "check_running": "This check is running. Cancel it or wait until it ends.",
     "run_limit": "Four checks are running. Wait until one ends.",
@@ -661,9 +678,6 @@ def test_anything_else_is_503_unavailable_with_one_warning_naming_the_type(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.WARNING, "checks route failed (OSError)")
     ]
-
-
-# --- capacity and cancellation ------------------------------------------------------------------
 
 
 async def test_a_ninth_request_is_429_overloaded_and_the_permits_come_back() -> None:

@@ -11,6 +11,7 @@ export const catalog = defineCatalog({
     "work_tab.checkout": "Project and checkout",
     "work_tab.branch": "Branch · {branch}",
     "work_tab.changes.clean": "No file changes.",
+    "work_tab.changes.clean_uncommitted": "No uncommitted changes.",
     "work_tab.changes.diff": "Open file and diff",
     "work_tab.changes.title": "Changes",
     "work_tab.changes.files_one": "1 file",
@@ -23,6 +24,8 @@ export const catalog = defineCatalog({
     "work_tab.commits.title": "Commits",
     "work_tab.commits.ahead": "{count} ahead of {base}",
     "work_tab.commits.ahead_plain": "{count} ahead",
+    "work_tab.commits.uncounted":
+      "Commits can't be listed: the main checkout has no branch to compare with.",
     "work_tab.commits.cut": "Only the first {count} commits are listed.",
     "work_tab.show_all": "Show all {count}",
     "work_tab.notes.title": "Uncommitted changes",

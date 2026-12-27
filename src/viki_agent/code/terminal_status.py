@@ -3,8 +3,7 @@
 Three sources speak, in strict priority, for as long as each stays silent: (1) a live OSC 7501
 program-status record, (2) Claude Code's and Gemini's title glyphs, (3) for an agent program
 only, a BEL and a naive quiet-output heuristic. `StatusTracker.output`'s parameters mirror
-`code/terminal_scan.py`'s `Scan` fields by name only -- this module imports nothing from that
-still-moving scanner, so it builds and is proven independently of it.
+`code/terminal_scan.py`'s `Scan` fields by name only: this module imports nothing from it.
 
 `StatusTracker` is a pull model: `output`, `input` and `program_ended` are events the caller
 reports as they happen. `tick` lets the one time-based rule -- a `working` verdict decaying to
@@ -40,8 +39,7 @@ def parse_report(body: str) -> str | None:
     return state if state in _VALID_STATES else None
 
 
-# Leading status glyphs, Claude Code's and Gemini's (written as \u escapes, not the raw
-# characters, so this source file stays plain ASCII). U+2733 only counts alone or right before a
+# Leading status glyphs, Claude Code's and Gemini's. U+2733 only counts alone or right before a
 # space, since Claude Code's bare asterisk also turns up in ordinary titles; the rest count
 # wherever they lead.
 _GLYPH_IDLE_ALONE = "✳"
@@ -165,14 +163,14 @@ class StatusTracker:
             if state is None:
                 continue
             self._record = None if state == "clear" else state
-            if state == "error":
-                self.failed = True
+            if state != "clear":  # an agent that leaves after an error still failed
+                self.failed = state == "error"
         if bells:
             self._bel_waiting = True
         if prompt or ris:
             failed, own_prompt = self.failed, self._own_prompt
             self._drop_transient()
-            self.failed, self._own_prompt = failed, own_prompt  # the marks below decide both
+            self.failed, self._own_prompt = failed, own_prompt
         if marks is None:
             marks = ["r"] if ris else []
             if command_done is not None:
@@ -258,4 +256,11 @@ class StatusTracker:
             self._last_output is None or now - self._last_output >= QUIET_S
         ):
             candidate = "idle"
+        if (
+            self.activity is None
+            and candidate == "working"
+            and not self._own_prompt
+            and self._record not in ("done", "error")
+        ):
+            self.failed = False  # started from the prompt after the command that failed
         self.activity = candidate

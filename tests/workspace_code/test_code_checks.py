@@ -155,9 +155,6 @@ def run_row(check_id: str, workspace_id: str, worktree_id: str | None, run_id: s
     }
 
 
-# --- the root gate ----------------------------------------------------------------------------
-
-
 def test_the_root_gate_returns_the_folder_or_its_ready_worktree(env: Env) -> None:
     workspace_id = env.code()
     path = env.worktree(workspace_id)
@@ -268,9 +265,6 @@ def test_the_root_gate_refuses_a_ready_worktree_whose_folder_is_gone(
     assert env.calls == ["current_root", "Path.is_dir"]
 
 
-# --- validators -------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("value", "ok"),
     [
@@ -330,9 +324,6 @@ def test_valid_command(value: object, ok: bool) -> None:
 )
 def test_valid_timeout(value: object, ok: bool) -> None:
     assert valid_timeout(value) is ok
-
-
-# --- sealing ----------------------------------------------------------------------------------
 
 
 def _row(check_id: str, body: bytes) -> CheckRow:
@@ -398,9 +389,6 @@ def test_a_failed_seal_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(CodeRunError) as refused:
         seal(CHECK, "t", "npm test")
     assert refused.value.code == "unavailable"
-
-
-# --- the service ------------------------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("windows")

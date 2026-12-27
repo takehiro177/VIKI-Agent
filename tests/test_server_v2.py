@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from starlette.testclient import TestClient, WebSocketTestSession
@@ -323,6 +323,21 @@ def test_old_generation_cannot_mutate_replacement_actor(
         assert app.manager.app_state.prefs(NEW).effort == "low"
 
 
+def test_an_interrupt_also_stops_a_routine_run_that_waits_for_its_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped: list[str] = []
+    with running(tmp_path) as app, connected(app.client) as (ws, _):
+        target = subscribe(ws)[-1]
+        runner = cast(Any, app.client.app).state.routine_tasks
+        monkeypatch.setattr(runner, "stop_waiting", stopped.append)
+        for generation, status in ((identity(), "rejected"), (target["generation"], "unknown")):
+            command = mutation("turn.interrupt", generation)
+            ws.send_json(command)
+            assert receipt(ws, command)["data"]["status"] == status
+    assert stopped == [NEW]
+
+
 @pytest.mark.parametrize("altered", ["runtime_id", "request_id", "turn_id"])
 def test_forged_native_request_component_cannot_authorize_current_card(
     tmp_path: Path, altered: str
@@ -348,7 +363,7 @@ def test_forged_native_request_component_cannot_authorize_current_card(
         assert receipt(ws, rejected)["data"]["status"] == "rejected"
         assert driver.calls == []
         assert driver.pending() == ["same-native-id"]
-        assert ledger(app).list().approvals == []  # a forged binding records nothing
+        assert ledger(app).list().approvals == []
         accepted = mutation(
             "permission.respond",
             target["generation"],
@@ -394,7 +409,7 @@ def test_answer_for_reused_native_id_cannot_answer_new_request_in_same_runtime(
         assert receipt(ws, stale)["data"]["status"] == "rejected"
         assert driver.calls == []
         assert driver.pending() == ["same-native-id"]
-        assert ledger(app).list().approvals == []  # a retired request records nothing
+        assert ledger(app).list().approvals == []
 
 
 def test_missing_native_binding_is_dropped_without_resolving_card(tmp_path: Path) -> None:
@@ -1040,9 +1055,6 @@ def test_writer_timeout_closes_socket_and_releases_subscription(
             assert closed.value.code == 4410
         assert not actor._subscribers
         assert drivers.made[0].alive
-
-
-# --- the socket answer as a compatibility transport over the durable approval seam ------------
 
 
 def raise_card(ws: WebSocketTestSession, drivers: RecordingDrivers) -> dict[str, Any]:

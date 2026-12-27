@@ -61,7 +61,7 @@ def test_ensure_project_takes_the_first_free_candidate_and_keeps_it(tmp_path: Pa
 
 def test_ensure_project_needs_a_code_registration(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    store.update_workspace(SID, lambda current, rows: _workspace(SID))  # a vault
+    store.update_workspace(SID, lambda current, rows: _workspace(SID))
     assert _code(lambda: store.ensure_project(SID, ["viki"], _STAMP)) == "not_found"
     assert _code(lambda: store.ensure_project(OTHER, ["viki"], _STAMP)) == "not_found"
     assert store.list_projects() == []
@@ -223,10 +223,12 @@ def test_worktree_name_used_sees_every_state_in_its_folder_only(tmp_path: Path) 
     store.insert_worktree(_worktree(1, "creating"), limit=8)
     store.insert_worktree(_worktree(2, "creating"), limit=8, detail=_named("fix"))
     store.update_worktree_state(_id(2), "creating", "removed", _STAMP)
-    assert store.worktree_name_used(SID, "fix")
-    assert store.worktree_name_used(SID, _id(1))  # a window tree is named by its id
-    assert not store.worktree_name_used(SID, "other")
-    assert not store.worktree_name_used(OTHER, "fix")
+    assert store.worktree_name_used(SID, "fix", "")
+    assert store.worktree_name_used(SID, _id(1), "")  # a window tree is named by its id
+    assert not store.worktree_name_used(SID, "other", "")
+    assert not store.worktree_name_used(OTHER, "fix", "")
+    # A project added again has a new id, and its folder's old rows still hold their paths.
+    assert store.worktree_name_used(OTHER, "fix", _worktree(2, "creating")["path"])
 
 
 def _detail(store: storage.SessionStore, number: int) -> storage.WorktreeDetailRow:

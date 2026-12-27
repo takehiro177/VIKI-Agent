@@ -44,7 +44,7 @@ COMPARISON = re.compile(
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 15,
+    "frontend/src/App.tsx": 14,
     "frontend/src/clients/conversations/inventoryApi.ts": 3,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
@@ -57,10 +57,11 @@ HELD = {
     "frontend/src/components/Composer/Composer.tsx": 1,
     "frontend/src/components/Composer/ExcerptChips.tsx": 2,
     "frontend/src/components/Composer/useSlashSkills.ts": 1,
-    "frontend/src/components/Conversation/Conversation.tsx": 1,
+    "frontend/src/components/Conversation/Conversation.tsx": 2,
     "frontend/src/components/Onboarding/OnboardingView.tsx": 1,
     "frontend/src/components/Profiles/ProfileSessionReview.tsx": 1,
     "frontend/src/components/Profiles/ProfilesView.tsx": 7,
+    "frontend/src/components/Profiles/RunningWork.tsx": 1,
     "frontend/src/components/RightRail/ChatHome.tsx": 1,
     "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
     "frontend/src/components/Settings/ClaudeBotFields.tsx": 3,
@@ -68,7 +69,6 @@ HELD = {
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
     "frontend/src/state/botThreads.ts": 1,
     "frontend/src/state/chatAgents.ts": 2,
-    "frontend/src/state/chatHandoff.ts": 2,
     "frontend/src/state/decisions.ts": 1,
     "frontend/src/state/sessionOrganization.ts": 1,
     "frontend/src/state/sessionReducer.ts": 4,
@@ -89,7 +89,7 @@ HELD = {
     "src/viki_agent/profiles/profile_document.py": 2,
     "src/viki_agent/profiles/profile_launch.py": 14,
     "src/viki_agent/server.py": 15,
-    "src/viki_agent/session.py": 12,
+    "src/viki_agent/session.py": 14,
     "src/viki_agent/storage.py": 1,
 }
 
@@ -99,6 +99,7 @@ SAMPLE = Provider(
     name="Sample",
     home=".sample-agent",
     worker_modes=None,
+    reader_mode=None,
     modes={},
     app_tools=False,
     plan_pause=False,

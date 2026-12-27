@@ -64,6 +64,12 @@ test("list parses the contract's body", async () => {
   expect(init.body).toBeUndefined();
 });
 
+test("a check that waits for its run says so, and an older server's answer leaves it out", async () => {
+  const fetchImpl = reply({ checks: [check({ waiting: true }), check()] });
+  const items = await createChecksApi("tok", fetchImpl).list(W, T);
+  expect(items.map((item) => item.waiting)).toEqual([true, undefined]);
+});
+
 test("list without a worktree sends no query", async () => {
   const fetchImpl = reply({ checks: [] });
   expect(await createChecksApi("tok", fetchImpl).list(W, null)).toEqual([]);

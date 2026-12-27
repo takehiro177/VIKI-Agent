@@ -17,9 +17,9 @@
  * answered) is dropped rather than painted.
  *
  * `requestedCall` (the launcher's "See why," which names the call its answers came from) is
- * applied once the calls list carries it — on this load, or a later one while already loaded —
- * else the newest call keeps being the default, exactly as when the prop is absent (the Decision
- * page's own "See the last state sent"). Its `request` counter, not `callId` alone, drives the
+ * applied once the calls list carries it. A request the loaded list cannot answer (a newer call, or
+ * the last one sent) reads the list again; a call the new list does not hold either has left it,
+ * and the tab says so above the newest one. Its `request` counter, not `callId` alone, drives the
  * second effect below, so a second request for the same call still re-selects it even if the
  * user moved the picker since. The first load's own pick happens inline in the fetch below
  * (through a ref, so that effect need not depend on `requestedCall`), in the same commit that
@@ -33,13 +33,14 @@ import type {
   CallsView,
   DecisionLoopApi,
   IdeaRunView,
-  ModelErrorCode,
   VersionSetting,
 } from "../../clients/decisionLoop/types";
 import { CopyButton } from "../Conversation/Copy";
+import { modelFailure } from "../DecisionLoop/wording";
 import { Loading } from "../Loading/Loading";
 import { ContextBar } from "./ContextBar";
 import "./DecisionTab.css";
+import { localClock } from "./localClock";
 
 /** Only the two routes this tab reads — the same narrowing `usePresence.ts` uses for its one
  * route, so this component cannot be handed, or accidentally call, anything else. */
@@ -72,31 +73,8 @@ const VERSION_SETTING_WORDS: Readonly<Record<VersionSetting, string>> = {
   preview: "preview",
 };
 
-/** The plain words shown instead of answers when a call's `outcome` is "failed". */
-const FAILURE_WORDS: Readonly<Record<ModelErrorCode, string>> = {
-  no_key: "No key was saved.",
-  key_rejected: "The Decision model rejected the key.",
-  refused: "The Decision model refused the request.",
-  too_large: "The request was too large for the Decision model.",
-  rate_limited: "The Decision model asked VIKI to slow down.",
-  overloaded: "The Decision model is busy. Try again later.",
-  unreachable: "The Decision model could not be reached.",
-  invalid_reply: "The Decision model's reply could not be read.",
-  failed: "The call failed.",
-};
-
 function formatTokens(n: number): string {
   return n.toLocaleString("en-US");
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/** Local "HH:MM" for the tab's stamps. */
-function localClock(stamp: string): string {
-  const at = new Date(stamp);
-  return `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
 }
 
 function sharePercent(used: number, max: number): number {
@@ -133,14 +111,12 @@ function pickSelection(
   calls: readonly CallSummary[],
   requested: RequestedCall | undefined,
 ): string | null {
-  if (requested !== undefined && requested.callId !== null) {
-    if (calls.some((call) => call.call_id === requested.callId)) return requested.callId;
-  }
+  if (requested !== undefined && isListed(calls, requested.callId)) return requested.callId;
   return calls[0]?.call_id ?? null;
 }
 
-function failureText(detail: CallDetailView): string {
-  return detail.failure !== null ? FAILURE_WORDS[detail.failure] : FAILURE_WORDS.failed;
+function isListed(calls: readonly CallSummary[], callId: string | null): boolean {
+  return calls.some((call) => call.call_id === callId);
 }
 
 /** The generic "a fetch failed" shell: ContextView.tsx's own "Could not read the context." /
@@ -199,7 +175,7 @@ function DetailBody({ detail }: { detail: CallDetailView }): ReactElement {
         ))}
       </ul>
       {detail.outcome === "failed" ? (
-        <p>{failureText(detail)}</p>
+        <p>{modelFailure(detail.failure)}</p>
       ) : (
         <dl className="context-decision-questions">
           {detail.questions.map((question) => (
@@ -215,7 +191,7 @@ function DetailBody({ detail }: { detail: CallDetailView }): ReactElement {
       <pre className="mono context-decision-pre">{detail.state_text}</pre>
       <CopyButton getText={() => detail.state_text} label="Copy what was sent" />
       {detail.held_back > 0 ? (
-        <p>{`${detail.held_back} items held back by your never-send list`}</p>
+        <p>{`${detail.held_back} ${detail.held_back === 1 ? "item" : "items"} held back by your never-send list`}</p>
       ) : null}
     </>
   );
@@ -258,9 +234,9 @@ export function ideaReasonText(code: string): string {
 }
 
 /** "Ideas kept: 2 · dropped: an idea had a note that was empty or too long (1)": what an idea
- * run produced, in words. A reply dropped whole names its reason instead. */
+ * run produced, in words. A run with no usable reply names its reason instead. */
 function ideaOutcomeText(run: IdeaRunView): string {
-  if (run.reason !== "") return `The reply was dropped: ${ideaReasonText(run.reason)}`;
+  if (run.reason !== "") return `No ideas: ${ideaReasonText(run.reason)}`;
   const dropped = Object.entries(run.dropped).map(
     ([reason, n]) => `${ideaReasonText(reason)} (${n})`,
   );
@@ -308,15 +284,18 @@ export function DecisionTab({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailState, setDetailState] = useState<DetailLoadState | null>(null);
   const [detailRetry, setDetailRetry] = useState(0);
-  // Read fresh inside the fetch below (never a dependency of it: a later request naming a
-  // different call must not force a brand-new fetch of a list already loaded).
+  // Read fresh inside the fetch below (never a dependency of it: a request the loaded list can
+  // answer must not force a new fetch).
   const requestedCallRef = useRef(requestedCall);
   requestedCallRef.current = requestedCall;
+  /** The request the newest load started with: that list holds its call, if any list does. */
+  const loadedFor = useRef(requestedCall);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(callsRetry): the Try again button's reload trigger, not read in the body.
   useEffect(() => {
     if (!enabled) return undefined;
     setCallsState({ status: "loading" });
+    loadedFor.current = requestedCallRef.current;
     const controller = new AbortController();
     api.calls(controller.signal).then(
       (view) => {
@@ -334,13 +313,15 @@ export function DecisionTab({
     return () => controller.abort();
   }, [api, enabled, callsRetry]);
 
-  // A fresh request named a call while the list was already loaded (a second "See why" without
-  // leaving this tab): re-picks against that list. A load's own pick happens above, inline with
-  // the list itself, so this effect only ever has to handle the "already loaded" half.
+  // A fresh request (a second "See why" without leaving this tab). A load's own pick happens
+  // above, inline with the list itself; a list whose load began before the request may lack its
+  // call, so it is read again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: must fire only when requestedCall itself changes; callsState is read fresh through the closure below, not listed as a trigger.
   useEffect(() => {
-    if (requestedCall === undefined || callsState.status !== "ready") return;
-    setSelectedId(pickSelection(callsState.view.calls, requestedCall));
+    if (requestedCall === undefined || requestedCall === loadedFor.current) return;
+    if (callsState.status === "ready" && isListed(callsState.view.calls, requestedCall.callId))
+      setSelectedId(requestedCall.callId);
+    else setCallsRetry((value) => value + 1);
   }, [requestedCall]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(detailRetry): the Try again button's reload trigger, not read in the body.
@@ -387,8 +368,17 @@ export function DecisionTab({
     );
   } else {
     const { calls } = callsState.view;
+    const gone =
+      requestedCall !== undefined &&
+      requestedCall.callId !== null &&
+      !isListed(calls, requestedCall.callId);
     body = (
       <>
+        {gone ? (
+          <p role="status">
+            The call behind that answer is no longer listed. Only the newest calls are kept here.
+          </p>
+        ) : null}
         <LastIdeaRun run={callsState.view.last_idea_run} />
         <label className="context-decision-field">
           <span className="lbl">Call</span>

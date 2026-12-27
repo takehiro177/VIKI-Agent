@@ -155,7 +155,8 @@ def test_launch_ignores_messaging_variables_and_scrubs_them(
     )
     monkeypatch.setattr(launcher, "_wake_running_instance", lambda: True)
     monkeypatch.setattr(launcher, "_browser_left_open", lambda _: False)
-    monkeypatch.setattr(winproc.Signal, "create", lambda _: SimpleNamespace(close=lambda: None))
+    signal = SimpleNamespace(wait=lambda _: False, close=lambda: None)
+    monkeypatch.setattr(winproc.Signal, "create", lambda _: signal)
     monkeypatch.setattr(launcher, "_alert", lambda _: clean(os.environ))
     inherited: list[dict[str, str]] = []
 

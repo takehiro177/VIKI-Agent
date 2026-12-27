@@ -48,7 +48,7 @@ describe("PathForm", () => {
     expect(onChange).toHaveBeenCalledWith("D:\\x");
   });
 
-  it("shows the example line and points aria-describedby at it when there is no error", () => {
+  it("an error line is role=alert and wins aria-describedby over the caller's own text", () => {
     render(
       <PathForm
         id="p"
@@ -56,23 +56,7 @@ describe("PathForm", () => {
         value=""
         onChange={() => {}}
         onEnter={() => {}}
-        exampleText={"D:\\VIKI\\Vaults\\My notes"}
-      />,
-    );
-    const input = screen.getByLabelText("Path");
-    expect(input.getAttribute("aria-describedby")).toBe("p-example");
-    screen.getByText("D:\\VIKI\\Vaults\\My notes"); // throws if absent
-  });
-
-  it("an error line is role=alert and wins aria-describedby over the example", () => {
-    render(
-      <PathForm
-        id="p"
-        label="Path"
-        value=""
-        onChange={() => {}}
-        onEnter={() => {}}
-        exampleText={"D:\\VIKI\\Vaults\\My notes"}
+        describedById="p-help"
         error="Not a usable path."
       />,
     );
@@ -131,7 +115,6 @@ describe("PathForm", () => {
     fireEvent.click(button);
     await flush();
     expect(onChange).toHaveBeenCalledWith("D:\\VIKI\\Vaults\\My notes");
-    // title = label, single pick.
     expect(api.calls).toContainEqual({ method: "pickFolders", args: [false, "Path"] });
   });
 

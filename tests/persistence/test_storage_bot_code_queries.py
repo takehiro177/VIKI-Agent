@@ -615,7 +615,6 @@ def test_launch_origin_is_only_the_binding_value_and_dies_only_with_binding(
         connection.execute(
             "UPDATE session_profile_bindings SET native_started=1 WHERE session_id=?", (sid,)
         )
-    store.delete_settings(lambda _: None)
     store.delete_scope_rows("drafts", _scope(VAULT), OWNER)
     store.delete_scope_rows("commands", _scope(VAULT), OWNER)
     store.delete_scope_rows("approvals", _scope(VAULT), OWNER)

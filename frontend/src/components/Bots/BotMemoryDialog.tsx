@@ -1,17 +1,12 @@
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
-import type { Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
-import { draftFits } from "../../state/editors";
 import { parseDisplayMetadata } from "../../state/noteMetadata";
-import { useReportUnsavedWork } from "../../state/unsavedWork";
 import type { VaultApi } from "../../state/vaultApi";
-import { fallbackTitle } from "../../state/vaultOverviewStats";
+import { fallbackTitle, genericTitle } from "../../state/vaultOverviewStats";
 import { Markdown } from "../Conversation/Markdown";
-import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { FRONTMATTER_SCAN_LINES, readerBody } from "../VaultBrowser/readerBody";
-import { replacementRequest } from "./BotMemoryReplacement";
-import { type BotMemoryListing, type BotMemoryRow, listBotMemory } from "./botMemory";
+import { type BotMemoryListing, type BotMemoryRow, DETAIL_KEYS, listBotMemory } from "./botMemory";
 import "./BotMemoryDialog.css";
 
 const MAX_NOTE_BYTES = 2 * 1024 * 1024;
@@ -29,16 +24,9 @@ interface BotIdentity {
 
 interface ReadNote {
   ref: string;
-  title: string;
   text: string;
-  sha256: string;
   displayTitle: string;
   displayMetadata: ReturnType<typeof parseDisplayMetadata>;
-  /** The file has CRLF line endings or a BOM, which the editor's text does not carry. */
-  keepEndings: boolean;
-  /** A lone CR, or CRLF beside LF: a textarea hands both back as LF, so the request could not
-   * keep them. */
-  mixedEndings: boolean;
   api: BotMemoryDialogProps["api"];
   workspaceId: string;
   botId: string;
@@ -66,11 +54,6 @@ export interface BotMemoryDialogProps {
   kept?: "vault" | "app";
   initialRef?: string;
   onOpenUrl: (url: string) => void;
-  /**
-   * Prepares an unsent message asking the Bot to replace a file; resolves false when it could not.
-   * The app writes nothing in `bot-memory/`. The Edit button is absent without this.
-   */
-  onDraftReplacement?: (request: string) => Promise<boolean>;
 }
 
 /** The leading `---` block exactly as written, which `readerBody` drops from the shown body. */
@@ -80,8 +63,6 @@ function memoryFrontmatter(text: string): string | null {
   const close = lines.slice(1, FRONTMATTER_SCAN_LINES).findIndex((line) => line.trim() === "---");
   return close === -1 ? null : lines.slice(0, close + 2).join("\n");
 }
-
-const lf = (text: string): string => text.replaceAll("\r\n", "\n");
 
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -137,35 +118,17 @@ function noteResult(
   if (hasMetadata && !displayMetadata) throw new Error("invalid_response");
   const displayTitle =
     displayMetadata?.display_title ??
-    (/^(skill|readme|index)(?:\.(?:md|markdown))?$/iu.test(value.title)
-      ? fallbackTitle(requestedRef)
-      : value.title);
+    (genericTitle(value.title) ? fallbackTitle(requestedRef) : value.title);
   return {
     ref: requestedRef,
-    title: value.title,
     text: value.text,
-    sha256: value.sha256,
     displayTitle,
     displayMetadata,
-    keepEndings: value.text.includes("\r\n") || value.source.startsWith("\uFEFF"),
-    mixedEndings:
-      /\r(?!\n)/.test(value.source) ||
-      (value.source.includes("\r\n") && /(?<!\r)\n/.test(value.source)),
     api,
     workspaceId,
     botId,
   };
 }
-
-const DETAIL_KEYS: Record<Exclude<BotMemoryRow["details"], null>, Key> = {
-  absent: "bots.memory.metadata.absent",
-  unsupported: "bots.memory.metadata.unsupported",
-  truncated: "bots.memory.metadata.truncated",
-  changed: "bots.memory.metadata.changed",
-  unreadable: "bots.memory.metadata.unreadable",
-  unknown: "bots.memory.metadata.unknown",
-  notRead: "bots.memory.metadata.notRead",
-};
 
 function detailText(row: BotMemoryRow): string | null {
   if (!row.details) return null;
@@ -174,7 +137,7 @@ function detailText(row: BotMemoryRow): string | null {
 
 function listingStatus(value: BotMemoryListing): string[] {
   const statuses: string[] = [];
-  if (value.partial || value.omitted > 0) statuses.push(tf("bots.memory.partial", {}));
+  if (value.partial || value.omitted > 0) statuses.push(t("bots.memory.partial"));
   if (value.metadataPartial) statuses.push(t("bots.memory.metadata.unknown"));
   return statuses;
 }
@@ -188,15 +151,7 @@ export function BotMemoryDialog({
   kept = "vault",
   initialRef = "",
   onOpenUrl,
-  onDraftReplacement,
 }: BotMemoryDialogProps): ReactElement {
-  const [editing, setEditing] = useState<{ ref: string; sha256: string; value: string } | null>(
-    null,
-  );
-  const [draftState, setDraftState] = useState<
-    "idle" | "saving" | "prepared" | "error" | "tooLarge"
-  >("idle");
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [refresh, setRefresh] = useState(0);
   // The `refresh` whose scan last settled: while a newer one runs, the shown file may be replaced.
   const [scanned, setScanned] = useState(0);
@@ -208,11 +163,7 @@ export function BotMemoryDialog({
   const [noteLoading, setNoteLoading] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const editRef = useRef<HTMLButtonElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const editorWasOpen = useRef(false);
   const headingId = useId();
-  const noteId = useId();
   const selectedGeneration = useRef(0);
   const current = useRef({
     api,
@@ -240,12 +191,7 @@ export function BotMemoryDialog({
   const readyListingRef = useRef(readyListing);
   readyListingRef.current = readyListing;
 
-  // Closing with typed text asks first; the confirmation card handles its own Escape.
-  function requestClose(): void {
-    if (edited) setConfirmDiscard(true);
-    else onClose();
-  }
-  useModalFocus({ active: true, dialogRef, initialFocusRef: closeRef, onDismiss: requestClose });
+  useModalFocus({ active: true, dialogRef, initialFocusRef: closeRef, onDismiss: onClose });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -378,48 +324,7 @@ export function BotMemoryDialog({
       : null;
   const folder = kept === "app" ? (readyListing?.value.folder ?? null) : null;
   const frontmatter = shownNote ? memoryFrontmatter(shownNote.text) : null;
-  // An edit belongs to the file it started from: another Bot's file or changed bytes hide it.
-  const editor =
-    editing && shownNote?.ref === editing.ref && shownNote.sha256 === editing.sha256
-      ? editing
-      : null;
-  const edited =
-    editor !== null && editor.value !== lf(shownNote?.text ?? "") && editor.value.trim() !== "";
   const scanning = scanned !== refresh;
-  // Closing or reloading the window drops typed text too; the dialog's own Close asks first.
-  useReportUnsavedWork("memory", edited);
-
-  // Edit disables the button that holds focus, and Cancel or Save removes the textarea that holds
-  // it; each would leave the keyboard on the page body behind this modal dialog.
-  const editorOpen = editor !== null;
-  useEffect(() => {
-    if (editorOpen) textareaRef.current?.focus();
-    else if (editorWasOpen.current) editRef.current?.focus();
-    editorWasOpen.current = editorOpen;
-  }, [editorOpen]);
-
-  async function saveEdit(): Promise<void> {
-    if (!editor || !edited || !onDraftReplacement || draftState === "saving") return;
-    const request = replacementRequest(
-      folder ? `${folder}/${editor.ref}` : editor.ref,
-      editor.sha256,
-      editor.value,
-      shownNote?.keepEndings === true,
-    );
-    // The host checks the draft this joins; a request too large alone gets its own message.
-    if (!draftFits(request)) {
-      setDraftState("tooLarge");
-      return;
-    }
-    setDraftState("saving");
-    try {
-      const prepared = await onDraftReplacement(request);
-      setDraftState(prepared ? "prepared" : "error");
-      if (prepared) setEditing(null);
-    } catch {
-      setDraftState("error");
-    }
-  }
 
   return (
     <div className="bot-memory-dialog-backdrop">
@@ -442,20 +347,10 @@ export function BotMemoryDialog({
                 : tf("bots.memory.source", { ref: `bot-memory/${bot.bot_id}` })}
             </p>
           </div>
-          <button ref={closeRef} type="button" className="btn txt sm" onClick={requestClose}>
+          <button ref={closeRef} type="button" className="btn txt sm" onClick={onClose}>
             {t("common.button.close")}
           </button>
         </header>
-        {confirmDiscard ? (
-          <ConfirmDialog
-            label={t("bots.memory.discard.label")}
-            body={t("bots.memory.discard.body")}
-            confirmLabel={t("bots.memory.discard.confirm")}
-            destructive
-            onConfirm={onClose}
-            onCancel={() => setConfirmDiscard(false)}
-          />
-        ) : null}
         <div className="bot-memory-dialog-actions">
           {onOpenInVault ? (
             <button
@@ -467,37 +362,16 @@ export function BotMemoryDialog({
               {t("bots.memory.openInVault")}
             </button>
           ) : null}
-          {onDraftReplacement && (kept === "vault" || folder) ? (
-            <button
-              ref={editRef}
-              type="button"
-              className="btn alt sm"
-              disabled={!shownNote || shownNote.mixedEndings || editor !== null || scanning}
-              onClick={() => {
-                if (!shownNote) return;
-                setDraftState("idle");
-                setEditing({
-                  ref: shownNote.ref,
-                  sha256: shownNote.sha256,
-                  value: lf(shownNote.text),
-                });
-              }}
-            >
-              {t("bots.memory.edit")}
-            </button>
-          ) : null}
           <button
             type="button"
             className="btn txt sm"
-            disabled={editor !== null || scanning}
+            disabled={scanning}
             onClick={() => setRefresh((value) => value + 1)}
           >
             {t("bots.memory.refresh")}
           </button>
         </div>
-        {draftState === "prepared" ? (
-          <p role="status">{tf("bots.memory.edit.prepared", { name: bot.name })}</p>
-        ) : null}
+        <p className="bots-note">{t("bots.memory.change")}</p>
         {listing.phase === "loading" ? <p role="status">{t("bots.memory.loading")}</p> : null}
         {listing.phase === "error" ? <p role="alert">{t("bots.memory.error")}</p> : null}
         {readyListing &&
@@ -521,7 +395,6 @@ export function BotMemoryDialog({
                       type="button"
                       className="btn txt"
                       aria-pressed={row.ref === selectedRef}
-                      disabled={editor !== null}
                       onClick={() => select(row.ref)}
                     >
                       <span>{row.title}</span>
@@ -538,66 +411,8 @@ export function BotMemoryDialog({
               ) : null}
               {noteLoading ? <p role="status">{t("bots.memory.loading")}</p> : null}
               {noteError ? <p role="alert">{t("bots.memory.fileError")}</p> : null}
-              {shownNote && editor ? (
-                <div className="bot-memory-editor">
-                  <textarea
-                    ref={textareaRef}
-                    aria-label={t("bots.memory.edit.label")}
-                    aria-describedby={noteId}
-                    spellCheck={false}
-                    // Text typed after Save would not be in the request the draft receives.
-                    readOnly={draftState === "saving"}
-                    value={editor.value}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setEditing({ ...editor, value });
-                    }}
-                  />
-                  <p className="bots-note" id={noteId}>
-                    {tf("bots.memory.edit.note", { name: bot.name })}
-                  </p>
-                  {shownNote.keepEndings ? (
-                    <p className="bots-note">
-                      {tf("bots.memory.edit.endings", { name: bot.name })}
-                    </p>
-                  ) : null}
-                  <div className="bot-memory-dialog-actions">
-                    <button
-                      type="button"
-                      className="btn go sm"
-                      disabled={!edited || draftState === "saving"}
-                      onClick={() => void saveEdit()}
-                    >
-                      {t("bots.memory.edit.save")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn txt sm"
-                      onClick={() => {
-                        setEditing(null);
-                        setDraftState("idle");
-                      }}
-                    >
-                      {t("common.button.cancel")}
-                    </button>
-                  </div>
-                  {draftState === "error" || draftState === "tooLarge" ? (
-                    <p role="alert">
-                      {t(
-                        draftState === "tooLarge"
-                          ? "bots.memory.edit.tooLarge"
-                          : "bots.memory.edit.error",
-                      )}
-                    </p>
-                  ) : null}
-                </div>
-              ) : shownNote ? (
+              {shownNote ? (
                 <article className="md">
-                  {onDraftReplacement && shownNote.mixedEndings ? (
-                    <p className="bots-note">
-                      {tf("bots.memory.edit.mixedEndings", { name: bot.name })}
-                    </p>
-                  ) : null}
                   <h3>{shownNote.displayTitle}</h3>
                   {frontmatter ? <pre className="bot-memory-frontmatter">{frontmatter}</pre> : null}
                   <Markdown

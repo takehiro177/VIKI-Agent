@@ -48,7 +48,9 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
   // before the shell API exists.
   const select = useSelectAfterVaultAction(api as ShellApi, store);
   const [picking, setPicking] = useState(false);
-  const [openError, setOpenError] = useState<ShellApiError | null>(null);
+  const [openFailure, setOpenFailure] = useState<{ error: ShellApiError; path: string } | null>(
+    null,
+  );
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [starterNotify, setStarterNotify] = useState(false);
 
@@ -68,20 +70,21 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
   const source: VaultSource | null = activeRow ?? realActive;
   const name = source !== null ? source.name : t("workspaces.other.chat_only");
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetch only on an api or active-id change (mirrors PolicyPanel's own policy(workspaceId) effect); a workspaces refresh that leaves the active id the same must not re-fetch.
+  // The vault to ask a starter plan for. The effect depends on this id, so a listing that arrives
+  // late is picked up and a refresh that leaves it the same does not read the plan again.
+  const starterId =
+    activeRow !== undefined &&
+    activeRow.kind === "vault" &&
+    activeRow.bootstrap !== "pending" &&
+    activeRow.policy !== "protected"
+      ? activeRow.workspace_id
+      : null;
   useEffect(() => {
     setStarterNotify(false);
     const starter = api?.starterPlan;
-    if (
-      starter === undefined ||
-      activeRow === undefined ||
-      activeRow.kind !== "vault" ||
-      activeRow.bootstrap === "pending" ||
-      activeRow.policy === "protected"
-    )
-      return;
+    if (starter === undefined || starterId === null) return;
     let cancelled = false;
-    starter(activeRow.workspace_id).then(
+    starter(starterId).then(
       (plan) => {
         if (!cancelled) setStarterNotify(plan.notify);
       },
@@ -92,7 +95,7 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
     return () => {
       cancelled = true;
     };
-  }, [api, activeId]);
+  }, [api, starterId]);
 
   const selectedId = listing?.selected_id ?? null;
   const inspectedId = source === null ? selectedId : activeId;
@@ -104,19 +107,26 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
   // access through `select.outcome` would not (the same reason OpenVaultForm does this).
   const ackOutcome = select.outcome?.kind === "needs_ack" ? select.outcome : null;
 
-  async function changeVault(): Promise<void> {
+  /** Open the picked folder, or `recreated`: one the user confirmed takes a deleted protected
+   * vault's place. */
+  async function changeVault(recreated?: string): Promise<void> {
     if (api === null) return;
     if (picker === null) return;
-    setOpenError(null);
+    setOpenFailure(null);
     setPicking(true);
+    let path = recreated;
     try {
-      const paths = await picker.pick(t("workspaces.vault.pick_title"), false);
-      const path = paths[0];
-      if (path === undefined) return; // Cancelled: leave whatever vault is active alone.
-      const result = await api.openVault(crypto.randomUUID(), path);
+      path ??= (await picker.pick(t("workspaces.vault.pick_title"), false))[0];
+      if (path === undefined) return;
+      const result = await (recreated === undefined
+        ? api.openVault(crypto.randomUUID(), path)
+        : api.openVault(crypto.randomUUID(), path, true));
       select.run(result.workspace.workspace_id);
     } catch (error) {
-      setOpenError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+      setOpenFailure({
+        error: error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"),
+        path: path ?? "",
+      });
     } finally {
       setPicking(false);
     }
@@ -176,14 +186,16 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
             {t("workspaces.vault.new")}
           </button>
           <ReasonHint id="vault-new-reason" state={createState} />
-          <button
-            type="button"
-            className="btn alt sm"
-            aria-expanded={detailsOpen}
-            onClick={() => setDetailsOpen((open) => !open)}
-          >
-            {t("workspaces.vault.details")}
-          </button>
+          {inspectedId !== null ? (
+            <button
+              type="button"
+              className="btn alt sm"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((open) => !open)}
+            >
+              {t("workspaces.vault.details")}
+            </button>
+          ) : null}
         </div>
 
         {select.outcome?.kind === "pending" ? (
@@ -201,7 +213,8 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
             {errorText(select.outcome.error)}
           </p>
         ) : null}
-        {ackOutcome !== null ? (
+        {/* A folder refused since then has the card: the button below would use the earlier one. */}
+        {ackOutcome !== null && openFailure === null ? (
           <UseAcknowledgement
             required={ackOutcome.required}
             busy={busy}
@@ -213,10 +226,20 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
             }
           />
         ) : null}
-        {openError !== null ? (
-          <p className="settings-error" role="alert">
-            {errorText(openError)}
-          </p>
+        {openFailure !== null ? (
+          <div role="alert">
+            <p className="settings-error">{errorText(openFailure.error)}</p>
+            {openFailure.error.code === "protected_recreated" ? (
+              <button
+                type="button"
+                className="btn alt sm"
+                disabled={busy}
+                onClick={() => void changeVault(openFailure.path)}
+              >
+                {t("onboarding.open.confirm_recreated")}
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         {detailsOpen && inspectedId !== null ? (

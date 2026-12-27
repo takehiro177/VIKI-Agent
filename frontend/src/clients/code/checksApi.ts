@@ -40,6 +40,8 @@ export interface CodeCheckJson {
   /** True for the folder's one check that runs in every new worktree. */
   setup: boolean;
   last_run: CheckRunJson | null;
+  /** Its setup run in this worktree starts when another run ends; an older server never says. */
+  waiting?: true;
 }
 export interface CheckOutputJson {
   run: CheckRunJson;
@@ -57,7 +59,11 @@ export interface NewCheckBody {
 }
 /** The server's typed code, or "unavailable" when the answer carries none. */
 export class ChecksApiError extends Error {
-  constructor(readonly code: string) {
+  /** `refused`: the server answered with the code, so an action was not done. */
+  constructor(
+    readonly code: string,
+    readonly refused = false,
+  ) {
     super(code);
   }
 }
@@ -150,6 +156,7 @@ function parseCheck(value: unknown): CodeCheckJson {
     readable: row.readable,
     setup: row.setup,
     last_run: row.last_run === null ? null : parseRun(row.last_run),
+    ...(row.waiting === true && { waiting: true }),
   };
 }
 
@@ -200,7 +207,9 @@ export function createChecksApi(token: string, fetchImpl: typeof fetch = fetch):
       if (response.ok && answer) return answer;
       // A refusal carries {error: {code, message}}; the code alone is acted on.
       const error = record(answer?.error);
-      throw error && str(error.code) && error.code ? new ChecksApiError(error.code) : unavailable();
+      throw error && str(error.code) && error.code
+        ? new ChecksApiError(error.code, true)
+        : unavailable();
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);

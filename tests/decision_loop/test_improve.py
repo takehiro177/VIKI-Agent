@@ -78,9 +78,6 @@ def _capture(ref: str, excerpt: str, *, days_old: int = 1) -> InboxItem:
     )
 
 
-# ---- learn_source ------------------------------------------------------------------------------
-
-
 def test_learn_source_from_a_captured_link() -> None:
     link = _capture("00-inbox/a.md", "https://example.com/post", days_old=2)
     obs = _observation(vault=_vault((link,)))
@@ -143,8 +140,6 @@ def test_learn_source_facts_carry_the_scope_for_the_evidence_chip() -> None:
     assert candidate is not None
     assert candidate.facts == {"workspace_id": WID}
 
-
-# ---- skill_offer --------------------------------------------------------------------------------
 
 _HINT = contracts.SkillHint(
     trigger="correction", sessions=("s-1", "s-2", "s-3"), titles=("Chat A", "Chat B", "Chat C")
@@ -212,9 +207,6 @@ def test_skill_offer_rules_evidence_holds_counts_and_codes_only() -> None:
     assert not any(ch.isdigit() for ch in candidate.rules_evidence["trigger"])
 
 
-# ---- note_link, note_superseded, tasks_ticked (vault_watch.read_changes) ------------------
-
-
 def _note(
     ref: str,
     *,
@@ -222,7 +214,7 @@ def _note(
     tags: tuple[str, ...] | None = (),
     opening: str = "An opening",
 ) -> NoteFacts:
-    return NoteFacts(ref=ref, title=title, tags=tags, opening=opening, linked_stems=())
+    return NoteFacts(ref=ref, title=title, tags=tags, opening=opening)
 
 
 def _ticked_file(
@@ -377,9 +369,6 @@ def test_changes_candidates_never_start_work_or_word_a_sentence() -> None:
         assert candidate.work_allowed == ()
         assert candidate.words == {}
         assert candidate.type in contracts.CHANGES
-
-
-# ---- from_rows: retro_due -----------------------------------------------------------------------
 
 
 def _row(**overrides: Any) -> LearningRow:
@@ -614,9 +603,6 @@ def test_retro_due_key_anchors_on_learn_since_with_no_earlier_retro() -> None:
         if c.type == "retro_due"
     ]
     assert after.item_key == contracts.item_key("retro_due", WID, stamp(acted_at))
-
-
-# ---- from_rows: question_tune -------------------------------------------------------------------
 
 
 def _answer_row(name: str, p: float, label: int, **overrides: Any) -> LearningRow:
@@ -877,9 +863,6 @@ def test_from_rows_orders_retro_due_before_question_tune() -> None:
 
 def test_from_rows_empty_without_enough_history() -> None:
     assert improve.from_rows((), scope=WID, wording={}, trial_open=False, now=NOW) == []
-
-
-# ---- privacy, across all four types -------------------------------------------------------------
 
 
 def test_every_improve_candidate_has_no_work_and_no_worded_sentence() -> None:

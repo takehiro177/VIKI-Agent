@@ -180,7 +180,6 @@ async function openLauncher(): Promise<HTMLElement> {
 }
 
 const sidebar = () => within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
-/** Opens the page on its settings, the second tab. */
 async function openDecisionPage(): Promise<void> {
   await click(sidebar().getByRole("button", { name: "Decision" }));
   await click(screen.getByRole("tab", { name: "How VIKI decides" }));

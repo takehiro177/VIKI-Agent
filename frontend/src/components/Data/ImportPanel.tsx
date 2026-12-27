@@ -1,4 +1,3 @@
-/** Reads pasted or selected JSON as text, previews the import, and applies only the rows the user leaves checked. */
 import {
   type ChangeEvent,
   type ReactElement,
@@ -102,11 +101,13 @@ export function ImportPanel({
   // from the first click is not committed yet when the second click's handler reads it, so both
   // would pass an `applyStatus === "loading"` check. A ref is synchronous and unbatched.
   const applyingRef = useRef(false);
+  const [reading, setReading] = useState(false);
   const generation = useRef(0);
   const [previewGeneration, setPreviewGeneration] = useState(0);
 
   function changed(): void {
     generation.current += 1;
+    setReading(false);
     setPreview(null);
     setPreviewStatus("idle");
     setPreviewError(null);
@@ -121,24 +122,33 @@ export function ImportPanel({
     if (!file) return;
     changed();
     const mine = generation.current;
-    if (file.size > MAX_FILE_BYTES) {
+    const refuse = (code: string) => {
+      setReading(false);
       setPreviewStatus("error");
-      setPreviewError(new ShellApiError(0, "too_large"));
+      setPreviewError(new ShellApiError(0, code));
+    };
+    if (file.size > MAX_FILE_BYTES) {
+      refuse("too_large");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (mine !== generation.current) return;
-      if (typeof reader.result === "string") setContent(reader.result.slice(0, MAX_CONTENT_UNITS));
+      const text = String(reader.result);
+      // Cut short it would read as an invalid export, not as a file that is too long.
+      if (text.length > MAX_CONTENT_UNITS) refuse("too_large");
+      else {
+        setReading(false);
+        setContent(text);
+      }
     };
     // A read can fail after a good pick (a OneDrive placeholder that will not hydrate, a
     // removable drive pulled mid-read, a file another process holds) — silence here would
     // leave the textarea's old content on screen with nothing to say the new pick never arrived.
     reader.onerror = reader.onabort = () => {
-      if (mine !== generation.current) return;
-      setPreviewStatus("error");
-      setPreviewError(new ShellApiError(0, "unavailable"));
+      if (mine === generation.current) refuse("unavailable");
     };
+    setReading(true);
     reader.readAsText(file);
   }
 
@@ -198,7 +208,10 @@ export function ImportPanel({
       })
       .catch((error: unknown) => {
         const failure = error as ShellApiError;
-        if (failure.code === "stale_revision" || failure.code === "preview_expired") {
+        // A lost response can follow a committed import, which this preview no longer fits.
+        const unheard = failure.status === 0;
+        if (unheard) void store.afterMutation(["settings"]);
+        if (unheard || failure.code === "stale_revision" || failure.code === "preview_expired") {
           setPreview(null);
           setPreviewStatus("idle");
           setChecked(new Set());
@@ -239,12 +252,12 @@ export function ImportPanel({
         type="button"
         className="btn alt sm"
         onClick={runPreview}
-        disabled={applyStatus === "loading"}
+        disabled={applyStatus === "loading" || reading}
         aria-busy={previewStatus === "loading"}
       >
         {t("data.button.preview")}
       </button>
-      {previewStatus === "loading" && <Loading>{t("common.state.loading")}</Loading>}
+      {(reading || previewStatus === "loading") && <Loading>{t("common.state.loading")}</Loading>}
       {previewStatus === "error" && previewError && (
         <p role="alert">{dataErrorText(previewError)}</p>
       )}
@@ -290,6 +303,7 @@ export function ImportPanel({
               ))}
             </ul>
           )}
+          {preview.truncated && <p>{t("data.import.truncated")}</p>}
           {preview.executable_definitions.length > 0 && (
             <p>{t("data.import.executable_disabled")}</p>
           )}
@@ -322,7 +336,12 @@ export function ImportPanel({
       )}
       {applyStatus === "error" && applyError && applyError.code === "stale_revision"
         ? renderConflict(applyError)
-        : applyStatus === "error" && applyError && <p role="alert">{dataErrorText(applyError)}</p>}
+        : applyStatus === "error" &&
+          applyError && (
+            <p role="alert">
+              {applyError.status === 0 ? t("data.import.no_answer") : dataErrorText(applyError)}
+            </p>
+          )}
     </section>
   );
 }

@@ -245,6 +245,11 @@
       "expect": { "asks": false, "question": "", "done": null, "verdict": "FAIL" }
     },
     {
+      "name": "inline code in fence marks does not hide the verdict",
+      "source": "## Log\n```npm test``` is green.\n\n## Check\n```npm test``` is green.\nVerdict: PASS\n",
+      "expect": { "asks": false, "question": "", "done": null, "verdict": "PASS" }
+    },
+    {
       "name": "template is no verdict",
       "source": "## Check\nVerdict: PASS or FAIL\n",
       "expect": { "asks": false, "question": "", "done": null, "verdict": null }
@@ -323,6 +328,21 @@
       "name": "unclosed fence swallows the rest",
       "source": "## Done when\n- [x] a\n```\n# heading\n## Check\nVerdict: PASS\n",
       "expect": { "asks": false, "question": "", "done": [1, 1], "verdict": null }
+    },
+    {
+      "name": "a one-line code span of backticks opens no fence",
+      "source": "## Log\n```npm test``` is green.\n## Needs you\nShip it today?\n",
+      "expect": { "asks": true, "question": "Ship it today?", "done": null, "verdict": null }
+    },
+    {
+      "name": "a longer fence is not closed by a shorter one",
+      "source": "````\n```\n````\n## Needs you\nShip it today?\n",
+      "expect": { "asks": true, "question": "Ship it today?", "done": null, "verdict": null }
+    },
+    {
+      "name": "a fence line with an info string closes nothing",
+      "source": "## Done when\n- [x] a\n```\n```yaml\n## Check\nVerdict: FAIL\n```\n- [ ] b\n",
+      "expect": { "asks": false, "question": "", "done": [1, 2], "verdict": null }
     },
     {
       "name": "tilde fence is not a fence",

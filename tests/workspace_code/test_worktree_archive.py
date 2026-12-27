@@ -34,6 +34,7 @@ from viki_agent.code.worktree_archive import (
     restore_files,
     save,
     snapshot,
+    tracked_differences,
 )
 
 BRANCH = "viki/20261106-ab12"
@@ -259,7 +260,7 @@ def test_restore_files_holds_the_archive_commits_own_content_whatever_a_replace_
 
     restore_files(git, restored, archive)
 
-    assert (restored / "unstaged.txt").read_bytes() == b"unstaged\n"  # the archive's own file
+    assert (restored / "unstaged.txt").read_bytes() == b"unstaged\n"
     assert (restored / "new.txt").read_bytes() == b"untracked\n"
 
 
@@ -424,7 +425,7 @@ def test_a_proven_branch_goes_while_its_base_still_names_the_proven_commit(
 
     assert gone is True
     assert f"refs/heads/{BRANCH}" not in _refs(root, "refs/heads/")
-    assert _git(root, "branch", "--contains", head).strip() == "* main"  # nothing lost
+    assert _git(root, "branch", "--contains", head).strip() == "* main"
 
 
 @pytest.mark.parametrize(
@@ -557,3 +558,71 @@ def test_no_repository_hook_runs(tmp_path: Path) -> None:
     assert delete_branch(git, root, "idle", head) is True
 
     assert not marker.exists()
+
+
+def _unconverted(tmp_path: Path, kind: str) -> tuple[Path, Path]:
+    """A repository and an untouched linked worktree of it whose `odd.dat` does not convert back
+    to its blob: line endings committed before `.gitattributes` named them, the same with a line
+    a checkout does rewrite, or bytes committed raw under a filter that only accepts its own
+    form (as Git LFS leaves a file that is not a pointer)."""
+    root = _repo(tmp_path / "main")
+    content = {"crlf": b"one\r\ntwo\r\n", "mixed": b"one\r\ntwo\n", "raw": b"plain\n"}[kind]
+    (root / "odd.dat").write_bytes(content)
+    _write(root, {"plain.txt": "base\n"})
+    _commit(root, "before the attributes")
+    _write(root, {".gitattributes": f"odd.dat {'filter=store' if kind == 'raw' else 'text'}\n"})
+    _git(root, "add", ".gitattributes")
+    _git(root, "commit", "-q", "-m", "attributes")
+    _git(root, "config", "core.eol", "crlf")
+    _git(root, "config", "filter.store.clean", "sed s/^/stored:/")
+    _git(root, "config", "filter.store.smudge", "sed s/^stored://")
+    _git(root, "worktree", "add", "-q", "-b", BRANCH, str(tmp_path / "tree"))
+    return root, tmp_path / "tree"
+
+
+@needs_git
+@pytest.mark.parametrize("kind", ["crlf", "mixed", "raw"])
+def test_an_untouched_file_that_does_not_convert_back_is_no_difference(
+    tmp_path: Path, kind: str
+) -> None:
+    root, tree = _unconverted(tmp_path, kind)
+    git = _code_git(tmp_path)
+    assert tracked_differences(git, tree, "HEAD", root) == set()
+
+    odd = tree / "odd.dat"
+    before, stamp = odd.read_bytes(), odd.stat()
+    odd.write_bytes(b"X" + before[1:])  # an edit of the same size and time
+    os.utime(odd, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    (tree / "plain.txt").unlink()
+
+    assert tracked_differences(git, tree, "HEAD", root) == {"odd.dat", "plain.txt"}
+
+
+@needs_git
+def test_a_bot_copys_file_under_a_filter_it_runs_without_is_no_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checkout wrote the copy's files with the filter (as git-crypt decrypts them); the
+    copy's own commands run without it."""
+    root = _repo(tmp_path / "main")
+    _git(root, "config", "filter.store.clean", "sed s/^/stored:/")
+    _git(root, "config", "filter.store.smudge", "sed s/^stored://")
+    _write(root, {".gitattributes": "secret.txt filter=store\n", "secret.txt": "mine\n"})
+    _commit(root, "filtered")
+    tree = tmp_path / "tree"
+    _git(root, "worktree", "add", "-q", "-b", BRANCH, str(tree))
+    assert (tree / "secret.txt").read_text(encoding="utf-8") == "mine\n"
+    git = _code_git(tmp_path)
+    off = ("-c", "filter.store.clean=", "-c", "filter.store.smudge=")
+    real = git.git
+
+    def in_the_copy(where: Path, *args: str, **kwargs: Any) -> str:
+        return real(where, *(off if where == tree else ()), *args, **kwargs)
+
+    monkeypatch.setattr(git, "git", in_the_copy)
+    monkeypatch.setattr(git, "unfiltered", lambda where: (("store",), True))
+    assert tracked_differences(git, tree, "HEAD", root) == set()
+
+    (tree / "secret.txt").write_text("edit\n", encoding="utf-8")
+
+    assert tracked_differences(git, tree, "HEAD", root) == {"secret.txt"}

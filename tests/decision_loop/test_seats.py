@@ -3,7 +3,7 @@ started ended, which routine VIKI may start for its seat, and the plan of one cy
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,7 +21,6 @@ from viki_agent.decision_loop.contracts import (
     canonical_json,
     sha256_hex,
 )
-from viki_agent.decision_loop.plan_brake import Hold
 from viki_agent.decision_loop.seats import (
     MOVED,
     SeatAsk,
@@ -238,7 +237,6 @@ def test_run_reports_name_how_a_viki_run_ended(
     newest: SeatRun | None, cards: tuple[Card, ...], report: str | None
 ) -> None:
     assert run_report(newest, cards) == report
-    # The item that reports it words it, with the run's session to open.
     assert report is None or (
         report in templates._SEAT_REPORTS and report not in templates._SEAT_HOLDS
     )
@@ -264,8 +262,6 @@ def test_startable_needs_one_enabled_tested_card_gated_routine() -> None:
     assert startable(facts(routines=(ready, routine(OTHER, seat="writing"))), RID) == ready
 
 
-# ---- the plan ----------------------------------------------------------------------------------
-
 RESEARCH = "owner/research"
 WRITING = "owner/writing"
 TEAM = (routine(), routine(OTHER, seat="writing"))
@@ -278,13 +274,13 @@ def planned(
     *,
     waiting: Iterable[SeatWaiting] = (),
     policy: str | None = "ordinary",
-    hold: Hold | None = None,
+    held: Collection[str | None] = (),
     quiet: bool = False,
     **settings: Any,
 ) -> SeatPlan:
     chosen = replace(DecisionSettings(), **{"grant_team": "allowed", **settings})
     kanban = KanbanRead(tuple(cards), (), True)
-    return plan(kanban, seen, waiting, chosen, policy=policy, hold=hold, quiet=quiet)
+    return plan(kanban, seen, waiting, chosen, policy=policy, held=held, quiet=quiet)
 
 
 def cards_hash(*cards: Card) -> str:
@@ -394,6 +390,11 @@ def test_a_waiting_newest_run_leaves_the_older_open_run_working() -> None:
     )
 
 
+def test_another_bots_brake_holds_no_start() -> None:
+    seen = facts(routines=(routine(),))
+    assert len(planned((OWNER_CARD,), seen, held={"another-bot"}).starts) == 1
+
+
 @pytest.mark.parametrize(
     ("changes", "reasons"),
     [
@@ -406,7 +407,7 @@ def test_a_waiting_newest_run_leaves_the_older_open_run_working() -> None:
         ({"today": 4}, ("limit",)),
         ({"limit_team": 0}, ("limit",)),
         ({"routines": (routine(OTHER), routine())}, ("two_routines",)),
-        ({"hold": Hold(None)}, ("plan_brake",)),
+        ({"held": {None}}, ("plan_brake",)),
         ({"quiet": True}, ("quiet",)),
     ],
 )
@@ -537,9 +538,9 @@ def test_quiet_hours_start_only_a_stop_at_draft_routine() -> None:
     held = planned((OWNER_CARD,), facts(routines=(routine(),)), quiet=True)
     assert held.starts == () and held.holds == (SeatHold(RID, "research", "quiet"),)
     # Under Ask first, quiet hours and the brake keep the offer: the user's Start is not held.
-    for quiet, hold in ((True, None), (False, Hold(None))):
+    for quiet, held in ((True, ()), (False, {None})):
         asked = planned(
-            (OWNER_CARD,), facts(routines=(routine(),)), grant_team="ask", quiet=quiet, hold=hold
+            (OWNER_CARD,), facts(routines=(routine(),)), grant_team="ask", quiet=quiet, held=held
         )
         assert asked.offers == (SeatOffer(RID, "research", False, cards_hash(OWNER_CARD)),)
         assert asked.holds == ()
@@ -613,16 +614,15 @@ def test_no_progress_is_reported_only_over_a_whole_kanban() -> None:
     chosen = replace(DecisionSettings(), grant_team="allowed")
 
     def reports(kanban: KanbanRead) -> tuple[SeatReport, ...]:
-        return plan(kanban, seen, (), chosen, policy="ordinary", hold=None, quiet=False).reports
+        return plan(kanban, seen, (), chosen, policy="ordinary", held=(), quiet=False).reports
 
     assert reports(KanbanRead(cards, (), True)) == report
     # A card the run moved may be one that went unread.
     assert reports(KanbanRead(cards, (), False)) == ()
     assert reports(KanbanRead(cards, ("kanban/b.md",), True)) == ()
-    # A report that reads no card stays.
     failed = facts(run(10, 20, outcome="failed"), routines=TEAM)
     assert plan(
-        KanbanRead(cards, (), False), failed, (), chosen, policy="ordinary", hold=None, quiet=False
+        KanbanRead(cards, (), False), failed, (), chosen, policy="ordinary", held=(), quiet=False
     ).reports == (SeatReport(RID, "research", "a1", "s-a1", "failed"),)
 
 
@@ -662,7 +662,7 @@ def test_a_card_changed_after_the_read_counts_for_nothing_until_its_time() -> No
         kanban = KanbanRead((ahead,), (), True, None if read_at is None else at(read_at))
         chosen = replace(DecisionSettings(), grant_team=grant)
         seen = facts(*runs, routines=TEAM)
-        return plan(kanban, seen, (), chosen, policy="ordinary", hold=None, quiet=False)
+        return plan(kanban, seen, (), chosen, policy="ordinary", held=(), quiet=False)
 
     for runs in ((), (failed,)):
         assert step(100, *runs).starts == () and step(100, *runs, grant="ask").offers == ()

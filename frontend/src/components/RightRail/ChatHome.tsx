@@ -5,7 +5,7 @@ import type { ReactElement } from "react";
 import { t, tf } from "../../i18n/t";
 import { chatOutline, type OutlineRow } from "../../state/chatOutline";
 import { type ChatStatusState, chatStatus } from "../../state/chatStatus";
-import type { LiveNowState } from "../../state/liveNow";
+import type { HandedWork, LiveNowState } from "../../state/liveNow";
 import { timeLabel } from "../../state/rows";
 import { shortAge } from "../../state/shortAge";
 import type { SessionView } from "../../state/view";
@@ -19,6 +19,8 @@ export const OUTLINE_FOLD = "chat-home.outline";
 
 export interface ChatHomeProps {
   view: SessionView;
+  /** What the chat handed over and still goes on. */
+  work?: readonly HandedWork[] | undefined;
   nowMs: number;
   outlineOpen: boolean;
   onToggleOutline: () => void;
@@ -38,13 +40,14 @@ function wordOf(state: ChatStatusState): string {
 
 export function ChatHome({
   view,
+  work,
   nowMs,
   outlineOpen,
   onToggleOutline,
   onJump,
   runsOn,
 }: ChatHomeProps): ReactElement {
-  const status = chatStatus(view);
+  const status = chatStatus(view, work);
   const outline = chatOutline(view);
   const last = view.turns.at(-1);
   const finishedTurn =

@@ -1,11 +1,12 @@
 """Pins for the Voicebox 0.5.0 CUDA server and its Qwen3-TTS model, and the setup's pure helpers.
 
-Stdlib only (plus ``viki_agent.voice_models`` for ``PinnedFile``/``present``): a setup child
+Stdlib only (plus ``viki_agent.voice.voice_models`` for ``PinnedFile``/``present``): a setup child
 process imports this module too.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import stat
@@ -352,7 +353,6 @@ _model_bytes = sum(pin.size for pin in MODEL_FILES)
 _kokoro_bytes = sum(pin.size for pin in KOKORO_FILES)
 DOWNLOAD_BYTES = _archives_bytes + _model_bytes + _kokoro_bytes
 DISK_BYTES = UNPACKED_BYTES + _model_bytes + _kokoro_bytes
-NEED_BYTES = _archives_bytes + UNPACKED_BYTES + _model_bytes + _kokoro_bytes + 1024**3
 
 LANGUAGES = ("zh", "en", "ja", "ko", "de", "fr", "ru", "pt", "es", "it")
 VOICES: dict[str, str] = {
@@ -430,7 +430,7 @@ def hf_home(data_dir: Path) -> Path:
     return pack_dir(data_dir) / "hf"
 
 
-def _is_regular_file(path: Path) -> bool:
+def is_regular_file(path: Path) -> bool:
     """Whether `path` is a regular, non-reparse file, from lstat alone."""
     try:
         info = path.lstat()
@@ -442,9 +442,62 @@ def _is_regular_file(path: Path) -> bool:
     return stat.S_ISREG(info.st_mode) and not reparse
 
 
+def present_bytes(path: Path) -> int:
+    """`path`'s size if it is a regular file on disk, else 0."""
+    try:
+        return path.stat().st_size if is_regular_file(path) else 0
+    except OSError:
+        return 0
+
+
+def _tree_bytes(folder: Path) -> int:
+    """The size of the files under `folder`; what is missing or goes meanwhile counts 0."""
+    total = 0
+    for root, _folders, names in os.walk(folder):
+        total += sum(present_bytes(Path(root, name)) for name in names)
+    return total
+
+
+def need_bytes(
+    data_dir: Path,
+    archives: tuple[PinnedFile, ...] = ARCHIVES,
+    files: tuple[PinnedFile, ...] = MODEL_FILES,
+    kokoro: tuple[PinnedFile, ...] = KOKORO_FILES,
+    unpacked: int = UNPACKED_BYTES,
+) -> int:
+    """The free space an install still needs, from what is on disk now. Finished and `.part`
+    files count against it, and so does an unfinished unpack, which every install deletes first.
+    With the server exe in place only the models are left."""
+    need = 1024**3
+    wanted = [(snapshot_dir(data_dir), files), (kokoro_snapshot_dir(data_dir), kokoro)]
+    if not is_regular_file(server_dir(data_dir) / SERVER_EXE):
+        need += unpacked
+        wanted.append((downloads_dir(data_dir), archives))
+    for folder, pins in wanted:
+        for pin in pins:
+            need += pin.size - present_bytes(folder / pin.name)
+            need -= present_bytes(folder / (pin.name + ".part"))
+    return need - _tree_bytes(partial_dir(data_dir))
+
+
+def remove_tree(path: Path) -> None:
+    """Delete `path` recursively. Refuses a reparse point or anything but a directory; a path
+    that is already gone is fine."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(
+        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
+    )
+    if reparse or not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"refusing to remove a reparse point or non-directory: {path}")
+    shutil.rmtree(path)
+
+
 def installed(data_dir: Path, files: tuple[PinnedFile, ...] = MODEL_FILES) -> bool:
     """Whether the server exe, the pinned model revision and its files are all in place."""
-    if not _is_regular_file(server_dir(data_dir) / SERVER_EXE):
+    if not is_regular_file(server_dir(data_dir) / SERVER_EXE):
         return False
     try:
         ref = (repo_dir(data_dir) / "refs" / "main").read_text(encoding="utf-8").strip()

@@ -21,6 +21,7 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from viki_agent import osfs
 from viki_agent.code.code_checkout import Checkout, checkout, in_progress
 from viki_agent.code.code_diff import diff_at
 from viki_agent.code.code_files import (
@@ -31,7 +32,7 @@ from viki_agent.code.code_files import (
     split_ref,
 )
 from viki_agent.code.code_git import CodeGit, StatusRecord, chunks, status_records
-from viki_agent.code.code_health import sync_base
+from viki_agent.code.code_health import STATUS_TIMEOUT_S, counted_base, sync_base
 from viki_agent.code.code_range import (
     _UNFILTERED,
     MAX_BLOB_BYTES,
@@ -153,7 +154,7 @@ def _on_disk(root: Path, path: str) -> tuple[os.stat_result | None, bool]:
     for part in path.split("/"):
         current = current / part
         try:
-            info = os.lstat(current)
+            info = os.lstat(osfs.long_path(current))
         except FileNotFoundError, NotADirectoryError:
             return None, False
         except OSError:
@@ -215,7 +216,9 @@ class CodeReview:
         with `only` exactly those of them that are changes, uncapped."""
         root = checkout.root
         raw = self._git.output(
-            root, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"
+            root,
+            *("status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"),
+            timeout=STATUS_TIMEOUT_S,
         )
         try:
             _, records = status_records(raw)
@@ -243,7 +246,9 @@ class CodeReview:
             if named is not None:
                 settled[path] = named
         rest = [path for path in paths if path not in settled]
-        head = self._head_entries(root, [path for path in paths if not path.endswith("/")])
+        head = tree_entries(
+            self._git, root, "HEAD", [path for path in paths if not path.endswith("/")]
+        )
         counts: dict[str, tuple[int, int] | None] = {}
         attributes: dict[str, str] = {}
         if rest:
@@ -349,29 +354,14 @@ class CodeReview:
                             found[path] = one
         return found
 
-    def _head_entries(self, root: Path, paths: list[str]) -> dict[str, TreeEntry]:
-        """The HEAD entries of `paths`. `ls-tree` descends into a folder when a path under it
-        is asked too, and then leaves the folder's own entry out, so a path that is a folder
-        of another asked path (a tree in HEAD replaced by a file on disk) waits for a later
-        round. The deepest paths go first, so each round asks at least one."""
-        found: dict[str, TreeEntry] = {}
-        while paths:
-            folders = {
-                "/".join(parts[:depth])
-                for parts in (path.split("/") for path in paths)
-                for depth in range(1, len(parts))
-            }
-            asked = [path for path in paths if path not in folders]
-            found.update(tree_entries(self._git, root, "HEAD", asked))
-            paths = [path for path in paths if path in folders]
-        return found
-
     def review(
         self, workspace_id: str, worktree_id: str | None, *, against_base: bool = False
     ) -> Review:
         """With `against_base` and a worktree, `integration` compares the worktree's head with
-        the folder's sync base (`sync_base`), and is None when that base or its commit is
-        unknown; otherwise with the folder's current branch."""
+        the folder's sync base (`sync_base`), or its local branch while the remote copy is not
+        here (`counted_base`), and is None when neither has a commit; otherwise with the folder's
+        current branch. `pull_request_url` needs the base's copy from the branch's own remote:
+        without it the host may have no such branch to open a pull request into."""
         remote_name: str | None = None
         state: RemoteState = "none"
         remote_oid: str | None = None
@@ -387,7 +377,7 @@ class CodeReview:
             # remote-tracking copy (`origin/main`), but the page needs the host's `main`.
             page_base: str | None = None
             if worktree_id is not None and against_base:
-                base = sync_base(self._git, found.folder)
+                base = counted_base(self._git, found.folder, sync_base(self._git, found.folder))
                 if base is not None and base.oid is not None:
                     integrated = integration(
                         self._git, found.folder, found.head_oid, base=(base.name, base.oid)
@@ -401,7 +391,10 @@ class CodeReview:
                 if remote is not None:
                     remote_name = remote.name
                     remote_oid = tracking_oid(self._git, found.root, remote.name, found.branch)
-                    if page_base is not None:
+                    if (
+                        page_base is not None
+                        and tracking_oid(self._git, found.root, remote.name, page_base) is not None
+                    ):
                         page = compare_url(remote.url, found.branch, page_base)
         return Review(
             workspace_id=workspace_id,
@@ -431,7 +424,7 @@ class CodeReview:
             raise CodeError("private_path")
         if integration and worktree_id is None:
             raise ValueError("an integration view needs a worktree")
-        with self._git.scope():  # one operation, as `review`
+        with self._git.scope():
             found = checkout(self._store, self._git, workspace_id, worktree_id)
             if integration:
                 # From the merge base, as the range's path list is: what the folder changed
@@ -462,7 +455,7 @@ def _read(
         text = read_at(root, path, max_bytes=max_bytes, on_read=on_read)
     except CodeError as refused:
         if refused.code not in _REFUSED_KINDS:
-            raise  # `unavailable`
+            raise
         return _REFUSED_KINDS[refused.code], None
     if text.reason is not None:
         return _READ_KINDS[text.reason], None

@@ -7,6 +7,7 @@ import {
   accountPicks,
   extraAccounts,
   looksAbsolute,
+  offersPick,
   PICKS_KEY,
   savedAccounts,
   withPick,
@@ -82,6 +83,26 @@ describe("accountPicking", () => {
     const store = { getSnapshot: () => snapshot(settingsFixture(), false) } as ShellStore;
     expect(accountPicking(store, snapshot(settingsFixture(), false))).toBeNull();
     expect(extraAccounts(null)).toEqual([]);
+  });
+
+  it("keeps a pick whose account is gone changeable once no extra account runs", async () => {
+    const base = settingsFixture();
+    const stored = (picks: Record<string, string>): SettingsView => ({
+      ...base,
+      effective: { ...base.effective, [PICKS_KEY]: JSON.stringify(picks) },
+    });
+    const shown = snapshot(stored({ [FOLDER]: WORK }), false);
+    const patch = vi.fn(async () => ({ ...base, command_id: "c", replayed: false }));
+    const store = { getSnapshot: () => shown, patch } as unknown as ShellStore;
+    const picking = accountPicking(store, shown);
+    if (picking === null) throw new Error("nothing on screen can change the pick");
+    expect(picking.accounts).toEqual([]);
+    expect(offersPick(picking, FOLDER)).toBe(true);
+    expect(offersPick(picking, "bot:x")).toBe(false);
+    await picking.choose(FOLDER, "default");
+    expect(patch).toHaveBeenCalledWith({ [PICKS_KEY]: "{}" });
+
+    expect(accountPicking(store, snapshot(stored({ [FOLDER]: "default" }), false))).toBeNull();
   });
 
   it("rebuilds the map from the newest document when it writes", async () => {

@@ -43,8 +43,10 @@ async def _until(flag: Callable[[], bool], timeout_s: float) -> None:
 
 
 async def test_windows_open_the_app_serves_and_the_last_exit_stops_it(tmp_path: Path) -> None:
-    if not launcher._port_free(config.HOST, config.PORT):
+    sock = launcher._listen(config.HOST, config.PORT)
+    if sock is None:
         pytest.skip(f"port {config.PORT} is in use (is VIKI Agent running?)")
+    sock.close()
     vault, home = tmp_path / "vault", tmp_path / "home"
     vault.mkdir()
     (home / "sessions").mkdir(parents=True)

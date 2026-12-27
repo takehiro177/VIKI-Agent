@@ -10,7 +10,21 @@ import {
   type VaultKnowledgeApi,
 } from "../../state/vaultKnowledgeApi";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { OPERATION_COPY, refusalText as operationRefusal } from "./NoteActions";
 import "./MemoryPanel.css";
+
+export const PROPOSALS_FULL =
+  "Proposals are full. Withdraw one you no longer need, then try again.";
+// Refusals a note operation meets too, which read as they do there.
+const NOTE_REFUSALS = [
+  "target_busy",
+  "parent_busy",
+  "stage_busy",
+  "publication_busy",
+  "read_only_target",
+  "path_too_long",
+  "overloaded",
+];
 
 // Inline copy, like `NoteActions`. A code not listed gets `GENERIC`, never the code itself.
 export const MEMORY_COPY: Record<string, string> = {
@@ -28,11 +42,35 @@ export const MEMORY_COPY: Record<string, string> = {
     "This vault needs recovery. Memory actions aren't available until recovery finishes.",
   unsupported_filesystem: "Memory actions aren't available on this vault's drive.",
   already_corrected: "This memory already has a saved correction.",
+  listing_incomplete:
+    "This vault has more memory files than can be read at once, so a correction saved earlier could be missed. Move old memories out of the memory folder, then try again.",
+  proposals_full: PROPOSALS_FULL,
+  ...Object.fromEntries(NOTE_REFUSALS.map((code) => [code, OPERATION_COPY[code] ?? ""])),
+};
+// Why a file under memory/ is not a memory record (`memory_record.py` `Invalid`); any other reason
+// is a refused read, which the line below the reason already says.
+const INVALID_COPY: Record<string, string> = {
+  too_large: "The file is too large.",
+  encoding: "The file's text can't be decoded.",
+  unclosed: "The block of fields at the top isn't closed.",
+  bad_line: "A line in the block of fields isn't in the expected form.",
+  unknown_key: "It has a field VIKI Agent doesn't know.",
+  duplicate_key: "A field appears twice.",
+  missing_key: "A required field is missing.",
+  bad_id: "Its id isn't valid or doesn't match the file name.",
+  bad_value: "A field has a value that isn't allowed.",
+  bad_time: "A date isn't valid.",
+  bad_sources: "Its list of sources isn't valid.",
+  bad_claim: "The memory's text is missing or isn't valid.",
 };
 // What to do next depends on whether this list offers Finish correction for the record.
 const FINISH_IT = "Use Finish correction to complete it.";
 const APPROVE_OR_RETIRE_IT = "Approve or retire that correction first.";
 const GENERIC = "Couldn't complete the action. Check the vault's status.";
+const UNANSWERED =
+  "No answer came, so this may already be done. Check the list, then try again if it isn't.";
+const PROPOSAL_UNANSWERED =
+  "No answer came. If the proposal was recorded, it waits under Needs you in the Chat view's right panel.";
 
 const STATE_LABEL: Record<MemoryState | "invalid", string> = {
   active: "Active",
@@ -68,10 +106,15 @@ const ACTION_LABEL: Record<Action, string> = {
   finish_correction: "Finish correction",
 };
 
-const refusalText = (failure: unknown): string =>
-  failure instanceof KnowledgeError ? (MEMORY_COPY[failure.code] ?? GENERIC) : GENERIC;
-const isStale = (failure: unknown): boolean =>
-  failure instanceof KnowledgeError && failure.code === "stale_revision";
+const refusalText = (failure: unknown): string => {
+  if (!(failure instanceof KnowledgeError)) return GENERIC;
+  // Its remedy differs by platform, so it is worded when it is shown.
+  if (failure.code === "read_only_target") return operationRefusal(failure.code);
+  return MEMORY_COPY[failure.code] ?? GENERIC;
+};
+/** No answer from the server, or none that can be read: what was asked may have been done. */
+const unanswered = (failure: unknown): boolean =>
+  !(failure instanceof KnowledgeError) || failure.code === "unavailable";
 const alreadySaved = (failure: unknown): boolean =>
   failure instanceof KnowledgeError && failure.code === "already_corrected";
 
@@ -87,6 +130,13 @@ function actionsFor(item: MemoryItem): Action[] {
   actions.push("retire", "correct");
   if (item.fields.scope === "personal") actions.push("narrow_scope");
   return actions;
+}
+
+/** Whether the record, read again, is as the action would have left it. */
+function applied(action: Exclude<Action, "correct">, item: MemoryItem): boolean {
+  if (action === "approve") return item.state === "active";
+  if (action === "narrow_scope") return item.fields.scope === "vault";
+  return item.state === "retired";
 }
 
 function whatItWrites(action: Action, item: MemoryItem): string {
@@ -127,6 +177,7 @@ function ConfirmDialog({
   reload,
   onAlreadySaved,
   restoreFocus,
+  onDirty,
 }: {
   api: VaultKnowledgeApi;
   workspaceId: string;
@@ -139,6 +190,7 @@ function ConfirmDialog({
   reload: () => Promise<MemoryListing | undefined>;
   onAlreadySaved: (memoryId: string) => void;
   restoreFocus: () => HTMLElement | null;
+  onDirty: (dirty: boolean) => void;
 }): ReactElement {
   const [claim, setClaim] = useState(item.claim);
   const [error, setError] = useState("");
@@ -153,11 +205,19 @@ function ConfirmDialog({
       live.current = false;
     };
   }, []);
+  const changed = action === "correct" && claim !== item.claim;
+  useEffect(() => {
+    onDirty(changed);
+    return () => onDirty(false);
+  }, [changed, onDirty]);
+  const dismiss = () => {
+    if (!changed || window.confirm("Discard your unsaved changes to this memory?")) onClose();
+  };
   useModalFocus({
     active: true,
     dialogRef,
     initialFocusRef: cancelRef,
-    onDismiss: onClose,
+    onDismiss: dismiss,
     restoreFocus,
   });
 
@@ -176,15 +236,15 @@ function ConfirmDialog({
     setError("");
     try {
       await api.patchMemory(workspaceId, item.fields.id, patch());
-      if (!live.current) return;
+      // The action ran whether or not the dialog is still open, so the panel hears of it.
       onDone();
-      onClose();
+      if (live.current) onClose();
     } catch (failure) {
       // A lost reply can mean either write succeeded, or the request never arrived.
       // Keep the draft while checking. The server also guards a retry against a late save.
       if (
         action === "correct" &&
-        (!(failure instanceof KnowledgeError) || (alreadySaved(failure) && claim !== item.claim))
+        (unanswered(failure) || (alreadySaved(failure) && claim !== item.claim))
       ) {
         const list = await reload();
         if (!live.current) return;
@@ -213,7 +273,17 @@ function ConfirmDialog({
         }
         return;
       }
-      if (action === "correct" || isStale(failure)) void reload();
+      if (action !== "correct" && unanswered(failure)) {
+        const list = await reload();
+        const record = list?.items.find((entry) => entry.fields.id === item.fields.id);
+        if (record && applied(action, record)) {
+          onDone();
+          if (live.current) onClose();
+        } else if (live.current) setError(UNANSWERED);
+        return;
+      }
+      // A refused action can have changed the record: Retire withdraws the approval first.
+      void reload();
       if (action === "correct" && alreadySaved(failure)) {
         onAlreadySaved(item.fields.id);
         if (live.current) onClose();
@@ -253,7 +323,7 @@ function ConfirmDialog({
         <p>{whatItWrites(action, item)}</p>
         {blockedReason || error ? <p role="alert">{blockedReason || error}</p> : null}
         <div className="memory-panel-buttons">
-          <button type="button" ref={cancelRef} className="btn txt sm" onClick={onClose}>
+          <button type="button" ref={cancelRef} className="btn txt sm" onClick={dismiss}>
             Cancel
           </button>
           <button
@@ -277,17 +347,26 @@ function Compose({
   isProtected,
   onDone,
   onPending,
+  reload,
+  onDirty,
 }: {
   api: VaultKnowledgeApi;
   workspaceId: string;
   revision: Revision;
   isProtected: boolean;
+  onDirty: (dirty: boolean) => void;
   onDone: () => void;
+  reload: () => Promise<MemoryListing | undefined>;
   onPending?: () => () => void;
 }): ReactElement {
   const [kind, setKind] = useState<MemoryKind>("owner");
   const [scope, setScope] = useState<MemoryScope>("vault");
   const [claim, setClaim] = useState("");
+  const typed = claim !== "";
+  useEffect(() => {
+    onDirty(typed);
+    return () => onDirty(false);
+  }, [typed, onDirty]);
   const [preview, setPreview] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -345,7 +424,10 @@ function Compose({
       commandId.current = null;
       onDone();
     } catch (failure) {
-      if (live.current) setError(refusalText(failure));
+      // A lost reply can follow a create that was written.
+      void reload();
+      const unheard = isProtected ? PROPOSAL_UNANSWERED : UNANSWERED;
+      if (live.current) setError(unanswered(failure) ? unheard : refusalText(failure));
     } finally {
       release?.();
       if (live.current) setBusy(false);
@@ -439,6 +521,8 @@ export interface MemoryPanelProps {
   protected: boolean;
   onDone: () => void;
   onPending?: () => () => void;
+  /** Whether a new memory or a correction holds text that nothing has saved. */
+  onDirty?: (dirty: boolean) => void;
 }
 
 export function MemoryPanel({
@@ -448,7 +532,15 @@ export function MemoryPanel({
   protected: isProtected,
   onDone,
   onPending,
+  onDirty,
 }: MemoryPanelProps): ReactElement {
+  const [composing, setComposing] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
+  const dirty = composing || correcting;
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
   const [listing, setListing] = useState<MemoryListing | null>(null);
   const [error, setError] = useState("");
   // A refusal that closed its dialog; a reload keeps it, the next action clears it.
@@ -463,22 +555,28 @@ export function MemoryPanel({
     };
   }, []);
 
+  const newestLoad = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++newestLoad.current;
+    const shown = () => live.current && mine === newestLoad.current;
     try {
       const result = await api.memories(workspaceId);
-      if (!live.current) return;
-      setListing(result);
-      setError("");
+      if (shown()) {
+        setListing(result);
+        setError("");
+      }
       return result;
     } catch (failure) {
-      if (live.current) setError(refusalText(failure));
+      if (shown()) setError(refusalText(failure));
     }
   }, [api, workspaceId]);
   useEffect(() => {
     void load();
   }, [load]);
 
+  // A dialog dismissed while its action ran still reports here; a closed panel tells nobody.
   const done = () => {
+    if (!live.current) return;
     void load();
     onDone();
   };
@@ -495,7 +593,7 @@ export function MemoryPanel({
       {error ? <p role="alert">{error}</p> : null}
       {savedCorrectionId ? <p role="alert">{refusalMessage()}</p> : null}
       {listing?.partial ? (
-        <p role="status">The list is partial. Not everything has been loaded yet.</p>
+        <p role="status">The list is partial. Some memory files aren't shown.</p>
       ) : null}
       {listing && listing.items.length === 0 && listing.invalid.length === 0 ? (
         <p>There are no memories yet.</p>
@@ -515,22 +613,23 @@ export function MemoryPanel({
                 This record's correction stopped partway through. The new record is already saved.
               </p>
             ) : null}
-            {isProtected
-              ? null
-              : actionsFor(item).map((action) => (
-                  <button
-                    key={action}
-                    type="button"
-                    className="btn txt sm"
-                    onClick={(event) => {
-                      trigger.current = event.currentTarget;
-                      setSavedCorrectionId(null);
-                      setPending({ item, action });
-                    }}
-                  >
-                    {ACTION_LABEL[action]}
-                  </button>
-                ))}
+            {actionsFor(item)
+              // A protected vault still takes the one action that writes nothing to it.
+              .filter((action) => !isProtected || (action === "approve" && recordsHashOnly(item)))
+              .map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  className="btn txt sm"
+                  onClick={(event) => {
+                    trigger.current = event.currentTarget;
+                    setSavedCorrectionId(null);
+                    setPending({ item, action });
+                  }}
+                >
+                  {ACTION_LABEL[action]}
+                </button>
+              ))}
           </li>
         ))}
         {listing?.invalid.map((item) => (
@@ -538,7 +637,7 @@ export function MemoryPanel({
             <p className="memory-panel-meta">
               {item.ref} · <strong data-state="invalid">{STATE_LABEL.invalid}</strong>
             </p>
-            <p>Reason: {item.reason}</p>
+            <p>Reason: {INVALID_COPY[item.reason] ?? "VIKI Agent couldn't read this file."}</p>
             {item.text === null ? (
               <p>The content can't be shown because reading it was refused.</p>
             ) : (
@@ -553,6 +652,8 @@ export function MemoryPanel({
         revision={revision}
         isProtected={isProtected}
         onDone={done}
+        reload={load}
+        onDirty={setComposing}
         {...(onPending ? { onPending } : {})}
       />
       {pending ? (
@@ -568,6 +669,7 @@ export function MemoryPanel({
           reload={load}
           onAlreadySaved={setSavedCorrectionId}
           restoreFocus={() => trigger.current}
+          onDirty={setCorrecting}
         />
       ) : null}
     </section>

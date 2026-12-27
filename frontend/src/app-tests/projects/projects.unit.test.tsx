@@ -227,7 +227,6 @@ const profileLaunchApi: ProfileLaunchApi = {
   },
 };
 
-/** One Kanban card in To do, the one the worktree names. */
 function vaultApi(): VaultApi {
   return {
     entries: vi.fn().mockResolvedValue({
@@ -492,7 +491,6 @@ test("AC-7: a worktree chat's Work tab shows its name, stage, main button and br
   // The card is about the worktree; the branch tree below it has its own main-checkout line.
   expect(slot.textContent).not.toContain("main checkout");
 
-  // The name opens the worktree's page in Projects.
   await click(within(slot).getByRole("button", { name: "fix-login" }));
   expect(screen.getByRole("region", { name: "fix-login" }).querySelector("h2")?.textContent).toBe(
     "fix-login",
@@ -581,7 +579,6 @@ test("New worktree opens a chat in the new tree with the first message unsent", 
   );
 });
 
-/** The worktree page of fix-login, opened from the tree. */
 async function openWorktreePage(): Promise<void> {
   await click(icons().getByRole("button", { name: "Projects" }));
   await click(
@@ -628,7 +625,7 @@ test("Remove worktree… answered with worktree_in_use says that refusal in its 
 
   expect(remove).toHaveBeenCalledTimes(1);
   const note = await screen.findByRole("alert");
-  expect(note.textContent).toBe("A chat runs there. Close it first.");
+  expect(note.textContent).toBe("A chat, check, preview or terminal is using it. Close it first.");
 });
 
 test("Remove worktree… for a Bot copy names the worktree and carries the Bot warning", async () => {
@@ -700,7 +697,113 @@ test("a made worktree whose chat cannot start says so and keeps the first messag
   const note = (await screen.findByRole("alert")).textContent ?? "";
   expect(note).toContain("The worktree add-search was made, but its chat did not start.");
   expect(note).toContain("The most sessions allowed at once are running.");
-  expect(note).toContain("Your first message: Add search to the header.");
+  // Looking at a project, or leaving to end another chat, keeps the message; so does a reload's
+  // question while it is there.
+  const project = within(screen.getByRole("navigation", { name: "Projects" }));
+  await click(project.getByRole("button", { name: "app" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await click(icons().getByRole("button", { name: "Chat" }));
+  await click(icons().getByRole("button", { name: "Projects" }));
+  expect(screen.getByText(KEPT)).toBeTruthy();
+  expect(reloadIsStopped()).toBe(true);
+  await click(within(screen.getByText(KEPT)).getByRole("button", { name: "Dismiss" }));
+  expect(reloadIsStopped()).toBe(false);
+});
+
+const KEPT = /Your first message: Add search to the header\./;
+
+function reloadIsStopped(): boolean {
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  return leaving.defaultPrevented;
+}
+
+test.each(["create", "record"] as const)(
+  "leaving Projects while %s runs keeps New worktree's first message there until dismissed",
+  async (step) => {
+    const made = { ...worktree, worktree_id: NEW_ID, name: "add-search", card: null };
+    let finish = () => {};
+    const held = <T,>(value: T) =>
+      new Promise<T>((resolve) => {
+        finish = () => resolve(value);
+      });
+    const { viki } = mount(
+      {},
+      {
+        overrides: {
+          create: async () => (step === "create" ? held(made) : made),
+          record: async (root) => (step === "record" ? held(root) : root),
+        },
+      },
+    );
+    const newSession = vi.spyOn(viki.actions, "newSession");
+    await settled();
+    await createAddSearch("Add search to the header.");
+    await click(icons().getByRole("button", { name: "Chat" }));
+    await act(async () => finish());
+    await settled();
+    expect(newSession).not.toHaveBeenCalled();
+    expect(icons().getByRole("button", { name: "Chat" }).getAttribute("aria-current")).toBe("page");
+    // Another page in between and a look at the new worktree do not take it away.
+    await openChat(VAULT_SESSION);
+    await openWorktreePage();
+    const note = screen.getByText(KEPT);
+    await click(within(note).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(KEPT)).toBeNull();
+  },
+);
+
+test("a chat still being recorded does not open over a New worktree form opened meanwhile", async () => {
+  let finish = () => {};
+  const { viki } = mount(
+    {},
+    {
+      overrides: {
+        record: (root) =>
+          new Promise((resolve) => {
+            finish = () => resolve(root);
+          }),
+      },
+    },
+  );
+  const newSession = vi.spyOn(viki.actions, "newSession");
+  await settled();
+  await createAddSearch("Add search to the header.");
+  await typeInNewForm();
+  await act(async () => finish());
+  await settled();
+  expect(newSession).not.toHaveBeenCalled();
+  expect(screen.getByLabelText<HTMLInputElement>("Purpose").value).toBe("The next one");
+  expect(screen.getByText(KEPT)).toBeTruthy();
+});
+
+/** Opens New worktree again and types a purpose in it. */
+async function typeInNewForm(): Promise<void> {
+  const head = document.querySelector(".projects-tree-pane .page-actions") as HTMLElement;
+  await click(within(head).getByRole("button", { name: "New worktree" }));
+  fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "The next one" } });
+}
+
+test("a worktree whose chat is refused after the user left Projects keeps its first message", async () => {
+  let refuse = () => {};
+  mount(
+    {},
+    {
+      overrides: {
+        record: () =>
+          new Promise((_, reject) => {
+            refuse = () => reject(new RootsApiError("too_many_sessions"));
+          }),
+      },
+    },
+  );
+  await settled();
+  await createAddSearch("Add search to the header.");
+  await click(icons().getByRole("button", { name: "Chat" }));
+  await act(async () => refuse());
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  expect(screen.getByText(KEPT)).toBeTruthy();
 });
 
 test("a worktree chat's Files tab holds its project's folder", async () => {
@@ -737,10 +840,139 @@ test("a removal answered after the user left Projects leaves no note behind", as
   });
   await settled();
   await click(icons().getByRole("button", { name: "Projects" }));
-  expect(screen.queryByText("Removed the worktree. The branch viki/fix-login stays.")).toBeNull();
+  expect(
+    screen.queryByText(
+      "Removed the worktree, and its scratch folder, if it had one, unless a program still had it open. The branch viki/fix-login stays.",
+    ),
+  ).toBeNull();
 });
 
-/** The project page of "app", opened from the tree. */
+test("a removal refused after the user left Projects says so where the user is", async () => {
+  const answer = Promise.withResolvers<RemovalJson>();
+  mount({}, { overrides: { remove: () => answer.promise } });
+  await settled();
+  await openWorktreePage();
+  await pressRemove();
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await click(icons().getByRole("button", { name: "Chat" }));
+  await act(async () =>
+    answer.resolve({ worktree, outcome: "kept", reason: "in_progress", changes: null }),
+  );
+  await settled();
+  expect(
+    screen.getByText("Kept the worktree. A merge, rebase, cherry-pick or revert is in progress."),
+  ).toBeTruthy();
+});
+
+test("a Clean up that fails after the user left Projects says so where the user is", async () => {
+  const merged = {
+    worktree_id: WORKTREE_ID,
+    action: "remove" as const,
+    reason: "merged" as const,
+    idle_since: null,
+    eligible_at: null,
+    bytes: null,
+  };
+  const answer = Promise.withResolvers<typeof merged>();
+  mount(
+    {},
+    { overrides: { cleanup: vi.fn(async () => [merged]), done: vi.fn(() => answer.promise) } },
+  );
+  await settled();
+  await openWorktreePage();
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "Clean up" }));
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Clean up" }));
+  await click(icons().getByRole("button", { name: "Chat" }));
+  await act(async () => answer.reject(new DOMException("aborted", "AbortError")));
+  await settled();
+  expect(screen.getByText(t("projects.done.no_answer"))).toBeTruthy();
+});
+
+/** A second worktree of "app", for a user who moves on while the first one goes. */
+const DARK: WorktreeJson = {
+  ...worktree,
+  worktree_id: NEW_ID,
+  branch: "viki/dark-mode",
+  name: "dark-mode",
+  path: "C:/home/me/work/app/dark-mode",
+  card: null,
+};
+
+test("a worktree removed after the user opened another one leaves that page alone", async () => {
+  const answer = Promise.withResolvers<RemovalJson>();
+  mount(
+    {},
+    {
+      overrides: {
+        remove: () => answer.promise,
+        worktrees: async () => ({ worktrees: [worktree, DARK], truncated: false }),
+      },
+    },
+  );
+  await settled();
+  await openWorktreePage();
+  await pressRemove();
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await click(
+    within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", {
+      name: "dark-mode",
+    }),
+  );
+  const page = screen.getByRole("region", { name: "dark-mode" });
+  await act(async () =>
+    answer.resolve({
+      worktree: { ...worktree, state: "removed" },
+      outcome: "removed",
+      reason: null,
+      changes: null,
+    }),
+  );
+  await settled();
+  expect(screen.getByText(/The branch viki\/fix-login stays\./)).toBeTruthy();
+  // The same element: a page drawn again would have lost a commit message typed there.
+  expect(screen.getByRole("region", { name: "dark-mode" })).toBe(page);
+});
+
+test("a dialog left open by a move out of Projects is gone on the next visit", async () => {
+  mount();
+  await settled();
+  await openWorktreePage();
+  const chat = icons().getByRole("button", { name: "Chat" });
+  const projects = icons().getByRole("button", { name: "Projects" });
+  await pressRemove();
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  await click(chat);
+  await click(projects);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+test.each(["New chat", "Start chat"])("a refused %s on a worktree says why", async (name) => {
+  const record = vi.fn(async () => {
+    throw new RootsApiError("too_many_sessions");
+  });
+  mount(
+    {},
+    {
+      tree: { ...worktree, card: null },
+      overrides: {
+        record: record as RootsApi["record"],
+        roots: async () => ({ roots: [], truncated: false }),
+      },
+    },
+  );
+  await settled();
+  await openWorktreePage();
+  const where =
+    name === "New chat"
+      ? screen.getByRole("region", { name: "fix-login" })
+      : screen.getByRole("navigation", { name: "Projects" });
+  await click(within(where).getByRole("button", { name }));
+  expect(record).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").textContent).toBe(t("worktrees.refusal.too_many_sessions"));
+});
+
 async function openProjectPage(): Promise<HTMLElement> {
   await click(icons().getByRole("button", { name: "Projects" }));
   await click(
@@ -751,7 +983,6 @@ async function openProjectPage(): Promise<HTMLElement> {
   return screen.getByRole("region", { name: "app" });
 }
 
-/** Starts `id` with the session facts a chat's header reads (`code_copy`, `additional_folders`). */
 function startWith(
   socket: FakeSocket,
   id: string,
@@ -788,7 +1019,6 @@ function startWith(
   );
 }
 
-/** The chat header's place chip, by its visible words. */
 const placeChip = (text: string | RegExp) =>
   screen
     .getAllByRole("button")
@@ -945,6 +1175,12 @@ test("AC-3: Add project… opens its dialog over Projects", async () => {
   );
   await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog", { name: "Add project…" })).toBeNull();
+
+  // Left open by a move out of Projects, it is gone on the next visit too.
+  await click(screen.getByRole("button", { name: "Add project…" }));
+  await click(icons().getByRole("button", { name: "Chat" }));
+  await click(icons().getByRole("button", { name: "Projects" }));
+  expect(screen.queryByRole("dialog", { name: "Add project…" })).toBeNull();
 });
 
 function alsoInProjects() {
@@ -999,6 +1235,48 @@ async function createAlsoIn() {
   await click(within(dialog).getByRole("button", { name: "Create worktree" }));
   await settled();
 }
+
+test("leaving Projects while Also in runs keeps the first message there", async () => {
+  const { startTask, overrides, extra } = alsoInProjects();
+  const make = startTask.getMockImplementation();
+  if (!make) throw new Error("no Also in answer");
+  let finish = () => {};
+  startTask.mockImplementationOnce(async (body) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return make(body);
+  });
+  mount({}, { overrides }, { extra });
+  await createAlsoIn();
+  await click(icons().getByRole("button", { name: "Chat" }));
+  await act(async () => finish());
+  await settled();
+  await click(icons().getByRole("button", { name: "Projects" }));
+  expect(screen.getByText(/Your first message: Add search everywhere\./)).toBeTruthy();
+});
+
+test("Also in that ends while New worktree is open again leaves that form alone", async () => {
+  const { startTask, overrides, extra } = alsoInProjects();
+  const make = startTask.getMockImplementation();
+  if (!make) throw new Error("no Also in answer");
+  let finish = () => {};
+  startTask.mockImplementationOnce(async (body) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return make(body);
+  });
+  const { viki } = mount({}, { overrides }, { extra });
+  const newSession = vi.spyOn(viki.actions, "newSession");
+  await createAlsoIn();
+  await typeInNewForm();
+  await act(async () => finish());
+  await settled();
+  expect(newSession).not.toHaveBeenCalled();
+  expect(screen.getByLabelText<HTMLInputElement>("Purpose").value).toBe("The next one");
+  expect(screen.getByText(/Your first message: Add search everywhere\./)).toBeTruthy();
+});
 
 test("AC-4: Also in makes the worktree in every ticked project and opens one chat with the draft", async () => {
   const { startTask, overrides, extra } = alsoInProjects();
@@ -1186,6 +1464,7 @@ test("worktree creation that finishes after a tab switch cannot send or move foc
   expect(socket.sent.some((item) => item.type === "session.open")).toBe(false);
   await click(screen.getByRole("tab", { name: /^Draft 1 app › chat-/ }));
   expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Keep this pending");
+  expect(screen.getByRole("alert").textContent).toContain("This message was not sent");
   await click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(durable.submissions).toHaveLength(1));
   expect(startTask).toHaveBeenCalledTimes(1);
@@ -1628,7 +1907,6 @@ test("Also in's Retry after a chat slot was freed starts the task once", async (
   expect(startTask).toHaveBeenCalledTimes(1);
 });
 
-/** The ⋯ More menu's items on fix-login's worktree page. */
 async function moreItems(): Promise<string[]> {
   await openWorktreePage();
   focusSkipsInert();
@@ -1899,13 +2177,16 @@ test("AC-16: a tree row's Push 2 commits opens that worktree's page and pushes n
 });
 
 /** Opens New worktree from the tree's head and creates "add-search" from the default start. */
-async function createAddSearch(): Promise<void> {
+async function createAddSearch(firstMessage = ""): Promise<void> {
   await click(icons().getByRole("button", { name: "Projects" }));
   await settled();
   const head = document.querySelector(".projects-tree-pane .page-actions") as HTMLElement;
   await click(within(head).getByRole("button", { name: "New worktree" }));
   const dialog = screen.getByRole("dialog", { name: "New worktree" });
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "add-search" } });
+  fireEvent.change(within(dialog).getByLabelText("First message (not sent)"), {
+    target: { value: firstMessage },
+  });
   await click(within(dialog).getByRole("button", { name: "Create worktree" }));
   await settled();
 }
@@ -2047,7 +2328,6 @@ test("AC-13: main.tsx makes the pull request writes client once and hands it to 
 
 const CLEAN_REMOTE = { name: "origin", state: "ready", ahead: 0, behind: 0 } as const;
 
-/** App with git health, a pulls client answering `pull` and a scripted writes client. */
 function mountWithPull(pull: PullJson | null, row: HealthWorktreeJson = healthRow()) {
   const sync = syncApi(row);
   const pulls = fakePullsApi(WORKTREE_ID, pull);
@@ -2077,6 +2357,55 @@ test("AC-13: a tree row's Merge #41 opens the worktree page and merges nothing y
 
   expect(within(worktreePage()).getByRole("button", { name: "Merge #41" })).toBeTruthy();
   expect(prActions.merge).not.toHaveBeenCalled();
+});
+
+test("Clean up from the tree on the open worktree page lands on its project's page", async () => {
+  const merged = {
+    worktree_id: WORKTREE_ID,
+    action: "remove" as const,
+    reason: "merged" as const,
+    idle_since: null,
+    eligible_at: null,
+    bytes: null,
+  };
+  mount(
+    {},
+    { overrides: { cleanup: vi.fn(async () => [merged]), done: vi.fn(async () => merged) } },
+  );
+  await settled();
+  await openWorktreePage();
+  await settled();
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+
+  await click(within(tree).getByRole("button", { name: "Clean up" }));
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Clean up" }));
+
+  expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
+  expect(screen.getByRole("region", { name: "app" })).toBeTruthy();
+});
+
+test("a Clean up from the tree whose answer never came lands where the list then says", async () => {
+  const merged = {
+    worktree_id: WORKTREE_ID,
+    action: "remove" as const,
+    reason: "merged" as const,
+    idle_since: null,
+    eligible_at: null,
+    bytes: null,
+  };
+  const lost = vi.fn().mockRejectedValue(new DOMException("aborted", "AbortError"));
+  const { roots } = mount({}, { overrides: { cleanup: vi.fn(async () => [merged]), done: lost } });
+  await settled();
+  await openWorktreePage();
+  await settled();
+  roots.worktrees = async () => ({ worktrees: [], truncated: false });
+  const tree = screen.getByRole("navigation", { name: "Projects" });
+  await click(within(tree).getByRole("button", { name: "Clean up" }));
+  await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Clean up" }));
+
+  expect(screen.getByText(/^The answer did not arrive\./)).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
+  expect(screen.getByRole("region", { name: "app" })).toBeTruthy();
 });
 
 test("AC-13: the Merge confirm names the PR and commit, and sends that commit", async () => {
@@ -2134,7 +2463,7 @@ test("AC-13: Merge answered merged with cleanup remove lands on the project with
   expect(screen.queryByRole("region", { name: "fix-login" })).toBeNull();
   expect(screen.getByRole("region", { name: "app" }).querySelector("h2")?.textContent).toBe("app");
   expect(document.querySelector(".projects-note")?.textContent).toBe(
-    "The worktree and its ignored files are removed.",
+    "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted too, unless a program still had it open.",
   );
   // The project's pull requests are read again after the write.
   await waitFor(() => expect(pulls.api.project.mock.calls.length).toBeGreaterThan(reads));

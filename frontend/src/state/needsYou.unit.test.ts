@@ -137,8 +137,6 @@ function baseInput(
   };
 }
 
-// --- threads: active vault, paused and noted ----------------------------------------------------
-
 test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.verifierFailed"] as const)(
   "threadNeedsAnswer is true for a paused thread noted %s",
   (note) => {
@@ -252,8 +250,6 @@ test("bot is null when noteBot is unset", () => {
   const result = needsYou(baseInput({ workspaceId: "ws-1", threads: [paused] }));
   expect(result.rows[0]).toMatchObject({ kind: "thread", bot: null });
 });
-
-// --- proposals: attention filter ----------------------------------------------------------------
 
 test("proposals with attention become rows; without attention they do not", () => {
   const shown = vaultProposal({ id: "p-shown", attention: true });
@@ -409,8 +405,6 @@ test("an open change item counts in Needs you the same as other open proposals; 
   ]);
   expect(result.rows.length).toBe(1);
 });
-
-// --- order, keys and count ----------------------------------------------------------------------
 
 test("rows are ordered threads, then proposals, both counted together", () => {
   const proposal = vaultProposal({ attention: true });

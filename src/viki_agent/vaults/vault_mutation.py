@@ -36,7 +36,13 @@ from typing import Any, Literal
 from viki_agent import osfs
 from viki_agent.code.code_files import CodeError, is_private, split_ref
 from viki_agent.domain import Workspace
-from viki_agent.vaults.vault import BACKUP_PREFIX, STAGE_PREFIX, excluded_part, is_bot_memory_ref
+from viki_agent.vaults.vault import (
+    BACKUP_PREFIX,
+    STAGE_PREFIX,
+    _unsafe_name,
+    excluded_part,
+    is_bot_memory_ref,
+)
 from viki_agent.workspaces import chain_has_reparse, root_key
 
 logger = logging.getLogger(__name__)
@@ -63,11 +69,16 @@ _MAX_NAME_BYTES = 510
 
 
 class MutationError(RuntimeError):
-    """A typed, path-free mutation failure safe to map at a service boundary."""
+    """A typed, path-free mutation failure safe to map at a service boundary.
 
-    def __init__(self, code: str, *, stage_retained: bool = False) -> None:
+    `disk_name` is set on the conflict of a note renamed only in letter case: its name on disk."""
+
+    def __init__(
+        self, code: str, *, stage_retained: bool = False, disk_name: str | None = None
+    ) -> None:
         self.code = code
         self.stage_retained = stage_retained
+        self.disk_name = disk_name
         super().__init__(code)
 
 
@@ -452,14 +463,23 @@ class VaultPublication:
                     # Windows the folder's own listing is asked too, since the kernel's path
                     # for a descriptor may carry the lookup's spelling. An instruction file
                     # keeps its own refusal; any other note or file renamed by letter case
-                    # since it was read (another program's rename) is a conflict.
-                    if _final_leaf(target_handle) != parts[-1] or (
+                    # since it was read (another program's rename) is a conflict that says
+                    # its new name, so the save can be sent again under it.
+                    leaf = _final_leaf(target_handle)
+                    if leaf != parts[-1] or (
                         sys.platform != "win32"
                         and not _listed_as(parent_handle, target_handle, parts[-1])
                     ):
                         if staged.root.kind == "instructions":
                             raise MutationError("excluded_path", stage_retained=True)
-                        raise MutationError("conflict", stage_retained=True)
+                        respelled = (
+                            leaf is not None
+                            and leaf != parts[-1]
+                            and leaf.casefold() == parts[-1].casefold()
+                        )
+                        raise MutationError(
+                            "conflict", stage_retained=True, disk_name=leaf if respelled else None
+                        )
                     if old.sha256 != expected_sha256:
                         raise MutationError("conflict", stage_retained=True)
                     _carry_mode(stage_handle, target_handle)
@@ -611,11 +631,7 @@ class VaultPublication:
             _validate_leaf(part)
             if excluded_part(part, write=True):
                 raise MutationError("excluded_path")
-            if (
-                ntpath.isreserved(part)
-                or len(part.encode("utf-16-le", "surrogatepass")) > _MAX_NAME_BYTES
-                or _posix_cannot_hold(part)
-            ):
+            if _refused_name(part):
                 raise MutationError("invalid_ref")
         # Each folder is longer than the one above it, so the deepest is the one to check, and
         # only when some folder of the chain is missing (this call would create the deepest).
@@ -637,7 +653,6 @@ class VaultPublication:
                 except OSError as exc:
                     raise MutationError("folder_create_failed") from exc
                 created.append(PurePosixPath(*chain).as_posix())
-        # Verify the chain a write will travel, end to end, through handles.
         with _guard_parent(root, parent_parts):
             pass
         return tuple(created)
@@ -799,12 +814,10 @@ def _refuse_instructions(root: OrdinaryMutationRoot) -> None:
         raise MutationError("invalid_ref")
 
 
-def _require_readable(
-    root: OrdinaryMutationRoot, parts: tuple[str, ...], *, folder: bool = False
-) -> None:
-    """Refuse `path_too_long` for a destination a plain-path reader could not open (a folder:
-    could not create), so no write lands where the app cannot read it back."""
-    if not osfs.readable_path(root.path.joinpath(*parts), folder=folder):
+def _require_readable(root: OrdinaryMutationRoot, parts: tuple[str, ...]) -> None:
+    """Refuse `path_too_long` for a destination a plain-path reader could not open, so no write
+    lands where the app cannot read it back."""
+    if not osfs.readable_path(root.path.joinpath(*parts)):
         raise MutationError("path_too_long")
 
 
@@ -906,12 +919,7 @@ def code_ref(ref: str) -> tuple[str, ...]:
         parts = split_ref(ref)
     except CodeError:
         raise MutationError("invalid_ref") from None
-    if any(
-        ntpath.isreserved(part)
-        or len(part.encode("utf-16-le", "surrogatepass")) > _MAX_NAME_BYTES
-        or _posix_cannot_hold(part)
-        for part in parts
-    ):
+    if any(_refused_name(part) for part in parts):
         raise MutationError("invalid_ref")
     if is_private(parts) or any(
         part.casefold().startswith((STAGE_PREFIX, BACKUP_PREFIX)) for part in parts
@@ -955,12 +963,7 @@ def _safe_ref(ref: str, *, suffixes: frozenset[str] = _NOTE_SUFFIXES) -> tuple[s
     if any(excluded_part(part, write=True) for part in parts):
         raise MutationError("excluded_path")
     if (
-        any(
-            ntpath.isreserved(part)
-            or len(part.encode("utf-16-le", "surrogatepass")) > _MAX_NAME_BYTES
-            or _posix_cannot_hold(part)
-            for part in parts
-        )
+        any(_refused_name(part) for part in parts)
         # The reader's own suffix rule, so a save never creates a note the reader hides.
         or PurePosixPath(parts[-1]).suffix.casefold() not in suffixes
     ):
@@ -968,15 +971,16 @@ def _safe_ref(ref: str, *, suffixes: frozenset[str] = _NOTE_SUFFIXES) -> tuple[s
     return parts
 
 
-def _posix_cannot_hold(part: str) -> bool:
-    """Off Windows, whether `part` is not strict UTF-8 (a lone surrogate) or is longer than
-    NAME_MAX, 255 bytes. Windows counts UTF-16 units instead, against `_MAX_NAME_BYTES`."""
-    if sys.platform == "win32":
-        return False
-    try:
-        return len(part.encode("utf-8")) > 255
-    except UnicodeEncodeError:
-        return True
+def _refused_name(part: str) -> bool:
+    """Whether no write may use the name `part`: one the reader hides (a lone surrogate), one
+    Win32 reserves, or one too long, by `_MAX_NAME_BYTES` on every OS and off Windows also by
+    NAME_MAX, 255 UTF-8 bytes."""
+    return (
+        _unsafe_name(part)
+        or ntpath.isreserved(part)
+        or len(part.encode("utf-16-le")) > _MAX_NAME_BYTES
+        or (sys.platform != "win32" and len(part.encode("utf-8")) > 255)
+    )
 
 
 def _path_resource(root: OrdinaryMutationRoot, parts: tuple[str, ...]) -> _Resource:
@@ -1259,9 +1263,6 @@ if sys.platform == "win32":
     _ERROR_FILE_EXISTS = 80
     _ERROR_ALREADY_EXISTS = 183
     _FILE_BEGIN = 0
-    _FILE_RENAME_INFO_EX = 22
-    _FILE_RENAME_REPLACE_IF_EXISTS = 0x1
-    _FILE_RENAME_POSIX_SEMANTICS = 0x2
     _FILE_DISPOSITION_INFO_EX = 21
     _FILE_DISPOSITION_DELETE = 0x1
     _FILE_DISPOSITION_POSIX_SEMANTICS = 0x2
@@ -1354,14 +1355,6 @@ if sys.platform == "win32":
         wintypes.ULONG,
     )
     _RtlNtStatusToDosError = _nt_fn("RtlNtStatusToDosError", wintypes.ULONG, ctypes.c_long)
-
-    class _FileRenameInfo(ctypes.Structure):
-        _fields_ = [
-            ("Flags", wintypes.DWORD),
-            ("RootDirectory", wintypes.HANDLE),
-            ("FileNameLength", wintypes.DWORD),
-            ("FileName", wintypes.WCHAR * 1),
-        ]
 
     def _open_file(
         path: Path,
@@ -1628,18 +1621,19 @@ if sys.platform == "win32":
             _CloseHandle(handle)
             raise
 
+    def read_only_file(info: os.stat_result) -> bool:
+        """Whether `_open_target` refuses the file `info` describes as `read_only_target`."""
+        return bool(info.st_file_attributes & _FILE_ATTRIBUTE_READONLY)
+
     def _open_target(parent_handle: int, parent: Path, name: str) -> tuple[int, FileFingerprint]:
-        try:
-            handle = _open_relative(
-                parent_handle,
-                name,
-                _FILE_READ_DATA | _FILE_READ_ATTRIBUTES | _DELETE | _SYNCHRONIZE,
-                _FILE_SHARE_READ,
-                directory=False,
-                missing_code="missing_target",
-            )
-        except MutationError:
-            raise
+        handle = _open_relative(
+            parent_handle,
+            name,
+            _FILE_READ_DATA | _FILE_READ_ATTRIBUTES | _DELETE | _SYNCHRONIZE,
+            _FILE_SHARE_READ,
+            directory=False,
+            missing_code="missing_target",
+        )
         try:
             # A short-name leaf opens another file than the one the name check saw.
             if not same_final_path(handle, str(parent / name)):
@@ -1768,24 +1762,6 @@ if sys.platform == "win32":
         if not _SetFilePointerEx(handle, 0, ctypes.byref(position), _FILE_BEGIN):
             raise ctypes.WinError(ctypes.get_last_error(), "SetFilePointerEx")
         return digest.hexdigest()
-
-    def _rename_handle(handle: int, target: Path, *, replace: bool) -> None:
-        encoded = str(target).encode("utf-16-le")
-        # Microsoft examples allocate sizeof(FILE_RENAME_INFO) plus the variable name.  The name
-        # begins at its field offset; retaining the structure's tail padding is required on x64.
-        size = ctypes.sizeof(_FileRenameInfo) + len(encoded)
-        buffer = ctypes.create_string_buffer(size)
-        info = _FileRenameInfo.from_buffer(buffer)
-        info.Flags = _FILE_RENAME_REPLACE_IF_EXISTS | _FILE_RENAME_POSIX_SEMANTICS if replace else 0
-        info.RootDirectory = None
-        info.FileNameLength = len(encoded)
-        ctypes.memmove(
-            ctypes.addressof(buffer) + _FileRenameInfo.FileName.offset, encoded, len(encoded)
-        )
-        if not _SetFileInformationByHandle(
-            handle, _FILE_RENAME_INFO_EX, buffer, ctypes.sizeof(buffer)
-        ):
-            raise ctypes.WinError(ctypes.get_last_error(), "SetFileInformationByHandle rename")
 
     @contextmanager
     def _guard_parent(
@@ -2029,6 +2005,16 @@ else:
             _CloseHandle(handle)
             raise
 
+    def read_only_file(info: os.stat_result) -> bool:
+        """Whether `_open_target` refuses the file `info` describes as `read_only_target`. A
+        replace swaps in a new file: another user's note, a mode without owner write or a macOS
+        lock would lose its protection."""
+        return (
+            info.st_uid != os.geteuid()
+            or not info.st_mode & stat.S_IWUSR
+            or (sys.platform == "darwin" and bool(info.st_flags & _LOCKED_FLAGS))
+        )
+
     def _open_target(
         parent_handle: int, parent: Path, name: str
     ) -> tuple[FileHandle, FileFingerprint]:
@@ -2038,14 +2024,7 @@ else:
         try:
             if not same_final_path(handle, str(parent / name)):
                 raise MutationError("excluded_path", stage_retained=True)
-            # A replace swaps in a new file: another user's note, a mode without owner write or
-            # a macOS lock would lose its protection, so they refuse.
-            info = os.fstat(handle.fd)
-            if (
-                info.st_uid != os.geteuid()
-                or not info.st_mode & stat.S_IWUSR
-                or (sys.platform == "darwin" and info.st_flags & _LOCKED_FLAGS)
-            ):
+            if read_only_file(os.fstat(handle.fd)):
                 raise MutationError("read_only_target", stage_retained=True)
             return handle, _fingerprint_handle(handle, unsafe_code="unsafe_target")
         except BaseException:

@@ -376,10 +376,10 @@ first line. Select one to open that chat.
 ## Supported agents
 
 Choose **Claude Code** or **Codex** beside the message box in a new chat. Both use the same
-conversation view, vault and project controls, and tool activity. To take recent messages to the other
-agent, open the agent menu in an existing chat and choose **Continue with Codex** or
-**Continue with Claude Code**. Your next send includes up to six recent exchanges as context.
-Your draft stays unchanged and you continue in the same tab.
+conversation view, vault and project controls, and tool activity. To change agents in a chat, open
+the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. It stays one
+chat: each reply shows which agent wrote it, and the next agent gets what it has not seen. Your
+draft stays unchanged.
 
 In a terminal tab, you can start your shell or any of these 19 installed coding agents.
 
@@ -394,7 +394,7 @@ In a terminal tab, you can start your shell or any of these 19 installed coding 
   <a href="https://github.com/block/goose"><kbd><img src="frontend/public/logos/agents/goose.png" alt="" width="16" height="16" valign="middle" /> Goose</kbd></a> &nbsp;
   <a href="https://ampcode.com"><kbd><img src="frontend/public/logos/agents/amp.svg" alt="" width="16" height="16" valign="middle" /> Amp</kbd></a> &nbsp;
   <a href="https://github.com/QwenLM/qwen-code"><kbd><img src="frontend/public/logos/agents/qwen.png" alt="" width="16" height="16" valign="middle" /> Qwen Code</kbd></a> &nbsp;
-  <a href="https://github.com/MoonshotAI/kimi-cli"><kbd><img src="frontend/public/logos/agents/kimi.png" alt="" width="16" height="16" valign="middle" /> Kimi Code</kbd></a> &nbsp;
+  <a href="https://github.com/MoonshotAI/kimi-code"><kbd><img src="frontend/public/logos/agents/kimi.png" alt="" width="16" height="16" valign="middle" /> Kimi Code</kbd></a> &nbsp;
   <a href="https://github.com/charmbracelet/crush"><kbd><img src="frontend/public/logos/agents/crush.png" alt="" width="16" height="16" valign="middle" /> Crush</kbd></a> &nbsp;
   <a href="https://cline.bot"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="frontend/public/logos/agents/cline-dark.svg"><img src="frontend/public/logos/agents/cline.svg" alt="" width="16" height="16" valign="middle" /></picture> Cline</kbd></a> &nbsp;
   <a href="https://www.augmentcode.com"><kbd><img src="frontend/public/logos/agents/auggie.svg" alt="" width="16" height="16" valign="middle" /> Auggie</kbd></a> &nbsp;

@@ -93,9 +93,6 @@ def _code(err: pytest.ExceptionInfo[RoutineError]) -> str:
     return err.value.code
 
 
-# --- _uuid ---
-
-
 def test_uuid_accepts_canonical_lowercase() -> None:
     assert _uuid(PROFILE_ID) == PROFILE_ID
 
@@ -108,9 +105,6 @@ def test_uuid_refuses_everything_else(value: object) -> None:
     with pytest.raises(RoutineError) as err:
         _uuid(value)
     assert _code(err) == "invalid_id"
-
-
-# --- stamp / parse_stamp ---
 
 
 def test_stamp_is_the_store_form() -> None:
@@ -140,9 +134,6 @@ def test_parse_stamp_refuses(value: object) -> None:
         routines.parse_stamp(value)
 
 
-# --- parse_schedule: shape ---
-
-
 @pytest.mark.parametrize("raw", [None, [], "manual", {**_manual_schedule(), "extra": 1}])
 def test_parse_schedule_refuses_bad_shape(raw: object) -> None:
     with pytest.raises(RoutineError) as err:
@@ -165,9 +156,6 @@ def test_parse_schedule_refuses_bad_kind(kind: object) -> None:
     assert _code(err) == "invalid_schedule"
 
 
-# --- parse_schedule: manual ---
-
-
 def test_parse_schedule_accepts_manual() -> None:
     assert parse_schedule(_manual_schedule()) == _manual_schedule()
 
@@ -186,9 +174,6 @@ def test_parse_schedule_manual_refuses_extra_fields(overrides: dict[str, Any]) -
     with pytest.raises(RoutineError) as err:
         parse_schedule({**_manual_schedule(), **overrides})
     assert _code(err) == "invalid_schedule"
-
-
-# --- parse_schedule: times ---
 
 
 @pytest.mark.parametrize("times", [["00:00"], ["09:00", "10:00", "11:00", "23:59"]])
@@ -223,9 +208,6 @@ def test_parse_schedule_daily_requires_empty_days() -> None:
     assert _code(err) == "invalid_schedule"
 
 
-# --- parse_schedule: days ---
-
-
 @pytest.mark.parametrize("days", [[1], [1, 2, 3, 4, 5, 6, 7]])
 def test_parse_schedule_days_edges_are_valid(days: list[int]) -> None:
     assert parse_schedule(_weekly_schedule(days=days))["days"] == days
@@ -239,9 +221,6 @@ def test_parse_schedule_days_refuses(days: object) -> None:
     with pytest.raises(RoutineError) as err:
         parse_schedule(_weekly_schedule(days=days))
     assert _code(err) == "invalid_schedule"
-
-
-# --- parse_schedule: timezone ---
 
 
 def test_parse_schedule_timezone_loads() -> None:
@@ -266,9 +245,6 @@ def test_parse_schedule_timezone_refuses(timezone: object) -> None:
     with pytest.raises(RoutineError) as err:
         parse_schedule(_daily_schedule(timezone=timezone))
     assert _code(err) == "invalid_timezone"
-
-
-# --- parse_schedule: dates and catch_up ---
 
 
 def test_parse_schedule_accepts_equal_start_and_end() -> None:
@@ -307,9 +283,6 @@ def test_schedule_text_is_canonical_and_key_order_independent() -> None:
     )
 
 
-# --- parse_document: shape ---
-
-
 @pytest.mark.parametrize("raw", [None, [], "doc", {**_document_raw(), "extra": 1}])
 def test_parse_document_refuses_bad_shape(raw: object) -> None:
     with pytest.raises(RoutineError) as err:
@@ -323,9 +296,6 @@ def test_parse_document_refuses_missing_key() -> None:
     with pytest.raises(RoutineError) as err:
         parse_document(raw)
     assert _code(err) == "invalid_input"
-
-
-# --- parse_document: name ---
 
 
 @pytest.mark.parametrize("name", ["a", "a" * 80])
@@ -347,9 +317,6 @@ def test_parse_document_name_refuses_a_lone_surrogate() -> None:
     assert _code(err) == "invalid_input"
 
 
-# --- parse_document: purpose ---
-
-
 @pytest.mark.parametrize("purpose", ["", pytest.param("a" * 1000, id="1000-chars")])
 def test_parse_document_purpose_edges_are_valid(purpose: str) -> None:
     document, _ = parse_document(_document_raw(purpose=purpose))
@@ -366,9 +333,6 @@ def test_parse_document_purpose_refuses_a_lone_surrogate() -> None:
     with pytest.raises(RoutineError) as err:
         parse_document(_document_raw(purpose="\ud800"))
     assert _code(err) == "invalid_input"
-
-
-# --- parse_document: prompt ---
 
 
 @pytest.mark.parametrize("prompt", ["a", pytest.param("a" * 32768, id="max-bytes")])
@@ -394,17 +358,11 @@ def test_parse_document_prompt_refuses(prompt: object) -> None:
     assert _code(err) == "invalid_input"
 
 
-# --- parse_document: ids ---
-
-
 @pytest.mark.parametrize("field", ["profile_id", "workspace_id"])
 def test_parse_document_ids_refuse_bad_uuid(field: str) -> None:
     with pytest.raises(RoutineError) as err:
         parse_document(_document_raw(**{field: "not-a-uuid"}))
     assert _code(err) == "invalid_id"
-
-
-# --- parse_document: deadline_minutes ---
 
 
 @pytest.mark.parametrize("value", [5, 240])
@@ -418,9 +376,6 @@ def test_parse_document_deadline_minutes_refuses(value: object) -> None:
     with pytest.raises(RoutineError) as err:
         parse_document(_document_raw(deadline_minutes=value))
     assert _code(err) == "invalid_input"
-
-
-# --- parse_document: nested schedule and canonical bytes ---
 
 
 def test_parse_document_propagates_schedule_errors() -> None:
@@ -462,8 +417,6 @@ def test_parse_document_pins_the_body_byte_bound() -> None:
         parse_document(_document_raw(prompt=prompt + "x"))
     assert _code(err) == "invalid_input"
 
-
-# --- parse_document: run_only_if, on_confirmation ---
 
 _CARD = {"kind": "card", "seat": "research"}
 
@@ -587,9 +540,6 @@ def test_parse_document_refuses_a_folder_condition_on_a_manual_schedule() -> Non
     assert _code(err) == "invalid_input"
 
 
-# --- seal / decode_revision ---
-
-
 def _row_for(
     routine_id: str, revision: int, canonical: bytes, schedule: dict[str, Any]
 ) -> dict[str, Any]:
@@ -685,8 +635,6 @@ def test_decode_revision_refuses_a_stored_explicit_default() -> None:
         decode_revision(row)
     assert _code(err) == "corrupt"
 
-
-# --- RoutineService: create, revise, get, list ---
 
 NOW = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
 
@@ -802,6 +750,24 @@ def test_the_65th_routine_is_capacity(service: RoutineService) -> None:
         service.create(_ident(), _document_raw())
     assert _code(err) == "capacity"
     assert len(service.list()) == routines.MAX_ROUTINES
+
+
+def test_a_removed_routine_frees_its_place_and_the_list_keeps_64(
+    service: RoutineService,
+) -> None:
+    removed = []
+    for _ in range(routines.MAX_ROUTINES):
+        made = service.create(_ident(), _document_raw())[0]
+        service.archive(made["routine_id"], _ident(), made["state_revision"])
+        removed.append(made["routine_id"])
+    created = [service.create(_ident(), _document_raw())[0]["routine_id"] for _ in range(2)]
+
+    rows = service.list()
+    assert len(rows) == routines.MAX_ROUTINES
+    live = [row["routine_id"] for row in rows if row["state"] != "archived"]
+    assert sorted(live) == sorted(created)
+    assert {row["routine_id"] for row in rows} - set(live) <= set(removed)
+    assert service.get(removed[0])["state"] == "archived"
 
 
 def test_the_257th_revision_is_capacity(service: RoutineService) -> None:
@@ -926,9 +892,6 @@ def test_the_store_holds_no_plaintext_body(service: RoutineService, tmp_path: Pa
             escaped = json.dumps(marker, ensure_ascii=True)[1:-1].encode("ascii")
             assert marker.encode("utf-8") not in data
             assert escaped not in data
-
-
-# --- RoutineService: lifecycle, readiness, the scheduler's read view ---
 
 
 @pytest.fixture

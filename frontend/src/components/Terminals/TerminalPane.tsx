@@ -47,6 +47,8 @@ export function TerminalPane({
       key={row.terminal_id}
       tabId={tabId}
       id={row.terminal_id}
+      cols={row.cols}
+      rows={row.rows}
       screens={screens}
       autoFocus={autoFocus}
     />
@@ -60,26 +62,38 @@ export function TerminalPane({
 function ScreenHost({
   tabId,
   id,
+  cols,
+  rows,
   screens,
   autoFocus,
 }: {
   tabId: string;
   /** The terminal's id: the key `TerminalScreens` holds the screen and its stream under. */
   id: string;
+  /** The pty's size as the list has it. */
+  cols: number;
+  rows: number;
   screens: TerminalScreens;
   autoFocus: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
+  // Read at mount and focus only: a new row alone sends nothing.
+  const size = useRef({ cols, rows });
+  size.current = { cols, rows };
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     screens.mount(id, host);
     screens.fit(id);
+    const claim = () => screens.claim(id, size.current);
+    claim();
+    host.addEventListener("focusin", claim);
     const observer =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => screens.fit(id));
     observer?.observe(host);
     return () => {
       observer?.disconnect();
+      host.removeEventListener("focusin", claim);
       screens.unmount(id);
     };
   }, [id, screens]);

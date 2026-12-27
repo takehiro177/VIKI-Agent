@@ -16,8 +16,8 @@ that folder's fingerprint, or builds it. `run_suite` feeds a snapshot to `sh /ru
 <suite>` in a fresh container, copies the container's /out into the run folder and removes the
 container with its anonymous volumes on every path: success, failure, timeout or interrupt.
 
-`main` runs every `--suite` (default: check, e2e and desktop) on the head and, only for a suite
-with a confirmed failure (`linux_results.Failures.confirmed`) that is not purely a timeout, a
+`main` runs every `--suite` (default: check, e2e, desktop and oldgit) on the head and, only for a
+suite with a confirmed failure (`linux_results.Failures.confirmed`) that is not purely a timeout, a
 failed setup or a step that failed without naming a test (`linux_results.no_evidence`: a base
 run cannot change the verdict of one either way), on the merge base of `--head` (default:
 the working tree) with `--base` — cached by base sha, suite and runner fingerprint unless
@@ -25,13 +25,17 @@ the working tree) with `--base` — cached by base sha, suite and runner fingerp
 the head adds counts. Exit 0 when nothing is new, 1 for a new failure, 2 when the check itself
 could not run.
 
+When the head is its own merge base (a run on main itself, with no change in the working tree)
+there is nothing to compare: the summary says so and every confirmed failure counts.
+
 `--base` defaults to `public/main` when that ref exists, else `origin/main`, else exit 2 asking
 for `--base` (`origin` can be a private prototype and `public` the published repository). The
 first output line names the ref. With three or more flaky ids the summary also names the release
 rule: rerun each alone three times before you merge.
 
 Whatever keeps the check from running (git, docker, a broken container, a base suite that timed
-out, failed its setup or failed a step without naming a test, and so cannot say what main fails)
+out, failed its setup, failed a step without naming a test or whose pytest ended early, and so
+cannot say what main fails)
 is a RunnerError; a suite's own report being unreadable (including by a byte no UTF-8 decoder
 accepts) is a linux_results.ResultsError; any other unexpected exception is still reported the
 same way and mapped to exit 2, so a harness crash is never misread as a new failure. Nothing is
@@ -56,14 +60,13 @@ from time import perf_counter, strftime
 from typing import Any, BinaryIO, NamedTuple
 
 import linux_results
+from check import flaky_rule
 
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = REPO / "scripts" / "linux"  # the image build context
 OUT = REPO / ".linux-check"
-# run_suite gives a suite 90 minutes, then removes its container and returns None.
 SUITE_LIMIT_S = 90 * 60
 SUITE_LIMIT_MIN = SUITE_LIMIT_S // 60
-# Each suite of scripts/linux/run.sh and the Dockerfile target whose image runs it.
 SUITE_TARGET = {
     "check": "main",
     "e2e": "main",
@@ -214,21 +217,24 @@ def run_argv(name: str, image: str, suite: str, only: str | None = None) -> list
 
 
 def _remove_container(name: str) -> None:
-    """`docker rm -f -v name`, immune to a second Ctrl+C: SIGINT is ignored on this process for
-    as long as the removal runs (restored after, even if it raises), and the child starts in its
-    own process group so the console's Ctrl+C/Ctrl+Break is not also delivered to it directly.
+    """`docker rm -f -v name`, immune to a second Ctrl+C or Ctrl+Break: both are ignored on this
+    process for as long as the removal runs (restored after, even if it raises), and the child
+    starts in its own process group so the console does not also deliver them to it directly.
     Tried twice; if both attempts fail (or cannot even start), one line names the container so
     the user can remove it by hand instead of it running for up to SUITE_LIMIT_S with its
     multi-GB volume. Never raises: this must not replace the error or interrupt that is already
     propagating out of `run_suite`."""
     kwargs: dict[str, Any] = {"capture_output": True, "check": False}
+    keys = [signal.SIGINT]
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        keys.append(signal.SIGBREAK)
     else:
         kwargs["start_new_session"] = True
-    previous = signal.getsignal(signal.SIGINT)
+    previous = {key: signal.getsignal(key) for key in keys}
     try:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for key in keys:
+            signal.signal(key, signal.SIG_IGN)
         for _ in range(2):
             try:
                 done = subprocess.run(["docker", "rm", "-f", "-v", name], **kwargs)
@@ -237,7 +243,8 @@ def _remove_container(name: str) -> None:
             if done.returncode == 0:
                 return
     finally:
-        signal.signal(signal.SIGINT, previous)
+        for key, handler in previous.items():
+            signal.signal(key, handler)
     print(f"could not remove container {name}; remove it by hand", flush=True)
 
 
@@ -330,6 +337,17 @@ def _another_run_is_active() -> bool:
     return done.returncode == 0 and bool(done.stdout.strip())
 
 
+def _ended_containers() -> list[str]:
+    """The names of this check's containers that have ended but are still there. A check that was
+    killed leaves its container and volumes behind."""
+    done = _run(
+        ["docker", "ps", "-a", "--filter", "status=exited"]
+        + ["--filter", "name=viki-agent-linux-check-", "--format", "{{.Names}}"],
+        capture_output=True,
+    )
+    return done.stdout.decode("utf-8", "replace").split() if done.returncode == 0 else []
+
+
 _ONLY_PATH = re.compile(r"[A-Za-z0-9_./-]+")
 
 
@@ -406,7 +424,6 @@ def _load_base(cache_path: Path) -> linux_results.Failures | None:
 
 
 DEFAULT_BASES = ("public/main", "origin/main")
-FLAKY_RULE_MIN = 3  # this many flaky ids and the summary names the release rule
 
 
 def _default_base() -> str:
@@ -417,7 +434,7 @@ def _default_base() -> str:
         try:
             git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
         except RunnerError:
-            continue  # not there
+            continue
         return ref
     raise RunnerError(f"neither {' nor '.join(DEFAULT_BASES)} exists here: pass --base REF")
 
@@ -461,9 +478,11 @@ def _run_check(args: argparse.Namespace) -> int:
         print(line, flush=True)
         lines.append(line)
 
+    own_base = head_sha == base_sha
     if args.head is None:
         status = git("status", "--porcelain").decode("utf-8", "replace")
         differing = [line for line in status.splitlines() if line.strip()]
+        own_base = own_base and not differing
         note = "(clean)" if not differing else f"({len(differing)} paths differ from HEAD)"
         head_label = f"working tree on {head_short} {note}"
         head_tree = snapshot_tree()
@@ -474,6 +493,11 @@ def _run_check(args: argparse.Namespace) -> int:
     emit(f"linux check: head {head_label}, base {base_short} (merge base with {base_ref})")
     if _another_run_is_active():
         emit("warning: another linux check looks to be running; containers may compete for load")
+    for name in _ended_containers():
+        # Never removed here: another session's check may be about to copy its results.
+        emit(f"leftover container, unless its check still runs: docker rm -v {name}")
+    if own_base:
+        emit("the head is its own base: nothing is compared, every failure counts")
 
     images: dict[str, Image] = {}
     base_tree: bytes | None = None
@@ -500,7 +524,7 @@ def _run_check(args: argparse.Namespace) -> int:
         emit(f"head {suite}: {_passfail(head_failures.confirmed)} ({elapsed:.0f}s)")
 
         base_failures: linux_results.Failures | None = None
-        if only is None and _needs_base(head_failures.confirmed):
+        if only is None and not own_base and _needs_base(head_failures.confirmed):
             cache_path = OUT / "base" / f"{base_sha}-{suite}-{fp}.json"
             loaded = _load_base(cache_path) if not args.fresh and cache_path.exists() else None
             if loaded is not None:
@@ -515,7 +539,11 @@ def _run_check(args: argparse.Namespace) -> int:
                 # say what main fails. Comparing against it, or caching it, would settle every
                 # later verdict for this base on no evidence.
                 base_failed = base_failures.first | base_failures.still
-                blind = sorted(filter(linux_results.no_evidence, base_failed))
+                blind = sorted(
+                    id_
+                    for id_ in base_failed
+                    if linux_results.no_evidence(id_) or linux_results.ended_early(id_)
+                )
                 if blind:
                     raise RunnerError(
                         f"base {suite} gave no result ({', '.join(blind)}), so what main fails "
@@ -530,18 +558,14 @@ def _run_check(args: argparse.Namespace) -> int:
         known |= verdict.known
         flaky |= verdict.flaky
 
-    label = "new failures" if only is None else "failures, not compared with main"
+    label = "new failures" if only is None and not own_base else "failures, not compared with main"
     emit(f"{label}: " + (", ".join(sorted(new)) if new else "none"))
     if known:
         emit("also failing on main, not counted: " + ", ".join(sorted(known)))
     if flaky:
         emit("flaky, passed on one of its two runs, not counted: " + ", ".join(sorted(flaky)))
-    if len(flaky) >= FLAKY_RULE_MIN:
-        emit(
-            f"flaky ids: {len(flaky)} tests failed once and passed alone. Many failures that "
-            "pass alone usually mean load or shared state. Rerun each alone three times before "
-            "you merge (the release gate's rule)."
-        )
+    if rule := flaky_rule(len(flaky)):
+        emit(f"flaky ids: {rule}")
     for line in _evidence_lines(run_dir):
         emit(line)
     emit(f"logs: {run_dir.relative_to(REPO).as_posix()}")
@@ -564,11 +588,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _route_stop_signals() -> None:
-    # Mirrors scripts/check.py: once a POSIX stage runs in its own session, a SIGTERM or SIGHUP to
-    # this process's group no longer reaches it; converting them to KeyboardInterrupt keeps
-    # run_suite's container cleanup on the same path as Ctrl+C.
+    # The container outlives this process, so every way to stop it raises KeyboardInterrupt, which
+    # removes the container as Ctrl+C does. SIGBREAK is Ctrl+Break; Windows sends it for a closed
+    # console too, but may end the process before the removal has run.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    if sys.platform != "win32":  # SIGHUP doesn't exist on win32; same condition as hasattr here
+    if sys.platform == "win32":
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+    else:
         signal.signal(signal.SIGHUP, signal.default_int_handler)
 
 

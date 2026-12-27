@@ -88,15 +88,12 @@ async def windows(tmp_path: Path, spawn: Spawner) -> AsyncIterator[PreviewWindow
     await opened.close_all()
 
 
-async def _open(
-    windows: PreviewWindows, owner: str = "p1", closed: asyncio.Event | None = None
-) -> None:
-    await windows.open(
-        URL,
-        allow=ALLOW,
-        owner=owner,
-        on_closed=None if closed is None else closed.set,
-    )
+async def _open(windows: PreviewWindows, owner: str = "p1") -> asyncio.Task[None]:
+    """Opens a window; the task that ends once the window has closed and its profile is gone."""
+    before = set(windows._trackers)
+    await windows.open(URL, allow=ALLOW, owner=owner)
+    [tracker] = windows._trackers - before
+    return tracker
 
 
 def _junction(target: Path, link: Path) -> None:
@@ -167,7 +164,7 @@ async def test_a_spawn_that_raises_frees_its_slot_and_profile(
     with caplog.at_level(logging.WARNING), pytest.raises(CodeRunError) as refused:
         await _open(windows)
     await windows.close_all()
-    assert refused.value.code == "start_failed"
+    assert refused.value.code == "window_failed"
     assert spawn.calls[0].cwd_existed
     assert list(windows.area.iterdir()) == []
     assert windows.count == 0
@@ -177,46 +174,24 @@ async def test_a_spawn_that_raises_frees_its_slot_and_profile(
 async def test_a_window_profile_is_deleted_when_its_tree_ends(
     windows: PreviewWindows, spawn: Spawner
 ) -> None:
-    closed = asyncio.Event()
-    await _open(windows, closed=closed)
+    closed = await _open(windows)
     profile = spawn.calls[0].cwd
     (profile / "Default").mkdir()
     (profile / "Default" / "Preferences").write_text("{}", encoding="utf-8")
-    spawn.windows[0].ended.set()  # the user closed the window
-    await asyncio.wait_for(closed.wait(), HANG_GUARD_S)
+    spawn.windows[0].ended.set()
+    await asyncio.wait_for(closed, HANG_GUARD_S)
     assert spawn.windows[0].releases == 1
     assert not profile.exists()
-    assert windows.count == 0
-
-
-async def test_on_closed_runs_once_even_when_it_raises(
-    windows: PreviewWindows, spawn: Spawner, caplog: pytest.LogCaptureFixture
-) -> None:
-    calls: list[int] = []
-    done = asyncio.Event()
-
-    def on_closed() -> None:
-        calls.append(1)
-        done.set()
-        raise RuntimeError("secret detail")
-
-    await windows.open(URL, allow=ALLOW, owner="p1", on_closed=on_closed)
-    with caplog.at_level(logging.WARNING):
-        spawn.windows[0].ended.set()
-        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
-    assert calls == [1]
-    assert "RuntimeError" in caplog.text and "secret detail" not in caplog.text
     assert windows.count == 0
 
 
 async def test_close_owner_kills_only_that_owners_windows(
     windows: PreviewWindows, spawn: Spawner
 ) -> None:
-    closed = asyncio.Event()
-    await _open(windows, owner="p1", closed=closed)
+    closed = await _open(windows, owner="p1")
     await _open(windows, owner="p2")
     windows.close_owner("p1")
-    await asyncio.wait_for(closed.wait(), HANG_GUARD_S)
+    await asyncio.wait_for(closed, HANG_GUARD_S)
     assert [w.kills for w in spawn.windows] == [1, 0]
     assert windows.count == 1
 
@@ -224,12 +199,11 @@ async def test_close_owner_kills_only_that_owners_windows(
 async def test_has_owner_is_true_only_while_that_owners_window_is_open(
     windows: PreviewWindows, spawn: Spawner
 ) -> None:
-    closed = asyncio.Event()
     assert not windows.has_owner("p1")
-    await _open(windows, owner="p1", closed=closed)
+    closed = await _open(windows, owner="p1")
     assert windows.has_owner("p1") and not windows.has_owner("p2")
     windows.close_owner("p1")
-    await asyncio.wait_for(closed.wait(), HANG_GUARD_S)
+    await asyncio.wait_for(closed, HANG_GUARD_S)
     assert not windows.has_owner("p1")
 
 
@@ -347,6 +321,6 @@ async def test_an_area_that_is_a_junction_gets_no_profile(tmp_path: Path) -> Non
     with pytest.raises(CodeRunError) as refused:
         await _open(windows)
     await windows.close_all()
-    assert refused.value.code == "start_failed"
+    assert refused.value.code == "window_failed"
     assert list(target.iterdir()) == [] and spawn.calls == []
     assert windows.count == 0

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar, Literal
 
+from viki_agent.conversations import continuation
 from viki_agent.conversations.artifacts import ArtifactResult, ArtifactStart
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.turn_input import Attachment
@@ -72,15 +73,13 @@ class Event:
         }
 
 
-# --- nested shapes --------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class Command:
     name: str  # without the leading slash
     description: str
     argument_hint: str = ""
     skill: bool = False  # a vault skill (.claude/skills/*); listed first in the / menu
+    aliases: tuple[str, ...] = ()  # its other names, which Claude Code takes too
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -104,6 +103,7 @@ class CodexModelOption(ModelOption):
 class QuestionOption:
     label: str
     description: str = ""
+    preview: str = ""  # a mock-up or code sample to compare the options by
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -132,10 +132,11 @@ class HandoverStart:
     """A call of the app's handover tools (conversations/handovers.py reads it)."""
 
     tool: HandoverTool
-    agent: str = ""  # hand_over only, like the three below
+    agent: str = ""  # hand_over only, like the four below
     title: str = ""
     model: str = ""
     follow_up_to: str = ""
+    role: str = ""  # "review" for a check that reads a copy
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -164,7 +165,14 @@ class OtherSession:
     title: str = ""
 
 
-# --- REST shapes (the sessions list and search; catalog.py builds them) ---------------------------
+@dataclass(frozen=True, kw_only=True)
+class ChatPart:
+    """A stretch of a chat that one agent wrote, in a session of its own. The session comes back
+    in a later part when the chat went back to that agent."""
+
+    session_id: str
+    provider: AgentProvider
+    model: str | None  # what the agent ran when the part began; None when the app was not told
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -173,7 +181,7 @@ class SessionRow:
     is not here: it comes from the running app, not the file."""
 
     session_id: str
-    title: str  # custom title, else AI title, else the first prompt; one line
+    title: str  # custom title, else a handed-over one, else AI title, else first prompt; one line
     first_prompt: str  # one line
     entrypoint: str  # of the first entry: claude-vscode, cli, viki-agent, sdk-py, ...
     modified: str  # ISO 8601 UTC of the newest entry (the client groups Today/Yesterday/Earlier)
@@ -182,7 +190,13 @@ class SessionRow:
     bot: bool = False  # Bot ownership recorded by the app; the sessions route adds it
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
+    # The user did not type its first message: a routine or VIKI's own work did (the sessions route
+    # adds these), or it is a fork, which holds its source's.
+    automatic: bool = False
     provider: AgentProvider = "claude"
+    # The parts of a chat whose agent changed, oldest first; the last one is this session.
+    parts: list[ChatPart] = field(default_factory=list)
+    asked_by: str | None = None  # the chat that handed this work over; the sessions route adds it
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -208,11 +222,10 @@ class SessionsResult:
 
 @dataclass(frozen=True, kw_only=True)
 class SearchResult:
-    """A search as an observation. `superseded` means a newer query replaced this one
-    before it scanned; `partial` names the budget that stopped it."""
+    """A search as an observation. `partial` names the budget or cap that cut it short."""
 
     hits: list[SearchHit]
-    state: Literal["ready", "partial", "superseded", "error"]
+    state: Literal["ready", "partial", "error"]
     reason: Literal[
         "",
         "time_budget",
@@ -220,6 +233,7 @@ class SearchResult:
         "file_budget",
         "response_budget",
         "listing_partial",
+        "hit_limit",
         "cancelled",
         "read_failed",
         "project_unreadable",
@@ -227,9 +241,6 @@ class SearchResult:
     scanned: int = 0  # sessions whose transcript was scanned (whole or tail window)
     total: int = 0  # sessions eligible: listed and not `other`
     request_id: str = ""  # echoed by the server; "" when the client sent none
-
-
-# --- REST shapes (the rails; rails.py builds them) ------------------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -301,9 +312,6 @@ class Rails:
     changes: VaultChanges | None = None  # None when the status read failed; absent on the wire
 
 
-# --- session lifecycle ----------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class CodeCopy:
     path: str
@@ -358,9 +366,6 @@ class SessionOpenRefused(Event):
     reason: Literal["unavailable", "storage_unavailable", "model_review_required"]
 
 
-# --- turn and blocks ------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class UnavailableAttachment:
     """Native-history media that is deliberately not an app-owned asset reference."""
@@ -380,16 +385,24 @@ class UserMessage(Event):
     attachments: tuple[Attachment, ...] = ()
     unavailable_attachments: tuple[UnavailableAttachment, ...] = ()
     from_agent: str = ""  # the agent that handed this task over, "" when a person wrote it
+    # The chat's messages that its agent had not seen; None when the message quotes none.
+    earlier: tuple[continuation.Entry, ...] | None = None
+    from_title: str = ""  # the title that agent gave the work
 
     def __post_init__(self) -> None:
-        # Here, so that every producer (the live echo, both histories) shows the task alone.
+        # Here, so that every producer (the live echo, both histories) shows the message alone.
         from viki_agent.conversations.handovers import split  # it imports this module
 
         if not self.from_agent:
-            task, agent = split(self.text)
+            task, agent, title = split(self.text)
             if agent:
                 object.__setattr__(self, "text", task)
                 object.__setattr__(self, "from_agent", agent)
+                object.__setattr__(self, "from_title", title)
+        if not self.from_agent and self.earlier is None:
+            message, earlier = continuation.split(self.text)
+            object.__setattr__(self, "text", message)
+            object.__setattr__(self, "earlier", earlier)
 
     def data(self) -> dict[str, Any]:
         result: dict[str, Any] = {"text": self.text, "command": self.command, "at": self.at}
@@ -397,6 +410,10 @@ class UserMessage(Event):
             result["attachments"] = [attachment.data() for attachment in self.attachments]
         if self.from_agent:
             result["from_agent"] = self.from_agent
+        if self.earlier is not None:
+            result["earlier"] = continuation.shown(self.earlier)
+        if self.from_title:
+            result["from_title"] = self.from_title
         if self.unavailable_attachments:
             result["unavailable_attachments"] = [
                 asdict(value) for value in self.unavailable_attachments
@@ -433,6 +450,13 @@ class TextDone(Event):
     TYPE: ClassVar[str] = "text.done"
     block_id: str
     text: str
+    failure: bool = False  # the provider's own words for why the reply failed
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if not self.failure:
+            del data["failure"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -517,9 +541,6 @@ class SubagentDone(Event):
         if not self.summary:
             data.pop("summary")
         return data
-
-
-# --- steer (a message sent while a turn is already running) ---------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -608,9 +629,6 @@ class RequestAnswered(Event):
     tool_use_id: str
 
 
-# --- status ---------------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, kw_only=True)
 class PermissionDenied(Event):
     """Auto mode's classifier refused a tool (not a user's Deny)."""
@@ -639,8 +657,10 @@ class Status(Event):
     TYPE: ClassVar[str] = "status"
     state: str = ""  # "requesting", "compacting", ... ("" when only the mode changed)
     mode: str = ""  # the permission mode, when the CLI reports one
-    model: str = ""  # the model configured for the next Codex turn
+    model: str = ""  # the model saved for the next turn, when no running process reports it
     effort: str | None = None  # the effort configured for the next Codex turn
+    # Claude Code: the saved effort a later process starts with, "" once none waits.
+    next_effort: str | None = None
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -648,6 +668,8 @@ class Status(Event):
             del data["model"]
         if self.effort is None:
             del data["effort"]
+        if self.next_effort is None:
+            del data["next_effort"]
         return data
 
 
@@ -661,7 +683,8 @@ class Compacted(Event):
 @dataclass(frozen=True, kw_only=True)
 class RateLimit(Event):
     TYPE: ClassVar[str] = "rate_limit"
-    status: str  # "allowed" | "allowed_warning" | "rejected"
+    # "allowed_warning", "rejected", or "paid": past the limit, going on with paid extra usage.
+    status: str
     kind: str = ""  # e.g. "five_hour"
     resets_at: int = 0  # epoch seconds
 
@@ -697,6 +720,15 @@ class BackgroundChanged(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class CommandsChanged(Event):
+    """The running chat's / menu, whole, in place of the one `session.started` gave: Claude Code
+    adds a connector's prompts once the connector answers."""
+
+    TYPE: ClassVar[str] = "commands.changed"
+    commands: list[Command]
+
+
+@dataclass(frozen=True, kw_only=True)
 class VaultSessions(Event):
     """Report other Claude sessions in the vault for the banner and this app's live sessions
     so a reloaded page can reopen chats it does not track."""
@@ -713,9 +745,6 @@ class KanbanChanged(Event):
 
     TYPE: ClassVar[str] = "kanban.changed"
     workspace_id: str
-
-
-# --- end of turn ----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -739,6 +768,15 @@ class Error(Event):
     code: ErrorCode
     message: str  # shown to the user
     recoverable: bool
+    # The extra Claude account (its id, never its folder) a sign-in or billing refusal is about.
+    # None, and left off the wire, for the default account and every other code.
+    account: str | None = None
+
+    def data(self) -> dict[str, Any]:
+        data = super().data()
+        if self.account is None:
+            del data["account"]
+        return data
 
 
 def _all_events() -> dict[str, type[Event]]:
@@ -758,8 +796,6 @@ def history_item(event: Event) -> dict[str, Any]:
     """An event inside a history page: no session id, no seq."""
     return {"type": event.TYPE, "data": event.data()}
 
-
-# --- client → server ------------------------------------------------------------------------------
 
 # Every client message carries `type` and (except auth, open.* and updates.check) `session_id`.
 # Values are the required data keys; optional keys are listed after "?".

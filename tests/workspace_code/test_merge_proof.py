@@ -996,7 +996,7 @@ def test_bases_are_capped_remote_first_and_checked_once_per_commit(
     )[:MAX_BASES]
     proof = prove(git, UNUSED, branch=BRANCH, head=C, bases=bases, pr=NoPrIndex(), unpushed=0)
     assert proof == NOT_PROVEN
-    assert [call[0] for call in calls[1:]] == ["merge-base", "-c", "merge-tree"]  # one commit
+    assert [call[0] for call in calls[1:]] == ["merge-base", "-c", "merge-tree"]
 
 
 @pytest.mark.parametrize(

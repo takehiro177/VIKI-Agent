@@ -299,7 +299,7 @@ it(
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(entries).toHaveBeenCalledTimes(8); // the final, scripted success
+    expect(entries).toHaveBeenCalledTimes(8);
     expect(result.current.state).toMatchObject({ phase: "ready", stale: false });
     expect(outcomes).toHaveLength(0); // every scripted outcome was consumed, none left over
   },
@@ -333,9 +333,30 @@ it("marks stale after two consecutive hard failures and clears it on the next su
   expect(result.current.state).toMatchObject({ phase: "ready", stale: true });
 
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2 * KANBAN_RETRY_MS); // next retry: the scripted success
+    await vi.advanceTimersByTimeAsync(2 * KANBAN_RETRY_MS);
   });
   expect(result.current.state).toMatchObject({ phase: "ready", stale: false });
+});
+
+it("one hard failure after a pass that only missed a card is not stale yet", async () => {
+  const entries = vi
+    .fn<VaultApi["entries"]>()
+    .mockResolvedValueOnce(listingOf(["kanban/a.md"]))
+    .mockRejectedValue(new Error("boom"));
+  const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
+  const { result } = setup({ api: { entries, metadata } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS); // hard failure #1
+  });
+  expect(entries).toHaveBeenCalledTimes(2);
+  expect(result.current.state).toMatchObject({ phase: "ready", stale: false });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2 * KANBAN_RETRY_MS); // hard failure #2
+  });
+  expect(result.current.state).toMatchObject({ phase: "ready", stale: true });
 });
 
 it("a lane card coded retry schedules an automatic retry on its own", async () => {
@@ -435,7 +456,7 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
   });
   expect(list).toHaveBeenCalledTimes(2);
   expect(result.current.bots).toEqual([botA]); // kept, not cleared, on the failed read
-  expect(result.current.projects).toEqual(projectsMap); // the projects map is kept too
+  expect(result.current.projects).toEqual(projectsMap);
   expect(result.current.botsRead).toBe(false);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
@@ -482,6 +503,28 @@ it("botsRead stays false after a rejected first read and without a botsApi", asy
   });
   expect(failed.result.current.botsRead).toBe(false);
   expect(none.result.current.botsRead).toBe(false);
+});
+
+it("asks for the Bots again by itself when their first read failed", async () => {
+  const entries = vi.fn<VaultApi["entries"]>().mockResolvedValue(listingOf([]));
+  const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
+  const list = vi
+    .fn<BotsApi["list"]>()
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValue({
+      bots: [botNamed("a")],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+  const { result } = setup({ api: { entries, metadata }, botsApi: { list } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.botsRead).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MAX_MS);
+  });
+  expect(result.current.botsRead).toBe(true);
+  expect(list).toHaveBeenCalledTimes(2);
 });
 
 it("unmounting aborts the signal and fires no further timer", async () => {
@@ -753,7 +796,7 @@ it("a clean pass after a failed one schedules nothing more (F3, PE)", async () =
     await vi.advanceTimersByTimeAsync(0);
   });
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS); // the auto-retry succeeds: failures -> 0
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
   });
   expect(entries).toHaveBeenCalledTimes(2);
 
@@ -785,6 +828,31 @@ it("a body read that throws retries the whole pass after 1 s (F3, PF)", async ()
   });
   expect(entries).toHaveBeenCalledTimes(2); // a stopped body loop alone must still retry the pass
   expect(note).toHaveBeenCalledTimes(2);
+});
+
+it("a body that always fails does not keep the cards after it unread", async () => {
+  const refs = ["kanban/a.md", "kanban/b.md"];
+  const entries = vi
+    .fn<VaultApi["entries"]>()
+    .mockResolvedValue(listingWithModified(refs.map((ref) => ({ ref, modified: 1 }))));
+  const metadata = vi
+    .fn<NonNullable<VaultApi["metadata"]>>()
+    .mockResolvedValue(batchOf(refs.map((ref) => item(ref, { status: "blocked" }))));
+  const note = vi.fn<NonNullable<VaultApi["note"]>>().mockImplementation(async (_vault, ref) => {
+    if (ref === "kanban/a.md") throw new Error("invalid_encoding");
+    return NOTE_OK;
+  });
+  const { result } = setup({ api: { entries, metadata, note } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  if (result.current.state.phase !== "ready") throw new Error("expected ready");
+  expect([...result.current.state.bodies.keys()]).toEqual(["kanban/b.md"]);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
+  });
+  expect(note.mock.calls.filter(([, ref]) => ref === "kanban/a.md")).toHaveLength(2);
 });
 
 it(
@@ -990,6 +1058,32 @@ it("reads the archived cards a body waits on with one metadata call and holds re
     asked.some((ref) => ref.startsWith("90-archive/")),
   );
   expect(archiveCalls.map(([, asked]) => asked)).toEqual([[ARCHIVED]]);
+});
+
+it("reads an archived card again when it was busy for a moment", async () => {
+  const busy: VaultMetadataItem = {
+    ...item(ARCHIVED),
+    state: "unreadable",
+    reason: "target_busy",
+    display_metadata: null,
+  };
+  let calls = 0;
+  const api = waitsApi(async () =>
+    batchOf([calls++ === 0 ? busy : item(ARCHIVED, { status: "done" })]),
+  );
+  const { result } = setup({ api });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const statusOf = () => {
+    const now = result.current.state;
+    return now.phase === "ready" ? now.archive.get("Old card")?.status : undefined;
+  };
+  expect(statusOf()).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
+  });
+  expect(statusOf()).toBe("done");
 });
 
 it("matches an archived wait by its trimmed name and reads the original ref", async () => {

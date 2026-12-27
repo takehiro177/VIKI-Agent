@@ -7,7 +7,6 @@ listing response as designed, but never an error body, and this module logs noth
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -17,7 +16,13 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from viki_agent.api_json import failure, json_response, unique_object
+from viki_agent.api_json import (
+    BadRepresentation,
+    bodiless,
+    failure,
+    json_object,
+    json_response,
+)
 from viki_agent.storage import StateError
 from viki_agent.vaults.capture_reply import Suggestion
 from viki_agent.vaults.capture_suggest import CaptureSuggester, SuggestionRun
@@ -51,10 +56,6 @@ _STATUS = {
     "suggestion_running": 409,
     "too_large": 413,
 }
-
-
-class _BadRepresentation(Exception):
-    """The body is not JSON the route accepts, or a GET carries one: answered 415."""
 
 
 def _error(exc: CaptureError) -> Response:
@@ -112,37 +113,13 @@ def _run_dict(run: SuggestionRun | None) -> dict[str, Any] | None:
     }
 
 
-def _json_representation(request: Request) -> bool:
-    headers = request.headers
-    if headers.get("content-encoding", "identity").strip().lower() != "identity":
-        return False
-    content_type = headers.get("content-type")
-    return content_type is not None and (
-        content_type.split(";")[0].strip().lower() == "application/json"
-    )
-
-
-def _bodiless(request: Request) -> bool:
-    headers = request.headers
-    return "transfer-encoding" not in headers and headers.get("content-length", "0") == "0"
-
-
 async def _json_object(request: Request) -> dict[str, Any]:
-    if not _json_representation(request):
-        raise _BadRepresentation
-    encoded = bytearray()
-    with anyio.fail_after(5):
-        async for chunk in request.stream():
-            if len(chunk) > MAX_REQUEST_BYTES - len(encoded):
-                raise CaptureError("too_large", limit=MAX_REQUEST_BYTES)
-            encoded.extend(chunk)
-    try:
-        value = json.loads(encoded.decode("utf-8"), object_pairs_hook=unique_object)
-    except ValueError, RecursionError:
-        raise CaptureError("invalid_request") from None
-    if not isinstance(value, dict):
-        raise CaptureError("invalid_request")
-    return value
+    return await json_object(
+        request,
+        MAX_REQUEST_BYTES,
+        too_large=CaptureError("too_large", limit=MAX_REQUEST_BYTES),
+        invalid=CaptureError("invalid_request"),
+    )
 
 
 def capture_routes(
@@ -156,8 +133,8 @@ def capture_routes(
     capacity = anyio.CapacityLimiter(MAX_VAULT_REQUESTS)
 
     async def listing(request: Request) -> Response:
-        if not _bodiless(request):
-            raise _BadRepresentation
+        if not bodiless(request):
+            raise BadRepresentation
         workspace_id = request.path_params["workspace_id"]
         result = await run_sync(captures.list, workspace_id)
         table = suggester.suggestions(workspace_id)
@@ -167,6 +144,7 @@ def capture_routes(
                 "projects": list(result.projects),
                 "partial": result.partial,
                 "omitted": result.omitted,
+                "omitted_projects": result.omitted_projects,
                 "run": _run_dict(suggester.run_for(workspace_id)),
             }
         )
@@ -174,8 +152,8 @@ def capture_routes(
     async def suggest(request: Request) -> Response:
         workspace_id = request.path_params["workspace_id"]
         if request.method == "GET":
-            if not _bodiless(request):
-                raise _BadRepresentation
+            if not bodiless(request):
+                raise BadRepresentation
             captures.check_active(workspace_id)
             return json_response({"run": _run_dict(suggester.run_for(workspace_id))})
         body = await _json_object(request)
@@ -211,7 +189,7 @@ def capture_routes(
                 return await asyncio.shield(worker)
             except CaptureError as exc:
                 return _error(exc)
-            except _BadRepresentation:
+            except BadRepresentation:
                 return failure("invalid_representation", _MESSAGES["invalid_representation"], 415)
             except StateError:
                 return failure("unavailable", _MESSAGES["unavailable"], 503)

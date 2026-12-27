@@ -27,6 +27,7 @@ from viki_agent.messaging.bot_records import AppRecords
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
 from viki_agent.vaults import memory as memory_module
+from viki_agent.vaults import vault as vault_module
 from viki_agent.vaults import vault_knowledge_api
 from viki_agent.vaults.memory import (
     Corrected,
@@ -275,12 +276,12 @@ async def test_memory_gains_no_authority_from_its_own_file(harness: Harness) -> 
     before = tree(harness.root)
     outcome = await harness.service.approve(harness.wid, memory_id, revision, *harness.admission())
     assert outcome == Reviewed(memory_id, revision)
-    assert tree(harness.root) == before  # no vault byte written
+    assert tree(harness.root) == before
     assert harness.saves.refs == []
     assert harness.states() == {memory_id: "active"}
 
     path = harness.path(memory_id)
-    path.write_bytes(path.read_bytes().replace(b"coffee", b"Coffee"))  # one changed byte
+    path.write_bytes(path.read_bytes().replace(b"coffee", b"Coffee"))
     assert harness.states() == {memory_id: "pending"}
 
     # An inference stays pending even with this device's hash for its exact bytes.
@@ -396,7 +397,7 @@ async def test_protected_memory_is_a_proposal_and_writes_nothing(protected: Harn
     )
 
     assert isinstance(outcome, Proposed) and not replayed
-    assert outcome.memory_id == command_id  # the command id is the record's id
+    assert outcome.memory_id == command_id
     assert outcome.ref == f"memory/{outcome.memory_id}.md"
     row = harness.store.read_vault_proposal(outcome.proposal_id)
     assert row is not None and row["origin"] == "memory_promotion"
@@ -550,8 +551,8 @@ async def test_a_held_lease_refuses_vault_locked_once_the_deadline_passes(
             )
 
     assert refused.code == "vault_locked"
-    assert tree(harness.root) == before  # no stage file, no rewrite
-    assert harness.states() == {candidate: "candidate"}  # no hash recorded either
+    assert tree(harness.root) == before
+    assert harness.states() == {candidate: "candidate"}
 
 
 async def test_a_correction_saves_the_new_record_before_retiring_the_old(
@@ -1029,6 +1030,32 @@ async def test_promoting_in_an_ordinary_vault_writes_a_candidate(harness: Harnes
     assert harness.saves.creates == [True] and outcome.created_folders == ()
 
 
+@pytest.mark.parametrize(("lines", "saved"), [(189, True), (190, False)])
+async def test_a_new_record_keeps_room_for_its_retirement(
+    harness: Harness, lines: int, saved: bool
+) -> None:
+    """Saved at the limit, it could be neither approved nor retired."""
+    promoted = harness.service.promote(
+        harness.wid,
+        *harness.admission(),
+        command_id=str(uuid.uuid4()),
+        kind="owner",
+        scope="vault",
+        claim="\n".join(["- one"] * lines),
+    )
+    if not saved:
+        with pytest.raises(MemoryServiceError):
+            await promoted
+        assert harness.states() == {}
+        return
+    outcome, _ = await promoted
+    assert isinstance(outcome, Written)
+    await harness.service.retire(
+        harness.wid, outcome.memory_id, outcome.sha256, *harness.admission()
+    )
+    assert harness.states() == {outcome.memory_id: "retired"}
+
+
 async def test_a_first_promotion_makes_the_memory_folder(tmp_path: Path) -> None:
     """A vault that never held a memory gets `memory/` from its first record's create."""
     harness = _harness(tmp_path, "ordinary", memory=False)
@@ -1222,14 +1249,14 @@ def test_list_charges_actual_successful_and_failed_reads(
     refs = [f"memory/{index:02}.md" for index in range(3)]
     for ref in refs:
         harness.write(ref, b"x")
-    original_scan, original_read = harness.vault.scan, harness.vault.read
+    original_scan, original_read = harness.vault.scan_folder, harness.vault.read
     marker = b"---\nviki_memory: 1\n---\n"
     grown = marker + b"x" * (2048 - len(marker))
     read_refs: list[str] = []
     read_bytes = 0
 
-    def scan(workspace_id: str) -> Any:
-        listing = original_scan(workspace_id)
+    def scan(workspace_id: str, folder: str) -> Any:
+        listing = original_scan(workspace_id, folder)
         assert sum(entry.bytes for entry in listing.entries) == 3
         for index, ref in enumerate(refs):
             body = b"\xff" + grown[1:] if invalid_encoding and index == 0 else grown
@@ -1248,7 +1275,7 @@ def test_list_charges_actual_successful_and_failed_reads(
         return note
 
     monkeypatch.setattr(memory_module, "MAX_SCAN_BYTES", budget)
-    monkeypatch.setattr(harness.vault, "scan", scan)
+    monkeypatch.setattr(harness.vault, "scan_folder", scan)
     monkeypatch.setattr(harness.vault, "read", read)
 
     listed = harness.service.list(harness.wid)
@@ -1270,18 +1297,73 @@ def test_list_uses_freed_bytes_when_notes_shrink_after_scan(
     marker = b"---\nviki_memory: 1\n---\n"
     for ref in refs:
         harness.write(ref, marker + b"x" * (2048 - len(marker)))
-    original_scan = harness.vault.scan
+    original_scan = harness.vault.scan_folder
 
-    def scan(workspace_id: str) -> Any:
-        listing = original_scan(workspace_id)
+    def scan(workspace_id: str, folder: str) -> Any:
+        listing = original_scan(workspace_id, folder)
         for ref in refs:
             harness.write(ref, marker + b"x" * (1024 - len(marker)))
         return listing
 
     monkeypatch.setattr(memory_module, "MAX_SCAN_BYTES", 4096)
-    monkeypatch.setattr(harness.vault, "scan", scan)
+    monkeypatch.setattr(harness.vault, "scan_folder", scan)
 
     listed = harness.service.list(harness.wid)
 
     assert [item.ref for item in listed.invalid] == refs
     assert listed.partial is False
+
+
+def test_other_folders_never_use_up_the_memory_listing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    memory_id, _ = harness.record()
+    for index in range(4):
+        harness.write(f"10-projects/n{index}.md", b"note\n")
+        harness.write(f"memory/older/n{index}.md", b"note\n")
+    monkeypatch.setattr(vault_module, "MAX_ENTRIES", 3)
+
+    listed = harness.service.list(harness.wid)
+
+    assert [item.fields.id for item in listed.items] == [memory_id]
+    assert listed.partial is False
+
+
+@pytest.mark.parametrize("limit", ["MAX_ENTRIES", "MAX_VISITED_ITEMS", "MAX_SCAN_BYTES"])
+async def test_a_correction_refuses_when_the_memory_listing_is_cut(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    """A replacement saved earlier may be among the records the listing never reached."""
+    memory_id, revision = harness.record()
+    harness.record(claim="Prefers coffee")
+    module = memory_module if limit == "MAX_SCAN_BYTES" else vault_module
+    monkeypatch.setattr(module, limit, 1)
+    before = tree(harness.root)
+
+    refused = await _code(
+        harness.service.correct(
+            harness.wid, memory_id, revision, "Prefers water", *harness.admission()
+        )
+    )
+
+    assert refused.code == "listing_incomplete"
+    assert tree(harness.root) == before
+
+
+def test_a_file_the_listing_skips_leaves_the_records_complete(harness: Harness) -> None:
+    """A hard link is refused on its own; every other record was still seen."""
+    memory_id, _ = harness.record()
+    os.link(harness.path(memory_id), harness.root / "memory" / "copy.md")
+    other, _ = harness.record()
+
+    assert harness.service.list(harness.wid).partial is True
+    assert [item.fields.id for item in harness.service.complete(harness.wid)] == [other]
+
+
+def test_a_linked_memory_folder_is_skipped_not_followed(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary", memory=False)
+    _reparse_folder(harness.root / "memory", tmp_path / "elsewhere")
+    memory_id = str(uuid.uuid4())
+    text = compose(Fields(memory_id, "owner", "vault", "approved", CREATED), CLAIM)
+    (tmp_path / "elsewhere" / f"{memory_id}.md").write_text(text, encoding="utf-8")
+    assert harness.service.list(harness.wid) == MemoryList((), (), True)

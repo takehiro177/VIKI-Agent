@@ -7,10 +7,12 @@ alone: the source vault, the backup and every folder that already existed (hard 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import sys
+import threading
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -21,7 +23,7 @@ from typing import Any
 import pytest
 
 from tests.app.test_workspaces import make_junction, protected_at, service_at
-from tests.vaults.test_vault_backup import snapshot
+from tests.vaults.test_vault_backup import HANG_GUARD_S, snapshot
 from viki_agent import osfs
 from viki_agent.domain import Workspace
 from viki_agent.storage import StateError
@@ -173,7 +175,8 @@ async def test_an_existing_destination_refuses_even_when_empty(tmp_path: Path) -
     registrations = len(h.workspaces.list())
     before = snapshot(h.restores)
     assert await h.refused("Empty") == "conflict"
-    assert await h.refused("Stale") == "conflict"
+    # Only what a stopped restore left is in the way, and it stays for the owner to look at.
+    assert await h.refused("Stale") == "restore_unfinished"
     assert snapshot(h.restores) == before
     assert len(h.workspaces.list()) == registrations
 
@@ -207,7 +210,6 @@ async def test_a_tampered_manifest_widens_nothing(
     outside = snapshot(h.tmp / "vaults"), snapshot(h.backup)
 
     if tamper in (_dot_dot, _dot_git):
-        # A path outside the rule refuses the whole manifest before anything is created.
         assert await h.refused() == "invalid_backup"
         assert list(h.restores.iterdir()) == [] and not (h.tmp / "escape.md").exists()
         assert len(h.workspaces.list()) == registrations
@@ -360,7 +362,7 @@ async def test_every_manifest_a_backup_writes_passes_the_restore_preview(tmp_pat
     )
     result = await h.apply()
     assert (result.verified, result.files) == (True, len(document["files"]))
-    assert "aux.md" in {row["path"] for row in document["skipped"]}  # a refused name was present
+    assert "aux.md" in {row["path"] for row in document["skipped"]}
     kept = {row["path"] for row in document["files"]}
     assert {"Strasse.md", "Straße.md", "Kapi.md", "Kapı.md"} <= kept  # NTFS: four names
 
@@ -577,7 +579,7 @@ async def test_an_entry_whose_restored_path_would_pass_the_limit_is_a_problem_to
     leaf = 260 - osfs.path_units(parent / "Restored.partial") - 1
     ref = "n" * (leaf - 3) + ".md"
     h = await harness(tmp_path, extra={ref: "long\n"})
-    assert ref in {row["path"] for row in h.manifest()["files"]}  # the backup holds it
+    assert ref in {row["path"] for row in h.manifest()["files"]}
     parent.mkdir()
 
     result = await h.apply(parent=parent)
@@ -671,3 +673,31 @@ async def test_a_backup_folder_in_the_deny_set_or_without_a_manifest_refuses(
         with pytest.raises(BackupRestoreError) as failure:
             await h.service.preview(str(folder))
         assert failure.value.code == code, folder
+
+
+async def test_a_restore_sent_again_while_it_runs_gets_the_first_ones_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window gives up on a slow restore and sends the same command again; the copy the
+    first request is making is not a conflict to it."""
+    h = await harness(tmp_path)
+    started, go = threading.Event(), threading.Event()
+    real = vault_restore._read_entry
+
+    def slow(backup: Path, entry: Any) -> Any:
+        started.set()
+        assert go.wait(HANG_GUARD_S)
+        return real(backup, entry)
+
+    monkeypatch.setattr(vault_restore, "_read_entry", slow)
+    args = (str(uuid.uuid4()), str(h.backup), str(h.restores), "Restored")
+    first = asyncio.create_task(h.service.apply(*args))
+    assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
+    again = asyncio.create_task(h.service.apply(*args))
+    await asyncio.sleep(0)  # one turn of the loop: the repeat has asked
+    go.set()
+
+    result, replayed = await first
+    assert replayed is False
+    assert await again == (result, True)
+    assert [path.name for path in h.restores.iterdir()] == ["Restored"]

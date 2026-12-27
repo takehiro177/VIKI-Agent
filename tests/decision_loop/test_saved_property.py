@@ -76,7 +76,6 @@ IN_ORDER = [order for order in ORDERED if order == tuple(w for w in WORDS if w i
 DRAFT_IDS: tuple[str | None, ...] = (None, *DRAFTS)
 STATUSES = ("shadow", "active", "retired")
 PAIRS = [(kind, flag) for kind, flags in LINE_FLAGS.items() for flag in flags]
-# The row columns that give each record status.
 ROW_STATE: dict[str, dict[str, str]] = {
     "shadow": {"state": "shadow"},
     "active": {"state": "on", "turned_on_at": STAMP},
@@ -107,9 +106,6 @@ LINE_ACTION: dict[str, ActionSpec | None] = {
 def restore_registry(request: pytest.FixtureRequest) -> None:
     """Tests install saved records; the built-in and look records alone come back after each."""
     request.addfinalizer(lambda: action_registry.install(()))
-
-
-# ---- builders -----------------------------------------------------------------------------------
 
 
 def row(
@@ -262,9 +258,6 @@ def item_of(record: ActionRecord, body: ItemBody) -> ItemRecord:
     )
 
 
-# ---- the promise --------------------------------------------------------------------------------
-
-
 def check_record(record: ActionRecord) -> None:
     """`record` is a saved record inside the promise."""
     assert record.origin == "saved"
@@ -372,8 +365,6 @@ def check_rendered(record: ActionRecord, line: PictureLine) -> None:
     check_starts(record, rendered[0])
 
 
-# ---- 1. exhaustive ------------------------------------------------------------------------------
-
 COMBOS = list(itertools.product(PAIRS, ORDERED, DRAFT_IDS, STATUSES, (False, True)))
 
 
@@ -418,8 +409,6 @@ def test_a_line_action_of_any_type_gives_an_open_button_only_when_it_is_an_open_
     opened = [a for a in bodies(candidate_of(record, line))[0].actions if a.type == action_type]
     assert bool(opened) is (action_type in OPEN_TYPES or action_type in THREE)
 
-
-# ---- 2. every step type -------------------------------------------------------------------------
 
 # Every action and step type the app knows, the work words, what the owner keeps for himself
 # (push, pull-request writes, merge, messages, grants, settings, memory, AGENTS.md) and near
@@ -514,8 +503,6 @@ def test_a_draft_off_a_chat_line_text_on_other_steps_or_a_loud_cap_is_refused() 
     built_in = replace(by_hand("chat", "failed", ("open",), None), origin="built_in")
     assert not installs(built_in)
 
-
-# ---- 3. hostile data ----------------------------------------------------------------------------
 
 _ODD_TEXT = [
     "",
@@ -734,8 +721,6 @@ def test_two_thousand_hostile_evidence_blobs_never_raise_and_any_shape_keeps_the
     assert 100 <= shapes <= 1900
 
 
-# ---- 4. AC-9: no new grant and no new setting ---------------------------------------------------
-
 GRANT_FIELDS = (
     ("grant_prepare", "allowed"),
     ("grant_run", "ask"),
@@ -812,8 +797,6 @@ def test_the_eight_grants_are_as_they_were() -> None:
 def test_the_decision_settings_keys_are_as_they_were() -> None:
     assert tuple(key for key in app_settings.KEYS if key.startswith("decision.")) == DECISION_KEYS
 
-
-# ---- 5. one full cycle --------------------------------------------------------------------------
 
 HERE = Presence(
     focused=True,

@@ -5,8 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -46,8 +49,6 @@ const FAKE_MAC_ENV = {
   VIKI_APPLE_API_ISSUER: "00000000-fake-issuer-0000-000000000000",
 };
 
-// -- backendBinary ------------------------------------------------------------------------------
-
 test("backendBinary appends .exe only on win32", () => {
   assert.equal(
     backendBinary("/repo", "win32"),
@@ -61,8 +62,6 @@ test("backendBinary appends .exe only on win32", () => {
     );
   }
 });
-
-// -- readInventory --------------------------------------------------------------------------------
 
 test("readInventory returns the parsed licence inventory scripts/compile.py wrote", () => {
   const repo = mkdtempSync(join(tmpdir(), "dist-inventory-"));
@@ -107,8 +106,6 @@ test("readInventory refuses malformed JSON without quoting its synthetic payload
   }
 });
 
-// -- refusedArgs ---------------------------------------------------------------------------------
-
 test("refusedArgs accepts every argument in ALLOWED_ARGS, individually and together", () => {
   for (const allowed of ALLOWED_ARGS) {
     assert.deepEqual(refusedArgs([allowed]), [], allowed);
@@ -130,8 +127,6 @@ test("refusedArgs refuses every spelling of publish, short-option aliases and an
     "every offending arg, in order, not just the first; allowed ones excluded",
   );
 });
-
-// -- signing: win32 -------------------------------------------------------------------------------
 
 test("signing on win32 with no cert thumbprint builds unsigned", () => {
   assert.deepEqual(signing({}, "win32"), { args: [], env: {} });
@@ -168,8 +163,6 @@ test("signing on win32 refuses a thumbprint that is not exactly 40 hex character
     );
   }
 });
-
-// -- signing: darwin ------------------------------------------------------------------------------
 
 test("signing on darwin with none of its secrets set builds unsigned, with auto-discovery off", () => {
   assert.deepEqual(signing({}, "darwin"), {
@@ -232,8 +225,6 @@ test("signing on darwin with exactly one secret missing throws naming just that 
   assert.throws(() => signing(partial, "darwin"), /VIKI_APPLE_API_ISSUER/);
 });
 
-// -- signing: linux --------------------------------------------------------------------------------
-
 test("signing on linux never signs, whatever the environment holds", () => {
   assert.deepEqual(signing({}, "linux"), { args: [], env: {} });
   assert.deepEqual(
@@ -242,8 +233,6 @@ test("signing on linux never signs, whatever the environment holds", () => {
     "linux has no signing concept, so even a full set of secrets changes nothing",
   );
 });
-
-// -- childEnv -------------------------------------------------------------------------------------
 
 test("childEnv strips signing and token names case-insensitively, keeps everything else, and lets extraEnv win", () => {
   const baseEnv = {
@@ -271,8 +260,6 @@ test("childEnv with an empty extraEnv just strips", () => {
   assert.deepEqual(childEnv({ PATH: "/bin", GH_TOKEN: "leak" }, {}), { PATH: "/bin" });
 });
 
-// -- childArgs --------------------------------------------------------------------------------------
-
 test("childArgs orders cli, --publish never, signing args, then the caller's args", () => {
   assert.deepEqual(
     childArgs(
@@ -295,8 +282,6 @@ test("childArgs with no signing args or caller args still forces --publish never
   assert.deepEqual(childArgs("/cli.js", [], []), ["/cli.js", "--publish", "never"]);
 });
 
-// -- stageKey -----------------------------------------------------------------------------------
-
 test("stageKey writes the key to AuthKey.p8, 0600 in a 0700 folder on POSIX, and cleanup removes it", () => {
   const FAKE_KEY = "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----";
   const { file, cleanup } = stageKey(FAKE_KEY);
@@ -312,8 +297,6 @@ test("stageKey writes the key to AuthKey.p8, 0600 in a 0700 folder on POSIX, and
   assert.ok(!existsSync(dirname(file)), "cleanup removes the staging folder");
   assert.doesNotThrow(cleanup, "cleanup is idempotent");
 });
-
-// -- releaseCommands -------------------------------------------------------------------------------
 
 test("releaseCommands throws naming the missing npm_execpath when npmCli is not set", () => {
   for (const npmCli of [undefined, ""]) {
@@ -380,14 +363,11 @@ test("releaseCommands strips every VIKI_* signing secret and GitHub token from e
   }
 });
 
-// -- main(), spawned as a real process --------------------------------------------------------------
-//
 // These paths exit before dist.mjs ever imports electron-builder, so spawning the real script to
 // prove their exit codes never runs electron-builder itself. The third documented throw path (a
 // partial signing secret set) is proved above as a pure function instead, since reaching it
 // through main() needs a compiled backend to exist first.
 
-/** A clean slate: every signing variable this script reads, explicitly unset. */
 const NO_SIGNING_ENV = {
   ...process.env,
   VIKI_WIN_CERT_SHA1: "",
@@ -415,6 +395,25 @@ test("main refuses an unsupported argument before touching anything else (exit 2
   const result = runDist(["-p", "always"], NO_SIGNING_ENV);
   assert.equal(result.status, 2);
   assert.equal(result.stderr.trim(), "dist refused: unsupported argument(s): -p, always");
+});
+
+test("main also runs when its folder is reached through a link", () => {
+  const holder = mkdtempSync(join(tmpdir(), "dist-link-"));
+  const link = join(holder, "build");
+  symlinkSync(dirname(DIST_MJS), link, "junction");
+  try {
+    const argv = [join(link, "dist.mjs"), "--publish"];
+    const result = spawnSync(process.execPath, argv, {
+      env: NO_SIGNING_ENV,
+      encoding: "utf8",
+      timeout: SPAWN_TIMEOUT_MS,
+    });
+    // An exit 0 would say that installers were built when nothing ran.
+    assert.equal(result.status, 2);
+  } finally {
+    unlinkSync(link); // the link alone, never the folder it points at
+    rmdirSync(holder);
+  }
 });
 
 test("main refuses with no compiled backend (exit 1, names scripts/compile.py and the path)", () => {
@@ -469,8 +468,6 @@ test("main refuses a macOS unsigned-build fallback once the build is actually si
   }
 });
 
-// -- main(): notices.problems refuses before electron-builder is ever resolved ------------------
-//
 // A real dist.mjs, plus the sibling modules its relative imports need, copied into a temp repo
 // with a stub backend, a trivial pair of npm lockfiles and a reviewed-licence table that covers
 // nothing at all — so CPython and Nuitka (both `requiresRow`) are guaranteed unreviewed. The
@@ -599,9 +596,6 @@ test("main refuses on an unreviewed component before electron-builder is ever re
   }
 });
 
-// -- main(): cleanStaleOutputs runs before electron-builder, and a failed release step still
-// exits 1 ---------------------------------------------------------------------------------------
-//
 // Same technique as buildNoticesRefusalFixture above (a real dist.mjs, plus its sibling modules,
 // copied into a temp repo with a stub backend and an inventory), but this time with a fully
 // reviewed table so the build runs past the notices refusal: a fake electron-builder cli.js,
@@ -738,8 +732,6 @@ test("main cleans stale dist/desktop outputs before electron-builder runs, and a
   }
 });
 
-// -- writeReleaseArtifacts -----------------------------------------------------------------------
-//
 // Runs the extracted post-build sequence directly, with a fake runCommand standing in for
 // capture(): this never spawns electron-builder, starts Electron or binds a port.
 

@@ -1,7 +1,7 @@
 /**
- * The narrow chevron beside the round voice button: offers the three speech engines
- * — System voice, the installed Natural-voice pack, and the user's own Voicebox app — plus, only
- * once Voicebox is the chosen engine, every Voicebox profile as a further choice
+ * The narrow chevron beside the round voice button: offers System voice and the installed
+ * Natural-voice pack, and, only once the user's own Voicebox app is the chosen engine, that app and
+ * every Voicebox profile as a further choice
  * (`voice.voicebox_profile`). The own-app check runs once per open and only for that engine (it
  * must never reach the user's own Voicebox app before they choose it); the pack's own status is read
  * by the caller (`VoiceControl`) and simply shown here. Also toggles speak-while-writing
@@ -56,7 +56,6 @@ function statusLine(outcome: Outcome, url: string): string | null {
   return null;
 }
 
-/** Whether "Check Voicebox" should offer another try. */
 function canRecheck(outcome: Outcome): boolean {
   if (outcome === "error") return true;
   if (outcome === null || outcome === "pending") return false;

@@ -116,7 +116,7 @@ def test_the_same_file_restores_an_expired_image_and_it_reads_again(rig: Rig) ->
     assert response.status_code == 204
     after = rig.row(asset_id)
     assert after["local_state"] == "stored" and after["local_removed_at"] is None
-    assert after["created_at"] > REMOVED_AT  # the retention clock starts again
+    assert after["created_at"] > REMOVED_AT
     assert [after[key] for key in IDENTITY] == [before[key] for key in IDENTITY]
     read = rig.client.get(f"/api/v2/assets/{asset_id}", headers=AUTH)
     assert read.status_code == 200 and read.content == PNG
@@ -205,7 +205,7 @@ def test_capacity_is_reserved_as_for_an_upload(rig: Rig, monkeypatch: pytest.Mon
 
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "capacity"
-    assert rig.decodes == 1  # the seeding upload only
+    assert rig.decodes == 1
     assert rig.row(asset_id)["local_state"] == "expired"
     rig.assert_nothing_held()
 
@@ -586,7 +586,7 @@ def test_a_second_relink_of_the_same_image_is_refused_while_the_first_runs(rig: 
         await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
         with pytest.raises(AssetError) as refused:
             await rig.service.relink(asset_id, unread(), declared_bytes=None)
-        assert rig.service._reserved_count == 1  # the first relink's reservation only
+        assert rig.service._reserved_count == 1
         release.set()
         await asyncio.wait_for(first, HANG_GUARD_S)
         return refused.value.code
@@ -685,7 +685,6 @@ def test_a_relink_that_starts_while_the_stale_blob_check_holds_the_image_is_busy
             with pytest.raises(AssetError) as refused:
                 await rig.service.relink(asset_id, unread(), declared_bytes=None)
             refusals.append(refused.value.code)
-            # The refused relink reserved nothing and left the blob to the pass's decision.
             assert rig.service._reserved_count == 0
             assert blob.read_bytes() == PNG
         return row

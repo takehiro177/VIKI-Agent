@@ -14,6 +14,9 @@ import type { ParseResult } from "./markdownTree";
 export const STREAMING_DEADLINE_MS = 250;
 /** Once a reply has settled, a large legitimate table gets time to format. */
 export const SETTLED_DEADLINE_MS = 2000;
+/** Added for a worker that has not answered yet: its deadline also covers loading the script, and
+ * ending it on a busy computer only makes the next one load again. */
+export const WORKER_LOAD_MS = 5000;
 /** The cache's cost bound. A result costs its node count or one per 100 characters of its text,
  * whichever is more, so neither a node-heavy tree (roughly 411 B per position-stripped node) nor a
  * node-sparse one (a long code block holds its text in the key and again in one text node) can
@@ -90,6 +93,7 @@ export function createWorkerParser(deps: {
   const lastStored = new WeakMap<object, string>();
   const queue: Job[] = [];
   let worker: WorkerLike | null = null;
+  let loaded = false;
   let running: Running | null = null;
   let failures = 0;
   let nextId = 1;
@@ -152,7 +156,9 @@ export function createWorkerParser(deps: {
   function attach(w: WorkerLike): void {
     w.onmessage = (event) => {
       // A dropped worker or a stale id is an answer nobody is waiting for any more.
-      if (w !== worker || !running || event.data.id !== running.id) return;
+      if (w !== worker) return;
+      loaded = true;
+      if (!running || event.data.id !== running.id) return;
       store(running.job.owner, running.job.text, event.data.result);
       failures = 0;
       finish(event.data.result);
@@ -194,6 +200,7 @@ export function createWorkerParser(deps: {
           job.onResult(UNAVAILABLE);
           continue;
         }
+        loaded = false;
         attach(worker);
       }
       const id = nextId++;
@@ -201,7 +208,7 @@ export function createWorkerParser(deps: {
       running = {
         job,
         id,
-        timer: deps.setTimer(() => expire(id), job.deadlineMs),
+        timer: deps.setTimer(() => expire(id), job.deadlineMs + (loaded ? 0 : WORKER_LOAD_MS)),
         silenced: false,
       };
     }
@@ -217,7 +224,6 @@ export function createWorkerParser(deps: {
     request(owner, text, deadlineMs, onResult) {
       const hit = cached(text);
       if (hit) {
-        // The owner has moved on from whatever it had queued.
         dropQueued(owner);
         onResult(hit);
         return;

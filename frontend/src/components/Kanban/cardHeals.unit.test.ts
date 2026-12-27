@@ -297,6 +297,16 @@ describe("retryActions, the retry table", () => {
     expect(key).toBe(await keyOf(`${textOf(stoppedA)}\nretry`));
   });
 
+  it("does not wait for an end stamped before the computer's clock was set back", async () => {
+    const input = await scene({
+      specs: [stoppedA],
+      bots: [engineerWith([run(A)])],
+      nowMs: END - 9 * 3_600_000,
+    });
+    const next = retryActions(input);
+    expect([next.actions.length, next.nextAtMs]).toEqual([1, null]);
+  });
+
   it("row 8: before the wait it sets a timer, shows retry_soon and keeps the card out of Needs you", async () => {
     const input = await scene({
       specs: [stoppedA],
@@ -521,6 +531,14 @@ describe("cardTrouble", () => {
     const fresh = await scene({ specs: [handed], bots, ...scope, nowMs: wake - 1_000 });
     expect(cardTrouble(fresh, handed.card)).toBeNull();
     expect(opsActions(fresh)).toEqual({ actions: [], nextAtMs: wake });
+
+    const setBack = await scene({
+      specs: [handed],
+      bots,
+      ...scope,
+      nowMs: (MOD_S - 9 * 3600) * 1000,
+    });
+    expect(cardTrouble(setBack, handed.card)).toBe("seat_locked");
 
     const own = await scene({ specs: [handed], bots: [bot("engineer", [run(A)]), ops], ...scope });
     expect(cardTrouble(own, handed.card)).toBeNull();

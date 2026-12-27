@@ -4,6 +4,7 @@ import json
 import sys
 import unicodedata
 import uuid
+from itertools import chain, repeat
 from pathlib import Path
 from typing import Any
 
@@ -52,9 +53,6 @@ def _catalog(
     return Catalog(tmp_path, vault)
 
 
-# --- direct lookup() behaviour ------------------------------------------------------------
-
-
 def test_a_session_with_no_transcript_is_missing(tmp_path: Path) -> None:
     catalog = Catalog(tmp_path, Path("C:/SyntheticVault"))
     service = ToolSources(catalog, lambda sid: (sid, None))
@@ -74,6 +72,52 @@ def test_an_https_url_is_returned(tmp_path: Path) -> None:
     assert result["items"] == [
         {"tool_use_id": "w1", "tool": "WebFetch", "url": "https://example.com/x"}
     ]
+
+
+@pytest.mark.parametrize("run", ["agent-a1.jsonl", "workflows/wf_1/agent-a1.jsonl"])
+def test_a_page_a_subagent_read_is_found(tmp_path: Path, run: str) -> None:
+    vault = Path("C:/SyntheticVault")
+    catalog = _catalog(tmp_path, [_tool_use("agent1", "Agent", prompt="look it up")], vault)
+    runs = project_dir(tmp_path, vault) / SID / "subagents"
+    _write_transcript(runs / run, [_tool_use("sub1", "WebFetch", url="https://example.com/page")])
+    _write_transcript(runs / "agent-b2.jsonl", [_tool_use("sub2", "Grep", pattern="needle")])
+    result = ToolSources(catalog, lambda sid: (sid, None)).lookup(SID, ["sub1", "sub2"])
+    assert result["state"] == "ready"
+    assert {item["tool_use_id"]: item.get("url") for item in result["items"]} == {
+        "sub1": "https://example.com/page",
+        "sub2": None,
+    }
+
+
+def test_a_page_found_before_the_time_runs_out_is_kept(tmp_path: Path) -> None:
+    vault = Path("C:/SyntheticVault")
+    blocks = [
+        _tool_use("w1", "WebFetch", url="https://example.com/main"),
+        _tool_use("agent1", "Agent", prompt="look it up"),
+    ]
+    catalog = _catalog(tmp_path, blocks, vault)
+    runs = project_dir(tmp_path, vault) / SID / "subagents"
+    _write_transcript(
+        runs / "agent-a1.jsonl", [_tool_use("sub1", "WebFetch", url="https://example.com/page")]
+    )
+    # One reading for the deadline and one per entry of the chat; the runs find the time gone.
+    clock = chain([0.0] * (1 + len(blocks)), repeat(1e9))
+    service = ToolSources(catalog, lambda sid: (sid, None))
+    result = service.lookup(SID, ["w1", "sub1"], clock=lambda: next(clock))
+    assert (result["state"], result["reason"]) == ("partial", "outside_window")
+    assert [item["url"] for item in result["items"]] == ["https://example.com/main"]
+
+
+def test_a_fork_finds_the_page_its_sources_subagent_read(tmp_path: Path) -> None:
+    vault = Path("C:/SyntheticVault")
+    catalog = _catalog(tmp_path, [_tool_use("agent1", "Agent", prompt="look it up")], vault)
+    runs = project_dir(tmp_path, vault) / SID / "subagents"
+    _write_transcript(
+        runs / "agent-a1.jsonl", [_tool_use("sub1", "WebFetch", url="https://example.com/page")]
+    )
+    fork = str(uuid.UUID(int=3000))
+    result = ToolSources(catalog, lambda _sid: (SID, None)).lookup(fork, ["sub1"])
+    assert [item["url"] for item in result["items"]] == ["https://example.com/page"]
 
 
 def test_javascript_and_spaced_urls_are_dropped(tmp_path: Path) -> None:
@@ -192,9 +236,6 @@ def test_a_long_pattern_is_cut_with_an_ellipsis(tmp_path: Path) -> None:
     service = ToolSources(catalog, lambda sid: (sid, None))
     item = service.lookup(SID, ["g1"])["items"][0]
     assert item["pattern"] == "n" * 159 + "…"
-
-
-# --- the /tool-sources route --------------------------------------------------------------
 
 
 def _app(catalog: Catalog) -> Starlette:

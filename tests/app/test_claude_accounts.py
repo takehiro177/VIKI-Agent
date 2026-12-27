@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import uuid
 from dataclasses import replace
@@ -24,7 +25,7 @@ from tests.test_main import (  # noqa: F401 - the autouse fixtures guard every m
     nofile_raises,
 )
 from viki_agent import __main__ as launcher
-from viki_agent.accounts import MSG_ACCOUNT_GONE, ClaudeAccounts
+from viki_agent.accounts import MSG_ACCOUNT_GONE, MSG_PICKS_UNREAD, ClaudeAccounts
 from viki_agent.app import diagnostics
 from viki_agent.app.imports import ImportService
 from viki_agent.app.settings import (
@@ -67,9 +68,6 @@ def _refused(service: SettingsService, key: str, value: object) -> str:
     with pytest.raises(SettingsError) as failure:
         service.patch(ident(), service.read().document.revision, {key: value})
     return failure.value.fields[key]
-
-
-# --- settings ------------------------------------------------------------------------------------
 
 
 def test_both_keys_are_personal_and_apply_as_their_readers_read_them() -> None:
@@ -174,9 +172,6 @@ def test_a_settings_import_skips_both_keys(tmp_path: Path) -> None:
     }
 
 
-# --- resolution ----------------------------------------------------------------------------------
-
-
 def test_entries_that_name_no_usable_folder_are_dropped_with_one_pathless_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -214,8 +209,8 @@ def test_a_new_chat_takes_its_choice_then_its_bot_then_its_folder_then_the_defau
     assert accounts.for_new(None, BOT, FOLDER) == side
     picks[f"bot:{BOT}"] = WORK
     assert accounts.for_new(None, BOT, FOLDER) == work
-    assert accounts.for_new(None, None, FOLDER) == side  # a chat with no Bot
-    assert accounts.for_new(SIDE, BOT, FOLDER) == side  # the chat's own choice comes first
+    assert accounts.for_new(None, None, FOLDER) == side
+    assert accounts.for_new(SIDE, BOT, FOLDER) == side
     assert accounts.for_new("default", BOT, FOLDER) == default
     picks[f"bot:{BOT}"] = "default"  # an explicit default for the Bot beats the folder's pick
     assert accounts.for_new(None, BOT, FOLDER) == default
@@ -235,6 +230,23 @@ def test_an_account_that_is_gone_refuses_rather_than_falling_back(
     assert (refused.value.code, refused.value.message) == ("bad_request", MSG_ACCOUNT_GONE)
 
 
+def test_picks_that_cannot_be_read_refuse_only_where_there_is_a_choice(tmp_path: Path) -> None:
+    default, work = tmp_path / "home", tmp_path / "claude-work"
+
+    def unread() -> dict[str, str]:
+        raise SettingsError("busy")
+
+    accounts = ClaudeAccounts(default, [_entry(WORK, work)], picks=unread)
+    with pytest.raises(StartError) as refused:
+        accounts.for_new(None, BOT, FOLDER)
+    assert (refused.value.code, refused.value.message) == ("internal", MSG_PICKS_UNREAD)
+    assert accounts.for_new(WORK, BOT, FOLDER) == work
+    skipped = ClaudeAccounts(default, [_entry(WORK, default)], picks=unread)  # no folder of its own
+    with pytest.raises(StartError):
+        skipped.for_new(None, BOT, FOLDER)
+    assert ClaudeAccounts(default, picks=unread).for_new(None, BOT, FOLDER) == default
+
+
 def test_views_list_the_default_first_and_name_no_path(tmp_path: Path) -> None:
     default, work = tmp_path / "home", tmp_path / "claude-work"
     default.mkdir()
@@ -246,7 +258,36 @@ def test_views_list_the_default_first_and_name_no_path(tmp_path: Path) -> None:
     assert str(tmp_path) not in json.dumps(views)
 
 
-# --- safety --------------------------------------------------------------------------------------
+def test_an_account_may_not_take_the_default_or_another_accounts_folder(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    home, work, side = tmp_path / "home", tmp_path / "claude-work", tmp_path / "side"
+    service = SettingsService(
+        store, provider_defaults=Prefs, on_chat_defaults=lambda _prefs: None, claude_home=home
+    )
+    # Rows an earlier version stored: the next launch skips both.
+    stored = [_entry(WORK, home), _entry(SIDE, f"{home}{os.sep}")]
+    _service(store).patch(ident(), 0, {ACCOUNTS: json.dumps(stored)})
+
+    for folder in (home, work):
+        entries = [*stored, _entry(GONE, folder), _entry(BOT, work)]
+        value = json.dumps(entries)
+        assert _refused(service, ACCOUNTS, value) == "account_folder_taken"
+    moved = json.dumps([_entry(WORK, home, "Renamed"), stored[1]])
+    assert _refused(service, ACCOUNTS, moved) == "account_folder_taken"
+
+    # The stored rows never block a save that leaves them as they are, or removes one.
+    revision = service.read().document.revision
+    service.patch(ident(), revision, {ACCOUNTS: json.dumps([*stored, _entry(GONE, side)])})
+    service.patch(ident(), revision + 1, {ACCOUNTS: json.dumps(stored[:1])})
+
+
+def test_views_name_the_stored_entries_this_launch_skipped(tmp_path: Path) -> None:
+    default, work = tmp_path / "home", tmp_path / "claude-work"
+    accounts = ClaudeAccounts(default, [_entry(WORK, default), _entry(SIDE, work)])
+    views = accounts.views()
+    assert views[0]["skipped"] == [WORK]
+    assert [view["id"] for view in views] == ["default", SIDE]
+    assert str(tmp_path) not in json.dumps(views)
 
 
 def test_a_vault_or_code_folder_inside_an_account_folder_is_denied(tmp_path: Path) -> None:
@@ -322,9 +363,6 @@ def test_the_launch_reads_the_accounts_before_the_workspaces_and_picks_live(
         ident(), settings.read().document.revision, {PICKS: json.dumps({f"bot:{BOT}": WORK})}
     )
     assert accounts.for_new(None, BOT, None) == work
-
-
-# --- exports, backups and restores never write into a protected vault, wherever it moved --------
 
 
 def _tree(root: Path) -> list[tuple[str, bytes | None]]:
@@ -455,8 +493,8 @@ async def test_a_moved_protected_vault_whose_place_is_unknown_is_denied_by_its_i
         )
     assert refused.value.code == "denied_destination"
     assert _tree(moved) == before
-    assert denied_destination(moved / "Notes", denied())  # a folder made inside it, too
-    assert not denied_destination(tmp_path / "Archive", denied())  # the folder beside it
+    assert denied_destination(moved / "Notes", denied())
+    assert not denied_destination(tmp_path / "Archive", denied())
 
 
 def test_a_folder_whose_id_cannot_be_read_is_denied(

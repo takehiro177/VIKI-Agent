@@ -84,7 +84,7 @@ def _valid_field(name: str, value: Any) -> bool:
 
 def parse(raw: Any) -> tuple[str, dict[str, Any]] | None:
     """A structurally valid `terminal.*` client message: a JSON object with exactly `type` plus
-    its type's required keys, each field the shape section 4 of the plan gives it. `type(x) is
+    its type's required keys, each field in its own shape. `type(x) is
     int` for `cols`/`rows`/`bytes`, so a bool or a float is refused; id fields are canonical
     lower-case UUIDs; `worktree_id` is a UUID or None; `agent` matches `^[a-z0-9-]{1,32}$`.
 

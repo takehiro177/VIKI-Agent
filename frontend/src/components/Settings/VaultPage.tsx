@@ -9,7 +9,7 @@ import type { CommandArg, CommandId } from "../../commands";
 import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { ClaudeAccountPicks } from "./ClaudeAccountPicks";
-import { accountPicking } from "./claudeAccounts";
+import { accountPicking, offersPick } from "./claudeAccounts";
 import { OtherVaults } from "./OtherVaults";
 import "./Pages.css";
 import { VaultCard } from "./VaultCard";
@@ -37,8 +37,10 @@ export function VaultPage({ api, store, snapshot, onCommand }: VaultPageProps) {
     void store.afterMutation(["capabilities", "workspaces"]);
   }
 
-  // Offered only while this launch runs at least one account besides the default.
   const picking = accountPicking(store, snapshot);
+  const accountRows = vaults
+    .map((row) => ({ target: `workspace:${row.workspace_id}`, label: row.name }))
+    .filter((row) => picking !== null && offersPick(picking, row.target));
 
   return (
     <section className="settings-page" aria-labelledby="workspaces-page-title">
@@ -61,15 +63,12 @@ export function VaultPage({ api, store, snapshot, onCommand }: VaultPageProps) {
               </button>
             ) : null}
           </section>
-          {picking !== null && vaults.length > 0 ? (
+          {picking !== null && accountRows.length > 0 ? (
             <section className="ws-page-section" aria-labelledby="workspaces-accounts-title">
               <h3 id="workspaces-accounts-title">{t("settings.vault.account_heading")}</h3>
               <ClaudeAccountPicks
                 picking={picking}
-                rows={vaults.map((row) => ({
-                  target: `workspace:${row.workspace_id}`,
-                  label: row.name,
-                }))}
+                rows={accountRows}
                 hint={t("settings.vault.account_hint")}
               />
             </section>

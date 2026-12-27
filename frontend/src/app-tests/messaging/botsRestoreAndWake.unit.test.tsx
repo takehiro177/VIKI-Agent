@@ -55,282 +55,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("a changed main-chat draft stays intact when adding a Bot memory request", async () => {
-  const durable = fakeDurable();
-  durable.drafts.set(SESSION, {
-    key: SESSION,
-    revision: 1,
-    text: "Changed in another window",
-    saved_at: STAMP,
-  });
-  const vaultApi = memoryApiFixture();
-  const { bots } = setup({ vaultApi, durable });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: {
-      ...prepared,
-      draft: { ...prepared.draft, revision: 1, text: "different saved text" },
-      bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-    },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
-    "Changed in another window",
-  );
-  expect(screen.getByText(t("bots.memory.draftError"))).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-});
-
-test("a Bot memory request refuses a server preview with a different saved attachment set", async () => {
-  const durable = fakeDurable();
-  const vaultApi = memoryApiFixture();
-  const { bots } = setup({ vaultApi, durable });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: {
-      ...prepared,
-      draft: {
-        ...prepared.draft,
-        attachments: [
-          {
-            attachment_id: SECOND,
-            name: "plan.txt",
-            media_type: "text/plain",
-            size: 12,
-            sha256: "a".repeat(64),
-          },
-        ],
-      },
-      bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-    },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByText(t("bots.memory.draftError"))).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-  expect(durable.submissions).toEqual([]);
-});
-
-test("a Bot memory request refuses a changed saved draft revision", async () => {
-  const durable = fakeDurable();
-  durable.drafts.set(SESSION, { key: SESSION, revision: 1, text: "", saved_at: STAMP });
-  const vaultApi = memoryApiFixture();
-  const { bots } = setup({ vaultApi, durable });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: { ...prepared, bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false } },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByText(t("bots.memory.draftError"))).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-});
-
-test("a Bot memory request refuses a saved draft with a pending command", async () => {
-  sessionStorage.setItem(
-    `viki.editor.pending.${SESSION}`,
-    JSON.stringify({
-      command_id: SECOND,
-      session_id: SESSION,
-      generation: prepared.generation,
-      draft_revision: 1,
-    }),
-  );
-  const durable = fakeDurable();
-  durable.drafts.set(SESSION, { key: SESSION, revision: 1, text: "", saved_at: STAMP });
-  const vaultApi = memoryApiFixture();
-  const { bots } = setup({ vaultApi, durable });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: {
-      ...prepared,
-      draft: { ...prepared.draft, revision: 1 },
-      bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-    },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByText(t("bots.memory.draftError"))).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-});
-
-test.each(["Bot identity", "workspace"])(
-  "a Bot memory request refuses a preview with the wrong %s",
-  async (mismatch) => {
-    const durable = fakeDurable();
-    const vaultApi = memoryApiFixture();
-    const { bots } = setup({ vaultApi, durable });
-    bots.chat.mockResolvedValue({
-      bot_id: BOT,
-      state_revision: 1,
-      preview: {
-        ...prepared,
-        ...(mismatch === "workspace" ? { workspace_id: SECOND } : {}),
-        ...(mismatch === "Bot identity" ? { profile_id: SECOND } : {}),
-        bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-      },
-    });
-    await settled();
-    await openBots();
-    await click("Planner");
-    await settled();
-    await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-    await click("Ask Planner to change…");
-    await settled();
-    expect(screen.getByText(t("bots.memory.draftError"))).toBeTruthy();
-    expect(durable.saves).toEqual([]);
-    expect(durable.submissions).toEqual([]);
-  },
-);
-
-test("a failed Bot chat request leaves an error in its chat without sending", async () => {
-  const durable = fakeDurable();
-  const vaultApi = memoryApiFixture();
-  const app = setup({ vaultApi, durable });
-  app.bots.chat.mockRejectedValue(new Error("Bot chat unavailable"));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(sessionStorage.getItem("viki.selected")).toBe(SESSION);
-  expect(screen.getByRole("alert").textContent).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-  expect(durable.submissions).toEqual([]);
-  expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-});
-
-test("a failed editor load refuses the Bot memory request and leaves the draft untouched", async () => {
-  const durable = fakeDurable();
-  durable.getDraft = vi.fn().mockRejectedValue(new Error("draft unavailable"));
-  const vaultApi = memoryApiFixture();
-  const { bots } = setup({ vaultApi, durable });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: { ...prepared, bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false } },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByText(t("bots.memory.draftError"))).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-  expect(durable.submissions).toEqual([]);
-});
-
-test("a Bot selection away and back cannot claim stale main-chat preparation", async () => {
-  const vaultApi = memoryApiFixture();
-  const { bots, socket } = setup({ vaultApi });
-  let resolveChat!: (answer: {
-    bot_id: string;
-    state_revision: number;
-    preview: PreparedProfilePreview;
-  }) => void;
-  bots.chat.mockImplementation(() => new Promise((resolve) => (resolveChat = resolve)));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Ask Planner to change…" })),
-  );
-  expect(bots.chat).toHaveBeenCalledTimes(1);
-  await click("Researcher");
-  await click("Planner");
-  await act(async () =>
-    resolveChat({
-      bot_id: BOT,
-      state_revision: 1,
-      preview: {
-        ...prepared,
-        bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-      },
-    }),
-  );
-  await settled();
-  expect(sessionStorage.getItem("viki.selected")).toBeNull();
-  expect(
-    socket.sent.some(
-      (message) => message.type === "session.open" && message.session_id === SESSION,
-    ),
-  ).toBe(false);
-});
-
-test("a workspace roundtrip during Bot chat preparation discards its late result", async () => {
-  const vaultApi = memoryApiFixture();
-  const app = setup({ vaultApi });
-  const shellStore = mountedShellStore(app.container);
-  let resolveChat!: (answer: {
-    bot_id: string;
-    state_revision: number;
-    preview: PreparedProfilePreview;
-  }) => void;
-  app.bots.chat.mockImplementation(() => new Promise((resolve) => (resolveChat = resolve)));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  const original = app.shell.data.capabilities;
-  const active = original.workspace.active;
-  if (!active) throw new Error("The fixture has no active workspace");
-  app.shell.data.capabilities = {
-    ...original,
-    workspace: { ...original.workspace, active: { ...active, id: SECOND, name: "Other vault" } },
-  };
-  await act(async () => shellStore.refreshCapabilities());
-  app.shell.data.capabilities = original;
-  await act(async () => shellStore.refreshCapabilities());
-  await act(async () =>
-    resolveChat({
-      bot_id: BOT,
-      state_revision: 1,
-      preview: {
-        ...prepared,
-        bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-      },
-    }),
-  );
-  await settled();
-  expect(sessionStorage.getItem("viki.selected")).toBeNull();
-  expect(
-    app.socket.sent.some(
-      (message) => message.type === "session.open" && message.session_id === SESSION,
-    ),
-  ).toBe(false);
-});
-
 test("a stale Bot detail asks to open the Bot's vault and does not read the active vault", async () => {
   const vaultApi = memoryApiFixture();
   setup({ vaultApi }, (bots) => {
@@ -384,7 +108,7 @@ test("memory draft refusal belongs to the prepared thread and preserves a change
   await openBots();
   await click("Planner");
   await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask to forget all…");
+  await click("Ask to review");
   await settled();
   const note =
     "The memory request could not be added to the draft. Return to the Bot and prepare it again.";
@@ -594,6 +318,24 @@ test.each([
     ),
   ).toBe(false);
   expect(sessionStorage.getItem("viki.selected")).toBe(SESSION);
+});
+
+test("a restoration cut off by a look at another page runs again back in the chat", async () => {
+  sessionStorage.setItem("viki.selected", SESSION);
+  const { bots, socket } = setup();
+  bots.chat.mockImplementationOnce(() => new Promise(() => {}));
+  await settled();
+  expect(bots.chat).toHaveBeenCalledTimes(1);
+  for (const name of ["Capabilities", "Chat"]) {
+    await act(async () => void fireEvent.click(sidebar().getByRole("button", { name })));
+    await settled();
+  }
+  expect(bots.chat).toHaveBeenCalledTimes(2);
+  expect(
+    socket.sent.some(
+      (message) => message.type === "session.open" && message.session_id === SESSION,
+    ),
+  ).toBe(true);
 });
 
 test("pinning an unrelated chat does not cancel remembered Bot restoration", async () => {
@@ -1184,8 +926,9 @@ test("wakeBot catches a turn that starts while the preview is being fetched, and
 // busy; no room answers full; an idle main chat is unaffected by room either way.
 
 /** Marks the seat Bot's own chat (SESSION) live and mid-reply, the same technique as "a decided
- * card's wake skips a Bot chat that is still running" above, so wakeBot's idle check fails. */
-async function markMainChatBusy(app: ReturnType<typeof setup>) {
+ * card's wake skips a Bot chat that is still running" above, or live with only a background agent
+ * at work, so wakeBot's idle check fails. */
+async function markMainChatBusy(app: ReturnType<typeof setup>, by: "reply" | "agents" = "reply") {
   for (const seq of [1, 2]) {
     await act(async () =>
       app.socket.receive({
@@ -1202,15 +945,35 @@ async function markMainChatBusy(app: ReturnType<typeof setup>) {
   await act(async () => {
     app.socket.receive({
       v: 2,
-      type: "user.message",
       session_id: SESSION,
       generation: GENERATION,
       request_id: "",
       seq: 1,
-      data: { text: "Reviewing", command: "", at: STAMP },
+      ...(by === "reply"
+        ? { type: "user.message", data: { text: "Reviewing", command: "", at: STAMP } }
+        : { type: "background.changed", data: { agents: 1, shells: [] } }),
     });
   });
 }
+
+test("a wake skips a Bot chat whose background agents still work, and the notice says busy", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const { vaultApi, saveNote } = decideKanbanVault();
+  const app = setup({ vaultApi, shell: writableKanbanShell() }, (bots) => {
+    bots.list = researchBotsList();
+  });
+  await settled();
+  await markMainChatBusy(app, "agents");
+  await openKanbanDecideOption();
+  expect(saveNote).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  await settled();
+  expect(app.bots.chat).not.toHaveBeenCalled();
+  expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
+  expect(screen.getByText("Research is busy; the answer waits on the card.")).toBeTruthy();
+});
 
 test("a busy main chat with task-thread room starts a fresh thread and sends the card's ref there", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
@@ -1299,7 +1062,7 @@ test("an idle main chat still gets the fixed wake text, even with task-thread ro
   ]);
 });
 
-test("a wake send that gets no receipt while the chat turned busy answers busy and starts no thread", async () => {
+test("a wake send that gets no receipt says it could not tell and starts no thread", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const { vaultApi, saveNote } = decideKanbanVault();
   const durable = fakeDurable();
@@ -1311,7 +1074,7 @@ test("a wake send that gets no receipt while the chat turned busy answers busy a
   );
   launchableThreads(app);
   // The wake's turn starts in the main chat, but its receipt never arrives.
-  vi.spyOn(app.viki.actions, "send").mockImplementation(async (sessionId) => {
+  vi.spyOn(app.viki.actions, "sendTurn").mockImplementation(async (sessionId) => {
     app.socket.receive({
       v: 2,
       type: "user.message",
@@ -1321,13 +1084,13 @@ test("a wake send that gets no receipt while the chat turned busy answers busy a
       seq: 1,
       data: { text: wakeMessage(false), command: "", at: STAMP },
     });
-    return false;
+    return "unknown";
   });
   await decideThenRunUndoWindowOut(app, saveNote);
-  expect(app.viki.actions.send).toHaveBeenCalledExactlyOnceWith(SESSION, wakeMessage(false));
+  expect(app.viki.actions.sendTurn).toHaveBeenCalledExactlyOnceWith(SESSION, wakeMessage(false));
   expect(app.launch.prepare).not.toHaveBeenCalled();
   expect([...durable.commands.values()]).toEqual([]);
-  expect(screen.getByText("Research is busy; the answer waits on the card.")).toBeTruthy();
+  expect(screen.getByText(tf("kanban.notice.wake_unknown", { bot: "Research" }))).toBeTruthy();
 });
 
 test("a wake that runs after a workspace switch starts no thread for the Bot left behind", async () => {

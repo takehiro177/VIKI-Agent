@@ -35,8 +35,6 @@ const DESKTOP_ROOT = dirname(HERE);
 const REPO_ROOT = dirname(DESKTOP_ROOT);
 const FRONTEND_ROOT = join(REPO_ROOT, "frontend");
 
-// -- productionSbom -------------------------------------------------------------------------
-
 test("productionSbom keeps a component reached by both a production and a dev path, forcing scope to required and dropping only the development property", () => {
   const lock = {
     packages: {
@@ -130,8 +128,6 @@ test("productionSbom prunes dependencies to the refs it keeps, plus the root com
   assert.deepEqual(result.metadata, sbom.metadata);
 });
 
-// -- NPM_SBOM_ARGS / uvExportArgs -----------------------------------------------------------
-
 test("NPM_SBOM_ARGS requests a lock-only CycloneDX document, unfiltered by npm", () => {
   assert.deepEqual(NPM_SBOM_ARGS, ["sbom", "--sbom-format", "cyclonedx", "--package-lock-only"]);
 });
@@ -150,8 +146,6 @@ test("uvExportArgs requests a frozen, no-dev CycloneDX export at the given outpu
     "dist/desktop/sbom-python.cdx.json",
   ]);
 });
-
-// -- capture ----------------------------------------------------------------------------------
 
 test("capture runs process.execPath -e and resolves with its exit code, stdout and stderr", async () => {
   const result = await capture(
@@ -187,8 +181,6 @@ test("capture passes cwd and env through to the child, with no shell involved", 
   }
 });
 
-// -- INSTALLER_SUFFIXES / installerNames ----------------------------------------------------
-
 test("installerNames keeps only the top-level installer suffixes, in their given order", () => {
   assert.deepEqual(INSTALLER_SUFFIXES, [".exe", ".dmg", ".zip", ".AppImage", ".deb"]);
   const names = [
@@ -210,8 +202,6 @@ test("installerNames keeps only the top-level installer suffixes, in their given
   ]);
 });
 
-// -- sha256File -------------------------------------------------------------------------------
-
 test("sha256File streams the file and returns the SHA-256 of 'abc'", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "artifacts-sha256-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -220,8 +210,6 @@ test("sha256File streams the file and returns the SHA-256 of 'abc'", async (t) =
   const expected = createHash("sha256").update("abc").digest("hex");
   assert.equal(await sha256File(file), expected);
 });
-
-// -- checksumText -----------------------------------------------------------------------------
 
 test("checksumText sorts by name and writes the sha256sum text-mode line format", () => {
   assert.equal(
@@ -233,8 +221,6 @@ test("checksumText sorts by name and writes the sha256sum text-mode line format"
   );
 });
 
-// -- osLabel ----------------------------------------------------------------------------------
-
 test("osLabel maps the three supported process.platform values", () => {
   assert.equal(osLabel("win32"), "windows");
   assert.equal(osLabel("darwin"), "macos");
@@ -244,8 +230,6 @@ test("osLabel maps the three supported process.platform values", () => {
 test("osLabel throws, naming the platform, for anything else", () => {
   assert.throws(() => osLabel("sunos"), /sunos/);
 });
-
-// -- cleanStaleOutputs ------------------------------------------------------------------------
 
 test("cleanStaleOutputs deletes only sbom-*.cdx.json, SHA256SUMS-*.txt and THIRD-PARTY-NOTICES-*.txt, nothing else", () => {
   const dir = mkdtempSync(join(tmpdir(), "artifacts-clean-"));
@@ -284,8 +268,6 @@ test("cleanStaleOutputs on a missing directory is a no-op", () => {
   }
 });
 
-// -- freshInstallerNames ----------------------------------------------------------------------
-
 test("freshInstallerNames keeps only installers modified at or after sinceMs, within the slack", () => {
   const dir = mkdtempSync(join(tmpdir(), "artifacts-fresh-"));
   try {
@@ -300,11 +282,11 @@ test("freshInstallerNames keeps only installers modified at or after sinceMs, wi
     const old = join(dir, "viki-agent-old-0.0.9.exe");
     const fresh = join(dir, "viki-agent-new-0.1.0.exe");
     const atSlackEdge = join(dir, "viki-agent-edge-0.1.0.exe");
-    const ignoredSuffix = join(dir, "latest.yml"); // not an installer suffix at all
+    const ignoredSuffix = join(dir, "latest.yml");
 
     setMtime(old, sinceMs - 10_000);
     setMtime(fresh, sinceMs);
-    setMtime(atSlackEdge, sinceMs - FS_TIMESTAMP_SLACK_MS); // exactly at the slack boundary: kept
+    setMtime(atSlackEdge, sinceMs - FS_TIMESTAMP_SLACK_MS);
     setMtime(ignoredSuffix, sinceMs);
 
     assert.deepEqual(
@@ -330,8 +312,6 @@ test("freshInstallerNames excludes every installer when none is fresh (a --dir b
   }
 });
 
-// -- productionSbom against a real npm sbom run ----------------------------------------------
-//
 // npm sets npm_execpath (the absolute path to its own CLI script) for any script it runs, so
 // this is skipped under a bare `node --test` and runs for real under `npm run test`. It needs
 // no network: NPM_SBOM_ARGS is --package-lock-only.

@@ -193,7 +193,6 @@ async function mount(
     sessions?: SessionRow[];
     shell?: ReturnType<typeof fakeShellApi>;
     decisions?: DecisionsApi;
-    /** Gives the window its Decision page, the way to Approvals. */
     decisionPage?: boolean;
   } = {},
 ) {
@@ -369,7 +368,6 @@ test("Approve on a skill row in Approvals, after the 5 s undo, calls act approve
   expect(box().value).toContain(SKILL_BLOCK.trim());
   vi.useRealTimers();
   await screen.findByRole("button", { name: "Agent: Claude Code" });
-  // The Decision page that Approvals was opened from gave way to the draft.
   await closeApprovals();
   expect(document.activeElement).toBe(box());
   expect(durable.submissions).toEqual([]);
@@ -547,4 +545,54 @@ test("Not now keeps the hint gone on the next render", async () => {
   await plainTurn(25);
   expect(screen.queryByRole("note")).toBeNull();
   expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
+});
+
+test("a slow Approve of one skill does not close the other one that is being edited", async () => {
+  const otherId = "77777777-7777-4777-8777-777777777777";
+  const first = skillItem();
+  const second = skillItem({
+    id: otherId,
+    title: "other-skill",
+    name: "other-skill",
+    relative_id: "skills/other-skill/SKILL.md",
+  });
+  let answer: () => void = () => {};
+  const api = {
+    create: vi.fn(),
+    detail: vi.fn(async (id: string) => skillDetail(id === otherId ? second : first)),
+    act: vi.fn(
+      () =>
+        new Promise<null>((resolve) => {
+          answer = () => resolve(null);
+        }),
+    ),
+  } as unknown as SkillProposalsApi;
+  await mount({
+    skillProposals: api,
+    decisions: fakeDecisions([first, second]),
+    decisionPage: true,
+  });
+  await openApprovals();
+  const section = await screen.findByRole("region", { name: "Proposals" });
+  const review = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(
+        await within(section).findByRole("button", { name: new RegExp(`^Review details ${name}`) }),
+      );
+    });
+    return await screen.findByRole("dialog", { name });
+  };
+
+  const one = await review(SKILL_NAME);
+  await act(async () => {
+    fireEvent.click(await within(one).findByRole("button", { name: "Approve" }));
+  });
+  fireEvent.click(within(one).getByRole("button", { name: "Close" }));
+  const two = await review("other-skill");
+  fireEvent.click(await within(two).findByRole("button", { name: "Edit" }));
+  fireEvent.change(within(two).getByLabelText("SKILL.md"), { target: { value: "typed text" } });
+  await act(async () => answer());
+
+  const still = screen.getByRole("dialog", { name: "other-skill" });
+  expect(within(still).getByLabelText<HTMLTextAreaElement>("SKILL.md").value).toBe("typed text");
 });

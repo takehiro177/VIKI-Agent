@@ -53,7 +53,7 @@ it("breakdown keeps CLI order (not token order) and shows each used row's share 
       })}
     />,
   );
-  const rows = screen.getAllByRole("row").slice(1); // drop the header row
+  const rows = screen.getAllByRole("row").slice(1);
   const cells = rows.map((row) =>
     Array.from(row.querySelectorAll("td")).map((td) => td.textContent),
   );

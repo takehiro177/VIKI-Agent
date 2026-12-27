@@ -1,11 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProfileSummary } from "../../clients/profiles/profileApi";
-import { NOT_STARTED, type TeamLive } from "./botStatus";
+import { NOT_STARTED } from "./botStatus";
 import { DeskHead, SeatDesk } from "./SeatDesk";
 import { TEAM, type TeamSeat } from "./team";
 
-const live = { online: true, verifier: "listed" } as unknown as TeamLive;
 const chief = TEAM[0] as TeamSeat;
 const verifier = TEAM.find((row) => row.seat === "verifier") as TeamSeat;
 
@@ -21,7 +20,6 @@ function desk(over: Partial<Parameters<typeof SeatDesk>[0]> = {}) {
     <SeatDesk
       seat={chief}
       status={NOT_STARTED}
-      live={live}
       vaultName="Home"
       policy="ordinary"
       profile={null}
@@ -43,6 +41,11 @@ describe("SeatDesk", () => {
   it("other profile line", () => {
     desk({ profile: profile("x", "Mine") });
     expect(screen.getByText("Uses your profile Mine.")).toBeTruthy();
+  });
+  it("an archived profile is not promised as a new one", () => {
+    desk({ profile: { ...profile(chief.profileId as string, "Chief"), archived: true } });
+    expect(screen.getByText(/^Chief's profile is archived\./)).toBeTruthy();
+    expect(screen.queryByText(/Creates a profile|Uses /)).toBeNull();
   });
   it("null profile line", () => {
     desk();
@@ -77,13 +80,13 @@ describe("SeatDesk", () => {
       (screen.getByRole("button", { name: "Open conversation" }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
-  it("shows the scheduled-routines note for a non-ordinary policy", () => {
-    desk({ policy: "read_only" });
-    expect(screen.getByText(/Scheduled routines need a vault/)).toBeTruthy();
+  it("shows the scheduled-routines note for a read-only vault", () => {
+    desk({ policy: "existing_readonly" });
+    expect(screen.getByText(/Scheduled routines don't run in a read-only vault/)).toBeTruthy();
   });
-  it("hides the scheduled-routines note when ordinary", () => {
-    desk();
-    expect(screen.queryByText(/Scheduled routines need a vault/)).toBeNull();
+  it.each(["ordinary", "protected"])("hides the scheduled-routines note when %s", (policy) => {
+    desk({ policy });
+    expect(screen.queryByText(/Scheduled routines/)).toBeNull();
   });
   it("shows the job", () => {
     desk();

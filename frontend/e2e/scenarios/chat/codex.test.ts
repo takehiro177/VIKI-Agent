@@ -360,6 +360,7 @@ test("a running Codex turn accepts a follow-up and another can be stopped", asyn
 
 test("both continuations send the next message with the earlier exchange", async () => {
   const page = await openApp(browser, { url: appUrl(server.port) });
+  const asked = ["First question"];
   await send(page, "First question");
   await page.locator(".reply").filter({ hasText: "Never edit or overwrite" }).waitFor();
   await page.locator(".composer-stop").waitFor({ state: "hidden" });
@@ -379,17 +380,12 @@ test("both continuations send the next message with the earlier exchange", async
       to === "Claude Code" ? await catchAnswer(page, "PATCH", /\/prefs$/) : null;
     await send(page, message);
     if (preferenceSave) expect((await preferenceSave()).body).toMatchObject({ effort });
-    await page.locator(".earlier-user").filter({ hasText: "First question" }).waitFor();
-    if (from === "Codex") {
-      const latest = page.locator(".earlier-pair").filter({ hasText: "Continue the review" });
-      expect(await latest.locator(".earlier-answer").innerText()).toContain(
-        "I have the earlier exchange.",
-      );
-    }
-    await page.locator(".reply .md").filter({ hasText: reply }).waitFor();
+    asked.push(message);
+    // One chat: what was said before stays above, and nothing is quoted.
+    await expect.poll(() => page.locator(".user-turn").allTextContents()).toEqual(asked);
+    expect(await page.locator(".earlier-pair").count()).toBe(0);
+    await page.locator(".turn").last().locator(".reply .md").filter({ hasText: reply }).waitFor();
     await page.locator(".composer-stop").waitFor({ state: "hidden" });
-    expect(await page.locator(".user-turn").count()).toBe(1);
-    expect(await page.locator(".user-turn").innerText()).toContain(message);
   }
   await page.close();
 });

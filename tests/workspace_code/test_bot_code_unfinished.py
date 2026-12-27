@@ -1,6 +1,7 @@
 """A Bot code copy that never completed does not strand its chat or Bot thread: real profile
 preparation, store, services and Git in synthetic folders. No first send makes a copy, so each
-copy here is made with `_make`, as a card's Start makes one. A reservation a crash cut short is
+copy here is made with `_make`, as a card's Start makes one, and a Bot thread's, which only an
+earlier version made, is that binding moved to the thread. A reservation a crash cut short is
 forgotten with its `creating` row at recovery, a removed copy no session started in lets a copy
 made again be a new one while a started owner still gets none, and a Bot deleted or a folder made
 untrusted before the reservation's transaction binds nothing."""
@@ -29,24 +30,31 @@ from viki_agent.messaging.bots import BotService
 pytestmark = needs_git
 
 
-def _owners(copies: Copies, target: str) -> tuple[list[str], _Make]:
-    """The sessions that share the copy `target` names, and the copy to make for them."""
+def _owners(copies: Copies, target: str) -> tuple[list[str], _Make, str | None]:
+    """The sessions that share the copy `target` names, the copy to make for them, and the Bot
+    thread that owns it, if one does."""
     if target != "thread":
         session_id = copies.prepare(copies.chat if target == "main" else None)
-        return [session_id], _Make(copies.bot_id, copies.folder, session_id, None)
+        return [session_id], _Make(copies.bot_id, copies.folder, session_id), None
     main, verifier = (copies.bot_id, copies.pid), copies.other_bot(copies.folder)
     members = [copies.prepare(bot=main), copies.prepare(bot=verifier)]
     thread_id = copies.thread([(main, members[0]), (verifier, members[1])])
-    return members, _Make(copies.bot_id, copies.folder, None, thread_id)
+    return members, _Make(copies.bot_id, copies.folder, members[0]), thread_id
+
+
+def _give_to_thread(copies: Copies, thread_id: str | None) -> None:
+    if thread_id is not None:
+        copies.sql("UPDATE bot_code_copies SET session_id=NULL,thread_id=?", thread_id)
 
 
 @pytest.mark.parametrize("target", ["main", "task", "thread"])
 async def test_a_reservation_cut_short_is_forgotten_at_recovery(
     copies: Copies, target: str
 ) -> None:
-    members, make = _owners(copies, target)
+    members, make, thread_id = _owners(copies, target)
     # The app stops after the reservation, before the lease and the add made any folder.
     assert copies.code._reserve(make, copies.worktrees) is not None
+    _give_to_thread(copies, thread_id)
     assert [row["state"] for row in copies.rows()] == ["creating"]
     assert [binding["state"] for binding in copies.bindings()] == ["bound"]
     await copies.worktrees.recover()
@@ -57,16 +65,15 @@ async def test_a_reservation_cut_short_is_forgotten_at_recovery(
     row = await copies.code._make(make)
     assert row is not None
     assert [r["state"] for r in copies.rows()] == ["ready"] and Path(row["path"]).is_dir()
-    if target != "thread":  # a Bot thread's copy is not reached by a spawn
-        copy = await copies.resolve(members[0])
-        assert copy is not None and Path(copy.path).name == row["worktree_id"]
+    copy = await copies.resolve(members[0])
+    assert copy is not None and Path(copy.path).name == row["worktree_id"]
 
 
 @pytest.mark.parametrize("owner", ["chat", "started_chat", "thread", "started_thread"])
 async def test_removing_a_copy_a_failed_add_left_frees_an_owner_that_never_started(
     copies: Copies, monkeypatch: pytest.MonkeyPatch, owner: str
 ) -> None:
-    members, make = _owners(copies, "thread" if "thread" in owner else "task")
+    members, make, thread_id = _owners(copies, "thread" if "thread" in owner else "task")
     add = copies.worktrees._git_add
 
     def failing(root: Path, row: Any, hooks: bool) -> None:
@@ -78,6 +85,7 @@ async def test_removing_a_copy_a_failed_add_left_frees_an_owner_that_never_start
         await copies.code._make(make)
     assert (refusal.value.code, refusal.value.message) == ("bad_request", MSG_FAILED)
     monkeypatch.setattr(copies.worktrees, "_git_add", add)
+    _give_to_thread(copies, thread_id)
     (left,) = copies.rows()
     assert left["state"] == "kept"
     if owner.startswith("started"):
@@ -92,9 +100,9 @@ async def test_removing_a_copy_a_failed_add_left_frees_an_owner_that_never_start
     if owner.startswith("started"):
         # Claude Code may have run with that copy: never silently another one.
         assert [binding["worktree_id"] for binding in copies.bindings()] == [left["worktree_id"]]
-        if "thread" not in owner:  # a Bot thread's copy is not reached by a spawn
+        if thread_id is None:  # a Bot thread's copy is not reached by a spawn
             await copies.refused(members[0], MSG_UNAVAILABLE)
-        assert await copies.code._make(make) is None
+            assert await copies.code._make(make) is None
         assert [row["state"] for row in copies.rows()] == ["removed"]
         return
     assert copies.bindings() == []
@@ -132,5 +140,5 @@ async def test_a_bot_or_folder_changed_before_the_reservation_binds_nothing(
 
     monkeypatch.setattr(copies.store, "insert_bot_copy", changed_first)
     # As when it changed before the check: no copy is made or bound.
-    assert await copies.code._make(_Make(copies.bot_id, copies.folder, session_id, None)) is None
+    assert await copies.code._make(_Make(copies.bot_id, copies.folder, session_id)) is None
     assert copies.rows() == [] and copies.bindings() == []

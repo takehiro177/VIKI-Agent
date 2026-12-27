@@ -10,7 +10,7 @@ import logging
 import re
 import threading
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -437,7 +437,7 @@ async def test_stop_before_the_launch_creates_no_session(tmp_path: Path) -> None
     assert rig.outcome().reason == "stopped"
     assert rig.manager.created == []
     assert not (rig.data / "idea-runs").exists()
-    assert rig.store.get_json(SCOPE, "ideas") is None  # no count spent
+    assert rig.store.get_json(SCOPE, "ideas") is None
     assert rig.woken == 1  # every end but "unavailable" wakes the engine
 
 
@@ -625,6 +625,41 @@ async def test_an_unavailable_run_wakes_nothing_and_holds_starts_for_a_while(
     assert rig.woken == 1
 
 
+async def test_a_run_whose_settings_were_not_stored_spends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, [text(good_reply()), DONE])
+
+    def busy(*_: object, **__: object) -> None:
+        raise OSError("store busy")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rig.manager.app_state, "remember", busy)
+        assert (await run_once(rig)).reason == "unavailable"
+    assert rig.store.get_json(SCOPE, "ideas") is None
+    # The same lines are tried again after the hold, as the day's first run.
+    rig.runs.consider(SCOPE, inputs(), NOW + idea_runs.UNAVAILABLE_HOLD, day=DAY)
+    await rig.finished()
+    assert (rig.outcome().reason, rig.outcome().kept) == ("", 1)
+    assert read_record(rig.store.get_json(SCOPE, "ideas"), DAY).runs == 1
+
+
+async def test_a_clock_set_back_ends_the_hold_of_an_unavailable_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, [text(good_reply()), DONE])
+
+    def broken(*_: object) -> None:
+        raise OSError("store gone")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rig.store, "set_json", broken)
+        assert (await run_once(rig)).reason == "unavailable"
+    rig.runs.consider(SCOPE, inputs(), NOW - timedelta(hours=1), day=DAY)
+    assert rig.runs.running == SCOPE
+    await rig.finished()
+
+
 def test_the_unavailable_hold_is_fifteen_minutes() -> None:
     assert timedelta(minutes=15) == idea_runs.UNAVAILABLE_HOLD
 
@@ -648,6 +683,16 @@ def test_read_record_counts_only_its_day_and_refuses_misshapen_values() -> None:
         assert read_record(bad, DAY) == idea_runs.IdeaRecord(DAY, 0, ())
 
 
+def test_a_day_that_goes_back_by_one_keeps_its_runs_and_one_further_ahead_does_not() -> None:
+    today = date.fromisoformat(DAY)
+    after, wrong = ((today + timedelta(days=n)).isoformat() for n in (1, 2))
+    record = read_record({"day": after, "runs": 2, "tried": []}, DAY)
+    assert (record.day, record.runs) == (after, 2)
+    assert idea_runs._spent(record, ()) == {"day": after, "runs": 3, "tried": []}
+    ahead = read_record({"day": wrong, "runs": 2, "tried": []}, DAY)
+    assert (ahead.day, ahead.runs) == (DAY, 0)
+
+
 def test_tried_hash_follows_the_line_kind_key_flag_and_since() -> None:
     first = tried_hash(chat_line())
     assert re.fullmatch(r"[0-9a-f]{64}", first)
@@ -664,7 +709,7 @@ async def test_kept_ideas_go_when_their_line_changes(tmp_path: Path) -> None:
     moved = inputs(chat_line(since=NOW - timedelta(minutes=50))).picture
     assert rig.runs.kept(OTHER, moved, NOW) == ()
     assert rig.runs.kept(SCOPE, moved, NOW) == ()
-    assert rig.runs.kept(SCOPE, inputs().picture, NOW) == ()  # gone for good
+    assert rig.runs.kept(SCOPE, inputs().picture, NOW) == ()
 
 
 def test_kept_ideas_stop_at_ten_per_scope_newest_kept() -> None:

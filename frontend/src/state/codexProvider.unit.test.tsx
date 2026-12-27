@@ -11,6 +11,45 @@ function Account({ api }: { api: CodexProviderApi }) {
   return <CodexAccountCard account={account} onOpenUrl={vi.fn()} />;
 }
 
+test("a status check that fails does not end the watch on a sign-in", async () => {
+  const ready: CodexStatus = { state: "ready", models: [], login_pending: false };
+  let status: CodexStatus | null = { ...ready, state: "signed_out" };
+  const api: CodexProviderApi = {
+    status: async () => {
+      if (!status) throw new Error("unavailable");
+      return status;
+    },
+    limits: vi.fn(),
+    startLogin: async () => {
+      status = { state: "signed_out", models: [], login_pending: true };
+    },
+    cancelLogin: vi.fn(),
+  };
+  render(<Account api={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in with ChatGPT" }));
+  await screen.findByRole("button", { name: "Cancel sign-in" });
+  status = null;
+  fireEvent.focus(window);
+  await screen.findByRole("alert");
+  status = ready;
+  fireEvent.focus(window);
+  await screen.findByText("Ready");
+});
+
+test("a Codex CLI that is too old says to update it", async () => {
+  const api: CodexProviderApi = {
+    status: async () => ({ state: "outdated", models: [], login_pending: false }),
+    limits: vi.fn(),
+    startLogin: vi.fn(),
+    cancelLogin: vi.fn(),
+  };
+  render(<Account api={api} />);
+  await screen.findByText("Update needed");
+  screen.getByText("Install or update the Codex CLI, then check Codex.");
+  screen.getByRole("button", { name: "Codex CLI setup" });
+  expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
+});
+
 test("Codex settings explain how to clear notify and check again", async () => {
   let status: CodexStatus = {
     state: "unavailable",

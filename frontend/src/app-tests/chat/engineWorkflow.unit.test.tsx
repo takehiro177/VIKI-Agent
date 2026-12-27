@@ -14,7 +14,6 @@ import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
 import { DurableApiError } from "../../clients/conversations/durableApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow, SessionStartedData } from "../../protocol";
-import { quotedContinuation } from "../../state/chatHandoff";
 import { resetRoots } from "../../state/sessionRoots";
 import { fakeDurable } from "../../testDurable";
 import { HANG_GUARD_MS, TEST_HANG_GUARD_MS } from "../../testing/hangGuard";
@@ -180,7 +179,7 @@ function mount(
     />,
   );
   act(() => socket.open());
-  return { ...view, socket };
+  return { ...view, socket, viki };
 }
 
 function frame<K extends keyof EventMap>(
@@ -797,10 +796,8 @@ test.each(ENGINES)(
         claude_account: "55555555-5555-4555-8555-555555555555",
       });
     expect(submit).toHaveBeenCalledWith(handoff, {
-      provider,
       session_id: sessionId,
       generation: GENERATION,
-      messages: [{ user: PROMPT, assistant: REPLY }],
     });
     const handoffOpen = second.socket.sent.find(
       (item) => item.type === "session.open" && item.session_id === handoff.session_id,
@@ -825,20 +822,34 @@ test(
     await chooseCodex();
     const sent = await send(durable, "A question in the second chat", 1);
     const id = sent.session_id;
-    sessions.push(sessionRow({ session_id: id, provider: "codex", title: "Native destination" }));
+    const rows = () =>
+      [...document.querySelectorAll(".sess[data-session-id]")].map((row) => [
+        row.getAttribute("data-session-id"),
+        row.getAttribute("title"),
+      ]);
     await act(async () => {
       socket.receive(
         frame(id, 1, "user.message", {
           text: "A question in the second chat",
           command: "",
           at: "",
+          earlier: { messages: [], left_out: 0 },
         }),
       );
       socket.receive(frame(id, 2, "turn.done", COMPLETED));
     });
-    expect(document.querySelector(`.sess[data-session-id="${id}"]`)?.getAttribute("title")).toBe(
-      title,
-    );
+    // The chat's one row goes on under the new session, before the list says so and after.
+    expect(rows()).toEqual([[id, title]]);
+    const parts = [
+      { session_id: EDIT_TURN, provider: "claude" as const, model: null },
+      { session_id: id, provider: "codex" as const, model: null },
+    ];
+    sessions.splice(0, 1, sessionRow({ session_id: id, provider: "codex", title, parts }));
+    await act(async () => {
+      socket.receive(frame(id, 3, "turn.started", { turn_id: "more" }));
+      socket.receive(frame(id, 4, "turn.done", COMPLETED));
+    });
+    expect(rows()).toEqual([[id, title]]);
   },
   TEST_HANG_GUARD_MS,
 );
@@ -871,6 +882,58 @@ test(
     await send(durable, "Let's review the changes", 1);
     await screen.findByRole("button", { name: /^Mode: Full access/ }, WAIT);
     expect(socket.sent.some((item) => item.type === "session.set_mode")).toBe(false);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+// Its process can take seconds to end after the chat left it, and refuses a choice meanwhile.
+test(
+  "a chat that goes back while the agent's session ends offers its mode only once it is there",
+  async () => {
+    const chat = "44444444-4444-4444-8444-444444444444";
+    const sessions = [sessionRow({ session_id: EDIT_TURN, title: "Meeting chat" })];
+    const { socket, viki } = mount(fakeDurable(), sessions);
+    await reopenMeetingChat(socket, EDIT_TURN, "", "auto");
+    const parts = [
+      { session_id: EDIT_TURN, provider: "claude" as const, model: null },
+      { session_id: chat, provider: "codex" as const, model: null },
+    ];
+    sessions.splice(
+      0,
+      1,
+      sessionRow({ session_id: chat, title: "Meeting chat", provider: "codex", parts }),
+    );
+    const live = { others: [], live: [chat, EDIT_TURN] };
+    act(() => socket.receive(frame("", 1, "vault.sessions" as never, live as never)));
+    act(() => {
+      socket.receive(
+        frame(chat, 1, "user.message", {
+          text: "Go on in Codex",
+          command: "",
+          at: "",
+          earlier: { messages: [], left_out: 0 },
+        }),
+      );
+      socket.receive(frame(chat, 2, "turn.done", COMPLETED));
+    });
+    await screen.findByRole("button", { name: "Agent: Codex" }, WAIT);
+
+    const acknowledge = socket.acknowledge.bind(socket);
+    const closes: Record<string, unknown>[] = [];
+    vi.spyOn(socket, "acknowledge").mockImplementation((message, status) => {
+      if (message.type === "session.close") closes.push(message);
+      else acknowledge(message, status);
+    });
+    act(() => void viki.actions.closeSession(EDIT_TURN));
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Codex" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
+    const mode = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Mode: Auto/ });
+    await waitFor(() => expect(mode().disabled).toBe(true), WAIT);
+    expect(mode().title).toBe("Loading…");
+
+    nextChatMode(socket, "auto");
+    await act(async () => acknowledge(closes[0] ?? {}, "applied"));
+    await waitFor(() => expect(mode().disabled).toBe(false), WAIT);
   },
   TEST_HANG_GUARD_MS,
 );
@@ -1012,32 +1075,55 @@ test(
     expect(message().value).toBe(text);
     expect(screen.getByText(REPLY, { selector: ".reply p" })).toBeTruthy();
     expect(durable.submissions).toHaveLength(1);
+    // The next one is answered once Codex has it, with a record that can never say more.
+    let answer = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    posted.mockImplementationOnce(async (input, context) => {
+      const receipt = await submit(input, context);
+      await dispatched;
+      return { ...receipt, state: "unknown", reason: "native_unconfirmed" };
+    });
     const retry = await send(durable, text, 2);
     expect(retry.session_id).not.toBe(durable.submissions[0]?.session_id);
     expect(posted.mock.calls[1]?.[1]).toEqual(posted.mock.calls[0]?.[1]);
-    const context = posted.mock.calls[1]?.[1];
-    if (!context) throw Error("The retry omitted its context");
-    expect(context.messages).toEqual([{ user: PROMPT, assistant: REPLY }]);
+    expect(posted.mock.calls[1]?.[1]?.session_id).toBe(EDIT_TURN);
     expect(socket.sent.some((item) => item.type === "session.set_mode")).toBe(false);
-    await screen.findByRole("button", { name: "Open the full earlier chat" }, WAIT);
+    // Codex is still starting. The chat stays on screen, and the message waits below the change.
+    expect(screen.getByText(REPLY, { selector: ".reply p" })).toBeTruthy();
+    expect(screen.getByText("Codex took over from Claude Code.")).toBeTruthy();
+    expect(screen.getByText(text, { selector: ".outgoing-text" })).toBeTruthy();
     act(() => {
       socket.receive(
         frame(retry.session_id, 1, "user.message", {
-          text: text + quotedContinuation(context),
+          text,
           command: "",
           at: "",
+          earlier: { messages: [{ agent: "claude", user: PROMPT, assistant: REPLY }], left_out: 3 },
         }),
       );
       socket.receive(frame(retry.session_id, 2, "text.done", { block_id: "reply", text: "Done" }));
       socket.receive(frame(retry.session_id, 3, "turn.done", COMPLETED));
     });
-    await screen.findByText("Earlier messages from Claude Code", {}, WAIT);
-    expect(screen.getByText(REPLY, { selector: ".earlier-answer p" })).toBeTruthy();
-    expect(screen.queryByText(/VIKI conversation context v1/)).toBeNull();
+    // The same chat goes on. Nothing is quoted: the messages themselves are above.
+    expect(await screen.findByText("Done", { selector: ".reply p" }, WAIT)).toBeTruthy();
+    expect(screen.getByText(REPLY, { selector: ".reply p" })).toBeTruthy();
+    expect(screen.getAllByText("Codex took over from Claude Code.")).toHaveLength(1);
+    expect(screen.queryByText("Earlier messages in this chat")).toBeNull();
+    expect(document.querySelector(".outgoing-turn")).toBeNull();
+    expect(
+      [...document.querySelectorAll(".reply-agent")].map((agent) => agent.textContent),
+    ).toEqual(["Claude Code", "Codex"]);
     expect(message().value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Open the full earlier chat" }));
-    await screen.findByText(REPLY, { selector: ".reply p" }, WAIT);
-    expect(message().value).toBe("");
+    // The message itself shows, so nothing asks what became of its send, now or later.
+    expect(document.querySelector(".draft-status")).toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(document.querySelector(".agent-chip[disabled]")).toBeNull(), WAIT);
+    expect(document.querySelector(".draft-status")).toBeNull();
+    expect(socket.sent.filter((item) => item.type === "session.close").at(-1)?.session_id).toBe(
+      EDIT_TURN,
+    );
   },
   TEST_HANG_GUARD_MS,
 );

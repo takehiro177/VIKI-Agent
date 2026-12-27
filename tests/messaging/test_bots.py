@@ -27,7 +27,7 @@ from viki_agent.app.settings import MAX_CODEX_BOTS, McpOff, SettingsConflict, co
 from viki_agent.automation.card_body import handoff_key_text, proof_key
 from viki_agent.automation.card_dispatch import Card, choose, digest
 from viki_agent.automation.kanban import card_key
-from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
+from viki_agent.automation.routines import MAX_ROUTINES, RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
 from viki_agent.code import card_landing
 from viki_agent.code.card_line import CardLine, keyed_session
@@ -226,8 +226,9 @@ def _is_uuid(value: object) -> bool:
 
 
 def client_accepts(runs: object) -> bool:
-    """The window client's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`): at most 16
-    entries of exactly these keys (plus an optional `session_id`, a uuid when present, and an
+    """An older window's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`, which now takes
+    any number): at most 16 entries of exactly these keys (plus an optional `session_id`, a uuid
+    when present, and an
     optional `starts`, an integer 0-256, and an optional `stopped`, only `True` and only on an
     ended run), a
     `kanban/` ref of at most 200 code points, a known kind, a review key of 64 lowercase hex for
@@ -1016,7 +1017,7 @@ def test_bind_auto_cards_marks_remembered_runs_and_failures_read_empty(
     def runs() -> list[dict[str, Any]]:
         return service.get(bot["bot_id"])["card_runs"]
 
-    assert "auto" not in runs()[0]  # unbound
+    assert "auto" not in runs()[0]
     service.bind_auto_cards(lambda: frozenset({(bot["workspace_id"], key)}))
     assert runs()[0]["auto"] is True
     service.bind_auto_cards(lambda: frozenset())
@@ -1051,7 +1052,7 @@ def test_bind_published_cards_marks_runs_and_failures_read_empty(
     def runs() -> list[dict[str, Any]]:
         return service.get(bot["bot_id"])["card_runs"]
 
-    assert "auto_published" not in runs()[0]  # unbound
+    assert "auto_published" not in runs()[0]
     service.bind_published_cards(lambda: frozenset({(bot["workspace_id"], key)}))
     assert runs()[0]["auto_published"] is True
     assert service.list()[0]["card_runs"][0]["auto_published"] is True
@@ -1145,7 +1146,7 @@ async def test_a_card_stays_started_after_removing_its_verifier(service: bots.Bo
         now=lambda: _STAMP,
         settings=_settings(service.store),
     )
-    line.bind_hold(lambda: False, lambda: 0)
+    line.bind_hold(lambda *_: False, lambda: 0)
     with pytest.raises(CodeError, match="card_started"):
         await line.check(workspace, ref, bot["bot_id"], auto=True)
     service.remove(verifier["bot_id"], verifier["state_revision"])
@@ -1214,7 +1215,7 @@ async def test_owner_stop_survives_worker_removal_and_reset(
         now=lambda: _STAMP,
         settings=_settings(service.store),
     )
-    line.bind_hold(lambda: False, lambda: 0)
+    line.bind_hold(lambda *_: False, lambda: 0)
     try:
         retry = keyed_session(workspace, ref, "d" * 64)
         ops = keyed_session(workspace, ref, "e" * 64)
@@ -1230,9 +1231,6 @@ async def test_owner_stop_survives_worker_removal_and_reset(
             ]
     finally:
         await watch.close()
-
-
-# --- code copies and projects -----------------------------------------------------------------
 
 
 def _grant(service: bots.BotService, bot_id: str, workspace_id: str) -> None:
@@ -1439,9 +1437,6 @@ def test_threads_exclude_known_routine_origin_after_prune_and_keep_unknown_histo
     listed = {row["session_id"] for row in service.threads(bot["bot_id"])["threads"]}
     assert listed == {unknown, interactive}
     assert service.store.profile_launch_origin(unknown) == "unknown"
-
-
-# --- routes -----------------------------------------------------------------------------------
 
 
 def _api() -> Any:
@@ -1936,3 +1931,17 @@ def test_a_removed_verifiers_landing_stays_listed_until_it_is_settled(
     assert [entry["run"]["landing"] for entry in left] == (
         [] if landing in ("merged", "merged_other") else [landing]
     )
+
+
+def test_removed_routines_past_the_limit_leave_the_bots_page_open(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    removed = [_routine(service, bot, enabled=False) for _ in range(MAX_ROUTINES)]
+    for routine_id in removed:
+        service.routines.archive(routine_id, _id(), 1)
+    live = _routine(service, bot)
+
+    (row,) = service.list()
+    assert len(row["routine_ids"]) == MAX_ROUTINES  # the window takes no more
+    assert live in row["routine_ids"]

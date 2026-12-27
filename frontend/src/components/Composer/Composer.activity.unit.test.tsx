@@ -162,8 +162,6 @@ test("focus stays visible and the stable beam host keeps the decoration aligned"
   expect(ruleIn(css, ".composer-activity-label")).toContain("overflow-wrap: anywhere");
 });
 
-// --- working line: the label span's shimmer, remount and elapsed clock --------------------------
-
 test("the label shimmers only while active", () => {
   const props = { running: false, onSend: vi.fn(), onStop: vi.fn() };
   const { container, rerender } = render(

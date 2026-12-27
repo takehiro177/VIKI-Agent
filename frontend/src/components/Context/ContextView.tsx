@@ -19,6 +19,7 @@ import {
 } from "./autoCompactRead";
 import { ContextBar, type ContextBarSegment } from "./ContextBar";
 import { ContextItems } from "./ContextItems";
+import { localClock } from "./localClock";
 import "./ContextView.css";
 
 export interface ContextViewChat {
@@ -58,16 +59,6 @@ type LoadState =
 
 function numberText(value: number | null): string {
   return value === null ? "—" : value.toLocaleString("en-US");
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/** Local HH:MM:SS — the same reading a person glancing at their system clock would get. */
-function clockText(iso: string): string {
-  const at = new Date(iso);
-  return `${pad2(at.getHours())}:${pad2(at.getMinutes())}:${pad2(at.getSeconds())}`;
 }
 
 function headline(report: ContextReport): string {
@@ -123,9 +114,7 @@ function Report({ report, busy }: { report: ContextReport; busy: boolean }): Rea
           ) : (
             <p>{AUTO_COMPACT_NOT_REPORTED_TEXT}</p>
           )}
-          {report.observed_at !== null ? (
-            <p>Reported by Claude Code at {clockText(report.observed_at)}</p>
-          ) : null}
+          <p>Reported by Claude Code at {localClock(report.observed_at)}</p>
         </>
       )}
       {busy ? (

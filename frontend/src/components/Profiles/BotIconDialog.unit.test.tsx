@@ -93,6 +93,20 @@ it("offers Automatic and all 27 named emblems as one radio group", () => {
   expect(options.contains(dialog.querySelector(".bot-icon-dialog-actions"))).toBe(false);
 });
 
+it("starts on the icon in use, so the first arrow key moves on from it", () => {
+  render(
+    <BotIconDialog
+      profileId="profile-1"
+      name="Nova"
+      hue={HUE}
+      icon="lens"
+      onClose={vi.fn()}
+      onSaved={vi.fn()}
+    />,
+  );
+  expect(document.activeElement).toBe(screen.getByRole("radio", { name: /Lens/ }));
+});
+
 it("moves the radio with arrows and commits the focused choice with Enter", async () => {
   const set = vi.fn().mockResolvedValue("saved");
   const onSaved = vi.fn();

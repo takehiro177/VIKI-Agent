@@ -17,10 +17,16 @@ import {
   ProfileLaunchApiError,
   type ProviderModelView,
 } from "../../clients/profiles/profileLaunchApi";
+import { PICKS_KEY } from "../../components/Settings/claudeAccounts";
 import type { Envelope, EventMap, ModelOption } from "../../protocol";
 import { createViki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
-import { capabilitiesFixture, fakeShellApi, settingsFixture } from "../../testShell";
+import {
+  capabilitiesFixture,
+  fakeShellApi,
+  SCRATCH_WORKSPACE_ID,
+  settingsFixture,
+} from "../../testShell";
 import { restoreSend } from "../restoreSend";
 
 afterEach(() => {
@@ -120,6 +126,13 @@ const preview = (sessionId: string): PreparedProfilePreview => ({
   },
 });
 
+const SETTLED = settingsFixture({ "onboarding.completed": true });
+
+function goneSettings(): typeof SETTLED {
+  const picks = JSON.stringify({ [`workspace:${SCRATCH_WORKSPACE_ID}`]: WORK });
+  return { ...SETTLED, effective: { ...SETTLED.effective, [PICKS_KEY]: picks } };
+}
+
 function notFound(): Promise<never> {
   return Promise.reject(new ProfileLaunchApiError(404, "not_found"));
 }
@@ -140,8 +153,9 @@ function renderApp({
   customDefault?: boolean;
   billingBlocked?: boolean;
   manual?: boolean;
-  /** This launch runs one extra Claude account, "Work". */
-  accounts?: boolean;
+  /** This launch runs one extra Claude account, "Work"; or none, while the open folder's pick
+   * still names it ("gone"). */
+  accounts?: boolean | "gone";
 } = {}) {
   const ref = "viki-llm/11111111-1111-4111-8111-111111111111/example/model";
   const get = vi.fn<SessionPrefsApi["get"]>(async () =>
@@ -201,12 +215,14 @@ function renderApp({
         {...(accounts
           ? {
               shell: fakeShellApi({
-                settings: settingsFixture({ "onboarding.completed": true }),
+                settings: accounts === "gone" ? goneSettings() : SETTLED,
                 capabilities: capabilitiesFixture({
                   provider: {
                     accounts: [
                       { id: "default", label: null, folder_exists: true },
-                      { id: WORK, label: "Work", folder_exists: true },
+                      ...(accounts === "gone"
+                        ? []
+                        : [{ id: WORK, label: "Work", folder_exists: true }]),
                     ],
                   },
                 }),
@@ -504,7 +520,7 @@ test("a new chat's pick moves the label without a socket frame, and Send writes 
   await waitFor(() => expect(durable.submissions).toHaveLength(1));
 
   act(() => socket.receive(started(key, 1)));
-  expect(chipText(container)).toBe("Sonnet 5 · max ▾"); // the label now reads info
+  expect(chipText(container)).toBe("Sonnet 5 · max ▾");
   viki.client.close();
 });
 
@@ -627,7 +643,6 @@ test("a closed chat retains its text and stored preference when reopened from th
   });
   await openRow(container, ROW2);
 
-  expect(container.querySelector(".local-drafts")).toBeNull();
   await openRow(container, ROW);
   await waitFor(() => expect(composerBox(container).value).toBe("draft for the closed chat"));
   await waitFor(() => expect(chipText(container)).toBe("Sonnet · max ▾"));
@@ -650,7 +665,6 @@ test("new sessions retain independent pre-start picks without a list of unfinish
   fireEvent.click(newSessionButton);
   await waitFor(() => expect(composerBox(container).value).toBe(""));
   await waitFor(() => expect(get.mock.calls.at(-1)?.[0]).not.toBe(firstKey));
-  expect(container.querySelector(".local-drafts")).toBeNull();
   expect(screen.queryByText("never sent")).toBeNull();
   viki.client.close();
 });
@@ -833,6 +847,7 @@ test("a save that finishes after leaving a draft keeps its account visible on re
     await act(async () => written.resolve(DEFAULTS));
     expect(opens(socket, key)).toEqual([]);
     fireEvent.click(screen.getByRole("tab", { name: "Draft 1" }));
+    expect(screen.getByRole("alert").textContent).toContain("This message was not sent");
     expect(accountSelect().value).toBe(WORK);
     expect(composerBox(container).value).toBe("first prompt");
     fireEvent.change(accountSelect(), { target: { value: "" } });
@@ -855,6 +870,22 @@ test("the folder's or Bot's choice sends no account and opens at once", async ()
     typeAndSend(container, "first prompt");
     expect(save).not.toHaveBeenCalled();
     expect(opens(socket, key)).toHaveLength(1);
+  } finally {
+    await act(async () => viki.client.close());
+  }
+});
+
+test("where the folder's pick names an account that is gone, a new chat can start on the default", async () => {
+  const { container, viki, get, save } = renderApp({ accounts: "gone", manual: true });
+  try {
+    await act(async () => Promise.resolve());
+    await waitFor(() => expect(accountSelect()).toBeTruthy());
+    const key = get.mock.calls[0]?.[0] as string;
+    save.mockResolvedValue(DEFAULTS);
+    fireEvent.change(accountSelect(), { target: { value: "default" } });
+    typeAndSend(container, "first prompt");
+    await act(async () => Promise.resolve());
+    expect(save).toHaveBeenCalledExactlyOnceWith(key, { claude_account: "default" });
   } finally {
     await act(async () => viki.client.close());
   }

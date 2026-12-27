@@ -20,6 +20,7 @@ import {
   fakeViki,
   GENERATION,
 } from "../../accept/m3b/fakes";
+import { DurableApiError } from "../../clients/conversations/durableApi";
 import type { OpenRequest, RunsApi } from "../../clients/conversations/runsApi";
 import type { RunTranscript, SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { Envelope, EventMap, NativeRequest } from "../../protocol";
@@ -58,7 +59,6 @@ function userMessage(sessionId: string, seq: number): Envelope {
   });
 }
 
-/** A "researcher" run on `blockId`, starting in the session's current turn. */
 function subagentStarted(
   sessionId: string,
   seq: number,
@@ -125,7 +125,18 @@ function requestCancelled(
   return frame(sessionId, seq, "request.cancelled", { tool_use_id: toolUseId }, nativeRequest);
 }
 
-/** Opens Peek on the waiting run, from its row on the Agents list. */
+/** Rows offer a Peek only while the window can read a run's transcript. */
+const noTranscript: SubagentsApi = {
+  read: async () => ({
+    prompt: "",
+    lines: [],
+    omitted: 0,
+    partial: false,
+    startedAt: null,
+    tokens: null,
+  }),
+};
+
 async function peek(sessionId: string): Promise<void> {
   const open = await waitFor(() => {
     const found = document.querySelector<HTMLElement>(`[data-run-key="${sessionId}:a1"] .run-open`);
@@ -242,7 +253,7 @@ test("Deny in a waiting run's Peek reaches the durable ledger as allow: false", 
   expect([...durable.approvals.values()][0]?.choice).toEqual({ kind: "permission", allow: false });
 });
 
-test("answering while the socket is closed shows the not-ready error, never the durable ledger", async () => {
+test("answering while the socket is closed says nothing was sent, and never reaches the durable ledger", async () => {
   const rest = fakeRest({ rails: emptyRails() });
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
@@ -270,7 +281,6 @@ test("answering while the socket is closed shows the not-ready error, never the 
   await peek(sessionId);
   const allowOnce = await screen.findByRole("button", { name: "Allow once: Bash run tests" });
 
-  // decideRequest's guard: snapshot.status !== "open" rejects with not_ready before approvals.decide.
   act(() => socket.onclose?.({ code: 1006 }));
 
   await act(async () => {
@@ -278,9 +288,69 @@ test("answering while the socket is closed shows the not-ready error, never the 
   });
 
   expect((await screen.findByRole("alert")).textContent).toBe(
-    "Could not send your answer. Try again.",
+    "The app is not connected, so nothing was sent. Try again once it reconnects.",
   );
   expect(durable.approvals.size).toBe(0);
+});
+
+test.each([
+  {
+    name: "a busy ledger is told as not saved, and the next press records the answer",
+    refuse: "overloaded",
+    says: /The choice could not be saved, so it was not sent to Claude/,
+  },
+  {
+    name: "a request that is over is told as ended",
+    refuse: "stale_request",
+    says: /This request has already ended/,
+  },
+])("an inline answer the ledger refuses: $name", async ({ refuse, says }) => {
+  const rest = fakeRest({ rails: emptyRails() });
+  const { viki, socket } = fakeViki();
+  const durable = fakeDurable();
+  const record = vi
+    .spyOn(durable, "recordApproval")
+    .mockRejectedValueOnce(new DurableApiError(429, refuse));
+  render(<App durable={durable} viki={viki} rest={rest} subagentsApi={noTranscript} />);
+  act(() => socket.open());
+  await waitFor(() => expect(rest.calls).toContain("rails"));
+  const sessionId = newSession(socket);
+  act(() => socket.receive(userMessage(sessionId, 1)));
+  act(() => socket.receive(subagentStarted(sessionId, 2, "a1", "Survey sources")));
+  act(() => socket.receive(permissionRequested(sessionId, 3, "tu1")));
+  fireEvent.click(screen.getByText("New session"));
+  await peek(sessionId);
+  fireEvent.click(await screen.findByRole("button", { name: "Allow once: Bash run tests" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(says);
+  fireEvent.click(screen.getByRole("button", { name: "Allow once: Bash run tests" }));
+  await waitFor(() => expect(durable.approvals.size).toBe(1));
+  expect(record).toHaveBeenCalledTimes(2);
+});
+
+test("an inline answer that another window beat with the opposite one says which was recorded", async () => {
+  const rest = fakeRest({ rails: emptyRails() });
+  const { viki, socket } = fakeViki();
+  const durable = fakeDurable();
+  const record = durable.recordApproval;
+  vi.spyOn(durable, "recordApproval").mockImplementationOnce(async (input) => {
+    await record({
+      ...input,
+      choice_id: crypto.randomUUID(),
+      choice: { kind: "permission", allow: false },
+    });
+    return record(input);
+  });
+  render(<App durable={durable} viki={viki} rest={rest} subagentsApi={noTranscript} />);
+  act(() => socket.open());
+  await waitFor(() => expect(rest.calls).toContain("rails"));
+  const sessionId = newSession(socket);
+  act(() => socket.receive(userMessage(sessionId, 1)));
+  act(() => socket.receive(subagentStarted(sessionId, 2, "a1", "Survey sources")));
+  act(() => socket.receive(permissionRequested(sessionId, 3, "tu1")));
+  fireEvent.click(screen.getByText("New session"));
+  await peek(sessionId);
+  fireEvent.click(await screen.findByRole("button", { name: "Allow once: Bash run tests" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("This request was already denied.");
 });
 
 test("Stop, then Stop run, calls stop(sid, blockId) and shows Stopping…; a stopped subagent.done moves the row to Done", async () => {
@@ -355,8 +425,6 @@ test("a tool request raised a minute and a little ago shows waiting 1m 5s on its
   const row = () => container.querySelector(`[data-run-key="${sessionId}:a1"]`) as HTMLElement;
   await waitFor(() => expect(row().textContent).toContain("waiting 1m 5s"));
 });
-
-// --- one stop state for a run wherever it lists -----------------------------------------------
 
 test("a stop sent on a waiting run, then the request cancelled before the run ends: the row still shows Stopping…, and after 30 s the unconfirmed line with Try again", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });

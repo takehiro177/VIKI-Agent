@@ -17,8 +17,11 @@ import {
   userMessage,
   view,
 } from "../../accept/m2b/fakes";
+import { ArtifactContext } from "../../context/artifactContext";
+import type { ChatPart } from "../../protocol";
+import { chatTurns } from "../../state/chatParts";
 import { applyHistoryPage } from "../../state/sessionReducer";
-import { emptyView, type SessionView, type Turn } from "../../state/view";
+import { emptyView, type SessionView, type ToolRowView, type Turn } from "../../state/view";
 import { readCss } from "../../testing/css";
 import { DEFAULT_IDENTITY, IdentityContext } from "../Avatar/identity";
 import { Conversation, Reply, UserTurn } from "./Conversation";
@@ -129,8 +132,6 @@ test("a long session title is truncated to one line instead of wrapping into the
   expect(titleRule).toMatch(/text-overflow:\s*ellipsis/);
   expect(titleRule).toMatch(/min-width:\s*0/);
 });
-
-/* --- the conversation render path is memoized ------------------------------------------------- */
 
 /** Two finished turns' worth of prose and a third turn still streaming — the shape a resumed
  * session is in the moment the user sends a message. `view` opens a new turn at every
@@ -278,8 +279,6 @@ test("a plain profile's reply keeps r3 and Profile", () => {
     "Profile",
   ]);
 });
-
-/* --- frontend-5: auto-follow reads position, not only the scroll event ------------------------- */
 
 /** The column as Shell composes it, with the ancestor's scroll metrics faked in (jsdom reports
  * zero heights). Returns the real scroll box and a way to commit another delta into it. */
@@ -495,7 +494,7 @@ test("narrowing the window keeps a followed column on its end, whichever comes f
   second.delta(" two");
   relayOut(second.host, { width: 529, height: 400 }, 200);
   act(() => {
-    second.host.dispatchEvent(new Event("scroll")); // the scroll event lands first
+    second.host.dispatchEvent(new Event("scroll"));
   });
   expect(second.container.querySelector(".jump-pill")).toBeNull();
   second.delta(" three");
@@ -574,8 +573,6 @@ test("content arriving under a followed column still follows it", () => {
   expect(container.querySelector(".jump-pill")).toBeNull();
 });
 
-/* --- containment: untrusted text cannot widen the column -------------------------------------- */
-
 test("a long unbroken token wraps instead of widening the centre column", () => {
   // Everything in this column is text the app did not write; one 400-character URL or hash would
   // otherwise paint through the 720px .message-column and turn on the conversation pane's own
@@ -608,8 +605,6 @@ test("the conversation passes its userLabel down to every sent message", () => {
   );
   expect(container.querySelector(".user-at")?.textContent).toMatch(/^Sora · \d\d:\d\d$/);
 });
-
-/* --- frontend-1: a page that does not fill the box asks for the one before it ----------------- */
 
 /** The column with a page already landed and `cursor` left to page through. */
 function paged(cursor: string | null, historyLoading = false): SessionView {
@@ -656,14 +651,28 @@ test("a page that fills the box waits for the user to scroll to the top", () => 
   expect(onLoadOlder).not.toHaveBeenCalled();
 });
 
+test("a page that brings no turn to a reader at the top asks for the next one, once", () => {
+  const onLoadOlder = vi.fn();
+  const { host, show } = mountPaged(paged("c1", true), onLoadOlder, 1000);
+  show(paged("c1"));
+  host.scrollTop = 0;
+  host.dispatchEvent(new Event("scroll"));
+  expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  show(paged("c1", true));
+  show(paged("c2"));
+  expect(onLoadOlder).toHaveBeenCalledTimes(2);
+  // A page that failed keeps its cursor: no request follows by itself.
+  show(paged("c2", true));
+  show(paged("c2"));
+  expect(onLoadOlder).toHaveBeenCalledTimes(2);
+});
+
 test("with no older page there is nothing to ask for", () => {
   const onLoadOlder = vi.fn();
   const { show } = mountPaged(paged(null), onLoadOlder, 300);
   show(paged(null));
   expect(onLoadOlder).not.toHaveBeenCalled();
 });
-
-/* --- frontend-2: the prepend anchor follows content that streams in below ---------------------- */
 
 test("a page landing after content streamed in below restores what the user was reading", () => {
   const { host, delta } = mounted();
@@ -687,8 +696,6 @@ test("a page landing after content streamed in below restores what the user was 
   );
   expect(host.scrollTop).toBe(700);
 });
-
-/* --- turn actions: quote, new chat, the renamed reuse, and retry ------------------------------- */
 
 function failedTurn(status: "error" | "cancelled" = "error"): SessionView {
   return view([userMessage("hi"), turnStarted, textDone("x"), turnDone(status)]);
@@ -791,6 +798,12 @@ test("Retry… also offers on a cancelled live turn", () => {
   expect(screen.queryByRole("button", { name: "Retry…" })).not.toBeNull();
 });
 
+test("a turn stopped before its first word still says so", () => {
+  const v = view([userMessage("hi"), turnStarted, turnDone("cancelled")]);
+  const { container } = render(<Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} />);
+  expect(container.querySelector(".reply-cancelled")?.textContent).toBe("Stopped");
+});
+
 test("the turn-actions row appears with no onSelectTurn when a retry is offered, but no menu", () => {
   const v = failedTurn();
   const { container } = render(
@@ -823,8 +836,6 @@ test("Retry… never offers on a history turn, even one carrying a live-looking 
   render(<Conversation view={historic} nowMs={NOW} onOpenUrl={vi.fn()} onRetryTurn={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Retry…" })).toBeNull();
 });
-
-/* --- the finished-turn "More actions" (⋯) menu ------------------------------------------------- */
 
 test("the turn menu trigger advertises itself as a menu and closes again on Escape", async () => {
   const v = failedTurn();
@@ -961,10 +972,6 @@ test("Conversation shows a sent excerpt as a citation once the api and workspace
   expect(container.querySelector(".user-turn pre")?.textContent).toBe("body");
 });
 
-/* --- renderBlock's `background` prop tracks the turn around the row, not the row itself ------- */
-
-/* --- a block-level jump moves the highlight to one routing row, not the whole turn ------------- */
-
 test("jumpTo with a blockId focuses and outlines that routing row, not the whole turn", () => {
   const withRouting = view([
     userMessage("hi"),
@@ -1072,8 +1079,6 @@ test("a running routing block reads Running while its turn runs, and Running in 
   );
 });
 
-/* --- turn-actions slot for custom actions on finished turns ------------------------------------ */
-
 test("renderTurnActions renders custom actions in the turn-actions row for a finished turn", () => {
   const v = failedTurn();
   const renderTurnActions = vi.fn((turn) => (
@@ -1116,8 +1121,6 @@ test("renderTurnActions appears in the turn-actions row even when no other actio
   expect(container.querySelector(".turn-actions")).not.toBeNull();
   expect(container.querySelector('[data-testid="only-action"]')).not.toBeNull();
 });
-
-/* --- waiting steers render below the last turn, and the announcer skips a folded turn ---------- */
 
 function steerPending(steerId: string, text: string, images = 0, at = AT): Item {
   return { type: "steer.pending", data: { steer_id: steerId, text, command: "", images, at } };
@@ -1196,6 +1199,328 @@ test("the announcer skips a turn whose running -> success flip is a steer fold (
   };
   rerender(<Conversation view={finished} nowMs={NOW} onOpenUrl={vi.fn()} />);
   expect(liveRegion()).toBe("Reply finished");
+});
+
+test("a column drawn again keeps its saved position instead of repeating a jump", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return { top: this.dataset.turnId ? 100 : 0, bottom: 0 } as DOMRect;
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  host.className = "conversation-scroll";
+  const view = streamingAfterHistory();
+  const jumpTo = { turnId: view.turns[0]?.id ?? "", request: 1 };
+  const draw = (top?: number) =>
+    render(
+      <Conversation
+        view={view}
+        nowMs={0}
+        onOpenUrl={vi.fn()}
+        jumpTo={jumpTo}
+        {...(top === undefined ? {} : { initialScroll: { top, following: false } })}
+      />,
+      { container: host.appendChild(document.createElement("div")) },
+    );
+  const first = draw();
+  expect(host.scrollTop).toBe(88);
+  first.unmount();
+  draw(500);
+  expect(host.scrollTop).toBe(500);
+  vi.restoreAllMocks();
+  cleanup();
+  host.remove();
+});
+
+test("the quoted part of a chat names the agent of each reply and says how much is missing", () => {
+  const quoted = (left_out: number): Item => ({
+    type: "user.message",
+    data: {
+      text: "Go on",
+      command: "",
+      at: AT,
+      earlier: {
+        messages: [
+          { agent: "claude", user: "First question", assistant: "First answer" },
+          { agent: "codex", user: "", assistant: "Second answer" },
+        ],
+        left_out,
+      },
+    },
+  });
+  const shown = render(<Conversation view={view([quoted(24)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  const block = shown.container.querySelector(".earlier-conversation");
+  expect(block?.querySelector("summary")?.textContent).toBe("Earlier messages in this chat");
+  expect(
+    [...(block?.querySelectorAll(".earlier-answer") ?? [])].map((answer) => answer.textContent),
+  ).toEqual(["Claude CodeFirst answer", "CodexSecond answer"]);
+  expect(block?.querySelectorAll(".earlier-user")).toHaveLength(1);
+  expect(block?.textContent).toContain("24 more messages are not shown here.");
+  shown.unmount();
+
+  const one = render(<Conversation view={view([quoted(1)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  expect(one.container.textContent).toContain("1 more message is not shown here.");
+  one.unmount();
+  const whole = render(<Conversation view={view([quoted(0)])} onOpenUrl={() => {}} nowMs={NOW} />);
+  expect(whole.container.textContent).not.toContain("not shown here");
+});
+
+/** A chat that went from Claude Code to Codex, and back. */
+const CHANGED: readonly ChatPart[] = [
+  { session_id: "s", provider: "claude", model: null },
+  { session_id: "x", provider: "codex", model: "gpt" },
+  { session_id: "s", provider: "claude", model: null },
+];
+const quote = {
+  messages: [{ agent: "codex" as const, user: "Second", assistant: "Two" }],
+  left_out: 0,
+};
+function said(id: string, more: Partial<Turn> = {}): Turn {
+  return {
+    id,
+    user: { text: `ask ${id}`, command: "", at: AT },
+    blocks: [{ kind: "text", id: `${id}-text`, text: `answer ${id}`, done: true }],
+    status: "success",
+    usage: null,
+    durationMs: 0,
+    history: false,
+    ...more,
+  };
+}
+const claudeTurns = [said("a"), said("c", { earlier: quote })];
+const codexTurns = [said("b", { earlier: { messages: [], left_out: 0 }, status: "error" })];
+
+function changed(codex: Partial<SessionView> = {}) {
+  const claude = { ...emptyView("s"), historyCursor: null, turns: claudeTurns };
+  const other = { ...emptyView("x"), historyCursor: null, turns: codexTurns, ...codex };
+  const chat = chatTurns(CHANGED, { s: claude, x: other });
+  return { chat, view: { ...claude, provider: "claude" as const, turns: chat.turns } };
+}
+
+test("a chat whose agent changed says who took over, and names the agent of each reply", () => {
+  const { container } = render(
+    <Conversation
+      {...changed()}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+      modelName={(model) => (model === "gpt" ? "GPT-6.3 Astra" : model)}
+    />,
+  );
+  expect(
+    [...container.querySelectorAll(".agent-change .sr-only")].map((line) => line.textContent),
+  ).toEqual([
+    "Codex, with GPT-6.3 Astra, took over from Claude Code.",
+    "Claude Code took over from Codex.",
+  ]);
+  expect(
+    [...container.querySelectorAll(".agent-change-line")].map((line) => line.textContent),
+  ).toEqual(["Claude Code→Codex · GPT-6.3 Astra", "Codex→Claude Code"]);
+  expect([...container.querySelectorAll(".reply-agent")].map((agent) => agent.textContent)).toEqual(
+    ["Claude Code", "Codex", "Claude Code"],
+  );
+  // The messages themselves are there, so nothing is quoted.
+  expect(container.querySelector(".earlier-conversation")).toBeNull();
+  expect(
+    [...container.querySelectorAll(".user-turn")].map((message) => message.textContent),
+  ).toEqual(["ask a", "ask b", "ask c"]);
+});
+
+test("a message saved without a time has the name alone below it", () => {
+  const { container } = render(
+    <Conversation
+      view={{
+        ...emptyView("s"),
+        turns: [said("a", { user: { text: "hi", command: "", at: "" } })],
+      }}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".user-at")?.textContent).toBe("You");
+});
+
+test("a chat of one agent names no agent beside its replies", () => {
+  const { container } = render(
+    <Conversation
+      view={view([userMessage("hi"), textDone("yes")])}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".reply-name")).toBeTruthy();
+  expect(container.querySelector(".reply-agent, .agent-change")).toBeNull();
+});
+
+test("a part that is gone leaves its place, with what the next agent was told", () => {
+  const { container } = render(
+    <Conversation
+      {...changed({ turns: [], historyError: "transcript_missing" })}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  const last = container.querySelector('[data-turn-id="c"]');
+  const lines = [...(last?.children ?? [])].slice(0, 3);
+  expect(lines.map((line) => line.className)).toEqual([
+    "agent-change",
+    "earlier-conversation",
+    "agent-change",
+  ]);
+  expect(lines[1]?.textContent).toContain(
+    "The full messages can’t be read any more. This is what Claude Code was told of them.",
+  );
+  expect(lines[1]?.querySelector(".earlier-answer")?.textContent).toBe("CodexTwo");
+});
+
+test("a quote in a chat of its own says that the messages are in another one", () => {
+  const fork = {
+    ...emptyView("fork"),
+    provider: "claude" as const,
+    turns: [claudeTurns[1] as Turn],
+  };
+  const props = { view: fork, nowMs: NOW, onOpenUrl: vi.fn() };
+  const { container, rerender } = render(<Conversation {...props} asking />);
+  // Until it is known whether they are, nothing that would go away again shows.
+  expect(container.querySelector(".earlier-conversation")).toBeNull();
+  rerender(<Conversation {...props} />);
+  expect(container.querySelector(".earlier-conversation")?.textContent).toContain(
+    "The full messages are in another chat.",
+  );
+});
+
+test("an earlier part offers what works everywhere, and the newest one the rest", () => {
+  const props = {
+    ...changed(),
+    nowMs: NOW,
+    onOpenUrl: vi.fn(),
+    onRetryTurn: vi.fn(),
+    onQuoteTurn: vi.fn(),
+    onBranchTurn: vi.fn(),
+    onReusePrompt: vi.fn(),
+    onSelectTurn: vi.fn(),
+    renderTurnActions: (turn: Turn) => <i>{`skill ${turn.id}`}</i>,
+  };
+  const { container } = render(<Conversation {...props} />);
+  const offered = [...container.querySelectorAll<HTMLElement>(".turn")].map((turn) => {
+    fireEvent.click(turn.querySelector('[aria-label="More actions"]') as HTMLElement);
+    const items = [...document.querySelectorAll(".turn-menu .mi")].map((item) => item.textContent);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    return [turn.querySelector(".turn-actions")?.textContent, ...items];
+  });
+  expect(offered).toEqual([
+    ["⋯", "Quote into draft"],
+    // Its reply failed, but the session that could try again is not this chat's any more.
+    ["⋯", "Quote into draft"],
+    [
+      "skill c⋯",
+      "Quote into draft",
+      "New chat with this turn",
+      "Edit in a new chat",
+      "Select for export",
+    ],
+  ]);
+  cleanup();
+  const { container: ticking } = render(<Conversation {...props} selecting />);
+  const boxes = [...ticking.querySelectorAll(".turn")].map(
+    (turn) => turn.querySelectorAll(".turn-select-box").length,
+  );
+  expect(boxes).toEqual([0, 0, 1]);
+});
+
+test("the change stands below the last turn while its message is on its way", () => {
+  const thought = { kind: "thinking", id: "t", text: "By use", done: true, durationMs: 1 } as const;
+  const before = {
+    ...emptyView("s"),
+    provider: "claude" as const,
+    turns: [said("a", { blocks: [thought, ...said("a").blocks] })],
+  };
+  const props = { nowMs: NOW, onOpenUrl: vi.fn() };
+  const { container, rerender } = render(<Conversation {...props} view={before} />);
+  const row = container.querySelector(".turn");
+  fireEvent.click(container.querySelector(".thought") as HTMLElement);
+  rerender(
+    <Conversation
+      {...props}
+      view={before}
+      changing={{ from: "claude", to: "codex", model: "gpt" }}
+      outgoing={{ text: "ask b", images: 0 }}
+    />,
+  );
+  const list = container.querySelector(".conversation-list") as HTMLElement;
+  expect([...list.children].slice(1).map((child) => child.className)).toEqual([
+    "turn",
+    "agent-change",
+    "outgoing-turn",
+  ]);
+
+  // The message is out: the chat goes on in the other session, and what was there stays.
+  const parts = CHANGED.slice(0, 2);
+  const codex = {
+    ...emptyView("x"),
+    provider: "codex" as const,
+    historyCursor: null,
+    turns: codexTurns,
+  };
+  const chat = chatTurns(parts, { x: codex }, [{ turns: before.turns, whole: true }]);
+  rerender(<Conversation {...props} view={{ ...codex, turns: chat.turns }} chat={chat} />);
+  expect(container.querySelectorAll(".agent-change")).toHaveLength(1);
+  expect(container.querySelectorAll(".turn")).toHaveLength(2);
+  expect(container.querySelector(".turn")).toBe(row);
+  // Also what the reader opened in it.
+  expect(container.querySelector('.thought[aria-expanded="true"]')).toBeTruthy();
+});
+
+test("a stored preview in an earlier part is asked for with that part's session", async () => {
+  const revision = "a".repeat(64);
+  const rows: ToolRowView[] = [
+    {
+      id: "read",
+      tool: "Read",
+      row: { head: "Read", rest: "notes.md", tail: "" },
+      done: true,
+      isError: false,
+      summary: "",
+      preview: "first lines",
+      artifactResult: {
+        artifact_id: "art",
+        observation: "result",
+        byte_size: 20,
+        sha256: "hash",
+        preview: "first lines",
+        truncated: true,
+        source_revision: revision,
+        detail_ref: { entry_uuid: "id", tool_use_id: "read", source_revision: revision },
+      },
+    },
+  ];
+  const claude = {
+    ...emptyView("s"),
+    historyCursor: null,
+    turns: [said("a", { blocks: [{ kind: "tools", id: "read", rows }] })],
+  };
+  const codex = { ...emptyView("x"), historyCursor: null, turns: codexTurns };
+  const chat = chatTurns(CHANGED.slice(0, 2), { s: claude, x: codex });
+  const artifactDetail = vi.fn(() => new Promise<never>(() => {}));
+  const api = { search: vi.fn(), anchor: vi.fn(), artifactDetail };
+  const { container } = render(
+    <ArtifactContext.Provider value={{ api, sessionId: "x" }}>
+      <Conversation
+        chat={chat}
+        view={{ ...codex, turns: chat.turns }}
+        nowMs={NOW}
+        onOpenUrl={vi.fn()}
+      />
+    </ArtifactContext.Provider>,
+  );
+  fireEvent.click(container.querySelector(".reply button") as HTMLElement);
+  fireEvent.click(await screen.findByRole("button", { name: "Load detail" }));
+  expect(artifactDetail).toHaveBeenCalledWith(
+    "s",
+    rows[0]?.artifactResult?.detail_ref,
+    0,
+    expect.any(String),
+    expect.anything(),
+  );
 });
 
 test("a message on its way shows below the turns until the chat has its own copy", () => {

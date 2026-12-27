@@ -28,6 +28,9 @@ reviewed fixture version; default harness runs retain their read-only existing v
 `--model-connections` also requires scratch mode and a repository fixture. It uses the fixture
 version for ordinary model-connection replays, without the Bot vault bootstrap.
 
+Only `--scratch` registers and selects the vault of `VIKI_VAULT`. Any other run serves it for that
+launch and saves nothing, so the owner's app opens the vault it had selected.
+
 `--codex` adds a scripted stdio app-server to the ordinary scratch vault created by `--bots`.
 
 Binds its port itself, as the launcher does, at the top of `main` once the token and flags are
@@ -57,7 +60,7 @@ runs' folders included, and so does a checkout from before per-port folders exis
 callers always pass a port, so this takes a hand-started default run, or an older checkout, while
 port 8765 is free.
 
-Two things a test cannot otherwise see are made visible here, and only here (`create_app` itself
+Three things a test cannot otherwise see are made visible here, and only here (`create_app` itself
 is untouched, and this file is never installed as a script):
 
   GET /api/e2e/opened             the URLs `open.url` handed the opener, in order
@@ -196,7 +199,6 @@ def main(argv: list[str] | None = None) -> int:
         server.ALLOWED_HOSTS = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
         server.ORIGINS = frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"})
         root = SCRATCH / str(port)
-        # Only off the default port: a default run calls `_serve(app, sock)` exactly as before.
         served = {"port": port, "scratch": root}
     if args.scratch:
         _scratch(
@@ -275,8 +277,8 @@ def main(argv: list[str] | None = None) -> int:
             sock,
             **served,
         )
-    # A registration is what makes the scratch vault this run's workspace: the CLI does not
-    # decide it, and config.load() does not ask the folder for a CLAUDE.md.
+    # A registration is what makes the scratch vault this run's workspace. Without --scratch the
+    # store is the owner's, and resolve_active takes VIKI_VAULT for this launch only.
     spaces = WorkspaceService(
         state.store,
         env=env,
@@ -301,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
             template="viki" if args.bots_team else "blank",
         )
         spaces.select(str(uuid.uuid4()), workspace.workspace_id)
-    elif not args.no_vault:
+    elif args.scratch and not args.no_vault:
         workspace, _created = spaces.register_existing(str(uuid.uuid4()), str(cfg.vault))
         # Choosing an opened vault is its trust step; this harness stands in for the owner who
         # seeded the folder, so it acknowledges whatever the inspection lists.
@@ -310,6 +312,10 @@ def main(argv: list[str] | None = None) -> int:
     # Resolved in both modes, exactly as the launcher does it: with a selection this is the
     # registered vault, without one it is the chat-only scratch root the app creates itself.
     active = spaces.resolve_active()
+    if not (args.scratch or args.no_vault) and active.selected_by != "environment":
+        # An ignored override would run the live turn in another vault.
+        print("VIKI_VAULT cannot be used as a vault.", file=sys.stderr)
+        return 2
     vault = active.cwd
     cfg = replace(cfg, vault=vault)
     manager = SessionManager(
@@ -511,8 +517,6 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-# --- the fake dictation engine ----------------------------------------------------------------
-
 FAKE_VOICE_MODELS = ("small-q8_0", "large-v3-turbo-q8_0")
 
 
@@ -538,9 +542,6 @@ def _fake_voice(data_dir: Path) -> Path:
         (folder / vad.name).write_bytes(b"fake vad")
         voice_models.MODELS[model_id] = replace(model, weights=pin(model.weights.name, weights))
     return REPO / "tests" / "fake_voice_worker.py"
-
-
-# --- what a test may look at ------------------------------------------------------------------
 
 
 def _test_routes(

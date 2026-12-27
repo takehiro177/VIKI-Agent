@@ -24,8 +24,6 @@ vi.mock("../../state/skillTriggers", async (importOriginal) => {
 
 afterEach(cleanup);
 
-// ---- fixtures --------------------------------------------------------------------------------
-
 function turn(id: string, overrides: Partial<Turn> = {}): Turn {
   return {
     id,
@@ -173,8 +171,6 @@ function setup(overrides: Partial<SkillTurnActionsProps> = {}) {
 
 const settled = () => act(async () => {});
 
-// ---- the success-only gate ---------------------------------------------------------------------
-
 test("renders nothing for a running turn", () => {
   setup({ turn: turn("t1", { status: "running" }) });
   expect(screen.queryByRole("button", { name: "Make this a skill" })).toBeNull();
@@ -184,8 +180,6 @@ test("renders nothing for an errored turn", () => {
   setup({ turn: turn("t1", { status: "error" }) });
   expect(screen.queryByRole("button", { name: "Make this a skill" })).toBeNull();
 });
-
-// ---- Make this a skill --------------------------------------------------------------------------
 
 test("Make this a skill drafts the prompt and quiets hints", async () => {
   const t = turn("t1", { blocks: [textBlock("hello")] });
@@ -214,8 +208,6 @@ test("Make this a skill folds in the hint's reason when a hint is showing", () =
   fireEvent.click(screen.getByRole("button", { name: "Make this a skill" }));
   expect(onDraft).toHaveBeenCalledWith(draftPrompt(last, skillHint(v, [])));
 });
-
-// ---- Propose this skill -------------------------------------------------------------------------
 
 test("no Propose button without a SKILL.md block", () => {
   setup({ turn: turn("t1", { blocks: [textBlock("just words")] }) });
@@ -262,6 +254,21 @@ test("a replay reports Already in Approvals and opens with a null item", async (
 
   fireEvent.click(screen.getByRole("button", { name: "Open in Approvals" }));
   expect(onOpenProposal).toHaveBeenCalledWith(null);
+});
+
+test("a lost answer does not say that the skill was not added", async () => {
+  const t = turnWithSkill("t1");
+  const create = vi
+    .fn<SkillProposalsApi["create"]>()
+    .mockRejectedValue(new TypeError("Failed to fetch"));
+  setup({ turn: t, view: view([t]), api: fakeApi({ create }) });
+  fireEvent.click(screen.getByRole("button", { name: "Propose this skill" }));
+  await settled();
+  expect(
+    screen.getByText(
+      "VIKI Agent did not hear back. If the skill was added, it shows in Approvals.",
+    ),
+  ).toBeTruthy();
 });
 
 test("a refusal shows skillRefusal's line and keeps the Propose button", async () => {
@@ -321,8 +328,6 @@ test("a repeated_request hint sends this chat plus its matches, newer modified f
   ]);
 });
 
-// ---- Propose this wording ------------------------------------------------------------------------
-
 test("no Propose this wording button without a decision-question block", () => {
   setup({
     turn: turn("t1", { blocks: [textBlock("just words")] }),
@@ -371,7 +376,9 @@ test("a not_applicable refusal shows its own line and keeps the Propose button",
   fireEvent.click(screen.getByRole("button", { name: "Propose this wording" }));
   await settled();
   expect(
-    screen.getByText("Not added: another wording is being tried, or this one is already in use."),
+    screen.getByText(
+      "Not added: Decision takes one wording at a time and one is waiting in Approvals, or this one is already in use.",
+    ),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Propose this wording" })).toBeTruthy();
 });
@@ -394,7 +401,7 @@ test("any other refusal falls back to a generic line", async () => {
   const t = turnWithQuestion("t1");
   const createProposal = vi
     .fn<DecisionLoopApi["createProposal"]>()
-    .mockRejectedValue(new Error("boom"));
+    .mockRejectedValue(new DecisionLoopApiError("overloaded", 503));
   setup({ turn: t, view: view([t]), questions: fakeQuestions({ createProposal }) });
 
   fireEvent.click(screen.getByRole("button", { name: "Propose this wording" }));
@@ -402,7 +409,19 @@ test("any other refusal falls back to a generic line", async () => {
   expect(screen.getByText("Couldn't add it to Approvals.")).toBeTruthy();
 });
 
-// ---- the memoised block (perf) ------------------------------------------------------------------
+test("a lost answer does not say that the wording was not added", async () => {
+  const t = turnWithQuestion("t1");
+  const createProposal = vi
+    .fn<DecisionLoopApi["createProposal"]>()
+    .mockRejectedValue(new DecisionLoopApiError("network", 0));
+  setup({ turn: t, view: view([t]), questions: fakeQuestions({ createProposal }) });
+
+  fireEvent.click(screen.getByRole("button", { name: "Propose this wording" }));
+  await settled();
+  expect(
+    screen.getByText(/did not hear back\. If the wording was added, it shows in Approvals/),
+  ).toBeTruthy();
+});
 
 test("rerendering with the same turn object does not call skillBlock again", () => {
   const spy = vi.mocked(skillBlock);
@@ -415,8 +434,6 @@ test("rerendering with the same turn object does not call skillBlock again", () 
   rerender(<SkillTurnActions {...props} />);
   expect(spy.mock.calls.length).toBe(afterMount);
 });
-
-// ---- the hint -------------------------------------------------------------------------------------
 
 test("the hint shows only on the last live turn, and never with hintsOff", () => {
   const { turns, first, last } = longSessionTurns();

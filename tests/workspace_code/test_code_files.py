@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import os
 import sys
@@ -105,9 +106,6 @@ def link_dir(link: Path, target: Path) -> None:
         pytest.skip("this volume refuses symlinks")
 
 
-# --- refs ---------------------------------------------------------------------------------
-
-
 def test_split_ref_accepts_plain_refs() -> None:
     assert split_ref("") == ()
     assert split_ref("a.py") == ("a.py",)
@@ -158,9 +156,6 @@ def test_refused_refs_never_touch_the_filesystem(monkeypatch: pytest.MonkeyPatch
             assert code(files.read_page, workspace_id, ref, None) == expected, ref
 
 
-# --- workspace --------------------------------------------------------------------------
-
-
 def test_unknown_ids_and_vault_ids_are_unknown(tmp_path: Path) -> None:
     notes = tmp_path / "notes"
     notes.mkdir()
@@ -181,9 +176,6 @@ def test_a_vanished_root_is_unavailable(repo: Repo) -> None:
     assert code(lambda: files.tree(workspace_id)) == "root_unavailable"
     assert code(files.read, workspace_id, "a.py") == "root_unavailable"
     assert code(files.read_page, workspace_id, "a.py", None) == "root_unavailable"
-
-
-# --- tree -------------------------------------------------------------------------------
 
 
 def test_tree_lists_sorted_with_private_names_hidden(repo: Repo) -> None:
@@ -213,6 +205,23 @@ def test_tree_lists_sorted_with_private_names_hidden(repo: Repo) -> None:
     assert code(lambda: files.tree(workspace_id, "missing")) == "not_found"
 
 
+def test_a_file_deleted_during_the_listing_is_left_out(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files, workspace_id, root = repo
+    for name in ("gone.txt", "kept.txt"):
+        (root / name).write_bytes(b"")
+    entry = code_files._entry
+
+    def raced(item: os.DirEntry[str]) -> Entry:
+        if item.name == "gone.txt":
+            raise FileNotFoundError(item.path)
+        return entry(item)
+
+    monkeypatch.setattr(code_files, "_entry", raced)
+    assert files.tree(workspace_id).entries == (Entry("kept.txt", "file", 0),)
+
+
 def test_tree_holds_at_most_max_entries_and_says_truncated(
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -222,7 +231,7 @@ def test_tree_holds_at_most_max_entries_and_says_truncated(
         (root / name).write_bytes(b"")
     exact = files.tree(workspace_id)
     assert [entry.name for entry in exact.entries] == ["b.py", "c.py", "d.py"]
-    assert not exact.truncated  # a hidden name does not count
+    assert not exact.truncated
     (root / "a.py").write_bytes(b"")
     over = files.tree(workspace_id)
     assert len(over.entries) == 3 and over.truncated
@@ -258,9 +267,6 @@ def test_links_are_listed_as_links_and_an_outside_link_is_refused(
     assert code(files.read_page, workspace_id, "out/secret.txt", None) == "invalid_path"
     assert code(files.read_page, workspace_id, "gitlink/config", None) == "private_path"
     assert files.read_page(workspace_id, "inner/a.py", None).text == "print(1)\n"
-
-
-# --- read -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -479,3 +485,47 @@ def test_resolve_checks_the_file_and_folder_kind(repo: Repo) -> None:
     for ref in ("src", ".env", "missing.py", "../repo/src/a.py", "C:/x.py"):
         with pytest.raises(CodeError):
             files.resolve(workspace_id, ref, want="file")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows MAX_PATH and 8.3 names")
+def test_a_file_past_max_path_is_read_and_its_links_and_short_names_are_refused(
+    tmp_path: Path,
+) -> None:
+    assert sys.platform == "win32"
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    deep = f"{'d' * 120}/{'e' * 120}"
+    folder = Path(osfs.long_path(root / deep))
+    (folder / ".claude").mkdir(parents=True)
+    outside.mkdir()
+    for path in (folder / "a.txt", folder / ".claude" / "a.txt", outside / "a.txt"):
+        path.write_bytes(b"text\n")
+    (root / ".git").mkdir()
+    (root / ".git" / "a.txt").write_bytes(b"text\n")
+    (root / "links").mkdir()
+    make_junction(root / "links" / "out", outside)
+    make_junction(root / "links" / "hidden", root / ".git")
+    os.rename(root / "links", folder / "links")  # a junction is made at a short path only
+
+    assert len(str(root / deep / "a.txt")) > 260
+    assert code_files.read_at(root, f"{deep}/a.txt").text == "text\n"
+    assert code(lambda: code_files.read_at(root, f"{deep}/gone.txt")) == "not_found"
+    assert code(lambda: code_files.read_at(root, f"{deep}/links/out/a.txt")) == "invalid_path"
+    assert code(lambda: code_files.read_at(root, f"{deep}/links/hidden/a.txt")) == "private_path"
+    buffer = ctypes.create_unicode_buffer(1024)
+    assert ctypes.windll.kernel32.GetShortPathNameW(str(folder / ".claude"), buffer, 1024)
+    short = buffer.value.rpartition("\\")[2]
+    if short == ".claude":
+        pytest.skip("this volume keeps no 8.3 names")
+    assert code(lambda: code_files.read_at(root, f"{deep}/{short}/a.txt")) == "private_path"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows MAX_PATH")
+def test_a_folder_past_max_path_is_listed(repo: Repo) -> None:
+    files, workspace_id, root = repo
+    deep = f"{'d' * 120}/{'e' * 120}"
+    folder = Path(osfs.long_path(root / deep))
+    (folder / "sub").mkdir(parents=True)
+    (folder / "a.txt").write_bytes(b"text\n")
+    assert len(str(root / deep)) > 260
+    listing = files.tree(workspace_id, deep)
+    assert listing.entries == (Entry("sub", "dir", None), Entry("a.txt", "file", 5))

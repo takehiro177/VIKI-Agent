@@ -97,9 +97,6 @@ def _blob(tmp_path: Path, root: Path, text: str) -> str:
     return _git(root, "hash-object", "-w", str(source)).strip()
 
 
-# --- chunks, nul_fields, name_kind ----------------------------------------------------------
-
-
 def test_chunks_group_paths_by_their_argv_cost() -> None:
     assert list(chunks([])) == []
     assert list(chunks(["ab", "cd", "ef"], 6)) == [["ab", "cd"], ["ef"]]
@@ -128,9 +125,6 @@ def test_name_kind_names_what_the_code_reader_refuses() -> None:
     assert name_kind("aux.c") == "unsupported_name"
     assert name_kind("src/a.py") is None
     assert name_kind("AGENTS.md") is None
-
-
-# --- tree_entries and filters on real Git ---------------------------------------------------
 
 
 @needs_git
@@ -212,8 +206,6 @@ def test_paths_follow_dash_dash_and_revisions_are_never_options(
         integration(git, UNUSED, "HEAD~1")
     assert len(calls) == 1
 
-
-# --- every reader refuses unterminated or unknown output ------------------------------------
 
 TREE = f"100644 blob {A}      12\tf.txt\0"
 
@@ -378,9 +370,6 @@ def test_an_empty_range_has_no_paths_and_asks_for_nothing_more(
     assert len(calls) == 1
 
 
-# --- a commit's filters when Git refuses --source (before 2.40), on scripted output ---------
-
-
 def test_a_refused_source_reads_the_commit_through_one_temporary_index(
     monkeypatch: pytest.MonkeyPatch, git: CodeGit
 ) -> None:
@@ -452,8 +441,6 @@ def test_an_answered_range_runs_no_read_tree(monkeypatch: pytest.MonkeyPatch, gi
     ]
     assert calls[-1][0][1] == f"--source={B}"
 
-
-# --- a commit's filters through a temporary index, on real Git ------------------------------
 
 # Commit H's answers in `_attribute_matrix`: `--source` (Git 2.40 and later) and the temporary
 # index both give exactly these.
@@ -599,9 +586,6 @@ def test_a_temporary_index_runs_no_fsmonitor_hook(tmp_path: Path) -> None:
     assert marker.exists()
 
 
-# --- the kind order, on scripted output -----------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("options", "kind"),
     [
@@ -635,9 +619,6 @@ def test_a_status_letter_gives_the_change(monkeypatch: pytest.MonkeyPatch, git: 
     for status, change in (("A", "added"), ("M", "modified"), ("D", "deleted")):
         found, _ = _range(monkeypatch, git, raw=_raw(status=status))
         assert found == (("f.txt", change, "text"),)
-
-
-# --- each kind from a real commit pair ------------------------------------------------------
 
 
 @needs_git
@@ -685,6 +666,31 @@ def test_every_kind_from_a_real_commit_pair(tmp_path: Path) -> None:
         "aux.c": ("added", "unsupported_name"),
         "t.txt": ("modified", "symlink"),
     }
+
+
+@needs_git
+@pytest.mark.parametrize("to_file", [True, False])
+def test_a_large_folder_swapped_with_a_file_of_its_name_still_reads(
+    tmp_path: Path, to_file: bool
+) -> None:
+    folder, single = _repo(tmp_path / "r"), "lib"
+    (folder / single).mkdir()
+    for index in range(MAX_RANGE_PATHS + 1):
+        (folder / single / f"{index:04}.txt").write_text("a\n", encoding="utf-8")
+    base = _commit_all(folder, "a folder")
+    for path in (folder / single).iterdir():
+        path.unlink()
+    (folder / single).rmdir()
+    (folder / single).write_text("a\n", encoding="utf-8")
+    head = _commit_all(folder, "a file")
+    ends = (base, head) if to_file else (head, base)
+
+    found, more = range_paths(_code_git(tmp_path), folder, *ends)
+
+    assert more is True and len(found) == MAX_RANGE_PATHS
+    assert {entry.path: entry.change for entry in found}["lib"] == (
+        "added" if to_file else "deleted"
+    )
 
 
 @needs_git
@@ -759,9 +765,6 @@ def test_a_range_caps_its_paths_at_500(tmp_path: Path) -> None:
     assert (len(found), more) == (500, True)
     assert found[0].path == "f000.txt"
     assert "zz.txt" not in {entry.path for entry in found}
-
-
-# --- integration ----------------------------------------------------------------------------
 
 
 def _folder_with_history(tmp_path: Path) -> tuple[CodeGit, Path, str]:
@@ -1017,6 +1020,18 @@ def test_integration_commits_carry_their_commit_date(tmp_path: Path) -> None:
 
 
 @needs_git
+def test_a_subject_is_read_as_utf8_whatever_encoding_git_is_set_to_print(tmp_path: Path) -> None:
+    git, root, c0 = _folder_with_history(tmp_path)
+    _git(root, "switch", "-q", "-c", "side", c0)
+    (root / "s.txt").write_text("s\n", encoding="utf-8")
+    tip = _commit_all(root, "ログインを直す")
+    _git(root, "switch", "-q", "main")
+    _git(root, "config", "i18n.logOutputEncoding", "cp932")
+
+    assert [c.subject for c in integration(git, root, tip).commits] == ["ログインを直す"]
+
+
+@needs_git
 def test_integration_against_a_given_base_lists_paths_from_the_merge_base(
     tmp_path: Path,
 ) -> None:
@@ -1056,9 +1071,6 @@ def test_integration_against_a_base_without_merge_base_lists_paths_from_the_base
     assert (result.target_branch, result.merge_base) == ("origin/main", None)
     assert [c[0][0] for c in calls] == ["merge-base", "rev-list", "log", "diff"]
     assert A in calls[-1][0] and B in calls[-1][0]
-
-
-# --- integration on scripted output ---------------------------------------------------------
 
 
 def _integration_script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> None:

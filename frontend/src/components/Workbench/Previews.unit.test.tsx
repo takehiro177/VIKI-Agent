@@ -8,8 +8,10 @@ import {
   type PreviewsApi,
   PreviewsApiError,
 } from "../../clients/code/previewsApi";
+import { previewRefusal } from "../../clients/code/previewWords";
 import type { WorktreeJson } from "../../clients/code/rootsApi";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
+import { hasUnsavedWork } from "../../state/unsavedWork";
 import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { POLL_MS } from "./CheckOutput";
 import { Previews } from "./Previews";
@@ -216,8 +218,10 @@ describe("the start form", () => {
     );
     type("Command", "npm run dev");
     type("Port", "5173");
+    expect(hasUnsavedWork()).toBe(true);
     click("Start");
     await settle();
+    expect(hasUnsavedWork()).toBe(false);
     expect(api.start).toHaveBeenCalledWith(W, {
       worktree_id: one.worktree_id,
       command: "npm run dev",
@@ -268,6 +272,8 @@ describe("the start form", () => {
     expect((screen.getByRole("button", { name: "Starting…" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+    for (const field of ["Command", "Port"])
+      expect((screen.getByLabelText(field) as HTMLInputElement).readOnly, field).toBe(true);
     await act(async () => resolve(preview("starting")));
     expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
   });
@@ -275,8 +281,8 @@ describe("the start form", () => {
   test.each([
     ["invalid_port", "Use a port from 1024 to 65535."],
     ["port_reserved", "Port 8765 is VIKI's own. Choose another."],
-    ["port_in_use", "Another preview uses this port."],
-    ["preview_limit", "Two previews are running. Stop one first."],
+    ["port_in_use", "Another preview, here or in another project, uses this port."],
+    ["preview_limit", "Two previews are running in all your projects. Stop one first."],
     ["invalid_command", "Write the command on one line, up to 8,000 characters."],
   ])("a refused start shows %s's words and keeps the command", async (code, words) => {
     const api = stub({ start: vi.fn().mockRejectedValue(new PreviewsApiError(code)) });
@@ -288,6 +294,33 @@ describe("the start form", () => {
     expect(screen.getByRole("alert").textContent).toBe(words);
     expect((screen.getByLabelText("Command") as HTMLInputElement).value).toBe("npm run dev");
   });
+});
+
+test("a start with no answer says it may be running and shows what the list has", async () => {
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([preview("listening")]);
+  const start = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+  await show(stub({ list, start }));
+  type("Command", "npm run dev");
+  type("Port", "5173");
+  click("Start");
+  await settle();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "The answer did not arrive. It may have finished; the list shows what is there now.",
+  );
+  expect(screen.getByText(/Listening on port 5173/)).toBeTruthy();
+});
+
+test("a server that refuses a start with unavailable is not told as a lost answer", async () => {
+  const start = vi.fn().mockRejectedValue(new PreviewsApiError("unavailable", true));
+  await show(stub({ start }));
+  type("Command", "npm run dev");
+  type("Port", "5173");
+  click("Start");
+  await settle();
+  expect(screen.getByRole("alert").textContent).toBe(previewRefusal("unavailable"));
 });
 
 describe("a preview's row", () => {
@@ -717,9 +750,9 @@ describe("the output view", () => {
     await show(api);
     click("Output");
     await settle();
-    await tick(POLL_MS); // read 2 fails; wait 1 s
+    await tick(POLL_MS);
     expect(output).toHaveBeenCalledTimes(2);
-    await tick(1000); // read 3 fails; wait 2 s
+    await tick(1000);
     expect(output).toHaveBeenCalledTimes(3);
     await tick(1999);
     expect(output).toHaveBeenCalledTimes(3);
@@ -742,7 +775,7 @@ describe("the output view", () => {
     await settle();
     await tick(POLL_MS);
     await tick(1000);
-    await tick(2000); // read 4 works
+    await tick(2000);
     expect(output).toHaveBeenCalledTimes(4);
     await tick(POLL_MS); // read 5 fails; the wait starts again at 1 s
     expect(output).toHaveBeenCalledTimes(5);
@@ -794,4 +827,15 @@ describe("the output view", () => {
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(document.activeElement?.textContent).toBe("Output");
   });
+});
+
+test("Refresh reads the list again and clears a read error", async () => {
+  const list = vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue([]);
+  await show(stub({ list }));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  click("Refresh");
+  await settle();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("No previews.")).toBeTruthy();
 });

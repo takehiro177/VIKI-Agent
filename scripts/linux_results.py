@@ -50,6 +50,13 @@ fails too, because a base that could not be set up says nothing about the tests 
 ran. ``scripts/linux_check.py`` refuses a base result holding either marker instead of comparing
 against it or caching it.
 
+A rerun clears an id only when the id passed in it. A pytest stage that did not exit 1 (an
+internal error, a kill; the ``check`` suite reads the code from ``pytest-exit.txt``) earns no rerun
+credit and adds ``<suite> python: pytest did not end with test failures``, which counts as new like
+a :func:`plain_step`. A tree whose ``check.py`` leaves no such record earns none either and adds
+``<suite> python: pytest left no exit code``. ``scripts/linux_check.py`` refuses a base that
+:func:`ended_early`, since it may never have run the test the head fails.
+
 A step that failed without naming one test is no evidence about any test either: a pytest stage
 killed at its time limit and a collection that crashed on an import both leave the same
 ``<suite> python: failed with no test listed``, and Vitest's unhandled-errors banner (errors no
@@ -79,6 +86,8 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from check import PYTEST_EXIT, rerun_skipped
 
 _TMP_WORK_PREFIX = "/tmp/work/"
 
@@ -116,6 +125,9 @@ _RERUN_STEPS = {
 
 _NO_RESULT_LINE = "python: no result line"
 _NO_TEST_LISTED = "failed with no test listed"
+# Reads as a `plain_step`: new while the head fails it, whatever main does.
+_ENDED_EARLY = "pytest did not end with test failures"
+_NO_EXIT_CODE = "pytest left no exit code"
 _UNHANDLED = "unhandled errors"
 
 _TIMEOUT_INFIX = ": timed out after "
@@ -138,8 +150,9 @@ _NO_TEST_IDS = frozenset(
 
 # The base cache version: 2 added rerun-only failures; 3 requires complete suite step reports;
 # 4 drops the files that could hold a base whose setup failed or that timed out; 5 drops the
-# ones that could hold a base step that failed without naming a test.
-CACHE_VERSION = 5
+# ones that could hold a base step that failed without naming a test; 6 drops the ones that could
+# hold a base whose pytest ended early.
+CACHE_VERSION = 6
 
 
 class ResultsError(Exception):
@@ -187,7 +200,7 @@ def suite_failures(suite: str, out: Path) -> Failures:
         if step["exit"] == 0:
             continue
         if name == "python":
-            step_first, step_still = _python_failures(suite, out)
+            step_first, step_still = _python_failures(suite, out, step["exit"])
         elif (suite, name) in _VITEST_STEPS:
             first_name, rerun_name = _VITEST_STEPS[suite, name]
             step_first, step_still = _vitest_failures(suite, name, out, first_name, rerun_name)
@@ -236,6 +249,11 @@ def no_evidence(id_: str) -> bool:
     :func:`named_no_test`. :func:`compare` never counts one as known or flaky, and
     ``scripts/linux_check.py`` neither runs a base for one nor accepts a base holding one."""
     return did_not_run(id_) or named_no_test(id_)
+
+
+def ended_early(id_: str) -> bool:
+    """Whether ``id_`` says that a suite's pytest stopped before it had run every test."""
+    return id_.endswith(f" python: {_ENDED_EARLY}")
 
 
 def plain_step(id_: str) -> bool:
@@ -366,9 +384,20 @@ def _last_nonempty_line(path: Path) -> str | None:
     return None
 
 
-def _python_failures(suite: str, out: Path) -> tuple[set[str], set[str]]:
+def _ended_with_failures(suite: str, out: Path, step_exit: object) -> bool:
+    """Whether pytest itself exited 1. The ``check`` suite's step exit is ``check.py``'s, so its
+    pytest code comes from the copied record; no record reads as no."""
+    if suite != "check":
+        return step_exit == 1
+    return _last_nonempty_line(out / PYTEST_EXIT) == "1"
+
+
+def _python_failures(suite: str, out: Path, step_exit: object) -> tuple[set[str], set[str]]:
     """The ``<suite> python: …`` / ``<suite> <node id>`` ids ``python.log``'s result line and the
-    lastfailed caches it names show failing."""
+    lastfailed caches it names show failing.
+
+    The rerun clears an id only when pytest first ended with exit 1 (another code means tests may
+    never have run, which also adds a marker id) and the rerun's log shows no skipped test."""
     line = _last_nonempty_line(out / "python.log")
     if line is None or not line.startswith("FAILED: "):
         marker = f"{suite} {_NO_RESULT_LINE}"
@@ -394,11 +423,19 @@ def _python_failures(suite: str, out: Path) -> tuple[set[str], set[str]]:
             first.add(marker)
             still.add(marker)
             continue
-        first |= {f"{suite} {node_id}" for node_id in node_ids}
+        ids = {f"{suite} {node_id}" for node_id in node_ids}
+        first |= ids
+        ended = _ended_with_failures(suite, out, step_exit)
+        if not ended:
+            recorded = suite != "check" or (out / PYTEST_EXIT).is_file()
+            marker = f"{suite} python: {_ENDED_EARLY if recorded else _NO_EXIT_CODE}"
+            first.add(marker)
+            still.add(marker)
         still_failed = _read_json_object(out / "pytest-still.json")
-        if still_failed is None:
-            still |= {f"{suite} {node_id}" for node_id in node_ids}  # no rerun evidence: keep all
-        else:
+        rerun_log = _log_text(out, "python-rerun")
+        if not ended or still_failed is None or not rerun_log or rerun_skipped(rerun_log):
+            still |= ids  # no rerun evidence: keep all
+        if still_failed is not None:
             still |= {f"{suite} {node_id}" for node_id in still_failed}
     return first, still
 
@@ -432,11 +469,11 @@ def _vitest_failures(
     if _UNHANDLED_ERRORS.search(_log_text(out, rerun_name.removesuffix(".json"))):
         return first, set(first)  # the rerun's own run failed on unhandled errors: no credit
     rerun_statuses = _vitest_statuses(_read_json_object(out / rerun_name), suite, rerun=True)
-    # an id absent from the rerun report is not evidence it passed: still drops a first id only
-    # when the rerun report shows it passed, so a missing or unreadable rerun report keeps
+    # an id absent or skipped in the rerun report is not evidence it passed: still drops a first
+    # id only when the rerun report shows it passed, so a missing or unreadable rerun report keeps
     # everything. It also gains every id the rerun report itself shows failed, in first or not:
     # the rerun replays whole files, so it can fail an id the first run passed.
-    still = {id_ for id_ in first if rerun_statuses.get(id_, "failed") == "failed"}
+    still = {id_ for id_ in first if rerun_statuses.get(id_) != "passed"}
     still |= {id_ for id_, status in rerun_statuses.items() if status == "failed"}
     return first, still
 
@@ -507,6 +544,12 @@ def _vitest_statuses(
     gives such a file the status ``passed``): its file id is ``failed``. In a rerun report a
     file also counts as passed only when it holds at least one test."""
     statuses: dict[str, str] = {}
+
+    def record(id_: str, status: str) -> None:
+        # Two tests can share one full name: the id passes only when each of them passed.
+        known = statuses.get(id_, "passed")
+        statuses[id_] = known if known == "failed" or status == "passed" else status
+
     for result in _results(data):
         relpath = _relpath(result.get("name"))
         assertions = result.get("assertionResults")
@@ -518,7 +561,7 @@ def _vitest_statuses(
                 full_name = assertion.get("fullName")
                 status = assertion.get("status")
                 if isinstance(full_name, str) and isinstance(status, str):
-                    statuses[f"{suite} {relpath} > {full_name}"] = status
+                    record(f"{suite} {relpath} > {full_name}", status)
                     any_failed = any_failed or status == "failed"
         if not any_failed:
             # a failed file with no failed assertion of its own gives the file id.
@@ -527,7 +570,7 @@ def _vitest_statuses(
                 finished = not _has_status(result, "pending") and (
                     not rerun or (isinstance(assertions, list) and bool(assertions))
                 )
-                statuses[f"{suite} {relpath}"] = status if finished else "failed"
+                record(f"{suite} {relpath}", status if finished else "failed")
     return statuses
 
 

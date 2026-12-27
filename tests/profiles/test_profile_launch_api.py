@@ -46,7 +46,7 @@ from viki_agent.profiles.profile_capabilities import (
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.provider_catalogs import MAX_CATALOGS, ProviderCatalogService
 from viki_agent.profiles.service import ProfileError, ProfileService
-from viki_agent.server import create_app
+from viki_agent.server import PROFILE_WAY_ON, create_app
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -315,8 +315,10 @@ def terminal_signal(monkeypatch: pytest.MonkeyPatch, command_id: str) -> Iterato
     done = threading.Event()
     original = CommandService.finish
 
-    def patched(self: CommandService, cid: str, state: TerminalState, reason: str) -> Any:
-        result = original(self, cid, state, reason)
+    def patched(
+        self: CommandService, cid: str, state: TerminalState, reason: str, *change: Any
+    ) -> Any:
+        result = original(self, cid, state, reason, *change)
         if cid == command_id:
             done.set()
         return result
@@ -461,7 +463,7 @@ def test_a_spawn_at_another_version_never_evicts_a_prepared_catalog(tmp_path: Pa
     assert catalogs.latest("claude", ADAPTER_VERSION, FIXTURE_VERSION) is not None
     with rig.state.store._connection() as connection:
         retained = connection.execute("SELECT count(*) FROM provider_catalogs").fetchone()[0]
-    assert retained == MAX_CATALOGS  # the skipped observation wrote no row of its own
+    assert retained == MAX_CATALOGS
 
 
 def test_retried_preview_with_a_transcript_reopens_instead_of_attaching(
@@ -738,7 +740,7 @@ def test_launch_refused_for_missing_workspace_root_names_settings_not_agents(
         errors = [event for event in actor.events_after(0) if event["type"] == "error"]
         assert errors[-1]["data"]["code"] == "bad_request"
         message = errors[-1]["data"]["message"]
-        assert "Settings" in message
+        assert "restart VIKI Agent" in message
         assert "Agents" not in message
         assert rig.drivers == []
 
@@ -863,10 +865,8 @@ def test_bound_send_refuses_before_any_driver_or_file(
                 "Start a new chat."
             )
         else:
-            assert message.endswith(
-                "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
-                "continue from there."
-            )
+            assert message.endswith(PROFILE_WAY_ON)
+            assert "Agents ›" not in message
     assert rig.drivers == []
     assert not (rig.data / "mcp").exists()
 
@@ -941,7 +941,7 @@ def test_an_unwritable_mcp_config_names_the_restart_and_the_private_folder(
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == UNAVAILABLE_MESSAGE
     assert rig.drivers == []
-    assert path.read_bytes() == other  # the refused launch wrote nothing over what was there
+    assert path.read_bytes() == other
 
 
 # The start check, the catalog label and the refusal text on a newer, start-checked 2.x.
@@ -995,8 +995,7 @@ def test_a_plan_profile_not_confirmed_by_the_start_report_is_refused(
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == (
             "Profile launch refused (plan_mode_unconfirmed). Claude Code did not confirm this "
-            "profile's settings when it started, so nothing was sent. Edit the Bot in its Bot "
-            "settings, or the profile in Agents › Profiles, then start again."
+            f"profile's settings when it started, so nothing was sent. {PROFILE_WAY_ON}"
         )
     assert len(rig.drivers) == 1 and not rig.drivers[0].sent.is_set()
 
@@ -1076,7 +1075,6 @@ def test_a_reported_fixture_version_on_a_2x_binding_is_capability_changed(
         errors = [event for event in actor.events_after(0) if event["type"] == "error"]
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == (
-            "Profile launch refused (capability_changed). Open the Bot's Bot settings, or "
-            "Agents › Profiles for a profile chat, and continue from there."
+            f"Profile launch refused (capability_changed). {PROFILE_WAY_ON}"
         )
     assert len(rig.drivers) == 1 and not rig.drivers[0].sent.is_set()

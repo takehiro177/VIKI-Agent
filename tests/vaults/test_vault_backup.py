@@ -8,6 +8,7 @@ re-implemented.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -15,9 +16,10 @@ import stat
 import sys
 import threading
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -42,11 +44,13 @@ from viki_agent.vaults.vault_mutation import MutationError
 from viki_agent.workspaces import WorkspaceError, WorkspaceService, root_key
 
 NOW = 1_700_000_000.123
-STAMP = "20231114-221320"
+STAMP = datetime.fromtimestamp(NOW).strftime("%Y%m%d-%H%M%S")
 VAULT_NAME = "VIKI-synthetic"
 # The deadline the server injects into the real lease (its `wait_s`); the fake below refuses as
 # that deadline would, so no test waits on one.
 LEASE_WAIT_S = 0.05
+# A guard on an event that normally fires in milliseconds, never a bound on real work.
+HANG_GUARD_S = 30
 
 # (relative path, is_dir, size, sha256); a link is recorded, never followed.
 Entry = tuple[str, bool, int, str]
@@ -165,6 +169,20 @@ def manifest_of(folder: Path) -> dict[str, Any]:
         return json.load(handle)
 
 
+async def test_a_slow_drive_is_asked_off_the_event_loop(tmp_path: Path) -> None:
+    kit = harness(tmp_path)
+    denied, threads = kit.service._denied_roots, set[int]()
+
+    def asked() -> Sequence[Path]:
+        threads.add(threading.get_ident())
+        return denied()
+
+    kit.service._denied_roots = asked
+    await kit.service.preview(kit.wid, str(kit.dest))
+    await kit.run()
+    assert threads and threading.get_ident() not in threads
+
+
 def test_the_bound_is_two_thousand_files_and_two_hundred_fifty_six_mebibytes() -> None:
     assert MAX_BACKUP_FILES == 2_000
     assert MAX_BACKUP_BYTES == 256 * 1024 * 1024
@@ -181,7 +199,6 @@ async def test_backup_is_verified_and_the_source_is_untouched(tmp_path: Path) ->
     kit.note(".git/config", "[core]\n")  # the reader's excluded directories
     kit.note(".obsidian/workspace.md", "a dot directory\n")
     kit.note(".env", "SECRET=1\n")
-    kit.note("30-knowledge/.viki-stage-x.md", "the writer's own temporary file\n")
     before = snapshot(kit.root)
 
     preview = await kit.service.preview(kit.wid, str(kit.dest))
@@ -198,7 +215,7 @@ async def test_backup_is_verified_and_the_source_is_untouched(tmp_path: Path) ->
     assert (result.files, result.bytes, result.skipped) == (3, preview.bytes, ())
 
     folder = kit.dest / result.folder
-    assert sorted(item.name for item in kit.dest.iterdir()) == [result.folder]  # no .partial left
+    assert sorted(item.name for item in kit.dest.iterdir()) == [result.folder]
     document = manifest_of(folder)
     assert document["format"] == BACKUP_FORMAT
     assert document["version"] == BACKUP_VERSION
@@ -223,7 +240,6 @@ async def test_backup_is_verified_and_the_source_is_untouched(tmp_path: Path) ->
     assert not (folder / ".git").exists()
     assert not (folder / ".obsidian").exists()
     assert not (folder / ".env").exists()
-    assert not (folder / "30-knowledge/.viki-stage-x.md").exists()
     assert snapshot(kit.root) == before
 
 
@@ -239,7 +255,7 @@ async def test_a_repeated_command_id_answers_the_first_copy(tmp_path: Path) -> N
     assert (again, replayed) == (first, True)
 
     assert [item.name for item in kit.dest.iterdir()] == [first.folder]
-    assert kit.lease.entered == 1  # the replay never took the lease again
+    assert kit.lease.entered == 1
     assert snapshot(kit.root) == before
 
 
@@ -273,7 +289,7 @@ async def test_a_denied_or_device_destination_refuses(tmp_path: Path, kind: str)
         assert excinfo.value.code == code, destination
 
     assert list(kit.dest.iterdir()) == []
-    assert list(appdata.parent.iterdir()) == [appdata]  # nothing was written into the deny set
+    assert list(appdata.parent.iterdir()) == [appdata]
     assert snapshot(kit.root) == before
 
 
@@ -299,7 +315,7 @@ async def test_a_reparse_point_is_skipped_and_never_followed(tmp_path: Path) -> 
     assert not (folder / "linked").exists()
     assert not (folder / "elsewhere.md").exists()
     assert snapshot(kit.root) == before
-    assert snapshot(outside) == outside_before  # the junction's target was never read or written
+    assert snapshot(outside) == outside_before
 
 
 # Names the manifest path rule refuses, so the restore would refuse a manifest that listed one.
@@ -408,7 +424,7 @@ async def test_a_copy_that_reads_back_wrong_refuses_and_renames_nothing(
     assert excinfo.value.code == "backup_unverified"
 
     partial = [item.name for item in kit.dest.iterdir()]
-    assert partial == [f"{VAULT_NAME} backup {STAMP}{PARTIAL_SUFFIX}"]  # never renamed
+    assert partial == [f"{VAULT_NAME} backup {STAMP}{PARTIAL_SUFFIX}"]
     assert not (kit.dest / partial[0] / MANIFEST_NAME).exists()  # the manifest is written last
     assert snapshot(kit.root) == before
 
@@ -544,7 +560,7 @@ async def test_escaped_skip_rows_over_the_manifest_cap_leave_only_an_unfinished_
     assert list(kit.dest.iterdir()) == [partial]
     assert (partial / "kept.md").read_bytes() == (kit.root / "kept.md").read_bytes()
     assert not (partial / MANIFEST_NAME).exists()
-    assert command not in kit.service._receipts
+    assert command not in kit.service._commands._receipts
     assert not kit.spaces.registration_lock.locked()
     assert snapshot(kit.root) == before
 
@@ -675,3 +691,62 @@ async def test_a_note_replaced_by_another_file_after_the_plan_is_skipped_changed
 
     assert [(row.ref, row.reason) for row in result.skipped] == [("a.md", "changed")]
     assert manifest_of(kit.dest / result.folder)["files"] == []
+
+
+async def test_a_note_only_a_stopped_save_holds_is_listed_as_skipped(tmp_path: Path) -> None:
+    """A save stopped partway leaves the note absent and both its texts in the writer's hidden
+    files, so a backup of that vault is missing a note and says so."""
+    kit = harness(tmp_path, policy="ordinary")
+    kit.note("other.md", "kept\n")
+    operation = uuid.uuid4()
+    hidden = [f"a/.viki-{kind}-{operation}.tmp" for kind in ("backup", "stage")]
+    for ref in hidden:
+        kit.note(ref, "a text of a/note.md\n")
+    before = snapshot(kit.root)
+
+    preview = await kit.service.preview(kit.wid, str(kit.dest))
+    result, _ = await kit.run()
+
+    expected = [(ref, "unfinished_save") for ref in hidden]
+    assert sorted((row.ref, row.reason) for row in preview.skipped) == expected
+    assert sorted((row.ref, row.reason) for row in result.skipped) == expected
+    folder = kit.dest / result.folder
+    assert [row["path"] for row in manifest_of(folder)["files"]] == ["other.md"]
+    assert not (folder / "a").exists()
+    assert snapshot(kit.root) == before
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_backup_sent_again_while_it_runs_gets_the_first_ones_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    kit = harness(tmp_path)
+    kit.note("note.md", "Only once\n")
+    started, go = threading.Event(), threading.Event()
+    calls: list[str] = []
+    real = kit.service._copy
+
+    def slow(ref: str, *args: Any) -> Any:
+        calls.append(ref)
+        started.set()
+        assert go.wait(HANG_GUARD_S)
+        if refused:
+            raise BackupError("unavailable")
+        return real(ref, *args)
+
+    monkeypatch.setattr(kit.service, "_copy", slow)
+    command_id = str(uuid.uuid4())
+    first = asyncio.create_task(kit.service.run(command_id, kit.wid, str(kit.dest)))
+    assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
+    again = asyncio.create_task(kit.service.run(command_id, kit.wid, str(kit.dest)))
+    await asyncio.sleep(0)  # one turn of the loop: the repeat has asked
+    go.set()
+    answers = await asyncio.gather(first, again, return_exceptions=True)
+
+    if refused:
+        assert [getattr(answer, "code", answer) for answer in answers] == ["unavailable"] * 2
+    else:
+        result = cast(Any, answers[0])[0]
+        assert answers == [(result, False), (result, True)]
+        assert [item.name for item in kit.dest.iterdir()] == [result.folder]
+    assert calls == ["note.md"]

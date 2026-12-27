@@ -25,7 +25,6 @@ const messaging: MessagingApi = {
   get: async () => messagingStatus,
   enable: vi.fn(),
   disable: vi.fn(),
-  disableMattermost: vi.fn(),
   config: async () => ({
     mattermost: { source: "none", values: {} },
     slack: { source: "none", values: {} },

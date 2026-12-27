@@ -68,6 +68,7 @@ def _item(row: dict[str, Any], five: list[dict[str, Any]], runs: dict[str, Any])
         else None,
         "last_run": run.get("last_run"),
         "last_attempt": run.get("last_attempt"),
+        "last_batch": run.get("last_batch", []),
         "active_run": run.get("active_run"),
         "active_runs": run.get("active_runs", []),
     }
@@ -81,6 +82,7 @@ def routine_routes(
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
+    turned_on: Callable[[str], None] = lambda _routine_id: None,
 ) -> list[Route]:
     capacity = anyio.CapacityLimiter(4)
 
@@ -214,12 +216,14 @@ def routine_routes(
                         routine_id, raw["command_id"], raw["expected_revision"], raw["document"]
                     )
                 )
-            elif action in {"enable", "pause", "archive"}:
+            elif routine_id is not None and action in {"enable", "pause", "archive"}:
                 raw = _keys(value, {"command_id", "expected_state_revision"})
                 change = getattr(service, action)
                 result, created = await run_sync(
                     lambda: change(routine_id, raw["command_id"], raw["expected_state_revision"])
                 )
+                if action == "enable" and created:
+                    turned_on(routine_id)
             elif routine_id is not None and action == "run":
                 raw = _keys(value, {"command_id", "expected_revision"})
                 attempt, created = await runner.run_now(
@@ -233,6 +237,9 @@ def routine_routes(
                     "attempt_id": attempt.attempt_id,
                     "session_id": attempt.session_id,
                 }
+                # A replay answers with the run its command started, which can be over by now.
+                if not created and await run_sync(runner.store.ended, attempt.attempt_id):
+                    result["ended"] = True
                 status = 202 if created else 200
             else:
                 return failure("not_found", "Routine action is unavailable.", 404)

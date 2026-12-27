@@ -6,10 +6,11 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, BinaryIO
 from unittest.mock import Mock
 
 import httpx2
@@ -183,6 +184,45 @@ def test_installed_payload_materializes_create_only_and_refuses_modified_runtime
     with pytest.raises(magpie.MagpieError, match="runtime_unavailable"):
         magpie.materialize(source, root)
     assert target.read_bytes() == b"changed"
+
+
+@pytest.mark.parametrize("cut", [0, 3])
+def test_a_short_file_a_killed_older_version_left_is_unpacked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: int
+) -> None:
+    source, payload = compressed_bundle(tmp_path, monkeypatch)
+    root = tmp_path / "private"
+    target = magpie.materialize(source, root)
+    target.write_bytes(payload[:cut])
+    assert magpie.materialize(source, root) == target
+    assert target.read_bytes() == payload
+
+
+def test_a_kill_while_unpacking_does_not_stop_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, payload = compressed_bundle(tmp_path, monkeypatch)
+    root = tmp_path / "private"
+    whole = magpie._payload
+
+    def cut(path: Path, expected: tuple[str, int], stream: BinaryIO | None = None) -> None:
+        if stream is None:
+            return whole(path, expected)
+        stream.write(payload[:3])
+        stream.flush()
+        folder = root / "runtime" / f"{magpie.VERSION}-{sys.platform}-{magpie._arch()}"
+        (written,) = folder.iterdir()
+        shutil.copyfile(written, folder / "killed.part")  # what a killed process leaves
+        assert written.suffix == ".part"
+        raise OSError
+
+    monkeypatch.setattr(magpie, "_payload", cut)
+    with pytest.raises(magpie.MagpieError, match="runtime_unavailable"):
+        magpie.materialize(source, root)
+    monkeypatch.setattr(magpie, "_payload", whole)
+    target = magpie.materialize(source, root)
+    assert target.read_bytes() == payload
+    assert list(target.parent.iterdir()) == [target]
 
 
 @pytest.mark.parametrize(
@@ -663,7 +703,7 @@ async def test_a_leftover_whose_identity_cannot_be_read_keeps_its_record_until_i
     record = leave_record(service, json.dumps({"pid": 777, "started": "boot/777"}))
     with caplog.at_level("WARNING", logger="viki_agent.llm.magpie"):
         await service.reap_leftover()
-        for _ in range(2):  # a chat sends its refused request again
+        for _ in range(2):
             with pytest.raises(magpie.MagpieError, match="port_in_use"):
                 await service.start()
     assert record.exists() and group.calls == [] and launches == []
@@ -785,7 +825,7 @@ async def test_a_real_leftover_whose_start_time_cannot_be_read_is_kept_not_forgo
         async with asyncio.timeout(HANG_GUARD_S):
             await child.process.wait()
         await service.reap_leftover()
-        assert not service._record.exists()  # nothing runs at that pid any more
+        assert not service._record.exists()
     finally:
         child.kill_tree()
         child.release()
@@ -879,7 +919,7 @@ async def test_a_refused_start_is_logged_once_per_cause_by_code_only(
 
     monkeypatch.setattr(magpie, "_ports_free", taken)
     with caplog.at_level("WARNING", logger="viki_agent.llm.magpie"):
-        for _ in range(3):  # a chat sends its refused request again
+        for _ in range(3):
             with pytest.raises(ConnectionError, match="endpoint_unreachable"):
                 await service.ensure_connection(connection)
         assert messages() == ["magpie start refused (port_in_use)"]
@@ -922,7 +962,6 @@ async def test_each_start_failure_has_its_own_code(
     monkeypatch.setattr(magpie.winproc, "spawn", spawn)
     with pytest.raises(magpie.MagpieError, match="spawn_failed"):
         await service.start(explicit=True)
-    # The path the spawn named stays out of the log.
     assert [record.getMessage() for record in caplog.records] == [
         "magpie start refused (data_unavailable)",
         "magpie start refused (spawn_failed)",

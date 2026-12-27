@@ -79,7 +79,7 @@ def test_a_symlink_in_the_root_chain_makes_the_root_unavailable(tmp_path: Path) 
     (tmp_path / "real").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
     (tmp_path / "real" / "sub").mkdir()
-    for root in ("link", "link/sub"):  # the link as the root, then as an ancestor of it
+    for root in ("link", "link/sub"):
         through_link = canonical(tmp_path.resolve() / root)
         with (
             pytest.raises(VaultError, match="root_unavailable"),

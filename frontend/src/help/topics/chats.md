@@ -18,7 +18,9 @@ VIKI Agent runs up to 30 sessions at once by default, including chats from eithe
 
 ## Resume a chat or change agents
 
-Select a conversation in the sidebar to resume it with its agent and history. To use the other agent for a follow-up, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it. On your next **Send**, VIKI shares up to six recent exchanges with the selected agent in the same tab, including failed and stopped replies, labelled as such. Each message is limited to 1,600 characters. VIKI leaves out attached vault excerpts and the automatic spoken-answer request on voice messages. It drops the oldest exchanges first if space runs short. Use plain text for the first message. Choose **New chat** to start without earlier messages.
+Select a conversation in the sidebar to resume it with its agent and history. To change agents, open the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. Your draft stays as you typed it, and it stays one chat: a line shows where the agent changed, and each reply shows the logo of the agent that wrote it. Work the chat handed over goes along, and its result comes back to the agent you changed to.
+
+On your next **Send**, VIKI shares what the selected agent has not seen of the chat: the whole chat the first time, and what came after its last reply when you go back to it. Failed and stopped replies are labelled as such. Up to 128 KiB goes along; from a longer chat, your last message, its reply and your first message go first, then the newest ones. VIKI leaves out images, attached vault excerpts and the automatic spoken-answer request on voice messages. Use plain text for the first message. Choose **New session** to start without earlier messages.
 
 When an agent stops at its usage limit, a card in the chat says when usage resets. Its **Continue with Codex** or **Continue with Claude Code** button switches the chat to the other agent and, if the message box is empty, adds a short request to continue. Nothing is sent until you press **Send**, and VIKI Agent does not continue on its own when usage resets.
 
@@ -32,11 +34,13 @@ Open **Work** to check the branch, changes and pull request for this chat's read
 
 ## Hand work to another agent
 
-In an ordinary chat, ask for the other agent by name, for example "Have Codex write the tests". Your chat's agent hands that part over, goes on with its own part and uses the result in the same reply. A card shows both agents' logos, the title, the time and the newest step. If the reply ends first, the result comes back by itself and your chat's agent answers once more. When that can't happen, for example after a restart or in a Codex chat in **Full access**, the card offers **Give to this chat**.
+In an ordinary chat, ask for the other agent by name, for example "Have Codex write the tests". Type `@` to pick the name from a list. Your chat's agent hands that part over, goes on with its own part and uses the result in the same reply. A card shows both agents' logos, the title, the time and the newest step. If the reply ends first, the result comes back by itself and your chat's agent answers once more. When that can't happen, for example after a restart or in a Codex chat in **Full access**, the card offers **Give to this chat**.
 
-When the other agent needs you, its permission request, question or plan is on the card. Answer it there. **Open** shows its whole chat beside yours, and **Stop** ends its work. What it changed stays in the folder. **Stop** in your own chat ends handed-over work too. Closing the tab doesn't.
+When the other agent needs you, its permission request, question or plan is on the card. Answer it there. **Open** shows its whole chat beside yours, and **Stop** ends its work. What it changed stays in the folder. **Stop** in your own chat ends handed-over work too. Closing the tab doesn't. A handed-over chat stands under the chat that asked in the left sidebar, and beside the subagents on the right.
 
-Both agents work in the same folder. At most 3 work at once over all chats, and each uses its own plan. The other agent works in a mode no wider than your chat's. Codex can edit files in the folder in each of them. In **Settings** › **Chat** › **Worker chats**, **Hand work to other agents** is **Ask** by default, so a card asks you before the other agent starts. With **Auto**, a chat that is itself in **Auto**, **Approve for me** or **Full access** starts it without that card. **Off** turns this off. Bots and routines can't hand work over. In Codex, start a new chat for it: one from before this version has no tools for it.
+To have a change checked, ask for that, for example "Have Codex check my change". The other agent then reads a copy of the folder, with the change as one diff, and can change nothing. The card says **Reads a copy** and, when files changed while it read, how many. A folder needs Git history for this.
+
+Otherwise both agents work in the same folder. At most 3 work at once over all chats, and each uses its own plan. The other agent works in a mode no wider than your chat's. Codex can edit files in the folder in each of them. In **Settings** › **Chat** › **Worker chats**, **Hand work to other agents** is **Ask** by default, so a card asks you before the other agent starts. With **Auto**, a chat that is itself in **Auto**, **Approve for me** or **Full access** starts it without that card. **Off** turns this off. Bots and routines can't hand work over. In Codex, start a new chat for it: one from before this version has no tools for it.
 
 ## Send, steer and stop
 
@@ -81,7 +85,7 @@ Select text to copy it. Under a finished turn, **More actions** (⋯) offers **Q
 
 Tabs sit in the conversation header. A tab shows a state mark after its title while its chat needs you, is working, has failed, or finished since you last opened it; a Bot's chat also shows the Bot's icon before the title. A chat's tab leads with its provider's logo, or with the first letter of its saved model connection's name when it runs on one. A Bot's chat leads with the Bot's face and a terminal with its agent's icon. Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on. Its menu (⋯) offers **Split right**, **Split down**, **Move to pane**, **Close pane**, and **New window**. Drag a tab or session onto a pane's edge to split it, or onto its middle to move it. VIKI Agent supports up to four panes side by side. Below 1280 px wide, one pane shows every tab; your layout returns after a restart.
 
-A terminal opens as a tab beside your chats, from the terminal button next to **New session** or with `Alt`+`Shift`+`N`. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
+A terminal opens as a tab beside your chats, from the menu of the terminal button next to **New session**. `Alt`+`Shift`+`N` opens that menu. Its tab has no pin, and it splits and moves like a chat tab. Closing the tab keeps the terminal running; **End terminal** in the tab's menu stops it. **Open in terminal** on a chat's menu starts a shell in that chat's folder.
 
 A file opens as a tab in the same strip, and it splits and moves like any tab. One click on a row of **Files in this chat** opens a preview tab, marked as a preview, that the next preview replaces; a double click, **Keep open** or your first edit keeps it. In the **Files** tab's Explorer a click previews a file the same way and a double click, or Enter, keeps it. A preview is not saved with your layout. With a file tab in front, the right sidebar keeps following the chat and names it under **About**. Closing a file tab shows the tab beside it, and the chat when the chat is beside it. A build older than this one starts with a single pane when a pane mixes file tabs with other tabs or when every pane holds file tabs alone.
 
@@ -106,7 +110,7 @@ Reopen a Claude Code or Codex chat from the sidebar. Press **Search sessions** (
 
 ## What needs you comes first
 
-The top of the left sidebar lists your live work in groups. **Needs you** holds everything that waits for you: chats that ask or stopped, terminals that wait or failed, shared Bot threads, Kanban cards that are blocked, in review, stopped or waiting for your first Start, routines that could not run, and changes VIKI proposes. **Finished** holds chats that finished since you last opened them, **Working** what still runs, and **Terminals** the ones at their prompt. A chat another program holds is left out.
+The top of the left sidebar lists your live work in groups. **Needs you** holds everything that waits for you: chats that ask or stopped, terminals that wait or failed, shared Bot threads, Kanban cards that are blocked, in review, stopped or waiting for your first Start, routines that could not run, and changes VIKI proposes. **Finished** holds chats that finished since you last opened them, **Working** what still runs, and **Terminals** the ones at their prompt. A chat that was handed work stands under the chat that asked, unless it needs you or you pinned it. A chat another program holds is left out.
 
 The longest wait comes first, and each row says how long it has been in its group. A row keeps its place until its group changes, and **Needs you** stays in view while the rest scrolls. Under **Needs you** a second line says what the row waits for; for the other rows, point at the row to read it. Select a row to open it. Its menu (⋯) shows while you point at the row: a chat has the same actions as in the list below, with **Stop** while a reply runs, and a terminal has **End terminal**.
 
@@ -114,7 +118,7 @@ While a chat is in these groups, it is not in the dated list below. It goes back
 
 ## Tidy the list
 
-A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** hides a chat from the list but keeps no transcript. **Close session** also closes its tab. The left sidebar's **Archived** count shows how many chats you have archived.
+A session's row menu offers **Rename…**, **Pin**, **Color label** and **Mark as unread**. It also offers **Fork**, **Select turns to export**, **Archive** and **Close session**. **Archive** closes an open chat and hides it from the list. It doesn't preserve the transcript, which Claude Code still deletes on its own schedule. **Close session** closes an open chat and its tab. The left sidebar's **Archived** count shows how many chats you have archived.
 
 **Select turns to export** opens the chat and puts a checkbox on each finished turn. A bar shows how many are selected, with **Select all**, **Export Markdown** and **Export JSON with attachments**. Selecting **Select for export** under a reply shows the same bar. Press **Close selection** (×) or `Esc` to clear the selection and return to the message box. `Esc` here does not stop a running reply.
 
@@ -136,4 +140,4 @@ In the right sidebar's **Home** tab, **Between chats** starts folded and reads n
 
 ## Good to know
 
-When you close the last window, a turn that is still running may finish first, for up to five minutes. A Bot's chat follows the Bot's own switches. **Change in Bot settings** opens those switches.
+When you close the last window, a reply that is still running and agents still working in the background may finish first, for up to five minutes. Agents in terminals end at once, so closing a window asks first while one works or needs input. A Bot's chat follows the Bot's own switches. **Change in Bot settings** opens those switches.

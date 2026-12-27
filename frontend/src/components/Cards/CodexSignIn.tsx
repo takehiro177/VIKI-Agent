@@ -4,6 +4,11 @@ import "./Cards.css";
 
 export const CODEX_CLI_SETUP_URL = "https://developers.openai.com/codex/cli";
 
+/** The user has to install or update the CLI before a check can say more. */
+export function needsCodexCli({ status }: CodexAccount): boolean {
+  return status?.state === "missing" || status?.state === "outdated";
+}
+
 export function CodexCheckButton({
   account,
   className = "btn txt sm",
@@ -64,7 +69,7 @@ export function CodexAccountMessage({ account }: { account: CodexAccount }) {
     ? t("codex.account.browser")
     : account.busy
       ? t("codex.account.checking")
-      : account.status?.state === "missing"
+      : needsCodexCli(account)
         ? t("codex.account.install")
         : account.status === null
           ? t("codex.account.unknown")

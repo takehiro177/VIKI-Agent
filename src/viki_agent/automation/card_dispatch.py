@@ -14,7 +14,7 @@ from viki_agent.automation.card_body import (
     parse_card_body,
     proof_key,
 )
-from viki_agent.automation.kanban import Card
+from viki_agent.automation.kanban import Card, names_project
 from viki_agent.code.card_line import MAX_CARD_STARTS, keyed_session
 from viki_agent.messaging.card_prompts import WORK_OPENING
 from viki_agent.messaging.card_runs import BRANCH_MERGED, MAX_FIXES, REMOVED_PROOF, REPLACED
@@ -143,7 +143,7 @@ def choose(
     owner = team[seat] if seat else None
     text = handoff_key_text(source) or ""
     if card.status in ("review", "done"):
-        if any(tag.startswith("project/") for tag in card.tags) and not any(
+        if any(map(names_project, card.tags)) and not any(
             row["kind"] == "task" and row["auto_kind"] not in ("ops", "chief") for row in history
         ):
             return deliver("missing_copy", "ops")
@@ -208,7 +208,7 @@ def choose(
         return deliver("owner_unavailable", "ops")
     if sum(row["kind"] == "task" for row in history) >= MAX_CARD_STARTS:
         return deliver("spent", "ops")
-    if any(tag.startswith("project/") for tag in card.tags) and any(
+    if any(map(names_project, card.tags)) and any(
         row["kind"] in ("task", "fix")
         and row["auto_kind"] not in ("ops", "chief")
         and row["bot_id"] != owner["bot_id"]

@@ -127,7 +127,8 @@ export interface BotRow {
   routine_ids: string[];
   delivery: BotDelivery;
   latest_delivery: BotDeliveryReceipt | null;
-  /** Absent from an older server's rows; this Bot's newest run per card, at most 16. */
+  /** Absent from an older server's rows; this Bot's newest run per card, newest first: at most 16
+   * cards, and in the list also every card that Kanban shows in the active vault. */
   card_runs?: BotCardRun[];
   /** The Kanban view is independent of the recent activity limit. */
   kanban_runs?: BotCardRun[];
@@ -234,6 +235,7 @@ export type BotFilesReason =
   | "cancelled"
   | "time_budget"
   | "scan_budget"
+  | "codex_chats"
   | "chat_cap"
   | "file_budget"
   | "row_cap"
@@ -278,7 +280,11 @@ export class BotsApiError extends Error {
   }
 }
 export interface BotsApi {
-  groups?(workspaceId: string, signal?: AbortSignal): Promise<{ threads: SavedBotThread[] }>;
+  /** `unreadable`, sent only when it is not 0, counts the saved threads the server left out. */
+  groups?(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<{ threads: SavedBotThread[]; unreadable?: number }>;
   saveGroup?(
     workspaceId: string,
     threadId: string,
@@ -407,7 +413,6 @@ const ERRORS = new Set<BotsErrorCode>([
   "provider_unavailable",
   "settings_unavailable",
   "workspace_unavailable",
-  "capability_unverified",
   "invalid_catalog",
   "unauthorized",
   "forbidden_origin",
@@ -604,7 +609,7 @@ function cardRunEntry(value: unknown): value is BotCardRun {
     : value.state === "ended" && stamp(value.ended_at);
 }
 function cardRuns(value: unknown): value is BotCardRun[] {
-  return Array.isArray(value) && value.length <= 16 && value.every(cardRunEntry);
+  return Array.isArray(value) && value.every(cardRunEntry);
 }
 function launchText(value: unknown): boolean {
   return (
@@ -653,7 +658,7 @@ function row(value: unknown): value is BotRow {
       "latest_delivery",
       // An older server still sends code_folder: the key is allowed and its value ignored.
       ...(object(value) && "code_folder" in value ? ["code_folder"] : []),
-      // Additive: rows from before this slice carry no card_runs key at all.
+      // An older server sends no card_runs key at all.
       ...(object(value) && "card_runs" in value ? ["card_runs"] : []),
       ...(object(value) && "launch" in value ? ["launch"] : []),
     ])
@@ -715,6 +720,7 @@ const FILE_REASONS: readonly string[] = [
   "cancelled",
   "time_budget",
   "scan_budget",
+  "codex_chats",
   "chat_cap",
   "file_budget",
   "row_cap",
@@ -824,6 +830,8 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         signal: controller.signal,
         headers: {
           authorization: `Bearer ${token}`,
+          // This window reads more than 16 card runs for a Bot; an older one refuses the list.
+          ...(method === "GET" && path === base ? { "x-viki-card-runs": "kanban" } : {}),
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(body !== undefined ? { body } : {}),
@@ -874,14 +882,22 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         true,
       );
       if (
-        !exact(body, ["threads"]) ||
+        !exact(body, [
+          "threads",
+          ...(object(body) && "unreadable" in body ? ["unreadable"] : []),
+        ]) ||
+        ("unreadable" in body && !count(body.unreadable)) ||
         !Array.isArray(body.threads) ||
         body.threads.length > 20 ||
         !body.threads.every((row) => savedBotThread(row) && row.workspace_id === workspaceId) ||
         new Set(body.threads.map((row) => row.thread_id)).size !== body.threads.length
       )
         return invalid("invalid_response");
-      return { threads: body.threads.map(currentThread) };
+      const { unreadable } = body as { unreadable?: number };
+      return {
+        threads: body.threads.map(currentThread),
+        ...(unreadable === undefined ? {} : { unreadable }),
+      };
     },
     async saveGroup(workspaceId, threadId, expectedRevision, state) {
       if (

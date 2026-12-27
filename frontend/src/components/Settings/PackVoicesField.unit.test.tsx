@@ -127,7 +127,7 @@ async function renderField(props: RenderProps = {}): Promise<ReturnType<typeof v
       labelId="label"
       readOnlyNoticeId={props.readOnlyNoticeId ?? null}
       engine={props.engine ?? "pack"}
-      onChange={onChange}
+      onChange={(update) => onChange(update(props.value ?? "{}"))}
       controller={props.controller ?? fakeVoiceController([])}
       {...apiProp}
       {...servicesProp}
@@ -136,8 +136,6 @@ async function renderField(props: RenderProps = {}): Promise<ReturnType<typeof v
   await act(async () => {});
   return onChange;
 }
-
-// ---- Structure: engine gate, rows, optgroups, defaults -----------------------------------------
 
 test("engine other than pack shows only the one-line description", async () => {
   await renderField({ engine: "system" });
@@ -177,8 +175,6 @@ test("marks today's default option and selects it with no stored pick", async ()
   expect(labels).toContain("Heart — female, American");
 });
 
-// ---- Picking a voice ----------------------------------------------------------------------------
-
 test("picking a non-default voice stores it", async () => {
   const onChange = await renderField({});
   fireEvent.change(screen.getByLabelText("English"), { target: { value: "af_heart" } });
@@ -186,7 +182,10 @@ test("picking a non-default voice stores it", async () => {
 });
 
 test("picking back to today's default clears the stored entry", async () => {
-  const onChange = await renderField({ value: '{"en":"af_heart"}' });
+  const onChange = await renderField({
+    value: '{"en":"af_heart"}',
+    services: fakeServices(status({ state: "ready" })),
+  });
   fireEvent.change(screen.getByLabelText("English"), { target: { value: "Ryan" } });
   expect(onChange).toHaveBeenLastCalledWith(null);
 });
@@ -200,8 +199,6 @@ test("read-only keeps the select focusable, names the notice and drops a change"
   expect(onChange).not.toHaveBeenCalled();
 });
 
-// ---- Hints (c) and (d) --------------------------------------------------------------------------
-
 test("hint (c): once Kokoro is installed, the languages it doesn't speak say so in one line", async () => {
   await renderField({ services: fakeServices(status({ state: "ready", kokoro: true })) });
   expect(
@@ -214,7 +211,7 @@ test("hint (d): a natural pick with an installed system voice gets no fallback n
   await renderField({ controller: fakeVoiceController([voice("Fake David", "en-US")]) });
   const english = screen.getByLabelText("English");
   const previewSlot = english.nextElementSibling; // the Preview placeholder <span> (no api)
-  expect(previewSlot?.nextElementSibling?.tagName).toBe("LABEL"); // straight to the next row
+  expect(previewSlot?.nextElementSibling?.tagName).toBe("LABEL");
 });
 
 test("hint (d): a natural pick with no system voice installed says so", async () => {
@@ -239,7 +236,7 @@ test("hint (d): the system-voice pick with none installed offers Add a Windows v
   expect(
     screen.getByText("No system voice for English is installed, so its replies aren't read aloud."),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Add a Windows voice…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a Windows voice for English…" }));
   expect(services.api.openSpeechSettings).toHaveBeenCalled();
 });
 
@@ -255,11 +252,9 @@ test("a system-picked row is excluded from the Kokoro summary and keeps its own 
   ).toBeTruthy();
 });
 
-// ---- Preview: when it shows at all --------------------------------------------------------------
-
 test("no api renders no Preview button anywhere", async () => {
   await renderField({});
-  expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Preview/ })).toBeNull();
 });
 
 test("a system-voice row has no Preview button even with an api", async () => {
@@ -271,8 +266,6 @@ test("a system-voice row has no Preview button even with an api", async () => {
   expect(english.nextElementSibling?.tagName).toBe("SPAN");
 });
 
-// ---- Preview: the flow itself -------------------------------------------------------------------
-
 test("Preview speaks the fixed sample once and plays it", async () => {
   const controller = realController();
   const speech = vi.fn(async () => new ArrayBuffer(4));
@@ -280,7 +273,7 @@ test("Preview speaks the fixed sample once and plays it", async () => {
   const services = fakeServices(status({ state: "ready", kokoro: true }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   await act(async () => {
     await flush();
   });
@@ -288,7 +281,7 @@ test("Preview speaks the fixed sample once and plays it", async () => {
   expect(speech).toHaveBeenCalledTimes(1);
   expect(speech).toHaveBeenCalledWith(PREVIEW_SAMPLES.en, "en", expect.any(AbortSignal));
   expect(controller.statusOf("settings:preview:en")).toBe("speaking");
-  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Stop English" })).toBeTruthy();
 });
 
 test("shows the cold waiting line when the pack is stopped", async () => {
@@ -300,7 +293,7 @@ test("shows the cold waiting line when the pack is stopped", async () => {
   const services = fakeServices(status({ state: "stopped", kokoro: true }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
 
   expect(
     screen.getByText("Starting natural voices… The first preview can take over a minute."),
@@ -316,7 +309,7 @@ test("shows the plain waiting line once the pack is already warm", async () => {
   const services = fakeServices(status({ state: "ready", kokoro: true }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
 
   expect(screen.getByText("Preparing the preview…")).toBeTruthy();
 });
@@ -330,14 +323,14 @@ test("Stop cancels a pending preview without showing a failure", async () => {
   const services = fakeServices(status({ state: "ready", kokoro: true }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
+  expect(screen.getByRole("button", { name: "Stop English" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Stop English" }));
   await act(async () => {
     await flush();
   });
 
-  expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Preview English" })).toBeTruthy();
   expect(screen.queryByText(/didn't play/)).toBeNull();
   expect(controller.owner()).toBeNull();
 });
@@ -365,7 +358,7 @@ test("unmount stops this row's own pending preview", async () => {
   );
   await act(async () => {});
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   expect(controller.owner()).toBe("settings:preview:en");
   unmount();
   expect(controller.owner()).toBeNull();
@@ -383,7 +376,7 @@ test("a Kokoro pick previews at once with 'Add the fast voice first.' when Kokor
     value: JSON.stringify({ ...systemExcept(["en"]), en: "af_heart" }),
   });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   await act(async () => {
     await flush();
   });
@@ -399,7 +392,7 @@ test("refuses at once, without calling the api, while the pack isn't installed",
   const services = fakeServices(status({ state: "not_installed" }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   await act(async () => {
     await flush();
   });
@@ -416,13 +409,13 @@ test("refuses at once when there is no pack status to read at all", async () => 
   const api: VoiceboxApi = { status: vi.fn(), speech };
   await renderField({ controller, api, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   await act(async () => {
     await flush();
   });
 
   expect(
-    screen.getByText("Natural voices aren't installed yet. Install them in Settings › Chat."),
+    screen.getByText("Couldn't check the natural voices yet. Try again in a moment."),
   ).toBeTruthy();
   expect(speech).not.toHaveBeenCalled();
 });
@@ -436,7 +429,7 @@ test("maps a voicebox_* failure through voiceboxProblem's pack wording", async (
   const services = fakeServices(status({ state: "ready", kokoro: true }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   await act(async () => {
     await flush();
   });
@@ -455,10 +448,37 @@ test("a non-voicebox failure falls back to the generic line", async () => {
   const services = fakeServices(status({ state: "ready", kokoro: true }));
   await renderField({ controller, api, services, value: JSON.stringify(systemExcept(["en"])) });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview English" }));
   await act(async () => {
     await flush();
   });
 
   expect(screen.getByText("The preview didn't play. Try again.")).toBeTruthy();
+});
+
+test("each language's Preview button and Windows voice button name the language", async () => {
+  stubPlatform("Win32");
+  const api: VoiceboxApi = { status: vi.fn(), speech: vi.fn() };
+  const services = fakeServices(status({ state: "ready" }));
+  await renderField({ api, services, controller: realController() });
+  expect(screen.getByRole("button", { name: "Preview English" }).textContent).toBe("Preview");
+  expect(screen.getByRole("button", { name: "Preview Japanese" })).toBeTruthy();
+  cleanup();
+  await renderField({ services, value: JSON.stringify(systemExcept([])) });
+  expect(screen.getByRole("button", { name: "Add a Windows voice for Japanese…" })).toBeTruthy();
+});
+
+test("a pick made before the pack's status arrives is stored, not dropped as the default", async () => {
+  const api: VoicePackApi = {
+    status: () => new Promise<never>(() => {}),
+    act: vi.fn(),
+    openSpeechSettings: vi.fn(async () => {}),
+  };
+  const onChange = await renderField({
+    value: '{"en":"Aiden"}',
+    services: { api, openUrl: vi.fn() },
+  });
+
+  fireEvent.change(screen.getByLabelText("English"), { target: { value: "Ryan" } });
+  expect(onChange).toHaveBeenCalledWith('{"en":"Ryan"}');
 });

@@ -39,7 +39,7 @@ In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** 
 
 The **Bots** section shows each Bot of the active vault on one row, in team order. A row has an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
 
-Under an unfolded Bot, **Main chat** comes first. Chats that need you or have failed follow, then chats that are working, then the rest, newest first. A chat with a state shows that state's mark; the main chat otherwise shows a home symbol. Once a Bot has two or more chats that settled more than a day ago, they fold under a row such as “Show 3 older”, and **Hide older** folds them again. The chat in front stays in the list. A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is dimmed with the reason; selecting it opens that Bot on the Bots page.
+Under an unfolded Bot, **Main chat** comes first. Chats that need you or have failed follow, then chats that are working, then the rest, newest first. A chat with a state shows that state's mark; otherwise it shows its agent's mark. Once a Bot has two or more chats that settled more than a day ago, they fold under a row such as “Show 3 older”, and **Hide older** folds them again. The chat in front stays in the list. A chat that cannot be opened, because its Bot chat is archived or its transcript is missing, is dimmed with the reason; selecting it opens that Bot on the Bots page.
 
 The heading of the section folds it and shows how many Bots there are. Its “+” button, **Add or manage Bots**, holds **New Bot**, which opens the Bots page with its New Bot form, and **Manage Bots**, which opens the Bots page. With no Bots the section says “No Bots yet.” with **Add your team**. When the active folder is not a vault, it says “Open a vault to start your team.” If the list cannot be read, it says “Bots could not be read.” with **Retry**.
 
@@ -47,7 +47,7 @@ Routine runs and the turns of a shared Bot thread are not listed under a Bot. Wh
 
 1. Open the Bots page. **Core team** lists Chief, Ops, Research, Writer, Engineer, Desk and Verifier in every registered vault, including existing folders. Those that have a Bot also appear in the **Bots** section of the left sidebar. **Not started** means a conversation has no message yet.
 2. Select a seat or its Bot, then **Open conversation**. On a seat with no Bot yet, this first makes the seat's profile and Bot. The conversation opens without sending anything. A vault made with **Start with VIKI** comes with those seven Bots already added. **Add missing Bots** under **Core team** adds every missing one in one step and sends nothing.
-3. For any other profile, create it in **Bot settings** on the Bots page, then select **New Bot** there, choose the profile and a vault, and select **Create Bot**.
+3. For any other profile, create it in **Bot settings** on the Bots page, then open **Team**, select **New Bot**, choose the profile and a vault, and select **Create Bot**.
 
 Each routine the Bot runs opens in its own separate chat. Select **Remove Bot** once you no longer need it; if it filled a seat, the seat shows **Not started** again. Opening that seat or sending to it in a shared thread creates its missing Bot.
 
@@ -181,7 +181,7 @@ repair message, or Verifier's third NOT PROVEN.
 Threads are saved and reopen paused. A thread tab comes back after a reload and after a restart;
 its history loads when the tab is in front. If the thread was removed, or the vault is another one,
 the tab says "This thread is not in this vault." with **Close tab**.
-Unsent text and files clear on refresh. Replies come from the existing source chats,
+Unsent text and files are kept only in the window, which asks before you close or refresh it. Replies come from the existing source chats,
 searching up to 16 older pages for a saved reply. If a source chat contains
 an empty reply, its native history cannot establish whether that reply is complete.
 Choose **Remove thread…** in the tab's menu to review a confirmation. It
@@ -189,9 +189,11 @@ removes only the grouping and closes the tab. The Bot chats and their transcript
 Unsent text and files in that thread are discarded.
 Forgetting a source chat or resetting **Send history** in **Data** also removes the affected grouping. Save
 conflicts pause the thread; **Reload saved threads**, a button in the tab, waits for pending saves, then reloads the saved grouping and
-discards unsent thread text and files. After a **Send history** reset, an idle thread reloads automatically;
-if it has unsent text or files, reload it explicitly to continue.
-VIKI Agent saves 20 threads, each with up to 200 messages.
+keeps unsent text and files in threads that are still saved. After a **Send history** reset, an idle thread reloads automatically;
+if it has unsent text or files, it stays on screen until you reload. Copy them first: a thread the
+reset removed goes with them.
+A saved thread that cannot be read is left out, and thread tabs say how many were.
+VIKI Agent saves up to 20 threads in each vault, each with up to 200 messages.
 
 ## Add Kanban to a vault you already have
 

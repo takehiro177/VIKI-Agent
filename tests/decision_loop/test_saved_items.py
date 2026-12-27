@@ -68,12 +68,12 @@ def matched(shape: Shape = FULL, **changes: object) -> tuple[ActionRecord, Candi
     return record, found
 
 
-def outcome(name: str) -> Outcome:
+def outcome(name: str, work: str = "none") -> Outcome:
     return Outcome(
         level="badge",
         timing="now",
         defer_until=None,
-        work="none",
+        work=work,
         kind="suggest",
         reason=f"rules:{name}",
         terms={},
@@ -82,8 +82,12 @@ def outcome(name: str) -> Outcome:
 
 
 def render(found: Candidate, **keywords: object) -> contracts.ItemBody:
+    """`found` as an item, its plan offered as work when the record starts it by itself, as `cycle`
+    decides it."""
     options: dict[str, object] = {"mission": None, "grants": GRANTS, **keywords}
-    return templates.render(found, outcome(found.type), {}, **options)  # type: ignore[arg-type]
+    record = action_registry.record(found.type)
+    work = "prepare" if record is not None and record.by_itself else "none"
+    return templates.render(found, outcome(found.type, work), {}, **options)  # type: ignore[arg-type]
 
 
 def expected(shape: Shape) -> list[ActionSpec]:
@@ -105,9 +109,6 @@ def expected(shape: Shape) -> list[ActionSpec]:
     if built:
         built[0] = replace(built[0], primary=True)
     return built
-
-
-# ---- buttons ------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -191,7 +192,19 @@ def test_grants_and_holds_change_no_button(grants: dict[str, str]) -> None:
         assert list(body.actions) == expected(FULL)
 
 
-# ---- words --------------------------------------------------------------------------------------
+def test_a_plan_that_starts_by_itself_says_when_it_does_not() -> None:
+    _, found = matched(by_itself=1)
+    assert "starts by itself" in render(found).why
+    asked = render(found, grants={"prepare": "ask", "run": "off"}).why
+    assert "starts by itself" not in asked and "until you press a button" in asked
+    # Under a hold the cycle shows the grant as "ask", and the plan starts once the hold ends.
+    held = render(found, grants={"prepare": "ask", "run": "off"}, hold="quiet").why
+    assert "starts by itself" in held and held.endswith(templates.HOLD_WHY["quiet"])
+    # A vault whose policy keeps the plan from being work never starts it.
+    kept = templates.render(found, outcome(found.type), {}, mission=None, grants=GRANTS).why
+    assert "starts by itself" not in kept and "until you press a button" in kept
+    _, asks = matched(by_itself=0)
+    assert "starts by itself" not in render(asks).why
 
 
 def test_the_words_are_the_records_with_the_wait_filled_and_no_evidence() -> None:
@@ -227,9 +240,6 @@ def test_nothing_from_the_facts_reaches_the_body() -> None:
     assert all(MARKER not in text for text in texts)
 
 
-# ---- a saved name with no record ---------------------------------------------------------------
-
-
 def test_a_saved_name_with_no_record_shows_no_button() -> None:
     _, found = matched()
     action_registry.install(())
@@ -249,9 +259,6 @@ def test_a_retired_record_still_renders_its_buttons() -> None:
     _, found = matched()
     action_registry.install([record_for(FULL, state="retired", retired_at=STAMP)])
     assert list(render(found).actions) == expected(FULL)
-
-
-# ---- detect -------------------------------------------------------------------------------------
 
 
 def chat_failed() -> PictureLine:

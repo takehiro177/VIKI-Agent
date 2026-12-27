@@ -21,6 +21,7 @@
                         Placeholder in var(--t3), matching the design's dimmed hint. No resize
                         handle and no max-height here: Composer.tsx's MAX_HEIGHT_FRACTION is the
                         only place the 40vh cap is written, and overflow-y makes it scroll.
+                        States.css keeps the box in a Bot's new chat at one line.
    - .composer-actions / .composer-mic   the mic in var(--t2).
    - .composer-submit  the design's 36px orange circle, var(--or) under a var(--on-or) arrow.
                         Disabled while a turn runs: the design has no such state, so this uses
@@ -351,7 +352,6 @@
   margin-left: 2px; /* the key-cap's gap after the word */
 }
 
-/* S (below 800px). Hide the decorative plus and mic and the Esc hint on the Stop pill. */
 @media not all and (min-width: 800px) {
   .composer-icon,
   .composer-mic {
@@ -409,7 +409,6 @@ html[data-motion="reduce"] .composer-activity-text.working-shimmer {
   color: var(--t2);
 }
 
-.composer-slot .draft-conflict pre,
-.composer-slot .local-drafts ul {
+.composer-slot .draft-conflict pre {
   max-height: var(--composer-panel-height, 160px);
 }

@@ -5,21 +5,25 @@
  * own fetch/refresh cycle; every row's own fields, controls and copy live in its own file
  * (`rows/*.tsx`).
  *
- * Loading: `api.page()` runs once on mount, and again — through the very same `load` — after
- * every row's `onRefresh`, since a change a row made through `patch` or `api` changes a fact only
- * the page's own view carries (`patch` and the per-item API calls answer their own changed
- * document, never the Decision page view). Each load cancels the preceding one. A restarted
- * effect needs a fresh signal even when React preserves the component's refs.
+ * Loading: `api.page()` runs on mount, when a setting the card shows or `reads` changes, when a
+ * pause or focus runs out, when the window comes back into view, and after every row's
+ * `onRefresh` (all through the same `load`), since a change a row made through `patch` or `api`
+ * changes a fact only the page's own view carries (`patch` and the per-item API calls answer
+ * their own changed document, never the Decision page view). Each load cancels the preceding one,
+ * so only the newest answer shows. A restarted effect needs a fresh signal even when React
+ * preserves the component's refs.
  *
- * States: loading (`page` not yet fetched) shows the loading kit; a failed fetch shows "Decision
- * is unavailable right now." with Retry, which simply calls `load` again.
+ * States: loading (`page` not yet fetched) shows the loading kit; a failed first fetch shows
+ * "Decision is unavailable right now." with Retry, which calls `load` again. A later failed fetch
+ * keeps the rows, and what is typed in them, under that line.
  * Otherwise the page shows one read-only notice while settings cannot change
  * (the rows carry none), the card, the strip and the groups. The card and the strip are not rows:
  * they have no disclosure and no entry in the open record.
  *
  * Open state: one record, keyed by row id, every row closed by default. `openRow` (the
  * launcher's "Open Decision" and later deep links) opens a row id and scrolls its heading into
- * view once the rows exist, so "proactive", the card's id, scrolls to the card and opens nothing.
+ * view once the rows exist, again for every new object passed. So "proactive", the card's id,
+ * scrolls to the card and opens nothing.
  * A How VIKI works button does the same through `jumpTo`, and also moves focus to the row's
  * disclosure. How VIKI is doing links open Data and focus its selected heading. Scrolling is skipped in jsdom (`scrollIntoView` is undefined there, the same
  * optional-chained call `DataView.tsx` and `FileView.tsx` already use).
@@ -27,8 +31,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DecisionLoopApi, ItemAction, PageView } from "../../clients/decisionLoop/types";
 import { t } from "../../i18n/t";
+import { documentVisibility } from "../../state/visibility";
 import { Loading } from "../Loading/Loading";
 import "./DecisionLoopPage.css";
+import { focusRowHeading } from "./DecisionRow";
 import { HowItWorks } from "./HowItWorks";
 import { type DataFocus, DataRow } from "./rows/DataRows";
 import { DoRow, HowRow } from "./rows/DoingRows";
@@ -47,12 +53,15 @@ export interface DecisionLoopPageProps {
   onOpenUrl: (url: string) => void;
   onOpenContext: () => void;
   onOpenChat: (sessionId: string) => void;
-  /** Opens and scrolls to one row on arrival — the launcher's "Open Decision" and deep links. */
-  openRow?: string;
+  /** Opens and scrolls to one row: the launcher's "Open Decision" and deep links. A new object
+   * asks again, for the same row too. */
+  openRow?: Readonly<{ row: string }>;
+  /** A counter: a new number reads the page again, as after work the launcher started. */
+  reads?: number;
   /** A chat line's title in What VIKI sees; the line's own title when left out. */
   chatTitle?: (id: string) => string;
-  /** Opens what a What VIKI sees line points at, other than a chat. */
-  onOpenAction?: (action: ItemAction) => void;
+  /** Opens what a What VIKI sees line points at, other than a chat; answers why it could not. */
+  onOpenAction?: (action: ItemAction) => string | null;
 }
 
 /** Every row in page order (Learning sits between How VIKI is doing and Data); also this page's
@@ -75,7 +84,6 @@ function isRowId(value: string): value is RowId {
   return (ROW_IDS as readonly string[]).includes(value);
 }
 
-/** Every row closed. */
 function defaultOpen(): Record<RowId, boolean> {
   return {
     watch: false,
@@ -115,6 +123,7 @@ export function DecisionLoopPage({
   onOpenContext,
   onOpenChat,
   openRow,
+  reads,
   chatTitle,
   onOpenAction,
 }: DecisionLoopPageProps) {
@@ -122,7 +131,7 @@ export function DecisionLoopPage({
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<Record<RowId, boolean>>(() => {
     const initial = defaultOpen();
-    if (openRow && isRowId(openRow)) initial[openRow] = true;
+    if (openRow && isRowId(openRow.row)) initial[openRow.row] = true;
     return initial;
   });
   const [dataFocus, setDataFocus] = useState<DataFocus | undefined>();
@@ -139,9 +148,7 @@ export function DecisionLoopPage({
         if (!signal.aborted) setPage(next);
       },
       () => {
-        if (signal.aborted) return;
-        setPage(null);
-        setFailed(true);
+        if (!signal.aborted) setFailed(true);
       },
     );
   }, [api]);
@@ -153,24 +160,50 @@ export function DecisionLoopPage({
     setFailed(false);
   }, []);
 
+  // The launcher writes these too, so a change to one reads the page again.
+  const enabled = values["decision.enabled"];
+  const pausedUntil = values["decision.paused_until"];
+  const focusUntil = values["decision.focus_until"];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a changed setting or count is what reads again.
   useEffect(() => {
     load();
     return () => controllerRef.current?.abort();
-  }, [load]);
+  }, [load, enabled, pausedUntil, focusUntil, reads]);
+
+  useEffect(
+    () =>
+      documentVisibility.onChange(() => {
+        if (!documentVisibility.hidden()) load();
+      }),
+    [load],
+  );
+
+  useEffect(() => {
+    const now = Date.now();
+    const ends = [page?.paused_until, page?.focus_until]
+      .map((stamp) => Date.parse(stamp ?? ""))
+      .filter((at) => at > now);
+    if (ends.length === 0) return;
+    // A second late, so the server's clock is past the stamp as well.
+    const timer = setTimeout(load, Math.min(...ends) - now + 1000);
+    return () => clearTimeout(timer);
+  }, [page?.paused_until, page?.focus_until, load]);
 
   function toggleRow(id: RowId): void {
     setOpen((current) => ({ ...current, [id]: !current[id] }));
   }
 
   useEffect(() => {
-    if (!openRow || !isRowId(openRow)) return;
-    setOpen((current) => (current[openRow] ? current : { ...current, [openRow]: true }));
+    if (!openRow) return;
+    const { row } = openRow;
+    if (!isRowId(row)) return;
+    setOpen((current) => (current[row] ? current : { ...current, [row]: true }));
   }, [openRow]);
 
   function jumpTo(row: RowId): void {
     setOpen((current) => (current[row] ? current : { ...current, [row]: true }));
     document.getElementById(`${row}-heading`)?.scrollIntoView?.({ block: "start" });
-    document.querySelector<HTMLElement>(`#${row}-heading .dloop-disclosure`)?.focus();
+    focusRowHeading(row);
   }
 
   function openData(target: DataFocus["target"]): void {
@@ -182,36 +215,31 @@ export function DecisionLoopPage({
   const rowsMounted = page !== null;
   useEffect(() => {
     if (!openRow || !rowsMounted) return;
-    document.getElementById(`${openRow}-heading`)?.scrollIntoView?.({ block: "start" });
+    document.getElementById(`${openRow.row}-heading`)?.scrollIntoView?.({ block: "start" });
   }, [openRow, rowsMounted]);
 
-  if (failed) {
-    return (
-      <div className="dloop-page">
-        <p role="alert" className="dloop-error">
-          Decision is unavailable right now.
-        </p>
-        <div className="dloop-button-row">
-          <button type="button" className="btn alt" onClick={load}>
-            Retry
-          </button>
-        </div>
+  const unavailable = failed ? (
+    <>
+      <p role="alert" className="dloop-error">
+        Decision is unavailable right now.
+      </p>
+      <div className="dloop-button-row">
+        <button type="button" className="btn alt" onClick={load}>
+          Retry
+        </button>
       </div>
-    );
-  }
+    </>
+  ) : null;
 
   if (page === null) {
-    return (
-      <div className="dloop-page">
-        <Loading>Loading Decision…</Loading>
-      </div>
-    );
+    return <div className="dloop-page">{unavailable ?? <Loading>Loading Decision…</Loading>}</div>;
   }
 
   const rowProps = { page, values, writable, patch, api, onRefresh: load };
 
   return (
     <div className="dloop-page">
+      {unavailable}
       {!writable ? <p className="dloop-hint">{t("decision_page.read_only")}</p> : null}
       <ProactiveCard page={page} writable={writable} patch={patch} onRefresh={load} />
       <HowItWorks enabled={page.enabled} onJump={jumpTo} />

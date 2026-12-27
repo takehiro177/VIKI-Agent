@@ -241,8 +241,8 @@ export function runCounts(
 
 /** The row's one-line "doing now" (also its `title`). An `ended` row always shows its own closing
  * `summary` (or "" without one) and nothing else — its pending requests, if any, are moot once
- * the session has closed. Otherwise: a row with pending requests names the first one's tool and
- * summary, plus how many more are waiting; a running row with none shows its newest nested tool
+ * the session has closed. Otherwise: a row with pending requests says what the first
+ * one asks to do, plus how many more are waiting; a running row with none shows its newest nested tool
  * row's head and rest (one space between them when there is a rest, the head alone otherwise —
  * this line is flat text, with no CSS gap to supply that space the way `ToolBlockRows` does),
  * trailing " …" while that tool is not done yet; a finished row shows the CLI's own closing
@@ -275,6 +275,7 @@ const ASK: Readonly<Record<string, Key>> = {
   Task: "live_now.ask.agent",
   Workflow: "live_now.ask.agent",
   "Hand over": "live_now.ask.hand_over",
+  "Ask for a check": "live_now.ask.check",
 };
 
 /** `runLine`'s words for pending permission requests: what the first one asks to do, plus how
@@ -289,7 +290,8 @@ export function approvalLine(requests: readonly PermissionRequestedData[]): stri
     ? (first.host_command ?? first.summary)
     : first.tool.replace(/^mcp__/, "").replace("__", " · ");
   // The work's title, without its task.
-  if (first.tool === "Hand over") what = what.split("\n", 1)[0] ?? "";
+  if (first.tool === "Hand over" || first.tool === "Ask for a check")
+    what = what.split("\n", 1)[0] ?? "";
   const ask = what ? tf(known ?? "live_now.ask.use", { what }) : t("live_now.line.approval");
   const count = requests.length - 1;
   return count > 0 ? tf("live_now.ask.more", { ask, count }) : ask;

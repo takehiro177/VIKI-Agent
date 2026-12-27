@@ -129,9 +129,6 @@ def card(copies: Copies) -> Card:
     return Card(copies)
 
 
-# --- Start, check and fix share one path -----------------------------------------------------
-
-
 async def test_start_makes_the_cards_one_hooks_off_copy_linked_in_the_same_write(
     copies: Copies, card: Card
 ) -> None:
@@ -150,7 +147,6 @@ async def test_start_makes_the_cards_one_hooks_off_copy_linked_in_the_same_write
     }
     assert card.links() == [(worktree_id, copies.wid, REF, card.key)]
     assert copies.store.card_copy(copies.wid, card.key) == made["binding"]
-    # Hooks off, the original folder untouched, the folder's baseline recorded.
     assert not copies.marker.exists()
     assert _git(copies.repo, "status", "--porcelain") == status
     baseline = copies.store.bot_code_baseline(copies.folder)
@@ -170,7 +166,7 @@ async def test_start_check_and_fix_sessions_reach_one_path_and_never_a_second_co
     fix = card.run("fix", card.engineer, live=True)
     assert await copies.resolve(check) == copy
     assert await copies.resolve(fix) == copy
-    assert await copies.resolve(start) == copy  # resume included
+    assert await copies.resolve(start) == copy
     assert len(copies.rows()) == 1 and len(copies.bindings()) == 1
     assert not copies.marker.exists()
 
@@ -190,9 +186,6 @@ async def test_list_names_only_the_task_sessions_bound_to_this_copy(
     assert "tasks" not in copies.code.describe([worktree])[worktree]
 
 
-# --- refusals ----------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("bot", ["settings_cleared", "another_folder", "never_given"])
 async def test_any_bot_of_the_vault_reaches_the_cards_copy(
     copies: Copies, card: Card, bot: str
@@ -210,7 +203,7 @@ async def test_any_bot_of_the_vault_reaches_the_cards_copy(
         copies.grant(verifier[0], trusted(copies.workspaces, other))
     rows = copies.rows()
     assert await copies.resolve(check) == copy
-    assert copies.rows() == rows  # never a copy of its own instead
+    assert copies.rows() == rows
 
 
 def other_vault(copies: Copies) -> str:
@@ -383,12 +376,11 @@ async def test_a_card_session_still_closing_holds_off_a_sibling_until_its_close_
         closing = asyncio.create_task(rt.manager.close(start))
         await asyncio.wait_for(old.closing.wait(), HANG_GUARD_S)
         assert not engineer.live and rt.manager.code_copy_held_by(start)
-        assert await checking.send("synthetic check") is False  # still closing: card_busy
+        assert await checking.send("synthetic check") is False
         assert len(rt.drivers) == 1 and not closing.done()
         old.close_gate.set()
         await closing
         assert not rt.manager.code_copy_held_by(start)
-        # Once the close has ended, the Verifier spawns in the card's tree.
         assert await checking.send("synthetic check")
         new, new_launch = rt.drivers[-1]
         assert new is not old and new_launch.code_worktree == copy.path
@@ -423,12 +415,12 @@ async def test_a_close_slower_than_before_end_still_completes_and_frees_the_card
         async with asyncio.timeout(HANG_GUARD_S):  # the end is written once the wait times out
             while not run_ended(copies, start):
                 await asyncio.sleep(0.02)  # a store read every turn keeps the file busy
-        assert old.closing.is_set() and rt.manager.code_copy_held_by(start)  # still closing
-        old.close_gate.set()  # the process is gone now
+        assert old.closing.is_set() and rt.manager.code_copy_held_by(start)
+        old.close_gate.set()
         async with asyncio.timeout(HANG_GUARD_S):  # polled to a deadline, never a fixed count
             while rt.manager.code_copy_held_by(start) or rt.manager.get(start) is not None:
                 await asyncio.sleep(0.02)
-        assert "close" in old.calls  # the close finished: the copy is free, the actor forgotten
+        assert "close" in old.calls
         checking = rt.actor(check)
         assert await checking.send("synthetic check")
         assert rt.drivers[-1][1].code_worktree == copy.path
@@ -607,9 +599,9 @@ async def test_a_task_thread_that_started_on_its_own_is_never_bound_to_a_code_ca
         )  # fmt: skip
     assert refusal.value.code == "card_line"
     copies.live[thread] = Live()  # its first process still runs, in its own copy
-    assert await copies.resolve(start) == copy  # the card is not held by it
+    assert await copies.resolve(start) == copy
     del copies.live[thread]
-    assert await copies.resolve(thread) == own  # never a second copy, never refused
+    assert await copies.resolve(thread) == own
     assert len(copies.rows()) == 2
     assert copies.store.release_card(copies.wid, card.key, live=copies.live.__contains__) == [
         worktree_id
@@ -681,7 +673,7 @@ async def test_a_task_thread_with_no_copy_bound_before_start_stays_an_ordinary_c
     and after the tree settles `former`."""
     owner = copies.other_bot(None) if bot == "planner" else card.engineer
     thread = copies.prepare(bot=owner)
-    assert await copies.resolve(thread) is None  # no copy
+    assert await copies.resolve(thread) is None
     copies.sql("UPDATE session_profile_bindings SET native_started=1 WHERE session_id=?", thread)
     run_id = bind_before_start(copies, thread, owner[0])
     _start, copy = await card.start()
@@ -698,7 +690,7 @@ async def test_a_task_thread_with_no_copy_bound_before_start_stays_an_ordinary_c
     assert copies.store.release_card(copies.wid, card.key, live=lambda _s: False) == [worktree_id]
     assert copies.store.finish_release(worktree_id)
     assert await copies.resolve(thread) is None
-    assert len(copies.bindings()) == bindings  # never a copy of its own
+    assert len(copies.bindings()) == bindings
 
 
 async def test_a_check_claimed_and_ended_before_start_made_the_copy_keeps_what_it_had(
@@ -764,11 +756,7 @@ async def test_a_released_settled_or_unready_card_copy_refuses_every_card_sessio
     rows, bindings = copies.rows(), copies.bindings()
     for session_id in (start, check):
         await copies.refused(session_id, MSG_UNAVAILABLE)
-    # Never the vault and never a fresh copy in its place.
     assert copies.rows() == rows and copies.bindings() == bindings
-
-
-# --- sessions with no card link ------------------------------------------------------------------
 
 
 async def test_sessions_with_no_card_link_get_no_copy_and_keep_one_made_before(
@@ -799,9 +787,6 @@ async def test_sessions_with_no_card_link_get_no_copy_and_keep_one_made_before(
     assert own.path != checked.path
     assert copies.copy_of(own)["binding"]["session_id"] == task
     assert copies.copy_of(checked)["binding"]["session_id"] == check
-
-
-# --- the launch -----------------------------------------------------------------------------------
 
 
 async def test_a_card_session_launches_as_an_ordinary_bot_copy_with_one_add_dir(

@@ -1,9 +1,9 @@
 """The chat inventory route and its last filter before the browser.
 
 `sanitize` trusts nothing in the driver's document: it keeps only the known keys, drops every
-string that looks like a secret or runs past 256 UTF-16 units (the browser's measure), and caps
-every list; the caps bound the answer. Past a 256 KiB budget it drops the servers' tool names
-first.
+string that looks like a secret or runs past 256 UTF-16 units (the browser's measure), cuts a
+skill's description to that length, and caps every list; the caps bound the answer. Past a 256 KiB
+budget it drops the servers' tool names first.
 
 `inventory_routes` serves a running chat's inventory or the composer's skill list, including
 before a chat exists. Both use the Bearer token and the Origin
@@ -56,6 +56,19 @@ def _text(value: object) -> str | None:
     ):
         return value
     return None
+
+
+def _description(value: object) -> str | None:
+    """A skill's description, cut to what the browser may see; None when any of it, the part cut
+    off included, looks like a secret."""
+    if not isinstance(value, str) or _looks_secret(value):
+        return None
+    units = value.encode("utf-16-le", "surrogatepass")
+    if len(units) <= 2 * MAX_STRING_CHARS:
+        return value
+    # A pair the cut goes through is dropped whole.
+    kept = units[: 2 * (MAX_STRING_CHARS - 1)].decode("utf-16-le", "ignore").rstrip()
+    return kept + "\N{HORIZONTAL ELLIPSIS}"
 
 
 def _fields(spec: Mapping[str, str], item: object) -> dict[str, object] | None:
@@ -152,7 +165,7 @@ def sanitize(document: Mapping[str, object]) -> dict[str, object]:
                 projected.append(
                     {
                         "name": name,
-                        "description": _text(item.get("description")),
+                        "description": _description(item.get("description")),
                         "scope": scope if scope in ("user", "repo", "system", "admin") else None,
                     }
                 )

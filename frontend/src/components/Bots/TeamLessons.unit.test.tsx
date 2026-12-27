@@ -99,6 +99,33 @@ it("groups by Bot and applies the displayed additions once in sequence, counting
   expect(screen.getByText("Claim new")).toBeTruthy();
 });
 
+it("says a refused Reject left the proposal open", async () => {
+  const props = setup([item("a", "lesson_add")], [bot("Desk")]);
+  props.api.decide.mockRejectedValueOnce(new BotLearningApiError(503, "unavailable"));
+  render(<TeamLessons {...props} />);
+  await act(async () => {});
+  props.api.openAll.mockResolvedValue({
+    workspace_id: "vault",
+    proposals: [item("a", "lesson_add")],
+  });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reject" })));
+  expect(screen.getByRole("status").textContent).toBe("Not rejected. It is still open; try again.");
+  expect(screen.getByText("Claim a")).toBeTruthy();
+});
+
+it("counts an apply with no answer apart from the ones that were not applied", async () => {
+  const props = setup([item("a", "lesson_add"), item("b", "fact_add")], [bot("Desk")]);
+  props.api.decide
+    .mockResolvedValueOnce("applied")
+    .mockRejectedValueOnce(new BotLearningApiError(408, "intake_timeout"));
+  render(<TeamLessons {...props} />);
+  await act(async () => {});
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply all" })));
+  expect(screen.getByRole("status").textContent).toBe(
+    "Applied 1. Out of date 0. Not applied 0. No answer: 1.",
+  );
+});
+
 it("opens changes on the right Bot and rejects an ordinary vault's owner fact in place", async () => {
   const props = setup(
     [item("x", "record_supersede"), item("y", "profile_add")],
@@ -113,6 +140,28 @@ it("opens changes on the right Bot and rejects an ordinary vault's owner fact in
   expect(props.api.decide.mock.calls).toEqual([["y", "reject"]]);
   expect(props.api.openAll).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("Claim y")).toBeNull();
+});
+
+it("an answer takes only its own row away, and the focus goes to the next one", async () => {
+  const props = setup([item("a"), item("b"), item("c")]);
+  const reread = Promise.withResolvers<Awaited<ReturnType<BotLearningApi["openAll"]>>>();
+  props.api.openAll.mockReset();
+  props.api.openAll
+    .mockResolvedValueOnce({ workspace_id: "vault", proposals: [item("a"), item("b"), item("c")] })
+    .mockReturnValueOnce(reread.promise);
+  props.api.decide.mockResolvedValue("rejected");
+  render(<TeamLessons {...props} />);
+  await act(async () => {});
+  const reject = screen.getAllByRole("button", { name: "Reject" })[1] as HTMLElement;
+  reject.focus();
+  await act(async () => fireEvent.click(reject));
+  // Before the list is read again, and also when that read fails.
+  const rows = () => screen.getAllByText(/^Claim /).map((claim) => claim.textContent);
+  expect(rows()).toEqual(["Claim a", "Claim c"]);
+  expect(document.activeElement?.closest("li")?.textContent).toContain("Claim c");
+  await act(async () => reread.reject(new Error("offline")));
+  expect(rows()).toEqual(["Claim a", "Claim c"]);
+  expect(screen.getByRole("alert")).toBeTruthy();
 });
 
 it("excludes missing, archived, away and inactive Bots and disables all decisions while busy", async () => {
@@ -181,4 +230,11 @@ it("hides an empty list, reads on refresh, retries failures and aborts old reads
   expect(screen.getByRole("alert")).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
   expect(screen.getByText("Claim a")).toBeTruthy();
+});
+
+it("marks the number as a floor when the server's answer is full", async () => {
+  const full = Array.from({ length: 200 }, (_, index) => item(`p${index}`));
+  render(<TeamLessons {...setup(full)} />);
+  await act(async () => {});
+  expect(screen.getByRole("heading", { name: "200+ lessons and facts wait for you" })).toBeTruthy();
 });

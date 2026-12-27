@@ -1,9 +1,10 @@
 """The files a Bot wrote: one row per file across its main chat and its listed threads.
 
 The chats are the ones the sidebar shows under the Bot (`BotService.threads`); routine runs and
-shared-thread turns are not among them. The writes come from `Catalog.written_files`, one bounded
-scan per call, and nothing is cached or stored. The window route and the CLI operation both serve
-`BotFiles.read`'s answer as it is.
+shared-thread turns are not among them. A chat that runs on Codex has no Claude transcript to
+read: it is left out, and the answer says so (`codex_chats`). The writes come from
+`Catalog.written_files`, one bounded scan per call, and nothing is cached or stored.
+The window route and the CLI operation both serve `BotFiles.read`'s answer as it is.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ FILES_LIMIT = 100
 MAX_FOLDER_NAME = 255
 
 Place = Literal["vault", "folder", "outside"]
-# The first reason that applies is the one the answer gives.
 _PRECEDENCE = (
     "cancelled",
     "time_budget",
@@ -36,6 +36,7 @@ _PRECEDENCE = (
     "row_cap",
     "response_budget",
     "read_failed",
+    "codex_chats",  # last: it stays true, so it would hide every other one
 )
 
 
@@ -117,8 +118,20 @@ class BotFiles:
         titles: dict[str, str | None] = {bot["chat_session_id"]: None}
         for thread in listed["threads"]:
             titles.setdefault(thread["session_id"], thread["title"])
-        scan = self.catalog.written_files(list(titles), cancelled=cancelled, clock=clock)
+        with self.bots.store._connection() as connection:
+            codex = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT session_id FROM codex_sessions "
+                    "WHERE session_id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(list(titles)),),
+                )
+            }
+        read = [chat for chat in titles if chat not in codex]
+        scan = self.catalog.written_files(read, cancelled=cancelled, clock=clock)
         flags: set[str] = {scan.reason} if scan.reason else set()
+        if codex:
+            flags.add("codex_chats")
         if listed["has_more"]:
             flags.add("chat_cap")
         if scan.reason == "cancelled":
@@ -181,7 +194,6 @@ class BotFiles:
         sizes = [_encoded(row) for row in rows]
 
         def fits(count: int, why: str) -> bool:
-            # The frame with no rows, plus each kept row and the commas between them.
             return _encoded(framed([], why)) + sum(sizes[:count]) + max(count - 1, 0) <= (
                 MAX_RESPONSE
             )

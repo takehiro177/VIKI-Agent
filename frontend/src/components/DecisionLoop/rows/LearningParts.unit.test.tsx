@@ -10,6 +10,7 @@ import type {
 import {
   AllNumbers,
   CalibrationPart,
+  calendarDate,
   QuestionsPart,
   ShadowPart,
   WhatChanged,
@@ -45,8 +46,6 @@ function rowFor(text: string): HTMLElement {
 
 // fitted_at + 5 minutes, so WhatChanged's own `updatedAt` reads "5 minutes ago" deterministically.
 const NOW_MS = Date.parse("2026-10-20T03:00:00.000Z") + 5 * 60_000;
-
-// --- WhatChanged ---
 
 describe("WhatChanged", () => {
   test("shows at most 5 movers of at least 0.05, largest first", () => {
@@ -95,14 +94,17 @@ describe("WhatChanged", () => {
     expect(screen.getByText("Updated Oct 20, 2026")).toBeTruthy();
   });
 
+  test("dates in local time, early and late in the day", () => {
+    expect(calendarDate(new Date(2026, 11, 25, 0, 30).toISOString())).toBe("Dec 25, 2026");
+    expect(calendarDate(new Date(2026, 11, 25, 23, 30).toISOString())).toBe("Dec 25, 2026");
+  });
+
   test("omits the Updated line while unfitted, even with movers to show", () => {
     render(<WhatChanged learning={baseLearning({ fitted_at: null })} nowMs={NOW_MS} />);
     expect(screen.getByText("About Tasks due — higher (0.00 → 0.46)")).toBeTruthy();
     expect(screen.queryByText(/^Updated /)).toBeNull();
   });
 });
-
-// --- AllNumbers ---
 
 describe("AllNumbers", () => {
   test("lists every number's start, now and support, plus the Interruption bar", () => {
@@ -148,13 +150,18 @@ describe("AllNumbers", () => {
   });
 });
 
-// --- CalibrationPart ---
-
 function baseCalibration(overrides: Partial<LearningCalibration> = {}): LearningCalibration {
   return { ...decisionLoopExamples().page.learning.calibration, ...overrides };
 }
 
 describe("CalibrationPart", () => {
+  test("one decision with feedback reads as one", () => {
+    const bins = [{ low: 0.2, high: 0.4, n: 1, mean_p: 0.3, rate: 1 }];
+    render(<CalibrationPart calibration={baseCalibration({ n: 1, bins })} />);
+    expect(screen.getByText(/across 1 decision with feedback\./)).toBeTruthy();
+    expect(screen.getByText(/\(1 decision with feedback\)$/)).toBeTruthy();
+  });
+
   test("shows the error score and each non-empty bin", () => {
     render(<CalibrationPart calibration={baseCalibration()} />);
     expect(
@@ -207,8 +214,6 @@ describe("CalibrationPart", () => {
   });
 });
 
-// --- QuestionsPart ---
-
 describe("QuestionsPart", () => {
   test("shows each question's yes and no useful rates", () => {
     const questions = decisionLoopExamples().page.learning.questions;
@@ -238,8 +243,6 @@ describe("QuestionsPart", () => {
     ).toBeTruthy();
   });
 });
-
-// --- ShadowPart ---
 
 function baseShadow(overrides: Partial<LearningShadowStats> = {}): LearningShadowStats {
   return { ...decisionLoopExamples().page.learning.shadow, ...overrides };

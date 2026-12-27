@@ -157,6 +157,18 @@ def test_bad_download_leaves_no_usable_bundle(tmp_path: Path, release: dict[str,
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_stale_bundle_refusal_says_how_to_get_a_good_one(
+    tmp_path: Path, release: dict[str, bytes]
+) -> None:
+    directory = tmp_path / "magpie"
+    directory.mkdir()
+    (directory / "magpie.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(
+        ValueError, match=r"delete .*magpie and run `python scripts/prepare_magpie\.py` again"
+    ):
+        magpie.prepare(directory, "win32", "x64", fetch=lambda *_: b"")
+
+
 def test_unknown_target_and_non_go_binary_refuse() -> None:
     with pytest.raises(ValueError, match="unsupported"):
         magpie.asset("win32", "arm64")

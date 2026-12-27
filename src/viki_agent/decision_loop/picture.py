@@ -15,10 +15,11 @@ The engine supplies a steady `line_wall` for this conversion so drift of less th
 keeps the same `since` even at a second boundary.
 
 Counts are of entities, not of lines: `chats` counts every chat the watch holds except the ones
-left out (read-only and VIKI's own), `terminals` the open terminals, `pulls` the open pull
-requests read, `cards` every Kanban card, `checks` every saved-check folder, `tasks` every open
-dated task, `approvals` the inbox items that need the owner, `worktrees` the worktree rows. A part
-the pass could not read, or whose watch switch is off, counts 0.
+left out (VIKI's own), `terminals` the open terminals, `pulls` the open pull
+requests read, `cards` every Kanban card, `checks` every saved-check folder, `tasks` the open
+tasks that are overdue or due within a week, `approvals` the inbox items that need the owner,
+`worktrees` the worktree rows. A part the pass could not read, or whose watch switch is off,
+counts 0.
 """
 
 from __future__ import annotations
@@ -62,7 +63,6 @@ UNCOMMITTED_LIMIT_S = 7200
 BEHIND_LIMIT = 10
 # Five lines are about what the owner reads at a glance; the rest stays in the counts.
 MAX_LINES_PER_KIND = 5
-# A page of lines stays short whatever the app holds.
 MAX_LINES = 20
 
 CHAT_FLAGS = ("waiting", "failed", "stalled", "looping", "unopened", "context_full")
@@ -122,7 +122,6 @@ class ChatFacts:
     while no command does)."""
 
     session_id: str
-    read_only: bool
     state: str
     card_kind: str | None
     card_since: float | None
@@ -182,6 +181,7 @@ class Picture:
     chats: bool
     counts: Mapping[str, int]
     lines: tuple[PictureLine, ...]
+    tasks_partial: bool = False  # some task lists were not read
 
 
 @dataclass(frozen=True)
@@ -311,7 +311,7 @@ def build_picture(
     approvals): it counts 0 and lists nothing, whatever `obs` holds; terminals follow
     `watch_chats`, pull requests `readings.pulls_on`. Never raises on a missing part."""
     read = readings or Readings()
-    kept = [c for c in chats if not c.read_only and c.session_id not in own] if watch_chats else []
+    kept = [c for c in chats if c.session_id not in own] if watch_chats else []
     line_wall = wall if line_wall is None else line_wall
     chat_lines = _chat_lines(kept, line_wall, mono, opened_at, focused_chat, links)
     terminal_lines = _terminal_lines(read, links, line_wall, mono) if watch_chats else []
@@ -348,7 +348,8 @@ def build_picture(
         task_lines,
     )
     lines = tuple(line for group in kinds for line in group[:MAX_LINES_PER_KIND])
-    return Picture(scope, wall, watch_chats, counts, lines[:MAX_LINES])
+    unread = watch_tasks and obs.vault is not None and obs.vault.tasks.partial
+    return Picture(scope, wall, watch_chats, counts, lines[:MAX_LINES], unread)
 
 
 def _action(action_type: str, **ids: str | None) -> ActionSpec:
@@ -650,7 +651,8 @@ def _check_lines(obs: Observation) -> tuple[list[PictureLine], int]:
 def _task_lines(obs: Observation, scope: str, today: date) -> tuple[list[PictureLine], int]:
     if obs.vault is None:
         return [], 0
-    items = obs.vault.tasks.items
+    tasks = obs.vault.tasks
+    items = tasks.items
     overdue = sorted((t for t in items if t.due < today), key=lambda t: (t.due, t.ref, t.line))
     lines = [
         PictureLine(
@@ -664,4 +666,4 @@ def _task_lines(obs: Observation, scope: str, today: date) -> tuple[list[Picture
         )
         for task in overdue
     ]
-    return lines, len(items)
+    return lines, tasks.overdue + tasks.today + tasks.soon

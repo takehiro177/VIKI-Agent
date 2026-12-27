@@ -7,10 +7,18 @@ export type GitFacts = {
   committable: boolean;
   /** The change list was cut at the cap, so `changes` is a lower bound. */
   truncated?: boolean;
+  /** Commits the base lacks; 0 as well while `uncounted`. */
   ahead: number;
+  /** Nothing to count against (no base branch, or one with no commit): `ahead` and `behind` say
+   * nothing then. */
+  uncounted?: boolean;
   remote: boolean;
   fastForward: boolean;
   base: string;
+  /** What this computer holds of the base: its copy from a remote ("remote", also when absent), a
+   * branch with no remote VIKI Agent can use ("local"), or a branch whose remote has no copy here
+   * ("unpushed": never pushed, or never fetched). Only "remote" shows that GitHub has it. */
+  baseCopy?: "remote" | "local" | "unpushed";
   /** Commits the base has that this branch lacks; absent counts as 0. */
   behind?: number;
   /** Unmerged files; above 0 the worktree is mid-conflict. */
@@ -25,6 +33,8 @@ export type GitOperation = "merge" | "rebase" | "cherry_pick" | "revert";
 
 export type ProjectFacts = {
   trusted: boolean;
+  /** The project is protected, so it can't be trusted; read only while `trusted` is false. */
+  protected?: boolean;
   phase: "setting_up" | "failed" | "made";
   missing: boolean;
   merged: boolean;
@@ -54,9 +64,13 @@ export function openPull(f: ProjectFacts): PrPull | null {
   return f.pr?.read === "ok" && f.pr.pull?.state === "open" ? f.pr.pull : null;
 }
 
-/** Merge proof, or a MERGED pull request at this worktree's head. */
+/** Merge proof, or a MERGED pull request at this worktree's head with nothing changed since: work
+ * not committed yet is in no pull request. */
 export function isMerged(f: ProjectFacts): boolean {
   if (f.merged) return true;
+  const git = f.git;
+  if (git && (git.changes > 0 || (git.conflicts ?? 0) > 0 || (git.operation ?? null) !== null))
+    return false;
   const pull = f.pr?.read === "ok" ? f.pr.pull : null;
   return pull?.state === "merged" && pull.headMatches;
 }
@@ -82,15 +96,15 @@ function readyPull(p: PrPull): boolean {
   );
 }
 
-/** First match wins: missing, setting up, failed, merged, a card waits, a reply runs, a conflict, an
+/** First match wins: missing, setting up, failed, a card waits, a reply runs, merged, a conflict, an
  * operation or a pull request cause, ready to merge, in review, idle. */
 export function stage(f: ProjectFacts): Stage {
   if (f.missing) return "missing";
   if (f.phase === "setting_up") return "setting_up";
   if (f.phase === "failed") return "needs_you";
-  if (isMerged(f)) return "merged";
   if (f.chats.waitingId !== null) return "needs_you";
   if (f.chats.runningId !== null) return "working";
+  if (isMerged(f)) return "merged";
   if (f.git !== null && ((f.git.conflicts ?? 0) > 0 || (f.git.operation ?? null) !== null)) {
     return "needs_you";
   }

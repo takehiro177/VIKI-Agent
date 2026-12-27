@@ -49,7 +49,11 @@ export interface NewPreviewBody {
 }
 /** The server's typed code, or "unavailable" when the answer carries none. */
 export class PreviewsApiError extends Error {
-  constructor(readonly code: string) {
+  /** `refused`: the server answered with the code, so an action was not done. */
+  constructor(
+    readonly code: string,
+    readonly refused = false,
+  ) {
     super(code);
   }
 }
@@ -165,7 +169,7 @@ export function createPreviewsApi(token: string, fetchImpl: typeof fetch = fetch
       // A refusal carries {error: {code, message}}; the code alone is acted on.
       const error = record(answer?.error);
       throw error && str(error.code) && error.code
-        ? new PreviewsApiError(error.code)
+        ? new PreviewsApiError(error.code, true)
         : unavailable();
     } finally {
       clearTimeout(timer);

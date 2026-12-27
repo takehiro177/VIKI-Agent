@@ -76,7 +76,6 @@ interface Setup {
   claudeSpent?: boolean;
   bot?: boolean;
   status?: "error" | "success";
-  /** A Codex chat beside it in the list. */
   codexChat?: boolean;
   /** Another Claude Code chat in a pane beside it, which has the focus when the limit comes. */
   beside?: boolean;
@@ -308,6 +307,10 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
 }
 
 const OTHER = { codex: "Claude Code", claude: "Codex" } as const;
+/** The mode that a new session of the other agent starts in. */
+const MODE = { codex: "Manual", claude: "Full access" } as const;
+const goesOn = (agent: AgentProvider) =>
+  tf("chat.agent.next_mode", { agent: OTHER[agent], mode: MODE[agent] });
 const panes = () => [...document.querySelectorAll<HTMLElement>("section.conversation.pane")];
 const button = (agent: AgentProvider) =>
   screen.findByRole("button", { name: `Continue with ${OTHER[agent]}` }, wait);
@@ -326,9 +329,32 @@ test.each(["codex", "claude"] as const)(
     expect(box().value).toBe(DRAFT);
     expect(document.activeElement).toBe(box());
     expect(screen.getByRole("button", { name: `Agent: ${OTHER[agent]}` })).toBeTruthy();
-    expect(screen.getByText(tf("chat.agent.next", { agent: OTHER[agent] }))).toBeTruthy();
+    expect(screen.getByText(goesOn(agent))).toBeTruthy();
     expect(durable.submissions).toHaveLength(0);
     expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(opened);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "the note before a change of agent says that running commands stop",
+  async () => {
+    const { socket } = await stopped("claude");
+    const shells = [{ block_id: "b1", description: "npm run dev", started_at: "" }];
+    act(() =>
+      socket.receive({
+        v: 2,
+        type: "background.changed",
+        seq: 4,
+        data: { agents: 0, shells },
+        generation: GENERATION,
+        request_id: "",
+        session_id: ID,
+      } as Envelope),
+    );
+    fireEvent.click(await button("claude"));
+    const stops = tf("chat.agent.commands_end", { agent: "Claude Code" });
+    expect(screen.getByText(`${goesOn("claude")} ${stops}`)).toBeTruthy();
   },
   TEST_HANG_GUARD_MS,
 );
@@ -376,7 +402,9 @@ test.each([
     expect(go.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(go);
     expect(box().value).toBe("");
-    expect(agent === "codex" ? get : limits).toHaveBeenCalled();
+    // Claude's limit is that of the account this chat would run on.
+    if (agent === "codex") expect(get).toHaveBeenCalledWith(undefined, { sessionId: ID });
+    else expect(limits).toHaveBeenCalled();
   },
   TEST_HANG_GUARD_MS,
 );

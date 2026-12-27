@@ -13,13 +13,15 @@ import type { VaultExcerptPart } from "./excerptApi";
 export type EditorStatus = "loading" | "saving" | "saved" | "conflict" | "unavailable";
 
 /** Why a durable send was refused while the draft itself is safe: the actor would not
- * admit it. Never set together with `status: "unavailable"`, which means the save itself failed. */
+ * admit it, or the send history is full. Never set together with `status: "unavailable"`, which
+ * means the save itself failed. */
 export type DispatchRefusalCode =
   | "turn_running"
   | "stale_generation"
   | "closed"
   | "unsupported_attachment"
-  | "attachment_unavailable";
+  | "attachment_unavailable"
+  | "capacity";
 
 export interface EditorEntry {
   key: string;
@@ -76,17 +78,31 @@ export interface EditorStore {
   retryPending(key: string): Promise<CommandReceipt | null>;
   /** An explicit review decision retains the draft text and unlocks a fresh turn. */
   releaseAccepted(key: string): void;
+  /** Read a box that nobody sees anew and empty it, for the next message of a session that its
+   * chat had left. It can hold words that were sent, or a send from before a reload whose end
+   * this window never saw. False, and nothing changes: that send is still on its way. */
+  renew(key: string): Promise<boolean>;
   /** Release a dedicated source's settled empty editor after its matching native turn closes. */
   releaseCompleted(key: string, expectedCommandId: string): boolean;
   capacityAvailable(key: string): boolean;
+  /** Reads every settled editor again, after the stored drafts were deleted: an editor that holds
+   * only what was stored would keep showing it, and its next save would name a revision that is
+   * gone. Text that is not stored yet stays. */
+  rereadStored(): void;
   reviewConflict(key: string): Promise<Draft | null>;
-  /** Resolve a same-key/window revision conflict after reviewing the other draft. */
-  reconcile(key: string, choice: "keep-local" | "use-server"): Promise<void>;
+  /** Saves this window's draft over the one `reviewConflict` read. */
+  keepLocal(key: string): Promise<void>;
 }
 
 export interface EditorStoreOptions {
   saveDelayMs?: number;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+}
+
+interface SentSave {
+  text: string;
+  attachments: readonly Attachment[];
+  parts: readonly VaultExcerptPart[];
 }
 
 interface RecordState extends EditorEntry {
@@ -100,11 +116,18 @@ interface RecordState extends EditorEntry {
   /** What the stored revision holds, so a loaded or reconciled draft's excerpts read as a change
    * the next save clears: a window that shows no chip never submits a revision carrying one. */
   savedParts: readonly VaultExcerptPart[];
+  /** Saves whose answer never came, the newest last: the service may hold one of them. */
+  unheard: readonly SentSave[];
+  /** The change serial the pending send's text had; `NEWER_TEXT` when the box already held other
+   * words; null once a reload lost it. */
   pendingSerial: number | null;
-  reviewedSerial: number | null;
+  /** The stored revision of `backupKey`. */
+  backupRevision: number;
 }
 
 const MAX_EDITORS = 64;
+const NEWER_TEXT = -1;
+const MAX_UNHEARD = 4;
 const PENDING_PREFIX = "viki.editor.pending.";
 
 function sameAttachments(a: readonly Attachment[], b: readonly Attachment[]): boolean {
@@ -132,14 +155,19 @@ export function trimTrailingNewlines(text: string): string {
   return text.slice(0, end);
 }
 
+/** No answer came, so the request may have been carried out. */
+function noAnswer(error: unknown): boolean {
+  return (
+    error instanceof DurableApiError &&
+    error.status === 0 &&
+    (error.code === "timeout" || error.code === "network_error")
+  );
+}
+
 /** The accepted clear's own failure is worth one retry: a lost response after a committed
  * write, or a transient service refusal. Never a conflict or any other 4xx. */
 function retryableClearFailure(error: unknown): boolean {
-  return (
-    error instanceof DurableApiError &&
-    (error.status === 503 ||
-      (error.status === 0 && (error.code === "timeout" || error.code === "network_error")))
-  );
+  return noAnswer(error) || (error instanceof DurableApiError && error.status === 503);
 }
 
 function unchanged(
@@ -176,7 +204,8 @@ function dispatchRefusalCode(error: unknown): DispatchRefusalCode | null {
     code === "stale_generation" ||
     code === "closed" ||
     code === "unsupported_attachment" ||
-    code === "attachment_unavailable"
+    code === "attachment_unavailable" ||
+    code === "capacity"
   )
     return code;
   return null;
@@ -356,8 +385,9 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       savedAttachments: [],
       parts: [],
       savedParts: [],
+      unheard: [],
       pendingSerial: null,
-      reviewedSerial: null,
+      backupRevision: 0,
     };
     records.set(key, made);
     publish(made);
@@ -399,6 +429,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
   async function loadNow(record: RecordState): Promise<boolean> {
     if (record.loaded) return true;
     const startSerial = record.serial;
+    const retry = record.status === "unavailable";
     record.status = "loading";
     publish(record);
     try {
@@ -421,8 +452,9 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         !unchanged(record) &&
         // A clear from the preceding send can arrive after the next message was
         // typed during reload. There is nothing to overwrite in that case. The
-        // next save still checks the exact revision read.
-        (startSerial !== 0 ||
+        // next save still checks the exact revision read. The same goes for text typed after a
+        // failed read.
+        ((startSerial !== 0 && !retry) ||
           record.pendingCommand ||
           record.backupKey ||
           draft.text !== "" ||
@@ -446,6 +478,34 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     }
   }
 
+  /** After a conflict one revision on: true when the service holds a save of this window whose
+   * answer was lost, which then is what this record knows as stored. */
+  async function adoptUnheard(record: RecordState, current: number | undefined): Promise<boolean> {
+    if (!record.unheard.length || current !== record.revision + 1) return false;
+    let draft: Draft;
+    try {
+      draft = await api.getDraft(record.key);
+    } catch {
+      return false;
+    }
+    const attachments = draft.attachments ?? [];
+    const parts = draft.parts ?? [];
+    const own = record.unheard.some(
+      (sent) =>
+        sent.text === draft.text &&
+        sameAttachments(sent.attachments, attachments) &&
+        sameParts(sent.parts, parts),
+    );
+    if (!own || draft.revision !== current) return false;
+    record.revision = draft.revision;
+    record.savedAt = draft.saved_at;
+    record.savedText = draft.text;
+    record.savedAttachments = copyAttachments(attachments);
+    record.savedParts = copyParts(parts);
+    record.unheard = [];
+    return true;
+  }
+
   async function saveNow(
     record: RecordState,
     text: string,
@@ -454,7 +514,8 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
   ): Promise<Draft | null> {
     if (!(await loadNow(record))) return null;
     if (record.conflictRevision !== null) return null;
-    if (unchanged(record, text, attachments, parts)) {
+    // After a save with no answer the store may hold that text instead of this one.
+    if (!record.unheard.length && unchanged(record, text, attachments, parts)) {
       record.status = unchanged(record) ? "saved" : "saving";
       publish(record);
       return {
@@ -483,6 +544,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       record.savedText = text;
       record.savedAttachments = copyAttachments(attachments);
       record.savedParts = copyParts(parts);
+      record.unheard = [];
       record.status = unchanged(record) ? "saved" : "saving";
       record.conflictRevision = null;
       record.conflictDraft = null;
@@ -490,6 +552,14 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       if (!unchanged(record)) schedule(record);
       return draft;
     } catch (error) {
+      if (noAnswer(error))
+        record.unheard = [...record.unheard, { text, attachments, parts }].slice(-MAX_UNHEARD);
+      else if (
+        error instanceof DurableApiError &&
+        error.code === "conflict" &&
+        (await adoptUnheard(record, error.currentRevision))
+      )
+        return saveNow(record, text, attachments, parts);
       record.error = codeOf(error);
       // Only the draft route's own "conflict" code means another window won the CAS; any other
       // 409 read as one would blame a competing edit for a failure that was something else
@@ -498,7 +568,6 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         record.status = "conflict";
         record.conflictRevision = error.currentRevision ?? null;
         record.conflictDraft = null;
-        record.reviewedSerial = null;
       } else record.status = "unavailable";
       publish(record);
       return null;
@@ -512,6 +581,23 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     rememberPending(storage, record.key, null);
   }
 
+  /** Text typed after the send was captured: once this chat's own draft holds it, its backup
+   * would only fill the vault's draft limit. */
+  async function keepNewerText(record: RecordState): Promise<void> {
+    if (!(await saveNow(record, record.text))) {
+      record.acceptedUncleared = true;
+      return;
+    }
+    completePending(record);
+    // `schedule` does nothing while a send is pending, so a key typed during that save waits here.
+    if (!unchanged(record)) schedule(record);
+    const { backupKey } = record;
+    if (!backupKey) return;
+    record.backupKey = null;
+    // When this fails, the spare copy only stays stored.
+    void api.clearDraft(backupKey, record.backupRevision).catch(() => {});
+  }
+
   async function finalize(record: RecordState, receipt: CommandReceipt): Promise<void> {
     const acceptedSerial = record.pendingSerial;
     const input = record.pendingCommand;
@@ -522,9 +608,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     // otherwise keep the ID until the user reviews the retained submission.
     if (acceptedSerial === null) {
       if (record.backupKey && !unchanged(record)) {
-        const saved = await saveNow(record, record.text);
-        if (saved) completePending(record);
-        else record.acceptedUncleared = true;
+        await keepNewerText(record);
       } else if (
         record.loaded &&
         record.revision > input.draft_revision &&
@@ -541,9 +625,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       return;
     }
     if (record.serial !== acceptedSerial) {
-      const saved = await saveNow(record, record.text);
-      if (saved) completePending(record);
-      else record.acceptedUncleared = true;
+      await keepNewerText(record);
       publish(record);
       return;
     }
@@ -558,9 +640,11 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         cleared = await api.clearDraft(record.key, record.revision);
       } catch (error) {
         if (!retryableClearFailure(error)) throw error;
+        if (noAnswer(error)) clearUnheard(record);
         // Replay-safe: the draft route echoes an `expected + 1` save with the same (empty) text.
         cleared = await api.clearDraft(record.key, record.revision);
       }
+      record.unheard = [];
       record.revision = cleared.revision;
       record.savedAt = cleared.saved_at;
       record.savedText = "";
@@ -580,15 +664,16 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       } else {
         record.status = "saving";
       }
-      if (record.text !== "" || record.attachments.length > 0) {
-        const saved = await saveNow(record, record.text);
-        if (saved) completePending(record);
-        else record.acceptedUncleared = true;
-      } else completePending(record);
+      if (record.text !== "" || record.attachments.length > 0) await keepNewerText(record);
+      else {
+        completePending(record);
+        record.status = "saved";
+      }
       publish(record);
     } catch (error) {
       record.acceptedUncleared = true;
       record.error = codeOf(error);
+      if (noAnswer(error)) clearUnheard(record);
       // Same reason as saveNow's catch above: only "conflict" means a lost CAS, so any other
       // 409 here must not be read as another window editing the draft.
       if (error instanceof DurableApiError && error.status === 409 && error.code === "conflict") {
@@ -598,6 +683,13 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       } else record.status = "unavailable";
       publish(record);
     }
+  }
+
+  /** A clear is a save of nothing: with its answer lost, it may be what the service holds. */
+  function clearUnheard(record: RecordState): void {
+    record.unheard = [...record.unheard, { text: "", attachments: [], parts: [] }].slice(
+      -MAX_UNHEARD,
+    );
   }
 
   async function recoverNow(record: RecordState): Promise<CommandReceipt | null> {
@@ -689,6 +781,13 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       record.status = refusal ? "saved" : "unavailable";
       record.dispatchRefusal = refusal;
       record.error = codeOf(error);
+      // Another window changed or sent the draft since this one read it: nothing here saves a
+      // text that did not change, so only the review of the saved draft leads on.
+      if (error instanceof DurableApiError && error.code === "draft_conflict") {
+        record.status = "conflict";
+        record.conflictRevision = record.revision;
+        record.conflictDraft = null;
+      }
       publish(record);
       return null;
     }
@@ -733,6 +832,7 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
           : await api.saveDraft(backupKey, revision, current);
         revision = backup.revision;
         record.backupKey = backupKey;
+        record.backupRevision = revision;
         publish(record);
       } catch (error) {
         record.status = "unavailable";
@@ -794,8 +894,9 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       record.selectionStart = selectionStart;
       record.selectionEnd = selectionEnd;
       if (record.loaded && record.conflictRevision === null && !record.pendingCommand) {
-        record.status = unchanged(record) ? "saved" : "saving";
-        if (!unchanged(record)) schedule(record);
+        const stored = !record.unheard.length && unchanged(record);
+        record.status = stored ? "saved" : "saving";
+        if (!stored) schedule(record);
       }
       publish(record);
       if (!record.loaded) void this.ensure(key);
@@ -807,8 +908,9 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       record.attachments = copyAttachments(attachments);
       record.dispatchRefusal = null;
       if (record.loaded && record.conflictRevision === null && !record.pendingCommand) {
-        record.status = unchanged(record) ? "saved" : "saving";
-        if (!unchanged(record)) schedule(record);
+        const stored = !record.unheard.length && unchanged(record);
+        record.status = stored ? "saved" : "saving";
+        if (!stored) schedule(record);
       }
       publish(record);
       if (!record.loaded) void this.ensure(key);
@@ -842,7 +944,6 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       // here, and the autosave that follows the send does not see them as a change and re-save
       // the draft without them.
       record.parts = parts;
-      const serial = record.serial;
       record.submitting = true;
       cancelTimer(key);
       publish(record);
@@ -887,8 +988,8 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         record.pendingSerial =
           (record.text === text || trimTrailingNewlines(record.text) === text) &&
           sameAttachments(record.attachments, attachments)
-            ? serial
-            : null;
+            ? record.serial
+            : NEWER_TEXT;
         rememberPending(storage, key, input);
         publish(record);
         // Publication listeners can synchronously change workspace, membership or Stop. This
@@ -923,9 +1024,56 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       if (!record.lastReceipt || !record.acceptedUncleared || record.submitting) return;
       completePending(record);
       record.error = null;
+      if (record.conflictRevision !== null) {
+        record.status = "conflict";
+        publish(record);
+        return;
+      }
       record.status = unchanged(record) ? "saved" : "saving";
       publish(record);
       if (!unchanged(record)) schedule(record);
+    },
+    renew(key) {
+      const record = entry(key);
+      cancelTimer(key);
+      return queue(key, async () => {
+        const earlier = record.pendingCommand?.command_id;
+        if (earlier) {
+          const receipt = await api.getCommand(earlier).catch((error) => {
+            if (error instanceof DurableApiError && error.status === 404) return null;
+            throw error;
+          });
+          if (receipt?.state === "accepted" || receipt?.state === "dispatching") return false;
+          completePending(record);
+        }
+        let draft = await api.getDraft(key);
+        // The server takes each revision once, so the next message never shares one with old words.
+        if (draft.text || draft.attachments?.length || draft.parts?.length)
+          draft = await api.clearDraft(key, draft.revision);
+        Object.assign(record, {
+          loaded: true,
+          serial: record.serial + 1,
+          revision: draft.revision,
+          savedAt: draft.saved_at,
+          text: "",
+          attachments: [],
+          parts: [],
+          savedText: "",
+          savedAttachments: [],
+          savedParts: [],
+          selectionStart: 0,
+          selectionEnd: 0,
+          status: "saved",
+          error: null,
+          conflictRevision: null,
+          conflictDraft: null,
+          lastReceipt: null,
+          acceptedUncleared: false,
+          dispatchRefusal: null,
+        } satisfies Partial<RecordState>);
+        publish(record);
+        return true;
+      });
     },
     releaseCompleted(key, expectedCommandId) {
       const record = records.get(key);
@@ -938,6 +1086,35 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
     capacityAvailable(key) {
       return records.has(key) || records.size < MAX_EDITORS || idleKey() !== undefined;
     },
+    rereadStored() {
+      evicted.clear();
+      const stored = [...records.values()].filter(
+        (record) =>
+          record.loaded &&
+          unchanged(record) &&
+          !record.submitting &&
+          !record.pendingCommand &&
+          record.conflictRevision === null,
+      );
+      // Emptied before the reads: a key typed meanwhile must not store the deleted text again.
+      for (const record of stored) {
+        record.loaded = false;
+        record.serial = 0;
+        record.text = "";
+        record.attachments = [];
+        record.selectionStart = 0;
+        record.selectionEnd = 0;
+        record.status = "loading";
+        publish(record);
+      }
+      // One at a time, the chat on screen first: the service refuses a burst of reads.
+      stored.sort(
+        (a, b) => Number(b.key === snapshot.selectedKey) - Number(a.key === snapshot.selectedKey),
+      );
+      void (async () => {
+        for (const record of stored) await this.ensure(record.key);
+      })();
+    },
     reviewConflict(key) {
       const record = entry(key);
       const existing = reviewing.get(key);
@@ -947,14 +1124,12 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
           const server = await api.getDraft(key);
           record.conflictDraft = server;
           record.conflictRevision = server.revision;
-          record.reviewedSerial = record.serial;
           record.status = "conflict";
           record.error = null;
           publish(record);
           return server;
         } catch (error) {
           record.conflictDraft = null;
-          record.reviewedSerial = null;
           record.status = "unavailable";
           record.error = codeOf(error);
           publish(record);
@@ -967,13 +1142,15 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
       });
       return result;
     },
-    reconcile(key, choice) {
+    keepLocal(key) {
       const record = entry(key);
       const existing = reconciling.get(key);
       if (existing) return existing;
       const result = queue(key, async () => {
         const server = record.conflictDraft;
-        if (!server || record.reviewedSerial !== record.serial || record.pendingCommand) return;
+        // An accepted send whose clearing met this conflict is settled: saving ends it.
+        if (!server || (record.pendingCommand && !record.acceptedUncleared)) return;
+        if (record.pendingCommand) completePending(record);
         record.loaded = true;
         record.revision = server.revision;
         record.savedText = server.text;
@@ -983,20 +1160,9 @@ export function createEditorStore(api: DurableApi, options: EditorStoreOptions =
         record.error = null;
         record.conflictRevision = null;
         record.conflictDraft = null;
-        record.reviewedSerial = null;
-        if (choice === "use-server") {
-          record.text = server.text;
-          record.attachments = copyAttachments(server.attachments ?? []);
-          record.serial += 1;
-          record.selectionStart = server.text.length;
-          record.selectionEnd = server.text.length;
-          record.status = "saved";
-          publish(record);
-        } else {
-          record.status = "saving";
-          publish(record);
-          await saveNow(record, record.text);
-        }
+        record.status = "saving";
+        publish(record);
+        await saveNow(record, record.text);
       });
       reconciling.set(key, result);
       void result.finally(() => {

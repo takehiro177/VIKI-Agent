@@ -167,6 +167,10 @@ const DAILY_ROWS_PER_DAY = 33;
 const TRACE_CALLS_MAX = 2000;
 const RESPONSE_MAX = 1 << 20; // 1 MiB
 const TIMEOUT = 30_000; // 30 s
+// The usage routes run two requests at a time, and one the page gave up on holds its place until
+// its read ends, so quick period clicks are refused for a moment. A request refused as
+// `overloaded` ran nothing: it is sent once more after this pause.
+const OVERLOAD_RETRY_MS = 1000;
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -476,7 +480,32 @@ export function parseTrace(value: unknown): UsageTrace {
 
 export function createBotUsageApi(token: string, fetchImpl: typeof fetch = fetch): BotUsageApi {
   const base = "/api/v2/bot-usage";
+  const pause = (signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const done = (): void => {
+        signal?.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = (): void => {
+        clearTimeout(timer);
+        reject(new BotUsageApiError(0, "cancelled"));
+      };
+      const timer = setTimeout(done, OVERLOAD_RETRY_MS);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
   async function request(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ status: number; body: unknown }> {
+    try {
+      return await send(path, signal);
+    } catch (error) {
+      if (!(error instanceof BotUsageApiError) || error.code !== "overloaded") throw error;
+      await pause(signal);
+      return send(path, signal);
+    }
+  }
+  async function send(
     path: string,
     signal?: AbortSignal,
   ): Promise<{ status: number; body: unknown }> {

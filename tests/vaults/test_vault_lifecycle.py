@@ -12,7 +12,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -47,6 +47,7 @@ from viki_agent.vaults.vault_publication import (
     JOURNAL_SCHEMA,
     PublicationError,
     PublicationJournal,
+    VaultPublicationService,
 )
 from viki_agent.workspaces import root_key
 
@@ -259,7 +260,7 @@ class _Env:
         return self.recovery.sweep(datetime.now(UTC))
 
     def rows(self) -> list[tuple[str, str]]:
-        return [(row.operation_id, row.state) for row in self.journal.list_pending()]
+        return [(row.operation_id, row.state) for row in self.journal.scan(None)[0]]
 
 
 def _env(tmp_path: Path, native: VaultPublication | None = None) -> _Env:
@@ -368,9 +369,6 @@ async def test_direct_restore_refuses_bot_memory_and_keeps_recovery_copy(
     assert env.recovery.read(entry.recovery_id)[1] == b"memory"
     assert _tree(env.vault) == before
     assert not list(env.vault.rglob(".viki-*"))
-
-
-# Move, rename and archive: only onto an absent name, against the expected hash
 
 
 async def test_a_move_lands_only_on_an_absent_name_against_the_expected_hash(
@@ -508,6 +506,15 @@ async def test_a_normalization_only_rename_on_apfs_is_a_conflict(
     assert env.rows() == []
 
 
+async def test_an_archive_may_land_in_the_starters_archive_folder(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"note")
+    assert (await env.preview("archive", ref="n.md", to="90-archive/n.md")).refusal is None
+    outcome = await env.apply("archive", ref="n.md", to="90-archive/n.md")
+    assert outcome.status == "done"
+    assert _tree(env.vault) == [("90-archive", None), ("90-archive/n.md", b"note")]
+
+
 async def test_an_archive_lands_only_under_the_archive_folder(tmp_path: Path) -> None:
     env = _env(tmp_path)
     (env.vault / "n.md").write_bytes(b"note")
@@ -524,7 +531,27 @@ async def test_an_archive_lands_only_under_the_archive_folder(tmp_path: Path) ->
     ]
 
 
-# Delete: a verified copy first
+async def test_a_note_deep_in_long_japanese_folders_archives(tmp_path: Path) -> None:
+    """Every new folder is a step that repeats its whole path."""
+    env = _env(tmp_path)
+    ref = "/".join(["\u6587\u66f8" * 5] * 9 + ["n.md"])
+    note = env.vault / ref
+    note.parent.mkdir(parents=True)
+    note.write_bytes(b"note")
+
+    assert (await env.preview("archive", ref=ref, to=f"archive/{ref}")).refusal is None
+    outcome = await env.apply("archive", ref=ref, to=f"archive/{ref}")
+
+    assert outcome.status == "done" and len(outcome.created_folders) == 10
+
+
+async def test_a_plan_too_long_to_store_is_refused_by_the_preview(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"note")
+    to = "archive/" + "/".join(["a"] * 60) + "/n.md"
+
+    assert (await env.preview("archive", ref="n.md", to=to)).refusal == "path_too_long"
+    await _refused("path_too_long", env.apply("archive", ref="n.md", to=to))
 
 
 async def test_a_delete_keeps_a_verified_copy_before_it_removes_the_note(tmp_path: Path) -> None:
@@ -554,9 +581,6 @@ async def test_a_delete_keeps_a_verified_copy_before_it_removes_the_note(tmp_pat
     assert env.rows() == []
 
 
-# Restore: create-only, from an entry of the note's own vault
-
-
 async def test_a_restore_publishes_create_only_and_never_overwrites(tmp_path: Path) -> None:
     env = _env(tmp_path)
     note = env.vault / "a" / "n.md"
@@ -565,7 +589,6 @@ async def test_a_restore_publishes_create_only_and_never_overwrites(tmp_path: Pa
     await env.apply("delete", ref="a/n.md")
     [entry] = env.entries()
 
-    # A taken name refuses, and the recovered bytes stay in the store.
     note.write_bytes(b"other")
     await _refused("conflict", env.apply("restore", recovery_id=entry.recovery_id, to="a/n.md"))
     assert note.read_bytes() == b"other"
@@ -580,7 +603,6 @@ async def test_a_restore_publishes_create_only_and_never_overwrites(tmp_path: Pa
     assert env.entries() == [entry]
     assert env.rows() == []
 
-    # An absent name takes the bytes, into a folder it creates, and the entry is spent.
     env.launch()
     outcome = await env.apply("restore", recovery_id=entry.recovery_id, to="back/n.md")
     assert (outcome.status, outcome.created_folders) == ("done", ("back",))
@@ -651,9 +673,6 @@ async def test_a_note_at_the_cap_is_kept_byte_for_byte(tmp_path: Path) -> None:
     assert entry.byte_size == MAX_PUBLICATION_BYTES
 
 
-# Replays, a command still applying and bounded receipts
-
-
 async def test_a_replay_answers_the_recorded_outcome_and_a_rewrite_conflicts(
     tmp_path: Path,
 ) -> None:
@@ -720,9 +739,6 @@ async def test_receipts_are_bounded_oldest_first(
     )
 
 
-# Admission, the lease and the two blocking journals
-
-
 async def test_a_refused_admission_touches_nothing(tmp_path: Path) -> None:
     env = _env(tmp_path)
     (env.vault / "n.md").write_bytes(b"note")
@@ -759,6 +775,72 @@ async def test_a_live_publication_row_on_either_end_refuses(tmp_path: Path, held
     assert (await env.preview("rename", ref="x.md", to="y.md")).refusal == "publication_busy"
     assert _tree(env.vault) == [("x.md", b"x")]
     assert env.rows() == []
+
+
+class _BackupHeld(VaultPublication):
+    """Another program holds the previous version a save set aside, for `holds` tries."""
+
+    holds = 1
+
+    def discard_backup_after_publish(self, *args: Any, **kwargs: Any) -> None:
+        if self.holds:
+            self.holds -= 1
+            raise MutationError("backup_busy")
+        super().discard_backup_after_publish(*args, **kwargs)
+
+
+async def _save_keeping_its_backup(env: _Env, native: _BackupHeld) -> None:
+    (env.vault / "x.md").write_bytes(b"old")
+    saves = VaultPublicationService(
+        env.publications, lambda *_: env.root, MutationCoordinator(), native
+    )
+    saved = await saves.save(
+        env.root.workspace_id,
+        env.root.policy_revision,
+        env.root.physical_id,
+        "x.md",
+        b"new",
+        expected_sha256=_sha(b"old"),
+    )
+    assert (saved.status, saved.cleanup_pending) == ("saved", True)
+
+
+@pytest.mark.parametrize(
+    ("kind", "to", "after"),
+    [
+        ("rename", "y.md", [("y.md", b"new")]),
+        ("move", "y.md", [("y.md", b"new")]),
+        ("archive", "archive/x.md", [("archive", None), ("archive/x.md", b"new")]),
+        ("delete", None, []),
+    ],
+)
+async def test_an_operation_first_cleans_up_after_the_notes_last_save(
+    tmp_path: Path, kind: str, to: str | None, after: list[tuple[str, bytes | None]]
+) -> None:
+    native = _BackupHeld()
+    env = _env(tmp_path, native)
+    await _save_keeping_its_backup(env, native)
+    before = _tree(env.vault)
+
+    assert (await env.preview(kind, ref="x.md", to=to)).refusal is None
+    assert _tree(env.vault) == before
+    assert (await env.apply(kind, ref="x.md", to=to)).status == "done"
+    assert _tree(env.vault) == after
+    assert env.publications.list_pending() == []
+
+
+async def test_an_operation_tries_that_cleanup_once_and_then_refuses(tmp_path: Path) -> None:
+    native = _BackupHeld()
+    native.holds = 2
+    env = _env(tmp_path, native)
+    await _save_keeping_its_backup(env, native)
+    before = _tree(env.vault)
+
+    await _refused("publication_busy", env.apply("delete", ref="x.md"))
+    assert native.holds == 0
+    assert _tree(env.vault) == before
+    assert (env.rows(), env.entries()) == ([], [])
+    assert (await env.apply("delete", ref="x.md")).status == "done"
 
 
 ENTRY = "00000000-0000-4000-8000-000000000001"
@@ -832,9 +914,6 @@ async def test_preview_refuses_an_unsupported_volume_as_apply_does(
     await _refused("unsupported_filesystem", env.apply("rename", ref="n.md", to="m.md"))
     assert _tree(env.vault) == [("n.md", b"note")]
     assert env.rows() == []
-
-
-# The undo matrix: what a failed step leaves decides the status
 
 
 async def test_a_step_that_fails_before_it_changes_anything_is_failed_and_keeps_its_folder(
@@ -932,7 +1011,6 @@ async def test_a_stale_expected_hash_refuses_every_kind_before_any_change(
         "conflict", env.apply(kind, ref="n.md", to=to, command_id=command, expected=stale)
     )
     assert env.rows() == []
-    # The current revision proceeds.
     assert (await env.apply(kind, ref="n.md", to=to, expected=stale)).status == "done"
 
 
@@ -1082,9 +1160,6 @@ async def test_a_restore_whose_publish_fails_discards_its_stage_and_keeps_the_en
     assert env.rows() == []
 
 
-# Reconcile: a crash at each boundary, decided at the next launch
-
-
 @pytest.mark.parametrize(
     ("hook", "status", "tree"),
     [
@@ -1226,9 +1301,8 @@ async def test_an_edit_by_another_writer_after_the_copy_is_a_conflict_not_a_bloc
 
     outcome = await env.apply("delete", ref="n.md", expected=_sha(b"seen"))
 
-    assert note.read_bytes() == b"typed meanwhile"  # nothing of ours changed
+    assert note.read_bytes() == b"typed meanwhile"
     assert (outcome.status, outcome.reason, env.rows()) == ("conflict", "conflict", [])
-    # The copy the delete kept is dropped, and the vault takes writes again.
     assert env.entries() == []
     env.launch()
     assert (await env.apply("delete", ref="other.md")).status == "done"
@@ -1244,7 +1318,7 @@ async def test_an_edit_by_another_writer_before_a_move_is_a_conflict_not_a_block
 
     outcome = await env.apply("rename", ref="n.md", to="m.md", expected=_sha(b"seen"))
 
-    assert _tree(env.vault) == [("n.md", b"typed meanwhile")]  # nothing moved
+    assert _tree(env.vault) == [("n.md", b"typed meanwhile")]
     assert (outcome.status, outcome.reason, env.rows()) == ("conflict", "conflict", [])
     env.launch()
     assert (await env.apply("rename", ref="n.md", to="m.md")).status == "done"
@@ -1287,7 +1361,6 @@ async def test_a_destination_past_max_path_is_refused_by_preview_and_apply(
     assert (plan.refusal, plan.steps) == ("path_too_long", ())
     assert _tree(env.vault) == before  # the note stayed at its old name, no folder was made
     assert env.rows() == []
-    # A later move to a short name still works.
     assert (await env.apply(kind, ref="n.md", to="archive/m.md")).status == "done"
 
 
@@ -1304,7 +1377,7 @@ async def test_a_name_that_fits_but_whose_new_folder_does_not_is_refused_at_prev
     await _refused("path_too_long", env.apply("move", ref="n.md", to="d/n.md"))
 
     assert plan.refusal == "path_too_long"
-    assert _tree(env.vault) == [("n.md", b"my note")]  # no folder was made
+    assert _tree(env.vault) == [("n.md", b"my note")]
 
 
 async def test_a_restore_is_judged_by_the_notes_own_path_not_its_hidden_stage(
@@ -1395,7 +1468,6 @@ async def test_one_unreadable_row_holds_only_its_own_vault_and_can_be_forgotten(
     corrupt = str(uuid.uuid4())
     _insert_corrupt(env, other.workspace_id, corrupt)
 
-    # This vault is not touched by the other's bad row.
     assert (await env.apply("delete", ref="n.md")).status == "done"
     assert await env.service.stuck(env.root.workspace_id) == []
     # The vault that owns the row refuses writes and shows the row as unreadable.
@@ -1438,3 +1510,76 @@ async def test_reconcile_decides_the_readable_rows_beside_an_unreadable_one(
     assert left == [
         corrupt
     ]  # the readable row is decided; the unreadable one waits to be forgotten
+
+
+async def test_a_folder_made_protected_and_moved_in_while_a_move_waits_is_never_written(
+    tmp_path: Path,
+) -> None:
+    """The move judges folders by the protected list it resolved first, so a list that grew
+    while it waited for its lease refuses the move."""
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"mine\n")
+    outside, moved = tmp_path / "B", env.vault / "B"
+    outside.mkdir()
+    (outside / "secret.md").write_bytes(b"protected\n")
+    calls: list[int] = []
+
+    def resolve(workspace_id: str, revision: int, physical_id: str) -> OrdinaryMutationRoot:
+        calls.append(1)
+        if len(calls) == 1:
+            return env.root
+        if len(calls) == 2:  # the pause: made protected and moved in while the move waited
+            outside.rename(moved)
+        info = moved.stat()
+        return replace(env.root, protected_ids=frozenset({f"{info.st_dev}:{info.st_ino}"}))
+
+    env.service = VaultLifecycleService(
+        env.journal,
+        env.recovery,
+        resolve,
+        env.coordinator,
+        lease_wait_s=LEASE_WAIT_S,
+        publications=env.publications,
+    )
+    with pytest.raises(PublicationError) as refused:
+        await env.apply("move", ref="n.md", to="B/n.md")
+    assert refused.value.code == "workspace_changed"
+    assert [path.name for path in moved.iterdir()] == ["secret.md"]
+    assert (env.vault / "n.md").read_bytes() == b"mine\n"
+
+
+async def test_an_unreadable_save_row_of_another_vault_stops_no_move_here(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"mine\n")
+    other = _root(tmp_path / "other")
+    env.publications.reserve(
+        other, "a.md", VaultPublication().reserve(), "create", "a" * 64, 1, None
+    )
+    with env.store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE vault_publications SET stage_name=?", (f".viki-stage-{uuid.uuid4()}.tmp",)
+        )
+    assert (await env.apply("move", ref="n.md", to="m.md")).status == "done"
+
+
+@pytest.mark.parametrize("kind", ["rename", "move", "archive", "delete"])
+async def test_preview_refuses_a_read_only_note_as_apply_does(tmp_path: Path, kind: str) -> None:
+    env = _env(tmp_path)
+    note = env.vault / "n.md"
+    note.write_bytes(b"note")
+    os.chmod(note, stat.S_IREAD)
+    to = {"rename": "m.md", "move": "a/n.md", "archive": "archive/n.md", "delete": None}[kind]
+    try:
+        plan = await env.preview(kind, ref="n.md", to=to)
+        await _refused("read_only_target", env.apply(kind, ref="n.md", to=to))
+    finally:
+        os.chmod(note, stat.S_IREAD | stat.S_IWRITE)
+    assert (plan.steps, plan.refusal) == ((), "read_only_target")
+
+
+async def test_a_destination_no_reader_accepts_is_refused_before_any_row(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    (env.vault / "n.md").write_bytes(b"note")
+    await _refused("invalid_ref", env.apply("rename", ref="n.md", to="m\ud800.md"))
+    assert env.rows() == []
+    assert _tree(env.vault) == [("n.md", b"note")]

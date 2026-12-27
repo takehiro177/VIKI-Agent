@@ -49,8 +49,6 @@ function openRow(name: string): void {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
-// --- WatchRow ---
-
 describe("WatchRow", () => {
   test("the status chip counts how many of the twelve are on, visible before opening", () => {
     const h = harness({ values: { "decision.watch.inbox": false } });
@@ -315,8 +313,6 @@ describe("WatchRow", () => {
   );
 });
 
-// --- ReachRow ---
-
 describe("ReachRow", () => {
   test.each([
     [0, "No nudges · Alerts off"],
@@ -395,7 +391,7 @@ describe("ReachRow", () => {
       ),
     ).toEqual(["VIKI may hold an item until you open the chat or note it is about."]);
     expect(described(screen.getByRole("group", { name: "Quiet hours" }))).toEqual([
-      "No nudges or alerts. VIKI holds its own looks, second looks, project plans, saved checks and inbox runs, and Bots start only routines that stop at a draft.",
+      "No nudges or alerts. VIKI holds its own looks, second looks, ideas, project plans, saved action plans, saved checks and inbox runs, and Bots start only routines that stop at a draft.",
     ]);
   });
 
@@ -506,4 +502,23 @@ describe("ReachRow", () => {
     expect(screen.getByRole("alert").textContent).toBe("Could not unmute that. Try again.");
     expect(h.onRefresh).not.toHaveBeenCalled();
   });
+});
+
+test.each([
+  [null, null, false],
+  ["22:00", null, true],
+  [null, "07:00", true],
+  ["22:00", "22:00", true],
+  ["22:00", "07:00", false],
+])("quiet hours from %s to %s say when nothing is quiet yet: %s", (from, to, shown) => {
+  render(
+    <ReachRow
+      {...harness({
+        values: { "notifications.quiet_start": from, "notifications.quiet_end": to },
+      })}
+    />,
+  );
+  openRow("How VIKI may reach you");
+  const line = screen.queryByText("Nothing is quiet yet. Set two different times.");
+  expect(line !== null).toBe(shown);
 });

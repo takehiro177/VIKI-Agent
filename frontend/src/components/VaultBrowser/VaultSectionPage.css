@@ -6,7 +6,6 @@
   color: var(--t1);
 }
 
-/* The list's own header: the section, its count and folder, and the sort on one row. */
 .vsp-head {
   display: flex;
   flex-wrap: wrap;
@@ -141,7 +140,6 @@
   margin-top: 8px;
 }
 
-/* The reader side of a section while no note is open. */
 .vsp-insight {
   display: flex;
   flex-direction: column;
@@ -180,6 +178,7 @@
 .vsp-bar-part {
   flex-basis: 0;
   min-width: 4px;
+  background: var(--vault-tone);
 }
 
 .vsp-legend {
@@ -223,10 +222,6 @@
 
 .vsp-insight [data-tone="none"] {
   --vault-tone: var(--t3);
-}
-
-.vsp-bar-part {
-  background: var(--vault-tone);
 }
 
 .vsp-coverage {

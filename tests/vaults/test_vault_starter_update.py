@@ -239,7 +239,7 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert result["state"] == "available"
     assert result["from_version"] == FROM_VERSION
@@ -277,7 +277,7 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
     unchanged = set(HISTORY.versions[FROM_VERSION]) - changed - {DELETED_TEMPLATE}
     for target in unchanged:
-        assert target not in by_path, target  # untouched and byte-identical: nothing to do
+        assert target not in by_path, target
     # .claude/settings.json is MANUAL_FILES, but its v5 and current texts are the same shipped
     # bytes (verified against the real history above the fixtures), so it is one of `unchanged`
     # here rather than a "manual" item; this assertion fails loudly if that ever stops holding.
@@ -296,8 +296,6 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
     assert agents["proposal"] == starter.splice(current_agents, persona[1])
     assert agents["sha256"] == hashlib.sha256(disk_agents.encode("utf-8")).hexdigest()
 
-    # --- apply the plan: write the current text for every replace/add target, accept the
-    # AGENTS.md proposal, and record that the owner has reviewed up to the current version ---
     (destination / RETIRED_AGENT).unlink()
     for target in replaced | added:
         current_text = starter_update._current_text(RESOURCES, target, vault_id)
@@ -310,7 +308,7 @@ def test_v5_vault_plans_replace_merge_add_editor_then_settles_current(tmp_path: 
 
     before = snapshot(destination)
     settled = bootstrap.starter_plan(workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert settled == {
         "state": "current",
@@ -329,7 +327,7 @@ def test_v7_vault_with_last_v7_texts_is_offered_only_what_changed_since(tmp_path
     bootstrap, workspace_id, destination, _vault_id = _build_historical_vault(tmp_path)
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert result["state"] == "available"
     assert result["notify"] is True
@@ -364,7 +362,7 @@ def test_v7_vault_with_owner_edited_agents_rules_still_gets_no_merge_for_the_bum
     _write(agents, agents.read_text(encoding="utf-8") + "\n- My own rule, added by the owner.\n")
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert result["state"] == "available"
     # v14 added a rules bullet, so the owner's edited AGENTS.md now takes the merge path.
@@ -390,7 +388,7 @@ def test_v7_vault_with_the_first_v7_skill_text_offers_that_replace_too(tmp_path:
     )
     before = snapshot(destination)
     result = bootstrap.starter_plan(workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert result["state"] == "available"
     assert result["notify"] is True
@@ -454,7 +452,7 @@ def test_a_starter_vault_registered_through_open_still_plans(tmp_path: Path) -> 
 
     before = snapshot(destination)
     plan = opened_bootstrap.starter_plan(opened.workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert plan["state"] != "none"
     assert plan["state"] == "current"  # a fresh v8 vault, nothing to classify as changed
@@ -529,6 +527,6 @@ def test_a_vault_folder_replaced_by_a_copy_plans_none(tmp_path: Path) -> None:
 
     before = snapshot(destination)
     plan = bootstrap.starter_plan(workspace.workspace_id)
-    assert snapshot(destination) == before  # starter_plan never writes
+    assert snapshot(destination) == before
 
     assert plan == starter_update.empty_plan("none", None)

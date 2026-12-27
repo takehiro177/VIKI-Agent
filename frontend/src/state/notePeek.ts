@@ -1,9 +1,14 @@
+import { plainSummary } from "./plainSummary";
+
 export interface NotePeek {
   title: string;
   summary: string | null;
   modified: string | null;
   confidence: string | null;
 }
+
+/** A `#tag` is text: a heading needs a space. */
+const HEADING = /^#{1,6}(?:\s|$)/;
 
 /**
  * Extract peek information from a note's text and frontmatter.
@@ -34,7 +39,6 @@ export function peekNote(
 function extractSummary(text: string): string | null {
   const lines = text.split(/\r?\n/);
 
-  // Find the Summary heading line
   let summaryIndex = -1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -46,38 +50,37 @@ function extractSummary(text: string): string | null {
 
   if (summaryIndex === -1) return null;
 
-  // Skip blank lines after the heading
   let contentStart = summaryIndex + 1;
   while (contentStart < lines.length && lines[contentStart]?.trim() === "") {
     contentStart++;
   }
 
-  // If we've reached the end or the next line is a heading, there's no summary
   if (contentStart >= lines.length) return null;
   const nextLine = lines[contentStart];
-  if (nextLine && /^#+/.test(nextLine)) return null;
+  if (nextLine && HEADING.test(nextLine)) return null;
 
-  // Collect lines until blank line or next heading
   const contentLines: string[] = [];
   for (let i = contentStart; i < lines.length; i++) {
     const line = lines[i];
     if (line === undefined) break;
 
-    // Stop at blank line
     if (line.trim() === "") break;
 
-    // Stop at next heading
-    if (/^#+/.test(line)) break;
+    if (HEADING.test(line)) break;
 
     contentLines.push(line);
   }
 
   if (contentLines.length === 0) return null;
 
-  // Join lines and collapse whitespace
-  let summary = contentLines.join("\n").replace(/\s+/g, " ").trim();
+  // Join lines, collapse whitespace and drop the Markdown marks, as the note's card does
+  let summary = plainSummary(
+    contentLines
+      .join("\n")
+      .replace(/[\s\0]+/g, " ")
+      .trim(),
+  );
 
-  // Cut at 280 code points with ellipsis
   const codePoints = Array.from(summary);
   if (codePoints.length > 280) {
     summary = codePoints.slice(0, 280).join("") + "…";
@@ -98,10 +101,8 @@ function extractFrontmatterField(
   let value = frontmatter[field];
   if (!value) return null;
 
-  // Trim
   value = value.trim();
 
-  // Remove one pair of surrounding quotes
   if (
     value.length >= 2 &&
     ((value[0] === '"' && value[value.length - 1] === '"') ||
@@ -110,12 +111,9 @@ function extractFrontmatterField(
     value = value.slice(1, -1);
   }
 
-  // Trim again after removing quotes
   value = value.trim();
 
-  // Return null if empty
   if (!value) return null;
 
-  // Truncate to maxLength
   return value.substring(0, maxLength);
 }

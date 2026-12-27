@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import threading
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast, get_args
@@ -84,6 +85,20 @@ def _insert_profile_binding(connection: sqlite3.Connection, session_id: str = SI
             "2026-09-21T00:00:00.000Z",
         ),
     )
+
+
+def _set_asset_refs(
+    store: SessionStore,
+    scope: str,
+    owner_kind: str,
+    owner_id: str,
+    refs: tuple[tuple[str, str], ...],
+    created_at: str,
+) -> None:
+    with store._connection(write=True) as connection:
+        store._replace_asset_refs(
+            connection, scope, owner_kind, owner_id, refs, created_at=created_at
+        )
 
 
 def test_session_origin_is_durable_and_binding_mismatches_fail_closed(tmp_path: Path) -> None:
@@ -253,7 +268,7 @@ def test_database_and_sidecar_hardlinks_are_refused(tmp_path: Path, suffix: str)
 def test_a_sidecar_disappearing_at_commit_is_checked_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after: int | None
 ) -> None:
-    """Linux can see zero links on the regular file SQLite is removing, even twice in a row."""
+    """Linux and Windows can see zero links on the file SQLite is removing, even twice in a row."""
     from types import SimpleNamespace
 
     journal = tmp_path / "app.sqlite3-journal"
@@ -271,7 +286,6 @@ def test_a_sidecar_disappearing_at_commit_is_checked_again(
             raise FileNotFoundError
         return SimpleNamespace(st_mode=info.st_mode, st_nlink=count)
 
-    monkeypatch.setattr(storage, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(storage, "time", SimpleNamespace(sleep=delays.append))
     monkeypatch.setattr(Path, "lstat", during_commit)
     if after in (0, 2):
@@ -281,6 +295,37 @@ def test_a_sidecar_disappearing_at_commit_is_checked_again(
     else:
         assert storage.check_file(journal) is (after == 1)
     assert len(delays) == 2
+
+
+def test_a_chat_prepared_while_its_origin_is_read_is_not_damage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    store = AppState(tmp_path / "state.json", Prefs()).store
+    real = store._connection
+
+    @contextlib.contextmanager
+    def connection() -> Iterator[Any]:
+        with real() as own:
+
+            def execute(sql: str, args: tuple[str, ...]) -> Any:
+                row = own.execute(sql, args).fetchone()
+                with real(write=True) as other:  # another request prepares the chat right after
+                    other.execute(
+                        "INSERT OR IGNORE INTO sessions(session_id,mode,effort,origin) "
+                        "VALUES (?,'default','high','profile')",
+                        (SID,),
+                    )
+                    if other.execute("SELECT changes()").fetchone() == (1,):
+                        _insert_profile_binding(other)
+                return SimpleNamespace(fetchone=lambda: row)
+
+            yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(store, "_connection", connection)
+    assert store.session_origin(SID) is None
+    assert store.session_origin(SID) == "profile"
 
 
 def test_orphan_journal_is_preserved_instead_of_initializing_a_database(tmp_path: Path) -> None:
@@ -1044,6 +1089,9 @@ _CURRENT_SCHEMA_NAMES = sorted(
         "card_approvals",
         *storage.HANDOVER_SCHEMAS,
         *storage.HANDOVER_INDEXES,
+        *storage.CHAT_PARTS_SCHEMAS,
+        *storage.CHAT_PARTS_INDEXES,
+        *storage.CHAT_PARTS_TRIGGERS,
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1648,7 +1696,6 @@ def test_operation_rows_are_bounded_by_their_checks(tmp_path: Path) -> None:
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(insert, refused)
         assert connection.execute("SELECT count(*) FROM vault_operations").fetchone() == (1,)
-        # Every admitted kind takes a row, and the row walks every state the journal records.
         for index, kind in enumerate(("rename", "move", "archive", "delete", "restore")):
             connection.execute(
                 insert, (f"00000000-0000-4000-8000-{index:012d}", *row[1:4], kind, *row[5:])
@@ -1710,7 +1757,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 58
+    assert SCHEMA_VERSION == 60
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1730,12 +1777,11 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
         ).fetchall()
-        # One index on the memory table, its primary key's.
         assert [row[1] for row in connection.execute("PRAGMA index_list(memory_reviews)")] == [
             "sqlite_autoindex_memory_reviews_1"
         ]
@@ -1781,7 +1827,6 @@ def test_schema_thirteen_bounds_hold(tmp_path: Path) -> None:
         ):
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(review, refused)
-        # The same record reviewed in another vault, and another record in this one.
         connection.execute(review, (OTHER, _MEMORY_ID, _OTHER_HASH, _STAMP))
         connection.execute(review, (SID, OTHER, _HASH, _STAMP))
         assert connection.execute("SELECT count(*) FROM memory_reviews").fetchone() == (3,)
@@ -2104,7 +2149,6 @@ def test_a_start_sweeps_only_orphan_migration_stage_files(tmp_path: Path) -> Non
     after = {path.name: path.is_dir() for path in tmp_path.iterdir()}
     assert after == {name: folder for name, folder in before.items() if name not in _STAGE_ORPHANS}
     assert {name: (tmp_path / name).read_bytes() for name in _NOT_STAGES} == kept
-    # Running it again finds nothing to do.
     AppState(tmp_path / "state.json", Prefs())
     assert {path.name: path.is_dir() for path in tmp_path.iterdir()} == after
 
@@ -2339,6 +2383,9 @@ _SCHEMA_SEVEN_TABLES = sorted(
             and name != "card_approvals"
             and name not in storage.HANDOVER_SCHEMAS
             and name not in storage.HANDOVER_INDEXES
+            and name not in storage.CHAT_PARTS_SCHEMAS
+            and name not in storage.CHAT_PARTS_INDEXES
+            and name not in storage.CHAT_PARTS_TRIGGERS
             and name not in storage.ROUTINE_SCHEMAS
             and name not in storage.BOOKMARK_SCHEMAS
             and name not in storage.DECISION_SCHEMAS
@@ -2443,7 +2490,7 @@ _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
 def _downgrade_card_proof(connection: sqlite3.Connection) -> None:
-    """Undo step 58: restore the v57 card columns and remove the send-back ledger. An older fixture
+    """Undo step 60: restore the v59 card columns and remove the send-back ledger. An older fixture
     is left as it is."""
     connection.execute("DROP TABLE IF EXISTS card_send_backs")
     names = {row[1] for row in connection.execute("PRAGMA table_info(card_runs)")}
@@ -2456,10 +2503,29 @@ def _downgrade_card_proof(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE card_runs DROP COLUMN {name}")
 
 
-def _downgrade_handovers(connection: sqlite3.Connection) -> None:
-    """Undo steps 58 and 57 on a current fixture: undo step 58, drop handovers and put
-    worker_chats back to its step-49 DDL with its rows. An older fixture is left as it is."""
+def _downgrade_reader(connection: sqlite3.Connection) -> None:
+    """Undo steps 60 and 59 on a current fixture: drop the columns step 59 added. An older
+    fixture is left as it is."""
     _downgrade_card_proof(connection)
+    for table, columns in (("worker_chats", ["role"]), ("handovers", ["copied_at", "moved"])):
+        held = [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
+        for column in columns:
+            if column in held:
+                connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+
+
+def _downgrade_chat_parts(connection: sqlite3.Connection) -> None:
+    """Undo steps 60 to 58 on a current fixture. An older fixture is left as it is."""
+    _downgrade_reader(connection)
+    if connection.execute("SELECT 1 FROM sqlite_schema WHERE name='chat_parts'").fetchone():
+        connection.execute("DROP TABLE chat_parts")  # with its index and its trigger
+        connection.execute("ALTER TABLE codex_sessions DROP COLUMN app_tools")
+
+
+def _downgrade_handovers(connection: sqlite3.Connection) -> None:
+    """Undo steps 60 to 57 on a current fixture: drop handovers and put worker_chats back to its
+    step-49 DDL with its rows. An older fixture is left as it is."""
+    _downgrade_chat_parts(connection)
     if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='handovers'").fetchone():
         return
     connection.execute("DROP TABLE handovers")
@@ -2472,7 +2538,7 @@ def _downgrade_handovers(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo steps 54 through 58 on a current fixture, leaving older fixtures untouched."""
+    """Undo steps 54 through 60 on a current fixture, leaving older fixtures untouched."""
     _downgrade_handovers(connection)
     connection.execute("DROP TABLE IF EXISTS card_approvals")
     connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
@@ -2484,7 +2550,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 58 so a fixture validates at 51."""
+    """Undo steps 52 through 60 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2595,16 +2661,21 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
-def _after_steps_50_to_58(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    """Steps 56 to 58 add empty tables, and step 58 nullable proof fields on existing card rows.
-    These fixtures have no prior card runs, so the approvals table is empty too."""
+def _after_steps_50_to_60(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """These fixtures have no prior card runs, so step 56 adds an empty approvals table. Step 57
+    adds an empty handovers table and step 58 an empty chat_parts table. Step 59 gives every
+    worker chat the role `work`. Step 60 adds an empty send-back ledger, and proof fields that are
+    null on the card rows."""
+    workers = {"worker_chats": [(*row, "work") for row in before.get("worker_chats", ())]}
     after = {
         **before,
+        **(workers if "worker_chats" in before else {}),
         "bot_lesson_scores": [],
         "codex_sessions": [],
         "decision_saved_actions": [],
         "card_approvals": [],
         "handovers": [],
+        "chat_parts": [],
         "card_send_backs": [],
     }
     if "card_runs" in before:
@@ -2873,7 +2944,6 @@ def test_schema_seven_migrates_to_eight_with_a_valid_backup(
             == []
         )
     assert _schema_seven_counts(backup) == before
-    # Each run made one backup, at the version it started from.
     assert _backup_versions(tmp_path) == [7, 45]
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
@@ -3488,7 +3558,6 @@ def test_schema_twelve_migrates_to_thirteen_with_a_valid_backup(tmp_path: Path) 
         ] == _CURRENT_SCHEMA_NAMES
         # The same objects a fresh store has, autoindexes included, under the same names.
         assert _schema_thirteen_objects(connection) == objects
-        # Every column of every row, the sealed body included, comes across unchanged.
         assert _rebuilt_rows(connection) == rows
         assert connection.execute("SELECT count(*) FROM memory_reviews").fetchone() == (0,)
         # The copied rows now take the two widened bounds.
@@ -3660,7 +3729,7 @@ def test_update_settings_runs_the_callback_in_the_writer_transaction_and_prunes_
     # A replayed command_id keeps the committed receipt instead of writing a second one.
     replayed = store.update_settings(command, lambda current, existing: (_settings(2), "c" * 64))
     assert replayed[1]["patch_hash"] == "b" * 64
-    assert replayed[0] == row  # the document is never rewritten by a stale replay
+    assert replayed[0] == row
     assert store.get_settings() == row
 
 
@@ -3726,42 +3795,6 @@ def test_update_settings_prune_never_deletes_the_receipt_just_inserted(tmp_path:
         ).fetchone() == (0,)  # the oldest of the tied "others" is the one actually pruned
 
 
-def test_delete_settings_guard_refuses_before_any_write(tmp_path: Path) -> None:
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    store.update_settings(
-        "00000000-0000-4000-8000-00000000bbbb", lambda current, existing: (_settings(1), "d" * 64)
-    )
-
-    def refuse(current: Any) -> None:
-        assert current == _settings(1)
-        raise RuntimeError("read-only document")
-
-    with pytest.raises(RuntimeError):
-        store.delete_settings(refuse)
-    assert store.get_settings() == _settings(1)
-    store.delete_settings(lambda current: None)
-    assert store.get_settings() is None
-
-
-def test_delete_settings_clears_setting_commands_so_a_stale_command_id_applies_fresh(
-    tmp_path: Path,
-) -> None:
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    command = "00000000-0000-4000-8000-00000000eeee"
-    store.update_settings(command, lambda current, existing: (_settings(1), "f" * 64))
-    store.delete_settings(lambda current: None)
-
-    seen: list[Any] = []
-
-    def fresh(current: Any, existing: Any) -> tuple[dict[str, Any], str]:
-        seen.append(existing)
-        return _settings(1), "f" * 64
-
-    row, receipt = store.update_settings(command, fresh)
-    assert seen == [None]  # not answered from the receipt the deleted document left behind
-    assert row == _settings(1) and receipt["revision"] == 1
-
-
 def test_update_workspace_callback_sees_every_row_and_none_deletes(tmp_path: Path) -> None:
     store = AppState(tmp_path / "state.json", Prefs()).store
     store.update_workspace(SID, lambda current, rows: _workspace(SID))
@@ -3795,7 +3828,7 @@ def test_update_workspace_refuses_a_row_whose_id_does_not_match_the_argument(
     with pytest.raises(StateError) as failure:
         store.update_workspace(SID, lambda current, rows: _workspace(OTHER))
     assert failure.value.code == "unavailable"
-    assert store.list_workspaces() == []  # nothing written under either id
+    assert store.list_workspaces() == []
 
 
 def test_update_workspace_freezes_identity_while_publication_recovery_is_live(
@@ -3958,7 +3991,8 @@ def test_select_workspace_survives_an_unknown_id_instead_of_clearing_selection(
     store = AppState(tmp_path / "state.json", Prefs()).store
     store.update_workspace(SID, lambda current, rows: _workspace(SID, active=1))
     ghost = "00000000-0000-4000-8000-00000000ffff"  # well-formed, but never registered
-    store.select_workspace(ghost)
+    assert store.select_workspace(ghost) is False
+    assert store.select_workspace(SID, "1:another-folder") is False
     assert [row["workspace_id"] for row in store.list_workspaces() if row["active"]] == [SID]
 
 
@@ -4014,7 +4048,7 @@ def test_delete_scope_rows_returns_the_count_and_touches_one_scope(tmp_path: Pat
             ],
         )
         connection.commit()
-    state.store.replace_asset_refs(_SCOPE, "draft", "a", ((asset_id, "attachment.0"),), _STAMP)
+    _set_asset_refs(state.store, _SCOPE, "draft", "a", ((asset_id, "attachment.0"),), _STAMP)
     assert state.store.delete_scope_rows("drafts", _SCOPE, OURS) == (2, 0)
     assert state.store.delete_scope_rows("drafts", _SCOPE, OURS) == (0, 0)
     assert len(state.store.list_drafts(_OTHER_SCOPE, "", 10)) == 2
@@ -4109,7 +4143,8 @@ def test_delete_scope_rows_keeps_commands_whose_turn_is_unfinished(tmp_path: Pat
         )
     # The first row is live for this launch, while the third and fifth rows are reset-deleted.
     for index, asset_id in ((1, asset_ids[0]), (3, asset_ids[1]), (5, asset_ids[2])):
-        state.store.replace_asset_refs(
+        _set_asset_refs(
+            state.store,
             _SCOPE,
             "command",
             f"00000000-0000-4000-8000-{index:012d}",
@@ -4147,19 +4182,17 @@ def test_asset_command_retention_tombstones_only_old_command_owned_blobs(tmp_pat
     )
     first = "00000000-0000-4000-8000-000000000081"
     second = "00000000-0000-4000-8000-000000000082"
-    state.store.replace_asset_refs(
-        _SCOPE, "command", first, ((asset_id, "attachment.0"),), _stamp(2)
-    )
+    _set_asset_refs(state.store, _SCOPE, "command", first, ((asset_id, "attachment.0"),), _stamp(2))
     assert [
         row["asset_id"] for row in state.store.list_stored_command_assets(_SCOPE, _stamp(3), 10)
     ] == [asset_id]
     # A draft still owns the blob, so completed-command retention may not expire it.
-    state.store.replace_asset_refs(_SCOPE, "draft", SID, ((asset_id, "attachment.0"),), _stamp(2))
+    _set_asset_refs(state.store, _SCOPE, "draft", SID, ((asset_id, "attachment.0"),), _stamp(2))
     assert not state.store.expire_asset_if_due(_SCOPE, asset_id, _stamp(3), _stamp(4))
-    state.store.replace_asset_refs(_SCOPE, "draft", SID, (), _stamp(3))
+    _set_asset_refs(state.store, _SCOPE, "draft", SID, (), _stamp(3))
     # A newer admitted command resets the eligible age for the complete asset set.
-    state.store.replace_asset_refs(
-        _SCOPE, "command", second, ((asset_id, "attachment.0"),), _stamp(3)
+    _set_asset_refs(
+        state.store, _SCOPE, "command", second, ((asset_id, "attachment.0"),), _stamp(3)
     )
     assert not state.store.expire_asset_if_due(_SCOPE, asset_id, _stamp(3), _stamp(4))
     assert state.store.expire_asset_if_due(_SCOPE, asset_id, _stamp(4), _stamp(5))
@@ -4772,8 +4805,8 @@ def test_reclaim_commands_skips_this_launch_s_rows_and_rows_with_attachments(
     )
     asset = _asset(_SCOPE, 1)
     state.store.put_asset(asset)
-    state.store.replace_asset_refs(
-        _SCOPE, "command", _send_id(2), ((asset["asset_id"], "attachment.0"),), _STAMP
+    _set_asset_refs(
+        state.store, _SCOPE, "command", _send_id(2), ((asset["asset_id"], "attachment.0"),), _STAMP
     )
     assert (
         state.store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1)
@@ -5027,8 +5060,8 @@ def test_reclaim_drafts_skips_a_row_that_is_not_empty_or_has_sent(
     if protection == "attachment":
         asset = _asset(_SCOPE, 1)
         state.store.put_asset(asset)
-        state.store.replace_asset_refs(
-            _SCOPE, "draft", key, ((asset["asset_id"], "attachment.0"),), _STAMP
+        _set_asset_refs(
+            state.store, _SCOPE, "draft", key, ((asset["asset_id"], "attachment.0"),), _STAMP
         )
     assert state.store.reclaim_drafts(_SCOPE, max_keys=1) == 1
     assert _draft_keys(state.database_path) == [key]

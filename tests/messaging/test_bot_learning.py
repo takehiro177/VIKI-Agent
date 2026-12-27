@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 from claude_agent_sdk import HookContext, HookInput
@@ -18,9 +21,15 @@ from tests.messaging.test_bots import service as service
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness, tree
 from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import parse_stamp, stamp
-from viki_agent.messaging import bot_episodes, bot_learning
+from viki_agent.messaging import bot_episodes, bot_learning, bot_proposals
 from viki_agent.messaging.bot_episodes import Episode, EpisodeRecorder, EpisodeStore, SessionInfo
-from viki_agent.messaging.bot_fence import MSG_CARD_RUN, MSG_MCP_ALL, MSG_TAINTED
+from viki_agent.messaging.bot_fence import (
+    MSG_CARD_RUN,
+    MSG_MCP_ALL,
+    MSG_TAINTED,
+    FenceRoots,
+    WriteFence,
+)
 from viki_agent.messaging.bot_learning import (
     MAX_IMPORT_FILES,
     BotLearning,
@@ -29,13 +38,22 @@ from viki_agent.messaging.bot_learning import (
     skill_text,
 )
 from viki_agent.messaging.bot_proposals import ProposalError, ProposalStore
-from viki_agent.messaging.bot_recall import HEADER, LessonStat, compose, creator_for, scored_out
+from viki_agent.messaging.bot_recall import (
+    DORMANT_DAYS,
+    HEADER,
+    LessonStat,
+    compose,
+    creator_for,
+    dormant,
+    scored_out,
+)
 from viki_agent.messaging.bots import BotService
-from viki_agent.messaging.dream_ops import Evidence, Proposal, Score
+from viki_agent.messaging.dream_ops import Evidence, Proposal, Score, dormant_retirements, views
 from viki_agent.profiles.native_assets import parse_skill_text
+from viki_agent.storage import SessionStore, StateError
 from viki_agent.vaults import lesson_body
 from viki_agent.vaults import vault as vault_module
-from viki_agent.vaults.memory import MemoryItem
+from viki_agent.vaults.memory import MemoryItem, MemoryServiceError
 from viki_agent.vaults.memory_record import Fields, SessionSource
 from viki_agent.vaults.memory_record import compose as compose_record
 
@@ -48,7 +66,14 @@ def _envelope(kind: str, **data: Any) -> dict[str, Any]:
     return {"type": kind, "data": data}
 
 
-# --- episodes and taint
+def _registered(store: SessionStore, bot_id: str, workspace_id: str) -> None:
+    """The Bot's own row, which a learning run needs."""
+    ids = (bot_id, str(uuid.uuid4()), workspace_id, str(uuid.uuid4()))
+    with store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT OR IGNORE INTO bots VALUES (?,?,?,?,?,1,?,?)",
+            (*ids, "a" * 64, stamp(NOW), stamp(NOW)),
+        )
 
 
 async def test_a_watched_turn_becomes_one_episode_and_web_tools_taint_it(
@@ -171,17 +196,14 @@ async def test_a_turn_cut_by_a_requested_close_is_one_cancelled_episode(
 
     written = store.episodes(bot["bot_id"], limit=10, include_tainted=True)
     episodes = {e.session_id: e for e in written}
-    assert set(episodes) == {cut, done}  # a browser_gone or idle close writes none
+    assert set(episodes) == {cut, done}
     assert episodes[done].status == "success"
     stopped = episodes[cut]
     assert (stopped.status, stopped.tools, stopped.kind) == ("cancelled", 1, "task")
     assert stopped.tainted and store.tainted(cut)  # built as a turn.done would build it
     assert stopped.lessons == lessons and not stopped.reflected
     assert parse_stamp(stopped.finished_at) > parse_stamp(stopped.started_at)
-    assert recorder.watching(cut) is None  # the close still forgets the session
-
-
-# --- owner_stopped
+    assert recorder.watching(cut) is None
 
 
 def _turn(
@@ -306,6 +328,25 @@ def test_taint_reaches_every_member_of_a_bot_thread(service: BotService) -> None
     assert not store.untaint(second) and store.tainted(second)
 
 
+def test_the_chat_that_read_outside_content_is_listed_before_inherited_marks(
+    service: BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bot_episodes, "MAX_MARKS_SHOWN", 2)
+    bot = _bot(service)
+    chats = [_owned_chat(service, bot) for _ in range(3)]
+    store = EpisodeStore(service.store)
+    for seconds, chat in enumerate(chats):
+        info = store.session(chat)
+        assert info is not None
+        store.mark_tainted(chat, info, "web", _at(seconds))
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "UPDATE bot_session_taint SET inherited_only=1 WHERE session_id!=?", (chats[0],)
+        )
+    listed = [row["session_id"] for row in store.tainted_sessions(bot["bot_id"])]
+    assert listed == [chats[0], chats[2]]
+
+
 def test_clearing_the_marked_session_frees_its_peers_episodes(service: BotService) -> None:
     bot = _bot(service)
     first, second = (_owned_chat(service, bot) for _ in range(2))
@@ -341,9 +382,6 @@ def test_removing_a_bot_drops_its_episodes_but_keeps_its_marks(service: BotServi
     service.remove(bot["bot_id"], bot["state_revision"])
     assert store.episodes(bot["bot_id"], limit=10, include_tainted=True) == []
     assert store.tainted(session)
-
-
-# --- recall
 
 
 def _item(
@@ -405,7 +443,48 @@ def test_a_lesson_rests_on_its_scores_not_its_uses() -> None:
     assert not scored_out(None) and not scored_out(stats[items["few"].fields.id])
 
 
-# --- proposals
+def test_recall_takes_the_newest_facts_that_fit_and_names_the_rest() -> None:
+    mine = creator_for(BOT)
+    long = [
+        _item(f"{n} " + "x" * 998, creator=mine, created=f"2026-11-{n + 10}T00:00:00.000Z")
+        for n in range(8)
+    ]
+    short = _item("Oldest and short", creator=mine, created="2026-10-01T00:00:00.000Z")
+    recall = compose([short, *long], BOT, {}, NOW)
+    facts = recall.text.split("<facts>\n")[1].split("\n</facts>")[0].split("\n")
+    # Five whole claims fill the block but for a short one, older than the three passed over.
+    assert facts == [f"- {long[n].claim}" for n in (7, 6, 5, 4, 3)] + ["- Oldest and short"]
+    assert recall.left_out == tuple(long[n].fields.id for n in (2, 1, 0))
+
+
+def test_recall_keeps_a_claim_of_many_lines_whole() -> None:
+    claim = "\n".join(["ab"] * 333)  # 998 characters, more once its lines are joined
+    recall = compose([_item(claim, creator=creator_for(BOT))], BOT, {}, NOW)
+    assert recall.text.count("ab") == 333 and "…" not in recall.text
+
+
+def test_recall_names_only_the_lessons_in_its_text() -> None:
+    lessons = {}
+    for n in range(5):
+        lesson = lesson_body.Lesson(f"Case {n} " + "t" * 290, "a" * 500, ("e" * 400,))
+        item = _item(lesson_body.compose(lesson), creator=creator_for(BOT))
+        lessons[item.fields.id] = (item, f"When: Case {n} ")
+    recall = compose([item for item, _ in lessons.values()], BOT, {}, NOW)
+    assert set(recall.lesson_ids) == {
+        memory_id for memory_id, (_, shown) in lessons.items() if shown in recall.text
+    }
+
+
+def test_the_overview_marks_a_fact_that_found_no_room(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    learning = _learning(_harness(tmp_path, "ordinary"), tmp_path)
+    items = tuple(
+        _item("x" * 1000, creator=creator_for(BOT), created=f"2023-11-{n + 1:02d}T00:00:00.000Z")
+        for n in range(6)
+    )
+    monkeypatch.setattr(learning, "records", lambda _: items)
+    assert [row["no_room"] for row in learning.overview(BOT)["records"]] == [True] + [False] * 5
 
 
 def _proposal(claim: str = "The lab uses arXiv ids", op: str = "fact_add") -> Proposal:
@@ -418,8 +497,9 @@ def test_open_in_lists_one_vaults_open_proposals(service: BotService) -> None:
     store = ProposalStore(service.store)
     here, elsewhere, second = (str(uuid.uuid4()) for _ in range(3))
     for wid, bot in [(here, BOT), (elsewhere, str(uuid.uuid4())), (here, second)]:
+        _registered(service.store, bot, wid)
         run = store.start_run(wid, bot, "reflect", "user", None, stamp(NOW))
-        assert store.add(run, [_proposal()], stamp(NOW)) == 1
+        assert store.add(run, [_proposal()], stamp(NOW)) == (1, 0)
     first, last = store.open_in(here)
     assert (first.bot_id, last.bot_id) == (BOT, second)
     assert store.open_in(here, limit=1) == [first]
@@ -427,11 +507,22 @@ def test_open_in_lists_one_vaults_open_proposals(service: BotService) -> None:
     assert store.open_in(here) == [last]
 
 
+def test_every_open_proposal_is_listed(service: BotService) -> None:
+    store = ProposalStore(service.store)
+    workspace = str(uuid.uuid4())
+    _registered(service.store, BOT, workspace)
+    run = store.start_run(workspace, BOT, "reflect", "user", None, stamp(NOW))
+    full = bot_proposals.MAX_OPEN_PER_BOT
+    assert store.add(run, [_proposal(f"Lesson {n}") for n in range(full)], stamp(NOW)) == (full, 0)
+    assert len(store.listing(BOT)) == full
+
+
 def test_proposals_are_sealed_bound_to_their_row_and_decided_once(service: BotService) -> None:
     store = ProposalStore(service.store)
     workspace = str(uuid.uuid4())
+    _registered(service.store, BOT, workspace)
     run = store.start_run(workspace, BOT, "reflect", "user", None, stamp(NOW))
-    assert store.add(run, [_proposal(), _proposal("Second")], stamp(NOW)) == 2
+    assert store.add(run, [_proposal(), _proposal("Second")], stamp(NOW)) == (2, 0)
     store.finish_run(run.run_id, reason="", episodes=2, proposed=2, rejected=1, now=stamp(NOW))
     (first, second) = store.listing(BOT)
     assert first.body["claim"] == "The lab uses arXiv ids" and first.state == "open"
@@ -463,6 +554,7 @@ def test_fact_add_notes_covers_more_than_listings_window_and_only_fact_add(
     never happened, so a retry is wanted, not a free skip)."""
     store = ProposalStore(service.store)
     workspace = str(uuid.uuid4())
+    _registered(service.store, BOT, workspace)
     run = store.start_run(workspace, BOT, "import", "user", None, stamp(NOW))
     facts = [_proposal(f"Fact {n}") for n in range(70)]
     lesson = Proposal("lesson_add", _lesson("Case"), (), "why")
@@ -471,7 +563,7 @@ def test_fact_add_notes_covers_more_than_listings_window_and_only_fact_add(
 
     decisions = store.fact_add_notes(BOT)
     assert len(decisions) == 70  # every fact_add, past listing's 60-open window
-    assert {d.op for d in decisions} == {"fact_add"}  # the lesson_add is left out
+    assert {d.op for d in decisions} == {"fact_add"}
 
     store.decide(decisions[0].proposal_id, expected="open", state="rejected", now=stamp(NOW))
     store.decide(decisions[1].proposal_id, expected="open", state="applied", now=stamp(NOW))
@@ -479,6 +571,65 @@ def test_fact_add_notes_covers_more_than_listings_window_and_only_fact_add(
     after = store.fact_add_notes(BOT)
     assert len(after) == 69  # open, rejected and applied all still count; the stale one does not
     assert {d.state for d in after} == {"open", "rejected", "applied"}
+
+
+def test_a_removed_bot_gets_no_run_and_no_proposal(service: BotService) -> None:
+    bot = _bot(service)
+    store = ProposalStore(service.store)
+    who = (bot["workspace_id"], bot["bot_id"])
+    run = store.start_run(*who, "dream", "user", None, stamp(NOW))
+    service.remove(bot["bot_id"], bot["state_revision"])
+    for proposals in ([_proposal()], []):  # with none, the caller still learns the run is gone
+        with pytest.raises(ProposalError, match="not_found"):
+            store.add(run, proposals, stamp(NOW))
+    with pytest.raises(ProposalError, match="not_found"):
+        store.start_run(*who, "dream", "user", None, stamp(NOW))
+    with service.store._connection() as connection:
+        for table in ("bot_proposals", "bot_runs"):
+            assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("scored", [False, True])
+def test_a_rejected_retirement_wakes_a_lesson_for_sixty_days(
+    service: BotService, monkeypatch: pytest.MonkeyPatch, scored: bool
+) -> None:
+    monkeypatch.setattr(bot_proposals, "MAX_RUNS_PER_BOT", 1)
+    monkeypatch.setattr(bot_proposals, "MAX_DECIDED_PER_BOT", 1)
+    store = ProposalStore(service.store)
+    workspace = str(uuid.uuid4())
+    _registered(service.store, BOT, workspace)
+    item = _item(_lesson("Case"), creator=creator_for(BOT), created="2026-01-01T00:00:00.000Z")
+    memory_id = item.fields.id
+    if scored:  # judged harmful more often than helpful
+        with service.store._connection(write=True) as connection:
+            connection.execute(
+                "INSERT INTO bot_lesson_stats VALUES (?,?,?,6,1,4,?)",
+                (workspace, memory_id, BOT, stamp(NOW)),
+            )
+
+    def proposed(now: datetime) -> list[Proposal]:
+        stats = store.stats(workspace, BOT)
+        records = views([item], BOT, with_profile=False)
+        return dormant_retirements(records, {memory_id: item}, stats, now, open_targets=())
+
+    (retire,) = proposed(NOW)
+    run = store.start_run(workspace, BOT, "dream", "auto", None, stamp(NOW))
+    store.add(run, [retire], stamp(NOW))
+    store.finish_run(run.run_id, reason="", episodes=1, proposed=1, rejected=0, now=stamp(NOW))
+    (stored,) = store.listing(BOT)
+    store.decide(stored.proposal_id, expected="open", state="rejected", now=stamp(NOW))
+    for n in range(1, 4):  # newer runs and decisions push the old ones past the limits
+        later = store.start_run(workspace, BOT, "dream", "auto", None, _at(n))
+        store.add(later, [_proposal(f"Fact {n}")], _at(n))
+        store.finish_run(later.run_id, reason="", episodes=1, proposed=1, rejected=0, now=_at(n))
+        (fact,) = (p for p in store.listing(BOT) if p.state == "open")
+        store.decide(fact.proposal_id, expected="open", state="rejected", now=_at(n))
+
+    assert compose([item], BOT, store.stats(workspace, BOT), NOW).lesson_ids == (memory_id,)
+    last = NOW + timedelta(days=DORMANT_DAYS)
+    assert proposed(last) == []
+    assert not dormant(item, store.stats(workspace, BOT)[memory_id], last)
+    assert [p.target_id for p in proposed(last + timedelta(seconds=1))] == [memory_id]
 
 
 def _recorded(
@@ -594,9 +745,6 @@ def test_a_score_counts_once_per_lesson_and_kept_episode(
     assert store.stats(workspace, BOT)[lesson] == LessonStat(2, 1, 1, second.finished_at)
 
 
-# --- applying
-
-
 class _Bots:
     def __init__(self, workspace_id: str) -> None:
         self.workspace_id = workspace_id
@@ -609,6 +757,7 @@ def _learning(
     harness: Harness, tmp_path: Path, *, tasks: set[asyncio.Task[Any]] | None = None
 ) -> BotLearning:
     harness.spaces.spaces[harness.wid].persistent = True
+    _registered(harness.store, BOT, harness.wid)
     return BotLearning(
         harness.store,
         cast(Any, harness.spaces),
@@ -782,7 +931,7 @@ async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
         own_reads.append(session_id)
         return frozenset({"viki_x"})
 
-    assert learning.fence(SESSION, mcp_off=mcp_off, own=own) is None  # no Bot owns it
+    assert learning.fence(SESSION, mcp_off=mcp_off, own=own) is None
     assert own_reads == []
 
     info = SessionInfo(BOT, harness.wid, "main")
@@ -793,7 +942,7 @@ async def test_the_fence_gates_mcp_by_the_sessions_bot_and_its_own_servers(
     assert await fence.gate(_hook_input("mcp__viki_x__search"), "t1", context) == {}
     denied = cast(dict[str, Any], await fence.gate(_hook_input("mcp__notes__x"), "t2", context))
     assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_MCP_ALL
-    assert asked == [BOT]  # by the Bot's id, at the call
+    assert asked == [BOT]
 
 
 async def test_a_session_with_a_task_row_gets_the_card_run_fence(
@@ -817,7 +966,7 @@ async def test_a_session_with_a_task_row_gets_the_card_run_fence(
             "session_id": SESSION,
         },
     )
-    assert await fence.fence(call, "t1", context) == {}  # no card run yet
+    assert await fence.fence(call, "t1", context) == {}
     with harness.store._connection(write=True) as connection:
         connection.execute(
             "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
@@ -840,7 +989,7 @@ async def test_a_session_with_a_task_row_gets_the_card_run_fence(
         )
     denied = cast(dict[str, Any], await fence.fence(call, "t2", context))
     assert denied["hookSpecificOutput"]["permissionDecisionReason"] == MSG_CARD_RUN
-    assert not learning.episodes.tainted(SESSION)  # the fence marked nothing
+    assert not learning.episodes.tainted(SESSION)
     other = str(uuid.uuid4())
     elsewhere = SessionInfo(BOT, str(uuid.uuid4()), "main")
     learning.episodes.mark_tainted(str(uuid.uuid4()), elsewhere, "web", stamp(NOW))
@@ -869,11 +1018,15 @@ def test_a_session_whose_own_servers_cannot_be_read_gets_no_fence(
 
 def _open(learning: BotLearning, harness: Harness, proposal: Proposal) -> str:
     run = learning.proposals.start_run(harness.wid, BOT, "dream", "user", None, stamp(NOW))
+    before = {s.proposal_id for s in learning.proposals.listing(BOT)}
     learning.proposals.add(run, [proposal], stamp(NOW))
-    return next(s.proposal_id for s in learning.proposals.listing(BOT) if s.state == "open")
+    (opened,) = {s.proposal_id for s in learning.proposals.listing(BOT)} - before
+    return opened
 
 
-async def test_an_approved_lesson_is_written_approved_and_can_be_undone(tmp_path: Path) -> None:
+async def test_an_approved_lesson_is_written_approved_and_can_be_undone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     harness = _harness(tmp_path, "ordinary")
     learning = _learning(harness, tmp_path)
     claim = _lesson("Quoting a paper's number")
@@ -886,6 +1039,11 @@ async def test_an_approved_lesson_is_written_approved_and_can_be_undone(tmp_path
     assert record.fields.sources == (SessionSource(SESSION),)
     assert harness.states() == {memory_id: "active"}
     assert "Quoting a paper" in learning.recall_text(harness.wid, BOT, SESSION)
+    assert learning._recalled[SESSION] == (memory_id,)
+    with monkeypatch.context() as patch:  # a start that gets no lesson used none
+        patch.setattr(learning.proposals, "stats", Mock(side_effect=StateError("busy")))
+        assert learning.recall_text(harness.wid, BOT, SESSION) == ""
+    assert SESSION not in learning._recalled
     with pytest.raises(LearningError, match="conflict"):
         await learning.apply(proposal_id)
 
@@ -1092,6 +1250,20 @@ async def test_a_mismatched_or_ambiguous_result_refuses_retry(
     assert (tree(harness.root), tree(learning.data_dir)) == before
 
 
+async def test_undo_of_a_record_changed_by_hand_says_so(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    proposal_id = _open(learning, harness, _proposal())
+    assert await learning.apply(proposal_id) == "applied"
+    ref = f"memory/{result_id(proposal_id)}.md"
+    harness.write(ref, (harness.root / ref).read_bytes() + b"One more line.\n")
+    before = tree(harness.root)
+    with pytest.raises(LearningError, match="record_changed"):
+        await learning.undo(proposal_id)
+    assert learning.proposals.get(proposal_id).state == "applied"
+    assert tree(harness.root) == before
+
+
 async def test_undo_refuses_a_duplicate_result_in_a_partial_vault_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1104,7 +1276,7 @@ async def test_undo_refuses_a_duplicate_result_in_a_partial_vault_scan(
     harness.write(f"memory/{memory_id}.md", path.read_bytes())
     before = tree(harness.root), tree(learning.data_dir)
     monkeypatch.setattr(vault_module, "MAX_ENTRIES", 0)
-    with pytest.raises(LearningError, match="conflict"):
+    with pytest.raises(LearningError, match="record_changed"):
         await learning.undo(proposal_id)
     assert learning.proposals.get(proposal_id).state == "applied"
     assert (tree(harness.root), tree(learning.data_dir)) == before
@@ -1135,7 +1307,7 @@ def test_recall_takes_owner_records_from_the_vault_only(tmp_path: Path) -> None:
         _item("The owner speaks English", creator=None),
         _item("The team uses a shared folder", creator=creator_for(BOT)),
     )
-    learning.app_records = cast(Any, SimpleNamespace(list=lambda _: SimpleNamespace(items=app)))
+    learning.app_records = cast(Any, SimpleNamespace(complete=lambda _: app))
     text = learning.recall_text(harness.wid, BOT, SESSION)
     assert "Spanish" in text and "shared folder" in text and "English" not in text
 
@@ -1207,6 +1379,7 @@ def test_open_lists_every_bots_open_proposals(tmp_path: Path) -> None:
     learning = _learning(harness, tmp_path)
     _open(learning, harness, _proposal())
     other, elsewhere, unlinked = (str(uuid.uuid4()) for _ in range(3))
+    _registered(harness.store, other, harness.wid)
     run = learning.proposals.start_run(harness.wid, other, "reflect", "user", None, stamp(NOW))
     learning.proposals.add(
         run, [Proposal("fact_add", "Second", (Evidence("e", unlinked, "other"),), "w")], stamp(NOW)
@@ -1295,6 +1468,77 @@ async def test_more_than_forty_earlier_files_import_over_two_calls(tmp_path: Pat
     }
 
 
+async def test_an_import_past_the_open_limit_says_so_and_offers_the_rest_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bot_proposals, "MAX_OPEN_PER_BOT", 3)
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    for n in range(5):
+        harness.write(f"bot-memory/{BOT}/f{n}.md", f"Earlier note topic{n} detail{n}\n".encode())
+
+    first = _finished(learning, learning.import_legacy(BOT))
+    assert (first.state, first.reason) == ("failed", "proposals_full")
+    assert (first.proposed, first.rejected) == (3, 0)
+    for stored in learning.proposals.listing(BOT):
+        await learning.reject(stored.proposal_id)
+    second = _finished(learning, learning.import_legacy(BOT))
+    assert (second.state, second.proposed, second.rejected) == ("done", 2, 0)
+
+
+def test_an_import_keeps_notes_that_differ_only_in_a_number(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    for name, price in (("a", "5000"), ("b", "6000"), ("c", "５０００")):
+        harness.write(f"bot-memory/{BOT}/{name}.md", f"Ticket price: {price} yen\n".encode())
+    run = _finished(learning, learning.import_legacy(BOT))
+    assert (run.proposed, run.rejected) == (2, 1)
+    assert {s.body["claim"] for s in learning.proposals.listing(BOT)} == {
+        "Ticket price: 5000 yen",
+        "Ticket price: 6000 yen",
+    }
+
+
+async def test_an_imported_note_is_never_too_long_to_apply_or_correct(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    for name, lines in (("fits", 186), ("long", 187)):
+        text = "\n".join(f"{name} {n}" for n in range(lines))
+        harness.write(f"bot-memory/{BOT}/{name}.md", text.encode())
+    run = _finished(learning, learning.import_legacy(BOT))
+    assert (run.proposed, run.rejected) == (1, 1)
+    (proposal,) = learning.proposals.listing(BOT)
+    assert proposal.body["claim"].startswith("fits 0\n")
+    assert await learning.apply(proposal.proposal_id) == "applied"
+    (item,) = learning.records(harness.wid)
+    corrected = Proposal(
+        "record_supersede",
+        "Shorter now",
+        (Evidence("e", SESSION, "q"),),
+        "w",
+        item.fields.id,
+        item.sha256,
+        item.claim,
+    )
+    # The old record keeps its text and gains a field.
+    assert await learning.apply(_open(learning, harness, corrected)) == "applied"
+
+
+def test_an_import_that_fails_ends_its_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    harness.write(f"bot-memory/{BOT}/tea.md", b"Prefers tea\n")
+
+    def refuse(*_: Any) -> int:
+        raise ProposalError("unavailable")
+
+    monkeypatch.setattr(learning.proposals, "add", refuse)
+    with pytest.raises(ProposalError, match="unavailable"):
+        learning.import_legacy(BOT)
+    (run,) = learning.proposals.runs(BOT)
+    assert (run.state, run.reason, run.proposed) == ("failed", "internal", 0)
+
+
 async def test_a_rejected_import_is_not_re_proposed(tmp_path: Path) -> None:
     """F1: a file whose proposal the owner rejected stays rejected on a later import - its ref
     is noted, so the file is skipped before it can spend any of the read budget."""
@@ -1356,7 +1600,7 @@ async def test_more_than_sixty_open_files_are_never_duplicated(tmp_path: Path) -
     third = _finished(learning, learning.import_legacy(BOT))
     assert (third.proposed, third.rejected) == (0, 0)  # every file is already noted
     after = [s.body["notes"][0]["note"] for s in learning.proposals.fact_add_notes(BOT)]
-    assert sorted(after) == sorted(before)  # no duplicates
+    assert sorted(after) == sorted(before)
 
 
 async def test_file_401_becomes_reachable_once_earlier_files_are_noted(tmp_path: Path) -> None:
@@ -1371,7 +1615,7 @@ async def test_file_401_becomes_reachable_once_earlier_files_are_noted(tmp_path:
     harness.write(f"{folder}/f400.md", b"Earlier note about a wholly different later topic\n")
 
     first = _finished(learning, learning.import_legacy(BOT))
-    assert (first.proposed, first.rejected) == (1, 399)  # f400 is never reached this call
+    assert (first.proposed, first.rejected) == (1, 399)
     first_notes = {s.body["notes"][0]["note"] for s in learning.proposals.fact_add_notes(BOT)}
     assert first_notes == {f"{folder}/f000.md"}
 
@@ -1397,7 +1641,7 @@ async def test_approved_files_are_noted_so_later_files_stay_reachable(
     for n in range(15):
         harness.write(f"{folder}/f{n:02d}.md", f"Earlier note topic{n} detail{n}\n".encode())
 
-    for _ in range(2):  # two imports, every proposal approved
+    for _ in range(2):
         run = _finished(learning, learning.import_legacy(BOT))
         assert run.proposed == 5
         for stored in [s for s in learning.proposals.listing(BOT) if s.state == "open"]:
@@ -1499,7 +1743,16 @@ def _proven_lesson(
     offered: list[tuple[str, str, str, list[str]]] = []
 
     class _Skills:
-        def create(self, workspace_id: str, text: str, trigger: str, sessions: list[str]) -> None:
+        def create(
+            self,
+            workspace_id: str,
+            text: str,
+            trigger: str,
+            sessions: list[str],
+            *,
+            new_only: bool,
+        ) -> None:
+            assert new_only  # a skill the user edited and applied is never offered over
             offered.append((workspace_id, text, trigger, sessions))
 
     learning.skills = cast(Any, _Skills())
@@ -1523,11 +1776,27 @@ def _scored(
         connection.execute("UPDATE bot_lesson_stats SET uses=10 WHERE memory_id=?", (memory_id,))
 
 
+@pytest.mark.parametrize(
+    ("trigger", "described"),
+    [
+        ("Writing a file under C:\\tmp", "Writing a file under C:/tmp"),
+        ("Text with --- in it", "Text with - in it"),
+    ],
+)
+def test_a_trigger_the_skill_reader_refuses_as_written_is_still_offered(
+    trigger: str, described: str
+) -> None:
+    lesson = lesson_body.Lesson(trigger=trigger, action="Do it.", examples=())
+    text = skill_text("abcdef0123", lesson, "Research")
+    assert parse_skill_text(text).description.startswith(described)
+    assert f"# {trigger}\n" in text
+
+
 def test_a_proven_lesson_is_offered_as_an_installable_skill(tmp_path: Path) -> None:
     harness, learning, memory_id, text, offered = _proven_lesson(tmp_path)
     head = parse_skill_text(text)
     assert head.name == f"lesson-{memory_id[:8]}" and "Research" in head.description
-    assert learning.offer_skills(harness.wid, BOT, "Research") == 0  # not used yet
+    assert learning.offer_skills(harness.wid, BOT, "Research") == 0
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
     _scored(harness, memory_id, [("helpful", first)] * 2 + [("helpful", second)] * 2)
     _scored(harness, memory_id, [("harmful", first)], start=10)
@@ -1655,3 +1924,191 @@ async def test_verifier_holds_just_its_card_until_the_check_ends(
     with harness.store._connection(write=True) as db:
         assert set_live(db, run["run_id"], False, stamp(NOW))
     assert await write(other, "kanban/card.md") is None
+
+
+async def test_a_large_vault_leaves_a_bot_its_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    proposal = _open(learning, harness, _proposal(_lesson("Quoting a paper"), "lesson_add"))
+    assert await learning.apply(proposal) == "applied"
+    for index in range(4):
+        harness.write(f"10-projects/n{index}.md", b"note\n")
+    monkeypatch.setattr(vault_module, "MAX_ENTRIES", 3)
+
+    assert "Quoting a paper" in learning.recall_text(harness.wid, BOT, SESSION)
+
+
+@pytest.mark.parametrize("store", ["memories", "app_records"])
+def test_a_cut_record_listing_is_reported_as_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: str
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _with_app_records(harness, tmp_path)
+    learning.data_dir.joinpath("bot-records", harness.wid, "memory").mkdir(parents=True)
+    folder = {
+        "memories": harness.root / "memory",
+        "app_records": learning.data_dir / "bot-records" / harness.wid / "memory",
+    }[store]
+    for index in range(2):
+        (folder / f"n{index}.md").write_bytes(b"note\n")
+    assert learning.overview(BOT)["records_readable"] is True
+    monkeypatch.setattr(vault_module, "MAX_ENTRIES", 1)
+
+    assert learning.overview(BOT)["records_readable"] is False
+    assert learning.recall_text(harness.wid, BOT, SESSION) == ""
+
+
+# --- Clear on an open chat, cut decisions and concurrent imports
+
+
+@pytest.mark.parametrize("tool", ["WebSearch", "mcp__notes__search"])
+async def test_clear_reaches_an_open_chat_and_its_next_outside_read_is_marked(
+    service: BotService, tmp_path: Path, tool: str
+) -> None:
+    bot = _bot(service)
+    sid = _owned_chat(service, bot)
+    tasks: set[asyncio.Task[Any]] = set()
+    learning = BotLearning(
+        service.store,
+        service.workspaces,
+        service,
+        cast(Any, None),
+        cast(Any, None),
+        tmp_path / "data",
+        tasks=tasks,
+    )
+    fence = learning.fence(
+        sid, mcp_off=lambda _b: McpOff(all=False, names=frozenset()), own=lambda _s: frozenset()
+    )
+    assert fence is not None
+    hook = fence.gate if tool.startswith("mcp__") else fence.observe
+    context = cast(HookContext, {"signal": None})
+
+    async def turn(used: str) -> None:
+        learning.observe(sid, _envelope("turn.started"))
+        if used == tool:
+            await hook(_hook_input(tool), "t", context)
+            assert learning.episodes.tainted(sid)  # stored before the call runs
+        learning.observe(sid, _envelope("tool.started", tool=used))
+        learning.observe(sid, _envelope("turn.done", status="success"))
+        await asyncio.gather(*tasks)
+
+    await turn(tool)
+    assert fence.is_tainted()
+    assert learning.untaint(sid)
+    assert not fence.is_tainted()
+    await turn("Read")
+    assert not learning.episodes.tainted(sid)
+    assert len(learning.episodes.episodes(bot["bot_id"], limit=10)) == 2
+    await turn(tool)
+    assert learning.episodes.tainted(sid)
+
+
+async def test_a_mark_the_store_refused_is_tried_again_at_the_next_read(
+    service: BotService, tmp_path: Path
+) -> None:
+    marks: list[str] = []
+
+    def mark(source: str) -> None:
+        marks.append(source)
+        if len(marks) == 1:
+            raise StateError("busy")
+
+    fence = WriteFence(
+        FenceRoots(cwd=tmp_path, vault=tmp_path, app_memory=tmp_path / "data"),
+        tainted=lambda: False,
+        mark=mark,
+        mcp_off=lambda: McpOff(all=False, names=frozenset()),
+        own=frozenset(),
+    )
+    context = cast(HookContext, {"signal": None})
+    for call in ("t1", "t2", "t3"):
+        await fence.observe(_hook_input("WebSearch"), call, context)
+        assert fence.is_tainted()
+    assert marks == ["web", "web"]
+
+
+def _correction(harness: Harness, claim: str = "Prefers green tea") -> tuple[str, Proposal]:
+    target = str(uuid.uuid4())
+    fields = Fields(target, "assistant", "vault", "approved", CREATED, creator=creator_for(BOT))
+    revision = harness.write(f"memory/{target}.md", compose_record(fields, "Prefers tea").encode())
+    evidence = (Evidence("e", SESSION, "q"),)
+    return target, Proposal("record_supersede", claim, evidence, "w", target, revision, "old")
+
+
+@pytest.mark.parametrize("same", [True, False])
+async def test_apply_again_finishes_only_its_own_cut_correction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same: bool
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    target, fix = _correction(harness)
+    proposal = _open(learning, harness, fix)
+    real, saves = harness.service._save, 0
+
+    async def second_save_fails(*args: Any, **kwargs: Any) -> Any:
+        nonlocal saves
+        saves += 1
+        if saves == 2:
+            raise MemoryServiceError("unavailable")
+        return await real(*args, **kwargs)
+
+    with monkeypatch.context() as cut:
+        cut.setattr(harness.service, "_save", second_save_fails)
+        with pytest.raises(LearningError, match="unavailable"):
+            await learning.apply(proposal)
+    assert learning.proposals.get(proposal).state == "open"
+    if not same:
+        other = replace(fix, claim="Prefers black tea")
+        assert await learning.apply(_open(learning, harness, other)) == "stale"
+        return
+    assert await learning.apply(proposal) == "applied"
+    result = learning.proposals.get(proposal).result_id
+    retired = harness.parsed(target).fields
+    assert (retired.status, retired.retired_by) == ("retired", result)
+
+
+async def test_undo_of_an_addition_corrected_later_is_refused(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    first = _open(learning, harness, _proposal("The lab uses arXiv ids"))
+    assert await learning.apply(first) == "applied"
+    target = result_id(first)
+    item = next(i for i in learning.records(harness.wid) if i.fields.id == target)
+    fix = Proposal(
+        "record_supersede",
+        "The lab uses arXiv ids with versions",
+        (Evidence("e", SESSION, "q"),),
+        "w",
+        target,
+        item.sha256,
+        item.claim,
+    )
+    assert await learning.apply(_open(learning, harness, fix)) == "applied"
+    with pytest.raises(LearningError, match="corrected"):
+        await learning.undo(first)
+    assert learning.proposals.get(first).state == "applied"
+
+
+def test_two_imports_at_once_offer_each_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    harness.write(f"bot-memory/{BOT}/one.md", b"The lab uses arXiv ids\n")
+    real = learning.proposals.start_run
+    second = threading.Thread(target=learning.import_legacy, args=(BOT,))
+
+    def start(*args: Any) -> Any:
+        if second.ident is None:
+            # The first import has read what was offered and has not added its own yet.
+            second.start()
+            second.join(0.5)
+        return real(*args)
+
+    monkeypatch.setattr(learning.proposals, "start_run", start)
+    learning.import_legacy(BOT)
+    second.join(30)
+    assert len(learning.proposals.listing(BOT)) == 1

@@ -201,7 +201,6 @@ function markdown(): string {
   return (screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement).value;
 }
 
-/** The Agents view with an unsaved rename of its one profile. */
 async function dirtyAgents(): Promise<void> {
   await click(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
@@ -288,28 +287,23 @@ test("every other way out of a dirty Agents view asks, and a cancel keeps the ed
   await settled();
   await dirtyAgents();
 
-  // Ctrl+,
   await act(async () => {
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
   });
-  // an app-menu command
   await click(screen.getByRole("button", { name: "App menu" }));
   await click(screen.getByRole("menuitem", { name: /Data locations/ }));
-  // the sidebar Chat destination
   await click(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
       "button",
       { name: "Chat" },
     ),
   );
-  // the sidebar Vault destination
   await click(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
       "button",
       { name: "Vault" },
     ),
   );
-  // a palette hit
   await act(async () => {
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   });

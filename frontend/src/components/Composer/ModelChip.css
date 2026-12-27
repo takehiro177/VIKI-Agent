@@ -182,18 +182,11 @@
   outline-offset: 2px;
 }
 
-/* S (below 800px): the chip is the one control in the pill whose width is another
-   program's to decide — the label comes from the CLI — so it truncates at 110px and the rest of
-   the row keeps its space. Visual only: the button's text node is still the whole label, so its
-   accessible name and the menu it opens are unchanged. */
+/* S (below 800px): the label comes from the CLI, so it truncates sooner and the rest of the row
+   keeps its space. */
 @media not all and (min-width: 800px) {
   .model-chip {
-    display: inline-block;
     max-width: 110px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    vertical-align: middle;
   }
 }
 

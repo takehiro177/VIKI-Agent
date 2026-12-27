@@ -188,7 +188,7 @@ def test_installed_cli_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert config.installed_cli("darwin", mac_env) == brew_arm
     native_mac = _exe(mac_home / ".local" / "bin" / "claude")
     assert config.installed_cli("darwin", mac_env) == native_mac
-    assert config.installed_cli("darwin", {}) == brew_arm  # HOME unset: Homebrew still answers
+    assert config.installed_cli("darwin", {}) == brew_arm
 
     # linux: ~/.local/bin/claude only, then PATH.
     linux_home = tmp_path / "linux-home"
@@ -257,7 +257,7 @@ def test_the_sdk_copy_counts_only_in_a_source_checkout(
     monkeypatch.setattr(config, "_SOURCE_CHECKOUT", False)
     cfg = config.load(env)
     assert cfg.cli_source != "bundled"
-    assert (cfg.cli, cfg.cli_problem) == (None, "not_found")  # nothing installed in this env
+    assert (cfg.cli, cfg.cli_problem) == (None, "not_found")
 
 
 def test_a_broken_override_never_falls_back(
@@ -428,6 +428,9 @@ def test_billing_preflight_is_clear_for_plain_settings(tmp_path: Path) -> None:
         "DISABLE_TELEMETRY": "1",
         "ANTHROPIC_MODEL": "opus",
         "ANTHROPIC_DEFAULT_OPUS_MODEL": "x",
+        "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1",
+        "CLAUDE_CODE_USE_NATIVE_FILE_SEARCH": "1",
+        "CLAUDE_CODE_USE_COWORK_PLUGINS": "1",
     }
     (cfg.claude_home / "settings.json").write_text(
         json.dumps({"permissions": {"defaultMode": "auto"}, "env": plain}), encoding="utf-8"

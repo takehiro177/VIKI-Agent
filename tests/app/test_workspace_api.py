@@ -35,6 +35,7 @@ from tests.app.test_workspaces import (
 )
 from tests.profiles.test_profile_launch_api import HANG_GUARD_S
 from tests.test_server import BEARER, ORIGIN, _p1_app
+from tests.vaults.test_vault_restore import live_operation_row
 from tests.vaults.test_vault_storage import RESOURCES, _dying_mkdir, snapshot
 from viki_agent import __main__ as launcher
 from viki_agent import vault_storage
@@ -551,6 +552,50 @@ def test_a_store_refusal_is_typed_and_a_constraint_is_the_caller_s(
         assert answer.json()["error"]["code"] == code
 
 
+def test_an_unfinished_save_refuses_a_registration_change_under_its_own_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    created = client.post(
+        "/api/v2/vaults/create", headers=MUTATION, json={"command_id": COMMAND, "name": "Vault"}
+    ).json()["workspace"]
+    project = tmp_path / "project"
+    project.mkdir()
+    live_operation_row(service, created["workspace_id"])
+
+    def refused() -> list[tuple[int, str]]:
+        return [
+            _refusal(answer)
+            for answer in (
+                client.patch(
+                    f"/api/v2/vaults/{created['workspace_id']}/policy",
+                    headers=MUTATION,
+                    json={
+                        "command_id": str(uuid.uuid4()),
+                        "expected_policy_revision": created["policy_revision"],
+                        "policy": "protected",
+                        "acknowledged": [],
+                    },
+                ),
+                client.post(
+                    "/api/v2/workspaces/code",
+                    headers=MUTATION,
+                    json={"command_id": OTHER_COMMAND, "path": str(project)},
+                ),
+            )
+        ]
+
+    assert refused() == [(409, "unfinished_save")] * 2
+
+    # A store that needs recovery itself keeps its code: no vault's Recovery can help it.
+    def damaged(*_args: Any, **_kwargs: Any) -> Any:
+        raise StateError("recovery_required")
+
+    monkeypatch.setattr(service, "list", damaged)
+    assert refused() == [(503, "recovery_required")] * 2
+
+
 def test_a_file_at_the_destination_answers_409_not_500(tmp_path: Path) -> None:
     app, _ = app_at(tmp_path)
     client = TestClient(app, base_url=BASE)
@@ -568,7 +613,7 @@ def test_a_file_at_the_destination_answers_409_not_500(tmp_path: Path) -> None:
         "message": answer.json()["error"]["message"],
         "hint": "open_existing",
     }
-    assert "Taken" not in answer.text  # no path, no traceback
+    assert "Taken" not in answer.text
 
 
 def test_select_reports_the_selection_the_store_holds(
@@ -725,7 +770,6 @@ def test_a_field_of_the_wrong_type_is_a_malformed_body_not_a_domain_refusal(
         answer = client.request(method, path, headers=MUTATION, json=payload)
         assert answer.status_code == 400, (path, payload, answer.text)
         assert answer.json()["error"]["code"] == "invalid_body", (path, payload)
-    # A well-formed request the service refuses keeps its domain code.
     stale = client.patch(
         policy, headers=MUTATION, json={**good_policy, "expected_policy_revision": 7}
     )
@@ -770,8 +814,6 @@ def test_starter_identity_reads_settings_and_falls_back_when_unreadable() -> Non
     unreadable = cast(SettingsService, SimpleNamespace(read=_refused))
     assert launcher._starter_identity(unreadable) == ("VIKI", "")
 
-
-# --- the folder picker and removing a code folder ---------------------------------------------
 
 PICK = "/api/v2/folders/pick"
 PICK_BODY = {"multiple": True, "title": "Choose folders"}
@@ -1016,7 +1058,7 @@ def test_remove_drops_only_a_free_code_folder_s_registration(
     selected = opened("/api/v2/workspaces/code", "selected")
     service.set_policy(str(uuid.uuid4()), selected, 1, "ordinary", [])
     store.select_workspace(selected)  # a code selection an earlier version stored
-    assert remove(selected).status_code == 200  # the selection goes with its row
+    assert remove(selected).status_code == 200
     assert not any(row["active"] for row in store.list_workspaces())
     selected = opened("/api/v2/workspaces/code", "selected-again")
 
@@ -1253,6 +1295,7 @@ def test_policy_change_checks_the_inspected_bytes(tmp_path: Path) -> None:
     [
         ("project_busy", 409),
         ("protected_moved", 403),
+        ("protected_nested", 409),
         ("protected_unresolved", 403),
         ("protected_recreated", 409),
         ("stale_inspection", 409),

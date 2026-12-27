@@ -21,7 +21,7 @@ See where VIKI keeps your data, export or back up your vault, and reset the app 
 
 With **Bots work on their own** enabled for a trusted project and a command saved under **Prove and merge**, VIKI Agent can push a commit that Verifier proved, open a pull request and merge it without asking you. A push to a public repository makes the changes public. Without a saved command, you decide when to merge.
 
-Claude Code keeps transcripts under `~/.claude/projects/`. Codex stores chats started in
+Claude Code keeps transcripts under `~/.claude/projects/`, or in the folder of the Claude account a chat runs on. Codex stores chats started in
 VIKI Agent under `codex/` in the app data folder.
 
 The app keeps its own data folder for each platform. Open **Data locations** in the App menu to see the exact paths on your computer.
@@ -42,8 +42,8 @@ Select **Restore into a new folder** to bring a backup back. It registers the co
 
 In the same Data view, open **Export** and choose **Diagnostics** or **Settings**. Then pick what to include, such as **Folder paths**, **Identity**, or **Recent log lines**.
 
-Inspect the file yourself before you share it with anyone. **Import settings** only previews the incoming values; you still choose what to apply.
+Inspect the file yourself before you share it with anyone. The **Import** panel only previews the incoming values; nothing changes until you select **Apply**.
 
 ## Reset
 
-In **Data**, **Reset** clears only the categories you select. Resetting settings removes saved model connections and their API keys. It keeps permission modes, Never send rules, the send level, hidden previews, Decision permissions and limits, and paused routines. Bots keep their limits, automation choices, requirements to ask first and list of disabled servers. Resetting **Send history** removes the affected Bot thread groupings and releases their Bot worktrees, even with cleanup off. Type RESET to confirm, since this cannot be undone. Your chat transcripts and every vault stay untouched.
+In **Data**, **Reset** clears only the categories you select. Resetting settings removes saved model connections and their API keys. It keeps permission modes, your Claude accounts and where each is used, the choice about other sign-in methods, whether idle worktrees are cleaned up, Never send rules, the send level, hidden previews, what Decision watches, its permissions and limits, the agent for worker chats, and paused routines. Bots keep the agent they run on, their limits, automation choices, requirements to ask first and list of disabled servers. Resetting **Send history** removes the affected Bot thread groupings and releases their Bot worktrees, even with cleanup off. Type RESET to confirm, since this cannot be undone. Your chat transcripts and every vault stay untouched.

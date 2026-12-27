@@ -24,6 +24,7 @@ from viki_agent import winproc
 from viki_agent.code.code_files import CodeError, CodeFiles
 from viki_agent.code.code_git import HARDENING, CodeGit
 from viki_agent.code.code_integration import CheckResult, CodeIntegration, PushResult
+from viki_agent.code.code_remote import tracking_oid
 from viki_agent.storage import SessionStore
 from viki_agent.vaults import vault_mutation
 from viki_agent.vaults.vault_mutation import MutationCoordinator
@@ -178,9 +179,6 @@ def _count_git(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...
     return calls
 
 
-# --- integrate ----------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_integrate_fast_forwards_the_folder_to_the_reviewed_head(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -193,8 +191,20 @@ async def test_integrate_fast_forwards_the_folder_to_the_reviewed_head(tmp_path:
     assert _git(rig.folder, "symbolic-ref", "HEAD").strip() == "refs/heads/main"
     assert (rig.folder / "a.txt").read_text(encoding="utf-8") == "worktree 2\n"
     assert _git(rig.folder, "status", "--porcelain") == ""
-    assert _head(path) == head  # the worktree is untouched
+    assert _head(path) == head
     assert _git(path, "symbolic-ref", "HEAD").strip() == f"refs/heads/{BRANCH}"
+
+
+@needs_git
+async def test_a_squash_in_the_users_merge_options_still_fast_forwards(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _, path = rig.worktree()
+    _git(rig.folder, "config", "branch.main.mergeOptions", "--squash")
+
+    assert await rig.integrate() == _head(path)
+
+    assert _head(rig.folder) == _head(path)
+    assert _git(rig.folder, "status", "--porcelain") == ""
 
 
 @needs_git
@@ -350,9 +360,6 @@ async def test_a_busy_session_in_the_folder_is_checkout_busy(tmp_path: Path) -> 
     assert await rig.integrate() == _head(path)
 
 
-# --- a protected vault inside the folder ------------------------------------------------------
-
-
 def _tree(root: Path) -> list[tuple[str, bytes | None]]:
     return sorted(
         (path.relative_to(root).as_posix(), None if path.is_dir() else path.read_bytes())
@@ -455,9 +462,6 @@ async def test_a_folder_whose_id_cannot_be_read_refuses_the_integrate(
     assert not (rig.folder / "docs" / "n.md").exists()
 
 
-# --- push ---------------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_push_a_new_branch_and_then_a_fast_forward(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -469,6 +473,65 @@ async def test_push_a_new_branch_and_then_a_fast_forward(tmp_path: Path) -> None
     second = _more(rig.folder, "b.txt", "beta\n")
     assert await rig.push() == PushResult("pushed", second)
     assert _remote_head(bare) == second
+
+
+def _single_branch(rig: Rig) -> None:
+    """The fetch refspec `git clone --depth 1` or `--single-branch` leaves: `main` alone."""
+    refspec = "+refs/heads/main:refs/remotes/origin/main"
+    _git(rig.folder, "config", "remote.origin.fetch", refspec)
+
+
+@needs_git
+async def test_a_push_in_a_single_branch_clone_leaves_the_branchs_tracking_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    rig.origin()
+    _single_branch(rig)
+    _, path = rig.worktree()
+    assert tracking_oid(rig.git, rig.folder, "origin", BRANCH) is None
+
+    first = _head(path)
+    assert await rig.push(branch=BRANCH, head_oid=first) == PushResult("pushed", first)
+    assert tracking_oid(rig.git, rig.folder, "origin", BRANCH) == first
+
+    # A push that landed and then ran out of time counts too.
+    second = _more(path, "b.txt", "beta\n")
+    real = rig.git.git
+
+    def timing_out(root: Path, *args: str, timeout: float = 5.0) -> str:
+        out = real(root, *args, timeout=timeout)
+        if args[0] == "push":
+            raise TimeoutError("push")
+        return out
+
+    monkeypatch.setattr(rig.git, "git", timing_out)
+    assert await rig.push(branch=BRANCH, head_oid=second) == PushResult("pushed", second)
+    assert tracking_oid(rig.git, rig.folder, "origin", BRANCH) == second
+
+
+@needs_git
+async def test_a_landed_push_stays_pushed_when_its_tracking_copy_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(tmp_path)
+    bare = rig.origin()
+    _single_branch(rig)
+    _, path = rig.worktree()
+    real = rig.git.git
+
+    def refusing(root: Path, *args: str, timeout: float = 5.0) -> str:
+        if "update-ref" in args:
+            raise RuntimeError("cannot lock ref")
+        return real(root, *args, timeout=timeout)
+
+    monkeypatch.setattr(rig.git, "git", refusing)
+    with caplog.at_level(logging.WARNING):
+        assert await rig.push(branch=BRANCH, head_oid=_head(path)) == PushResult(
+            "pushed", _head(path)
+        )
+    assert _remote_head(bare, BRANCH) == _head(path)
+    assert "git update-ref failed (RuntimeError)" in caplog.text
 
 
 @needs_git
@@ -557,9 +620,6 @@ async def test_no_origin_and_an_unsupported_remote(tmp_path: Path) -> None:
     assert await _refused(rig.push()) == "remote_unsupported"
 
 
-# --- check (every platform) ---------------------------------------------------------------------
-
-
 @needs_git
 async def test_check_reads_the_remotes_branch(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -577,9 +637,6 @@ async def test_check_reads_the_remotes_branch(tmp_path: Path) -> None:
 
     _git(rig.folder, "remote", "set-url", "origin", str(rig.short / "missing"))
     assert await _refused(check(rig.workspace_id, "origin", "main", later)) == "push_failed"
-
-
-# --- argv and platform --------------------------------------------------------------------------
 
 
 @needs_git
@@ -603,7 +660,10 @@ async def test_no_force_or_skipped_hook_reaches_git(
     assert await rig.push(branch=BRANCH) == PushResult("pushed", head)
 
     assert _remote_head(bare) == head and _remote_head(bare, BRANCH) == head
-    merge = ("merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", head)
+    merge = (
+        *("merge", "--ff-only", "--no-squash"),
+        *("--no-autostash", "--no-overwrite-ignore", head),
+    )
     assert (*HARDENING, *merge) in seen
     push = (*HARDENING, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no")
     assert (*push, "origin", f"{head}:refs/heads/main") in seen

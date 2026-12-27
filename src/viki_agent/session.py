@@ -3,9 +3,9 @@
 `SessionActor`: one chat session — a seq-numbered event log that reconnecting clients replay,
 the turn lifecycle, and the claude process behind it. A new session's process starts eagerly;
 a reopened one starts on the first send (after the live-elsewhere guard); an effort change
-respawns at the next send; a crash is reported and the next send resumes. Nothing respawns
-on its own. Commands for one session run one at a time, so a send never overtakes a start
-that is still opening; interrupts and card answers never wait.
+respawns at the first send with no agent still working; a crash is reported and the next send
+resumes. Nothing respawns on its own. Commands for one session run one at a time, so a send never
+overtakes a start that is still opening; interrupts and card answers never wait.
 
 Replay and recent snapshot content are bounded by stream_state.py; current requests and state
 are projected separately. Older turns come from transcript pages cut off at the fixed `since`.
@@ -13,12 +13,12 @@ Evicted live content is marked omitted rather than silently refilled across that
 
 `SessionManager`: all actors, at most `max_live()` with a live process. Closing a session forgets
 its actor, so reopening it reads the transcript afresh. The browser going away is
-`settle(grace_s)` — every open card is denied (nobody is there to choose) and running turns get
-up to the grace to end on their own — and then, unless a window came back meanwhile,
-`close_all()`: every live session closes with reason browser_gone. A chat the `bind_retain`
-predicate retains is left out of settle: its cards stay open and its turn is not waited for.
-While one is live, `close_unretained()` first closes the others and `hold()` keeps the app,
-denying nothing, until a window is back, no live chat is retained or its limit passes.
+`settle(grace_s)` — every open card is denied (nobody is there to choose) and running turns and
+background agents get up to the grace to end on their own — and then, unless a window came back
+meanwhile, `close_all()`: every live session closes with reason browser_gone. A chat the
+`bind_retain` predicate retains is left out of settle: its cards stay open and its turn is not
+waited for. While one is live, `close_unretained()` first closes the others and `hold()` keeps the
+app, denying nothing, until a window is back, no live chat is retained or its limit passes.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from typing import Any, Literal, Protocol
 from claude_agent_sdk import CLIConnectionError, ProcessError
 
 from viki_agent import winproc
+from viki_agent.accounts import ACCOUNT_REFUSALS, Account
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.conversations.continuation import Continuation
@@ -66,6 +67,7 @@ from viki_agent.drivers.base import (
     SteerDriver,
     SteerRefused,
     TurnInputDriver,
+    WorktreesMoved,
 )
 from viki_agent.drivers.claude.control import PERMISSION_MODES, Launch
 from viki_agent.drivers.claude.driver import (
@@ -83,6 +85,7 @@ from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
     CodeCopy,
+    CommandsChanged,
     Error,
     Event,
     ModelOption,
@@ -134,9 +137,23 @@ CLOSE_TIMEOUT_S = 15.0  # a session stuck in its start handshake must not keep t
 STOP_FLUSH_S = DriverConfig.stop_flush_s
 # Tools that can change the vault; a session that used one may have uncommitted work.
 WRITE_TOOLS = frozenset(
-    {"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell", "Shell"}
+    {"Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "Monitor", "PowerShell", "Shell"}
 )
 _COMMAND = re.compile(r"/([\w:.-]+)(?=\s|$)")
+# Claude Code's `/clear` and its two other names: they go on in a new session of its own, whose
+# transcript this chat, tied to one id, would neither show after a restart nor resume.
+_NEW_SESSION = frozenset({"clear", "new", "reset"})
+MSG_NEW_SESSION = (
+    "Not sent: /clear, /new and /reset move Claude Code to another session, which this chat can't "
+    "follow. Choose New session to start with an empty context."
+)
+
+# Commands whose choice this chat keeps, shows on a button and starts Claude Code with again.
+_BUTTON_CHOICES = frozenset({"model", "effort"})
+MSG_BUTTON_CHOICE = (
+    "Not sent: choose the model or effort with the button at the message box. The command changes "
+    "it only until Claude Code starts again, and the button would keep the old choice."
+)
 
 
 def msg_too_many(limit: int) -> str:
@@ -194,6 +211,13 @@ MSG_WORKER_AUTO_OFF = (
     "to other agents to Auto. If another chat handed it this work, that chat must be in Auto or "
     "Approve for me too."
 )
+MSG_READER_ONLY = (
+    "This chat only reads a copy of the folder for the chat that asked it, so it has no other "
+    "mode and can't be forked. To have something changed, ask in the chat that asked it."
+)
+MSG_WORKER_CHANGED = (
+    "What this chat may do has changed since it started. Close it, then open it again."
+)
 
 
 Envelope = dict[str, Any]
@@ -227,9 +251,19 @@ class WorkerLaunch:
     auto_allowed: bool
 
 
+@dataclass(frozen=True)
+class ReaderLaunch:
+    """A handed-over chat that only reads: the frozen copy it runs in and its one mode. It has no
+    fence, as nothing in its process can write (`Launch.reader`)."""
+
+    folder: Path
+    mode: str
+
+
 # The worker launch of a session a worker row names, or None for any other session. Asked first
-# at every spawn of an ordinary chat; raises StartError when it can't tell.
-WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | None]]
+# at every spawn of an ordinary chat; raises StartError when it can't tell. For a reader it also
+# puts the copy in place, before a spawn and before each message to a running process.
+WorkerResolver = Callable[[str], Awaitable[WorkerLaunch | ReaderLaunch | None]]
 
 
 class AppToolSource(Protocol):
@@ -246,9 +280,6 @@ class AppToolSource(Protocol):
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-# --- the ~/.claude/sessions registry (read-only) --------------------------------------------------
 
 
 def _registry(*claude_homes: Path) -> list[dict[str, Any]]:
@@ -436,8 +467,20 @@ class CodexScope:
     cwd: Path
     additional: tuple[Path, ...]
     fingerprint: str
+    folders: str  # the fingerprint of the folders alone, without the worktrees inside them
     worktree_ids: tuple[str, ...]
     excluded: tuple[Path, ...]
+
+
+async def _with_store[T](call: Callable[[], T]) -> T:
+    """`call` on the loop, where the store waits only a moment for another writer; when that was
+    too short, once more in a thread, where it waits longer."""
+    try:
+        return call()
+    except StateError as exc:
+        if exc.code != "busy":
+            raise
+    return await asyncio.to_thread(call)
 
 
 class SessionActor:
@@ -456,6 +499,7 @@ class SessionActor:
         launch_guard: Callable[[str, bool, Prefs], Awaitable[None]] | None = None,
         started_observer: StartedObserver | None = None,
         initialized: Callable[[str, StartFacts | None], Awaitable[None]] | None = None,
+        unsent: Callable[[str], Awaitable[None]] | None = None,
         profile: bool = False,
         mcp_resolver: McpResolver | None = None,
         bot_memory_resolver: McpResolver | None = None,
@@ -471,6 +515,7 @@ class SessionActor:
         agent_cli: bool = False,
         account: str | None = None,
         account_resolver: AccountResolver | None = None,
+        account_at: Callable[[str | None], Account | None] = lambda _home: None,
         worker_resolver: WorkerResolver | None = None,
         app_tools: AppToolSource | None = None,
         provider: AgentProvider = "claude",
@@ -489,9 +534,16 @@ class SessionActor:
         # or fork runs on the home holding its transcript (`_account_resolver`).
         self._account = account
         self._account_resolver = account_resolver
+        self._account_at = account_at
+        # Whether the latest start ran on an extra account's home. Readiness speaks of the default
+        # sign-in, so what such a chat learns about its own sign-in stays out of it.
+        self._extra_home = False
+        # That extra account, which its sign-in and billing refusals name (`_emit`).
+        self._extra_account: Account | None = None
         # The CLAUDE_CONFIG_DIR of the newest spawn; None on the default account.
         self.account_home: str | None = None
-        self._runs_worker = False  # its process was started as a worker's
+        # What its process was started as.
+        self._runs_worker: type[WorkerLaunch | ReaderLaunch] | None = None
         # Whether every spawn, resume included, asks for a VIKI Agent CLI key (Launch.agent_cli).
         # Kept here, not in the launch: _drop_driver rebuilds that one without it.
         self._agent_cli = agent_cli
@@ -500,7 +552,7 @@ class SessionActor:
         # manager, so the record outlives this actor's removal from it
         # (SessionManager.code_copy_in_use, code_copy_held_by).
         self._copy_uses: dict[AgentDriver, tuple[str, str]] = {} if copy_uses is None else copy_uses
-        self._copy_closes: set[asyncio.Task[None]] = set()  # closes of exited copy drivers
+        self._copy_closes: set[asyncio.Task[None]] = set()
         # The durable origin, read once when the manager made this actor: it never changes
         # while the actor exists, and a send or spawn must not pay a store read for it.
         self._profile = profile
@@ -508,6 +560,7 @@ class SessionActor:
         self._launch_guard = launch_guard
         self._started_observer = started_observer
         self._initialized = initialized
+        self._unsent = unsent
         self._mcp_resolver = mcp_resolver
         self._bot_memory_resolver = bot_memory_resolver
         self._bot_prompt_resolver = bot_prompt_resolver
@@ -519,6 +572,8 @@ class SessionActor:
         self._root_resolver = root_resolver
         self._root_context = root_context
         self._folder_resolver = folder_resolver
+        # Set with each Codex process: whether the folders it started with have changed since.
+        self.scope_changed: Callable[[], Awaitable[bool]] | None = None
         # The bounded vault reader a dispatch resolves its excerpt parts through, and the window's
         # active vault, bound together by SessionManager.bind_excerpts. Without them a turn
         # carrying parts is refused rather than sent with its citations missing.
@@ -549,7 +604,12 @@ class SessionActor:
         # A message was sent under the current launch, so its transcript exists and the next
         # process must --resume it; until then the same launch (new id or fork) can be reused.
         self._sent = False
-        self._effort_pending = False
+        self._attempted = False  # a text-only send began: Claude Code may have the message
+        self._next_effort = ""  # picked while a process lived; the next one starts with it
+        # Whether its agent can call the app's own tools, as far as is known: its process got them,
+        # or the Codex thread did as it started.
+        self.has_app_tools = True
+        self._want_app_tools = False  # the next process has to start for them
         # set_effort is intentionally synchronous in v1. Detect its successful writes across
         # durable-command callback awaits without changing that existing wire contract.
         self._configuration_revision = 0
@@ -573,8 +633,8 @@ class SessionActor:
         # The transcript that holds the history: a fork's source (its entries are copied into
         # the fork with the same uuids and timestamps, and the fork's own file appears late).
         self.history_source = launch.fork_of or session_id
-
-    # --- queries
+        # Whether the chat is older than this launch.
+        self._had_turns = self.transcript_expected or self._resumed_codex
 
     @property
     def generation(self) -> str:
@@ -595,11 +655,13 @@ class SessionActor:
             # Keep the transcript readable without guessing the permissions of the next turn.
             return None
 
-    def can_continue_to(self, target: SessionActor, context: Continuation) -> bool:
-        """The two native sessions stay separate. Only a fresh plain chat may receive context."""
+    def can_continue_to(
+        self, target: SessionActor, context: Continuation, *, used: bool = False
+    ) -> bool:
+        """The two native sessions stay separate. Only a plain chat may receive context, and only
+        a fresh one, or one that was `used` in this same chat before (`chat_parts.PartChange`)."""
         return (
             self is not target
-            and self.provider == context.provider
             and self.provider != target.provider
             and self.generation == context.generation
             and not self._profile
@@ -610,14 +672,19 @@ class SessionActor:
             and not target.busy
             and not self.waiting
             and not target.waiting
-            and not self._launch.read_only_tools
-            and not target._launch.read_only_tools
+            and not self.own_run
+            and not target.own_run
             and not self._launch.no_tools
             and not target._launch.no_tools
-            and not target._sent
-            and not target._resumed_codex
-            and not target._launch.resume
-            and target._launch.fork_of is None
+            and (
+                used
+                or (
+                    not target._sent
+                    and not target._resumed_codex
+                    and not target._launch.resume
+                    and target._launch.fork_of is None
+                )
+            )
         )
 
     def command_context(self) -> dict[str, str | bool]:
@@ -629,6 +696,12 @@ class SessionActor:
             "busy": self.busy,
             "live": self.live,
         }
+
+    def need_app_tools(self) -> None:
+        """Without them the next send starts a new process, as it does for a new effort. A saved
+        Codex thread would not get them then either."""
+        if self.live and not self.has_app_tools and self.codex_history_thread is None:
+            self._want_app_tools = True
 
     @property
     def closed(self) -> bool:
@@ -721,14 +794,47 @@ class SessionActor:
         return self._driver is not None and bool(self._driver.pending())
 
     @property
+    def agents(self) -> int:
+        """Agents running in the background, plus one while the driver waits for the turn an
+        agent's end may start (`background.changed`). They work on after the turn ends."""
+        return self._stream.state["background"]
+
+    @property
     def background(self) -> bool:
-        """A background agent of this chat still runs."""
-        return bool(self._stream.state["background"])
+        """An agent or a background command still runs; only closing the process ends it."""
+        return self.agents > 0 or bool(self._stream.state.get("shells"))
+
+    @property
+    def _effort_due(self) -> bool:
+        """The next send replaces the process to apply a picked effort or to give it the app's
+        tools. That would end the agents still working, so it waits for them; a background
+        command does not hold it back."""
+        waits = self._want_app_tools or bool(self._waiting_effort(self._next_effort))
+        return waits and self.live and not self.agents
 
     @property
     def interrupts(self) -> int:
         """How often this chat was stopped: another count than before means a Stop since."""
         return self._interrupt_revision
+
+    @property
+    def turns(self) -> int:
+        """How many turns this launch had: another count than before means a new one since."""
+        turns = self._stream.turns
+        return turns[-1].number if turns else 0
+
+    def recent(self) -> tuple[list[dict[str, Any]], int]:
+        """What the window shows of this launch, as history items, and how many turns came
+        before them, at least."""
+        dropped = self._stream.turns[0].number - 1 if self._stream.turns else 0
+        return self._stream.snapshot()["events"], dropped + self._had_turns
+
+    @property
+    def model(self) -> str | None:
+        """The model its agent last reported; None before the first and for the agent's default."""
+        info = self._stream.state["info"]
+        model = info["model"] if info else ""
+        return None if model in ("", "default") else str(model)
 
     @property
     def mode(self) -> str:
@@ -745,8 +851,10 @@ class SessionActor:
         return bool(self._launch.resume or self._launch.fork_of is not None)
 
     @property
-    def read_only_tools(self) -> bool:
-        """The session runs with read-only tools (`Launch.read_only_tools`)."""
+    def own_run(self) -> bool:
+        """VIKI's own hidden run, no chat anyone opened: made with read-only tools for all its
+        spawns. A handed-over chat that only reads gets those tools at each spawn (`ReaderLaunch`)
+        and is a chat like any other."""
         return self._launch.read_only_tools
 
     @property
@@ -801,8 +909,6 @@ class SessionActor:
     def subscribe(self, subscriber: Subscriber) -> Callable[[], None]:
         self._subscribers.add(subscriber)
         return lambda: self._subscribers.discard(subscriber)
-
-    # --- commands
 
     def register(
         self, *, model: str | None = None, expected_model: object = MODEL_UNSPECIFIED
@@ -859,6 +965,10 @@ class SessionActor:
             Error(code="internal", message=message or error.message, recoverable=True)
         )
 
+    def report_reader_only(self) -> None:
+        """Say why a chat that only reads was given no other mode and no fork."""
+        self._emit(Error(code="bad_request", message=MSG_READER_ONLY, recoverable=True))
+
     async def start(
         self,
         *,
@@ -874,10 +984,10 @@ class SessionActor:
             self._guard(expected_generation, current)
             return result
 
-    async def _ask_worker(self) -> tuple[bool, WorkerLaunch | None]:
+    async def _ask_worker(self) -> tuple[bool, WorkerLaunch | ReaderLaunch | None]:
         """This session's worker launch, None for an ordinary chat; False when it can't be told,
         which is reported here."""
-        if self._worker_resolver is None or self._profile or self._launch.read_only_tools:
+        if self._worker_resolver is None or self._profile or self.own_run:
             return True, None
         try:
             return True, await self._worker_resolver(self.session_id)
@@ -890,13 +1000,24 @@ class SessionActor:
             self._emit(Error(code="internal", message=MSG_START_FAILED, recoverable=True))
         return False, None
 
-    def _auto_refused(self, worker: WorkerLaunch | None, mode: str) -> bool:
-        if worker is None or worker.auto_allowed or mode != "auto":
+    def _auto_refused(self, worker: WorkerLaunch | ReaderLaunch | None, mode: str) -> bool:
+        if not isinstance(worker, WorkerLaunch) or worker.auto_allowed or mode != "auto":
             return False
         self._start_refused(StartError("bad_request", MSG_WORKER_AUTO_OFF))
         return True
 
     async def _start(self, *, interrupt_revision: int, explicit_send: bool = False) -> bool:
+        first, started = self.since is None, False
+        try:
+            started = await self._spawn(
+                interrupt_revision=interrupt_revision, explicit_send=explicit_send
+            )
+            return started
+        finally:
+            if first and not started:
+                self.since = None  # the log holds none of it: a terminal may still add to the chat
+
+    async def _spawn(self, *, interrupt_revision: int, explicit_send: bool) -> bool:
         if self._closed or self._interrupt_revision != interrupt_revision:
             # A closed session or an invocation captured before Stop cannot start a process.
             return False
@@ -907,7 +1028,8 @@ class SessionActor:
             and self._folder_resolver
             and self.started
         ):
-            # A share can change while the chat is idle. Only a new process can drop or gain roots.
+            # A share, or a worktree inside it, can change while the chat is idle. Only a new
+            # process can start from the folders as they are now.
             try:
                 latest = [str(p) for p in await self._folder_resolver(self.session_id)]
             except StateError as exc:
@@ -918,7 +1040,11 @@ class SessionActor:
                 await self._retire(finish_cleanup=True)
                 self._start_refused(exc)
                 return False
-            if self.started is None or self.started.additional_folders != latest:
+            if (
+                self.started is None
+                or self.started.additional_folders != latest
+                or (self.scope_changed is not None and await self.scope_changed())
+            ):
                 await self._retire(finish_cleanup=True)
             if self._closed or self._interrupt_revision != interrupt_revision:
                 return False
@@ -926,6 +1052,9 @@ class SessionActor:
             # What lets a worker work without asking can end while its process waits.
             told, worker = await self._ask_worker()
             if not told or self._auto_refused(worker, self._stream.state["mode"]):
+                return False
+            if type(worker) is not self._runs_worker:
+                self._start_refused(StartError("bad_request", MSG_WORKER_CHANGED))
                 return False
         if self.live:
             # A running process keeps the launch it was checked with: drift is
@@ -938,7 +1067,7 @@ class SessionActor:
         code_copy: CodeCopy | None = None
         configuration = self._configuration_revision
         try:
-            self.register()
+            await _with_store(self.register)
             if self._profile and self.provider == "codex":
                 # The profile guard checks the exact stored effort, including its Codex tag.
                 # Claude preference validation would substitute the user's defaults.
@@ -947,7 +1076,7 @@ class SessionActor:
                     raise StateError("conflict")
                 prefs = Prefs(self.codex_mode, stored["effort"], stored["model"])
             else:
-                prefs = self._state.launch_prefs(self.session_id)
+                prefs = await _with_store(lambda: self._state.launch_prefs(self.session_id))
         except StateError as exc:
             self.report_state_error(exc)
             return False
@@ -969,14 +1098,17 @@ class SessionActor:
         # removal sees the admitted process live as soon as the root resolver returns.
         try:
             config_dir = await self.claude_config_dir()
+            self._extra_home = config_dir is not None
+            self._extra_account = self._account_at(config_dir)
         except StateError as exc:
             self.report_state_error(exc)
             return False
         except StartError as exc:
             self._start_refused(exc)
             return False
-        cwd: Path | None = None
-        if self._root_resolver is not None:
+        reader = worker if isinstance(worker, ReaderLaunch) else None
+        cwd: Path | None = None if reader is None else reader.folder
+        if self._root_resolver is not None and reader is None:
             # Asked again for every spawn and kept only in this launch, like the MCP config.
             try:
                 cwd = await self._root_resolver(self.session_id)
@@ -986,7 +1118,7 @@ class SessionActor:
             except StartError as exc:
                 self._start_refused(exc)
                 return False
-        if worker is not None and cwd is None:
+        if isinstance(worker, WorkerLaunch) and cwd is None:
             # Handed work by a chat without a root: it runs in the vault, with no other folder.
             cwd = worker.fence.roots.cwd
         add_dirs: tuple[str, ...] = ()
@@ -994,7 +1126,7 @@ class SessionActor:
             (cwd is None or self.provider == "codex")
             and self._folder_resolver is not None
             and not self._profile
-            and not self._launch.read_only_tools
+            and not self.own_run
         ):
             # Each Codex launch pins the admitted folders and rechecks them before dispatch.
             try:
@@ -1056,6 +1188,8 @@ class SessionActor:
             except StateError as exc:
                 self.report_state_error(exc)
                 return False
+        if reader is not None:
+            prefs = replace(prefs, mode=reader.mode)  # whatever is stored: it has no other
         if self._auto_refused(worker, prefs.mode):
             return False
         if not self._admit(self):
@@ -1073,7 +1207,7 @@ class SessionActor:
             and bot_memory is not None
             and cwd is None
             and self._launch.fork_of is None
-            and not self._launch.read_only_tools
+            and not self.own_run
         ):
             try:
                 # The resolver's final blocked/live-copy check runs on this loop. Nothing
@@ -1103,7 +1237,8 @@ class SessionActor:
                 return False
         if self.since is None:
             self.since = now_iso()
-        self._effort_pending = False  # the prefs as they stand now are what this process runs with
+        self._next_effort = ""  # the prefs as they stand now are what this process runs with
+        self._want_app_tools = False
         token = self._token = object()
         self._runtime_id = str(uuid.uuid4())
         self._turn_id = str(uuid.uuid4())
@@ -1126,17 +1261,19 @@ class SessionActor:
                     deny_every_tool()
                     if self._launch.no_tools
                     else worker.fence.worker_hooks()
-                    if worker is not None
+                    if isinstance(worker, WorkerLaunch)
                     else None
                     if fence is None
                     else fence.hooks()
                 ),
                 agent_cli=self._agent_cli and worker is None,
                 claude_config_dir=config_dir,
-                worker=worker is not None,
+                worker=isinstance(worker, WorkerLaunch),
+                reader=reader is not None,
+                read_only_tools=self._launch.read_only_tools or reader is not None,
             )
             self.account_home = config_dir
-            self._runs_worker = worker is not None
+            self._runs_worker = None if worker is None else type(worker)
             driver = self._make_driver(launch, prefs, lambda e: self._emit_from(token, e))
             if code_copy is not None:
                 # WorktreeService.create names each copy's folder by its worktree id.
@@ -1228,13 +1365,22 @@ class SessionActor:
             started, additional_folders=list(add_dirs), code_copy=code_copy, provider=self.provider
         )
         self.started = started
-        if self._readiness is not None and not started.model.startswith(PREFIX):
+        if (
+            self._readiness is not None
+            and not self._extra_home
+            and not started.model.startswith(PREFIX)
+        ):
             # open() returned: the driver's billing gate accepted the initialize reply's account
             # block as a first-party subscription login, or the user allowed other sign-in
             # methods and the gate was skipped (a first turn's authentication failure then
             # reports signed_out, in _track). The block itself never leaves the driver.
             self._readiness.observe_account({"apiProvider": "firstParty"})
         self._emit(started)
+        if self._next_effort or self._stream.state["next_effort"]:
+            # This process took the pick shown until now, or one landed while it opened.
+            state = "compacting" if self._stream.state["compacting"] else ""
+            waiting = self._waiting_effort(self._next_effort)
+            self._emit(Status(state=state, next_effort=waiting))
         if (
             self._started_observer is not None
             and not self._profile
@@ -1259,7 +1405,7 @@ class SessionActor:
         """Report a start that never produced a running process, and let readiness learn from
         it: `not_logged_in` and `billing` are launch facts the shell shows, not just this
         session's error."""
-        if self._readiness is not None:
+        if self._readiness is not None and not self._extra_home:
             self._readiness.observe_start_error(error.code)
         self._emit(
             Error(
@@ -1299,7 +1445,7 @@ class SessionActor:
                     raise CommandDispatchRejected("turn_running")
                 self._emit(Error(code="bad_request", message=MSG_TURN_RUNNING, recoverable=True))
                 return False
-            if self._effort_pending and self.live:
+            if self._effort_due:
                 await self._retire(finish_cleanup=expected_generation is not None)
                 self._guard(expected_generation, current)
             opened_here = not self.live
@@ -1338,6 +1484,8 @@ class SessionActor:
                 raise CommandDispatchRejected("stale_generation")
             if self.busy:
                 raise CommandDispatchRejected("turn_running")
+            if self._refuses_command(turn.text):
+                return False
             command, rest = self._command(sent)
             self._emit(
                 replace(back, at=now_iso())
@@ -1352,6 +1500,7 @@ class SessionActor:
                 or self._interrupt_revision != interrupt_revision
             ):
                 raise CommandDispatchRejected("stale_generation")
+            self._attempted = True
             try:
                 # WorkerChats sends tasks without a window generation. Its follow-ups can
                 # start with a slash but are not skill choices from the composer.
@@ -1464,7 +1613,7 @@ class SessionActor:
             # A steer joins the turn its process runs: a pending effort waits for the next turn.
             steering = self.busy and isinstance(driver, SteerDriver)
             try:
-                if self._effort_pending and self.live and not steering:
+                if self._effort_due and not steering:
                     await self._retire(finish_cleanup=True)
                     if not unchanged(None, None):
                         return CommandDispatchResult("not_dispatched", "runtime_changed")
@@ -1481,6 +1630,8 @@ class SessionActor:
                 return CommandDispatchResult("not_dispatched", "runtime_changed")
             if turn.attachments and not isinstance(driver, TurnInputDriver):
                 return CommandDispatchResult("not_dispatched", "unsupported_attachment")
+            if self._refuses_command(turn.text):
+                return CommandDispatchResult("not_dispatched", "send_failed")
             sent = turn.text
             if turn.parts:
                 if self._excerpt_vault is None:
@@ -1620,14 +1771,21 @@ class SessionActor:
                     )
                 raise
             except SendError as exc:
+                if exc.unsent:
+                    # Before the retire, which re-arms a resume for a chat that sent something.
+                    self._sent = sent_before
+                    if not sent_before:
+                        self._launch = launch_before
                 if self._driver is driver:
                     running = steer_id is None or driver.busy
                     await self._retire(finish_cleanup=True)
                     if running:
                         self._emit(TurnDone(status="error", usage=Usage()))
                     self._emit(Error(code=exc.code, message=exc.message, recoverable=False))
-                if steer_id is not None and exc.unsent:
-                    return CommandDispatchResult("not_dispatched", "runtime_changed")
+                if exc.unsent:
+                    return CommandDispatchResult(
+                        "not_dispatched", "send_failed" if steer_id is None else "runtime_changed"
+                    )
                 return CommandDispatchResult("unknown", "send_failed")
             except CLIConnectionError, ProcessError:
                 if self._driver is driver:
@@ -1809,6 +1967,8 @@ class SessionActor:
                     exc, message=MSG_MODEL_NOT_SAVED if self._driver is not None else None
                 )
                 return
+            if self._driver is None:
+                self._emit(Status(model=model))  # a live driver reports the switch itself
 
     async def set_codex_preference(
         self,
@@ -1889,7 +2049,8 @@ class SessionActor:
         expected_generation: str | None = None,
         current: Callable[[], bool] | None = None,
     ) -> bool:
-        """Effort is an argv flag: it takes effect by respawning at the next send."""
+        """Effort is an argv flag: it takes effect by respawning at a later send
+        (`_effort_due`)."""
         self._guard(expected_generation, current)
         self._guard_profile_controls()
         try:
@@ -1898,9 +2059,16 @@ class SessionActor:
         except StateError as exc:
             self.report_state_error(exc)
             return False
-        self._effort_pending = self.live
+        self._next_effort = effort if self.live else ""
         self._configuration_revision += 1
+        # No event: the window that picked knows from its receipt, and one that opens the chat
+        # later reads this state.
+        self._stream.state["next_effort"] = self._waiting_effort(effort)
         return True
+
+    def _waiting_effort(self, effort: str) -> str:
+        """`effort` when it waits for the next process, "" when the running one already has it."""
+        return "" if self.started is not None and effort == self.started.effort else effort
 
     async def set_mode(
         self,
@@ -2028,8 +2196,6 @@ class SessionActor:
             self._close_announced = True
             self._emit(SessionClosed(reason=reason))
 
-    # --- internals
-
     async def _with_root_context(self, text: str) -> str:
         context = await self._root_context(self.session_id) if self._root_context else None
         # Native slash commands and skills own their argument bytes, including names the
@@ -2048,10 +2214,37 @@ class SessionActor:
         """("/name", the rest) when `text` starts with a command this session offers (the
         history form), else ("", text): a leading "/Users/..." is not a command."""
         match = _COMMAND.match(text)
-        known = {c.name for c in self.started.commands} if self.started else set()
-        if match and match[1] in known:
+        if match and match[1] in self._command_names():
             return f"/{match[1]}", text[match.end() :].strip()
         return "", text
+
+    def _command_names(self) -> set[str]:
+        """Every name this session's commands answer to."""
+        commands = self.started.commands if self.started else []
+        return {name for c in commands for name in (c.name, *c.aliases)}
+
+    def _refuses_command(self, text: str) -> bool:
+        """Whether `text` is a command of Claude Code's own that changes what this chat keeps
+        itself, said in the chat when it is: `/clear` by any name, or `/model` or `/effort` with
+        a choice. A skill of the user's own may have such a name; the menu never lists `clear`."""
+        stripped = text.strip()
+        match = _COMMAND.match(stripped)
+        if self.provider != "claude" or match is None:
+            return False
+        name = match[1].lower()
+        if name in _NEW_SESSION and match[1] not in self._command_names():
+            message = MSG_NEW_SESSION
+        elif name in _BUTTON_CHOICES and match.end() < len(stripped) and not self._own(match[1]):
+            message = MSG_BUTTON_CHOICE
+        else:
+            return False
+        self._emit(Error(code="bad_request", message=message, recoverable=True))
+        return True
+
+    def _own(self, name: str) -> bool:
+        return self.started is not None and any(
+            c.skill and c.name == name for c in self.started.commands
+        )
 
     async def _retire(self, *, finish_cleanup: bool = False) -> None:
         """Close the current process (if any) and forget it; its pid stays ours until it has
@@ -2073,6 +2266,7 @@ class SessionActor:
             # Only a completed close ends the driver's use of its Bot code copy; a close that
             # raises or is cancelled keeps it, even when a caller is cancelled after it.
             self._copy_uses.pop(driver, None)
+            await self._note_unsent()
 
         try:
             if finish_cleanup:
@@ -2081,6 +2275,24 @@ class SessionActor:
                 await closed()
         finally:
             self._closing_pids -= held
+
+    async def _note_unsent(self) -> None:
+        """A new profile chat whose process ended before any message reached it has no transcript,
+        so it must open again as a new one, not as one whose transcript is gone."""
+        if (
+            self._unsent is None
+            or not self._profile
+            or self.provider != "claude"
+            or self._sent
+            or self._attempted
+            or self._launch.resume
+            or self.live
+        ):
+            return
+        try:
+            await self._unsent(self.session_id)
+        except Exception as error:
+            log.warning("could not note an unsent profile chat: %s", type(error).__name__)
 
     async def _retire_captured(self, driver: AgentDriver, token: object) -> None:
         """Cancel only the runtime this operation opened, including after a late return."""
@@ -2100,8 +2312,8 @@ class SessionActor:
 
     def _drop_driver(self) -> None:
         """Forget the process; the next one resumes the transcript once anything was sent. Each
-        steer still waiting ends dropped here, and a background count above 0 drops to 0, since
-        the gone driver's events no longer count."""
+        steer still waiting ends dropped here, a background count above 0 drops to 0 and a
+        compaction ends, since the gone driver's events no longer count."""
         self._driver = self._token = None
         if self.provider == "codex":
             self.started = None
@@ -2116,6 +2328,8 @@ class SessionActor:
             self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
         if self._stream.state["background"] or self._stream.state.get("shells"):
             self._emit(BackgroundChanged(agents=0))
+        if self._stream.state["compacting"]:
+            self._emit(Status())
         if self._sent:
             # A read-only session stays read-only, and a no-tools one keeps its deny hook.
             self._launch = Launch(
@@ -2137,9 +2351,32 @@ class SessionActor:
             if event.outcome == "started":  # the message joins the conversation as it is read
                 self._emit(replace(echo, at=now_iso()))
             return
+        if isinstance(event, Error) and self._driver is not None and not self._driver.alive:
+            # Only the driver's own error: it is not alive while it opens either, and an error
+            # of ours then, such as a preference that was not saved, ends no process.
+            self._process_ended(self._driver)
         self._emit(event)
 
+    def _process_ended(self, driver: AgentDriver) -> None:
+        self._drop_driver()  # the process is gone; the next send starts a new one
+        if driver in self._copy_uses:
+            # Its tree may still run in the copy until the driver's own close ends it.
+            close = asyncio.ensure_future(self._close_exited(driver))
+            self._copy_closes.add(close)
+            close.add_done_callback(self._copy_closes.discard)
+
     def _emit(self, event: Event, *, native_request: dict[str, str] | None = None) -> Envelope:
+        if (
+            isinstance(event, Error)
+            and self._extra_account is not None
+            and (words := ACCOUNT_REFUSALS.get(event.code)) is not None
+        ):
+            # Here, so a refused start and a sign-out in the middle of a chat both name it.
+            event = replace(
+                event,
+                message=words.format(label=self._extra_account.label),
+                account=self._extra_account.account_id,
+            )
         if isinstance(event, TurnStarted):
             try:
                 canonical = str(uuid.UUID(event.turn_id))
@@ -2249,16 +2486,12 @@ class SessionActor:
             self.wrote = True
         elif isinstance(event, Status) and event.mode and self.provider == "claude":
             self._remember_mode(event.mode)
-        elif isinstance(event, Error) and self._driver is not None and not self._driver.alive:
-            driver = self._driver
-            self._drop_driver()  # the process is gone; the next send starts a new one
-            if driver in self._copy_uses:
-                # Its tree may still run in the copy until the driver's own close ends it.
-                close = asyncio.ensure_future(self._close_exited(driver))
-                self._copy_closes.add(close)
-                close.add_done_callback(self._copy_closes.discard)
-        if self._readiness is not None and not (
-            self.started is not None and self.started.model.startswith(PREFIX)
+        elif isinstance(event, CommandsChanged) and self.started is not None:
+            self.started = replace(self.started, commands=event.commands)
+        if (
+            self._readiness is not None
+            and not self._extra_home
+            and not (self.started is not None and self.started.model.startswith(PREFIX))
         ):
             if isinstance(event, Error) and event.code == "not_logged_in":
                 # A refused start already calls this once (_start_refused); a mid-session auth
@@ -2289,9 +2522,11 @@ class SessionManager:
         self._config = config
         self._state = state
         self._claude_home = claude_home
-        # The extra Claude accounts' homes and the per-spawn account resolver (bind_accounts).
+        # The extra Claude accounts by home, and the per-spawn account resolver (bind_accounts).
         self._extra_homes: tuple[Path, ...] = ()
+        self._extra_accounts: dict[str, Account] = {}
         self._account_resolver: AccountResolver | None = None
+        self._observe_limits: Callable[..., None] | None = None
         # New chats' chosen accounts (choose_account), oldest first, until create() takes them.
         self._chosen_accounts: dict[str, str] = {}
         self._readiness = readiness
@@ -2309,6 +2544,7 @@ class SessionManager:
         self._profile_guard: LaunchGuard | None = None
         self._catalog_observer: StartedObserver | None = None
         self._profile_initialized: Callable[[str, StartFacts | None], Awaitable[None]] | None = None
+        self._profile_unsent: Callable[[str], Awaitable[None]] | None = None
         self._mcp_resolver: McpResolver | None = None
         self._bot_memory_resolver: McpResolver | None = None
         self._bot_prompt_resolver: McpResolver | None = None
@@ -2335,8 +2571,10 @@ class SessionManager:
         """Install the app-owned image resolver before any image turn can start a driver."""
         self._config = replace(self._config, resolve_attachment=resolver)
 
-    def bind_limits(self, observer: Callable[[dict[str, object]], None]) -> None:
-        """Install the plan-limit observer every later spawn's driver reports rate limits to."""
+    def bind_limits(self, observer: Callable[..., None]) -> None:
+        """Install the plan-limit observer every later spawn's driver reports rate limits to. It
+        takes the reading, and `home` when the spawn runs on an extra account's Claude home."""
+        self._observe_limits = observer
         self._config = replace(self._config, observe_limits=observer)
 
     def bind_max_live(self, reader: Callable[[], int]) -> None:
@@ -2357,9 +2595,11 @@ class SessionManager:
         observer: StartedObserver,
         *,
         initialized: Callable[[str, StartFacts | None], Awaitable[None]],
+        unsent: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._profile_guard, self._catalog_observer = guard, observer
         self._profile_initialized = initialized
+        self._profile_unsent = unsent
 
     def bind_excerpts(self, vault: VaultService, active_workspace_id: str) -> None:
         """Install the bounded vault reader every dispatch resolves its excerpt parts through,
@@ -2500,10 +2740,16 @@ class SessionManager:
         self._llm_connections, self._llm_gateway = connections, gateway
         self._state.bind_default_model_guard(connections.settings.chat_defaults_available)
 
-    def bind_accounts(self, extra_homes: tuple[Path, ...], resolver: AccountResolver) -> None:
-        """Install the extra Claude homes the registry reads besides the default one, and the
-        resolver every later spawn asks for its account's CLAUDE_CONFIG_DIR."""
-        self._extra_homes, self._account_resolver = extra_homes, resolver
+    def bind_accounts(self, extra: tuple[Account, ...], resolver: AccountResolver) -> None:
+        """Install the extra Claude accounts, whose homes the registry reads besides the default
+        one, and the resolver every later spawn asks for its account's CLAUDE_CONFIG_DIR."""
+        self._extra_homes = tuple(account.home for account in extra)
+        self._extra_accounts = {str(account.home): account for account in extra}
+        self._account_resolver = resolver
+
+    def _account_at(self, home: str | None) -> Account | None:
+        """The extra account a resolved CLAUDE_CONFIG_DIR belongs to; None for the default."""
+        return None if home is None else self._extra_accounts.get(home)
 
     def choose_account(self, session_id: str, account: str | None) -> None:
         """Hold an explicit account until create(), or clear it to inherit the Bot or folder
@@ -2560,12 +2806,16 @@ class SessionManager:
             )
         custom = bool(prefs.model and prefs.model.startswith(PREFIX))
         if readiness is not None and (
-            readiness.billing_preflight_blocked if custom else readiness.billing == "blocked"
+            readiness.billing_preflight_blocked
+            if custom
+            else readiness.billing == "blocked"
+            and (launch.claude_config_dir is None or readiness.billing_preflight_blocked)
         ):
             # Conflicting settings can override the host route too, whatever sign-in the user
             # allows. A runtime subscription refusal, in contrast, says nothing about an
             # explicitly selected connection. A native start reads `billing`, which a preflight
             # conflict blocks too unless the user allowed Claude Code's other sign-in methods.
+            # A runtime refusal is the default account's alone: an extra account still starts.
             raise StartError("billing", MSG_BILLING)
         config = self._config
         if readiness is not None:
@@ -2578,6 +2828,14 @@ class SessionManager:
                 ),
                 observe_version=readiness.observe_version,
                 subscription_only=not readiness.other_sign_in,
+            )
+        if launch.claude_config_dir is not None and self._observe_limits is not None:
+            # Each account has its own plan, so its readings must not pass for the default one's.
+            config = replace(
+                config,
+                observe_limits=functools.partial(
+                    self._observe_limits, home=launch.claude_config_dir
+                ),
             )
         if custom:
             if re.fullmatch(
@@ -2623,6 +2881,8 @@ class SessionManager:
                 config = replace(
                     config, app_tools=self._app_tools.for_chat(launch.session_id, "claude")
                 )
+            if (actor := self._actors.get(launch.session_id)) is not None:
+                actor.has_app_tools = config.app_tools is not None
             return ClaudeDriver(
                 launch,
                 mode=prefs.mode,
@@ -2654,8 +2914,10 @@ class SessionManager:
         resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
         profile: bool = False,
         worker: bool = False,
+        reader: bool = False,
     ) -> SessionActor:
-        """Attach a committed Codex binding with its own admitted root and driver."""
+        """Attach a committed Codex binding with its own admitted root and driver. `reader`: a
+        worker that only reads, whose `root` puts its copy in place before each start and turn."""
         session_id = binding["session_id"]
         actor = self._actors.get(session_id)
         if actor is not None:
@@ -2724,27 +2986,43 @@ class SessionManager:
                     raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
                 model, effort = prefs.model, decode_codex_effort(prefs.effort)
             pinned: CodexScope | None = None
+            moved = False  # the last difference was only a worktree inside a folder
+
+            async def same_scope() -> bool:
+                # Keep one fingerprint for the process, including across a pending review.
+                nonlocal pinned, moved
+                moved = False
+                if resolve_scope is None:
+                    return await root(session_id) == cwd and (
+                        folders is None
+                        or tuple(map(str, await folders(session_id))) == launch.add_dirs
+                    )
+                current = await resolve_scope(session_id)
+                if current.cwd != cwd or tuple(map(str, current.additional)) != launch.add_dirs:
+                    return False
+                if pinned is not None and current != pinned:
+                    moved = current.folders == pinned.folders
+                    return False
+                pinned = current
+                return True
 
             async def check_roots() -> tuple[Path, ...]:
-                # Keep one fingerprint for the process, including across a pending review.
-                nonlocal pinned
-                if resolve_scope is not None:
-                    current = await resolve_scope(session_id)
-                    if (
-                        current.cwd == cwd
-                        and tuple(map(str, current.additional)) == launch.add_dirs
-                        and (pinned is None or current == pinned)
-                    ):
-                        pinned = current
-                        return current.excluded
-                elif await root(session_id) == cwd and (
-                    folders is None or tuple(map(str, await folders(session_id))) == launch.add_dirs
-                ):
-                    return ()
-                raise StartError(
-                    "bad_request", "This chat's trusted folders changed. Reopen the chat."
-                )
+                if not await same_scope():
+                    raise (WorktreesMoved if moved else StartError)(
+                        "bad_request", "This chat's trusted folders changed. Reopen the chat."
+                    )
+                return () if pinned is None else pinned.excluded
 
+            async def scope_changed() -> bool:
+                try:
+                    return not await same_scope()
+                except StartError:
+                    return False  # no longer allowed: the driver refuses the send and says why
+
+            codex_actor.scope_changed = scope_changed
+            tools = None if app_tools is None else app_tools.for_chat(session_id, "codex")
+            if thread_id is None:
+                codex_actor.has_app_tools = tools is not None
             return CodexDriver(
                 cli,
                 launch.cwd,
@@ -2756,10 +3034,11 @@ class SessionManager:
                 emit=emit,
                 mode=codex_actor.codex_mode,
                 worker=worker,
+                reader=reader,
                 bot_prompt=launch.append_system_prompt if profile else None,
                 additional_roots=launch.add_dirs,
                 check_roots=check_roots,
-                app_tools=None if app_tools is None else app_tools.for_chat(session_id, "codex"),
+                app_tools=tools,
                 **({"guard": fence} if fence is not None else {}),
             )
 
@@ -2767,7 +3046,9 @@ class SessionManager:
             await root(target)
 
         def save_thread(thread_id: str) -> None:
-            self._state.store.bind_codex_thread(session_id, thread_id)
+            self._state.store.bind_codex_thread(
+                session_id, thread_id, app_tools=codex_actor.has_app_tools
+            )
             codex_actor.codex_history_thread = thread_id
 
         codex_actor = SessionActor(
@@ -2793,6 +3074,8 @@ class SessionManager:
             bot_prompt_resolver=self._resolve_bot_prompt if profile else None,
             app_tools=app_tools,
         )
+        if binding["thread_id"] is not None:
+            codex_actor.has_app_tools = binding["app_tools"]
         codex_actor._observer = self._observer
         self._actors[session_id] = codex_actor
         return codex_actor
@@ -2940,9 +3223,29 @@ class SessionManager:
                 idle_only=idle_only,
             )
         finally:
-            if actor.closed and self._actors.get(session_id) is actor:
-                self._actors.pop(session_id, None)
+            self._forget(actor)
             self._closing.discard(actor)
+
+    def _forget(self, actor: SessionActor) -> None:
+        """Free a closed session's id, unless another actor took it."""
+        if actor.closed and self._actors.get(actor.session_id) is actor:
+            self._actors.pop(actor.session_id)
+
+    def _abandon(self, actor: SessionActor) -> None:
+        task = actor.abandon(reason="browser_gone")
+        if task is None or task in self._abandoned:
+            return
+        self._closing.add(actor)
+        self._abandoned.add(task)
+
+        def finished(done: asyncio.Task[None]) -> None:
+            self._abandoned.discard(done)
+            self._forget(actor)
+            self._closing.discard(actor)
+            if not done.cancelled() and (exc := done.exception()) is not None:
+                log.warning("background session close failed: %s", type(exc).__name__)
+
+        task.add_done_callback(finished)
 
     def live(self) -> list[SessionActor]:
         return [a for a in self._actors.values() if a.live]
@@ -2976,9 +3279,10 @@ class SessionManager:
 
     async def settle(self, grace_s: float, until: Callable[[], bool] | None = None) -> None:
         """The browser is gone: deny every open card — and every card raised after, within
-        DENY_POLL_S, since nobody is there to choose — while running turns get up to
-        `grace_s` to end on their own. A retained chat (bind_retain), as the predicate answers
-        at each poll, is left alone: its cards stay open and its turn is not waited for.
+        DENY_POLL_S, since nobody is there to choose — while running turns, and the agents a
+        turn left working, get up to `grace_s` to end on their own. A background command is not
+        waited for: a dev server never ends. A retained chat (bind_retain), as the predicate
+        answers at each poll, is left alone: its cards stay open and its turn is not waited for.
 
         `until` is what makes "nobody is there" true rather than merely assumed. A second launch
         opens a window into this same process, and the reconnected page replays the running
@@ -2995,9 +3299,14 @@ class SessionManager:
             for actor in live:
                 actor.deny_pending()
             left = deadline - clock()
-            if left <= 0 or not any(actor.busy for actor in live):
+            busy = [actor for actor in live if actor.busy]
+            if left <= 0 or not (busy or any(actor.agents for actor in live)):
                 return
-            await asyncio.gather(*(actor.wait_idle(min(left, DENY_POLL_S)) for actor in live))
+            poll = min(left, DENY_POLL_S)
+            if busy:
+                await asyncio.gather(*(actor.wait_idle(poll) for actor in busy))
+            else:  # only agents, whose end wakes no waiter
+                await asyncio.sleep(poll)
 
     async def close_all(self) -> None:
         """Close every live session as browser_gone, each within CLOSE_TIMEOUT_S. Open cards
@@ -3007,24 +3316,7 @@ class SessionManager:
 
     async def close_unretained(self) -> None:
         """A retained chat keeps its process and its open cards."""
-        await self._close_for_window(
-            [actor for actor in self.live() if not self._retained(actor.session_id)]
-        )
-
-    def _abandon(self, actor: SessionActor) -> None:
-        task = actor.abandon(reason="browser_gone")
-        if task is None or task in self._abandoned:
-            return
-        self._closing.add(actor)
-        self._abandoned.add(task)
-
-        def finished(done: asyncio.Task[None]) -> None:
-            self._abandoned.discard(done)
-            self._closing.discard(actor)
-            if not done.cancelled() and (exc := done.exception()) is not None:
-                log.warning("background session close failed: %s", type(exc).__name__)
-
-        task.add_done_callback(finished)
+        await self._close_for_window(self._unretained())
 
     async def _close_for_window(self, gone: list[SessionActor]) -> None:
         for actor in gone:
@@ -3041,9 +3333,10 @@ class SessionManager:
                     self._abandon(actor)
                 raise
             finally:
-                # A retained task can keep this manager alive for a returning window.
-                if actor.closed and self._actors.get(actor.session_id) is actor:
-                    self._actors.pop(actor.session_id)
+                # A window that came back during the close keeps this manager serving. A close
+                # that still runs reserves the id until it ends, as in `close`.
+                if actor not in self._closing:
+                    self._forget(actor)
 
         results = await asyncio.gather(
             *(close_one(actor) for actor in gone), return_exceptions=True
@@ -3092,6 +3385,7 @@ class SessionManager:
             launch_guard=self._guard_profile,
             started_observer=self._observe_catalog,
             initialized=self._initialized_profile,
+            unsent=self._profile_unsent,
             profile=profile,
             mcp_resolver=self._resolve_mcp,
             bot_memory_resolver=self._resolve_bot_memory,
@@ -3113,6 +3407,7 @@ class SessionManager:
             agent_cli=ordinary,
             account=account,
             account_resolver=self._resolve_account,
+            account_at=self._account_at,
             worker_resolver=self._worker_resolver,
             app_tools=self._app_tools if ordinary else None,
         )

@@ -91,16 +91,10 @@ def _listed(scan: WrittenScan) -> list[tuple[str, str, int]]:
     return [(f.session_id, f.path, f.writes) for f in scan.files]
 
 
-# --- the shared tool list ------------------------------------------------------------------------
-
-
 def test_the_write_tool_list_is_the_bot_fences() -> None:
     """catalog.py must not import messaging, so the two copies are pinned equal here."""
     assert WRITE_TOOLS == bot_fence.WRITE_TOOLS
     assert {"Write", "Edit", "MultiEdit", "NotebookEdit"} == WRITE_TOOLS
-
-
-# --- AC-1: which calls are listed ----------------------------------------------------------------
 
 
 def test_each_write_tool_is_listed_with_its_path(home: Path) -> None:
@@ -125,7 +119,7 @@ def test_each_write_tool_is_listed_with_its_path(home: Path) -> None:
         "C:/Vault/write.md",
     ]
     assert {f.session_id for f in scan.files} == {_sid(1)}
-    assert {f.root for f in scan.files} == {None}  # the vault
+    assert {f.root for f in scan.files} == {None}
 
 
 def test_an_errored_write_is_not_listed(home: Path) -> None:
@@ -353,9 +347,6 @@ def test_ids_are_deduplicated_in_order_and_non_uuids_are_not_counted(home: Path)
     assert (empty.files, empty.state, empty.scanned, empty.total) == ([], "ready", 0, 0)
 
 
-# --- AC-4: budgets and unread chats --------------------------------------------------------------
-
-
 def _three(home: Path) -> list[str]:
     ids = [_sid(1), _sid(2), _sid(3)]
     for n, sid in enumerate(ids, start=1):
@@ -383,7 +374,7 @@ def test_the_deadline_stops_the_scan_between_chats(
     scan = Catalog(home, VAULT).written_files(ids, clock=_ticking(0.03))
 
     assert (scan.state, scan.reason) == ("partial", "time_budget")
-    assert [f.path for f in scan.files] == ["C:/Vault/1.md"]  # what it read still reaches them
+    assert [f.path for f in scan.files] == ["C:/Vault/1.md"]
     assert (scan.scanned, scan.total) == (1, 3)
 
 
@@ -437,7 +428,7 @@ def test_an_oversized_transcript_is_read_from_its_newest_window(
     assert (scan.state, scan.reason) == ("partial", "file_budget")
     assert (scan.scanned, scan.total) == (1, 1)
     assert 0 < len(listed) < len(paths)
-    assert listed == paths[-len(listed) :]  # the newest writes, whole entries only
+    assert listed == paths[-len(listed) :]
     assert paths[0] not in listed and paths[-1] in listed
 
 
@@ -547,7 +538,7 @@ def test_a_retry_is_charged_to_the_byte_budget(home: Path, monkeypatch: pytest.M
     assert (scan.state, scan.reason) == ("partial", "read_failed")
     assert [f.session_id for f in scan.files] == [ids[0]]
     assert (scan.scanned, scan.total) == (1, 2)
-    assert sum(1 for path, _ in reads if path == growing) == 1  # no retry was read
+    assert sum(1 for path, _ in reads if path == growing) == 1
 
     # A retry that was charged leaves the next chat nothing to be read with: the budget holds
     # chat one, chat two's first read and its retry (one byte longer), and not a byte more.
@@ -618,9 +609,6 @@ def test_a_stop_reason_outranks_the_window_reason(
     assert stopped.reason == "time_budget"
 
 
-# --- AC-5: isolation from the parse permit and the chain cache -----------------------------------
-
-
 def test_a_scan_completes_while_the_parse_permit_is_held(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -631,7 +619,6 @@ def test_a_scan_completes_while_the_parse_permit_is_held(
     monkeypatch.setattr(catalog_module, "PARSE_WAIT_S", 0.05)
     assert catalog._parse_permit.acquire(blocking=False)  # noqa: SLF001
     try:
-        # The permit really is taken: a chain read gives up.
         assert catalog.conversation_chain(_sid(1)).status == "busy"
         scan = catalog.written_files([_sid(1)])
     finally:

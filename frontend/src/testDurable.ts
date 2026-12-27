@@ -84,6 +84,8 @@ function sameChoice(a: ApprovalInput["choice"], b: ApprovalInput["choice"]): boo
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+const recentKey = (command: CommandReceipt) => `${command.created_at}_${command.command_id}`;
+
 export function fakeDurable(): FakeDurable {
   const drafts = new Map<string, Draft>();
   const commands = new Map<string, CommandSubmission>();
@@ -140,6 +142,7 @@ export function fakeDurable(): FakeDurable {
       busy: false,
       live: true,
     }),
+    getChatParts: async (session_id) => [{ session_id, provider: "claude", model: null }],
     async getDraftCommand(sessionId, draftRevision) {
       const found = [...commands.values()]
         .filter(
@@ -195,12 +198,12 @@ export function fakeDurable(): FakeDurable {
     async listCommands(options) {
       const limit = options?.limit ?? 50;
       const rows = [...commands.values()]
-        .filter((command) => command.command_id > (options?.after ?? ""))
-        .sort((a, b) => a.command_id.localeCompare(b.command_id));
-      const page = rows.slice(0, limit);
+        .filter((command) => !options?.after || recentKey(command) < options.after)
+        .sort((a, b) => (recentKey(a) < recentKey(b) ? 1 : -1));
+      const last = rows[limit - 1];
       return {
-        commands: page.map(receipt),
-        next_after: rows.length > limit ? (page.at(-1)?.command_id ?? null) : null,
+        commands: rows.slice(0, limit).map(receipt),
+        next_after: last && rows.length > limit ? recentKey(last) : null,
       };
     },
     async getSubmission(commandId) {

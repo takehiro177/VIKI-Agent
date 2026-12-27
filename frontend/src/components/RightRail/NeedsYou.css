@@ -1,10 +1,8 @@
-/* NeedsYou: the one line about what waits, and the footer under it. */
 .needs-you-band {
   position: relative;
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px;
-  overflow: hidden;
 }
 
 .needs-you-band .rail-section-head {
@@ -42,6 +40,7 @@
 .needs-you-pulse {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   pointer-events: none;
 }
 
@@ -71,7 +70,6 @@
   }
 }
 
-/* The desktop-notice footer: its sentence takes a line, its two buttons share the next. */
 .needs-you-footer {
   display: flex;
   flex-wrap: wrap;
@@ -125,12 +123,18 @@ html[data-motion="reduce"] .needs-you-pulse {
   color: var(--on-or);
 }
 
+/* The band is the accent itself, so the accent ring would not show on it. */
+.needs-you-band--urgent .need-open:focus-visible {
+  outline-color: var(--on-or);
+}
+
 @media (forced-colors: active) {
   .needs-you-band {
     border: 1px solid CanvasText;
   }
 
-  .need-open:focus-visible {
+  .need-open:focus-visible,
+  .needs-you-band--urgent .need-open:focus-visible {
     outline: 2px solid Highlight;
   }
 }

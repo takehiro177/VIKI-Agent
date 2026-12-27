@@ -164,7 +164,6 @@ test("Running work waits for the chat to sync before offering Stop or Close", as
 
   act(() => {
     socket.synchronize(id);
-    // The fake's idle snapshot clears the first live report.
     socket.receive(vaultSessions(2, [id]));
   });
   expect(button("Close").disabled).toBe(false);
@@ -212,6 +211,34 @@ test("a live session lists in Running work, busy; Stop interrupts it and Close e
     ).toBe(1),
   );
 
+  viki.client.close();
+});
+
+test("a chat whose turn is over reads working while its background agents run; only Close ends them", async () => {
+  const SESSION = "live-1";
+  const rest = fakeRest({ sessions: [sessionRow({ session_id: SESSION, title: "Live chat" })] });
+  const { viki, socket } = fakeViki();
+  render(<App viki={viki} rest={rest} durable={fakeDurable()} profileApi={emptyProfileApi()} />);
+  act(() => socket.open());
+  makeLive(socket, SESSION);
+  act(() => socket.receive(started(SESSION, 1)));
+  const agents = (seq: number, count: number) =>
+    socket.receive(frame(SESSION, seq, "background.changed", { agents: count, shells: [] }));
+  act(() => agents(2, 1));
+  await openAgentsRunningWork();
+
+  const row = await within(screen.getByRole("tabpanel", { name: "Running work" })).findByText(
+    "Live chat",
+  );
+  const item = row.closest("li");
+  if (!item) throw new Error("no row");
+  const button = (name: string) => within(item).getByRole<HTMLButtonElement>("button", { name });
+  expect(item.textContent).toContain("working");
+  expect(button("Stop").disabled).toBe(true);
+  expect(button("Close").disabled).toBe(false);
+
+  act(() => agents(3, 0));
+  expect(item.textContent).toContain("idle");
   viki.client.close();
 });
 
@@ -293,8 +320,6 @@ test("Open selects the running session in the chat", async () => {
   if (!item) throw new Error("no row");
   fireEvent.click(within(item).getByText("Open"));
 
-  // The Agents view is gone (Open navigated to Chat) and the session's own title now names the
-  // conversation header.
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Agents" })).toBeNull());
   expect(document.querySelector(".conversation-title")?.textContent).toBe("Other chat");
 

@@ -81,9 +81,9 @@ export const catalog = defineCatalog({
     "botUsage.notes.coverage":
       "Counted from saved Claude Code conversations of this vault's Bots and kept in VIKI Agent's log for up to {days} days or {rows} calls.",
     "botUsage.notes.removedTranscripts.one":
-      "1 conversation ({calls} calls) is only in the log: its saved conversation was removed.",
+      "1 conversation ({calls}) is only in the log: its saved conversation was removed.",
     "botUsage.notes.removedTranscripts.many":
-      "{count} conversations ({calls} calls) are only in the log: their saved conversation was removed.",
+      "{count} conversations ({calls}) are only in the log: their saved conversation was removed.",
     "botUsage.notes.noTranscript.one":
       "1 started conversation has no saved conversation and no log rows.",
     "botUsage.notes.noTranscript.many":
@@ -92,6 +92,7 @@ export const catalog = defineCatalog({
     "botUsage.notes.stillReading.many":
       "{count} conversations are still being read. Refresh to continue.",
     "botUsage.notes.logHolds": "The log holds {rows} calls since {date}.",
+    "botUsage.notes.logHolds.one": "The log holds {rows} call since {date}.",
     "botUsage.notes.cleanupPeriod":
       "Claude Code removes saved conversations after 30 days unless cleanupPeriodDays is set.",
     "botUsage.notes.gatewayLimited":

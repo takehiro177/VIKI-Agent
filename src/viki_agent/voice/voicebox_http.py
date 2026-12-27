@@ -172,7 +172,8 @@ def request(
         data = bytearray()
         while len(data) <= limit and (piece := response.read1(limit + 1 - len(data))):
             data += piece
-        if len(data) > limit:
+        # `length` is what a `Content-Length` body still owes: read1 ends quietly when it is cut.
+        if len(data) > limit or response.length:
             raise VoiceboxError("voicebox_invalid")
         return response.status, bytes(data)
     except TimeoutError as error:

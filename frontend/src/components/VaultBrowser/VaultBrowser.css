@@ -77,7 +77,6 @@
   outline-offset: 1px;
 }
 
-/* The tab row: the views on the left, New note on the right, one hairline under both. */
 .vault-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -513,16 +512,19 @@
 
 /* Links and backlinks under the text: two columns once the reader is wide enough. */
 .vault-related {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 12px 20px;
   min-width: 0;
   max-width: 68ch;
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
-  container: vault-related / inline-size;
 }
 
 .vault-related > h3 {
-  margin: 0 0 8px;
+  grid-column: 1 / -1;
+  margin: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 400;
@@ -542,24 +544,8 @@
   font-size: 13px;
 }
 
-.vault-related > section + section {
-  margin-top: 12px;
-}
-
-@container vault-related (min-width: 560px) {
-  .vault-related {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 20px;
-  }
-
-  .vault-related > h3 {
-    grid-column: 1 / -1;
-  }
-
-  .vault-related > section + section {
-    margin-top: 0;
-  }
+.vault-related > section {
+  min-width: 0;
 }
 
 .vault-related ul {
@@ -639,7 +625,6 @@
     grid-column: 2;
   }
 
-  /* With no note open, the Front page has the whole width to itself. */
   .vault-browser:not([data-open]) .vault-list.vault-overview-host {
     grid-column: 1 / -1;
   }
@@ -677,12 +662,8 @@
     border-top: 1px solid var(--line);
   }
 
-  .vault-browser[data-open] .vault-browse,
-  .vault-browser[data-open] .vault-list {
-    display: none;
-  }
-
-  .vault-browser[data-open] .vsp-insight {
+  .vault-browser[data-open]:not([data-list]) .vault-browse,
+  .vault-browser[data-open]:not([data-list]) .vault-list {
     display: none;
   }
 }

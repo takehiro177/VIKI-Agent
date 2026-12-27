@@ -16,7 +16,7 @@ from viki_agent.automation.card_body import (
     proof_key,
     proof_reasons,
 )
-from viki_agent.automation.kanban import card_key
+from viki_agent.automation.kanban import card_key, names_project
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.messaging.bot_team import SEATS
 from viki_agent.messaging.card_runs import (
@@ -71,7 +71,7 @@ def inspect_check(
         display = note.display_metadata
         if display is None or display.frontmatter_state != "ready":
             return ("other",)
-        projects = tuple(tag for tag in display.tags or () if tag.startswith("project/"))
+        projects = tuple(tag for tag in display.tags or () if names_project(tag))
         if (projects or row["bound_copy"] or row["check_worktree_id"] or row["head_oid"]) and (
             not row["check_slug"]
             or projects != ("project/" + row["check_slug"],)

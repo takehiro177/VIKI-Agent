@@ -92,8 +92,6 @@ function mountHowRow(overrides: RowOverrides = {}) {
   return { api, onRefresh, onOpenData };
 }
 
-// --- DoRow -----------------------------------------------------------------------------------
-
 test("DoRow starts closed, kept mounted, and opens when its own disclosure is clicked", () => {
   render(
     <DoRow
@@ -124,7 +122,7 @@ test("DoRow shows both grants, the fixed line, and today's use against each dail
   );
   expect(
     section.getByText(
-      "VIKI starts a Bot only through its own tested routine, under Start Bots' work. Apart from the notice of a Bot whose delivery you turned on, it does not message other chats or people or send to your phone.",
+      "Decision starts a Bot only through its enabled, tested routine, under Start Bots' work. Kanban can start waiting cards without one. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.",
     ),
   ).toBeTruthy();
   expect(section.getByText("Today: 2 of 5 drafts")).toBeTruthy();
@@ -497,24 +495,25 @@ test("changing the vault changes limit patches decision.limit.changes with a num
   expect(patch).toHaveBeenCalledWith({ "decision.limit.changes": 7 });
 });
 
-test("with no missions running, DoRow shows no Running chats group and no Stop all", () => {
+test("with no missions running, Stop all still reaches cards that started automatically", async () => {
   const page = basePage();
   page.missions.running = [];
   page.missions.team.running = 0;
-  mountDoRow({ page });
-  expect(screen.queryByText("No chats running right now.")).toBeNull();
-  expect(screen.queryByText("Running chats")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
+  const { api, onRefresh } = mountDoRow({ page });
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(screen.getByText(/cards that started automatically/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Stop all" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+  expect(api.requests.at(-1)).toEqual({ method: "stopAllMissions", args: [] });
 });
 
-test("a running mission shows its title and how long it has run, with Open and Stop but no Stop all", () => {
+test("a running mission shows its title and how long it has run, with Open and Stop", () => {
   const page = basePage();
   page.missions.team.running = 0;
   mountDoRow({ page, nowMs: Date.parse("2026-10-21T13:15:30.000Z") });
   expect(screen.getByText("Draft a plan for the trip budget — running 5m 0s")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
 });
 
 test("Open calls onOpenChat with the running mission's own session id", () => {
@@ -531,9 +530,10 @@ test("Stop calls api.stopMission with the running mission's id, then onRefresh",
     method: "stopMission",
     args: ["9273d0ed-e3e0-4ac6-8319-80e6c5e10247"],
   });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "What VIKI may do" }));
 });
 
-test("Stop all shows once two or more missions run, and stops every one of them via onRefresh", async () => {
+test("Stop all stops every running mission, then onRefresh", async () => {
   const page = basePage();
   page.missions.running = [...page.missions.running, SECOND_MISSION];
   const { api, onRefresh } = mountDoRow({ page });
@@ -543,14 +543,32 @@ test("Stop all shows once two or more missions run, and stops every one of them 
   expect(api.requests.at(-1)).toEqual({ method: "stopAllMissions", args: [] });
 });
 
-test("a failed Stop shows one plain error line", async () => {
+const UNHEARD = "VIKI did not hear back. The page shows what is there now.";
+test.each([
+  ["stopMission", "unavailable", "Stop", "Could not stop that chat. Try again."],
+  ["stopAllMissions", "unavailable", "Stop all", "Could not stop those chats. Try again."],
+  ["stopMission", "timeout", "Stop", UNHEARD],
+] as const)(
+  "a failed %s (%s) shows one plain error line and reads the page again",
+  async (method, code, name, line) => {
+    const api = createFakeDecisionLoopApi();
+    api.fail(method, code);
+    const page = basePage();
+    page.missions.team.running = 1; // so that Stop all shows
+    const { onRefresh } = mountDoRow({ api, page });
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(line));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("Stop on a chat that has already ended is no error, and reads the page again", async () => {
   const api = createFakeDecisionLoopApi();
   api.fail("stopMission", "unknown_item");
-  mountDoRow({ api });
+  const { onRefresh } = mountDoRow({ api });
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-  await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toBe("Could not stop that chat. Try again."),
-  );
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 const WORKER: WorkerView = {
@@ -574,7 +592,6 @@ test("a worker row shows its worktree and how long it has run, with Open and Sto
   expect(screen.getByText("Running chats")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
 });
 
 test("Open on a worker row opens its chat by session id", () => {
@@ -594,15 +611,24 @@ test("Stop on a worker row calls api.stopWorker with its session id, then onRefr
   expect(api.data.page.missions.workers).toEqual([]);
 });
 
-test("a refused worker Stop shows the same plain error line", async () => {
+test("Stop on a worker that has already ended is no error, and reads the page again", async () => {
   const api = createFakeDecisionLoopApi();
   api.fail("stopWorker", "unknown_item");
+  const { onRefresh } = mountDoRow({ api, page: workerPage() });
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a refused worker Stop shows the same plain error line", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("stopWorker", "unavailable");
   const { onRefresh } = mountDoRow({ api, page: workerPage() });
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toBe("Could not stop that chat. Try again."),
   );
-  expect(onRefresh).not.toHaveBeenCalled();
+  expect(onRefresh).toHaveBeenCalledTimes(1);
 });
 
 test("workers count toward running chats and Stop all", () => {
@@ -621,7 +647,7 @@ test("with no workers, no worker rows show", () => {
   expect(screen.queryByText(/Worker in /)).toBeNull();
 });
 
-test("DoRow disables its own controls while a stop request is in flight, then recovers", async () => {
+test("DoRow ignores a second Stop while the first is in flight, then recovers", async () => {
   const api = createFakeDecisionLoopApi();
   let settle: (mission: MissionView) => void = () => undefined;
   api.stopMission = vi.fn(
@@ -634,8 +660,11 @@ test("DoRow disables its own controls while a stop request is in flight, then re
   const stopButton = screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
   const openButton = screen.getByRole("button", { name: "Open" }) as HTMLButtonElement;
   fireEvent.click(stopButton);
-  expect(stopButton.disabled).toBe(true);
-  expect(openButton.disabled).toBe(true);
+  expect(stopButton.disabled).toBe(false);
+  expect(stopButton.getAttribute("aria-disabled")).toBe("true");
+  expect(openButton.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(stopButton);
+  expect(api.stopMission).toHaveBeenCalledTimes(1);
   await act(async () => {
     settle({
       mission_id: "9273d0ed-e3e0-4ac6-8319-80e6c5e10247",
@@ -649,7 +678,39 @@ test("DoRow disables its own controls while a stop request is in flight, then re
     });
   });
   await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
-  expect(stopButton.disabled).toBe(false);
+  expect(stopButton.getAttribute("aria-disabled")).toBeNull();
+});
+
+test("a saved limit reads the page again, whose Today line repeats it; a failed save does not", async () => {
+  const { patch, onRefresh } = mountDoRow();
+  const limit = screen.getByLabelText("Daily limit: drafts");
+  fireEvent.change(limit, { target: { value: "10" } });
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+
+  patch.mockRejectedValueOnce(new Error("refused"));
+  fireEvent.change(limit, { target: { value: "9" } });
+  await screen.findByRole("alert");
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
+test("a limit keeps the focus while it is saved, and ignores another change until then", async () => {
+  const { patch } = mountDoRow();
+  let saved: (value: object) => void = () => undefined;
+  patch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      saved = resolve;
+    }),
+  );
+  const limit = screen.getByLabelText<HTMLSelectElement>("Daily limit: drafts");
+  limit.focus();
+  fireEvent.change(limit, { target: { value: "6" } });
+  expect(limit.disabled).toBe(false);
+  expect(limit.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.change(limit, { target: { value: "7" } });
+  expect(patch).toHaveBeenCalledTimes(1);
+  await act(async () => saved({}));
+  expect(document.activeElement).toBe(limit);
+  expect(limit.getAttribute("aria-disabled")).toBeNull();
 });
 
 test("DoRow blocks the grant write when not writable, even though jsdom still fires a disabled radio's onChange", () => {
@@ -677,7 +738,8 @@ test("DoRow disables its selects and mission buttons when not writable", () => {
   expect((screen.getByLabelText("Daily limit: vault changes") as HTMLSelectElement).disabled).toBe(
     true,
   );
-  expect((screen.getByRole("button", { name: "Open" }) as HTMLButtonElement).disabled).toBe(true);
+  // Opening a chat writes nothing, so it stays on.
+  expect((screen.getByRole("button", { name: "Open" }) as HTMLButtonElement).disabled).toBe(false);
   expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -752,8 +814,6 @@ test("a held brake shows no line and no Holding chip while both grants only ask"
   expect(screen.queryByText(/^Holding VIKI's starts/)).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("On");
 });
-
-// --- DoRow groups, legend and notes ------------------------------------------------------------
 
 function groupTitles(): string[] {
   return Array.from(document.querySelectorAll("#do-body h4")).map((h4) => h4.textContent ?? "");
@@ -877,7 +937,7 @@ test("Running chats shows for a Bot run alone, without an empty list", () => {
   expect(groupTitles()[0]).toBe("Running chats");
   expect(document.querySelector("#do-body ul")).toBeNull();
   expect(screen.getByText("Bot runs VIKI started, still running: 1")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop all" })).toBeTruthy(); // its only way to stop
 });
 
 test("Running chats shows for a saved-check run alone", () => {
@@ -890,12 +950,13 @@ test("Running chats shows for a saved-check run alone", () => {
   expect(screen.getByText("Saved-check runs VIKI started, still running: 1")).toBeTruthy();
 });
 
-test("Running chats is the only group missing while nothing runs", () => {
+test("the groups keep their order while nothing runs", () => {
   const page = basePage();
   page.missions.running = [];
   page.missions.team.running = 0;
   mountDoRow({ page });
   expect(groupTitles()).toEqual([
+    "Running chats",
     "Prepared for your review",
     "Work that can make changes",
     "Safety",
@@ -918,7 +979,7 @@ test("each line carries its own hint, and More about this only where a paragraph
       "Link notes, mark replaced notes and archive ticked tasks, in an ordinary vault. Each waits in Approvals. 0 turns them off.",
     "Start chats to do work": "A chat that works on a due task.",
     "Start Bots' work":
-      "Starts a Bot's tested routine when one of your Kanban cards waits for that Bot.",
+      "Starts a Bot's enabled, tested routine when one of your Kanban cards waits for that Bot.",
   };
   for (const [label, hint] of Object.entries(hints)) {
     expect(within(lineOf(label)).getByText(hint)).toBeTruthy();
@@ -1047,8 +1108,6 @@ test("upkeep has no radio, only its vault-changes limit", () => {
   expect(patch).toHaveBeenCalledWith({ "decision.limit.changes": 2 });
   expect(upkeep.getByText("Today: 1 of 3 vault changes")).toBeTruthy();
 });
-
-// --- HowRow ----------------------------------------------------------------------------------
 
 test("HowRow starts closed, kept mounted, and opens when its own disclosure is clicked", () => {
   render(
@@ -1180,6 +1239,53 @@ test("Should have told me sends the missed feedback value for that same episode"
   );
 });
 
+test("each weekly answer hands the focus to the next unanswered row, the last to the heading", async () => {
+  const page = basePage();
+  const [first] = page.held_back;
+  if (!first) throw new Error("the example page lacks held-back rows");
+  page.held_back = ["one", "two"].map((id) => ({
+    ...first,
+    episode_id: id,
+    why: id,
+    feedback: null,
+  }));
+  const row = () => (
+    <HowRow
+      page={structuredClone(page)}
+      values={DEFAULT_VALUES}
+      writable
+      patch={vi.fn()}
+      api={{
+        ...createFakeDecisionLoopApi(),
+        feedback: async () => decisionLoopExamples().launcher,
+      }}
+      onRefresh={vi.fn()}
+      onOpenData={vi.fn()}
+    />
+  );
+  const { rerender } = render(row());
+  open("How VIKI is doing");
+  const hold = (id: string) => {
+    const found = document.querySelector<HTMLElement>(`[data-episode="${id}"] button`);
+    if (!found) throw new Error(`no buttons for ${id}`);
+    return found;
+  };
+  const answer = async (id: string) => {
+    const button = hold(id);
+    button.focus();
+    await act(async () => void fireEvent.click(button));
+    // Until the page shows the answer the button stays, and so does the focus.
+    expect(document.activeElement).toBe(button);
+    for (const held of page.held_back) if (held.episode_id === id) held.feedback = "right_to_hold";
+    rerender(row());
+  };
+
+  await answer("one");
+  expect(document.activeElement).toBe(hold("two"));
+  await answer("two");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "How VIKI is doing" }));
+});
+
 test("HowRow says so when there is nothing to check from last week", () => {
   const page = basePage();
   page.held_back = [];
@@ -1207,6 +1313,17 @@ test("a failed missing suggestion report shows the error without refreshing", as
   expect(onRefresh).not.toHaveBeenCalled();
 });
 
+test("a missing suggestion report with no answer asks for no second one", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("report", "timeout");
+  const { onRefresh } = mountHowRow({ api });
+  fireEvent.click(screen.getByRole("button", { name: "Report a missing suggestion" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "VIKI did not hear back. The report may already be recorded.",
+  );
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 test("a failed feedback call shows one plain error line", async () => {
   const api = createFakeDecisionLoopApi();
   api.fail("feedback", "unknown_item");
@@ -1229,8 +1346,6 @@ test("HowRow disables its feedback and report controls when not writable", () =>
       .disabled,
   ).toBe(true);
 });
-
-// --- Run my saved checks -----------------------------------------------------------------------
 
 const CHECKS_HINT =
   "When a trusted project stays for ten minutes at a new commit that its saved checks have not run on, a pulled commit included, VIKI runs the saved checks you have run in that folder before, as Run in its Checks tab does, and reports whether they passed. Ask first offers Run checks in VIKI's launcher instead. Each check is your own command: it runs with your account's rights and can change files and use the network.";
@@ -1342,8 +1457,6 @@ test("an allowed check grant alone does not make the brake hold show Holding", (
   expect(screen.getByRole("status").textContent).toBe("On");
 });
 
-// --- Suggest destinations for my inbox -----------------------------------------------------------
-
 const INBOX_HINT =
   "When your inbox has more than three captures, or one older than three days, and some have no suggested destination, VIKI asks Claude Code once, with read-only tools, where each could go, ten minutes after the newest one changed, so suggestions wait in Triage inbox. It sends your captures' opening text to Anthropic, as Ask VIKI to suggest does, and denies any permission that run asks for. Ask first offers Suggest destinations in VIKI's launcher instead.";
 
@@ -1412,8 +1525,6 @@ test("an allowed inbox grant alone makes the brake hold show Holding", () => {
   });
   expect(screen.getByRole("status").textContent).toBe("Holding");
 });
-
-// --- Ideas ---------------------------------------------------------------------------------------
 
 const IDEAS_LABEL = "Ideas for things nothing else covers";
 

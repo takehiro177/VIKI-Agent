@@ -22,7 +22,7 @@
 
 .paged-text-body {
   min-height: 0;
-  max-height: 80vh;
+  max-height: calc(80vh / var(--font-scale, 1));
   overflow: auto;
 }
 

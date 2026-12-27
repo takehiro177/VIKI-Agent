@@ -5,9 +5,10 @@
  * owner (`speechOwner`). The first chunks fix the language; one Voicebox does not speak declines
  * the turn. The speech stops when the loop leaves `sending`, `thinking` and `speaking`, when a new
  * turn id takes over, and on unmount. `finish` hands over the rest at the turn's end and says
- * whether this speech owns the reply.
+ * whether this speech owns the reply. `sounding` is true while it plays before that end, and
+ * `interrupt` then silences the rest of the turn.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Turn } from "../state/view";
 import { type HandsFreePhase, speechOwner } from "./handsFree";
 import type { ReadAloud } from "./readAloud";
@@ -41,9 +42,11 @@ function stopSession(session: Session | null, controller: ReadAloud): void {
 export interface EarlySpeechFinish {
   /** Whether early speech's own audio played and owns the reply: nothing is requested again. */
   played: boolean;
-  /** The first request's failure code, when the session failed; null otherwise — including a mere
-   * stop or preemption, which is not a failure. */
+  /** The first request's failure code, when the session failed; null otherwise,
+   * a stop or preemption included. One during `finish`'s own wait gives "unavailable". */
   failure: string | null;
+  /** The feed still playing, when `played`: its failure code says why the audio stops. */
+  feed?: VoiceboxFeed;
 }
 
 export function useEarlySpeech({
@@ -56,8 +59,18 @@ export function useEarlySpeech({
   turn: Turn | undefined;
   controller: ReadAloud;
   voicebox: VoiceboxSettings | null;
-}): { finish(turnId: string, turn: Turn): Promise<EarlySpeechFinish> } {
+}): {
+  finish(turnId: string, turn: Turn): Promise<EarlySpeechFinish>;
+  sounding: boolean;
+  interrupt(): boolean;
+} {
   const sessionRef = useRef<Session | null>(null);
+  const writing =
+    turn?.status === "running" && (phase === "sending" || phase === "thinking") ? turn.id : null;
+  const sounding = useSyncExternalStore(
+    controller.subscribe,
+    () => writing !== null && controller.statusOf(speechOwner(writing)) === "speaking",
+  );
 
   useEffect(() => {
     if (!voicebox?.speakWhileWriting || (phase !== "sending" && phase !== "thinking")) return;
@@ -125,9 +138,17 @@ export function useEarlySpeech({
     for (const { text, group } of session.stream.update(final.blocks, true)) feed.push(text, group);
     feed.end();
     const played = await started;
-    if (played) return { played: true, failure: null };
+    if (played) return { played: true, failure: null, feed };
     return { played: false, failure: feed.failure() ?? "unavailable" };
   }
 
-  return { finish };
+  /** Stops the speech sounding now; false with none. The session stays `playing`, so nothing else
+   * of this turn is spoken and `finish` still owns the reply. */
+  function interrupt(): boolean {
+    if (!sounding || writing === null) return false;
+    controller.stopIf(speechOwner(writing));
+    return true;
+  }
+
+  return { finish, sounding, interrupt };
 }

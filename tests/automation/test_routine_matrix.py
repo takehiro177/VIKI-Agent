@@ -374,7 +374,8 @@ async def test_a_dead_launchs_attempts_end_by_the_table_and_nothing_is_resent(
         attempt = _open(dead, routine_id, minute, state)
         if command is not None:
             _seed_command(dead, attempt.attempt_id, command)
-        expected[attempt.attempt_id] = (result, "restarted")
+        reason = "restarted_unsent" if result == "cancelled" else "restarted"
+        expected[attempt.attempt_id] = (result, reason)
     async with _serving(matrix.app) as client:
         await _waits(matrix.clock, 1)  # the startup pass is done
         response = await client.get(f"/api/v2/routines/{routine_id}/runs", headers=AUTH)
@@ -464,9 +465,6 @@ async def test_an_inactive_workspace_or_a_changed_policy_blocks_the_run(
         ("blocked", "unattended_policy"),
     ]
     assert matrix.spawners == [] and matrix.count("commands") == 0
-
-
-# --- the same rows over a real process: fake_claude.py through winproc.spawn ------------------
 
 
 def _subprocess_config(fake_cli: Sequence[str], vault: Path, fixture: str) -> DriverConfig:

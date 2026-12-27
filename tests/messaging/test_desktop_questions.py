@@ -252,7 +252,7 @@ async def test_waiting_questions_are_posted_once_when_turned_on(rig: Rig, desk: 
     assert "Which?" in (await take(rig.http.sent))[0]
     assert "!viki answer" in (await take(rig.http.sent))[0]
     rig.post("!viki help")
-    assert (await take(rig.http.sent))[0] == chat_text(_HELP)  # Nothing else was posted.
+    assert (await take(rig.http.sent))[0] == chat_text(_HELP)
     assert sorted(card.tool_id for card in rig.bot._desktop.values()) == ["first", "second"]
     assert sorted(card.tool_id for card in rig.bot._cards.values()) == ["own", "own-later"]
     rig.post(f"!viki pick {nonce} 1")
@@ -505,6 +505,28 @@ async def test_undisplayable_desktop_question_posts_a_notice_without_nonce(
     rig.post("!viki status")
     assert (await take(rig.http.sent))[0] == READY
     assert rig.bot._armed and not rig.bot._desktop and driver.pending() == ["desk"]
+
+
+async def test_a_full_japanese_question_is_shown_and_picked(rig: Rig, desk: Desk) -> None:
+    await on(rig)
+    _, driver = await desk.chat()
+    questions = [
+        Question(
+            header="",
+            question=f"{number}. " + "どの案で進めますか" * 6,
+            options=[
+                QuestionOption(label=f"案{option}", description="この案の利点と欠点" * 5)
+                for option in range(4)
+            ],
+        )
+        for number in range(4)
+    ]
+    ask(driver, questions=questions, hidden="どの案で進めますか" * 220)  # Over 8 KiB once escaped.
+    post, _, nonce = await shown(rig.http.sent)
+    assert "Question 4 of 4: 3. どの案で" in post
+    rig.post(f"!viki pick {nonce} 1 2 3 4")
+    answers = {question.question: f"案{number}" for number, question in enumerate(questions)}
+    assert await take(driver.answers) == ("desk", QuestionAnswer(answers, ""))
 
 
 async def test_long_desktop_question_is_split_for_discord(

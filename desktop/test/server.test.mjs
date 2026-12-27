@@ -6,8 +6,26 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { parseServerLine, serverCommand, serverExitAction, startServer } from "../server.mjs";
+import {
+  parseServerLine,
+  serverCommand,
+  serverExitAction,
+  startServer,
+  withoutNpm,
+} from "../server.mjs";
 import { magpieView } from "./magpie-view-fixture.mjs";
+
+test("a start through npm hands none of npm's own settings to the server", () => {
+  const own = { PATH: "x", NPM_TOKEN: "kept" };
+  assert.deepEqual(withoutNpm(own), own);
+  const started = {
+    PATH: "x",
+    INIT_CWD: "c",
+    npm_lifecycle_event: "start",
+    npm_config_local_prefix: "desktop",
+  };
+  assert.deepEqual(withoutNpm(started), { PATH: "x" });
+});
 
 test("only a clean vault switch relaunches the desktop host, and Quit wins a race", () => {
   const switched = { code: 20, signal: null };
@@ -20,6 +38,25 @@ test("only a clean vault switch relaunches the desktop host, and Quit wins a rac
   }
   assert.equal(serverExitAction({ code: 1, signal: null }, false), "crashed");
   assert.equal(serverExitAction({ code: 1, signal: null }, true), "quit");
+});
+
+test("a start while the server closes opens the app again, unless it failed or Quit was chosen", () => {
+  assert.equal(serverExitAction({ code: 0, signal: null }, false, true), "relaunch");
+  assert.equal(serverExitAction({ code: 0, signal: null }, true, true), "quit");
+  // It has already said why it did not start.
+  assert.equal(serverExitAction({ code: 3, signal: null }, false, true), "quit");
+  assert.equal(serverExitAction({ code: 1, signal: null }, false, true), "crashed");
+});
+
+test("a Windows fault code counts as a server crash", () => {
+  // Node reports the NTSTATUS unsigned: an access violation, then a fail-fast abort.
+  for (const code of [0x80000000, 0xc0000005, 0xc0000409]) {
+    assert.equal(serverExitAction({ code, signal: null }, false), "crashed");
+    assert.equal(serverExitAction({ code, signal: null }, true), "quit");
+  }
+  assert.equal(serverExitAction({ code: 0x7fffffff, signal: null }, false), "quit");
+  // Ctrl+C, a closed console or a sign-out.
+  assert.equal(serverExitAction({ code: 0xc000013a, signal: null }, false), "quit");
 });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -438,7 +475,7 @@ test("stop() ends the whole process tree behind the direct child, not just it", 
       reapFixture(parent);
     }
   });
-  await waitFor(() => isAlive(parent) && isAlive(leaf)); // both actually running
+  await waitFor(() => isAlive(parent) && isAlive(leaf));
 
   const stoppedAt = Date.now();
   server.stop();

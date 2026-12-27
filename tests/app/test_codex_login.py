@@ -16,7 +16,7 @@ from tests.test_codex_driver import _setup, _spawn
 from viki_agent import protection
 from viki_agent.app import codex_login
 from viki_agent.app.codex_login import CodexLogin, codex_login_routes
-from viki_agent.drivers.codex.transport import CodexRPCError
+from viki_agent.drivers.codex.transport import CodexRPCError, Failure
 
 HANG_GUARD_S = 30
 BASE = "http://127.0.0.1:8765"
@@ -43,6 +43,7 @@ class Script:
     usage_changed: bool = False
     usage_entered: asyncio.Event | None = None
     usage_resume: asyncio.Event | None = None
+    refusal: Failure | None = None
     instances: list[FakeRPC] = field(default_factory=list)
     opened: list[str] = field(default_factory=list)
 
@@ -78,6 +79,8 @@ class FakeRPC:
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
     async def open(self) -> None:
+        if self.script.refusal is not None:
+            raise CodexRPCError(self.script.refusal)
         self.active = True
 
     async def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -259,6 +262,25 @@ async def test_account_returns_cli_version_and_models_without_account_details(
     assert len(script.instances) == 2
 
 
+@pytest.mark.parametrize(
+    ("refusal", "state"), [("incompatible", "outdated"), ("closed", "unavailable")]
+)
+async def test_an_old_cli_is_told_apart_from_one_that_cannot_be_asked(
+    client: tuple[Script, CodexLogin, httpx.AsyncClient], refusal: Failure, state: str
+) -> None:
+    script, _, window = client
+    script.refusal = refusal
+    response = await window.get(STATUS, headers=BEARER)
+    assert response.json() == {
+        "state": state,
+        "models": [],
+        "login_pending": False,
+        "login_failed": False,
+        "version": None,
+    }
+    assert script.instances[0].closed.is_set()
+
+
 async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
     client: tuple[Script, CodexLogin, httpx.AsyncClient],
 ) -> None:
@@ -323,6 +345,18 @@ async def test_limits_match_only_the_codex_bucket_and_reported_durations(
     [rpc] = script.instances
     assert ("account/rateLimits/read", {"excludeResetCreditDetails": True}) in rpc.calls
     assert "account@example.com" not in response.text
+
+
+@pytest.mark.parametrize("reason", ["closed", "timeout", "protocol"])
+async def test_a_lost_limits_read_is_not_an_answer(
+    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    reason: Failure,
+) -> None:
+    script, _, window = client
+    script.refusal = reason
+    response = await window.get(LIMITS, headers=BEARER)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "limits_unread"
 
 
 async def test_limits_clear_on_native_account_changes_and_sign_out(

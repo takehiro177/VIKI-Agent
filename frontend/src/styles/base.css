@@ -85,7 +85,6 @@ body {
   }
 }
 
-/* Utility classes carried over from the design. */
 .lbl {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -306,7 +305,6 @@ html[data-motion="reduce"] summary::before {
   gap: 8px;
 }
 
-/* A page's tabs: plain text on one hairline, the selected one over a line of its own. */
 .page-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -460,7 +458,6 @@ html[data-motion="reduce"] summary::before {
   stroke-linejoin: round;
 }
 
-/* A pressed star (a bookmark that is on) fills; the outline star is the off state. */
 [aria-pressed="true"] > .ico[data-icon="star"] {
   fill: currentColor;
 }
@@ -496,8 +493,7 @@ html[data-motion="reduce"] summary::before {
   }
 }
 
-/* The dropdown panel, drawn identically on four surfaces: the slash menu, the session row
-   menu, the header menu and the model/effort chip's menu. Only the chrome is shared — where a
+/* The dropdown panel, drawn identically by every menu. Only the chrome is shared — where a
    panel sits, how wide it is and how its rows highlight stay with the component, because those
    genuinely differ (the slash menu highlights by keyboard position, the model chip by current
    selection, and a shared `.mi:hover` would light a second row in both). */
@@ -509,9 +505,17 @@ html[data-motion="reduce"] summary::before {
 }
 
 @media (forced-colors: active) {
+  /* A contrast theme drops the fills and shadows that mark the chosen one. */
   .mi.on {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+
+  /* Dashed, so that the focus ring, which one of these can have too, still shows as a change. */
+  :where([aria-selected="true"], [aria-pressed="true"]),
+  :where([aria-current]:not([aria-current="false"])) {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
   }
 
   .btn:focus-visible {

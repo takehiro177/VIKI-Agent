@@ -249,7 +249,6 @@ function frame<K extends keyof EventMap>(type: K, data: EventMap[K]): Envelope {
 const done = () =>
   frame("turn.done", { status: "success", usage: USAGE, context_percent: null, duration_ms: 1 });
 
-/** One finished turn, whose id is the reply cue App reads. */
 async function reply(socket: { receive: (m: unknown) => void }, id: string) {
   await act(async () => {
     socket.receive(frame("turn.started", { turn_id: id }));
@@ -258,7 +257,6 @@ async function reply(socket: { receive: (m: unknown) => void }, id: string) {
   await settled();
 }
 
-/** A turn of this chat that edited `path`. */
 async function editTurn(socket: { receive: (m: unknown) => void }, path: string) {
   await act(async () => {
     socket.receive(frame("turn.started", { turn_id: "t1" }));

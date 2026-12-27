@@ -613,7 +613,6 @@ async def test_same_content_is_a_no_change_and_stale_hash_discards_stage(tmp_pat
         b"new",
         expected_sha256="0" * 64,
     )
-    # A refusal before `prepared` leaves no row and no stage behind.
     assert conflict.status == "conflict" and not conflict.cleanup_pending
     assert journal.list_pending() == []
     assert target.read_bytes() == b"old"
@@ -1094,11 +1093,11 @@ async def test_create_recovery_collision_reprobes_and_preserves_racer(tmp_path: 
     journal.record_stage(row.operation_id, staged.physical_id)
 
     [outcome] = await _service(journal, root, _RaceOnMove(reservation.stage_name)).recover_pending()
-    # The racer keeps the name; the abandoned stage and its row are discarded.
-    assert outcome.status == "conflict" and not outcome.cleanup_pending
+    # The racer keeps the name; the stage, the only copy of the new note, stays with its row.
+    assert outcome == PublicationOutcome(row.operation_id, "blocked", True)
     assert (tmp_path / "note.md").read_bytes() == b"external"
-    assert not list(tmp_path.glob(".viki-*"))
-    assert journal.get(row.operation_id) is None
+    assert (tmp_path / row.stage_name).read_bytes() == b"new"
+    assert [kept.state for kept in journal.list_pending()] == ["staged"]
 
 
 async def test_recovery_recognizes_create_rename_before_published_commit(tmp_path: Path) -> None:
@@ -1657,7 +1656,7 @@ class _DiscardFails(VaultPublication):
 
 
 @pytest.mark.parametrize("kind", ["create", "replace"])
-async def test_a_failed_discard_keeps_its_row_and_recovery_discards_it(
+async def test_recovery_keeps_the_text_of_a_staged_save_that_conflicts(
     tmp_path: Path, kind: str
 ) -> None:
     root = _root(tmp_path)
@@ -1675,12 +1674,23 @@ async def test_a_failed_discard_keeps_its_row_and_recovery_discards_it(
     [status] = _service(journal, root).recovery_status()
     assert status.reason == "recovery_required"
 
-    # A staged row whose target no longer matches is discarded, never completed.
-    [outcome] = await _service(journal, root).recover_pending()
-    assert outcome == PublicationOutcome(row.operation_id, "conflict")
+    # The row does not tell a refused save from one a crash stopped, whose stage is the only
+    # copy of what was typed: every launch keeps both texts, and the row lists the save.
+    service = _service(journal, root)
+    for _launch in range(2):
+        [outcome] = await service.recover_pending()
+        assert outcome == PublicationOutcome(row.operation_id, "blocked", True)
+        assert journal.list_pending() == [row]
+        assert target.read_bytes() == b"external"
+        assert (tmp_path / row.stage_name).read_bytes() == b"new"
+
+    [status] = service.recovery_status()
+    assert status.resolvable == ("forget",)
+    forgotten = await service.resolve(row.operation_id, "forget")
+    assert (forgotten.stage_retained, forgotten.backup_retained) == (True, False)
     assert journal.list_pending() == []
-    assert target.read_bytes() == b"external"
-    assert not list(tmp_path.glob(".viki-*"))
+    assert (tmp_path / row.stage_name).read_bytes() == b"new"
+    assert (await _save(service, root, b"next", _sha(b"external"))).status == "saved"
 
 
 async def test_a_legacy_excluded_ref_row_blocks_alone(
@@ -2126,11 +2136,7 @@ async def test_recovery_keeps_a_crash_interrupted_save_on_a_transient_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
 ) -> None:
     """A busy note, stage, folder or store, a momentary root check, or an I/O error,
-    keeps the row for the next launch.
-
-    A definite refusal still discards in recovery; for a conflict, see
-    `test_a_failed_discard_keeps_its_row_and_recovery_discards_it`, and for the rest of the
-    definite refusals, `test_recovery_discards_a_definite_target_refusal`."""
+    keeps the row, and the next launch finishes the save."""
     root = _root(tmp_path)
     ref = "sub/note.md" if cause == "parent_busy" else "note.md"
     note = tmp_path / ref
@@ -2174,7 +2180,6 @@ async def test_recovery_keeps_a_crash_interrupted_save_on_a_transient_refusal(
     assert (note.parent / row.stage_name).read_bytes() == b"new"
     assert note.read_bytes() == b"old"
 
-    # The following launch no longer meets the refusal.
     monkeypatch.undo()
     assert await _service(journal, root).recover_pending() == [
         PublicationOutcome(operation_id, "saved")
@@ -2182,6 +2187,30 @@ async def test_recovery_keeps_a_crash_interrupted_save_on_a_transient_refusal(
     assert journal.list_pending() == []
     assert note.read_bytes() == b"new"
     assert not list(tmp_path.rglob(".viki-*"))
+
+
+async def test_recovery_keeps_the_text_when_the_backup_rename_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _root(tmp_path)
+    note = tmp_path / "note.md"
+    note.write_bytes(b"old")
+    journal = _journal(tmp_path)
+    operation_id = await _plant_staged(journal, root, "note.md", b"new", _sha(b"old"))
+    with monkeypatch.context() as patched:
+        refused = _refuse_backup_rename(patched, "conflict")
+        assert await _service(journal, root).recover_pending() == [
+            PublicationOutcome(operation_id, "blocked", True)
+        ]
+    [row] = journal.list_pending()
+    assert (refused, row.state) == (["conflict"], "prepared")
+    assert note.read_bytes() == b"old"
+    assert (tmp_path / row.stage_name).read_bytes() == b"new"
+
+    [outcome] = await _service(journal, root).recover_pending()
+    assert outcome.status == "recovered"
+    assert note.read_bytes() == b"new"
+    assert journal.list_pending() == []
 
 
 @pytest.mark.parametrize(
@@ -2193,11 +2222,11 @@ async def test_recovery_keeps_a_crash_interrupted_save_on_a_transient_refusal(
         pytest.param("excluded_path", marks=_WIN32_SHORT_NAME),
     ],
 )
-async def test_recovery_discards_a_definite_target_refusal(tmp_path: Path, code: str) -> None:
-    """A definite target refusal still discards in recovery, a short-name alias included.
-
-    A momentary root or volume failure is transient instead:
-    `test_recovery_keeps_a_crash_interrupted_save_on_a_transient_refusal`."""
+async def test_recovery_keeps_the_text_of_a_staged_save_whose_note_refuses(
+    tmp_path: Path, code: str
+) -> None:
+    """A note deleted, made read-only or respelled after the crash, a short-name alias
+    included, keeps the stage and its row."""
     root = _root(tmp_path)
     journal = _journal(tmp_path)
     ref = "note.md"
@@ -2222,10 +2251,10 @@ async def test_recovery_discards_a_definite_target_refusal(tmp_path: Path, code:
         os.chmod(note, stat.S_IREAD)
     try:
         assert await _service(journal, root).recover_pending() == [
-            PublicationOutcome(operation_id, "conflict")
+            PublicationOutcome(operation_id, "blocked", True)
         ]
-        assert journal.list_pending() == []
-        assert not list(tmp_path.rglob(".viki-*"))
+        assert journal.list_pending() == [row]
+        assert (note.parent / row.stage_name).read_bytes() == b"new"
         assert (note.read_bytes() if note.exists() else None) == (
             None if code == "missing_target" else b"old"
         )
@@ -2742,7 +2771,7 @@ async def test_a_save_past_the_plain_path_limit_refuses_before_any_row_folder_or
     with pytest.raises(MutationError) as caught:
         await _save_ref(service, root, too_long, create_folders=create_folders)
     assert (caught.value.code, caught.value.stage_retained) == ("path_too_long", False)
-    assert _entries(vault) == before  # no stage, no folder, no note
+    assert _entries(vault) == before
     assert journal.list_pending() == []
 
     fits = _ref_of_units(vault, prefix, suffix, 259)
@@ -2767,7 +2796,7 @@ async def test_a_new_folder_past_the_folder_limit_refuses_before_any_folder(
     with pytest.raises(MutationError) as caught:
         await _save_ref(service, root, f"{folder}/n.md", create_folders=True)
     assert caught.value.code == "path_too_long"
-    assert _entries(vault) == []  # not even the short first folder `a`
+    assert _entries(vault) == []
     assert journal.list_pending() == []
 
     fits = _ref_of_units(vault, "a", "", 247)
@@ -2828,3 +2857,59 @@ async def test_with_long_paths_on_a_long_save_is_written_as_before(
     finally:
         if os.path.lexists(note):
             os.unlink(note)
+
+
+class _BackupHeld(VaultPublication):
+    """Another program holds each save's previous version, so its delete refuses while `held`."""
+
+    held = True
+
+    def discard_backup_after_publish(self, *args: Any, **kwargs: Any) -> None:
+        if self.held:
+            raise MutationError("stage_busy", stage_retained=True)
+        super().discard_backup_after_publish(*args, **kwargs)
+
+
+async def test_the_next_save_of_a_note_finishes_the_last_ones_cleanup(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    target = tmp_path / "note.md"
+    target.write_bytes(b"old")
+    journal = _journal(tmp_path)
+    native = _BackupHeld()
+    service = _service(journal, root, native)
+    first = await _save(service, root, b"new", _sha(b"old"))
+    assert (first.status, first.cleanup_pending) == ("saved", True)
+    [row] = journal.list_pending()
+
+    # Still held: the save refuses, and nothing changes.
+    with pytest.raises(PublicationError, match="^publication_busy$"):
+        await _save(service, root, b"newer", _sha(b"new"))
+    assert target.read_bytes() == b"new"
+    assert [path.name for path in tmp_path.glob(".viki-*")] == [row.backup_name]
+    assert journal.list_pending() == [row]
+
+    native.held = False
+    second = await _save(service, root, b"newer", _sha(b"new"))
+    assert (second.status, second.cleanup_pending) == ("saved", False)
+    assert target.read_bytes() == b"newer"
+    assert journal.list_pending() == []
+    assert not list(tmp_path.glob(".viki-*"))
+
+
+async def test_the_next_save_keeps_a_previous_version_beside_a_note_changed_elsewhere(
+    tmp_path: Path,
+) -> None:
+    root = _root(tmp_path)
+    target = tmp_path / "note.md"
+    target.write_bytes(b"old")
+    journal = _journal(tmp_path)
+    await _save(_service(journal, root, _BackupHeld()), root, b"new", _sha(b"old"))
+    [row] = journal.list_pending()
+    target.write_bytes(b"edited elsewhere")
+
+    with pytest.raises(PublicationError, match="^publication_busy$"):
+        await _save(_service(journal, root), root, b"newer", _sha(b"edited elsewhere"))
+
+    assert target.read_bytes() == b"edited elsewhere"
+    assert (tmp_path / row.backup_name).read_bytes() == b"old"
+    assert journal.list_pending() == [row]

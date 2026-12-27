@@ -35,3 +35,9 @@ test("the strip keeps the blocked line's geometry and wraps", () => {
   expect(rule).toMatch(/margin:\s*0 auto 6px/);
   expect(rule).toMatch(/flex-wrap:\s*wrap/);
 });
+
+test("the stop square keeps a colour of its own in forced colours", () => {
+  const stop = ruleIn(narrowBlock(css, "@media (forced-colors: active) {"), ".voice-mic-stop");
+  expect(stop).toMatch(/forced-color-adjust:\s*none/);
+  expect(stop).toMatch(/background:\s*ButtonText/);
+});

@@ -72,7 +72,12 @@ function endTurn(socket: FakeSocket, sessionId: string): void {
 }
 
 /** The `error` half: raised only after `endTurn`, so it lands as `view.error`. */
-function raiseError(socket: FakeSocket, sessionId: string, code: string): void {
+function raiseError(
+  socket: FakeSocket,
+  sessionId: string,
+  code: string,
+  refusal: { message: string; account?: string } = { message: "" },
+): void {
   act(() =>
     socket.receive({
       v: 2,
@@ -81,7 +86,7 @@ function raiseError(socket: FakeSocket, sessionId: string, code: string): void {
       type: "error",
       session_id: sessionId,
       seq: 3,
-      data: { code, message: "", recoverable: code === "crashed" },
+      data: { code, recoverable: code === "crashed", ...refusal },
     }),
   );
 }
@@ -112,10 +117,49 @@ test("Windows with the client: a not_logged_in card gets the Sign in strip; the 
 
   expect(open).toHaveBeenCalledTimes(1);
   expect(strip?.querySelector('[role="status"]')?.textContent).toBe(
-    "Finish signing in in your browser, then send your message again.",
+    "Use your browser to finish signing in, then send your message again.",
   );
   expect(socket.sent).toHaveLength(sentBefore);
   expect(durable.submissions).toHaveLength(0);
+});
+
+test("each chat's Sign in signs in the account that chat runs on", async () => {
+  const rest = fakeRest({
+    sessions: [
+      sessionRow({ session_id: "s1", title: "Foo" }),
+      sessionRow({ session_id: "s2", title: "Bar" }),
+    ],
+  });
+  const { viki, socket } = fakeViki();
+  const open = vi.fn().mockResolvedValue(undefined);
+  const { container } = render(
+    <App
+      durable={fakeDurable()}
+      viki={viki}
+      rest={rest}
+      providerLoginApi={fakeProviderLogin(open)}
+    />,
+  );
+  act(() => socket.open());
+  const signIn = async () => {
+    await act(async () => {
+      fireEvent.click(container.querySelector(".signin-strip button") as HTMLButtonElement);
+    });
+  };
+  await openRow(container, "s1");
+  endTurn(socket, "s1");
+  const message = 'This chat\'s Claude account "Work" is signed out.';
+  raiseError(socket, "s1", "not_logged_in", { message, account: "work" });
+  expect(container.querySelector(".error-card .error-line")?.textContent).toBe(message);
+  await signIn();
+  expect(open).toHaveBeenLastCalledWith(expect.any(AbortSignal), "work");
+
+  await openRow(container, "s2");
+  endTurn(socket, "s2");
+  raiseError(socket, "s2", "not_logged_in");
+  expect(container.querySelector('.signin-strip [role="status"]')?.textContent).toBe("");
+  await signIn();
+  expect(open).toHaveBeenLastCalledWith(expect.any(AbortSignal), undefined);
 });
 
 test("a crashed error gets no Sign in strip", async () => {

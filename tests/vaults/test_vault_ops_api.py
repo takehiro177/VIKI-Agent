@@ -683,10 +683,10 @@ def test_forgetting_an_operation_takes_only_forget() -> None:
     assert services.calls == [("forget", OPERATION_ID)]
 
 
-def test_resolving_a_publication_takes_forget_or_drop_previous() -> None:
+def test_resolving_a_publication_takes_only_its_three_choices() -> None:
     services = _Services()
     with TestClient(_app(services)) as client:
-        for choice in ("forget", "drop_previous"):
+        for choice in ("finish", "forget", "drop_previous"):
             response = client.post(RESOLVE, headers=MUTATION, json={"choice": choice})
             assert response.status_code == 200
             assert response.json() == {
@@ -706,6 +706,7 @@ def test_resolving_a_publication_takes_forget_or_drop_previous() -> None:
         )
         assert duplicate.status_code == 400
     assert services.calls == [
+        ("resolve", OPERATION_ID, "finish", LEASE_WAIT_S),
         ("resolve", OPERATION_ID, "forget", LEASE_WAIT_S),
         ("resolve", OPERATION_ID, "drop_previous", LEASE_WAIT_S),
     ]

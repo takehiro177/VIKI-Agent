@@ -1,0 +1,63 @@
+/* The chats one chat handed work to, under its row in either list. The rows are `.live-now-row`. */
+.handed-over {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* One step in: a row's mark stands under the asking chat's logo. */
+  margin-left: 20px;
+}
+
+/* The same step there: the dated list's rows have no mark before the logo, and no gap between. */
+.sess-group > .handed-over {
+  margin: 2px 0 2px 4px;
+}
+
+.handed-over-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: start;
+  color: var(--t3);
+  cursor: pointer;
+}
+
+.handed-over-line:hover {
+  background: var(--fill-pill);
+  color: var(--t1);
+}
+
+/* As wide as a row's mark, so the logos stand above the rows' own. */
+.handed-over-line > .ico {
+  flex: none;
+  margin: 0 1px;
+}
+
+/* One line in the narrowest rail too. */
+.handed-over-line > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.handed-over-line[aria-expanded="true"] > .ico {
+  transform: rotate(90deg);
+}
+
+.handed-over-line:focus-visible {
+  outline: 2px solid var(--or-hi);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .handed-over-line:focus-visible {
+    outline-color: Highlight;
+  }
+}

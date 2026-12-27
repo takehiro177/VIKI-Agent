@@ -153,6 +153,7 @@ function mountedShellStore(container: HTMLElement): RefreshableShellStore {
 interface Options {
   /** False: the active workspace is a folder, not a persistent vault. */
   persistent?: boolean;
+  agent?: "claude" | "codex";
   bots?: BotRow[];
   rows?: ReturnType<typeof sessionRow>[];
   over?: Partial<AppProps>;
@@ -162,6 +163,7 @@ function setup({
   rows = [],
   over = {},
   persistent = true,
+  agent = "claude",
 }: Options = {}) {
   const held = { bots, rows };
   const botsApi = {
@@ -199,7 +201,7 @@ function setup({
   };
   const workspace = workspaceFixture({ policy: "ordinary", persistent });
   const shell = fakeShellApi({
-    settings: settingsFixture({ "onboarding.completed": true }),
+    settings: settingsFixture({ "onboarding.completed": true, "chat.default_agent": agent }),
     capabilities: capabilitiesFixture({
       workspace: {
         active: {
@@ -405,6 +407,40 @@ test("an answer that arrives after the selection changed is dropped", async () =
   expect(sessionStorage.getItem("viki.selected")).toBe(CHAT);
   expect(opened(app.socket, SESSION)).toBe(false);
   expect(botsPage()).toBeNull();
+});
+
+test.each(["answer", "failure"] as const)(
+  "a Bot chat request whose %s arrives after the user opened Settings leaves them there",
+  async (outcome) => {
+    const app = setup();
+    const request = deferredChat(app);
+    await settled();
+    await openBot("Planner");
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    await settled();
+    const view = () => JSON.parse(sessionStorage.getItem("viki.view") ?? "{}").view;
+    expect(view()).toBe("settings");
+    await act(async () => (outcome === "answer" ? request.resolve() : request.reject()));
+    await settled();
+    expect(view()).toBe("settings");
+    expect(opened(app.socket, SESSION)).toBe(false);
+  },
+);
+
+test("a Bot chat answer that arrives after the user picked another draft is dropped", async () => {
+  // A new chat for the other agent waits as a draft, so no chat is selected before or after.
+  const app = setup({ agent: "codex" });
+  const request = deferredChat(app);
+  await settled();
+  await openBot("Planner");
+  await act(async () => {
+    fireEvent.click(screen.getByText("New session"));
+  });
+  await settled();
+  await act(async () => request.resolve());
+  await settled();
+  expect(sessionStorage.getItem("viki.selected")).toBeNull();
+  expect(opened(app.socket, SESSION)).toBe(false);
 });
 
 test("a chat row opens that chat, and a dimmed row opens the Bots page at its Bot", async () => {
@@ -1137,7 +1173,6 @@ test("from the drawer over the Vault view, the Bots section's controls still lea
       expect(drawer()).toBeNull();
     };
 
-    // "Manage Bots" in the "+" menu.
     await toVault();
     await openDrawer();
     await menu("Manage Bots");
@@ -1145,7 +1180,6 @@ test("from the drawer over the Vault view, the Bots section's controls still lea
     expect(vault()).toBeNull();
     expect(drawer()).toBeNull();
 
-    // A chat row.
     await toVault();
     await openDrawer();
     await unfold("Planner");

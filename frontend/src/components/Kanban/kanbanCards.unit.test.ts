@@ -737,6 +737,17 @@ describe("cardRuns", () => {
     expect(runs.get("kanban/y.md")?.bot).toBe(late);
   });
 
+  it("keeps the live run over a newer ended one", () => {
+    const again = bot("a", "pa", "Engineer", "w1", [
+      run("kanban/x.md", { started_at: "2026-11-17T08:00:00.000Z", state: "live" }),
+    ]);
+    const ended = bot("b", "pb", "Research", "w1", [
+      run("kanban/x.md", { started_at: "2026-11-17T09:00:00.000Z", state: "ended" }),
+    ]);
+    expect(cardRuns([again, ended], "w1").get("kanban/x.md")?.bot).toBe(again);
+    expect(cardRuns([ended, again], "w1").get("kanban/x.md")?.bot).toBe(again);
+  });
+
   it("treats a missing card_runs key as no runs, without throwing", () => {
     const none = bot("a", "pa", "Engineer", "w1");
     expect(cardRuns([none], "w1")).toEqual(new Map());

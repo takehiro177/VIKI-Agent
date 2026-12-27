@@ -91,7 +91,7 @@ def test_fill_caps_and_order() -> None:
     result = owner.fill(BASE, rows, _titles(known), changed)
 
     assert len(result.recent) == RECENT
-    assert result.recent[0] == changed[0]  # changed notes come first
+    assert result.recent[0] == changed[0]
     assert result.recent[1:] == tuple(_mention(key) for key in seen_keys[: RECENT - 1])
     assert result.muted_or_wrong == tuple(_mention(key) for key in marked_keys[:MUTED_OR_WRONG])
     assert result.recent_feedback == tuple(

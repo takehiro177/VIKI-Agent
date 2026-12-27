@@ -12,11 +12,12 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from tests.llm.test_connections import AUTH, BASE, FORM, service
-from tests.llm.test_gateway_lifecycle import Stream
+from tests.llm.test_gateway import sse
+from tests.llm.test_gateway_lifecycle import Stream, pass_time
 from viki_agent.llm import api as api_module
 from viki_agent.llm import gateway as gateway_module
 from viki_agent.llm.api import connection_routes
-from viki_agent.llm.connections import Connections, parse_connection
+from viki_agent.llm.connections import Connection, Connections, parse_connection
 from viki_agent.llm.gateway import Gateway
 
 
@@ -269,3 +270,30 @@ async def test_setup_admits_before_intake_and_times_out_partial_body(
     await app(connections, gateway)(scope, receive, send)
     assert entered.is_set() and messages[0]["status"] == 503
     assert gateway._admitted == 0
+
+
+def test_magpies_start_takes_nothing_from_the_connection_test_s_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, connections = service(tmp_path)
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(200, json={"data": []})
+        done = sse({"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]})
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=done)
+
+    started = False
+
+    async def start(_: Connection) -> None:
+        nonlocal started
+        if not started:
+            started = True
+            await pass_time(monkeypatch, 29)
+
+    gateway = Gateway(transport=httpx2.MockTransport(respond), before_request=start)
+    with TestClient(app(connections, gateway), base_url=BASE) as client:
+        answer = client.post(
+            "/api/v2/llm/connections/test", json={"connection": FORM}, headers=AUTH
+        )
+    assert answer.status_code == 200 and answer.json()["models"] == [FORM["model"]]

@@ -58,6 +58,24 @@ describe("createAvatarUrls", () => {
     expect(urls.get("id1", 24)).toBe("failed");
   });
 
+  test("a failed read is tried again for the next holder, and the first one gets it too", async () => {
+    stubObjectUrls();
+    const variant = vi
+      .fn<AvatarsApi["variant"]>()
+      .mockRejectedValueOnce(new Error("no"))
+      .mockResolvedValueOnce(new Blob(["a"]));
+    const urls = createAvatarUrls({ variant });
+    const first = vi.fn();
+    urls.acquire("id1", 24, first);
+    await flush();
+    urls.acquire("id1", 24, () => {});
+    urls.acquire("id1", 24, () => {});
+    expect(variant).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(urls.get("id1", 24)).toMatch(/^blob:/);
+    expect(first).toHaveBeenCalledTimes(2);
+  });
+
   test("a release before the fetch settles still revokes the url it later gets", async () => {
     const { revoke } = stubObjectUrls();
     const pending = deferred<Blob>();
@@ -126,7 +144,7 @@ describe("useAvatarUrl", () => {
   test("a null id acquires nothing and returns the empty state", () => {
     const urls: AvatarUrls = { acquire: vi.fn(), get: vi.fn(), dispose: vi.fn() };
     const { result } = renderHook(() => useAvatarUrl(urls, null, 24));
-    expect(result.current).toEqual({ url: null, failed: false });
+    expect(result.current).toBeNull();
     expect(urls.acquire).not.toHaveBeenCalled();
   });
 
@@ -135,17 +153,30 @@ describe("useAvatarUrl", () => {
     const variant = vi.fn<AvatarsApi["variant"]>(async () => new Blob(["a"]));
     const urls = createAvatarUrls({ variant });
     const { result, unmount } = renderHook(() => useAvatarUrl(urls, "id1", 24));
-    expect(result.current).toEqual({ url: null, failed: false });
+    expect(result.current).toBeNull();
 
     await act(flush);
-    expect(typeof result.current.url).toBe("string");
-    expect(result.current.failed).toBe(false);
+    expect(typeof result.current).toBe("string");
 
     unmount();
     expect(revoke).toHaveBeenCalledTimes(1);
   });
 
-  test("a failed fetch reports failed", async () => {
+  test("a picture that arrives between the render and the subscription shows", () => {
+    let url: string | null = null;
+    const urls: AvatarUrls = {
+      acquire: () => {
+        url = "blob:late"; // loaded for another holder, so this one is told nothing
+        return () => {};
+      },
+      get: () => url,
+      dispose: vi.fn(),
+    };
+    const { result } = renderHook(() => useAvatarUrl(urls, "id1", 24));
+    expect(result.current).toBe("blob:late");
+  });
+
+  test("a failed fetch has no url", async () => {
     stubObjectUrls();
     const variant = vi.fn<AvatarsApi["variant"]>(async () => {
       throw new Error("no");
@@ -153,7 +184,7 @@ describe("useAvatarUrl", () => {
     const urls = createAvatarUrls({ variant });
     const { result } = renderHook(() => useAvatarUrl(urls, "id1", 24));
     await act(flush);
-    expect(result.current).toEqual({ url: null, failed: true });
+    expect(result.current).toBeNull();
   });
 
   test("changing the id releases the old key and acquires the new one", async () => {
@@ -164,11 +195,11 @@ describe("useAvatarUrl", () => {
       initialProps: { id: "id1" },
     });
     await act(flush);
-    const firstUrl = result.current.url;
+    const firstUrl = result.current;
 
     rerender({ id: "id2" });
     expect(revoke).toHaveBeenCalledWith(firstUrl);
     await act(flush);
-    expect(result.current.url).not.toBe(firstUrl);
+    expect(result.current).not.toBe(firstUrl);
   });
 });

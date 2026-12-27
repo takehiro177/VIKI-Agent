@@ -59,8 +59,12 @@ export interface DictationOptions {
    * microphone goes out as silence until that segment's final. A pause ends a capture
    * with words, even if only silence followed the last segment boundary. */
   endOnFinal?: boolean;
-  /** The server finished this capture successfully, including its last segment. */
+  /** The server finished this capture and nothing cut its speech short: a lost microphone, the
+   * length limit or an overload also ends in `done`, but its last words may be half a sentence. */
   onCaptureDone?(): void;
+  /** A start asked for while dictation was unavailable came to nothing: the fresh status said no,
+   * the read failed, or it was cancelled. */
+  onStartFailed?(): void;
   /** Hands-free only: true from `heard` until sound goes through again, so the loop can say the
    * words are being transcribed; a capture that ends meanwhile sends no false. */
   onTranscribing?(on: boolean): void;
@@ -79,7 +83,6 @@ const INITIAL_VIEW: DictationView = {
   elapsedMs: 0,
   notice: null,
   fallback: null,
-  toggled: false,
 };
 
 // Errors whose fix is the setup or a setting: the status is read again so the mic shows it.
@@ -113,10 +116,14 @@ interface Session {
   startedAt: number;
   pressedAt: number;
   lastAudioAt: number;
+  // The microphone is open. Until then (a permission prompt, a slow headset) silence is no stall.
+  opened: boolean;
   toggled: boolean;
   acknowledged: boolean;
   finishing: boolean;
   finishLimit: number;
+  // Ended by something other than a pause or the speaker: the last words may be cut off.
+  cut: boolean;
   cancelled: boolean;
   serverEnded: boolean;
   endSent: boolean;
@@ -191,14 +198,19 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       .then(
         (status) => {
           if (!status || signal.aborted || intent !== startIntent) return;
-          if (status.state !== "ready") update(noticeOf(status.state));
+          if (status.state !== "ready") {
+            update(noticeOf(status.state));
+            get().onStartFailed?.();
+          }
           // A pointer released while the status was read made this a click: start toggled.
           else if (view.phase === "idle" && document.visibilityState !== "hidden") {
             startSession(toggled || !pointerDown);
           }
         },
         (error) => {
-          if (!signal.aborted && intent === startIntent) update(noticeOf(codeOf(error)));
+          if (signal.aborted || intent !== startIntent) return;
+          update(noticeOf(codeOf(error)));
+          get().onStartFailed?.();
         },
       )
       .finally(() => {
@@ -225,10 +237,12 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       startedAt: now,
       pressedAt: now,
       lastAudioAt: now,
+      opened: false,
       toggled,
       acknowledged: false,
       finishing: false,
       finishLimit: 0,
+      cut: false,
       cancelled: false,
       serverEnded: false,
       endSent: false,
@@ -239,7 +253,13 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
     };
     session = s;
     s.socket.begin(id);
-    update({ phase: "starting", provisional: "", elapsedMs: 0, notice: null, toggled });
+    update({
+      phase: "starting",
+      provisional: "",
+      elapsedMs: 0,
+      notice: null,
+      languageUnavailable: false,
+    });
     tick();
     // Speech from the speakers would be heard by the microphone.
     stopReadAloud();
@@ -251,10 +271,17 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
         onAudio: (chunk) => onAudio(s, chunk),
         onEnded: () => finishSession(s, "mic_lost"),
       })
-      .catch((error: unknown) => {
-        if (!s.acquiring.signal.aborted) cancelSession(s, micCode(error));
-        return null;
-      });
+      .then(
+        (handle) => {
+          s.opened = true;
+          s.lastAudioAt = clock().now();
+          return handle;
+        },
+        (error: unknown) => {
+          if (!s.acquiring.signal.aborted) cancelSession(s, micCode(error));
+          return null;
+        },
+      );
   }
 
   function stopCapture(s: Session): Promise<void> {
@@ -277,7 +304,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       if (!s) return;
       const now = c.now();
       update({ elapsedMs: now - s.startedAt });
-      if (view.phase === "recording" && now - s.lastAudioAt >= AUDIO_STALL_MS) {
+      if (view.phase === "recording" && s.opened && now - s.lastAudioAt >= AUDIO_STALL_MS) {
         finishSession(s, "mic_stalled");
       }
       tick();
@@ -307,22 +334,30 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
   }
 
   // The server allows up to four decode intervals while words keep arriving.
-  // Keep a little extra time for delivery, but never leave the microphone UI stuck.
+  // Keep a little extra time for delivery, but never leave the microphone UI stuck. An engine still
+  // starting (80 s on a GPU, then 30 s more on the CPU) sends nothing yet: only the limit counts.
   function waitForResult(s: Session) {
     const c = clock();
     if (s.backstop !== null) c.clearTimeout(s.backstop);
-    const wait = Math.max(0, Math.min(FINISH_BACKSTOP_MS, s.finishLimit - c.now()));
+    const left = Math.max(0, s.finishLimit - c.now());
+    const wait = s.acknowledged ? Math.min(FINISH_BACKSTOP_MS, left) : left;
     s.backstop = c.setTimeout(() => closeSession(s, "connection_lost"), wait);
+  }
+
+  function limitFinish(s: Session) {
+    s.finishLimit = clock().now() + 4 * FINISH_BACKSTOP_MS;
+    waitForResult(s);
   }
 
   function finishSession(s: Session, code?: string) {
     if (s !== session || s.cancelled) return;
     update(noticeOf(code));
+    // Muted, a pause already ended the speech: whatever stops the capture now cuts no words.
+    if (code !== undefined && !s.muted) s.cut = true;
     if (s.finishing) return;
     s.finishing = true;
     update({ phase: "finalizing" });
-    s.finishLimit = clock().now() + 4 * FINISH_BACKSTOP_MS;
-    waitForResult(s);
+    limitFinish(s);
     void stopCapture(s).then(() => {
       if (s !== session || s.cancelled || s.serverEnded) return;
       s.endSent = true;
@@ -339,7 +374,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
     held = [];
     settlePending = false;
     stopTimers(s);
-    update({ phase: "cancelling", provisional: "", toggled: false, ...noticeOf(code) });
+    update({ phase: "cancelling", provisional: "", ...noticeOf(code) });
     s.backstop = clock().setTimeout(() => closeSession(s, null), CANCEL_BACKSTOP_MS);
   }
 
@@ -351,7 +386,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
     s.socket.close();
     if (held.length > 0) settlePending = true;
     else state = finish(state);
-    update({ phase: "idle", provisional: "", toggled: false, ...noticeOf(code) });
+    update({ phase: "idle", provisional: "", ...noticeOf(code) });
   }
 
   function onClosed(s: Session, code: number) {
@@ -406,8 +441,11 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       case "capturing":
         s.acknowledged = true;
         s.lastAudioAt = clock().now();
+        // Released during a cold start: the decode has its own time from here.
+        if (s.finishing) limitFinish(s);
         update({
           fallback: m.fallback,
+          languageUnavailable: m.language_unavailable,
           ...(view.phase === "starting" ? { phase: "recording" } : {}),
         });
         return;
@@ -416,7 +454,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
         finishSession(s, m.reason);
         return;
       case "done": {
-        get().onCaptureDone?.();
+        if (!s.cut) get().onCaptureDone?.();
         const anchor = state.anchor;
         closeSession(s, null);
         if (!get().composing()) get().focusBox(anchor);
@@ -518,7 +556,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       state = finish(state);
       held = [];
       settlePending = false;
-      update({ phase: "unavailable", provisional: "", toggled: false });
+      update({ phase: "unavailable", provisional: "" });
     };
   }
 
@@ -541,7 +579,6 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       if (!s || s.toggled || (view.phase !== "starting" && view.phase !== "recording")) return;
       if (clock().now() - s.pressedAt < HOLD_MS) {
         s.toggled = true;
-        update({ toggled: true });
       } else {
         finishSession(s);
       }
@@ -554,6 +591,7 @@ function createDictation(get: () => DictationOptions, setView: (view: DictationV
       }
     },
     cancel() {
+      if (refetching) get().onStartFailed?.();
       startIntent += 1;
       refetching = false;
       pointerDown = false;

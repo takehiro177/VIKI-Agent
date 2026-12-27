@@ -19,12 +19,21 @@ import {
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import { type RootsApi, RootsApiError } from "../../clients/code/rootsApi";
+import type { ConversationSearchApi } from "../../clients/conversations/conversationSearchApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import { t, tf } from "../../i18n/t";
 import type { Envelope, EventMap, ModelOption } from "../../protocol";
 import { parseLayout, serializeLayout } from "../../state/paneFormat";
-import { focusedGroup, openTab, type PaneLayout, singlePane } from "../../state/panes";
+import {
+  focusedGroup,
+  focusGroup,
+  moveTab,
+  openTab,
+  openTerminal,
+  type PaneLayout,
+  singlePane,
+} from "../../state/panes";
 import { resetRoots } from "../../state/sessionRoots";
 import type { AgentRow, TerminalRow } from "../../state/terminalProtocol";
 import type { TerminalStreams } from "../../state/terminalStreams";
@@ -35,6 +44,7 @@ import type {
   TerminalsSnapshot,
 } from "../../state/terminals";
 import { PANES_STORAGE_KEY } from "../../state/usePanes";
+import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import {
   capabilitiesFixture,
@@ -43,6 +53,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import * as HandsFreeModule from "../../voice/useHandsFree";
 import { fakePullsApi } from "../projects/testProjects";
 
 const focused = vi.hoisted(() => [] as string[]);
@@ -54,6 +65,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     focus(id: string): void {
       focused.push(id);
     }
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -172,7 +184,12 @@ function fakeTerminals(options: { supported?: boolean; agents?: AgentRow[] } = {
   };
 }
 
-const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+const streams: TerminalStreams = {
+  attach: () => () => {},
+  input: () => {},
+  resize: () => {},
+  claim: () => {},
+};
 
 function organization(): SessionMetadataApi {
   return {
@@ -210,7 +227,6 @@ function shellWith(folders: WorkspaceJson[], active = codeLab()) {
 
 const codeLab = () => workspaceFixture({ workspace_id: CODE, kind: "code", name: "Code lab" });
 
-/** Alpha runs in Code lab's ready worktree "synthetic". */
 function roots(): RootsApi {
   const refused = async () => {
     throw new RootsApiError("unavailable");
@@ -255,12 +271,18 @@ const profileApi = (): ProfileApi => ({
   compare: vi.fn(),
 });
 
-/** Alpha's tab restored and selected; the window has tabs unless `tabs` is false. */
+/** Alpha's tab, or `layout`, restored and Alpha selected; the window has tabs unless `tabs` is false. */
 async function mount(
   terminals: Terminals | undefined,
-  options: { folders?: WorkspaceJson[]; tabs?: boolean; props?: Partial<AppProps> } = {},
+  options: {
+    folders?: WorkspaceJson[];
+    tabs?: boolean;
+    props?: Partial<AppProps>;
+    layout?: PaneLayout;
+  } = {},
 ) {
-  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(singlePane(), A)));
+  const layout = options.layout ?? openTab(singlePane(), A);
+  window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
   const { viki, socket } = fakeViki();
   const view = render(
     <App
@@ -410,6 +432,22 @@ test("the active protected vault launches Copilot without any project and captio
   expect(stored().terminals).toEqual({ t1: X });
   expect(document.body.textContent).not.toContain("Unknown folder");
 });
+
+function pendingVault(): VaultApi {
+  const pending = () => new Promise<never>(() => {});
+  return {
+    entries: pending,
+    note: pending,
+    backlinks: pending,
+    history: pending,
+    bookmarks: async () => ({ bookmarks: [] }),
+    addBookmark: pending,
+    removeBookmark: pending,
+    createNote: pending,
+    saveNote: pending,
+    recovery: async () => [],
+  };
+}
 
 function pendingCode(): CodeApi {
   const pending = () => new Promise<never>(() => {});
@@ -719,6 +757,70 @@ test("Live now: a terminal's row has its state and line, counts when it failed, 
   expect(liveRow(`terminal:${X}`)?.getAttribute("data-selected")).toBeNull();
 });
 
+/** The clients that let the chat's tools list one saved copy. */
+function savedCopy(): Partial<AppProps> {
+  return {
+    archives: {
+      list: async () => [
+        { archive_id: "a1", created_at: "2026-10-20T00:00:00.000Z", byte_size: 1024 },
+      ],
+      get: async () => ({
+        formatVersion: 1,
+        kind: "viki-conversation-archive",
+        readOnly: true,
+        session: { sessionId: "saved-session", title: "Saved copy" },
+        turns: [],
+      }),
+      save: async () => {},
+      remove: async () => {},
+    },
+    assets: { upload: vi.fn(), read: vi.fn() },
+  };
+}
+async function openSavedCopy(): Promise<void> {
+  await act(async () => {
+    fireEvent.click(document.querySelector(".archive-tools li button") as Element);
+  });
+  await settled();
+  expect(screen.getByRole("button", { name: "Back to chat" })).toBeTruthy();
+}
+const backToChat = () => screen.queryByRole("button", { name: "Back to chat" });
+const screenOf = (tab: string) => document.querySelector(`[data-terminal-tab="${tab}"]`);
+
+test("a terminal's Live now row pressed while a saved copy is open shows the terminal, its tab new or already in front", async () => {
+  const fake = fakeTerminals();
+  await mount(fake.terminals, { props: savedCopy() });
+  fake.list([row(X)]);
+  await settled();
+
+  for (const times of [1, 2]) {
+    await openSavedCopy();
+    expect(screenOf("t1")).toBeNull();
+    await openLiveRow(`terminal:${X}`);
+    expect(backToChat()).toBeNull();
+    expect(screenOf("t1")).toBeTruthy();
+    expect(focused).toHaveLength(times);
+  }
+});
+
+test("Ctrl+2 to a terminal's pane while a saved copy is open shows that terminal", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const both = openTerminal(openTab(singlePane(), A), X);
+  if (!both) throw new Error("no room for the terminal");
+  const layout = focusGroup(moveTab(both, "t1", { group: "g1", zone: "right" }), "g1");
+  const fake = fakeTerminals();
+  await mount(fake.terminals, { props: savedCopy(), layout });
+  fake.list([row(X)]);
+  await settled();
+  await openSavedCopy();
+
+  await key(document.body, { key: "2", code: "Digit2", ctrlKey: true });
+
+  expect(backToChat()).toBeNull();
+  expect(focusedGroup(stored()).active).toBe("t1");
+  expect(screenOf("t1")).toBeTruthy();
+});
+
 function frame<K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]): Envelope {
   return {
     v: 2,
@@ -890,4 +992,181 @@ test("in a narrow window a Live now terminal row closes the open drawer and show
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(focusedGroup(stored()).active).toBe("t1");
   expect(focused).toEqual([X]);
+});
+
+/** The window on its vault's Vault page, narrow, with the sidebar drawer open over it. */
+async function drawerOverVault(terminals: Terminals, folders: WorkspaceJson[], active = vault) {
+  narrowWindow();
+  await mount(terminals, {
+    props: { shell: shellWith(folders, active), vaultApi: pendingVault(), codeApi: pendingCode() },
+  });
+  const drawer = () => goTo(/^Sessions and agents/);
+  await drawer();
+  await goTo(/^Vault/);
+  expect(screen.getByRole("region", { name: "Vault browser" })).toBeTruthy();
+  await drawer();
+}
+
+const vaultGone = () => expect(screen.queryByRole("region", { name: "Vault browser" })).toBeNull();
+
+test("from the drawer over the Vault page, a Live now terminal row and a started terminal open their tabs", async () => {
+  const fake = fakeTerminals();
+  await drawerOverVault(fake.terminals, [vault, codeLab()]);
+  fake.list([row(X)]);
+  await openLiveRow(`terminal:${X}`);
+  vaultGone();
+  expect(focusedGroup(stored()).active).toBe("t1");
+
+  await goTo(/^Sessions and agents/);
+  await goTo(/^Vault/);
+  await goTo(/^Sessions and agents/);
+  await choose(await openMenu(), "Shell");
+  await fake.reply({ terminalId: Y });
+  vaultGone();
+  expect(focusedGroup(stored()).active).toBe("t2");
+});
+
+test("from the drawer over the Vault page, the New menu's Open Projects opens Projects", async () => {
+  const fake = fakeTerminals();
+  const readOnly = { ...vault, policy: "existing_readonly" as const };
+  await drawerOverVault(fake.terminals, [readOnly], readOnly);
+  fake.list([]);
+  await choose(await openMenu(), "Open Projects");
+  vaultGone();
+  expect(screen.getByRole("heading", { name: "Projects", level: 1 })).toBeTruthy();
+});
+
+test("a Ctrl+K terminal chosen over the Vault page opens its tab", async () => {
+  const fake = fakeTerminals();
+  await mount(fake.terminals, {
+    props: { shell: shellWith([vault, codeLab()], vault), vaultApi: pendingVault() },
+  });
+  fake.list([row(X)]);
+  await goTo(/^Vault/);
+  await key(document.body, { key: "k", ctrlKey: true });
+  const palette = within(screen.getByRole("dialog", { name: "Search sessions" }));
+  await act(async () => {
+    fireEvent.change(palette.getByRole("textbox"), { target: { value: "power" } });
+  });
+  await act(async () => {
+    fireEvent.click(palette.getByText("PowerShell"));
+  });
+  await settled();
+  vaultGone();
+  expect(focusedGroup(stored()).active).toBe("t1");
+  expect(focused).toEqual([X]);
+});
+
+test("a refused start says why on a page other than Chat, and once only", async () => {
+  const fake = fakeTerminals();
+  await mount(fake.terminals, { props: { profileApi: profileApi() } });
+  fake.list([]);
+  await settled();
+  await goTo(/^Agents/);
+  await choose(await openMenu(), "Shell");
+  await fake.reply({ code: "terminal_limit" });
+  const refusals = () => screen.queryAllByText(t("terminals.refusal.terminal_limit"));
+  expect(refusals()).toHaveLength(1);
+  await goTo(/^Chat/);
+  expect(refusals()).toHaveLength(1);
+  fireEvent.click(
+    within(refusals()[0]?.parentElement as HTMLElement).getByRole("button", { name: "Dismiss" }),
+  );
+  await goTo(/^Agents/);
+  expect(refusals()).toEqual([]);
+});
+
+test("text typed on the landing keeps its Draft tab when a terminal covered it before a chat opened", async () => {
+  const fake = fakeTerminals();
+  await mount(fake.terminals);
+  fake.list([row(X)]);
+  const click = async (element: Element | null) => {
+    await act(async () => {
+      fireEvent.click(element as Element);
+    });
+    await settled();
+  };
+  const openAlpha = () => click(document.querySelector(`.sess[data-session-id="${A}"]`));
+  const drafts = () => screen.queryAllByRole("tab", { name: /^Draft/ });
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+  await click(document.querySelector(".session-tab-close"));
+  fireEvent.change(box(), { target: { value: "half written message" } });
+  await openLiveRow(`terminal:${X}`);
+  await openAlpha();
+  expect(drafts()).toHaveLength(1);
+
+  // The same message, covered again, still has the one tab.
+  await click(drafts()[0] ?? null);
+  expect(box().value).toBe("half written message");
+  await openLiveRow(`terminal:${X}`);
+  await openAlpha();
+  expect(drafts()).toHaveLength(1);
+});
+
+test("a terminal in front of the chat ends hands-free; the chat's or a draft's own tab does not", async () => {
+  const shown = vi.spyOn(HandsFreeModule, "useHandsFree");
+  // The launcher's own loop has no `sessionKey` of a chat's box.
+  const chatShown = () =>
+    shown.mock.calls.findLast(([options]) => options.sessionKey?.startsWith("single:"))?.[0]
+      .chatShown;
+  const fake = fakeTerminals();
+  await mount(fake.terminals);
+  fake.list([row(X)]);
+  const click = async (element: Element | null) => {
+    await act(async () => {
+      fireEvent.click(element as Element);
+    });
+    await settled();
+  };
+  expect(chatShown()).toBe(true);
+  await click(document.querySelector(".session-tab-close"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "x" } });
+  await openLiveRow(`terminal:${X}`);
+  expect(chatShown()).toBe(false);
+  await click(document.querySelector(`.sess[data-session-id="${A}"]`));
+  expect(chatShown()).toBe(true);
+  await click(screen.getByRole("tab", { name: /^Draft/ }));
+  expect(chatShown()).toBe(true);
+  shown.mockRestore();
+});
+
+test("a found reply, pressed while a terminal tab is in front, brings its chat forward", async () => {
+  const conversationSearch: ConversationSearchApi = {
+    search: async (_session, _query, id) => ({
+      request_id: id,
+      hits: [],
+      state: "ready",
+      reason: "",
+      coverage: "complete",
+    }),
+    anchor: async () => {
+      throw new Error("unused");
+    },
+  };
+  const fake = fakeTerminals();
+  const { socket } = await mount(fake.terminals, { props: { conversationSearch } });
+  fake.list([row(X)]);
+  await settled();
+  act(() =>
+    socket.receive(
+      frame(1, "user.message", {
+        text: "find the needle",
+        command: "",
+        at: new Date().toISOString(),
+      }),
+    ),
+  );
+  await openLiveRow(`terminal:${X}`);
+  expect(focusedGroup(stored()).active).toBe("t1");
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Search conversation", hidden: true }), {
+    target: { value: "needle" },
+  });
+  const panel = screen.getByRole("region", { name: "Search conversation", hidden: true });
+  const found = await within(panel).findByRole("button", { name: /needle/, hidden: true });
+  await act(async () => {
+    fireEvent.click(found);
+  });
+  await vi.waitFor(() => expect(focusedGroup(stored()).active).toBe(A));
 });

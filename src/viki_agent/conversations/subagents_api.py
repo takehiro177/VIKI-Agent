@@ -18,12 +18,13 @@ that begin in its last TAIL_BYTES, and reads `partial`. The answer keeps the new
 that fit MAX_ANSWER_BYTES and counts the rest in `omitted`. One history mapper reads the head and
 then the body, so a tool or nested agent that starts in the head and ends in the body still
 closes. It makes the lines: text, tools, nested agents and later messages; the first message is
-the run's `prompt`.
+the run's `prompt`. `_told` first gives it the run's report and the messages sent to the run in
+the shape of plain ones.
 
 Every value is one the browser's shape check takes: one value past it fails the whole answer.
-Strings are counted as the browser counts them, in UTF-16 units. A tool's tail is cut to MAX_STR
-and the prompt to MAX_FREE_TEXT; a line holding a longer string (a text past MAX_FREE_TEXT, any
-other string past MAX_STR) is dropped and counted in `omitted`. A start past MAX_STARTED_AT reads
+Strings are counted as the browser counts them, in UTF-16 units. A tool's tail is cut to MAX_STR,
+the prompt and a text to MAX_FREE_TEXT, a cut text ending in TEXT_CUT; a line holding any other
+string past MAX_STR is dropped and counted in `omitted`. A start past MAX_STARTED_AT reads
 "", and a usage count or total past MAX_COUNT is no count.
 
 The route sits behind the Bearer token and the Origin check and answers `no-store`. It writes
@@ -74,6 +75,7 @@ TOOL_USE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # matched whole
 # The browser's own bounds (frontend/src/clients/conversations/subagentsApi.ts), in UTF-16
 # units: the prompt and a line's text, every other string, and the start.
 MAX_FREE_TEXT = 65_536
+TEXT_CUT = "\n\n[The rest is too long to show here.]"
 MAX_STR = 4_096
 MAX_STARTED_AT = 64
 MAX_COUNT = 2**53 - 1  # the largest integer a browser's number holds exactly
@@ -124,27 +126,54 @@ def _names(meta: Path, tool_use_id: str) -> bool:
         document = json.loads(raw) if len(raw) <= MAX_META_BYTES else None
     except OSError, ValueError, RecursionError:
         return False
-    # Only a string can equal the string `tool_use_id`.
     return isinstance(document, dict) and document.get("toolUseId") == tool_use_id
 
 
-def _find(folder: Path, tool_use_id: str) -> Path | None:
-    """The transcript of the run whose meta file under `folder` names `tool_use_id`, or None."""
+def _runs_folder(main: Path, session_id: str) -> Path | None:
+    """The folder of the runs launched by the chat whose transcript is `main`, or None when it
+    leads elsewhere."""
+    # Parent aliases are part of the catalog's admitted provider project.
+    # Keep the session suffix anchored there, rather than rebasing it to a link.
+    folder = main.parent.resolve() / session_id / "subagents"
+    return folder if folder.resolve().is_relative_to(folder) else None
+
+
+def run_files(folder: Path, suffix: str) -> Iterator[Path]:
+    """The regular files `agent-*<suffix>` under `folder`, up to MAX_WALK_ENTRIES entries in."""
     entries = 0
-    # Count-bounded, checked after each directory's listing, and not timed; the cache
-    # serves a run's polls, so each run costs one walk. A folder past the bound needs an index.
+    # Count-bounded, checked after each directory's listing, and not timed. A folder past the
+    # bound needs an index.
     for directory, dirnames, filenames in folder.walk():  # top-down, links not followed
         entries += len(dirnames) + len(filenames)
         if entries > MAX_WALK_ENTRIES:
-            return None
+            return
         for name in filenames:
-            meta = directory / name
-            if not (name.startswith("agent-") and name.endswith(".meta.json")):
-                continue
-            if _inside(meta, folder) and _names(meta, tool_use_id):
-                jsonl = meta.with_name(name.removesuffix(".meta.json") + ".jsonl")
-                return jsonl if _inside(jsonl, folder) else None
+            path = directory / name
+            if name.startswith("agent-") and name.endswith(suffix) and _inside(path, folder):
+                yield path
+
+
+def _find(folder: Path, tool_use_id: str) -> Path | None:
+    """The transcript of the run whose meta file under `folder` names `tool_use_id`, or None. The
+    cache serves a run's polls, so each run costs one walk."""
+    for meta in run_files(folder, ".meta.json"):
+        if _names(meta, tool_use_id):
+            jsonl = meta.with_name(meta.name.removesuffix(".meta.json") + ".jsonl")
+            return jsonl if _inside(jsonl, folder) else None
     return None
+
+
+def run_windows(main: Path, session_id: str) -> Iterator[bytes]:
+    """The parts read (`_windows`) of every run launched by the chat whose transcript is `main`;
+    a run that cannot be read is left out."""
+    folder = _runs_folder(main, session_id)
+    if folder is None:
+        return
+    for path in run_files(folder, ".jsonl"):
+        try:
+            yield from _windows(path)
+        except OSError:
+            continue
 
 
 def _windows(path: Path) -> list[bytes]:
@@ -192,6 +221,13 @@ def _clipped(value: str, limit: int) -> str:
         if units > limit:
             return value[:end]
     return value
+
+
+def _marked(text: str) -> str:
+    """`text`, or its start and TEXT_CUT when it is past MAX_FREE_TEXT."""
+    if _units(text) <= MAX_FREE_TEXT:
+        return text
+    return _clipped(text, MAX_FREE_TEXT - len(TEXT_CUT)) + TEXT_CUT
 
 
 def _fits(line: dict[str, Any]) -> bool:
@@ -260,6 +296,38 @@ def _fitted(answer: dict[str, Any], lines: list[dict[str, Any]]) -> dict[str, An
     return {**answer, "lines": kept[::-1], "omitted": len(lines) - len(kept)}
 
 
+def _from_chat(value: dict[str, Any]) -> bool:
+    origin = value.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") == "coordinator"
+
+
+def _told(entry: dict[str, Any]) -> dict[str, Any]:
+    """`entry` as the mapper reads one that people see. A run hands its report back as the input
+    of its last tool call, which becomes a text. What the chat sends a running agent is saved as
+    a meta entry, or as an attachment when the agent was busy; either becomes a user message. The
+    chat's own history keeps dropping both, so this stays out of the mapper."""
+    attachment, message = entry.get("attachment"), entry.get("message")
+    if entry.get("type") == "attachment" and isinstance(attachment, dict):
+        if attachment.get("type") == "queued_command" and _from_chat(attachment):
+            sent = {"role": "user", "content": attachment.get("prompt")}
+            return {"type": "user", "message": sent}
+    elif entry.get("type") == "user" and _from_chat(entry):
+        return {**entry, "isMeta": False}
+    elif entry.get("type") == "assistant" and isinstance(message, dict):
+        content = message.get("content")
+        if isinstance(content, list):
+            return {**entry, "message": {**message, "content": [_report(b) for b in content]}}
+    return entry
+
+
+def _report(block: Any) -> Any:
+    if not isinstance(block, dict) or block.get("name") != "SubagentHandback":
+        return block
+    given = block.get("input")
+    text = given.get("message") if isinstance(given, dict) else None
+    return {"type": "text", "text": text} if isinstance(text, str) and text.strip() else block
+
+
 def _answer(path: Path, root: Path) -> Response:
     """The run's prompt, lines, start and tokens. The prompt and the start come from the head.
     One mapper reads both windows, which come in order and never overlap, so what the head
@@ -272,7 +340,8 @@ def _answer(path: Path, root: Path) -> Response:
     lines: list[dict[str, Any]] = []
     tools: dict[str, dict[str, Any]] = {}
     agents: dict[str, dict[str, Any]] = {}
-    mapper = Mapper(vault=str(root), mode="default")
+    # No cut of the mapper's own: it would be shorter than this answer's, and unmarked.
+    mapper = Mapper(vault=str(root), mode="default", text_limit=None)
     for index, window in enumerate(windows):
         for entry in _entries(window):
             if index == 0 and started_at is None:
@@ -280,7 +349,7 @@ def _answer(path: Path, root: Path) -> Response:
             if (count := _tokens(entry)) is not None:
                 tokens = count
             try:
-                events = mapper.entry(entry)
+                events = mapper.entry(_told(entry))
             except Exception:
                 continue  # an off-shape entry costs its own line, unlogged
             for event in events:
@@ -289,9 +358,13 @@ def _answer(path: Path, root: Path) -> Response:
                         prompt = event.text
                     else:
                         messages += 1
-                        lines.append({"kind": "message", "id": f"m{messages}", "text": event.text})
+                        lines.append(
+                            {"kind": "message", "id": f"m{messages}", "text": _marked(event.text)}
+                        )
                 elif isinstance(event, TextDone):
-                    lines.append({"kind": "text", "id": event.block_id, "text": event.text})
+                    lines.append(
+                        {"kind": "text", "id": event.block_id, "text": _marked(event.text)}
+                    )
                 elif isinstance(event, ToolStarted):
                     tools[event.block_id] = {
                         "kind": "tool",
@@ -368,12 +441,9 @@ def subagent_routes(
             folders: list[tuple[str, Path]] = []
             for session_id in session_ids:
                 main = transcripts.transcript_path(session_id)
-                if main is not None:
-                    # Parent aliases are part of the catalog's admitted provider project.
-                    # Keep the session suffix anchored there, rather than rebasing it to a link.
-                    folder = main.parent.resolve() / session_id / "subagents"
-                    if folder.resolve().is_relative_to(folder):
-                        folders.append((session_id, folder))
+                folder = None if main is None else _runs_folder(main, session_id)
+                if folder is not None:
+                    folders.append((session_id, folder))
             # Every folder's remembered run before any walk: a fork's polls for a run of its
             # source would otherwise walk the fork's own folder, and miss, every time.
             for session_id, folder in folders:

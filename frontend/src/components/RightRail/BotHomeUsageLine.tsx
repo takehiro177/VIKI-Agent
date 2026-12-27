@@ -9,6 +9,7 @@ import "./BotHomeUsageLine.css";
 
 export interface BotHomeUsageProps {
   limitsApi?: LimitsApi;
+  botId: string;
   nextRuns: readonly string[];
   /** Reads happen only while the Home is on screen. */
   shown: boolean;
@@ -17,21 +18,21 @@ export interface BotHomeUsageProps {
   nowMs: number;
 }
 
-export function BotHomeUsage({ limitsApi, nextRuns, shown, cue, nowMs }: BotHomeUsageProps) {
+export function BotHomeUsage({ limitsApi, botId, nextRuns, shown, cue, nowMs }: BotHomeUsageProps) {
   const [reading, setReading] = useState<PlanLimitReading | null | undefined>(undefined);
   // `cue` is a trigger, not a value the effect reads.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new cue reads again
   useEffect(() => {
     if (!shown || !limitsApi) return;
     const ctl = new AbortController();
-    limitsApi.get(ctl.signal).then(
+    limitsApi.get(ctl.signal, { botId }).then(
       (r) => {
         if (!ctl.signal.aborted) setReading(r);
       },
       () => {}, // keeps the last reading
     );
     return () => ctl.abort();
-  }, [shown, cue, limitsApi]);
+  }, [shown, cue, limitsApi, botId]);
 
   if (!shown) return null;
   const line = usageLine({ reading, nextRuns, nowMs });

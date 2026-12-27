@@ -22,6 +22,7 @@ import {
   type WorktreeJson,
 } from "../../clients/code/rootsApi";
 import type { HealthJson, HealthWorktreeJson, SyncApi } from "../../clients/code/syncApi";
+import { t } from "../../i18n/t";
 import type { Envelope, EventMap, Rails } from "../../protocol";
 import { branchTree } from "../../state/branchTree";
 import { resetRoots } from "../../state/sessionRoots";
@@ -63,7 +64,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  // Hand the visibility getters back to the prototype's own.
   Reflect.deleteProperty(document, "visibilityState");
   Reflect.deleteProperty(document, "hidden");
   window.sessionStorage.clear();
@@ -201,7 +201,6 @@ function shellApi(policy: PolicyKind = "ordinary", shared = false) {
   });
 }
 
-/** A review answer: two changed files, one uncommitted, and two commits ahead of the base. */
 function reviewJson(): ReviewJson {
   return {
     workspace_id: CODE_ID,
@@ -432,7 +431,6 @@ async function reply(socket: { receive: (m: unknown) => void }, sessionId: strin
   await settled();
 }
 
-/** A viewport of `width` px, able to announce a resize the way a window does. */
 function stubViewport(width: number) {
   let current = width;
   const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
@@ -712,8 +710,9 @@ test("a worktree chat's Work tab shows the card, the pull request, Changes and C
 
   const card = within(work).getByRole("region", { name: "fix-login" });
   expect(within(card).getByText("viki/fix-login from aaaaaaaaaaaa")).toBeTruthy();
-  // The card's why line is the stage's own words.
-  expect(card.textContent).toContain("Checks passed and the pull request is ready to merge.");
+  // The card's why line is the stage's own words; this pull request has no checks.
+  expect(card.textContent).toContain("The pull request is ready to merge.");
+  expect(card.textContent).not.toContain("Checks passed");
 
   expect(pulls.api.project).toHaveBeenCalledTimes(1);
   expect(work.querySelector(".branch-tree")).toBeNull();
@@ -764,6 +763,33 @@ test("the card adds the arrows ahead and behind the base once the project's git 
   const work = await railTab("Work");
   expect(within(work).getByText("viki/fix-login from main", { exact: false })).toBeTruthy();
   expect(work.querySelector(".work-arrows")?.textContent).toBe("↑3 ↓1");
+});
+
+test("Open card for a card of another vault says so beside the chat", async () => {
+  mount({
+    pull: pullJson(HEAD, { state: "CLOSED" }),
+    worktrees: [
+      {
+        ...worktree,
+        bot_copy: { kind: "task", bot_name: "Planner", title: null, released: false },
+        card: { vault_id: SECOND_ID, ref: "kanban/fix-login.md" },
+      },
+    ],
+    over: { syncApi: syncApi(healthRow({ base_ahead: 1 })) },
+  });
+  await settled();
+  const icon = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Destinations" })).getByRole("button", { name });
+  // The Projects page is what reads a project's git health and pull requests.
+  await click(icon("Projects"));
+  await settled();
+  await click(icon("Chat"));
+  await openChat(TREE_SESSION);
+  const work = await railTab("Work");
+  const words = t("kanban.open_card.other_vault");
+  expect(screen.queryByText(words)).toBeNull();
+  await click(within(work).getByRole("button", { name: "Open card" }));
+  expect(screen.getByText(words)).toBeTruthy();
 });
 
 test("a worktree chat draws no vault 'uncommitted' line above its card; a main-checkout chat keeps it in Overview", async () => {

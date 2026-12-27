@@ -22,7 +22,6 @@
   padding: 0;
   margin: 0;
   list-style: none;
-  max-height: 56vh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -99,13 +98,11 @@
   cursor: pointer;
   color: var(--t0);
 }
-.bot-thread-result dt,
-.bot-thread-notes dt {
+.bot-thread-result dt {
   margin-top: 8px;
   font-weight: 500;
 }
-.bot-thread-result dd,
-.bot-thread-notes dd {
+.bot-thread-result dd {
   margin-left: 0;
   color: var(--t2);
 }
@@ -122,8 +119,8 @@
   color: var(--t2);
   font-size: 12px;
 }
-/* The pane body: the log takes the pane's height and scrolls inside it instead of stopping at the
-   56vh cap above, and the message box and the open questions keep their own height under it. */
+/* The pane body: the log takes the pane's height and scrolls inside it, and the message box and
+   the open questions keep their own height under it. */
 .bot-thread-pane {
   display: flex;
   flex-direction: column;
@@ -141,7 +138,6 @@
 .bot-thread-pane > .bot-thread-log {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: none;
 }
 /* Never shrinks: only the log gives way, so a card's buttons are not cut. Taller than 60% of the
    pane, the section scrolls inside itself. The card is what needs an answer: at a 571 px pane 40%

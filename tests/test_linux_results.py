@@ -1,6 +1,6 @@
 """Reading a Linux suite's copied ``/out`` and comparing the head's result with the base's.
 
-Builds fixture ``/out`` folders by hand (no Docker, no real pytest/vitest run), then checks the
+Builds fixture ``/out`` folders by hand (no Docker; one test runs a real pytest), then checks the
 ids ``suite_failures`` derives from them and the verdict ``compare`` derives from two
 ``Failures``.
 """
@@ -8,11 +8,14 @@ ids ``suite_failures`` derives from them and the verdict ``compare`` derives fro
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from viki_agent import winproc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -23,6 +26,7 @@ from linux_results import (  # noqa: E402
     Verdict,
     compare,
     did_not_run,
+    ended_early,
     from_json,
     is_timeout_id,
     named_no_test,
@@ -158,9 +162,6 @@ def _vitest_report(*files: tuple[str, list[tuple[str, str]]]) -> dict[str, objec
     return {"testResults": test_results}
 
 
-# -- generic steps: no sub-breakdown, the step itself is the id ----------------------------------
-
-
 def test_generic_step_failure_is_its_own_id_in_first_and_still(tmp_path: Path) -> None:
     out = tmp_path / "out"
     _write_suite(out, "desktop", _step("setup", 0), _step("lint", 1))
@@ -180,9 +181,6 @@ def test_rerun_step_exit_code_is_ignored(tmp_path: Path) -> None:
     _write_suite(out, "check", _step("setup", 0), _step("python-rerun", 1))
     result = suite_failures("check", out)
     assert result == Failures(first=frozenset(), still=frozenset())
-
-
-# -- steps.jsonl itself missing or unreadable: always a hard error -------------------------------
 
 
 def test_missing_steps_jsonl_raises(tmp_path: Path) -> None:
@@ -218,9 +216,6 @@ def test_steps_jsonl_with_an_undecodable_byte_raises(tmp_path: Path) -> None:
         suite_failures("check", out)
 
 
-# -- the "python" step: check.py's own FAILED line, expanded for its pytest label ----------------
-
-
 def test_python_step_non_pytest_label(tmp_path: Path) -> None:
     out = tmp_path / "out"
     _write_suite(out, "check", _step("python", 1))
@@ -240,6 +235,7 @@ def test_python_step_pytest_label_expands_node_ids_no_rerun_file(tmp_path: Path)
         json.dumps({"tests/test_a.py::test_x": True, "tests/test_b.py::test_y": True}),
         encoding="utf-8",
     )
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     expected = frozenset({"check tests/test_a.py::test_x", "check tests/test_b.py::test_y"})
     # no pytest-still.json: no rerun evidence, so every first id stays conservatively in still
@@ -259,6 +255,7 @@ def test_python_step_pytest_still_drops_a_fixed_node_id(tmp_path: Path) -> None:
     (out / "pytest-still.json").write_text(
         json.dumps({"tests/test_b.py::test_y": True}), encoding="utf-8"
     )
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     assert result.first == frozenset(
         {"check tests/test_a.py::test_x", "check tests/test_b.py::test_y"}
@@ -276,6 +273,7 @@ def test_python_step_pytest_still_empty_means_all_flaky(tmp_path: Path) -> None:
         json.dumps({"tests/test_a.py::test_x": True}), encoding="utf-8"
     )
     (out / "pytest-still.json").write_text("{}", encoding="utf-8")
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     assert result.first == frozenset({"check tests/test_a.py::test_x"})
     assert result.still == frozenset()
@@ -357,12 +355,10 @@ def test_python_step_mixes_pytest_and_plain_labels(tmp_path: Path) -> None:
     (out / "pytest-first.json").write_text(
         json.dumps({"tests/test_a.py::test_x": True}), encoding="utf-8"
     )
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     expected = frozenset({"check python: ruff check", "check tests/test_a.py::test_x"})
     assert result == Failures(first=expected, still=expected)
-
-
-# -- a non-"check" suite's "python" step (the "oldgit" suite) gets its own prefix, not "check" ---
 
 
 def test_python_step_pytest_label_uses_the_suites_own_prefix(tmp_path: Path) -> None:
@@ -383,9 +379,6 @@ def test_python_log_missing_uses_the_suites_own_prefix(tmp_path: Path) -> None:
     result = suite_failures("oldgit", out)
     marker = frozenset({"oldgit python: no result line"})
     assert result == Failures(first=marker, still=marker)
-
-
-# -- vitest-backed steps: check's "unit", e2e's "e2e" ---------------------------------------------
 
 
 def test_unit_step_assertion_ids_relative_to_tmp_work(tmp_path: Path) -> None:
@@ -417,6 +410,38 @@ def test_unit_step_rerun_drops_an_assertion_that_now_passes(tmp_path: Path) -> N
         {"check frontend/src/foo.test.ts > does x", "check frontend/src/foo.test.ts > does y"}
     )
     assert result.still == frozenset({"check frontend/src/foo.test.ts > does y"})
+
+
+@pytest.mark.parametrize("other", ["passed", "skipped"])
+def test_tests_sharing_one_full_name_pass_only_when_each_of_them_passed(
+    tmp_path: Path, other: str
+) -> None:
+    # A `test.each` title without a placeholder gives every case the same full name.
+    out = tmp_path / "out"
+    _write_suite(out, "check", _step("unit", 1), _step("unit-rerun", 1))
+    path = "/tmp/work/frontend/src/foo.test.ts"
+    shared = "check frontend/src/foo.test.ts > shared"
+    single = "check frontend/src/foo.test.ts > single"
+    failed = ("shared", "failed")
+    for statuses in ([failed, ("shared", other)], [("shared", other), failed]):
+        report = _vitest_report((path, [*statuses, ("single", "failed")]))
+        for name in ("unit.json", "unit-rerun.json"):
+            (out / name).write_text(json.dumps(report), encoding="utf-8")
+        assert suite_failures("check", out).confirmed == {shared, single}
+
+
+@pytest.mark.parametrize("order", [("passed", "skipped"), ("skipped", "passed")])
+def test_a_skipped_test_of_the_same_full_name_earns_no_rerun_credit(
+    tmp_path: Path, order: tuple[str, str]
+) -> None:
+    out = tmp_path / "out"
+    _write_suite(out, "check", _step("unit", 1), _step("unit-rerun", 0))
+    path = "/tmp/work/frontend/src/foo.test.ts"
+    first = _vitest_report((path, [("shared", "failed"), ("shared", "passed")]))
+    rerun = _vitest_report((path, [("shared", status) for status in order]))
+    (out / "unit.json").write_text(json.dumps(first), encoding="utf-8")
+    (out / "unit-rerun.json").write_text(json.dumps(rerun), encoding="utf-8")
+    assert suite_failures("check", out).confirmed == {"check frontend/src/foo.test.ts > shared"}
 
 
 def test_unit_step_rerun_missing_keeps_everything_in_still(tmp_path: Path) -> None:
@@ -540,9 +565,6 @@ def test_rerun_only_failure_the_base_also_rerun_fails_is_known_not_new(tmp_path:
     assert y_id not in verdict.new
 
 
-# -- compare: the verdict rule, with and without a base -------------------------------------------
-
-
 def test_compare_with_no_base_is_new_and_flaky_from_head_alone() -> None:
     head = Failures(first=frozenset({"a", "b"}), still=frozenset({"a"}))
     verdict = compare(head, None)
@@ -585,9 +607,6 @@ def test_compare_known_includes_an_id_the_base_only_fails_on_rerun() -> None:
     assert verdict == Verdict(new=frozenset(), known=frozenset({"x"}), flaky=frozenset())
 
 
-# -- an id failing on only one of the head's two runs is never new, only known or flaky -----
-
-
 def test_head_rerun_only_failure_with_no_base_is_flaky_not_new() -> None:
     """Y failed only on the head's rerun (absent from `first`): with no base to share it, it is
     flaky, never new."""
@@ -612,9 +631,6 @@ def test_head_rerun_only_failure_the_base_does_not_share_is_flaky_not_new() -> N
 def test_confirmed_is_first_and_still() -> None:
     failures = Failures(first=frozenset({"a", "b"}), still=frozenset({"b", "c"}))
     assert failures.confirmed == frozenset({"b"})
-
-
-# -- timeout markers: always new while still failing, never known or flaky ------------------
 
 
 def test_timeout_id_has_the_c1_wording() -> None:
@@ -692,9 +708,6 @@ def test_compare_counts_a_setup_failure_shared_by_both_sides_as_new_not_known(su
     base = Failures(first=frozenset({setup_id}), still=frozenset({setup_id}))
     verdict = compare(head, base)
     assert verdict == Verdict(new=frozenset({setup_id}), known=frozenset(), flaky=frozenset())
-
-
-# -- a step that failed without naming a test: new like a failed setup, never known ---------
 
 
 def _no_result_line(out: Path, suite: str) -> None:
@@ -782,8 +795,6 @@ def test_compare_no_test_marker_mixed_with_a_real_failure_still_compares_the_rea
         new=frozenset({marker}), known=frozenset({"check nodeX"}), flaky=frozenset()
     )
 
-
-# -- Vitest's unhandled-errors banner and files that never finished -------------------------------
 
 FRONTEND = "/tmp/work/frontend"
 UNIT_ID = "check frontend/src/a.unit.test.ts > a test"
@@ -1058,9 +1069,6 @@ def test_an_empty_unfinished_list_adds_nothing(tmp_path: Path) -> None:
     assert suite_failures("e2e", out).first == frozenset({A_ID})
 
 
-# -- a step that lists no test fails the head even when main fails it too -------------------------
-
-
 def test_a_new_desktop_test_failure_is_new_when_main_already_fails_that_step(
     tmp_path: Path,
 ) -> None:
@@ -1131,8 +1139,6 @@ def test_a_named_test_both_sides_fail_is_still_known() -> None:
     assert verdict == Verdict(new=frozenset(), known=ids, flaky=frozenset())
 
 
-# -- a run that passed, passes ------------------------------------------------------------------
-
 # The steps.jsonl of a real green check run (every step exit 0).
 _REAL_GREEN_STEPS = """\
 {"step": "setup", "exit": 0, "seconds": 9}
@@ -1164,9 +1170,6 @@ def test_a_green_run_reports_nothing_new_known_or_flaky(tmp_path: Path) -> None:
         assert compare(failures, against) == Verdict(frozenset(), frozenset(), frozenset())
 
 
-# -- to_json / from_json ---------------------------------------------------------------------------
-
-
 def test_to_json_sorts_and_versions() -> None:
     failures = Failures(first=frozenset({"b", "a"}), still=frozenset({"a"}))
     assert to_json(failures) == {"version": CACHE_VERSION, "first": ["a", "b"], "still": ["a"]}
@@ -1192,3 +1195,125 @@ def test_from_json_rejects_a_missing_version() -> None:
 def test_from_json_rejects_a_non_list_first() -> None:
     with pytest.raises(ResultsError):
         from_json({"version": CACHE_VERSION, "first": "oops", "still": []})
+
+
+def _write_first_run_record(out: Path) -> None:
+    """What the check suite leaves of a pytest stage that exited 1 and was rerun."""
+    (out / "pytest-exit.txt").write_text("1\n", encoding="utf-8")
+    (out / "python-rerun.log").write_text("1 passed in 0.10s\n", encoding="utf-8")
+
+
+def _pytest_out(
+    out: Path,
+    suite: str,
+    code: int | None,
+    rerun_log: str | None = "1 passed in 0.10s\n",
+    still: tuple[str, ...] = (),
+) -> Failures:
+    """A failed pytest step of `suite` with one failed test and a rerun. `code` is pytest's exit
+    code; None leaves the check suite's record of it out."""
+    shell = code if suite == "oldgit" and code is not None else 1
+    _write_suite(out, suite, _step("python", shell), _step("python-rerun", 0))
+    (out / "python.log").write_text("FAILED: pytest -q\n", encoding="utf-8")
+    if suite == "check" and code is not None:
+        (out / "pytest-exit.txt").write_text(f"{code}\n", encoding="utf-8")
+    if rerun_log is not None:
+        (out / "python-rerun.log").write_text(rerun_log, encoding="utf-8")
+    (out / "pytest-first.json").write_text(json.dumps({"t.py::a": True}), encoding="utf-8")
+    (out / "pytest-still.json").write_text(json.dumps(dict.fromkeys(still, True)), "utf-8")
+    return suite_failures(suite, out)
+
+
+@pytest.mark.parametrize(
+    ("suite", "code"),
+    [("check", 3), ("check", 2), ("check", 0), ("check", None), ("oldgit", 3), ("oldgit", 137)],
+)
+def test_a_pytest_run_that_did_not_end_with_test_failures_earns_no_rerun_credit(
+    tmp_path: Path, suite: str, code: int | None
+) -> None:
+    """A check suite without the record of pytest's exit code earns none either, and says so."""
+    head = _pytest_out(tmp_path, suite, code)
+    ended = "left no exit code" if code is None else "did not end with test failures"
+    marker = f"{suite} python: pytest {ended}"
+    assert ended_early(marker) is (code is not None)
+    assert head.still == head.first == {marker, f"{suite} t.py::a"}
+    # Main failing the same way says nothing about the tests the head never ran.
+    assert compare(head, head).new == {marker}
+    assert named_no_test(marker) is False
+
+
+@pytest.mark.parametrize("suite", ["check", "oldgit"])
+@pytest.mark.parametrize(
+    "rerun_log",
+    [
+        "1 skipped in 0.02s\n",
+        "==== 1 passed, 1 skipped, 2 warnings in 65.00s (0:01:05) ====\n",
+        "1 xfailed in 0.02s\n",
+        "",
+        None,
+    ],
+)
+def test_a_pytest_rerun_that_skipped_or_left_no_log_earns_no_credit(
+    tmp_path: Path, suite: str, rerun_log: str | None
+) -> None:
+    head = _pytest_out(tmp_path, suite, 1, rerun_log)
+    assert head.still == head.first == {f"{suite} t.py::a"}
+
+
+@pytest.mark.parametrize("suite", ["check", "oldgit"])
+def test_a_pytest_rerun_that_passed_after_exit_1_earns_credit(tmp_path: Path, suite: str) -> None:
+    log = "SKIPPED [1] t.py:1: 2 skipped\n1 passed in 0.10s\n"
+    assert _pytest_out(tmp_path, suite, 1, log).still == frozenset()
+
+
+def test_a_unit_test_that_skips_on_the_rerun_stays_failed(tmp_path: Path) -> None:
+    _write_suite(tmp_path, "check", _step("unit", 1), _step("unit-rerun", 0))
+    for name, status in (("unit.json", "failed"), ("unit-rerun.json", "skipped")):
+        report = _vitest_report(("/tmp/work/frontend/src/a.test.ts", [("A", status)]))
+        (tmp_path / name).write_text(json.dumps(report), encoding="utf-8")
+    result = suite_failures("check", tmp_path)
+    assert result.still == result.first == {"check frontend/src/a.test.ts > A"}
+
+
+ENDS_EARLY = """
+import os
+def pytest_runtest_logfinish(nodeid, location):
+    if os.environ.get("FIRST") and "test_b" in nodeid:
+        raise RuntimeError("plugin broke")
+"""
+THREE_TESTS = """
+import os
+def test_a(): assert not os.environ.get("FIRST")
+def test_b(): pass
+def test_c(): assert False
+"""
+
+
+def test_a_real_pytest_session_that_ended_early_is_not_green(tmp_path: Path) -> None:
+    """The steps of run.sh's `oldgit` suite: the rerun passes the one failed test, and `test_c`
+    never ran."""
+    work, out = tmp_path / "work", tmp_path / "out"
+    work.mkdir()
+    out.mkdir()
+    (work / "conftest.py").write_text(ENDS_EARLY, encoding="utf-8")
+    (work / "test_x.py").write_text(THREE_TESTS, encoding="utf-8")
+    (work / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    cache = work / ".pytest_cache/v/cache/lastfailed"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+
+    def run_pytest(log: str, *args: str, **extra: str) -> int:
+        argv = [sys.executable, "-m", "pytest", "-q", *args]
+        done = winproc.run(argv, cwd=work, env={**env, **extra}, timeout=30)
+        (out / log).write_text(done.stdout + done.stderr, encoding="utf-8")
+        return done.returncode
+
+    first_exit = run_pytest("python.log", FIRST="1")
+    with (out / "python.log").open("a", encoding="utf-8") as log:
+        log.write("FAILED: pytest tests/workspace_code\n")
+    (out / "pytest-first.json").write_bytes(cache.read_bytes())
+    rerun_exit = run_pytest("python-rerun.log", "--lf", "--lfnf=none")
+    (out / "pytest-still.json").write_bytes(cache.read_bytes())
+    _write_suite(out, "oldgit", _step("python", first_exit), _step("python-rerun", rerun_exit))
+
+    assert (first_exit, rerun_exit) == (3, 0)
+    assert compare(suite_failures("oldgit", out), None).new

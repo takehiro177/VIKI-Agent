@@ -2,12 +2,8 @@
  * One reading of `auto_compact`, shared by ContextMeter and ContextView so a single
  * report never shows two different ways: `{enabled: false, threshold: 167000}` could read
  * "on" in the popover and "off" on the page, and `{enabled: true, threshold: null}` the
- * reverse. Both views classify through here instead of reading `enabled`/`threshold` themselves.
- * Also holds NOT_OBSERVED_TEXT and `failedReportText`: `observed_at: null` alone
- * is not always the respawn case — a first `get_context_usage` read that itself timed out or
- * errored (driver.py's `_context_percent`) answers `failed_report("timeout"/"unavailable")`,
- * same null shape, different reason. `failedReportText` reads the one reason every part shares
- * to pick the sentence both views show in place of the figures.
+ * reverse. Both views classify through here instead of reading `enabled`/`threshold` themselves,
+ * and take the sentence for a report without figures from `failedReportText`.
  */
 import type {
   ContextPart,
@@ -34,16 +30,9 @@ export function readAutoCompact(autoCompact: AutoCompact): AutoCompactRead {
   return { status: "on", threshold: autoCompact.threshold };
 }
 
-/** The exact strings both views show for the two non-"on" states, so neither can drift from the
- * other by a punctuation mark. "Claude Code did not report this." matches ContextItems'
- * own wording for the same concept elsewhere on the page. */
+/** What both views show for the two states other than "on". */
 export const AUTO_COMPACT_OFF_TEXT = "Auto-compact is off";
-export const AUTO_COMPACT_NOT_REPORTED_TEXT = "Claude Code did not report this.";
-
-/** A respawned process's report before its first reply ends (`observed_at: null`, every part
- * `not_observed`): matches ContextItems' own wording for that reason, so the popover and
- * the page read it the same way too, instead of each falling back to its own zero or dash. */
-export const NOT_OBSERVED_TEXT = "No reply has ended yet in this Claude Code process.";
+export const AUTO_COMPACT_NOT_REPORTED_TEXT = REASON_TEXT.absent;
 
 const PARTS: readonly ContextPart[] = [
   "categories",
@@ -64,13 +53,9 @@ function sharedReason(report: ContextReport): ContextReason | null {
   return null;
 }
 
-/** The one sentence both views show in place of the figures when `observed_at` is null. Only
- * `not_observed` (a respawn before its first reply ends) reads as NOT_OBSERVED_TEXT; every other
- * reason — the first read itself timing out or erroring — reads as ContextItems' own
- * sentence for that reason instead, e.g. "The request timed out.", never NOT_OBSERVED_TEXT merely
- * because a reply did end. */
+/** The one sentence both views show in place of the figures when `observed_at` is null: a new
+ * process has not ended a reply yet (`not_observed`), or the first read itself timed out or
+ * failed, which carries its own reason in the same null shape. */
 export function failedReportText(report: ContextReport): string {
-  const reason = sharedReason(report);
-  if (reason === null || reason === "not_observed") return NOT_OBSERVED_TEXT;
-  return REASON_TEXT[reason];
+  return REASON_TEXT[sharedReason(report) ?? "not_observed"];
 }

@@ -156,7 +156,6 @@ async function click(element: Element) {
   await settled();
 }
 
-/** App with the worktree's page open in Projects; `over` holds the client under test. */
 async function openWorktreePage(over: Partial<AppProps> = {}) {
   const fake = fakeViki();
   render(
@@ -208,4 +207,34 @@ test("a link in Review sends open.url with that URL", async () => {
   expect(fake.socket.sent.filter((message) => message.type === "open.url")).toEqual([
     { type: "open.url", url: "https://example.test/pull/1" },
   ]);
+});
+
+test("leaving a worktree's page with a commit message written asks, and staying keeps it", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await openWorktreePage({
+    reviewApi: { review: vi.fn(async () => reviewJson()) } as unknown as ReviewApi,
+  });
+  const box = () => screen.getByLabelText<HTMLTextAreaElement>("Commit message");
+  const tree = within(screen.getByRole("navigation", { name: "Projects" }));
+  const destination = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Destinations" })).getByRole("button", { name });
+  fireEvent.change(box(), { target: { value: "Fix the login" } });
+
+  // The page itself, chosen again, loses nothing.
+  await click(tree.getByRole("button", { name: "fix-login" }));
+  expect(confirm).not.toHaveBeenCalled();
+
+  await click(screen.getByRole("button", { name: "← app" }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  await click(destination("Chat"));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(box().value).toBe("Fix the login");
+
+  confirm.mockReturnValue(true);
+  await click(screen.getByRole("button", { name: "← app" }));
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(screen.queryByLabelText("Commit message")).toBeNull();
+  // The message went with the page, so nothing asks again.
+  await click(tree.getByRole("button", { name: "fix-login" }));
+  expect(confirm).toHaveBeenCalledTimes(3);
 });

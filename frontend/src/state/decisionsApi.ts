@@ -216,12 +216,10 @@ const ACTION_RECORD_KEYS = [
 ] as const;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** `value` is an object with exactly `keys` as its own keys. */
 const exactKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> => {
   const found = record(value);
   return !!found && Object.keys(found).length === keys.length && keys.every((key) => key in found);
 };
-/** A string of `min` to `max` characters. */
 const sized = (value: unknown, min: number, max: number): boolean =>
   isString(value) && value.length >= min && value.length <= max;
 const actionButton = (value: unknown): boolean =>
@@ -320,7 +318,8 @@ export function isChangeProposalItem(value: unknown): value is ChangeProposalIte
   );
 }
 
-/** Exactly `ACTION_PROPOSAL_KEYS`, and the record, buttons and accepts held to §4's limits. */
+/** Exactly `ACTION_PROPOSAL_KEYS`, and the record, buttons and accepts held to the server's
+ * limits. */
 export function isActionProposalItem(value: unknown): value is ActionProposalItem {
   return (
     exactKeys(value, ACTION_PROPOSAL_KEYS) &&

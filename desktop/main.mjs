@@ -48,12 +48,13 @@ if (sandboxOff((name) => app.commandLine.hasSwitch(name))) {
   host();
 }
 
-/** Runs the server and shows its windows until it exits. */
 function host() {
   /** @type {ReturnType<typeof startServer> | null} */
   let server = null;
   let running = false;
   let quitting = false;
+  // The app was started again and no window has opened since.
+  let reopen = false;
   /** @type {Map<number, import("electron").BrowserWindow>} by the server's window id */
   const windows = new Map();
   /** @type {Map<number, ReturnType<typeof createMagpiePanel>>} */
@@ -63,7 +64,7 @@ function host() {
   function serverExited(result) {
     running = false;
     for (const win of [...windows.values()]) win.destroy();
-    const action = serverExitAction(result, quitting);
+    const action = serverExitAction(result, quitting, reopen);
     if (action === "relaunch") app.relaunch();
     else if (action === "not-run") dialog.showErrorBox("VIKI Agent", MSG_NOT_RUN);
     else if (action === "crashed") dialog.showErrorBox("VIKI Agent", MSG_CRASHED);
@@ -77,9 +78,13 @@ function host() {
   }
   // The server ends the app, after its own grace.
   app.on("window-all-closed", () => {});
-  app.on("second-instance", () => server?.wake());
+  function wake() {
+    reopen = windows.size === 0;
+    server?.wake();
+  }
+  app.on("second-instance", wake);
   app.on("activate", () => {
-    if (windows.size === 0) server?.wake();
+    if (windows.size === 0) wake();
   });
   app.on("will-quit", (event) => {
     if (!running) return;
@@ -128,8 +133,10 @@ function host() {
             icon: ICONS[process.platform],
             devTools: !app.isPackaged,
             spellcheck,
+            isQuitting: () => quitting,
           });
           windows.set(id, win);
+          reopen = false;
           win.on("closed", () => {
             magpiePanels.get(id)?.close();
             magpiePanels.delete(id);

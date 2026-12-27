@@ -27,7 +27,7 @@ PORT = 8765
 # claude-code-guide agent; "viki-agent" keeps it (capture scenario 15): CLI 2.1.281 sets apart
 # only exact values such as sdk-py and claude-vscode.
 ENTRYPOINT = "viki-agent"
-DATA_FOLDER = "viki-agent"  # the per-OS data folder's name
+DATA_FOLDER = "viki-agent"
 BUNDLED_CLI = (
     Path(claude_agent_sdk.__file__).parent
     / "_bundled"
@@ -78,8 +78,9 @@ _MAX_SCANNED_BYTES = 1_000_000
 # configs were already capped at 1,000,000 bytes by _scannable below, well under this ceiling.
 _READ_WHOLE_LIMIT = 16 * 1024 * 1024
 # Settings `env` keys that would move billing off the user's subscription login: credentials,
-# custom endpoints, and every CLAUDE_CODE_USE_* provider switch (the bundled CLI honours
-# BEDROCK, VERTEX, FOUNDRY, ANTHROPIC_AWS, ANTHROPIC_GOOGLE_CLOUD, MANTLE, GATEWAY, ...).
+# custom endpoints, and every CLAUDE_CODE_USE_* switch (the bundled CLI honours BEDROCK, VERTEX,
+# FOUNDRY, ANTHROPIC_AWS, ANTHROPIC_GOOGLE_CLOUD, MANTLE, GATEWAY, ...) but the known ones that
+# choose no provider. An unknown one counts.
 # Model selection keys (ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_*_MODEL) are fine.
 _BILLING_ENV_KEYS = frozenset(
     {
@@ -91,10 +92,18 @@ _BILLING_ENV_KEYS = frozenset(
     }
 )
 
+_TOOL_SWITCHES = frozenset(
+    {
+        "CLAUDE_CODE_USE_COWORK_PLUGINS",
+        "CLAUDE_CODE_USE_NATIVE_FILE_SEARCH",
+        "CLAUDE_CODE_USE_POWERSHELL_TOOL",
+    }
+)
+
 
 def _is_billing_key(key: str) -> bool:
     upper = key.upper()
-    return (
+    return upper not in _TOOL_SWITCHES and (
         upper in _BILLING_ENV_KEYS
         or upper.startswith("CLAUDE_CODE_USE_")
         or (upper.startswith("ANTHROPIC_") and upper.endswith("BASE_URL"))

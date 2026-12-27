@@ -6,14 +6,16 @@ import type { VaultRow } from "./vaultRows";
 
 export type GitLetter = "A" | "M" | "D" | "R" | "U" | "!";
 export interface ChatMarks {
-  changed: ReadonlySet<string>;
+  /** What the chat changed: each `pathKey` with the path in the chat's own spelling. */
+  changed: ReadonlyMap<string, string>;
   read: ReadonlySet<string>;
 }
 export interface TreeChild {
   name: string;
   dir: boolean;
 }
-export type DirStatus = "loading" | "error" | "gone" | "truncated";
+/** "links": the folder holds only links and other special entries, which the tree leaves out. */
+export type DirStatus = "loading" | "error" | "gone" | "links";
 /** A folder's children, or why it has none yet. "" is the root. */
 export type DirMap = ReadonlyMap<string, readonly TreeChild[] | DirStatus>;
 export interface ExplorerRow {
@@ -24,7 +26,8 @@ export interface ExplorerRow {
   dir: boolean;
   /** null: not a toggle (a file, a status row, or a tree drawn open by Find or Changed only). */
   open: boolean | null;
-  /** A file with a letter is a changed file: the opener asks for its diff (amendment Am-1). */
+  /** A file with a letter is a changed file: the opener asks for its diff. A folder has a letter only
+   * when Git tracks nothing in it. */
   letter: GitLetter | null;
   mine: boolean;
   read: boolean;
@@ -33,26 +36,31 @@ export interface ExplorerRow {
 
 const slashes = (path: string): string => path.replaceAll("\\", "/");
 
-/** Windows paths differ only by case, and a chat's tool paths may carry backslashes (as vaultRows' key). */
+/** Windows paths differ only by case, a chat's tool paths may carry backslashes, and a Mac can store
+ * a name with its marks apart while Git prints them joined. */
 export function pathKey(path: string): string {
-  return slashes(path).toLowerCase();
+  return slashes(path).toLowerCase().normalize("NFC");
 }
 
 export function chatMarks(changed: readonly string[], read: readonly string[]): ChatMarks {
-  return { changed: new Set(changed.map(pathKey)), read: new Set(read.map(pathKey)) };
+  return {
+    changed: new Map(changed.map((path) => [pathKey(path), slashes(path)])),
+    read: new Set(read.map(pathKey)),
+  };
 }
 
 const has = (a: ChangeStatus, b: ChangeStatus, ...codes: ChangeStatus[]): boolean =>
   codes.includes(a) || codes.includes(b);
 
-/** One letter per changed file: untracked U, unmerged !, then D > A > R (rename or copy) > M (modify or
- * type change). A pair with nothing changed has no letter. Keys use forward slashes, as the tree's. */
+/** One letter per change: untracked U, unmerged !, then D > A > R (rename or copy) > M (modify or
+ * type change). A pair with nothing changed has no letter. Keys use forward slashes, as the tree's.
+ * Git names an untracked folder and not its files: that key keeps its trailing slash, and `letterOf`
+ * reads it for every path below. */
 export function codeLetters(changes: CodeChanges): Map<string, GitLetter> {
   const out = new Map<string, GitLetter>();
   for (const e of changes.entries) {
     const path = slashes(e.path);
-    // A folder entry is not a file the Explorer can open.
-    if (path === "" || path.endsWith("/")) continue;
+    if (path === "") continue;
     const { index: i, worktree: w } = e;
     let letter: GitLetter | null = null;
     if (e.kind === "untracked" || has(i, w, "?")) letter = "U";
@@ -66,11 +74,23 @@ export function codeLetters(changes: CodeChanges): Map<string, GitLetter> {
   return out;
 }
 
-/** File rows only: a folder row is not a file. VaultLetter is a subset of GitLetter. */
+/** `codeLetters` for the vault's rows, with the same folder keys. VaultLetter is a subset of GitLetter. */
 export function vaultLetters(rows: readonly VaultRow[]): Map<string, GitLetter> {
-  const out = new Map<string, GitLetter>();
-  for (const r of rows) if (!r.folder) out.set(slashes(r.path), r.letter);
-  return out;
+  return new Map(rows.map((r) => [slashes(r.path), r.letter]));
+}
+
+/** The letter of a file, or of a folder named with a trailing slash: its own, else that of the
+ * untracked folder it is in. */
+export function letterOf(letters: ReadonlyMap<string, GitLetter>, path: string): GitLetter | null {
+  const own = letters.get(path);
+  if (own) return own;
+  const joined = path.normalize("NFC"); // as Git prints a Mac's file name
+  if (joined !== path) return letterOf(letters, joined);
+  for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
+    const folder = letters.get(path.slice(0, at + 1));
+    if (folder) return folder;
+  }
+  return null;
 }
 
 const byName = (a: TreeChild, b: TreeChild): number => {
@@ -108,56 +128,96 @@ export function dirsFromPaths(paths: readonly string[]): DirMap {
   return out;
 }
 
-/** Paths whose last segment contains the query (trimmed, casefolded). An empty query is every path. A
+/** Paths whose last segment contains the query (trimmed, casefolded, either Unicode spelling). An empty query is every path. A
  * folder entry (trailing slash) matches on its own name, so its files do not match through it. */
 export function findPaths(paths: readonly string[], query: string): string[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim().normalize("NFC").toLowerCase();
   if (q === "") return [...paths];
   return paths.filter((p) => {
     const bare = slashes(p).replace(/\/+$/, "");
     return bare
       .slice(bare.lastIndexOf("/") + 1)
+      .normalize("NFC")
       .toLowerCase()
       .includes(q);
   });
 }
 
-/** Changed only: files with a git letter plus files this chat changed, no folders. With `among` (the
- * paths the tree knows) the answer is those paths, in their spelling and order. Without it, a chat
- * mark carries only its folded key, as ChatMarks holds it, and follows the letters. */
+/** Changed only: the files of `among` with a git letter or changed by this chat, no folders, in
+ * `among`'s spelling and order. */
 export function changedPaths(
   letters: ReadonlyMap<string, GitLetter>,
   marks: ChatMarks | null,
-  among?: readonly string[],
+  among: readonly string[],
 ): string[] {
   const mine = marks?.changed;
-  if (among) {
-    return among.filter((p) => {
-      const q = slashes(p);
-      return !q.endsWith("/") && (letters.has(q) || mine?.has(pathKey(q)) === true);
-    });
-  }
-  const out = [...letters.keys()];
-  if (mine) {
-    const seen = new Set(out.map(pathKey));
-    for (const k of mine) if (!seen.has(k)) out.push(k);
-  }
+  return among.filter((p) => {
+    const q = slashes(p);
+    return !q.endsWith("/") && (letterOf(letters, q) !== null || mine?.has(pathKey(q)) === true);
+  });
+}
+
+/** A folder's children once it is listed. One that holds only links is, and has none to show. */
+export function listedIn(dirs: DirMap, ref: string): readonly TreeChild[] | null {
+  const value = dirs.get(ref);
+  if (value === "links") return [];
+  return value === undefined || typeof value === "string" ? null : value;
+}
+
+/** The untracked folders, with a trailing slash, that a filtered tree must draw by themselves: Git
+ * does not name their files, and a folder that is closed or not listed may hold more than the window
+ * has seen. Folders inside an open one count too. */
+export function untrackedFolders(
+  dirs: DirMap,
+  letters: ReadonlyMap<string, GitLetter>,
+  open: ReadonlySet<string>,
+): string[] {
+  const out: string[] = [];
+  const visit = (ref: string): void => {
+    const listed = open.has(ref) ? listedIn(dirs, ref) : null;
+    if (!listed?.length) out.push(`${ref}/`);
+    else for (const child of listed) if (child.dir) visit(`${ref}/${child.name}`);
+  };
+  for (const key of letters.keys()) if (key.endsWith("/")) visit(key.slice(0, -1));
   return out;
 }
 
-/** The visible rows, in draw order. `open: "all"` (Changed only, Find) draws every folder open and not
- * as a toggle. A folder with a status, or with no entries, gets one status row under it. Keys are
- * `root + ref`, with a NUL before a status so no file name can collide with it. */
+/** The tree of a filter's `files` and `folders` (`untrackedFolders`). A closed folder is a toggle,
+ * with what is known of it below; an open one that lists no file shows its status. */
+export function filteredTree(
+  files: readonly string[],
+  folders: readonly string[],
+  dirs: DirMap,
+  open: ReadonlySet<string>,
+): { dirs: DirMap; closed: ReadonlySet<string> } {
+  const out = new Map(dirsFromPaths([...files, ...folders]));
+  const closed = new Set<string>();
+  for (const folder of folders) {
+    const ref = folder.slice(0, -1);
+    if (open.has(ref)) {
+      const value = dirs.get(ref) ?? "loading";
+      if (typeof value === "string") out.set(ref, value);
+    } else {
+      closed.add(ref);
+      if (out.get(ref)?.length === 0) out.delete(ref);
+    }
+  }
+  return { dirs: out, closed };
+}
+
+/** The visible rows, in draw order. `open: "all"` (Changed only, Find) draws every folder open and
+ * not as a toggle, but for those in `closed`. A folder with a status, or with no entries, gets one
+ * status row under it. Keys are the ref, with a NUL before a status so no file name can collide
+ * with it. */
 export function flattenRows(input: {
   dirs: DirMap;
   open: ReadonlySet<string> | "all";
-  root?: string;
+  closed?: ReadonlySet<string>;
   depth?: number;
   letters: ReadonlyMap<string, GitLetter>;
   marks: ChatMarks | null;
 }): ExplorerRow[] {
-  const { dirs, open, letters, marks } = input;
-  const root = input.root ?? "";
+  const { dirs, open, closed, letters, marks } = input;
   const rows: ExplorerRow[] = [];
   const walk = (ref: string, depth: number): void => {
     const value = dirs.get(ref);
@@ -165,7 +225,7 @@ export function flattenRows(input: {
     const status = typeof value === "string" ? value : value.length === 0 ? "empty" : null;
     if (status) {
       rows.push({
-        key: `${root}${ref}\u0000${status}`,
+        key: `${ref}\u0000${status}`,
         ref,
         name: "",
         depth,
@@ -184,13 +244,13 @@ export function flattenRows(input: {
       const mine = marks?.changed.has(k) === true;
       const shown = child.dir && (open === "all" || open.has(path));
       rows.push({
-        key: root + path,
+        key: path,
         ref: path,
         name: child.name,
         depth,
         dir: child.dir,
-        open: child.dir ? (open === "all" ? null : shown) : null,
-        letter: child.dir ? null : (letters.get(path) ?? null),
+        open: !child.dir ? null : open !== "all" ? shown : closed?.has(path) ? false : null,
+        letter: letterOf(letters, child.dir ? `${path}/` : path),
         mine,
         read: !mine && marks?.read.has(k) === true,
         status: null,

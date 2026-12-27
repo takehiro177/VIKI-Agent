@@ -50,6 +50,8 @@ from viki_agent.vaults.vault_publication import (
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 FOLDER = "memory"
+# Listing stops that leave records unseen; any other reason names one file it skipped.
+_CUT_REASONS = frozenset({"deadline", "entry_limit", "item_limit", "unreadable"})
 
 
 class MemoryServiceError(Exception):
@@ -91,7 +93,7 @@ class InvalidMemory:
 class MemoryList:
     items: tuple[MemoryItem, ...]
     invalid: tuple[InvalidMemory, ...]
-    partial: bool  # the vault scan was partial, or the read budget ran out
+    partial: bool  # the listing skipped a file, or was cut
 
 
 @dataclass(frozen=True)
@@ -213,35 +215,47 @@ class MemoryService:
 
     def list(self, workspace_id: str) -> MemoryList:
         """Every `memory/<name>.md` directly under the root, read now; nothing is cached."""
+        return self._listing(workspace_id)[0]
+
+    def complete(self, workspace_id: str) -> tuple[MemoryItem, ...]:
+        """Every record `list` answers, or a refusal when it may have missed some."""
+        listing, cut = self._listing(workspace_id)
+        if cut:
+            raise MemoryServiceError("listing_incomplete")
+        return listing.items
+
+    def _listing(self, workspace_id: str) -> tuple[MemoryList, bool]:
+        """The list, and whether it or its reads stopped early and left records unseen."""
         try:
-            scan = self._vault.scan(workspace_id)
+            scan = self._vault.scan_folder(workspace_id, FOLDER)
         except VaultError as exc:
+            if exc.code == "missing_folder":
+                return MemoryList((), (), False), False
             raise MemoryServiceError(exc.code) from None
         approved = self._approved(workspace_id)
-        partial = scan.partial
+        cut = not _CUT_REASONS.isdisjoint(scan.partial_reasons)
         budget = MAX_SCAN_BYTES
         records: list[tuple[str, str, Record]] = []
         invalid: list[InvalidMemory] = []
         for entry in scan.entries:
-            parts = entry.ref.split("/")
-            if len(parts) != 2 or parts[0] != FOLDER or not parts[1].casefold().endswith(".md"):
+            if not entry.ref.casefold().endswith(".md"):
                 continue
             if budget == 0:
-                partial = True
+                cut = True
                 break
             try:
                 note = self._vault.read(workspace_id, entry.ref)
             except VaultError as exc:
                 read_bytes = exc.extra.get("read_bytes", 0)
                 if read_bytes > budget:
-                    partial = True
+                    cut = True
                     break
                 budget -= read_bytes
                 if exc.code != "missing_note":  # one removed since the scan is simply gone
                     invalid.append(InvalidMemory(entry.ref, exc.code, None))
                 continue
             if note.byte_size > budget:
-                partial = True
+                cut = True
                 break
             budget -= note.byte_size
             # `Note.source` keeps a BOM, so the record's hash is the file's; never route a
@@ -274,7 +288,7 @@ class MemoryService:
             )
             for ref, revision, record in records
         )
-        return MemoryList(items, tuple(invalid), partial)
+        return MemoryList(items, tuple(invalid), scan.partial or cut), cut
 
     async def approve(
         self,
@@ -409,7 +423,9 @@ class MemoryService:
         retired = dataclasses.replace(
             old, status="retired", reviewed=now, retired_by=replacement.id
         )
-        _compose(retired, record.claim)  # refuse before the first save, not between the two
+        # Refuse before the first save, not between the two.
+        _compose(retired, record.claim)
+        compose_new(replacement, claim)
         new = await self._save(
             workspace_id, policy_revision, root_physical_id, replacement, claim, None, True
         )
@@ -515,6 +531,7 @@ class MemoryService:
             raise MemoryServiceError("invalid_request")
         policy = await run_sync(lambda: self._policy(workspace_id))
         fields = Fields(command_id, kind, scope, "candidate", self._stamp(), sources=tuple(sources))
+        compose_new(fields, claim)
         if policy != "protected":
             try:
                 return (
@@ -581,12 +598,16 @@ class MemoryService:
 
     def _replacement(self, workspace_id: str, memory_id: str) -> str | None:
         """The id of a record that is not retired and names `memory_id` in `supersedes`, an
-        active one first: a correction already saved for that record."""
+        active one first: a correction already saved for that record. A cut listing cannot show
+        there is none, so it refuses."""
+        listing, cut = self._listing(workspace_id)
         found = [
             item
-            for item in self.list(workspace_id).items
+            for item in listing.items
             if item.fields.supersedes == memory_id and item.state != "retired"
         ]
+        if not found and cut:
+            raise MemoryServiceError("listing_incomplete")
         found.sort(key=lambda item: item.state != "active")
         return found[0].fields.id if found else None
 
@@ -682,14 +703,8 @@ class MemoryService:
         return Written(fields.id, ref, digest, outcome.operation_id, created)
 
     def _approved(self, workspace_id: str) -> dict[str, str]:
-        """This device's approved hash per memory id; the table has no accessor, so this
-        reaches it the way `vault_operations` reaches its own tables."""
-        with self._store._connection() as connection:
-            rows = connection.execute(
-                "SELECT memory_id,sha256 FROM memory_reviews WHERE workspace_id=?",
-                (workspace_id,),
-            ).fetchall()
-        return {memory_id: digest for memory_id, digest in rows}
+        """This device's approved hash per memory id."""
+        return {key: digest for key, (digest, _) in reviews(self._store, workspace_id).items()}
 
     def _review(self, workspace_id: str, memory_id: str, sha256: str) -> None:
         with self._store._connection(write=True) as connection:
@@ -716,6 +731,16 @@ def reviews(store: SessionStore, workspace_id: str) -> dict[str, tuple[str, str]
 def _require_writable(policy: str) -> None:
     if policy == "protected":
         raise MemoryServiceError("vault_protected")
+
+
+def compose_new(fields: Fields, claim: str) -> str:
+    """The text of a new record, refused when it has no room to be retired: Approve, Correct and
+    Retire add lines, so a record at the limit could only ever wait."""
+    retired = dataclasses.replace(
+        fields, status="retired", reviewed=fields.created, retired_by=fields.id
+    )
+    _compose(retired, claim)
+    return _compose(fields, claim)
 
 
 def _compose(fields: Fields, claim: str) -> str:

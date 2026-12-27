@@ -14,10 +14,9 @@ export interface AddProjectDialogProps {
   state: CommandState;
   /** Awaited after each registration, for the caller's capabilities and projects refresh. */
   onAdded: () => Promise<void>;
-  /** Called with the new project's id from its Trust… button; the dialog then calls `onClose`. */
+  /** Called with the new project's id from its Trust… or Remove from list… button; the dialog then calls `onClose`. */
   onTrust: (workspaceId: string) => void;
   onClose: () => void;
-  restoreFocus?: () => HTMLElement | null;
 }
 
 export function AddProjectDialog({
@@ -26,7 +25,6 @@ export function AddProjectDialog({
   onAdded,
   onTrust,
   onClose,
-  restoreFocus,
 }: AddProjectDialogProps): ReactElement {
   const dialogRef = useRef<HTMLDivElement>(null);
   const noInitialFocus = useRef<HTMLElement>(null);
@@ -36,7 +34,6 @@ export function AddProjectDialog({
     dialogRef,
     initialFocusRef: noInitialFocus,
     onDismiss: onClose,
-    restoreFocus,
   });
 
   return (

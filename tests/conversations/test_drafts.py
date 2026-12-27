@@ -19,7 +19,7 @@ import pytest
 
 from viki_agent import protection, storage
 from viki_agent.conversations import drafts
-from viki_agent.conversations.commands import CommandInput, CommandService
+from viki_agent.conversations.commands import CommandError, CommandInput, CommandService
 from viki_agent.conversations.drafts import Draft, DraftConflict, DraftError, DraftService
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.state import AppState, Prefs
@@ -91,7 +91,7 @@ def test_draft_scope_merges_case_and_nfc_nfd_spellings_on_darwin(tmp_path: Path)
 def test_cas_retry_noop_clear_and_aba_conflict(service: DraftService) -> None:
     first = service.save(SID, 0, "one")
     assert service.save(SID, 0, "one") == first  # Lost response, one revision behind.
-    assert service.save(SID, 1, "one") == first  # No changed content, no new timestamp.
+    assert service.save(SID, 1, "one") == first
     with pytest.raises(DraftConflict) as conflict:
         service.save(SID, 0, "different")
     assert conflict.value.current_revision == 1 and not hasattr(conflict.value, "text")
@@ -728,7 +728,7 @@ def test_a_vault_with_4096_chats_typed_in_saves_a_new_chat_s_first_draft(
     service: DraftService,
 ) -> None:
     saved = service.save(SID, 0, "first words")
-    service.save(SID, saved.revision, "")  # the row stays, holding empty text
+    service.save(SID, saved.revision, "")
     _fill_drafts(service, drafts.MAX_DRAFT_KEYS)
 
     assert service.save(OTHER, 0, "a new chat's first words").revision == 1
@@ -796,10 +796,8 @@ def test_a_draft_another_account_sealed_is_replaced_once_and_the_chat_sends_agai
     _seal_elsewhere(service, SID)
     stored = _row(service, SID)[1]
 
-    # Opening the chat reads no text at the stored revision and keeps the row.
     assert _content(service.get(SID)) == (SID, 1, "", (), ())
     assert _row(service, SID)[1] == stored
-    # The next save replaces it, and the revision continues.
     replaced = service.save(SID, 1, TurnInput("a new message") if typed else "a new message")
     assert replaced.revision == 2 and replaced.replaced_unreadable
     assert service.get(SID).text == "a new message"
@@ -834,6 +832,104 @@ def test_a_draft_that_opens_on_a_second_look_is_never_read_as_empty(
     saved = service.save(SID, loaded.revision, "new line")
     assert not saved.replaced_unreadable
     assert [entry for entry in caplog.records if entry.name == drafts.__name__] == []
+
+
+@pytest.mark.parametrize("unsent", ["", "typed since"])
+def test_a_chat_that_has_sent_can_send_after_its_drafts_were_reset(
+    service: DraftService, unsent: str
+) -> None:
+    """A send is found again by its draft revision, so the next message needs a new one; the
+    send already made is still recognised, by its id and by its revision."""
+    commands = CommandService(
+        AppState(service._store.path.parent / "state.json", Prefs()),
+        service._store.path.parent / "synthetic-vault",
+        owner=OTHER,
+    )
+    first = CommandInput(str(uuid.uuid4()), SID, OTHER, service.save(SID, 0, "first").revision)
+    commands.accept(first)
+    cleared = service.save(SID, first.draft_revision, "")
+    service.save(SID, cleared.revision, unsent)
+    service.save(OTHER, 0, "a chat that never sent")
+
+    removed = 1 + bool(unsent)
+    assert service._store.delete_scope_rows("drafts", service._scope, OTHER) == (removed, 0)
+    assert service._store.delete_scope_rows("drafts", service._scope, OTHER) == (0, 0)
+    assert service.list().drafts == []
+    current = service.get(SID)
+    assert (current.text, service.get(OTHER).revision) == ("", 0)
+
+    second = service.save(SID, current.revision, "second")
+    record, created = commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision))
+    assert (record.text, created) == ("second", True)
+    assert commands.accept(first)[1] is False
+    assert commands.find_draft_command(SID, first.draft_revision).command_id == first.command_id
+
+
+def test_drafts_are_reset_when_nothing_can_be_sealed(
+    service: DraftService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reset only deletes, so a lost or locked key must not keep the text; the old send is
+    still told apart from the next one."""
+    state = AppState(service._store.path.parent / "state.json", Prefs())
+    commands = CommandService(state, service._store.path.parent / "synthetic-vault", owner=OTHER)
+    elsewhere = DraftService(state, tmp_path / "another-vault")
+    elsewhere.save(SID, 0, "another vault's draft")
+    first = CommandInput(str(uuid.uuid4()), SID, OTHER, service.save(SID, 0, "first").revision)
+    commands.accept(first)
+    service.save(SID, first.draft_revision, "typed since")
+
+    def refuse(data: bytes, *, context: bytes) -> bytes:
+        raise protection.ProtectionError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(protection, "protect", refuse)
+        assert service._store.delete_scope_rows("drafts", service._scope, OTHER) == (1, 0)
+        assert service._store.delete_scope_rows("drafts", service._scope, OTHER) == (0, 0)
+    assert elsewhere.get(SID).text == "another vault's draft"
+    current = service.get(SID)
+    assert (current.text, current.revision) == ("", first.draft_revision)
+    second = service.save(SID, current.revision, "second")
+    record, created = commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision))
+    assert (record.text, created) == ("second", True)
+
+
+def test_a_chat_whose_draft_row_is_gone_goes_on_from_its_last_send(
+    service: DraftService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older version's reset deleted the row itself. The chat reads as empty at its last
+    send's revision, so the next message is sent as a new one."""
+    commands = CommandService(
+        AppState(service._store.path.parent / "state.json", Prefs()),
+        service._store.path.parent / "synthetic-vault",
+        owner=OTHER,
+    )
+    first = CommandInput(str(uuid.uuid4()), SID, OTHER, service.save(SID, 0, "first").revision)
+    sent, _created = commands.accept(first)
+    with service._store._connection(write=True) as connection:
+        connection.execute("DELETE FROM drafts")
+
+    gone = Draft(SID, first.draft_revision, "", sent.created_at)
+    assert service.get(SID) == gone
+    assert service.save(SID, gone.revision, "") == gone  # still no row
+    assert service.list().drafts == []
+    with pytest.raises(DraftConflict):
+        service.save(SID, 0, "typed over a draft from before")
+    with pytest.raises(CommandError) as again:
+        commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, gone.revision))
+    assert again.value.code == "draft_already_submitted"
+
+    # Its new row counts as one more chat with a draft.
+    service.save(OTHER, 0, "a chat that never sent")
+    with monkeypatch.context() as patch:
+        patch.setattr(drafts, "MAX_DRAFT_KEYS", 1)
+        with pytest.raises(DraftError) as full:
+            service.save(SID, gone.revision, "second")
+        assert full.value.code == "capacity"
+    second = service.save(SID, gone.revision, TurnInput("second"))
+    assert second.revision == gone.revision + 1
+    record, created = commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision))
+    assert (record.text, created) == ("second", True)
+    assert commands.accept(first)[1] is False
 
 
 def test_reading_an_unreadable_draft_as_empty_logs_one_warning_per_launch(

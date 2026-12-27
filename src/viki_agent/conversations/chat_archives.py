@@ -22,7 +22,6 @@ from viki_agent.turn_input import MAX_TURN_ATTACHMENT_BYTES, Attachment, TurnInp
 
 MAX_ARCHIVE_BYTES = 8 << 20
 MAX_ARCHIVE_CIPHERTEXT_BYTES = MAX_ARCHIVE_BYTES + (64 << 10)
-MAX_ARCHIVES = 64
 MAX_TURNS = 1000
 MAX_EMBEDDED_MEDIA = 100  # media entries that carry bytes; each costs one image inspection
 MAX_TURN_ID_BYTES = 160

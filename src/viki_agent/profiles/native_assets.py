@@ -43,6 +43,8 @@ PartialReason = Literal[
 _DENIED_NAMES = (".env", "secret", "secrets", "credential", "credentials", "settings")
 _FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _READ_KEYS = frozenset({"name", "description", "model", "tools"})
+_SKILL_KEYS = _READ_KEYS | {"user-invocable"}
+_BLOCK_SCALAR = re.compile(r"[>|][0-9+-]*")
 # A carriage return, U+0085, U+2028 and U+2029 may end a YAML line where this reader and the
 # CLI's retry see none, and YAML admits no other C0 or C1 control, no DEL, and neither U+FFFE nor
 # U+FFFF.
@@ -92,6 +94,7 @@ class NativeAssetCatalog:
     scanned_entries: int
     scanned_bytes: int
     omitted: int
+    unread_agents: int = 0  # of `omitted`: agent files whose frontmatter was refused
 
 
 class WorkspaceReader(Protocol):
@@ -108,6 +111,7 @@ class _Budget:
     entries: int = 0
     bytes: int = 0
     omitted: int = 0
+    unread_agents: int = 0
     reasons: set[PartialReason] = field(default_factory=set)
 
     def before_work(self) -> bool:
@@ -297,7 +301,34 @@ def _reads_as_written(value: str, requoted: bool) -> bool:
     )
 
 
-def _frontmatter(text: str) -> tuple[dict[str, str], tuple[str, ...]]:
+def _skill_lines(lines: list[str]) -> tuple[list[str], list[str]]:
+    """The lines of a skill's frontmatter a listing needs, one per key, and the keys it leaves
+    out. An indented line belongs to the key above it: a text folded over several becomes one."""
+    kept: list[str] = []
+    left_out: list[str] = []
+    shown = False
+    for line in lines:
+        bare = line.strip(" \t\r")
+        if not bare or line.startswith("#"):
+            continue
+        if line[:1] not in (" ", "\t") and not line.startswith("- "):
+            name, colon, value = line.partition(":")
+            shown = name in _SKILL_KEYS or not colon
+            if _BLOCK_SCALAR.fullmatch(value.strip(" \t\r")):
+                line = f"{name}:"
+            if shown:
+                kept.append(line)
+            elif _FIELD.fullmatch(name):
+                left_out.append(name)
+        elif shown and kept and not kept[-1].startswith("tools:"):
+            kept[-1] = f"{kept[-1].rstrip()} {bare}"
+    return kept, left_out
+
+
+def _frontmatter(text: str, *, skill: bool = False) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The keys of a definition's frontmatter, refused unless each reads here as it does in the
+    CLI. Of an installed `skill` only its name, description and model are shown and nothing is
+    decided by them, so what stands under its other keys, and a folded text, is no refusal."""
     opening = _OPENING.match(text)
     if opening is None:
         return {}, ()
@@ -307,8 +338,10 @@ def _frontmatter(text: str) -> tuple[dict[str, str], tuple[str, ...]]:
     lines = rest[:end].split("\n", 256)
     if end == -1 or len(lines) > 256:
         raise NativeAssetError("malformed_metadata")
-    values: dict[str, str] = {}
     unsupported: list[str] = []
+    if skill:
+        lines, unsupported = _skill_lines(lines)
+    values: dict[str, str] = {}
     for line in lines:
         # A line ends at a line feed. One carriage return at a line's end, the block's last line
         # included, is dropped; any other carriage return is refused as an unsafe character.
@@ -332,7 +365,7 @@ def _frontmatter(text: str) -> tuple[dict[str, str], tuple[str, ...]]:
         # After a failed parse the CLI parses again with each plain value holding `: ` quoted,
         # but only on a line whose key is letters, `_` and `-` and that ends in no carriage return.
         requoted = not crlf and _RETRY_KEY.fullmatch(name) is not None
-        if not _reads_as_written(value, requoted):
+        if not (skill and name == "description") and not _reads_as_written(value, requoted):
             raise NativeAssetError("malformed_metadata")
         values[name] = value.rstrip(" \t")
         if name not in _READ_KEYS:
@@ -379,6 +412,7 @@ def _tools(value: str | None) -> tuple[str, ...]:
 
 
 SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_MENU_SKILL_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
 RESERVED_SKILL_NAMES = frozenset({"synced", "anthropic-skills"})
 MAX_SKILL_DESCRIPTION_CHARS = 1536
 
@@ -392,6 +426,11 @@ class SkillHead:
 
 def _valid_skill_name(name: str) -> bool:
     return len(name) <= 64 and SKILL_NAME.fullmatch(name) is not None and _safe_name(name)
+
+
+def _menu_skill_name(name: str) -> bool:
+    """A name `/` can type: the window's own `isSkillName`, wider than what a proposal may use."""
+    return _MENU_SKILL_NAME.fullmatch(name) is not None and _safe_name(name)
 
 
 def parse_skill_text(text: str) -> SkillHead:
@@ -458,6 +497,7 @@ class NativeAssetInspector:
             budget.entries,
             budget.bytes,
             budget.omitted,
+            budget.unread_agents,
         )
 
     def menu_skills(self, folder: CanonicalRoot | None) -> dict[str, object]:
@@ -486,21 +526,31 @@ class NativeAssetInspector:
                 self._claude_home, (), "claude:user", "user", observed, budget, assets, menu=True
             )
             self._confirm_source_unchanged(self._claude_home, None)
-        rows = {}
+        # Claude Code's own names, so the menu agrees with the list it sends once started: a
+        # personal skill wins over the folder's, and frontmatter `name` is the command unless
+        # another skill's folder has that name. The folder's name runs the skill too.
+        rows: dict[str, dict[str, object]] = {}
+
+        def add(name: str, asset: NativeAsset) -> None:
+            rows[name] = {
+                "name": name,
+                "scope": "user" if asset.source_scope == "user" else "repo",
+                "description": asset.description,
+            }
+
+        assets.sort(key=lambda asset: asset.source_scope != "user")
+        renamed: list[tuple[str, NativeAsset]] = []
         for asset in assets:
-            if (
-                not _valid_skill_name(asset.name)
-                or asset.relative_id != f"skills/{asset.name}/SKILL.md"
-            ):
-                continue
-            rows.setdefault(
-                asset.name,
-                {
-                    "name": asset.name,
-                    "scope": "user" if asset.source_scope == "user" else "repo",
-                    "description": asset.description,
-                },
-            )
+            folder_name = PurePosixPath(asset.relative_id).parent.name
+            if asset.name != folder_name and _menu_skill_name(asset.name):
+                renamed.append((folder_name, asset))
+            elif _menu_skill_name(folder_name) and folder_name not in rows:
+                add(folder_name, asset)
+        for folder_name, asset in renamed:
+            if asset.name not in rows:
+                add(asset.name, asset)
+            elif _menu_skill_name(folder_name) and folder_name not in rows:
+                add(folder_name, asset)
         return {
             "skills": list(rows),
             "skill_details": {"rows": list(rows.values()), "partial": bool(budget.reasons)},
@@ -766,7 +816,7 @@ class NativeAssetInspector:
         try:
             data = _read_exact(folder, file_name, info)
             text = data.decode("utf-8-sig")
-            values, unsupported = _frontmatter(text)
+            values, unsupported = _frontmatter(text, skill=kind == "skill")
             if menu and values.get("user-invocable", "").strip().lower() == "false":
                 return
             if kind == "agent":
@@ -803,6 +853,7 @@ class NativeAssetInspector:
             return
         except NativeAssetError as error:
             budget.reason(error.code)  # type: ignore[arg-type]
+            budget.unread_agents += kind == "agent"
             return
         except VaultError, OSError:
             budget.reason("changed")

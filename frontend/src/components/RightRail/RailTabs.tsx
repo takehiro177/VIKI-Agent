@@ -85,12 +85,17 @@ export function RailTabs({
             data-tab={tab}
             title={label}
             aria-label={label}
+            aria-describedby={marks?.[tab] ? `${id}-mark-${tab}` : undefined}
             onClick={() => onSelect(tab)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
             <span className="rail-tab-label">{label}</span>
             <Icon name={tabIcons[tab]} size={16} />
-            {marks?.[tab] ? <span className="rail-tab-mark">{marks[tab]}</span> : null}
+            {marks?.[tab] ? (
+              <span className="rail-tab-mark" id={`${id}-mark-${tab}`}>
+                {marks[tab]}
+              </span>
+            ) : null}
           </button>
         ))}
       </div>

@@ -1,10 +1,10 @@
 /**
- * The "Help" toggle in the top bar: one toggle sized to `AppMenu`'s toggle metrics, opening a
- * `role="menu"` panel of help destinations (Welcome to VIKI Agent, the tour, keyboard shortcuts,
- * what's new, troubleshooting, glossary, and a search entry point). Escape, arrow/Home/End navigation,
- * outside clicks, Tab and the IME guard all follow the `AppMenu` pattern (copied, not imported:
- * same as `AppMenu` does not depend on `TopBar.css`, this file owns its own chrome rather than
- * importing `AppMenu.css`). Every row is always enabled, so unlike `AppMenu` there is no
+ * The "Help" toggle, in the top bar and in the left rail's utilities: one toggle sized to
+ * `AppMenu`'s, opening a `role="menu"` panel of help destinations (Welcome to VIKI Agent, the
+ * tour, keyboard shortcuts, what's new, troubleshooting, glossary, and a search entry point).
+ * Escape, arrow/Home/End navigation, outside clicks, Tab and the IME guard all follow the
+ * `AppMenu` pattern (copied, not imported: this file owns its own chrome, as `AppMenu` does not
+ * depend on `TopBar.css`). Every row is always enabled, so unlike `AppMenu` there is no
  * `aria-disabled` state to track.
  */
 import { type ReactElement, useEffect, useRef, useState } from "react";

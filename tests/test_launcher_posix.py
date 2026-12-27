@@ -450,7 +450,7 @@ def test_serve_removes_stale_pages_first_and_its_own_when_it_ends(
 
     assert seen == [["keep.txt"]]
     assert sorted(p.name for p in run.iterdir()) == ["keep.txt"]
-    assert outside.read_text(encoding="utf-8") == "not the app's"  # the link, not its target
+    assert outside.read_text(encoding="utf-8") == "not the app's"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX redirect page")
@@ -817,7 +817,7 @@ def test_a_browser_left_running_on_the_profile_stops_the_launch_with_a_message(
 
     assert later == [launcher.MSG_BROWSER_LEFT_OPEN]
     assert launcher.MSG_BROWSER_LEFT_OPEN in caplog.text
-    assert not (cfg.data_dir / "run").exists()  # stopped before any page or port
+    assert not (cfg.data_dir / "run").exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX browser singleton")
@@ -826,13 +826,13 @@ def test_a_singleton_nobody_listens_on_does_not_stop_the_launch(tmp_path: Path) 
     assert sys.platform != "win32"
     profile = tmp_path / "edge"
     pauses: list[float] = []
-    assert launcher._browser_left_open(profile, pauses.append) is False  # no profile yet
+    assert launcher._browser_left_open(profile, pauses.append) is False
 
     with _listening_singleton(profile) as holder:
         assert launcher._browser_left_open(profile, pauses.append) is True
         holder.close()
         assert launcher._browser_left_open(profile, pauses.append) is False
-    assert launcher._browser_left_open(profile, pauses.append) is False  # a dangling link
+    assert launcher._browser_left_open(profile, pauses.append) is False
     assert pauses == [launcher.BROWSER_RECHECK_S]  # only one that answered gets a second look
 
 

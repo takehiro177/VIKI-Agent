@@ -375,11 +375,33 @@ describe("the cleanup switch and the budget", () => {
     await waitFor(() => expect(patchSettings).toHaveBeenCalledWith({ [BUDGET_KEY]: 25 }));
   });
 
+  test("the switch still takes a press that leaves the Budget field while it saves", async () => {
+    const patchSettings = vi.fn(
+      (_changes: Record<string, unknown>) => new Promise<undefined>(() => {}),
+    );
+    setup({ budgetGb: 20, cleanupOn: true, patchSettings });
+    fireEvent.change(budgetBox(), { target: { value: "25" } });
+    fireEvent.blur(budgetBox());
+    fireEvent.click(screen.getByRole("checkbox", { name: t("projects.storage.cleanup_switch") }));
+    expect(patchSettings.mock.calls).toEqual([[{ [BUDGET_KEY]: 25 }], [{ [CLEANUP_KEY]: false }]]);
+  });
+
   test("an empty field clears the budget", async () => {
     const { patchSettings } = setup({ budgetGb: 20 });
     fireEvent.change(budgetBox(), { target: { value: "" } });
     fireEvent.submit(budgetBox().closest("form") as HTMLFormElement);
     await waitFor(() => expect(patchSettings).toHaveBeenCalledWith({ [BUDGET_KEY]: null }));
+  });
+
+  test("half-typed text in the Budget field keeps the saved budget", () => {
+    const { patchSettings } = setup({ budgetGb: 50 });
+    const box = budgetBox();
+    // jsdom never sets it: a number box holding "5e" reads as empty with this flag on.
+    Object.defineProperty(box, "validity", { value: { badInput: true } });
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.blur(box);
+    expect(patchSettings).not.toHaveBeenCalled();
+    expect(box.value).toBe("50");
   });
 
   test.each(["0", "10001", "2.5", "-3", "1e2"])("%s is put back, not sent", (value) => {
@@ -573,6 +595,27 @@ describe("Reclaim build output", () => {
     expect(await screen.findByText("No build output or caches to reclaim.")).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.reclaim).not.toHaveBeenCalled();
+  });
+
+  test("a preview that only skipped worktrees says nothing was reclaimed, and why", async () => {
+    const { api } = setup();
+    api.preview.mockResolvedValueOnce(
+      preview({
+        token: null,
+        expires_at: null,
+        bytes: 0,
+        worktrees: [],
+        skipped: [{ worktree_id: B, reason: "include_unreadable" }],
+      }),
+    );
+    fireEvent.click(reclaimButton());
+    expect(
+      await screen.findByText("Nothing was reclaimed. These worktrees were skipped:"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("app › fix-login: The .worktreeinclude file could not be read."),
+    ).toBeTruthy();
+    expect(screen.queryByText("No build output or caches to reclaim.")).toBeNull();
   });
 
   test("skipped trees are a section of the confirm itself, with a reason each", async () => {

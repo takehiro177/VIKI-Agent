@@ -116,7 +116,7 @@ export function usePrestartChip({
   useEffect(() => {
     if (!enabled || chatKey === null) return;
     const key = chatKey;
-    if (listSlotRef.current?.key === key) return; // already fetched once for this chat
+    if (listSlotRef.current?.key === key) return;
     if (!models && !connections) {
       setListSlot({ key, models: [] });
       return;
@@ -136,17 +136,9 @@ export function usePrestartChip({
             )
             .catch(() => [])
         : Promise.resolve([]),
-    ]).then(
-      (lists) => {
-        if (controller.signal.aborted) return;
-        const list = lists.flat();
-        setListSlot({ key, models: list.length > 0 ? list : [] });
-      },
-      () => {
-        if (controller.signal.aborted) return;
-        setListSlot({ key, models: [] });
-      },
-    );
+    ]).then((lists) => {
+      if (!controller.signal.aborted) setListSlot({ key, models: lists.flat() });
+    });
     return () => controller.abort();
   }, [models, connections, chatKey, enabled]);
 

@@ -31,13 +31,14 @@ from tests.decision_loop.test_engine import PREPARE
 from tests.decision_loop.test_service import PROPOSED
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import server
-from viki_agent.app.settings import SettingsService
+from viki_agent.accounts import ClaudeAccounts
+from viki_agent.app.settings import SettingsError, SettingsService
 from viki_agent.automation.routines import stamp
 from viki_agent.catalog import Catalog, HistoryPage
 from viki_agent.code.pulls import PullReader
 from viki_agent.config import Config
 from viki_agent.conversations.limits_api import PlanLimits
-from viki_agent.decision_loop import templates
+from viki_agent.decision_loop import action_registry, templates
 from viki_agent.decision_loop.changes import ChangeProposals
 from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.contracts import (
@@ -60,6 +61,7 @@ from viki_agent.decision_loop.sight import Sight
 from viki_agent.domain import PolicyKind
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import TurnDone, TurnStarted, Usage
+from viki_agent.messaging.bot_reflect import AutoLearning
 from viki_agent.session import SessionActor, SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.vaults.capture_suggest import SuggestionRun
@@ -234,7 +236,7 @@ def build(
 class Rig:
     """The app over `build`, on `Model` and a fake Decision clock. The engine and the missions
     are the real ones, noting in `events` the reconcile, the engine's start and stop and (through
-    the model) the close; `polls` counts the missions' polls, one at the end of each cycle."""
+    the model) the close; `polls` counts the cycles by the missions' poll that ends each."""
 
     def __init__(
         self,
@@ -247,7 +249,7 @@ class Rig:
     ) -> None:
         self.events: list[str] = []
         self.engine: DecisionLoopEngine | None = None
-        self.polls = 0
+        self.polls = -1  # the clock polls once before its first cycle
         self.polled = asyncio.Event()
         rig = self
 
@@ -529,8 +531,6 @@ async def test_proposal_read_runtime_error_propagates(
             await client.get("/api/v2/decisions", headers=AUTH)
 
 
-# ---- vault-change proposals ----------------------------------------------------
-
 PLAN_TASKS = "10-projects/plan/tasks.md"
 GARDEN_TASKS = "10-projects/garden/tasks.md"
 
@@ -686,7 +686,7 @@ async def test_filing_and_change_acts_leave_the_vault_tree_as_it_was(
         draft = approved["draft"]
         assert approved["change"]["state"] == "approved"
         assert f"`{PLAN_TASKS}`" in draft and "`90-archive/plan tasks done 2026.md`" in draft
-        assert await act(approved["change"], "approve") == approved  # Draft again
+        assert await act(approved["change"], "approve") == approved
         rejected = await act(rows[GARDEN_TASKS], "reject")
         assert (rejected["change"]["state"], rejected["draft"]) == ("rejected", None)
     assert tree(notes) == before
@@ -733,8 +733,6 @@ async def test_a_read_only_vault_files_no_change_proposals_until_it_is_ordinary(
         assert tree(notes) == before
     assert tree(notes) == before
 
-
-# ---- a skill suggestion ------------------------------------------------------------------
 
 CHAT = "00000000-0000-4000-8000-0000000000c3"
 SKILL = "sprint-retro"
@@ -808,7 +806,6 @@ async def test_a_vault_skill_is_suggested_and_nothing_about_it_is_sent(
         assert saved.status_code == 200
         await suggested([])
     asked = [request.state.get("candidate") for request in rig.model.requests]
-    # The model was asked about the task and the suggestion, which goes by its fixed title.
     assert {found["title"] for found in asked if isinstance(found, dict)} == {
         TASK,
         "A skill for this chat",
@@ -819,8 +816,6 @@ async def test_a_vault_skill_is_suggested_and_nothing_about_it_is_sent(
         assert [text for text in unsent if text in sent] == []
     assert tree(notes) == before
 
-
-# ---- message drafts -----------------------------------------------------------------
 
 TURN = "00000000-0000-4000-8000-0000000000e7"
 
@@ -862,7 +857,7 @@ async def test_message_drafts_wait_in_the_launcher_and_nothing_about_the_chat_is
                 "label": "Draft a handoff",
                 "primary": True,
                 "session_id": CHAT,
-                "text": templates._HANDOFF_DRAFT,
+                "text": action_registry.DRAFTS["handoff"],
             }
         ]
         (note_action,) = items["source_note"]["actions"]
@@ -887,9 +882,6 @@ async def test_message_drafts_wait_in_the_launcher_and_nothing_about_the_chat_is
         started = connection.execute("SELECT COUNT(*) FROM decision_missions").fetchone()[0]
     assert started == 0
     assert tree(notes) == before
-
-
-# ---- the plan brake -----------------------------------------------------------------------
 
 
 async def test_the_plan_reading_reaches_the_brake_and_the_page(
@@ -942,7 +934,73 @@ async def test_the_plan_reading_reaches_the_brake_and_the_page(
     assert missions.json()["hold"] == {"until": until}
 
 
-# ---- the seat host ------------------------------------------------------------------
+async def test_a_hold_follows_the_claude_account_the_start_runs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's plan readings are kept by account: a start in the vault, in a project or of a Bot
+    is held by the reading of the account a new chat there runs on, whichever reported last."""
+    recorded: list[PlanLimits] = []
+
+    class Recording(PlanLimits):
+        def __init__(self) -> None:
+            super().__init__()
+            recorded.append(self)
+
+    learning: list[AutoLearning] = []
+
+    class Learning(AutoLearning):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            learning.append(self)
+
+    monkeypatch.setattr(server, "PlanLimits", Recording)
+    monkeypatch.setattr(server, "AutoLearning", Learning)
+    account, project, bot = (str(uuid.uuid4()) for _ in range(3))
+    work = tmp_path / "work"
+    picks: dict[str, str] = {}
+
+    def read_picks() -> dict[str, str]:
+        if "unreadable" in picks:
+            raise SettingsError("storage_unavailable")
+        return picks
+
+    accounts = ClaudeAccounts(
+        tmp_path / "home",
+        [{"id": account, "label": "Work", "folder": str(work)}],
+        picks=read_picks,
+    )
+    real: Callable[..., Any] = server.create_app
+    monkeypatch.setattr(
+        server,
+        "create_app",
+        lambda **kwargs: real(**kwargs, accounts=accounts, denied_roots=list),
+    )
+    rig = Rig(tmp_path, monkeypatch)
+    assert rig.engine is not None
+    held = rig.engine.starts_held
+    (limits,) = recorded
+    free = {"observed_at": stamp(WALL), "status": "allowed", "utilization": 0.1}
+    full = {**free, "status": "rejected", "resets_at": int(WALL.timestamp()) + 3600}
+    picks.update({f"workspace:{project}": account, f"bot:{bot}": account})
+
+    limits.observe(free)
+    assert (held(), held(project), held(None, bot)) == (False, True, True)  # no report on Work
+    limits.observe(full, str(work))
+    assert (held(), held(project), held(None, bot)) == (False, True, True)
+    (auto,) = learning
+    assert auto._held(bot) is True  # the Bot's automatic learning waits too
+    limits.observe(free, str(work))
+    limits.observe(full)
+    assert (held(), held(project), held(None, bot)) == (True, False, False)
+    assert auto._held(bot) is False
+
+    # The vault's own pick moves a start with no project or Bot to that account.
+    picks[f"workspace:{active_scope(tmp_path, rig.state)}"] = account
+    assert held() is False
+    picks[f"bot:{bot}"] = str(uuid.uuid4())  # an account that is no longer set up
+    assert held(None, bot) is True
+    picks["unreadable"] = ""
+    assert held() is True
 
 
 async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
@@ -983,8 +1041,6 @@ async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
         rig.app.state.routine_tasks._watch()
         assert wakes == ["change"]
 
-
-# ---- the chat watch -----------------------------------------------------------------
 
 WATCHED = "00000000-0000-4000-8000-0000000000c5"
 UNWATCHED = "00000000-0000-4000-8000-0000000000c6"
@@ -1056,9 +1112,9 @@ async def test_a_read_only_session_reaches_the_watch_and_is_left_out_of_it(
             super().__init__(**kwargs)
             watches.append(self)
 
-        def observe(self, session_id: str, read_only: bool, envelope: Any) -> None:
-            heard.append((session_id, read_only))
-            super().observe(session_id, read_only, envelope)
+        def observe(self, session_id: str, own_run: bool, envelope: Any) -> None:
+            heard.append((session_id, own_run))
+            super().observe(session_id, own_run, envelope)
 
     monkeypatch.setattr(server, "ChatWatch", Recording)
     managers = bound_managers(monkeypatch)
@@ -1070,11 +1126,11 @@ async def test_a_read_only_session_reaches_the_watch_and_is_left_out_of_it(
         assert watch.waking is True
         assert rig.engine is not None and rig.engine._wake_due is None
         read_only = manager.create(UNWATCHED, read_only_tools=True)
-        assert read_only.read_only_tools is True
+        assert read_only.own_run is True
         plain = manager.create(WATCHED)
-        assert plain.read_only_tools is False
+        assert plain.own_run is False
         finish_turn(read_only, "error")
-        assert rig.engine._wake_due is None  # a failed run of VIKI's own wakes nothing
+        assert rig.engine._wake_due is None
         finish_turn(plain)
         assert {session for session, flag in heard if flag} == {UNWATCHED}
         assert {session for session, flag in heard if not flag} == {WATCHED}
@@ -1123,7 +1179,7 @@ async def test_a_chats_events_reach_the_picture_after_a_pass(
         await rig.cycles(1)
         finish_turn(manager.create(WATCHED), "error")
         finish_turn(manager.create(UNWATCHED, read_only_tools=True), "error")
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert rig.engine is not None and rig.engine.picture is not None
     chats = [line for line in rig.engine.picture.lines if line.kind == "chat"]
@@ -1151,7 +1207,7 @@ async def test_a_chat_focused_since_its_turn_ended_is_not_unopened(
         )
         assert reported.status_code == 204
         rig.clock.advance(UNOPENED_LIMIT_S)
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert rig.engine is not None and rig.engine.picture is not None
     flags = {line.key: line.flag for line in rig.engine.picture.lines if line.kind == "chat"}
@@ -1185,14 +1241,11 @@ async def test_a_chat_watched_finishing_then_left_is_neither_failed_nor_unopened
         rig.clock.advance(5)
         await look_at(UNWATCHED)  # the switch is the window's next report
         rig.clock.advance(UNOPENED_LIMIT_S)
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert rig.engine is not None and rig.engine.picture is not None
     chats = [line for line in rig.engine.picture.lines if line.kind == "chat"]
     assert [(line.key, line.flag) for line in chats] == []
-
-
-# ---- the Look readers --------------------------------------------------------------------
 
 
 async def test_the_look_readers_reach_the_engine(
@@ -1338,9 +1391,6 @@ async def test_the_code_reader_and_the_look_root_reach_the_engine(
     assert rig.state.store.get_session_root(refused) is None
 
 
-# ---- saved checks ------------------------------------------------------------------------
-
-
 async def test_saved_checks_reach_the_launcher_and_nothing_about_them_is_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1412,12 +1462,10 @@ async def test_saved_checks_reach_the_launcher_and_nothing_about_them_is_sent(
     with rig.state.store._connection() as connection:
         started = connection.execute("SELECT COUNT(*) FROM decision_missions").fetchone()[0]
     assert started == 0
-    assert len(reads) == read_before  # the cycle after the flag turned false read nothing
+    assert len(reads) == read_before
     assert page.status_code == 200
     assert page.json()["missions"]["checks"] is None
 
-
-# ---- inbox suggestions ------------------------------------------------------------
 
 CAPTURES = {
     "00-inbox/2026-10-21-orchid-feed.md": "Orchid fertiliser schedule for the greenhouse\n",
@@ -1568,7 +1616,7 @@ async def test_allowed_pre_runs_once_and_sends_nothing_about_the_captures(
         assert reported.status_code == 204
         rig.clock.advance(COALESCE_S)
         await rig.cycles(rig.polls + 1)
-        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)  # runs its cycle
+        opened = await client.post(f"{PREFIX}launcher/open", headers=WRITE)
         assert opened.status_code == 200
     assert started == [active_scope(tmp_path, rig.state)]
     assert asked_about_triage(rig)
@@ -1605,9 +1653,6 @@ async def test_shutdown_closes_the_suggestion_host_after_the_engine_stops(
     with pytest.raises(DecisionLoopError) as refused:
         await host.start(active_scope(tmp_path, rig.state), KEY)
     assert refused.value.code == "unavailable"
-
-
-# ---- the sight ---------------------------------------------------------------------------
 
 
 async def test_the_sight_reaches_the_engine_and_never_waits_for_a_gh_slot(

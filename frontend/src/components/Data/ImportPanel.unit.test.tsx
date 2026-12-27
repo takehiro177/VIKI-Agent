@@ -1,6 +1,3 @@
-/**
- * Tests for `ImportPanel`.
- */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -71,6 +68,20 @@ test("a file bigger than the read cap is refused before it is ever decoded", asy
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(screen.getByRole("alert").textContent).toContain("The request is too large.");
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+});
+
+test("a file one character too long is refused as too large, not cut", async () => {
+  mount(fakeShellApi());
+  const file = new File(["a".repeat(262_145)], "long.json", { type: "application/json" });
+  const input = screen.getByLabelText("Choose file") as HTMLInputElement;
+  await act(async () => {
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("alert").textContent).toContain("The request is too large.");
+  });
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
 });
 
@@ -293,6 +304,18 @@ test("workspace rows need revalidation, executable definitions are disabled, dup
   expect(screen.getByText("dup-1")).toBeTruthy();
 });
 
+test.each([true, false])(
+  "a preview with truncated %s says so only when rows are left out",
+  async (truncated) => {
+    mount(fakeShellApi({ importPreview: importPreviewFixture({ truncated }) }));
+    await act(async () => {
+      previewButton().click();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/At most 50 unknown settings/) !== null).toBe(truncated);
+  },
+);
+
 test("apply sends only the checked apply keys with the preview revision, then adopts the result", async () => {
   const api = fakeShellApi({
     settings: { ...fakeShellApi().data.settings, revision: 7 },
@@ -394,6 +417,37 @@ test("two clicks on Apply while the first is still in flight send exactly one im
     applyButton.click();
   });
   expect(api.pending.filter((p) => p.method === "importApply")).toHaveLength(1);
+});
+
+test("Preview waits for the chosen file, so it never previews the text from before", async () => {
+  const readers: FileReader[] = [];
+  const read = vi.spyOn(FileReader.prototype, "readAsText").mockImplementation(function (
+    this: FileReader,
+  ) {
+    readers.push(this);
+  });
+  try {
+    const api = deferredShellApi();
+    mount(api);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "old text" } });
+    fireEvent.change(screen.getByLabelText("Choose file"), {
+      target: { files: [new File(["new file"], "export.json")] },
+    });
+    expect(screen.getByRole("status").textContent).toMatch(/Loading/);
+    await act(async () => previewButton().click());
+    expect(api.pending).toHaveLength(0);
+    const reader = readers[0] as FileReader;
+    Object.defineProperty(reader, "result", { value: "new file" });
+    await act(async () =>
+      reader.onload?.(new ProgressEvent("load") as unknown as ProgressEvent<FileReader>),
+    );
+    expect(textarea.value).toBe("new file");
+    expect(previewButton()).toHaveProperty("disabled", false);
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    read.mockRestore();
+  }
 });
 
 test.each(["success", "failure", "conflict"] as const)(
@@ -506,6 +560,21 @@ test("a stale-revision refusal on apply is handed to renderConflict", async () =
   });
   expect(conflicts).toHaveLength(1);
   expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("an import with no answer reads the settings and asks for a new preview", async () => {
+  const api = fakeShellApi({ importPreview: importPreviewFixture() });
+  const { store, conflicts } = mount(api);
+  await act(async () => previewButton().click());
+  api.fail("importApply", new ShellApiError(0, "timeout"));
+  const read = vi.spyOn(store, "afterMutation");
+  await act(async () => screen.getByRole("button", { name: "Apply" }).click());
+  expect(screen.getByRole("alert").textContent).toBe(
+    "No answer came. The import may have been applied: preview it again to see what is left to change.",
+  );
+  expect(read).toHaveBeenCalledWith(["settings"]);
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(conflicts).toHaveLength(0);
 });
 
 test("apply uses the server preview revision before the shell has read settings", async () => {

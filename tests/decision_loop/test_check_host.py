@@ -188,7 +188,14 @@ def _snapshot(root: Path) -> dict[str, tuple[int, bytes | None]]:
     return found
 
 
-# --- the fact ---------------------------------------------------------------------------
+def test_many_runs_in_worktrees_keep_the_folder_known(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    [check_id] = _ran(rig, 1)
+    head = _head(rig.folder)
+    for _ in range(KEEP_RUNS + 2):
+        _record(rig.store, check_id, "c" * 40, worktree_id=str(uuid.uuid4()))
+    passed = CheckFolder(rig.workspace_id, "repo", head, "passed", ())
+    assert _host(rig).folder(rig.workspace_id, NOW) == passed
 
 
 def test_a_new_commit_lists_its_pending_checks_after_ten_minutes(tmp_path: Path) -> None:
@@ -200,6 +207,19 @@ def test_a_new_commit_lists_its_pending_checks_after_ten_minutes(tmp_path: Path)
     assert host.read(NOW) == EMPTY
     assert host.read(NOW + EVERY) == EMPTY
     assert host.read(NOW + SETTLE - SECOND) == EMPTY  # nine minutes and fifty-nine seconds
+    assert host.read(NOW + SETTLE) == CheckLook(
+        (CheckFolder(rig.workspace_id, "repo", head, "waiting", (check_id,)),)
+    )
+
+
+def test_a_clock_set_back_restarts_the_settle(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    [check_id] = _ran(rig, 1)
+    head = _advance(rig.folder)
+    host = _host(rig)
+    host.read(NOW + timedelta(hours=9))
+
+    assert host.read(NOW) == EMPTY
     assert host.read(NOW + SETTLE) == CheckLook(
         (CheckFolder(rig.workspace_id, "repo", head, "waiting", (check_id,)),)
     )
@@ -370,9 +390,6 @@ def test_a_folder_that_is_not_a_checkout_is_a_fact_not_a_failure(
     assert [r for r in caplog.records if r.name == check_host.__name__] == []
 
 
-# --- the read ---------------------------------------------------------------------------
-
-
 def test_one_folder_is_read_per_call_and_each_at_most_every_five_minutes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -391,7 +408,7 @@ def test_one_folder_is_read_per_call_and_each_at_most_every_five_minutes(
 
     host.read(NOW)
     host.read(NOW + EVERY - SECOND)
-    assert len(_looked(calls)) == 2  # both are memoized
+    assert len(_looked(calls)) == 2
 
     host.read(NOW + EVERY)
     host.read(NOW + EVERY)
@@ -423,7 +440,22 @@ def test_every_folder_read_before_stays_answered_until_read_again(
             (key, "waiting") for key in sorted(roots)
         ]
     looked = _looked(calls)
-    assert len(looked) == 6 and looked[2:] == looked[:2] * 2  # one folder per read, in turn
+    assert len(looked) == 6 and looked[2:] == looked[:2] * 2
+
+
+def test_a_folder_read_before_the_clock_was_set_back_is_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    _ran(rig, 1)
+    host = _host(rig)
+    host.read(NOW)
+    calls = _spy(monkeypatch, rig.git)
+    earlier = NOW - timedelta(hours=1)
+    host.read(earlier)
+    assert len(_looked(calls)) == 1
+    host.read(earlier)
+    assert len(_looked(calls)) == 1
 
 
 def test_a_stale_marked_folder_is_read_first(
@@ -597,14 +629,14 @@ def test_untrusted_and_removed_folders_run_no_git(
 
     for _ in range(3):
         host.read(NOW)
-    assert sorted(_looked(calls)) == sorted([rig.folder, removed_root])  # the untrusted one: none
+    assert sorted(_looked(calls)) == sorted([rig.folder, removed_root])
     assert untrusted not in {root for root, _ in calls}
 
     rig.workspaces.remove(removed_id)
     after = host.read(NOW + EVERY)
 
     assert [f.workspace_id for f in after.folders or ()] == [rig.workspace_id]
-    assert _looked(calls)[2:] == [rig.folder]  # only the kept folder, once more
+    assert _looked(calls)[2:] == [rig.folder]
     assert removed_root not in {root for root, _ in calls[len(calls) - 4 :]}
 
 
@@ -634,7 +666,7 @@ def test_folder_answers_none_where_the_read_lists_nothing(tmp_path: Path) -> Non
 
     assert host.folder(rig.workspace_id, NOW) is None  # a merge is under way
     rig.store.delete_check(check_id)
-    assert host.folder(rig.workspace_id, NOW) is None  # no check left to run
+    assert host.folder(rig.workspace_id, NOW) is None
 
 
 def test_a_second_read_waits_for_a_read_still_inside_git(
@@ -674,9 +706,6 @@ def test_a_second_read_waits_for_a_read_still_inside_git(
 
     assert held_read == [roots[min(roots)]]
     assert looked == [roots[key] for key in sorted(roots)]
-
-
-# --- start and stop ------------------------------------------------------------
 
 
 class _Held:
@@ -784,7 +813,7 @@ async def test_start_runs_pending_checks_through_the_check_runner(
     # The start marked the folder stale, so the next read looks again at once.
     assert host.read(NOW) == CheckLook((CheckFolder(rig.workspace_id, "repo", head, "passed"),))
     started = host._started  # pyright: ignore[reportPrivateUsage]
-    assert list(started.values()) == [(rig.workspace_id, ids[1])]  # the newest one kept
+    assert list(started.values()) == [(rig.workspace_id, ids[1])]
     assert host.running() == 0
 
 
@@ -882,7 +911,7 @@ async def test_a_refused_check_is_not_asked_again_for_that_commit(
 
     monkeypatch.setattr(check_runs, "MAX_LIVE_RUNS", 4)
     assert await host.start(rig.workspace_id, head, batch, stops=stops) == 2
-    assert [check_id for check_id, _ in asked[2:]] == [limited, later]  # asked again later
+    assert [check_id for check_id, _ in asked[2:]] == [limited, later]
 
     newer = _advance(rig.folder)  # a new commit asks it again
     assert await host.start(rig.workspace_id, newer, [refused], stops=stops) == 0
@@ -963,9 +992,9 @@ async def test_a_spawn_that_failed_for_viki_is_not_retried_but_run_checks_asks_a
 
     assert await host.start(rig.workspace_id, head, [check_id], stops=host.stops()) == 0
     assert await host.start(rig.workspace_id, head, [check_id], stops=host.stops()) == 0
-    assert asked == [(check_id, None)] and spawned == []  # VIKI asked once at this commit
+    assert asked == [(check_id, None)] and spawned == []
 
-    assert await host.start(rig.workspace_id, head, [check_id]) == 1  # the user's Run checks
+    assert await host.start(rig.workspace_id, head, [check_id]) == 1
     assert asked == [(check_id, None)] * 2 and spawned == ["echo 0"]
     await _wait_settled(settled)
 
@@ -1044,7 +1073,7 @@ async def test_stop_all_during_a_start_batch_starts_no_further_check(
     snapshot = runner._snapshot  # pyright: ignore[reportPrivateUsage]
 
     def held(workspace_id: str, worktree_id: str | None) -> tuple[str | None, int | None]:
-        if not entered.is_set():  # only the first check's spawn is held
+        if not entered.is_set():
             entered.set()
             release.wait(HANG_GUARD_S)
         return snapshot(workspace_id, worktree_id)
@@ -1057,8 +1086,8 @@ async def test_stop_all_during_a_start_batch_starts_no_further_check(
     assert not stopping.done()  # it waits for the run being spawned
     release.set()
 
-    assert await asyncio.wait_for(stopping, HANG_GUARD_S) == 1  # that run, recorded and cancelled
-    assert await asyncio.wait_for(starting, HANG_GUARD_S) == 1  # and nothing after it
+    assert await asyncio.wait_for(stopping, HANG_GUARD_S) == 1
+    assert await asyncio.wait_for(starting, HANG_GUARD_S) == 1
     await _wait_settled(settled)
     [run_id] = host._started  # pyright: ignore[reportPrivateUsage]
     assert len(shells) == 1 and shells[0].ended.is_set()
@@ -1085,10 +1114,10 @@ async def test_a_start_given_a_count_older_than_a_stop_all_starts_nothing(
     assert await host.stop_all() == 0  # the user's Stop all, after the caller read the count
     assert host.stops() == before + 1
     assert await host.start(rig.workspace_id, head, ids, stops=before) == 0
-    assert await host.start(rig.workspace_id, head, ids, stops=host.stops()) == 0  # woken
+    assert await host.start(rig.workspace_id, head, ids, stops=host.stops()) == 0
     assert calls == [] and asked == [] and spawned == []
 
-    assert await host.start(rig.workspace_id, head, ids) == 2  # the user's Run checks
+    assert await host.start(rig.workspace_id, head, ids) == 2
     await _wait_settled(settled, 2)
     newer = _advance(rig.folder)
     assert await host.start(rig.workspace_id, newer, ids[:1], stops=host.stops()) == 1
@@ -1119,7 +1148,7 @@ async def test_a_stopped_commit_is_not_started_again_by_vikis_next_start(
     assert await host.start(rig.workspace_id, head, left.pending, stops=host.stops()) == 0
     assert calls == [] and asked == [] and len(shells) == 4
 
-    assert await host.start(rig.workspace_id, head, left.pending) == 2  # the user's Run checks
+    assert await host.start(rig.workspace_id, head, left.pending) == 2
     for shell in shells:
         shell.release()
     await _all_gone(runner)
@@ -1164,7 +1193,7 @@ async def test_a_stop_holds_a_commit_whose_checks_were_still_starting(
 
     assert await host.start(rig.workspace_id, head, ids, stops=host.stops()) == 0
     assert calls == [] and asked == [] and spawned == []
-    assert await host.start(rig.workspace_id, head, ids) == 2  # the user's Run checks
+    assert await host.start(rig.workspace_id, head, ids) == 2
     await _wait_settled(settled, 2)
 
 
@@ -1181,19 +1210,19 @@ async def test_stop_all_holds_a_commit_whose_checks_were_still_pending(
     shells: list[_Held] = []
     host, runner = _hosted(rig, _holding(shells))
     monkeypatch.setattr(check_runs, "MAX_LIVE_RUNS", 1)
-    owner = await runner.start(owners, None)  # the user's own run, from the Checks tab
+    owner = await runner.start(owners, None)
     asked = _asked(monkeypatch, runner)
     assert await host.start(rig.workspace_id, head, ids, stops=host.stops()) == 0
     assert asked == [(ids[0], None)]  # `run_limit`: asked again at a later cycle
 
-    assert await host.stop_all() == 0  # no run of VIKI's to cancel
+    assert await host.stop_all() == 0
     await runner.cancel(owner["run_id"])
     await _gone(runner, owner["run_id"])
     monkeypatch.setattr(check_runs, "MAX_LIVE_RUNS", 4)
     assert await host.start(rig.workspace_id, head, ids, stops=host.stops()) == 0
     assert asked == [(ids[0], None)] and len(shells) == 1
 
-    assert await host.start(rig.workspace_id, head, ids) == 2  # the user's Run checks
+    assert await host.start(rig.workspace_id, head, ids) == 2
     assert await host.stop_all() == 2
     await _all_gone(runner)
 
@@ -1275,7 +1304,7 @@ async def test_stop_cancels_only_runs_started_through_the_host(
     second_head = _advance(second_root)
     shells: list[_Held] = []
     host, runner = _hosted(rig, _holding(shells))
-    owner = await runner.start(owners, None)  # the user's own run, from the Checks tab
+    owner = await runner.start(owners, None)
     assert await host.start(rig.workspace_id, head, [mine]) == 1
     assert await host.start(second_id, second_head, [other]) == 1
     first, second = host._started  # pyright: ignore[reportPrivateUsage]
@@ -1285,7 +1314,7 @@ async def test_stop_cancels_only_runs_started_through_the_host(
     await _gone(runner, first)
     assert host.running() == 1
 
-    assert await host.stop_all() == 1  # the first has ended already
+    assert await host.stop_all() == 1
     await _gone(runner, second)
     assert host.running() == 0
     assert [_outcome(rig.store, run_id) for run_id in (first, second)] == ["cancelled"] * 2

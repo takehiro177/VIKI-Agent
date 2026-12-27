@@ -84,7 +84,6 @@ function renderField(
   return { onChange, ...view };
 }
 
-/** What the last change saves, built on `current` (the list the page holds). */
 function written(
   onChange: ReturnType<typeof vi.fn>,
   current: unknown = JSON.stringify(SAVED),
@@ -202,7 +201,7 @@ test("Sign in is offered for each account this launch runs, with its own id", as
   });
   expect(open.mock.calls.at(-1)?.[1]).toBe(WORK);
   expect(within(work).getByRole("status").textContent).toBe(
-    "Finish signing in in the window that opened.",
+    "Use the window that opened to finish signing in.",
   );
   await act(async () => {
     fireEvent.click(
@@ -212,18 +211,25 @@ test("Sign in is offered for each account this launch runs, with its own id", as
   expect(open.mock.calls.at(-1)?.[1]).toBe("default");
 });
 
-test("a refused sign-in says why on its own row", async () => {
+test.each([
+  [
+    "unknown_account",
+    "This account isn't in use in this launch. Restart VIKI Agent, then sign in.",
+  ],
+  [
+    "start_failed",
+    "The sign-in window could not open. In a terminal, set CLAUDE_CONFIG_DIR to this account's folder, then run claude auth login.",
+  ],
+])("a sign-in refused with %s says why on its own row", async (code, words) => {
   const { ProviderLoginApiError } = await import("../../clients/app/providerLoginApi");
   const open = vi.fn<ProviderLoginApi["open"]>(async () => {
-    throw new ProviderLoginApiError("unknown_account");
+    throw new ProviderLoginApiError(code);
   });
   renderField(JSON.stringify(SAVED), { signIn: { open } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign in to Work" }));
   });
-  expect(screen.getByRole("alert").textContent).toBe(
-    "This account isn't in use in this launch. Restart VIKI Agent, then sign in.",
-  );
+  expect(screen.getByRole("alert").textContent).toBe(words);
 });
 
 const ACCOUNTS_SPEC: KeySpec = {
@@ -307,4 +313,44 @@ test("on Chat, a change saves the whole list and a refused field shows under the
   expect(patch).toHaveBeenCalledWith({ [ACCOUNTS_KEY]: JSON.stringify([SAVED[0]]) });
   const row = document.querySelector(`[data-setting-key="${ACCOUNTS_KEY}"]`);
   expect(row?.querySelector(".settings-error")?.textContent).toBe("Outside the allowed length.");
+});
+
+test("a second Add waits for the first, and a refused save frees it with the text kept", async () => {
+  const onChange = vi.fn<(update: (current: unknown) => string, onRefused?: () => void) => void>();
+  render(
+    <ClaudeAccountsField
+      value={JSON.stringify(SAVED)}
+      active={ACTIVE}
+      labelId="accounts-label"
+      readOnlyNoticeId={null}
+      onChange={onChange}
+    />,
+  );
+  const label = screen.getByLabelText("Name") as HTMLInputElement;
+  fireEvent.change(label, { target: { value: "Play" } });
+  await chooseFolder("C:\\Claude\\play");
+  const add = screen.getByRole("button", { name: "Add account" });
+  fireEvent.click(add);
+  fireEvent.click(add);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  act(() => onChange.mock.calls[0]?.[1]?.());
+  expect(label.value).toBe("Play");
+  fireEvent.click(add);
+  expect(onChange).toHaveBeenCalledTimes(2);
+});
+
+test("a saved account skipped at start says why instead of asking for a restart", () => {
+  render(
+    <ClaudeAccountsField
+      value={JSON.stringify(SAVED)}
+      active={[{ id: "default", label: null, folder_exists: true, skipped: [HOME] }]}
+      labelId="accounts-label"
+      readOnlyNoticeId={null}
+      onChange={vi.fn()}
+    />,
+  );
+  const row = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
+  expect(row("Home").textContent).toContain("Not used: this folder is the default account's");
+  expect(row("Home").textContent).not.toContain("restarts");
+  expect(row("Work").textContent).toContain("Not in use until VIKI Agent restarts.");
 });

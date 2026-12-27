@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import time
 import uuid
@@ -47,6 +48,9 @@ _EXECUTABLE_NAMES = {"routines", "profiles", "hooks", "bots.proof_commands"}
 _MAX_EXECUTABLE_DEPTH = 50
 
 
+# The keys an import changes only by an explicit choice. A Reset turns Decision off, so its switch
+# is no kept key; but its limits wait for a choice, so the switch that acts under them does too.
+_CHOSEN = SAFETY_KEYS | {"decision.enabled"}
 # Keys only this machine's own Settings pages set (`_normalised`).
 _LOCAL_ONLY = frozenset(
     {
@@ -56,6 +60,8 @@ _LOCAL_ONLY = frozenset(
         "chat.claude_account_picks",
     }
 )
+# What `diagnostics.redact` leaves where an export named a folder of the other machine.
+_REDACTED_FOLDER = re.compile(r"<(?:data|claude|workspace|home|user)(?:-\d+)?>")
 
 
 class ImportServiceError(RuntimeError):
@@ -95,8 +101,7 @@ class ImportPreview:
     executable_definitions: tuple[Mapping[str, object], ...]
     duplicate_ids: tuple[str, ...]
     # True when an unbounded row list (unknown-key changes, executable definitions or
-    # workspaces) was cut at MAX_UNBOUNDED_ROWS. data_api.py's hand-built response dict does
-    # not carry it, so it is real and tested at this layer but does not reach the UI.
+    # workspaces) was cut at MAX_UNBOUNDED_ROWS.
     truncated: bool
 
 
@@ -164,7 +169,9 @@ def _normalised(key: str, value: object) -> object:
     Imports exclude resets and connection references, which name local sealed rows, and
     `chat.other_sign_in`, which decides what account sessions bill: only the Chat page sets it.
     The Claude accounts and their picks name this machine's folders and decide which account
-    a chat bills too, so they are excluded as well.
+    a chat bills too, so they are excluded as well. The model connections are sealed on this
+    machine, and a value from a file would leave them unreadable. A work home whose folder the
+    export redacted names no folder; on macOS and Linux it still reads as an absolute path.
     """
     if is_credential_key(key):
         raise _Invalid
@@ -180,6 +187,7 @@ def _normalised(key: str, value: object) -> object:
             and isinstance(normalised, str)
             and normalised.startswith(PREFIX)
         )
+        or (key == "code.work_home" and _REDACTED_FOLDER.search(str(normalised)))
     ):
         raise _Invalid
     return normalised
@@ -311,23 +319,21 @@ class ImportService:
                 incoming = _normalised(key, incoming)
             except _Invalid:
                 changes.append(
-                    ImportChange(
-                        key, current.get(key), incoming, "invalid_value", key in SAFETY_KEYS
-                    )
+                    ImportChange(key, current.get(key), incoming, "invalid_value", key in _CHOSEN)
                 )
                 continue
             current_value = current.get(key, spec.default)
             if current_value == incoming:
                 changes.append(
-                    ImportChange(key, current_value, incoming, "unchanged", key in SAFETY_KEYS)
+                    ImportChange(key, current_value, incoming, "unchanged", key in _CHOSEN)
                 )
                 continue
             if current_value != spec.default:
                 changes.append(
-                    ImportChange(key, current_value, incoming, "conflict", key in SAFETY_KEYS)
+                    ImportChange(key, current_value, incoming, "conflict", key in _CHOSEN)
                 )
                 continue
-            changes.append(ImportChange(key, current_value, incoming, "apply", key in SAFETY_KEYS))
+            changes.append(ImportChange(key, current_value, incoming, "apply", key in _CHOSEN))
             apply_values[key] = incoming
         return changes, executable, apply_values, truncated
 

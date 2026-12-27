@@ -5,7 +5,6 @@ nothing is written or logged."""
 from __future__ import annotations
 
 import asyncio
-import functools
 import json
 import logging
 import queue
@@ -310,6 +309,40 @@ def test_a_run_answers_its_task_lines_start_and_tokens(tmp_path: Path) -> None:
         "tokens": 123,
     }
     assert _tree(home) == before  # read-only
+
+
+def test_the_handed_back_report_and_later_messages_are_lines(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    report = "All done.\n" + "x" * 5_000
+    chat = {"kind": "coordinator"}
+
+    def queued(prompt: str, origin: dict[str, str]) -> dict[str, Any]:
+        attachment = {"type": "queued_command", "prompt": prompt, "origin": origin, "isMeta": True}
+        return {"type": "attachment", "isSidechain": True, "attachment": attachment}
+
+    _run(
+        home,
+        TOOL,
+        [
+            _user("The task", 0),
+            _user("Also the second file", 1, isMeta=True, origin=chat),
+            queued("And the third", chat),
+            _user("<system-reminder>quiet</system-reminder>", 2, isMeta=True),
+            queued("A task ended", {"kind": "task-notification"}),
+            _text("Working.", 3),
+            _tool("toolu_back", "SubagentHandback", {"message": report}, 4),
+            _result("toolu_back", "ok", 5),
+        ],
+    )
+    with TestClient(_app(Catalog(home, VAULT))) as client:
+        body = client.get(_path(TOOL), headers=AUTH).json()
+    assert body["prompt"] == "The task"
+    assert [(line["kind"], line["text"]) for line in body["lines"]] == [
+        ("message", "Also the second file"),
+        ("message", "And the third"),
+        ("text", "Working."),
+        ("text", report),
+    ]
 
 
 def test_only_the_meta_naming_the_tool_use_id_maps_the_run(tmp_path: Path) -> None:
@@ -632,7 +665,6 @@ def test_reads_and_the_answer_are_bounded(tmp_path: Path, monkeypatch: pytest.Mo
             whole = get("toolu_whole")  # exactly TAIL_BYTES: read whole
             assert not whole["partial"] and _ids(whole) == [f"t{n:04d}" for n in range(1, 10)]
 
-        # The newest MAX_LINES lines, the rest counted.
         many = get("toolu_many")
         assert _ids(many) == [f"t{n:04d}" for n in range(6, 1006)] and many["omitted"] == 5
         with monkeypatch.context() as patch:
@@ -743,14 +775,10 @@ def test_a_tail_past_the_browsers_bound_is_cut_to_it(tmp_path: Path) -> None:
     assert [_units(tail) for tail in tails] == [4_096, 4_095]
 
 
-def test_a_string_past_the_browsers_bound_costs_only_its_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ids are the transcript's own text, and one past 4,096 UTF-16 units made the browser refuse
-    the whole answer: now it costs its own line, counted in `omitted`. The mapper cuts texts and
-    messages short of the browser's 65,536; with that cut off, a longer text or message costs its
-    line too, and a longer prompt is cut to the bound."""
-    monkeypatch.setattr(subagents_api, "Mapper", functools.partial(Mapper, text_limit=None))
+def test_a_string_past_the_browsers_bound_costs_only_its_line(tmp_path: Path) -> None:
+    """Ids are the transcript's own text, and one past 4,096 UTF-16 units costs its own line,
+    counted in `omitted`, not the whole answer. A text or message is whole up to the browser's
+    65,536 units, a longer one is cut with a mark, and a longer prompt is cut to the bound."""
     home = tmp_path / "home"
     long_id = _text("a long message id", 4)
     long_id["message"]["id"] = "m" * 4_095  # 4,097 units with its ":0"
@@ -779,9 +807,16 @@ def test_a_string_past_the_browsers_bound_costs_only_its_line(
         ("text", "msg_0001:0"),
         ("tool", "a" * 4_096),
         ("text", "msg_0006:0"),
+        ("text", "msg_0007:0"),
+        ("message", "m1"),
         ("text", "msg_0009:0"),
     ]
-    assert body["omitted"] == 5
+    whole, cut, message = [line["text"] for line in body["lines"][2:5]]
+    mark = subagents_api.TEXT_CUT
+    assert whole == "x" * 65_536
+    assert cut == "y" * (65_536 - len(mark)) + mark
+    assert message == "z" * (65_536 - len(mark)) + mark
+    assert body["omitted"] == 3
 
 
 def test_the_answer_bound_counts_the_bytes_sent(tmp_path: Path) -> None:
@@ -867,7 +902,7 @@ async def test_refusals(tmp_path: Path) -> None:
             response = await client.get(url, headers=headers)
             assert (response.status_code, response.json()["error"]["code"]) == (status, code), url
             assert response.headers["cache-control"] == "no-store"
-        for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):  # no Origin, or the app's own
+        for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):
             answer = await client.get(_path(TOOL), headers=headers)
             assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
         # Every refusal before the lookup reached no session.

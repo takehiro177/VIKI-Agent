@@ -5,32 +5,64 @@ export const catalog = defineCatalog({
     "chat.agent.claude": "Claude Code",
     "chat.agent.codex": "Codex",
     "chat.agent.label": "Agent: {agent}",
+    "chat.agent.row": "{now} now, {before} before",
     "chat.agent.choose": "Choose an agent",
     "chat.agent.continue.claude": "Continue with Claude Code",
     "chat.agent.continue.codex": "Continue with Codex",
     "chat.agent.continue_detail":
-      "Send up to six recent exchanges with your next message. Only conversation text is shared.",
+      "This chat goes on here with {agent}, which gets the text it has not seen.",
     "chat.agent.new": "New chat with {agent}",
     "chat.agent.limit.title": "{agent} has reached its usage limit",
     "chat.agent.limit.title_model": "{agent} has reached its usage limit for {model}",
     "chat.agent.limit.kept": "What it did so far is kept.",
+    "chat.agent.limit.paid":
+      "You reached your plan's limit, so this chat goes on with paid extra usage.",
+    "chat.agent.limit.paid_title": "Using paid extra usage",
     "chat.agent.limit.too": "{agent} is at its usage limit too.",
     "chat.agent.limit.too_until": "{agent} is at its usage limit too, until {time}.",
     "chat.agent.limit.draft": "Continue where this chat stopped.",
 
     "chat.agent.continue.unavailable": "VIKI couldn’t confirm this chat’s folder.",
+    "chat.agent.continue.handed": "This chat was handed its work, so it stays with its agent.",
     "chat.agent.wait": "Finish the current reply or answer its request before switching.",
+    "chat.agent.background":
+      "Agents of this chat still work in the background. Wait for them before switching.",
     "chat.agent.text_only":
       "Switch with a text message. Remove attached files and excerpts, and save slash commands for the next turn.",
     "chat.agent.mode_failed":
       "Couldn’t confirm the permission mode. Choose a mode in the chat header, then send again.",
-    "chat.agent.too_long": "Shorten this message to leave room for the recent conversation.",
     "chat.agent.failed": "Couldn’t switch agents. Your message is still here.",
+    "chat.agent.on_its_way":
+      "An earlier message to {agent} is still on its way. Wait until it shows here, then send this one.",
+    "chat.agent.unconfirmed":
+      "Couldn’t confirm that your message went out, so it is still here. Look at the chat before you send it again.",
+    "chat.agent.starts_new":
+      "{agent} can’t go on in its earlier session, so it starts a new one. Check its mode here, then send again.",
     "chat.agent.no_context":
       "No completed exchange is available to continue. Wait for a reply or start a new chat.",
     "chat.agent.message": "Talk to {assistant}…",
-    "chat.agent.next": "Your next message and recent conversation text will go to {agent}.",
-    "chat.agent.full_history": "Open the full earlier chat",
-    "chat.agent.earlier": "Earlier messages from {agent}",
+    "chat.agent.next":
+      "Your next message goes to {agent}, with the text of this chat it has not seen.",
+    "chat.agent.next_mode":
+      "Your next message goes to {agent} in {mode}, with the text of this chat it has not seen.",
+    "chat.agent.commands_end": "Commands that {agent} runs in the background stop then.",
+    "chat.agent.changed": "{to} took over from {from}.",
+    "chat.agent.changed_model": "{to}, with {model}, took over from {from}.",
+    "chat.agent.earlier": "Earlier messages in this chat",
+    "chat.agent.earlier_gone":
+      "The full messages can’t be read any more. This is what {agent} was told of them.",
+    "chat.agent.earlier_elsewhere":
+      "The full messages are in another chat. This is what {agent} was told of them.",
+    "chat.agent.gone": "Some messages here can’t be read any more.",
+    "chat.agent.export":
+      "An export of this chat holds the messages since {agent} took over. Earlier ones can’t be selected.",
+    "chat.agent.earlier_more_one": "1 more message is not shown here.",
+    "chat.agent.earlier_more": "{count} more messages are not shown here.",
+    "chat.agent.mention.label": "Agents to hand work to",
+    "chat.agent.mention.hand": "Hand a part to {agent}",
+    "chat.agent.mention.hand_same": "Hand a part to another {agent}",
+    "chat.agent.mention.missing": "Not installed",
+    "chat.agent.mention.signed_out": "Not signed in",
+    "chat.agent.mention.not_ready": "Not ready. Check Providers in Settings.",
   },
 });

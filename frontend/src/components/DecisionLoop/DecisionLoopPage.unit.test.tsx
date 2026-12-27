@@ -90,7 +90,7 @@ async function openAllRows(): Promise<void> {
 
 test("shows the loading kit while the first page is in flight, then the card and rows", async () => {
   render(<DecisionLoopPage {...baseProps()} />);
-  expect(screen.queryByRole("heading", { level: 1 })).toBeNull(); // the page draws the head
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   expect(screen.getByText("Loading Decision…")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
   expect(screen.getByRole("region", { name: "Proactive VIKI" })).toBeTruthy();
@@ -322,7 +322,7 @@ test("saving Learning refreshes its status from the saved settings", async () =>
 
 test("openRow opens that row and scrolls its heading into view", async () => {
   const calls = await scrolledDuring(async () => {
-    render(<DecisionLoopPage {...baseProps({ openRow: "model" })} />);
+    render(<DecisionLoopPage {...baseProps({ openRow: { row: "model" } })} />);
     await screen.findByRole("button", { name: "Decision model" });
   });
   expect(openBodies()).toEqual(["model"]);
@@ -331,7 +331,7 @@ test("openRow opens that row and scrolls its heading into view", async () => {
 
 test("openRow proactive scrolls to the card's heading and opens nothing", async () => {
   const calls = await scrolledDuring(async () => {
-    render(<DecisionLoopPage {...baseProps({ openRow: "proactive" })} />);
+    render(<DecisionLoopPage {...baseProps({ openRow: { row: "proactive" } })} />);
     await screen.findByRole("region", { name: "Proactive VIKI" });
   });
   expect(openBodies()).toEqual([]);
@@ -340,7 +340,7 @@ test("openRow proactive scrolls to the card's heading and opens nothing", async 
 
 test("an unknown openRow opens nothing and never throws", async () => {
   const calls = await scrolledDuring(async () => {
-    render(<DecisionLoopPage {...baseProps({ openRow: "not-a-row" })} />);
+    render(<DecisionLoopPage {...baseProps({ openRow: { row: "not-a-row" } })} />);
     await waitFor(() => expect(screen.queryByText("Loading Decision…")).toBeNull());
   });
   expect(openBodies()).toEqual([]);
@@ -395,10 +395,10 @@ test("drops a stale answer that settles after a newer one (out-of-order loads)",
   const basePage = decisionLoopExamples().page;
   // The chip counts the weekly check's unanswered rows: the newest page has none, the stale
   // one keeps the example's one unanswered row.
-  resolvers[1]?.({ ...basePage, held_back: [] }); // newest settles first
+  resolvers[1]?.({ ...basePage, held_back: [] });
   await waitFor(() => expect(howStatusText()).toBe("Nothing to do now"));
 
-  resolvers[0]?.(basePage); // stale, settles late
+  resolvers[0]?.(basePage);
   await act(async () => {}); // give the (wrongly) accepted stale update a chance to apply
   expect(howStatusText()).toBe("Nothing to do now");
 });
@@ -442,4 +442,93 @@ test("a late refresh cannot undo a saved action on the page", async () => {
   expect(refresh.mock.calls[0]?.[0]?.aborted).toBe(true);
   await act(async () => stale.resolve(decisionLoopExamples().page));
   expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+});
+
+test("asking for the same row again opens it and scrolls to it again", async () => {
+  const props = baseProps({ openRow: { row: "model" } });
+  const view = render(<DecisionLoopPage {...props} />);
+  await click(await screen.findByRole("button", { name: "Decision model" }));
+  expect(openBodies()).toEqual([]);
+  const calls = await scrolledDuring(async () => {
+    view.rerender(<DecisionLoopPage {...props} openRow={{ row: "model" }} />);
+  });
+  expect(openBodies()).toEqual(["model"]);
+  expect(calls).toEqual(["model-heading"]);
+});
+
+test("a failed re-read keeps the rows and what is typed in them, under Retry", async () => {
+  const api = createFakeDecisionLoopApi();
+  render(<DecisionLoopPage {...baseProps({ api })} />);
+  await click(await screen.findByRole("button", { name: "What leaves this computer" }));
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value: "private/" } });
+
+  api.fail("page", "timeout");
+  await click(screen.getByRole("switch", { name: "Proactive VIKI" }));
+
+  expect(screen.getByRole("alert").textContent).toBe("Decision is unavailable right now.");
+  expect(screen.getByLabelText<HTMLInputElement>("Never send").value).toBe("private/");
+  await click(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Never send").value).toBe("private/");
+});
+
+test.each(["decision.enabled", "decision.paused_until", "decision.focus_until"])(
+  "a change to %s from outside the page reads it again",
+  async (key) => {
+    const api = createFakeDecisionLoopApi();
+    const props = baseProps({ api });
+    const reads = () => api.requests.filter((request) => request.method === "page").length;
+    const view = render(<DecisionLoopPage {...props} />);
+    await act(async () => {});
+    expect(reads()).toBe(1);
+    await act(async () => view.rerender(<DecisionLoopPage {...props} values={{ [key]: "x" }} />));
+    expect(reads()).toBe(2);
+  },
+);
+
+test("a new reads count reads the page again", async () => {
+  const api = createFakeDecisionLoopApi();
+  const props = baseProps({ api });
+  const reads = () => api.requests.filter((request) => request.method === "page").length;
+  const view = render(<DecisionLoopPage {...props} reads={0} />);
+  await act(async () => {});
+  await act(async () => view.rerender(<DecisionLoopPage {...props} reads={1} />));
+  expect(reads()).toBe(2);
+});
+
+test("the window coming back into view reads the page again", async () => {
+  const api = createFakeDecisionLoopApi();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const reads = () => api.requests.filter((request) => request.method === "page").length;
+  render(<DecisionLoopPage {...baseProps({ api })} />);
+  await act(async () => {});
+  await act(async () => void fireEvent(document, new Event("visibilitychange")));
+  expect(reads()).toBe(1);
+  hidden.mockReturnValue(false);
+  await act(async () => void fireEvent(document, new Event("visibilitychange")));
+  expect(reads()).toBe(2);
+  hidden.mockRestore();
+});
+
+test("a pause that runs out while the page is open reads it again", async () => {
+  vi.useFakeTimers();
+  try {
+    const page = decisionLoopExamples().page;
+    const paused_until = new Date(Date.now() + 60_000).toISOString();
+    const api = {
+      ...createFakeDecisionLoopApi(),
+      page: vi
+        .fn()
+        .mockResolvedValueOnce({ ...page, enabled: true, paused_until, focus_until: "" })
+        .mockResolvedValue({ ...page, enabled: true, paused_until: "", focus_until: "" }),
+    };
+    render(<DecisionLoopPage {...baseProps({ api })} />);
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+    expect(screen.getByRole("button", { name: "Pause for 1 hour" })).toBeTruthy();
+    expect(api.page).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -103,7 +103,6 @@ function storeLayout(layout: PaneLayout): void {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
 }
 
-/** Alpha alone in the left pane, Beta in the right one, which has the focus. */
 function twoPanes(): PaneLayout {
   return moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
 }
@@ -179,7 +178,7 @@ test("closing a chat whose pane it alone occupies collapses the split and keeps 
   expect(selectedTab()).toBe(B);
 });
 
-test("a close the server does not apply sends session.close but leaves every tab and the selection as they were", async () => {
+test("a close the server does not apply says so and leaves every tab and the selection as they were", async () => {
   const socket = mount();
   await openTabs([A, B]);
   socket.controlStatus = "rejected";
@@ -191,6 +190,48 @@ test("a close the server does not apply sends session.close but leaves every tab
   expect(closeSends(socket)).toEqual([B]);
   expect(tabIds()).toEqual([A, B]);
   expect(selectedTab()).toBe(B);
+  const note = () => screen.queryByText("This session could not be closed.");
+  expect(note()?.getAttribute("role")).toBe("status");
+
+  // The note is the user's to put away, and a close that works takes it along.
+  await act(async () =>
+    fireEvent.click(within(note() as HTMLElement).getByRole("button", { name: "Dismiss" })),
+  );
+  expect(note()).toBeNull();
+  await closeFromRowMenu(B);
+  await settled();
+  expect(note()).toBeTruthy();
+  socket.controlStatus = "applied";
+  await closeFromRowMenu(B);
+  await settled();
+  expect(tabIds()).toEqual([A]);
+  expect(note()).toBeNull();
+});
+
+test("a close with no answer says that the chat may be closed", async () => {
+  const socket = mount();
+  await openTabs([A, B]);
+  socket.controlStatus = "unknown";
+  await closeFromRowMenu(B);
+  await settled();
+  expect(screen.queryByText("This session could not be closed.")).toBeNull();
+  expect(screen.getByText("No answer came, so this session may already be closed.")).toBeTruthy();
+});
+
+test("a refused close shows above the page while the left sidebar is folded away", async () => {
+  const socket = mount();
+  await openTabs([A, B]);
+  socket.controlStatus = "rejected";
+  await closeFromRowMenu(B);
+  await settled();
+  const banner = () => document.querySelector(".readiness-banner [role=alert]")?.textContent;
+  expect(banner()).toBeUndefined();
+
+  const fold = screen.getByRole("separator", { name: "Resize left rail" });
+  act(() => void fireEvent.keyDown(fold, { key: "Enter" }));
+  expect(banner()).toBe("This session could not be closed.");
+  act(() => void fireEvent.keyDown(fold, { key: "Enter" }));
+  expect(banner()).toBeUndefined();
 });
 
 test("closing a live chat with Running work's Close in the Agents view also removes its tab", async () => {

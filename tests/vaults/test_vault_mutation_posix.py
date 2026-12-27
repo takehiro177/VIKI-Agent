@@ -47,16 +47,15 @@ def test_a_windows_device_name_is_refused_on_every_os() -> None:
 
 
 def test_a_name_the_posix_volume_cannot_hold_is_refused() -> None:
-    """Off Windows a part over NAME_MAX (255 UTF-8 bytes) or with a lone surrogate is refused;
-    Windows counts UTF-16 units, so it still admits the 86-character CJK name."""
+    """Off Windows a part over NAME_MAX (255 UTF-8 bytes) is refused; Windows counts UTF-16
+    units, so it still admits the 86-character CJK name."""
     cjk = "日" * 86 + ".md"  # 261 UTF-8 bytes, 178 UTF-16 bytes
     if sys.platform == "win32":
         assert _safe_ref(cjk) == (cjk,)
         return
-    for name in (cjk, "a\ud800.md"):
-        with pytest.raises(MutationError) as caught:
-            _safe_ref(name)
-        assert caught.value.code == "invalid_ref", name
+    with pytest.raises(MutationError) as caught:
+        _safe_ref(cjk)
+    assert caught.value.code == "invalid_ref"
 
 
 def _snapshot(root: Path) -> list[tuple[str, int, int, str]]:
@@ -274,7 +273,6 @@ async def test_a_probe_tells_absent_from_match_and_another_file(tmp_path: Path) 
         # The same bytes in another file are not the recorded identity.
         (root / sibling).write_bytes(b"note\n")
         assert probe("n.md", sibling) == "unexpected"
-        # A missing folder holds no entry either.
         assert probe("sub/n.md", None) == "absent"
         (root / "sub").mkdir()
         assert probe("sub/n.md", None) == "absent"
@@ -348,7 +346,6 @@ async def test_an_attachment_hash_is_verified_and_none_when_absent(tmp_path: Pat
     ref = "attachments/a.png"
     publication = VaultPublication()
     async with MutationCoordinator().lease(mutation_root, (ref,)) as lease:
-        # No folder and no file are both absent, and neither is created.
         assert publication.attachment_sha256(lease, mutation_root, ref) is None
         (root / "attachments").mkdir()
         assert publication.attachment_sha256(lease, mutation_root, ref) is None
@@ -636,7 +633,6 @@ async def test_no_descriptor_outlives_a_primitive(
                 call()
             assert _descriptors() == held, name
 
-        # The write side, step by step, on success and on refusal.
         def closed(name: str) -> None:
             assert _descriptors() == held, name
 

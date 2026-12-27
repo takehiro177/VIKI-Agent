@@ -56,9 +56,6 @@ def _output(
     rig.output(n_bytes, title, reports, bells, prompt, command_done, ris, marks)
 
 
-# ---- parse_report -----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("state", ["idle", "working", "done", "blocked", "error", "clear"])
 def test_parse_report_accepts_every_valid_state(state: str) -> None:
     assert parse_report(f"state={state}") == state
@@ -93,9 +90,6 @@ def test_parse_report_value_charset_allows_punctuation_and_an_embedded_equals() 
 
 def test_parse_report_rejects_a_value_outside_its_charset() -> None:
     assert parse_report("state=working!") is None
-
-
-# ---- display_title -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -177,9 +171,6 @@ def test_display_title_passes_an_ordinary_title_through() -> None:
     assert display_title("note: done", "fallback") == "note: done"
 
 
-# ---- StatusTracker: a fresh tracker and its constants ------------------------------------------
-
-
 def test_constants() -> None:
     assert (FALLBACK_BYTES, ECHO_S, FALLBACK_WINDOW_S, QUIET_S) == (4096, 0.25, 2.0, 1.5)
 
@@ -190,9 +181,6 @@ def test_a_fresh_tracker_has_no_verdict_yet() -> None:
     assert rig.failed is False
     assert rig.title is None
     assert rig.next_check() is None
-
-
-# ---- source 1: the live OSC 7501 record ---------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -217,7 +205,7 @@ def test_osc_7501_clear_forgets_the_record() -> None:
     _output(rig, n_bytes=20, reports=["state=working"])
     assert rig.activity == "working"
     _output(rig, n_bytes=10, reports=["state=clear"])
-    assert rig.activity is None  # no record, no title glyph, no agent signal either
+    assert rig.activity is None
 
 
 def test_osc_7501_record_wins_over_a_contradicting_title_glyph() -> None:
@@ -232,9 +220,6 @@ def test_an_invalid_report_does_not_erase_a_live_record() -> None:
     _output(rig, n_bytes=20, reports=["state=working"])
     _output(rig, n_bytes=5, reports=["state=bogus"])
     assert rig.activity == "working"
-
-
-# ---- source 2: title glyphs, only while source 1 is silent --------------------------------------
 
 
 def test_title_asterisk_alone_is_idle() -> None:
@@ -272,9 +257,6 @@ def test_title_raised_hand_is_waiting() -> None:
     rig, _clock = _tracker()
     _output(rig, n_bytes=10, title="\u270b needs permission")
     assert rig.activity == "waiting"
-
-
-# ---- source 3: BEL and the quiet fallback, agent only, sources 1 and 2 silent -------------------
 
 
 def test_bel_means_waiting_until_the_next_input_for_an_agent() -> None:
@@ -356,9 +338,6 @@ def test_quiet_fallback_needs_a_prior_input() -> None:
     assert rig.activity is None  # no input() yet, so no echo/fallback window to be inside
 
 
-# ---- the QUIET_S debounce on working -> idle, any source ---------------------------------------
-
-
 def test_working_survives_a_tick_before_quiet_s_has_passed() -> None:
     rig, clock = _tracker()
     _output(rig, n_bytes=20, reports=["state=working"])
@@ -400,9 +379,6 @@ def test_next_check_is_none_once_activity_is_not_working() -> None:
     rig.tick()
     assert rig.activity == "idle"
     assert rig.next_check() is None
-
-
-# ---- prompt, RIS and program_ended: drop a non-sticky record, keep a done/error one -------------
 
 
 def test_prompt_drops_a_working_record_and_resets_title_and_failed() -> None:
@@ -452,7 +428,17 @@ def test_program_ended_keeps_a_sticky_error_record() -> None:
     assert rig.failed is True
 
 
-# ---- command_done --------------------------------------------------------------------------------
+def test_the_next_report_after_an_error_ends_the_failure() -> None:
+    rig, _clock = _tracker()
+    _output(rig, n_bytes=5, reports=["state=error"])
+    assert rig.failed is True
+    rig.input()
+    for state in ("working", "done"):
+        _output(rig, n_bytes=5, reports=[f"state={state}"])
+        assert rig.failed is False, state
+    _output(rig, n_bytes=5, reports=["state=error"])
+    _output(rig, n_bytes=5, reports=["state=clear"])
+    assert rig.failed is True
 
 
 def test_zero_command_done_does_not_set_failed() -> None:
@@ -488,6 +474,16 @@ def test_the_prompt_after_a_failure_keeps_it_and_a_second_prompt_clears_it() -> 
     assert rig.failed is True
     _output(rig, n_bytes=1, prompt=True)
     assert rig.failed is False
+
+
+def test_an_agent_started_after_a_failed_command_has_not_failed() -> None:
+    rig, _clock = _tracker()
+    _output(rig, n_bytes=1, command_done=1)
+    _output(rig, n_bytes=1, prompt=True)
+    _output(rig, n_bytes=1, title="⠂ Fix the test")
+    assert (rig.activity, rig.failed) == ("working", False)
+    _output(rig, n_bytes=1, title="✳ Fix the test")
+    assert (rig.activity, rig.failed) == ("idle", False)
 
 
 def test_a_prompt_in_the_scan_after_a_failure_is_its_own_prompt_too() -> None:
@@ -546,9 +542,6 @@ def test_failed_is_the_same_however_the_reads_are_cut(stream: bytes, failed: boo
     for cut in range(1, len(stream)):
         assert _failed_after(stream, [cut]) is failed, cut
     assert _failed_after(stream, list(range(1, len(stream)))) is failed, "byte by byte"
-
-
-# ---- title: raw last -----------------------------------------------------------------------------
 
 
 def test_title_keeps_its_last_value_when_a_scan_has_no_fresh_title() -> None:

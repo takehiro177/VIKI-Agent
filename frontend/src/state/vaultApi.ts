@@ -239,7 +239,7 @@ function metadataBatch(body: Record<string, unknown>, refs: readonly string[]): 
   return body as unknown as VaultMetadataBatch;
 }
 
-// Section 4's fixed precedence: a response's reasons must appear in this order, with no repeats.
+// The server's fixed order: a response's reasons must appear in it, with no repeats.
 const OVERVIEW_REASONS = [
   "deadline",
   "entry_limit",
@@ -308,7 +308,7 @@ function parseOverviewNote(value: unknown): OverviewNote {
   if (
     tags !== null &&
     (!Array.isArray(tags) ||
-      tags.length > 16 ||
+      tags.length > 64 ||
       !tags.every((tag) => overviewText(tag, 64)) ||
       new Set(tags).size !== tags.length)
   )
@@ -332,10 +332,7 @@ function parseOverviewNote(value: unknown): OverviewNote {
     throw new Error("invalid_response");
   if (
     item.links !== null &&
-    (typeof item.links !== "number" ||
-      !Number.isSafeInteger(item.links) ||
-      item.links < 0 ||
-      item.links > 256)
+    (typeof item.links !== "number" || !Number.isSafeInteger(item.links) || item.links < 0)
   )
     throw new Error("invalid_response");
   if (typeof item.complete !== "boolean") throw new Error("invalid_response");
@@ -399,6 +396,8 @@ export interface VaultSaveOutcome {
   operation_id: string;
   status: "saved" | "no_change" | "conflict";
   cleanup_pending: boolean;
+  /** On a conflict: the open note's ref on disk, which another program changed in letter case. */
+  renamed_to?: string;
 }
 export type InstructionName = "AGENTS.md" | "CLAUDE.md";
 export interface InstructionSaveOutcome extends VaultSaveOutcome {
@@ -410,7 +409,7 @@ export interface VaultRecoveryStatus {
   ref: string;
   state: "reserved" | "staged" | "prepared" | "backed_up" | "published" | "conflict";
   reason: "conflict" | "recovery_required";
-  resolvable: readonly ("forget" | "drop_previous")[];
+  resolvable: readonly ("finish" | "forget" | "drop_previous")[];
 }
 export interface VaultBookmark {
   ref: string;
@@ -497,7 +496,7 @@ function validResolvable(value: unknown): boolean {
   return (
     Array.isArray(value) &&
     value.length <= 2 &&
-    value.every((choice) => choice === "forget" || choice === "drop_previous") &&
+    value.every((choice) => ["finish", "forget", "drop_previous"].includes(choice)) &&
     new Set(value).size === value.length
   );
 }
@@ -656,6 +655,7 @@ export function createVaultApi(
       UUID.test(operationId) &&
       (status === "saved" || status === "no_change" || status === "conflict") &&
       typeof result.body.cleanup_pending === "boolean" &&
+      (result.body.renamed_to === undefined || validWriteRef(result.body.renamed_to)) &&
       (result.ok || (result.status === 409 && status === "conflict"))
     )
       return result.body as unknown as VaultSaveOutcome;

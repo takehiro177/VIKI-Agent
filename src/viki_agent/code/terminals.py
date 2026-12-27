@@ -41,8 +41,8 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_TERMINALS = 16
 SETTLE_WAIT_S = 5.0
-TERMINALS_SUPPORTED = sys.platform in {"win32", "darwin", "linux"}  # read at call time
-_SHELL_LABEL = "Shell"  # the shell alone, as the launcher names it
+TERMINALS_SUPPORTED = sys.platform in {"win32", "darwin", "linux"}
+_SHELL_LABEL = "Shell"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ class TerminalService:
                 )
                 terminal.start()
             except BaseException:
-                await asyncio.to_thread(_discard, pty)  # end the shell this failed start made
+                await asyncio.to_thread(_discard, pty)
                 raise
             self._terminals[terminal_id] = terminal
         finally:

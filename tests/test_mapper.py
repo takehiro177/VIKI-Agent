@@ -14,13 +14,18 @@
 from __future__ import annotations
 
 import json
+import ntpath
+import os
+import posixpath
 import re
 import sys
+import unicodedata
 from itertools import product
 from typing import Any
 
 import pytest
 
+from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.claude.mapper import (
     _ROUTING_RE,
@@ -32,6 +37,8 @@ from viki_agent.drivers.claude.mapper import (
     Mapper,
     _parse_command,
     _parse_task_notification,
+    _tail,
+    reply_stopped,
     tool_question,
     tool_row,
 )
@@ -40,6 +47,7 @@ from viki_agent.events import (
     Event,
     Hook,
     PermissionDenied,
+    RateLimit,
     Status,
     SubagentDone,
     SubagentStarted,
@@ -78,9 +86,6 @@ def text(value: str) -> dict[str, Any]:
     return {"type": "text", "text": value}
 
 
-# --- tool_row: public, direct tests (the driver reuses it for permission-card summaries) -----
-
-
 def test_tool_row_bash_collapses_whitespace() -> None:
     assert tool_row("Bash", {"command": "  rg   -n  foo   bar  "}, VAULT) == ToolRow(
         head="rg", rest="-n foo bar", tail=""
@@ -91,10 +96,41 @@ def test_tool_row_bash_with_no_command_is_empty() -> None:
     assert tool_row("Bash", {}, VAULT) == ToolRow(head="", rest="", tail="")
 
 
-def test_tool_row_read_is_vault_relative_case_insensitively() -> None:
+def test_tool_row_read_is_vault_relative_in_any_letter_case_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os.path, "normcase", ntpath.normcase)
     assert tool_row("Read", {"file_path": "c:\\VAULT\\30-knowledge\\x.md"}, VAULT) == ToolRow(
         head="Read", rest="30-knowledge/x.md", tail=""
     )
+
+
+def test_tool_row_read_is_vault_relative_in_any_letter_case_on_macos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os.path, "normcase", posixpath.normcase)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    row = tool_row("Read", {"file_path": "/Users/u/vault/x.md"}, "/Users/u/Vault")
+    assert row.rest == "x.md"
+    stored, typed = (unicodedata.normalize(form, "/Users/u/ヴォルト") for form in ("NFD", "NFC"))
+    for path, vault in ((stored, typed), (typed, stored)):
+        assert tool_row("Read", {"file_path": f"{path}/a/x.md"}, vault).rest == "a/x.md"
+
+
+def test_tool_row_names_another_folder_whole_when_only_its_letter_case_differs_on_linux(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os.path, "normcase", posixpath.normcase)
+    monkeypatch.setattr(sys, "platform", "linux")
+    row = tool_row("Write", {"file_path": "/home/u/PROJ/x.md"}, "/home/u/proj")
+    assert row.rest == "/home/u/PROJ/x.md"
+    row = tool_row("Write", {"file_path": "/home/u/proj/x.md"}, "/home/u/proj")
+    assert row.rest == "x.md"
+
+
+def test_tool_row_keeps_the_whole_name_when_lowercasing_the_folder_makes_it_longer() -> None:
+    row = tool_row("Read", {"file_path": "C:\\İzmir\\notes\\x.md"}, "C:\\İzmir")
+    assert row.rest == "notes/x.md"
 
 
 def test_tool_row_read_at_the_vault_root_is_empty() -> None:
@@ -135,9 +171,6 @@ def test_skill_row_rejects_missing_or_non_string_names_and_keeps_the_row_cap() -
     assert tool_row("Skill", {"skill": long}, VAULT) == ToolRow(
         head="Skill", rest="s" * (ROW_REST_LIMIT - 1) + "…", tail=""
     )
-
-
-# --- tool_row for a permission card: a tool with no grammar here shows every argument --------
 
 
 def _card_rest(tool: str, tool_input: dict[str, Any]) -> str:
@@ -291,9 +324,6 @@ def test_card_for_a_tool_with_its_own_grammar_is_unchanged_by_the_card_limit() -
     )
 
 
-# --- nested subagent calls: Agent/Task/Workflow on a subagent thread are plain tool rows ------
-
-
 def test_nested_agent_call_is_a_tool_row_not_a_subagent() -> None:
     mapper = make_mapper()
     tool_input = {"subagent_type": "nested", "description": "d"}
@@ -382,7 +412,6 @@ def test_a_routing_model_ends_on_a_non_space() -> None:
         _only(mapper.entry(assistant(f"m{n}", text(line))), TextDone)
         for n, line in enumerate(crafted)
     ]
-    # Neither is a routing line: each stays the reply's own text.
     assert [event.text for event in done] == [line[:MAX_TEXT_CHARS] for line in crafted]
     found = _ROUTING_RE.fullmatch("▸ routing: reviewer → [opus[1m]]（a）")
     assert found is not None and found["model"] == "opus[1m]"
@@ -402,9 +431,6 @@ def test_a_subagents_stream_event_never_retags_the_main_threads_blocks() -> None
     thinking = {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}
     assert mapper.frame(_stream(thinking, parent="tu_1")) == []
     assert mapper._thinking_start == {}
-
-
-# --- routing reasons: only attach to the agent they named, and never leak to another ----------
 
 
 def test_routing_reason_does_not_leak_to_a_different_agent() -> None:
@@ -440,9 +466,6 @@ def test_multiple_routing_lines_in_one_text_each_reach_their_own_agent() -> None
     assert (started_a.reason, started_b.reason) == ("first", "second")
 
 
-# --- task_notification fires subagent.done at most once per active episode ------------------
-
-
 def test_task_notification_is_idempotent() -> None:
     mapper = make_mapper()
     mapper.frame(assistant("m1", tool_use("toolu_a", "Agent", {"subagent_type": "Explore"})))
@@ -456,9 +479,6 @@ def test_task_notification_is_idempotent() -> None:
     second = mapper.frame(notification)
     assert first == SubagentDone(block_id="toolu_a", status="completed")
     assert second == []
-
-
-# --- task_notification carries the CLI's usage and summary, only when they are valid ----------
 
 
 def _notification(**fields: Any) -> dict[str, Any]:
@@ -508,9 +528,6 @@ def test_a_notification_without_usage_or_summary_reads_block_id_and_status_only(
         assert done.data() == {"block_id": "toolu_a", "status": "completed"}, extra
 
 
-# --- task_started/task_updated: a killed or stopped task closes the row once -------------
-
-
 def _task_started_frame(task_id: str, tool_id: str) -> dict[str, Any]:
     return {"type": "system", "subtype": "task_started", "task_id": task_id, "tool_use_id": tool_id}
 
@@ -536,7 +553,7 @@ def test_task_updated_killed_closes_a_background_launch_once() -> None:
         "parent_tool_use_id": None,
         "tool_use_result": {"status": "async_launched", "isAsync": True},
     }
-    assert mapper.frame(launched) == []  # still running: a background launch
+    assert mapper.frame(launched) == []
     assert mapper.frame(_task_started_frame("t1", "toolu_a")) == []
     assert mapper.frame(_task_updated_frame("t1", "killed")) == [
         SubagentDone(block_id="toolu_a", status="stopped")
@@ -588,7 +605,6 @@ def test_task_updated_for_an_unknown_task_id_emits_nothing() -> None:
     mapper.frame(assistant("m1", tool_use("toolu_a", "Agent", {"subagent_type": "Explore"})))
     mapper.frame(_task_started_frame("t1", "toolu_a"))
     assert mapper.frame(_task_updated_frame("unknown", "killed")) == []
-    # t1's own row was not touched by the unknown id above, and still closes normally.
     assert mapper.frame(_task_updated_frame("t1", "killed")) == [
         SubagentDone(block_id="toolu_a", status="stopped")
     ]
@@ -616,9 +632,6 @@ def test_a_kill_closes_only_its_own_run_leaving_a_concurrent_sibling_open() -> N
     assert mapper.frame(notification) == [
         SubagentDone(block_id="toolu_a", status="completed", summary="")
     ]
-
-
-# --- resumed agents: lifecycle evidence opens another active episode -------------------------
 
 
 @pytest.mark.parametrize("signal", ["task_started", "task_updated"])
@@ -652,7 +665,7 @@ def test_resumed_task_reopens_once_then_reports_its_new_completion(signal: str) 
     assert mapper.frame(restart) == []
     assert mapper.frame(_task_started_frame("t1", "toolu_a")) == []
     assert mapper.frame(_task_updated_frame("t1", "running")) == []
-    assert mapper.frame(_task_updated_frame("t2", "running")) == []  # sibling stayed active
+    assert mapper.frame(_task_updated_frame("t2", "running")) == []
     completed = _notification(usage={"total_tokens": 7}, summary="Finished resumed work")
     assert mapper.frame(completed) == [
         SubagentDone(
@@ -817,16 +830,17 @@ def test_duplicate_agent_tool_start_is_silent_until_its_active_episode_ends() ->
     assert mapper.frame(_notification()) == [SubagentDone(block_id="toolu_a", status="completed")]
 
 
-# --- history: what the user typed, and compaction (transcript shapes surveyed 2026-09-11) ------
-
-
 def history_user(content: Any, **extra: Any) -> dict[str, Any]:
     entry = {"type": "user", "message": {"role": "user", "content": content}}
     return {**entry, "timestamp": "2026-09-11T08:00:00.000Z", **extra}
 
 
 def test_a_prompt_sent_as_blocks_is_the_typed_text_without_ide_context() -> None:
-    blocks = [text("<ide_opened_file>The user opened a.md</ide_opened_file>"), text("Go on")]
+    blocks = [
+        text("<ide_opened_file>The user opened a.md</ide_opened_file>"),
+        text("<browser_instruction>How to use the browser</browser_instruction>"),
+        text("Go on"),
+    ]
     message = _only(make_mapper().entry(history_user(blocks)), UserMessage)
     assert (message.text, message.command) == ("Go on", "")
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}
@@ -845,6 +859,14 @@ def test_injected_user_entries_are_not_the_owners_turns() -> None:
         assert mapper.entry(entry) == [], entry
 
 
+def test_a_shell_command_typed_in_a_terminal_shows_as_typed_without_its_output() -> None:
+    mapper = make_mapper()
+    typed = _only(mapper.entry(history_user("<bash-input>git status</bash-input>")), UserMessage)
+    assert (typed.text, typed.command) == ("!git status", "")
+    output = "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"
+    assert mapper.entry(history_user(output)) == []
+
+
 def test_a_compact_boundary_in_history_is_a_compacted_notice() -> None:
     boundary = {
         "type": "system",
@@ -854,8 +876,6 @@ def test_a_compact_boundary_in_history_is_a_compacted_notice() -> None:
     }
     assert make_mapper().entry(boundary) == [Compacted(trigger="auto", pre_tokens=182000)]
 
-
-# --- history command and task-notification tags: str.find gives the old regexes' answers ---------
 
 # The regexes the parsers replaced, kept as the oracle they must agree with on every input: a
 # subagent's prompt and its later messages are model-written, so any arrangement of tags can come.
@@ -1027,9 +1047,6 @@ def test_tags_that_never_close_in_a_long_model_written_prompt_map_as_before() ->
     ]
 
 
-# --- further mapper rules, one test per rule -------------------------------------------------
-
-
 def test_async_launched_tool_result_keeps_the_routing_row_open() -> None:
     mapper = make_mapper()
     mapper.frame(assistant("m1", tool_use("toolu_a", "Agent", {"subagent_type": "Explore"})))
@@ -1042,7 +1059,7 @@ def test_async_launched_tool_result_keeps_the_routing_row_open() -> None:
         "parent_tool_use_id": None,
         "tool_use_result": {"status": "async_launched", "isAsync": True},
     }
-    assert mapper.frame(result) == []  # still running: no subagent.done yet
+    assert mapper.frame(result) == []
     notification = {
         "type": "system",
         "subtype": "task_notification",
@@ -1081,6 +1098,39 @@ def test_history_async_launched_result_is_closed_by_the_task_notification() -> N
         "</task-notification>"
     )
     assert mapper.entry(notification) == [SubagentDone(block_id="toolu_a", status="completed")]
+
+
+@pytest.mark.parametrize(
+    ("saved", "shown"), [("completed", "completed"), ("killed", "stopped"), ("odd", "failed")]
+)
+@pytest.mark.parametrize("folded", [False, True])
+def test_history_closes_an_agent_from_either_form_of_its_notice(
+    saved: str, shown: str, folded: bool
+) -> None:
+    # Claude Code saves the notice as an attachment when the agent ended during a reply.
+    def notice(tool_id: str) -> dict[str, Any]:
+        text = (
+            f"<task-notification>\n<tool-use-id>{tool_id}</tool-use-id>\n"
+            f"<status>{saved}</status>\n</task-notification>"
+        )
+        if not folded:
+            return history_user(text)
+        return {
+            "type": "attachment",
+            "attachment": {
+                "type": "queued_command",
+                "commandMode": "task-notification",
+                "origin": {"kind": "task-notification", "producer": "session-task"},
+                "prompt": text,
+            },
+        }
+
+    mapper = make_mapper()
+    use = {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {}}
+    mapper.entry({"type": "assistant", "message": {"id": "m1", "content": [use]}})
+    assert mapper.entry(notice("toolu_bash")) == []
+    done = _only(mapper.entry(notice("toolu_a")), SubagentDone)
+    assert (done.block_id, done.status) == ("toolu_a", shown)
 
 
 def test_history_missing_api_block_index_falls_back_to_the_live_rule() -> None:
@@ -1397,6 +1447,44 @@ def test_rate_limit_without_a_status_is_silent() -> None:
     assert make_mapper().frame(frame) == []
 
 
+@pytest.mark.parametrize(
+    ("extra", "kind", "stops"),
+    [
+        ({"isUsingOverage": True, "overageInUse": True}, "five_hour", False),
+        ({"isUsingOverage": True, "overageInUse": True}, "overage", True),
+        ({"isUsingOverage": True, "overageInUse": False}, "five_hour", True),
+        ({"isUsingOverage": True}, "five_hour", True),
+        ({"isUsingOverage": False}, "five_hour", True),
+    ],
+)
+def test_a_limit_that_paid_extra_usage_covers_does_not_stop_the_chat(
+    extra: dict[str, Any], kind: str, stops: bool
+) -> None:
+    info = {"status": "rejected", "rateLimitType": kind, "resetsAt": 1, **extra}
+    frame = {"type": "rate_limit_event", "rate_limit_info": info}
+    [limit] = make_mapper().frame(frame)
+    assert isinstance(limit, RateLimit)
+    assert limit.status == ("rejected" if stops else "paid")
+
+
+def test_the_model_button_s_saved_command_is_not_the_user_s_message() -> None:
+    def said(args: str, entrypoint: str) -> list[Any]:
+        tags = f"<command-name>/model</command-name>\n<command-args>{args}</command-args>"
+        return make_mapper().entry(history_user(tags, entrypoint=entrypoint))
+
+    assert said("opus", "viki-agent") == []
+    assert len(said("opus", "cli")) == len(said("", "viki-agent")) == 1
+
+
+def test_a_command_s_saved_answer_is_a_text() -> None:
+    answer = "<local-command-stdout>\x1b[1mContext\x1b[0m 12%</local-command-stdout>"
+    entry = {"type": "system", "subtype": "local_command", "uuid": "s1", "content": answer}
+    [shown] = make_mapper().entry(entry)
+    assert isinstance(shown, TextDone)
+    assert (shown.block_id, shown.text) == ("s1", "Context 12%")
+    assert make_mapper().entry({**entry, "content": "<command-name>/x</command-name>"}) == []
+
+
 def test_history_routing_reason_does_not_outlive_its_turn() -> None:
     """Live, the result frame drops an unclaimed reason; in history the next user entry does."""
     mapper = make_mapper()
@@ -1500,9 +1588,6 @@ def test_held_routing_prefix_is_cleared_when_the_block_ends() -> None:
     assert mapper._held == {}
 
 
-# --- crash guards: odd but real shapes that map to nothing instead of raising -----------------
-
-
 def test_result_text_of_an_unrecognized_content_shape_is_empty() -> None:
     from viki_agent.drivers.claude.mapper import _result_text
 
@@ -1538,9 +1623,6 @@ def test_unknown_content_block_kind_is_silent() -> None:
     assert make_mapper().frame(assistant("m1", block)) == []
 
 
-# --- history text is bounded like the live path -----------------------------------------------
-
-
 def test_a_huge_history_user_entry_is_clipped_to_the_live_paths_limit() -> None:
     huge = "x" * 20_000
     message = _only(make_mapper().entry(history_user(huge)), UserMessage)
@@ -1558,9 +1640,6 @@ def test_a_huge_history_text_done_is_clipped_to_the_live_paths_limit() -> None:
     done = _only(make_mapper().entry(entry), TextDone)
     assert done.text == huge[:MAX_TEXT_CHARS]
     assert len(done.text) == MAX_TEXT_CHARS
-
-
-# --- tool_question: the permission card's headline ------------------
 
 
 def test_each_tool_family_asks_its_own_question_not_one_generic_line() -> None:
@@ -1600,8 +1679,6 @@ def test_every_question_is_a_question_the_owner_can_answer_yes_or_no() -> None:
         assert q.endswith("?"), tool
 
 
-# --- nothing client-bound is unbounded: the fields the model and the hooks write --------------
-#
 # The limits comment states the rule; these are the fields that used to break it. Each one is
 # text this app never wrote, and each one travels the same three-hop path: the WebSocket, the
 # session's replay log (kept for the life of the session, so an oversized value is resent on
@@ -1698,3 +1775,77 @@ def test_long_marker_line_streams_as_text_and_resumes_routing(split: int) -> Non
 
 def test_multi_edit_row_shows_the_workspace_relative_path() -> None:
     assert tool_row("MultiEdit", {"file_path": VAULT + "/notes/a.md"}, VAULT).rest == "notes/a.md"
+
+
+@pytest.mark.parametrize(
+    ("tool", "extra"),
+    [
+        ("Agent", {"task_type": "local_agent", "subagent_type": "Explore", "spawn_depth": 1}),
+        ("Workflow", {"task_type": "local_workflow"}),
+    ],
+)
+def test_a_stopped_background_run_closes_its_row(tool: str, extra: dict[str, Any]) -> None:
+    mapper = Mapper(vault=VAULT, mode="default")
+    use = {"type": "tool_use", "id": "t1", "name": tool, "input": {"description": "d"}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "launched"}
+    task = {"type": "system", "task_id": "k1"}
+    frames: list[dict[str, Any]] = [
+        {"type": "assistant", "message": {"id": "m1", "content": [use]}},
+        {**task, "subtype": "task_started", "tool_use_id": "t1", "is_backgrounded": True, **extra},
+        {
+            "type": "user",
+            "message": {"content": [result]},
+            "tool_use_result": {"status": "async_launched"},
+        },
+        # A stop may end with this frame alone, without a task_notification.
+        {**task, "subtype": "task_updated", "patch": {"status": "killed"}},
+    ]
+    events = [event for frame in frames for event in mapper.frame(frame)]
+    assert [event.status for event in events if isinstance(event, SubagentDone)] == ["stopped"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "structured", "tail"),
+    [
+        ("Glob", {"numFiles": 1}, "→ 1 file"),
+        ("Grep", {"mode": "files_with_matches", "numFiles": 0}, "→ 0 files"),
+        ("Grep", {"mode": "content", "numFiles": 0, "numLines": 1}, "→ 1 line"),
+    ],
+)
+def test_a_search_that_found_one_thing_reads_singular(
+    tool: str, structured: dict[str, object], tail: str
+) -> None:
+    assert _tail(tool, "", structured) == tail
+
+
+def test_a_quote_comes_off_before_a_long_message_is_cut() -> None:
+    chat = (Exchange("codex", "Hidden question", "Hidden answer. " * 2000),)
+    typed = "x" * (MAX_TEXT_CHARS - 10)
+
+    message = _only(make_mapper().entry(history_user(typed + quote(chat))), UserMessage)
+    assert (message.text, message.earlier) == (typed, chat)
+    message = _only(make_mapper().entry(history_user(typed * 2 + quote(chat))), UserMessage)
+    assert (message.text, message.earlier) == ((typed * 2)[:MAX_TEXT_CHARS], chat)
+
+
+def test_the_providers_own_words_for_a_failed_reply_are_marked() -> None:
+    words = assistant("m1", text("You have reached your usage limit."))
+    live = _only(make_mapper().frame({**words, "error": "rate_limit"}), TextDone)
+    stored = _only(make_mapper().entry({**words, "isApiErrorMessage": True}), TextDone)
+
+    assert live.failure and stored.failure
+    assert live.data()["failure"] is True
+    # Any other text stays as it was on the wire.
+    said = _only(make_mapper().frame(words), TextDone)
+    assert said.data() == {"block_id": said.block_id, "text": "You have reached your usage limit."}
+
+
+def test_where_a_reply_was_stopped_is_known_from_the_transcript() -> None:
+    blocks = history_user([{"type": "text", "text": "[Request interrupted by user]"}])
+
+    assert reply_stopped(blocks)
+    assert reply_stopped(history_user("[Request interrupted by user for tool use]"))
+    assert not reply_stopped(history_user("Why was the [Request interrupted by user]?"))
+    assert not reply_stopped(history_user([{"type": "tool_result", "content": "[Request"}]))
+    assert not reply_stopped({**blocks, "type": "assistant"})
+    assert not reply_stopped({"type": "user", "message": "[Request interrupted"})

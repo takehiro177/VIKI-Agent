@@ -163,8 +163,8 @@ test("create on a clean profile writes the vault, adds the team's Bots, selects 
   expect(existsSync(created)).toBe(true);
   expect(readdirSync(created)).toContain("Welcome.md");
 
-  // fillStarterTeam (seatBots.ts) fires alongside the select, once Create resolves: one seat at
-  // a time, sequentially, so this waits for every seat to land before asserting.
+  // fillStarterTeam (seatBots.ts) runs once Create resolves, one seat at a time, and the select
+  // waits for it, so this waits for every seat to land before asserting.
   await expect
     .poll(async () => ((await privateJson("/api/v2/bots")).bots as unknown[]).length)
     .toBe(TEAM_PROFILE_IDS.length);

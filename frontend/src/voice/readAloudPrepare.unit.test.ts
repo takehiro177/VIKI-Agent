@@ -61,8 +61,6 @@ test("with no worker it parses on the spot", async () => {
   expect(result.kind).toBe("tree");
 });
 
-// ---- prepareReadAloud's voicebox branch ----
-
 function voice(name: string, lang: string): SpeechSynthesisVoice {
   return { name, voiceURI: name, lang, localService: true, default: false };
 }
@@ -116,7 +114,7 @@ test("keeps an installed system voice as the voicebox fallback", async () => {
     speech: {
       lang: "en",
       chunks: sentenceChunks(text, "en"),
-      fallback: { lang: "en", chunks: speechChunks(text, "en"), voice: ZIRA, installed: 1 },
+      fallback: { lang: "en", chunks: speechChunks(text, "en"), voice: ZIRA },
     },
   });
 });
@@ -133,8 +131,39 @@ test("falls through to the system-voice path for a language voicebox doesn't spe
   );
   expect(outcome).toEqual({
     kind: "speak",
-    speech: { lang: "th", chunks: speechChunks(text, "th"), voice: KASEM, installed: 1 },
+    speech: { lang: "th", chunks: speechChunks(text, "th"), voice: KASEM },
   });
+});
+
+test.each([
+  {
+    name: "nothing left to read",
+    text: "",
+    voices: [ZIRA],
+    outcome: { kind: "nothing" },
+  },
+  {
+    name: "no installed voice for its language",
+    text: "こんにちは。今日はいい天気ですね。",
+    voices: [ZIRA],
+    outcome: { kind: "no_voice", lang: "ja" },
+  },
+  {
+    name: "no voice installed at all",
+    text: "Hello there. The weather is nice today.",
+    voices: [],
+    outcome: { kind: "no_voice", lang: "en" },
+  },
+])("the system-voice path: $name", async ({ text, voices, outcome }) => {
+  await expect(
+    prepareReadAloud([{ text: "irrelevant" }], parse, fakeController(voices), {}, pickText(text)),
+  ).resolves.toEqual(outcome);
+});
+
+test("a reply that could not be parsed is unreadable", async () => {
+  await expect(
+    prepareReadAloud([{ text: "irrelevant" }], parse, fakeController([ZIRA]), {}, () => null),
+  ).resolves.toEqual({ kind: "unreadable" });
 });
 
 test("the languages gate narrows which language gets a voicebox outcome", async () => {
@@ -150,7 +179,7 @@ test("the languages gate narrows which language gets a voicebox outcome", async 
   );
   expect(outcome).toEqual({
     kind: "speak",
-    speech: { lang: "ja", chunks: speechChunks(text, "ja"), voice: HARUKA, installed: 1 },
+    speech: { lang: "ja", chunks: speechChunks(text, "ja"), voice: HARUKA },
   });
 });
 
@@ -165,11 +194,9 @@ test("keeps the system-voice path when voicebox is not requested", async () => {
   );
   expect(outcome).toEqual({
     kind: "speak",
-    speech: { lang: "ja", chunks: speechChunks(text, "ja"), voice: HARUKA, installed: 1 },
+    speech: { lang: "ja", chunks: speechChunks(text, "ja"), voice: HARUKA },
   });
 });
-
-// ---- playVoicebox ----
 
 async function flush(): Promise<void> {
   for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
@@ -245,7 +272,6 @@ test("playVoicebox falls back to the system voice on voicebox_unreachable", asyn
     lang: "ja",
     chunks: ["フォールバック"],
     voice: HARUKA,
-    installed: 1,
   };
   const speech: VoiceboxSpeech = { lang: "ja", chunks: ["a"], fallback };
 
@@ -268,7 +294,7 @@ test("playVoicebox reports failure when the system fallback cannot start", async
       throw new VoiceboxError("voicebox_unreachable");
     },
   };
-  const fallback: PreparedSpeech = { lang: "en", chunks: ["Hello"], voice: ZIRA, installed: 1 };
+  const fallback: PreparedSpeech = { lang: "en", chunks: ["Hello"], voice: ZIRA };
   const speech = { lang: "en", chunks: ["Hello"], fallback };
   const outcome = await playVoicebox(t.controller, 1, "owner", speech, api, 1);
   expect(t.controller.play).toHaveBeenCalledTimes(1);
@@ -306,7 +332,6 @@ test("playVoicebox reports stale, never a fallback, when stop() fires mid-reques
     lang: "ja",
     chunks: ["フォールバック"],
     voice: HARUKA,
-    installed: 1,
   };
   const speech: VoiceboxSpeech = { lang: "ja", chunks: ["a"], fallback };
 
@@ -333,7 +358,6 @@ test("playVoicebox falls back on the deadline", async () => {
     lang: "ja",
     chunks: ["フォールバック"],
     voice: HARUKA,
-    installed: 1,
   };
   const speech: VoiceboxSpeech = { lang: "ja", chunks: ["a"], fallback };
   const deadline = new AbortController();

@@ -227,16 +227,16 @@ describe("KanbanView heal view", () => {
       botsApi: { list: async () => ({ bots: [original, latest], scheduler, card_runner: true }) },
     });
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }, wait));
-    await waitFor(() => expect(onResume).toHaveBeenCalledWith(original, REF), wait);
+    await waitFor(() => expect(onResume).toHaveBeenCalledWith(original, REF, true), wait);
   });
 
   it("resumes through the worker run's Bot", async () => {
     const onResume = vi
-      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
       .mockResolvedValue("thread");
     mount(healOf(), { onResume });
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }, wait));
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1), wait);
-    expect(onResume).toHaveBeenCalledWith(worker, REF);
+    expect(onResume).toHaveBeenCalledWith(worker, REF, true);
   });
 });

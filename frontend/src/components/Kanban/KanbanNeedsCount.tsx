@@ -23,7 +23,6 @@ export interface KanbanNeedsCountProps {
   awaitingStart?: ReadonlySet<string> | undefined;
   /** Each card's worktree copy in this vault, so the badge follows its pull request as Kanban does. */
   copies?: ReadonlyMap<string, CardCopyFacts> | undefined;
-  /** `autoSlugs`, as Kanban reads it. */
   autoProjects?: ReadonlySet<string> | undefined;
   changes: UseKanbanReadOptions["changes"];
   online: UseKanbanReadOptions["online"];

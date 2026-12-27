@@ -8,22 +8,26 @@ outside the data directory changed but what it names.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
 import sqlite3
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import CodeType, SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
 import pytest
 from starlette.testclient import TestClient
 
+from tests.conversations.test_session_windows_launch import Spawner, manager_for
 from tests.media.test_assets import PNG
 from tests.vaults.test_vault_restore import live_operation_row
 from tests.vaults.test_vault_write_posix import Entry, snapshot
@@ -31,6 +35,9 @@ from viki_agent import __main__ as launcher
 from viki_agent import protection, server
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog
+from viki_agent.code.card_line_api import card_line_routes
+from viki_agent.code.roots_api import root_routes
+from viki_agent.code.worktrees import WorktreeService
 from viki_agent.config import Config
 from viki_agent.domain import CanonicalRoot, Workspace
 from viki_agent.drivers.claude.driver import DriverConfig
@@ -38,11 +45,14 @@ from viki_agent.media.assets import AssetService, DecodedImage
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.vault_storage import VaultBootstrap
+from viki_agent.vaults.vault_backup import VaultBackupService
+from viki_agent.vaults.vault_knowledge_api import vault_knowledge_routes
 from viki_agent.vaults.vault_mutation import (
     MutationCoordinator,
     MutationError,
     OrdinaryMutationRoot,
 )
+from viki_agent.vaults.vault_restore import BackupRestoreService
 from viki_agent.workspaces import RowKind, WorkspaceService, root_key
 
 TOKEN = "vault-knowledge-integration-token"
@@ -181,7 +191,7 @@ class Harness:
 
 
 @contextmanager
-def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
+def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **extra: Any) -> Iterator[Harness]:
     """One app launch over `tmp_path`, with the data routes and the launcher's deny list."""
     data, home, cwd, vaults, resources = (
         tmp_path / name for name in ("data", "home", "cwd", "vaults", "resources")
@@ -243,6 +253,7 @@ def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]
         owner=OWNER,
         denied_roots=denied_roots,
         app_version="0.0.0-test",
+        **extra,
     )
     with TestClient(app, base_url=BASE) as client:
         yield Harness(client, spaces, bootstrap, vaults)
@@ -404,8 +415,147 @@ def test_keep_memory_and_backup_wait_on_the_shared_lease(
             assert answer.json()["error"]["code"] == "vault_locked"
         assert trees(tmp_path) == before
         assert app.memory_states(workspace) == {record["ref"]: "candidate"}
-        # Released, the same keep finds its file.
         assert app.keep(workspace, asset_id).status_code == 200
+
+
+@dataclass
+class Held:
+    """A service method that waits until released, then fails."""
+
+    entered: threading.Event
+    release: threading.Event
+
+    def block(self, *_args: Any, **_kwargs: Any) -> None:
+        self.entered.set()
+        assert self.release.wait(HANG_GUARD_S)
+        raise RuntimeError("synthetic stop")
+
+    async def wait(self, *_args: Any, **_kwargs: Any) -> None:
+        await asyncio.to_thread(self.block)
+
+
+@contextmanager
+def switching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, work: str
+) -> Iterator[tuple[Callable[[], Any], Callable[[], Any], list[bool]]]:
+    """An app with one window and `work`'s request held inside its service. Yields a vault
+    switch, the same one repeated until it is no longer busy, and the switches made."""
+    held = Held(threading.Event(), threading.Event())
+    owner, method, replacement = {
+        "backup": (VaultBackupService, "run", held.wait),
+        "backup preview": (VaultBackupService, "preview", held.wait),
+        "restore": (BackupRestoreService, "apply", held.wait),
+        "worktree create": (WorktreeService, "admit", held.block),
+        "worktree restore": (WorktreeService, "restore", held.wait),
+    }[work]
+    monkeypatch.setattr(owner, method, replacement)
+    switches: list[bool] = []
+    windows = manager_for(Spawner(), [])
+    with launch(
+        tmp_path, monkeypatch, windows=windows, switch_vault=lambda: switches.append(True)
+    ) as app:
+        workspace = app.create_vault("next")
+        vault, admission = f"/api/v2/vaults/{workspace.workspace_id}", app.admission(workspace)
+        command = {"command_id": str(uuid.uuid4())}
+        path, body = {
+            "backup": (f"{vault}/backup", {**command, "destination": str(tmp_path)}),
+            "backup preview": (f"{vault}/backup/preview", {"destination": str(tmp_path)}),
+            "restore": (
+                "/api/v2/backup-restore",
+                {**command, "backup": str(tmp_path), "parent": str(tmp_path), "folder": "back"},
+            ),
+            "worktree create": (
+                f"/api/v2/code/{uuid.uuid4()}/worktrees",
+                {**admission, "name": "fix"},
+            ),
+            "worktree restore": (f"/api/v2/worktrees/{uuid.uuid4()}/restore", admission),
+        }[work]
+        needed = app.spaces.inspect_policy(workspace.workspace_id).acknowledgements_required
+
+        def switch() -> Any:
+            return app.client.post(
+                "/api/v2/workspaces/select",
+                headers=HEADERS,
+                json={
+                    "command_id": str(uuid.uuid4()),
+                    "workspace_id": workspace.workspace_id,
+                    "acknowledged": list(needed),
+                },
+            )
+
+        def settled() -> Any:
+            # The launch's own short tasks may still count as work for a moment.
+            deadline = time.monotonic() + HANG_GUARD_S
+            while (answer := switch()).status_code == 409 and time.monotonic() < deadline:
+                pass
+            return answer
+
+        sender = threading.Thread(
+            target=lambda: app.client.post(path, headers=HEADERS, json=body), daemon=True
+        )
+        sender.start()
+        try:
+            assert held.entered.wait(HANG_GUARD_S)
+            yield switch, settled, switches
+        finally:
+            held.release.set()
+            sender.join(HANG_GUARD_S)
+
+
+@pytest.mark.parametrize("work", ["backup", "restore", "worktree create", "worktree restore"])
+def test_a_vault_switch_is_refused_while_a_folder_is_being_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, work: str
+) -> None:
+    with switching(tmp_path, monkeypatch, work) as (switch, _settled, switches):
+        refused = switch()
+        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "vault_busy")
+        assert switches == []
+
+
+def test_a_short_vault_read_never_refuses_a_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with switching(tmp_path, monkeypatch, "backup preview") as (_switch, settled, switches):
+        answer = settled()
+        assert answer.status_code == 200, answer.text
+        assert switches == [True]
+
+
+def test_a_vault_switch_waits_for_what_a_chat_left_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[Callable[[], bool]] = []
+    routes = server.workspace_routes
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs["switch_busy"])
+        return routes(*args, **kwargs)
+
+    monkeypatch.setattr(server, "workspace_routes", recorded)
+    windows = manager_for(Spawner(), [])
+    with launch(tmp_path, monkeypatch, windows=windows), monkeypatch.context() as patch:
+        [busy] = asked
+        chat = SimpleNamespace(
+            session_id=str(uuid.uuid4()), busy=False, waiting=False, background=False
+        )
+        patch.setattr(SessionManager, "live", lambda _manager: [chat])
+        # The launch's own short tasks may still count as work for a moment.
+        deadline = time.monotonic() + HANG_GUARD_S
+        while busy() and time.monotonic() < deadline:
+            pass
+        assert not busy()
+        chat.background = True  # an agent or a command; the switch would end it
+        assert busy()
+
+
+def test_every_folder_maker_the_switch_waits_for_is_a_real_handler() -> None:
+    handlers = {
+        constant.co_qualname
+        for routes in (vault_knowledge_routes, root_routes, card_line_routes)
+        for constant in routes.__code__.co_consts
+        if isinstance(constant, CodeType)
+    }
+    assert handlers >= server._FOLDER_MAKERS
 
 
 def unreachable(app: Harness, situation: str) -> Workspace:

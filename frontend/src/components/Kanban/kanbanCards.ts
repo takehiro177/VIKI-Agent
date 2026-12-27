@@ -237,16 +237,19 @@ export interface CardRunView {
   run: BotCardRun;
 }
 
-/** This workspace's Bots' newest run per card ref, by `started_at`. A Bot in another workspace,
+/** This workspace's Bots' run per card ref: the live one, else the newest by `started_at`. An older
+ * chat can pick its run up again, and a card has one live run at most. A Bot in another workspace,
  * or with no `card_runs` at all (an older server's row, or a Bot with none yet), contributes
- * nothing (the plan's design: "newest run per ref across the vault's Bots"). */
+ * nothing. */
 export function cardRuns(bots: readonly BotRow[], workspaceId: string): Map<string, CardRunView> {
   const runs = new Map<string, CardRunView>();
   for (const bot of bots) {
     if (bot.workspace_id !== workspaceId) continue;
     for (const run of bot.kanban_runs ?? bot.card_runs ?? []) {
       const current = runs.get(run.ref);
-      if (!current || Date.parse(run.started_at) > Date.parse(current.run.started_at)) {
+      const live = Number(run.state === "live") - Number(current?.run.state === "live");
+      const newer = !current || Date.parse(run.started_at) > Date.parse(current.run.started_at);
+      if (live > 0 || (live === 0 && newer)) {
         runs.set(run.ref, { bot, run });
       }
     }
@@ -298,7 +301,7 @@ export interface StartKeys {
 /** Whether a card is stopped: no run on it is live, and its worker run has ended. `w` is the card's worker run
  * (`cardChecks.workerRun`), `live` says some run on the card is live, `keys` the start and retry
  * keyed sessions (null while unknown, which counts as stopped). A todo card with a hand-off marker
- * is stopped only when `w` ran under one of the keys; otherwise T2 starts it. A todo card with a
+ * is stopped only when `w` ran under one of the keys; otherwise `cardStarts` starts it. A todo card with a
  * `waits:` line is never stopped: a retry is a start, and starts need their waits met. */
 export function cardStopped(
   card: KanbanCard,
@@ -504,14 +507,19 @@ export function startTarget(
   return { kind: "start", botId: bot.bot_id, bot };
 }
 
-export type KanbanNotice =
+export type KanbanNotice = KanbanEnding & {
+  /** How the answers given just before this one ended, for those whose Bot was not reached: their
+   * cards have left Needs you, so nothing else says it. */
+  missed?: readonly KanbanEnding[];
+};
+export type KanbanEnding =
   | { kind: "saved"; title: string; undo: boolean }
   | {
       kind:
         | "changed"
         | "failed"
+        | "save_unknown"
         | "undone"
-        | "undo_refused"
         | "no_owner"
         | "message_refused"
         | "message_changed"
@@ -525,6 +533,7 @@ export type KanbanNotice =
         | "thread"
         | "full"
         | "wake_failed"
+        | "wake_unknown"
         | "message_busy"
         | "message_thread"
         | "message_full"
@@ -535,4 +544,6 @@ export type KanbanNotice =
       bot: BotRow;
     }
   | { kind: "resume_failed"; title: string; bot: BotRow; reason?: string }
-  | { kind: "no_bot"; title: string; seat: string };
+  | { kind: "no_bot"; title: string; seat: string }
+  /** `ended`: the notice the answer would have ended with, had nobody pressed Undo. */
+  | { kind: "undo_refused"; title: string; ended: KanbanEnding };

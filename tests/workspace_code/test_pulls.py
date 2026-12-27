@@ -16,7 +16,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +52,7 @@ from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import winproc
 from viki_agent.code import pr_actions, pulls
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.issues import GH_TIMEOUT_S, MAX_GH_RUNS, GhCli, IssueReader
+from viki_agent.code.issues import GH_TIMEOUT_S, MAX_GH_RUNS, READ_WAIT_S, GhCli, IssueReader
 from viki_agent.code.pulls import (
     COMMENT_CUT,
     LIST_FIELDS,
@@ -269,9 +269,6 @@ def _refuses(code: str, call: Any, *args: Any, **kwargs: Any) -> None:
     assert caught.value.code == code
 
 
-# --- the reader: what runs ---------------------------------------------------------------------
-
-
 def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     setup.answer(_out([_pr(7, headRefOid=setup.head)]))
@@ -294,7 +291,9 @@ def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) 
     )
     assert "VIKI_AGENT_KEY" not in env and env["HOME"] == setup.environ["HOME"]
     assert TOKEN not in json.dumps(call["argv"])
-    assert asdict(found) == {
+    (only,) = found.candidates
+    assert only == found.pull
+    assert asdict(replace(found, candidates=())) == {
         "pull": {
             "number": 7,
             "title": "Pull 7",
@@ -313,6 +312,7 @@ def test_a_status_read_runs_one_pr_list_read_only_in_the_folder(tmp_path: Path) 
         "others": (),
         "head_matches": True,
         "comments": None,
+        "candidates": (),
     }
 
 
@@ -356,7 +356,6 @@ def test_the_merge_fields_are_one_of_a_fixed_set_else_null(
     pull = setup.pull().pull
     key = {"mergeStateStatus": "merge_state", "baseRefName": "base_ref_name"}.get(field, field)
     assert getattr(pull, key) == expected
-    # One field that is not usable never drops the pull request.
     assert pull.number == 7
 
 
@@ -454,10 +453,8 @@ def test_no_pull_request_is_null_and_reads_no_comments(tmp_path: Path) -> None:
         "others": (),
         "head_matches": False,
         "comments": {"reviews": (), "comments": (), "line_comments": (), "cut": False},
+        "candidates": (),
     }
-
-
-# --- the reader: which pull request ------------------------------------------------------------
 
 
 def test_the_one_on_the_head_commit_wins_over_a_newer_open_one(tmp_path: Path) -> None:
@@ -513,6 +510,7 @@ def test_only_closed_or_merged_ones_off_the_head_commit_is_null(tmp_path: Path) 
         "others": (),
         "head_matches": False,
         "comments": None,
+        "candidates": (),
     }
 
 
@@ -528,9 +526,6 @@ def test_a_pull_request_on_another_head_branch_is_dropped(tmp_path: Path) -> Non
     setup = Setup(tmp_path)
     setup.answer(_out([_pr(7, headRefName="main-2", headRefOid=setup.head)]))
     assert setup.pull().pull is None
-
-
-# --- the reader: what comes back ---------------------------------------------------------------
 
 
 def test_checks_keep_fixed_fields_and_github_links_only(tmp_path: Path) -> None:
@@ -632,7 +627,7 @@ def test_a_failed_check_with_a_hidden_name_still_blocks_the_merge_gate(name: obj
             }
         ],
     )
-    found = pulls._pull(item, ("octo", "repo"))
+    found = pulls._pull(item)
     assert found is not None
     pull, _cross = found
     [check] = pull.checks
@@ -643,7 +638,7 @@ def test_a_failed_check_with_a_hidden_name_still_blocks_the_merge_gate(name: obj
 
 def test_a_commit_status_with_a_hidden_context_still_counts() -> None:
     rollup = [{"__typename": "StatusContext", "context": "⁠", "state": "PENDING"}]
-    found = pulls._pull(_pr(7, statusCheckRollup=rollup), ("octo", "repo"))
+    found = pulls._pull(_pr(7, statusCheckRollup=rollup))
     assert found is not None
     assert [(c.name, c.conclusion) for c in found[0].checks] == [("(unnamed check)", "PENDING")]
     assert not pr_actions._merge_ready(found[0])
@@ -651,15 +646,75 @@ def test_a_commit_status_with_a_hidden_context_still_counts() -> None:
 
 def test_an_item_with_no_name_status_or_conclusion_is_still_dropped() -> None:
     rollup = [{"__typename": "CheckRun", "name": "​"}, {"__typename": "CheckRun"}]
-    found = pulls._pull(_pr(7, statusCheckRollup=rollup), ("octo", "repo"))
+    found = pulls._pull(_pr(7, statusCheckRollup=rollup))
     assert found is not None and found[0].checks == ()
+
+
+def _check_run(conclusion: str | None, minute: int, **fields: Any) -> dict[str, Any]:
+    return {
+        "__typename": "CheckRun",
+        "name": "test",
+        "workflowName": "CI",
+        "status": "IN_PROGRESS" if conclusion is None else "COMPLETED",
+        "conclusion": conclusion or "",
+        "startedAt": f"2026-11-20T10:{minute:02}:00Z",
+        **fields,
+    }
+
+
+@pytest.mark.parametrize(
+    ("rollup", "kept"),
+    [
+        ([_check_run("CANCELLED", 0), _check_run("SUCCESS", 1)], ["SUCCESS"]),
+        ([_check_run("SUCCESS", 1), _check_run("CANCELLED", 0)], ["SUCCESS"]),
+        ([_check_run("CANCELLED", 0), _check_run(None, 1)], [None]),
+        ([_check_run("CANCELLED", 0), _check_run("CANCELLED", 1)], ["CANCELLED"]),
+        ([_check_run("SUCCESS", 0), _check_run("CANCELLED", 1)], ["SUCCESS", "CANCELLED"]),
+        ([_check_run("FAILURE", 0), _check_run("SUCCESS", 1)], ["FAILURE", "SUCCESS"]),
+        (
+            [_check_run("CANCELLED", 0), _check_run("SUCCESS", 1, workflowName="Nightly")],
+            ["CANCELLED", "SUCCESS"],
+        ),
+        (
+            [_check_run("CANCELLED", 0), _check_run("SUCCESS", 1, name="lint")],
+            ["CANCELLED", "SUCCESS"],
+        ),
+        (  # no workflow: the two may come from different apps
+            [
+                _check_run("CANCELLED", 0, workflowName=""),
+                _check_run("SUCCESS", 1, workflowName=""),
+            ],
+            ["CANCELLED", "SUCCESS"],
+        ),
+    ],
+)
+def test_a_cancelled_run_counts_until_a_later_run_of_its_workflow_and_name_replaces_it(
+    rollup: list[dict[str, Any]], kept: list[str | None]
+) -> None:
+    found = pulls._pull(_pr(7, reviewDecision=None, statusCheckRollup=rollup))
+    assert found is not None
+    assert [check.conclusion for check in found[0].checks] == kept
+    assert pr_actions._merge_ready(found[0]) is (kept == ["SUCCESS"])
 
 
 def test_at_most_a_hundred_checks_are_kept(tmp_path: Path) -> None:
     rollup = [{"name": f"check-{index}", "conclusion": "SUCCESS"} for index in range(150)]
     setup = Setup(tmp_path)
-    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]))
+    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]), _out(_pr(7, statusCheckRollup=rollup)))
     assert len(setup.pull().pull.checks) == MAX_CHECKS == 100
+
+
+def test_an_open_pull_request_with_a_full_list_of_checks_is_read_whole(tmp_path: Path) -> None:
+    ok = [{"name": f"ok-{index}", "conclusion": "SUCCESS"} for index in range(100)]
+    late = {"name": "late", "conclusion": "FAILURE"}
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, statusCheckRollup=ok)]), _out(_pr(7, statusCheckRollup=[*ok, late])))
+    pull = setup.pull().pull
+    assert pull.checks[0].name == "late"
+    assert not pr_actions._merge_ready(pull)
+    assert setup.run.calls[-1]["argv"][1:] == [
+        *("pr", "view", "7", "--repo", REPO, "--json", LIST_FIELDS)
+    ]
 
 
 def test_past_the_cap_failed_then_unfinished_checks_are_kept_first(tmp_path: Path) -> None:
@@ -670,17 +725,18 @@ def test_past_the_cap_failed_then_unfinished_checks_are_kept_first(tmp_path: Pat
         {"name": "red-b", "conclusion": "TIMED_OUT"},
     ]
     setup = Setup(tmp_path)
-    setup.answer(_out([_pr(7, statusCheckRollup=[*ok, pending, *failed])]))
+    whole = _pr(7, statusCheckRollup=[*ok, pending, *failed])
+    setup.answer(_out([whole]), _out(whole))
     kept = setup.pull().pull.checks
     assert len(kept) == MAX_CHECKS
     assert [check.name for check in kept[:3]] == ["red-a", "red-b", "late"]
-    assert [check.name for check in kept[3:5]] == ["ok-0", "ok-1"]  # the rest keep their order
+    assert [check.name for check in kept[3:5]] == ["ok-0", "ok-1"]
 
 
 def test_a_hundred_failed_checks_cut_to_a_hundred_failed(tmp_path: Path) -> None:
     rollup = [{"name": f"red-{index}", "conclusion": "FAILURE"} for index in range(130)]
     setup = Setup(tmp_path)
-    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]))
+    setup.answer(_out([_pr(7, statusCheckRollup=rollup)]), _out(_pr(7, statusCheckRollup=rollup)))
     assert {check.conclusion for check in setup.pull().pull.checks} == {"FAILURE"}
 
 
@@ -726,8 +782,8 @@ def test_a_renamed_or_moved_repository_keeps_its_pull_requests(tmp_path: Path) -
         "baseRefName": "main",
         "isCrossRepository": False,
     }
-    assert pulls._pull(item, ("old-owner", "old-name")) is not None
-    assert pulls._pull({**item, "url": f"{moved}/8"}, ("old-owner", "old-name")) is None
+    assert pulls._pull(item) is not None
+    assert pulls._pull({**item, "url": f"{moved}/8"}) is None
     setup = Setup(tmp_path)
     setup.answer(_out([_pr(7, url=f"{moved}/7", headRefOid=setup.head)]))
     found = setup.pull()
@@ -844,6 +900,19 @@ def test_a_long_comment_is_cut_with_a_visible_marker(tmp_path: Path) -> None:
     assert found.comments.cut
 
 
+def test_a_review_with_no_text_takes_no_place_among_the_comments(tmp_path: Path) -> None:
+    # GitHub lists each single line comment as a review of its own too, with no text.
+    setup = Setup(tmp_path)
+    setup.answer(
+        _out([_pr(7, headRefOid=setup.head)]),
+        _talk([_review("", state="COMMENTED")] * 150 + [_review("", state="APPROVED")]),
+        _out([_line("l")] * 150),
+    )
+    comments = setup.pull(comments=True).comments
+    assert [review.state for review in comments.reviews] == ["APPROVED"]
+    assert (len(comments.line_comments), comments.cut) == (150, False)
+
+
 def test_at_most_two_hundred_comments_in_all(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     setup.answer(
@@ -853,7 +922,6 @@ def test_at_most_two_hundred_comments_in_all(tmp_path: Path) -> None:
     )
     found = setup.pull(comments=True)
     comments = found.comments
-    # Reviews first, then line comments, then the conversation.
     assert (len(comments.reviews), len(comments.line_comments), len(comments.comments)) == (
         150,
         50,
@@ -873,9 +941,6 @@ def test_comment_text_is_bounded_in_all(tmp_path: Path) -> None:
     comments = setup.pull(comments=True).comments
     assert len(comments.reviews) == count and comments.cut
     assert [comment.body for comment in comments.comments] == []
-
-
-# --- the reader: refusals ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1018,7 +1083,34 @@ def test_a_worktree_reads_its_own_branch_in_its_own_folder(tmp_path: Path) -> No
     assert (found.pull.number, found.head_matches) == (7, True)
 
 
-def test_issue_and_pull_request_reads_share_one_run_limit(tmp_path: Path) -> None:
+def test_a_pull_read_waits_for_a_slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(tmp_path)
+    setup.answer(_out([_pr(7, headRefOid=setup.head)]))
+    held = ExitStack()
+    held.enter_context(setup.cli.slot())
+    held.enter_context(setup.cli.slot())
+    slot = setup.cli.slot
+    waits: list[float] = []
+
+    def slot_after_a_wait(wait: float = 0.0) -> Any:
+        waits.append(wait)
+        if wait > 0:
+            held.close()  # the other uses finish while this read waits
+        return slot(wait)
+
+    monkeypatch.setattr(setup.cli, "slot", slot_after_a_wait)
+    try:
+        assert setup.pull().pull.number == 7
+    finally:
+        held.close()
+    assert waits == [READ_WAIT_S]
+
+
+def test_issue_and_pull_request_reads_share_one_run_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.code.issues.READ_WAIT_S", 0.0)
+    monkeypatch.setattr("viki_agent.code.pulls.READ_WAIT_S", 0.0)
     setup = Setup(tmp_path)
     issues = IssueReader(setup.rig.store, setup.rig.git, environ=setup.environ, run=setup.run)
     pulls = PullReader(issues.gh)
@@ -1061,9 +1153,6 @@ def test_a_read_holds_its_one_slot_through_all_its_runs(tmp_path: Path) -> None:
     assert seen == ["overloaded"] * 3
     with setup.cli.slot(), setup.cli.slot():
         pass
-
-
-# --- the route ---------------------------------------------------------------------------------
 
 
 def _app(reader: PullReader) -> Starlette:
@@ -1242,7 +1331,10 @@ def test_the_route_names_gh_missing_and_not_github(tmp_path: Path) -> None:
         assert "github.com" in _refused(client.get(url, headers=AUTH), 409, "not_github")["message"]
 
 
-async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
+async def test_a_third_read_in_flight_gets_429(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.code.pulls.READ_WAIT_S", 0.0)
     setup = Setup(tmp_path)
     setup.run.gate = threading.Event()
     url = f"/api/v2/code/{setup.rig.workspace_id}/pull"
@@ -1259,16 +1351,16 @@ async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
     assert len(setup.run.calls) == MAX_GH_RUNS
 
 
-# --- the shared GhCli and status_of ------------------------------------------------------------
-
-
 def test_gh_cli_hands_out_its_store_and_git(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     assert setup.cli.store is setup.rig.store
     assert setup.cli.git is setup.rig.git
 
 
-def test_status_of_a_target_holds_no_slot_and_reads_what_a_pull_read_does(tmp_path: Path) -> None:
+def test_status_of_a_target_holds_no_slot_and_reads_what_a_pull_read_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.code.pulls.READ_WAIT_S", 0.0)
     setup = Setup(tmp_path)
     setup.answer(_out([_pr(7, headRefOid=setup.head)]))
     target = setup.cli.target(setup.rig.workspace_id, None)
@@ -1288,9 +1380,6 @@ def test_status_of_a_target_can_read_the_comments_too(tmp_path: Path) -> None:
     target = setup.cli.target(setup.rig.workspace_id, None)
     found: Any = setup.reader.status_of(target, comments=True)
     assert [review.body for review in found.comments.reviews] == ["Looks close."]
-
-
-# --- the project read --------------------------------------------------------------------------
 
 
 def _listing(*items: Any) -> Done:
@@ -1316,10 +1405,10 @@ def test_a_project_read_lists_every_row_with_one_for_each_ref_and_one_pr_list(
     [call] = setup.run.calls
     assert call["argv"] == [
         str(setup.program),
-        *("pr", "list", "--repo", REPO, "--state", "all", "--limit", "100"),
+        *("pr", "list", "--repo", REPO, "--state", "all", "--limit", "30"),
         *("--json", LIST_FIELDS),
     ]
-    assert PROJECT_LIMIT == 100
+    assert PROJECT_LIMIT == 30  # GitHub fails a larger page of a busy repository
     assert (call["cwd"], call["timeout"]) == (setup.rig.root, GH_TIMEOUT_S)
     env = call["env"]
     assert (env["GH_PROMPT_DISABLED"], env["GH_NO_UPDATE_NOTIFIER"], env["NO_COLOR"]) == (
@@ -1413,6 +1502,7 @@ def test_each_row_that_cannot_be_read_answers_its_own_error(
     setup = Setup(tmp_path)
     _git(setup.rig.root, "remote", "add", "gl", "https://gitlab.com/octo/repo.git")
     _git(setup.rig.root, "config", "branch.feat/gitlab.remote", "gl")
+    _git(setup.rig.root, "config", "branch.feat/broken.remote", "unread")
     good = setup.add_worktree("feat/good", stamp="2026-11-05T00:00:00.000Z")
     gone = setup.add_worktree("feat/gone", stamp="2026-11-04T00:00:00.000Z", make_branch=False)
     gitlab = setup.add_worktree("feat/gitlab", stamp="2026-11-03T00:00:00.000Z")
@@ -1420,7 +1510,7 @@ def test_each_row_that_cannot_be_read_answers_its_own_error(
     answer = setup.rig.git.answer
 
     def failing(root: Path, *args: str) -> str | None:
-        if args[:3] == ("config", "--get", "branch.feat/broken.remote"):
+        if args == ("remote", "get-url", "--all", "unread"):
             raise CodeError("git_unavailable")
         return answer(root, *args)
 
@@ -1445,22 +1535,76 @@ def test_rows_none_of_which_is_on_github_run_no_gh(tmp_path: Path) -> None:
     assert setup.run.calls == []
 
 
-def test_a_full_page_makes_the_rows_it_does_not_show_not_listed(tmp_path: Path) -> None:
+def test_a_full_page_asks_about_each_row_it_does_not_show_on_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(pulls.time, "monotonic", lambda: now[0])
     setup = Setup(tmp_path)
     shown = setup.add_worktree("feat/a", stamp="2026-11-02T00:00:00.000Z")
-    unseen = setup.add_worktree("feat/b", stamp="2026-11-01T00:00:00.000Z")
+    old = setup.add_worktree("feat/b", stamp="2026-11-01T00:00:00.000Z")
+    new = setup.add_worktree("feat/c", stamp="2026-10-31T00:00:00.000Z")
     items = [_pr(n, headRefName=f"other-{n}") for n in range(200, 200 + PROJECT_LIMIT - 2)]
     items += [_pr(7, headRefName="feat/a", headRefOid=setup.head), "not a pull request"]
     assert len(items) == PROJECT_LIMIT
-    setup.answer(_listing(*items))
+    merged = _pr(3, headRefName="feat/b", headRefOid=setup.head, state="MERGED")
+    setup.answer(_listing(*items), _listing(merged), _listing())
     rows = setup.project()
-    assert [(row.worktree_id, row.error) for row in rows] == [(shown, None), (unseen, "not_listed")]
-    assert rows[0].status.pull.number == 7
+    assert [(row.worktree_id, row.error) for row in rows] == [
+        (shown, None),
+        (old, None),
+        (new, None),
+    ]
+    assert [row.status.pull and row.status.pull.number for row in rows] == [7, 3, None]
+    asked = [call["argv"][call["argv"].index("--head") + 1] for call in setup.run.calls[1:]]
+    assert asked == ["feat/b", "feat/c"]
+    # A new pull request is on the full page, so both answers hold for an hour with no run.
+    setup.answer(_listing(*items))
+    before = len(setup.run.calls)
+    assert [row.status.pull and row.status.pull.number for row in setup.project()] == [7, 3, None]
+    assert len(setup.run.calls) == before + 1
+    now[0] += pulls.BRANCH_KEPT_S
+    late = _pr(4, headRefName="feat/c", headRefOid=setup.head)
+    setup.answer(_listing(*items), _listing(merged), _listing(late))
+    assert setup.project()[2].status.pull.number == 4
     # One short of a full page lists everything: no match is then a plain "no pull request".
     setup.answer(_listing(*items[1:]))
     rows = setup.project()
-    assert [row.error for row in rows] == [None, None]
+    assert [row.error for row in rows] == [None, None, None]
     assert rows[1].status.pull is None
+
+
+def test_a_read_asks_about_few_branches_and_the_next_read_about_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pulls, "PROJECT_BRANCHES", 1)
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a", stamp="2026-11-02T00:00:00.000Z")
+    setup.add_worktree("feat/b", stamp="2026-11-01T00:00:00.000Z")
+    page = _listing(*[_pr(n, headRefName=f"other-{n}") for n in range(1, PROJECT_LIMIT + 1)])
+    setup.answer(page, _listing())
+    assert [row.error for row in setup.project()] == [None, "not_listed"]
+    setup.answer(page, _listing())
+    assert [row.error for row in setup.project()] == [None, None]
+
+
+def test_an_open_pull_request_does_not_keep_the_other_branches_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pulls, "PROJECT_BRANCHES", 1)
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a", stamp="2026-11-02T00:00:00.000Z")
+    setup.add_worktree("feat/b", stamp="2026-11-01T00:00:00.000Z")
+    page = _listing(*[_pr(n, headRefName=f"other-{n}") for n in range(1, PROJECT_LIMIT + 1)])
+    seen = []
+    for branch, number in (("feat/a", 201), ("feat/b", 202), ("feat/a", 201)):
+        before = len(setup.run.calls)
+        setup.answer(page, _listing(_pr(number, headRefName=branch, headRefOid=setup.head)))
+        rows = setup.project()
+        argv = setup.run.calls[before + 1]["argv"]
+        assert argv[argv.index("--head") + 1] == branch
+        seen.append([row.status.pull.number if row.status else row.error for row in rows])
+    assert seen == [[201, "not_listed"], [201, 202], [201, 202]]
 
 
 def test_at_most_two_repositories_are_listed_one_run_each(tmp_path: Path) -> None:
@@ -1583,7 +1727,6 @@ def test_a_project_read_checks_trust_before_any_git_or_gh_run(
     ("done", "raises", "code"),
     [
         (Done(returncode=4, stderr=STDERR), None, "gh_signed_out"),
-        (Done(returncode=1, stderr=STDERR), None, "gh_failed"),
         (Done(stdout="nope"), None, "gh_invalid_output"),
         (Done(stdout=json.dumps({"pulls": []})), None, "gh_invalid_output"),
         (None, winproc.subprocess.TimeoutExpired(["gh"], 1.0), "gh_timeout"),
@@ -1601,14 +1744,38 @@ def test_a_gh_failure_refuses_the_whole_project_read(
     assert len(setup.run.calls) == 1
 
 
+def test_a_list_github_does_not_finish_leaves_each_branch_to_be_asked_on_its_own(
+    tmp_path: Path,
+) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    failed = Done(returncode=1, stderr=STDERR)
+    setup.answer(failed, _listing())
+    assert setup.project()[0].status.pull is None
+    # No list names a new pull request, so an answer from the last read does not stand.
+    setup.answer(failed, _listing(_pr(7, headRefName="feat/a", headRefOid=setup.head)))
+    assert setup.project()[0].status.pull.number == 7
+    setup.answer(failed, failed)
+    _refuses("gh_failed", setup.project)
+
+
+def test_a_row_whose_checks_the_list_may_have_cut_is_judged_by_all_of_them(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.add_worktree("feat/a")
+    ok = [{"name": f"ok-{index}", "conclusion": "SUCCESS"} for index in range(100)]
+    mine = {"headRefName": "feat/a", "headRefOid": setup.head}
+    late = {"name": "late", "conclusion": "FAILURE"}
+    page = _listing(_pr(7, statusCheckRollup=ok, **mine))
+    setup.answer(page, page, _out(_pr(7, statusCheckRollup=[*ok, late], **mine)))
+    assert setup.project()[0].status.pull.checks[0].name == "late"
+    assert [call["argv"][2] for call in setup.run.calls] == ["list", "list", "view"]
+
+
 def test_without_gh_a_project_read_with_github_rows_is_gh_missing(tmp_path: Path) -> None:
     setup = Setup(tmp_path, gh=False)
     setup.add_worktree("feat/a")
     _refuses("gh_missing", setup.project)
     assert setup.run.calls == []
-
-
-# --- the project route -------------------------------------------------------------------------
 
 
 def _wire_pull(number: int, oid: str, **fields: Any) -> dict[str, Any]:

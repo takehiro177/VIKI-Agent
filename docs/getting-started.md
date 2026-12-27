@@ -36,6 +36,7 @@ illustrated overview; these manuals have the full steps.
   **Push, then open on GitHub** for an unpublished branch.
 
 Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
+The one you pick in the setup guide also starts your later chats, until you change it in **Settings**.
 You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chats.
 Codex Bots start with **Full access** and can change files and use the network without asking.
 VIKI Agent [checks their commands and file changes](security.md#codex-bot-permissions) first.
@@ -244,8 +245,15 @@ The build scripts check resources and filenames:
 
 ## Optional compiled app
 
-After building the frontend, build a standalone folder app with Nuitka. The script refuses an
-editable install and prints the command to use instead, so run exactly:
+After building the frontend, build a standalone folder app with Nuitka. First download and
+verify the pinned Magpie files that the app ships:
+
+```sh
+uv run python scripts/prepare_magpie.py
+```
+
+Then compile. The script refuses an editable install and prints the command to use instead, so
+run exactly:
 
 ```sh
 UV_PROJECT_ENVIRONMENT=<folder outside the repo> uv run --no-editable --no-dev --group build python scripts/compile.py

@@ -79,6 +79,7 @@ function capturesReady(listing: Partial<CaptureListing> = {}): CapturesApi {
     projects: [],
     partial: false,
     omitted: 0,
+    omitted_projects: 0,
     run: null,
     ...listing,
   };
@@ -108,8 +109,6 @@ function mount(overrides: Partial<VaultOverviewProps> = {}) {
   return render(<VaultOverview {...baseProps(overrides)} />);
 }
 
-// --- Root and the partial banner ------------------------------------------------------------
-
 test("the root is a named region; a complete overview shows no partial banner", () => {
   mount({ overview: overview([]) });
   const region = screen.getByRole("region", { name: "Vault overview" });
@@ -126,17 +125,15 @@ test("a partial overview prints the read/omitted counts and reload calls onReloa
     overview: overview([note({ ref: "30-knowledge/a.md" })], { partial: true, omitted: 3 }),
     onReload,
   });
-  screen.getByText("Read 1 notes; 3 more were not read, so counts are partial.");
+  screen.getByText("Read 1 note; 3 more were not read, so counts are partial.");
   fireEvent.click(screen.getByRole("button", { name: "Reload front page" }));
   expect(onReload).toHaveBeenCalledTimes(1);
 });
 
-// --- Inbox: without a captures API -----------------------------------------------------------
-
 test("without captures: inboxCount drives clear/singular/plural copy; Browse inbox appears once something is waiting", () => {
   const onBrowse = vi.fn();
   const { rerender } = render(<VaultOverview {...baseProps({ inboxCount: 0, onBrowse })} />);
-  screen.getByText("Inbox is clear.");
+  screen.getByText("No notes wait in the inbox.");
   expect(screen.queryByRole("button", { name: "Browse inbox" })).toBeNull();
 
   rerender(<VaultOverview {...baseProps({ inboxCount: 1, onBrowse })} />);
@@ -161,19 +158,17 @@ test("without captures: Browse inbox shows even when onTriage happens to be pass
   expect(screen.queryByRole("button", { name: "Triage inbox" })).toBeNull();
 });
 
-// --- Inbox: with a captures API --------------------------------------------------------------
-
-test("with captures: loading copy first, then Inbox is clear. once the empty list resolves; the button stays while loading but disappears once clear", async () => {
+test("with captures: loading copy first, then No notes wait in the inbox. once the empty list resolves; the button stays while loading but disappears once clear", async () => {
   mount({ captures: capturesReady({ captures: [] }) });
   screen.getByText("Reading the inbox…");
   screen.getByRole("button", { name: "Browse inbox" });
-  await screen.findByText("Inbox is clear.");
+  await screen.findByText("No notes wait in the inbox.");
   expect(screen.queryByRole("button", { name: "Browse inbox" })).toBeNull();
 });
 
 test("with captures: a clear inbox shows neither button, even with onTriage", async () => {
   mount({ captures: capturesReady({ captures: [] }), onTriage: vi.fn() });
-  await screen.findByText("Inbox is clear.");
+  await screen.findByText("No notes wait in the inbox.");
   expect(screen.queryByRole("button", { name: "Triage inbox" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Browse inbox" })).toBeNull();
 });
@@ -193,7 +188,7 @@ test("with captures: a rejected list() shows the error copy and keeps the button
   screen.getByRole("button", { name: "Browse inbox" });
 });
 
-test("with captures: singular count, up to 3 newest previews, and +omitted not listed", async () => {
+test("with captures: singular count, up to 3 newest previews, and a count that includes the omitted", async () => {
   const oldCapture = capture({
     ref: "00-inbox/old.md",
     captured: "2026-10-01",
@@ -205,21 +200,31 @@ test("with captures: singular count, up to 3 newest previews, and +omitted not l
     preview: "new thought\nsecond line is dropped",
   });
   mount({ captures: capturesReady({ captures: [oldCapture, newCapture], omitted: 2 }) });
-  await screen.findByText("2 captures waiting");
+  await screen.findByText("4 captures waiting");
   const rows = document.querySelectorAll(".vo-capture");
   expect(rows).toHaveLength(2);
   const refs = Array.from(rows).map((row) => row.querySelector(".vo-ref")?.textContent);
   expect(refs).toEqual(["00-inbox/new.md", "00-inbox/old.md"]);
   screen.getByText("new thought");
   expect(screen.queryByText(/second line/)).toBeNull();
-  screen.getByText("+2 more not listed");
+  screen.getByText(/^Only 2 of them were read/);
 });
 
-test("with captures: a single capture uses the singular copy and hides +more when omitted is 0", async () => {
+test("with captures: a single capture uses the singular copy and says nothing of a cut when omitted is 0", async () => {
   const only = capture({ ref: "00-inbox/only.md", captured: "2026-10-19" });
   mount({ captures: capturesReady({ captures: [only], omitted: 0 }) });
   await screen.findByText("1 capture waiting");
-  expect(screen.queryByText(/more not listed/)).toBeNull();
+  expect(screen.queryByText(/of them were read/)).toBeNull();
+});
+
+test("a capture's first words show past a blank line, and an unread one shows no empty line", async () => {
+  const later = capture({ ref: "00-inbox/a.md", preview: "\nbuy milk\n" });
+  const unread = capture({ ref: "00-inbox/b.md", preview: "" });
+  const { container } = mount({
+    captures: capturesReady({ captures: [later, unread], omitted: 0 }),
+  });
+  await screen.findByText("buy milk");
+  expect(container.querySelectorAll(".vo-capture .vo-summary")).toHaveLength(1);
 });
 
 test("a capture preview shows only its first line, clamped to 120 code points", async () => {
@@ -287,11 +292,20 @@ test("the inbox fetch runs once per [captures, workspaceId] and is aborted on cl
   expect(calls[1]?.signal.aborted).toBe(true);
 });
 
-// --- What's new --------------------------------------------------------------------------------
-
 test('What\'s new shows "No dated notes yet." when nothing has a created/modified date', () => {
   mount({ overview: overview([note({ ref: "30-knowledge/a.md" })]) });
   screen.getByText("No dated notes yet.");
+});
+
+test("Latest says there are no other dated notes when Featured holds the only one", () => {
+  mount({
+    overview: overview([
+      note({ ref: "30-knowledge/a.md", summary: "First.", created: dateFromDay(TODAY_NUM) }),
+    ]),
+  });
+  screen.getByText("Added 2026-10-20");
+  screen.getByText(catalog.en["vault.empty.latest_other"]);
+  expect(screen.queryByText(catalog.en["vault.empty.latest"])).toBeNull();
 });
 
 test("the lead card calls onOpen with its ref and keeps summary and note details as text", () => {
@@ -319,7 +333,7 @@ test("the lead card calls onOpen with its ref and keeps summary and note details
 
   const button = screen.getByRole("button", { name: "Alpha" });
   fireEvent.click(button);
-  expect(onOpen).toHaveBeenCalledWith("30-knowledge/alpha.md", "recent", button);
+  expect(onOpen).toHaveBeenCalledWith("30-knowledge/alpha.md", "lead", button);
   expect(button.getAttribute("data-vault-ref")).toBe("30-knowledge/alpha.md");
   expect(button.getAttribute("data-vault-kind")).toBe("lead");
   expect(
@@ -373,8 +387,6 @@ test('What\'s new shows 10 dated rows by default; "Show more" reveals 20 more (3
   expect(container.querySelectorAll('[data-vault-kind="recent"]')).toHaveLength(30);
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });
-
-// --- Growth --------------------------------------------------------------------------------
 
 test("Growth keeps the knowledge and sources cards (no standalone maps card); legend only non-zero buckets, and the full confidence line", () => {
   const notes = [
@@ -449,8 +461,6 @@ test("Added per week renders a muted past bar, the accent current bar, zero-trac
   screen.getByText("2 added in the last 4 weeks");
   screen.getByText("From knowledge, sources and maps.");
 });
-
-// --- Topics --------------------------------------------------------------------------------
 
 test('Topics shows "Maps · 0" and "No maps yet." with no map notes', () => {
   mount({ overview: overview([note({ ref: "30-knowledge/a.md" })]) });
@@ -545,7 +555,12 @@ test("front page uses the catalog's labels, hints, and actions", () => {
     }),
   );
   const { rerender } = render(
-    <VaultOverview {...baseProps({ overview: overview(rows, { partial: true, omitted: 1 }) })} />,
+    <VaultOverview
+      {...baseProps({
+        overview: overview(rows, { partial: true, omitted: 1 }),
+        listingReady: true,
+      })}
+    />,
   );
   for (const key of [
     "vault.block.lead",
@@ -578,8 +593,14 @@ test("front page uses the catalog's labels, hints, and actions", () => {
   fireEvent.click(screen.getByRole("button", { name: catalog.en["vault.action.show_latest"] }));
 });
 
+test("Rediscover does not say none were found before the files are read", () => {
+  mount({ listing: [], listingReady: false });
+  screen.getByText(catalog.en["vault.rediscover.hint"]);
+  expect(screen.queryByText(catalog.en["vault.empty.rediscover"])).toBeNull();
+});
+
 test("bookmarks keep exact refs, open with bookmark kind, and defer missing verdict until listing settles", () => {
-  const onOpenCard = vi.fn();
+  const onOpen = vi.fn();
   const marks = [
     bookmark("misc/new-note.md", "2026-10-19T00:00:00Z"),
     bookmark("gone/old.md", "2026-10-18T00:00:00Z"),
@@ -591,7 +612,7 @@ test("bookmarks keep exact refs, open with bookmark kind, and defer missing verd
     ]),
     listing: [{ ...entry("misc/new-note.md"), title: "Outside folder" }],
     listingReady: false,
-    onOpenCard,
+    onOpen,
   };
   const { rerender } = render(<VaultOverview {...baseProps(props)} />);
   const present = document.querySelector<HTMLButtonElement>(
@@ -599,11 +620,7 @@ test("bookmarks keep exact refs, open with bookmark kind, and defer missing verd
   );
   expect(present).not.toBeNull();
   fireEvent.click(present as HTMLButtonElement);
-  expect(onOpenCard).toHaveBeenCalledWith(
-    "misc/new-note.md",
-    "bookmark",
-    present as HTMLButtonElement,
-  );
+  expect(onOpen).toHaveBeenCalledWith("misc/new-note.md", "bookmark", present as HTMLButtonElement);
   expect(screen.getAllByText("misc/new-note.md")).toHaveLength(2);
   expect(screen.queryByText("Not in the vault listing")).toBeNull();
   expect(screen.queryByText("Not in this partial listing")).toBeNull();
@@ -663,8 +680,6 @@ test("fresh answer keeps focused card order until Show latest; workspace switch 
   screen.getByRole("button", { name: "Other" });
 });
 
-// --- VaultOverviewSkeleton ---------------------------------------------------------------------
-
 test("VaultOverviewSkeleton: a busy status region with matching Featured, Latest and six-block layout", () => {
   render(<VaultOverviewSkeleton />);
   const status = screen.getByRole("status");
@@ -688,8 +703,6 @@ test("VaultOverviewSkeleton: a busy status region with matching Featured, Latest
   expect(grid?.querySelector(".vo-growth .vo-skel-chart")).not.toBeNull();
   expect(grid?.querySelectorAll(".vo-topics .vo-skel-chip")).toHaveLength(4);
 });
-
-// --- CSS pins --------------------------------------------------------------------------------
 
 const css = readCss(import.meta.url, "VaultOverview.css");
 
@@ -744,7 +757,11 @@ test("the real overview fades in on its own (.vo, not .vo-skel), none under redu
   expect(ruleIn(css, 'html[data-motion="reduce"] .vo:not(.vo-skel)')).toMatch(/animation:\s*none/);
 });
 
-// --- Stale bookmarks and inbox refresh ---------------------------------------------------------
+test("bookmarks that were not read are not called empty", () => {
+  mount({ bookmarks: null });
+  screen.getByRole("heading", { name: catalog.en["vault.block.bookmarks"] });
+  expect(screen.queryByText(catalog.en["vault.bookmark.empty"])).toBeNull();
+});
 
 test("a bookmark whose note is gone has a Remove button that removes it", () => {
   const onRemoveBookmark = vi.fn();
@@ -787,4 +804,11 @@ test("the inbox is read again when the refresh key changes", () => {
   expect(list).toHaveBeenCalledTimes(1);
   rerender(<VaultOverview {...baseProps({ captures: api, inboxRefresh: 1 })} />);
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+test("with captures: an empty listing that left files out does not say the inbox is clear", async () => {
+  mount({ captures: capturesReady({ captures: [], partial: true }) });
+  await screen.findByText("Some files in the inbox were not read.");
+  expect(screen.queryByText("No notes wait in the inbox.")).toBeNull();
+  screen.getByRole("button", { name: "Browse inbox" });
 });

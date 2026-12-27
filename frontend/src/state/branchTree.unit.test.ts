@@ -4,7 +4,7 @@ import type { WorktreeJson } from "../clients/code/rootsApi";
 import type { BotCardRun, BotRow } from "../clients/messaging/botsApi";
 import { branchTree, factsText, type TreeInput, type TreeRow } from "./branchTree";
 import type { ProjectGroup, ProjectRow, PullRead } from "./projects";
-import type { Stage } from "./stage";
+import type { GitFacts, Stage } from "./stage";
 
 const RUN_CHAT = "11111111-2222-3333-4444-555555555555";
 
@@ -112,7 +112,7 @@ function input(rows: ProjectRow[], over: Partial<TreeInput> = {}): TreeInput {
   };
 }
 
-const git = (ahead: number, behind: number): ProjectRow["facts"]["git"] => ({
+const git = (ahead: number, behind: number): GitFacts => ({
   changes: 0,
   committable: true,
   ahead,
@@ -192,6 +192,11 @@ describe("facts per row", () => {
     });
   });
 
+  test("commits with nothing to count against read as unknown, not as none", () => {
+    const facts = { ...row("a").facts, git: { ...git(0, 0), uncounted: true } };
+    expect(branchTree(input([row("a", { facts })])).rows[0]?.arrows).toBe("↑? ↓?");
+  });
+
   test("unknown git leaves the arrows out and zero counts show nothing", () => {
     const tree = branchTree(
       input([row("a"), row("b", { facts: { ...row("b").facts, git: git(0, 0) } })]),
@@ -256,6 +261,11 @@ describe("base line", () => {
     expect(untrusted.state).toBe("untrusted");
     expect(untrusted.rows).toEqual([]);
     expect(untrusted.shown).toBe(0);
+    const guarded = group(rows, { trusted: false, protection: "matched" });
+    expect(branchTree(input(rows, { group: guarded }))).toMatchObject({
+      state: "protected",
+      rows: [],
+    });
     expect(branchTree(input(rows)).state).toBe("ok");
   });
 

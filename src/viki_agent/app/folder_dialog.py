@@ -145,7 +145,7 @@ def pick(title: str, multiple: bool, owner: int | None = None) -> list[str] | No
         try:
             done = winproc.run(argv, cwd=Path.home(), timeout=PICK_TIMEOUT_S)
         except OSError:
-            continue  # not installed: try the next program
+            continue
         except Exception:  # left open past the timeout (TimeoutExpired; TID251 bans naming it)
             return None
         if done.returncode == 1:

@@ -27,7 +27,6 @@ export function BotThreads({
   onOpenNote,
   memoryApi,
   onOpenUrl,
-  onAskInMainChat,
   runMemoryAction,
   memoryPending = false,
   learningApi,
@@ -42,21 +41,13 @@ export function BotThreads({
   /** The Bot's vault is the active workspace, so a withheld memory API is not "open the vault". */
   vaultActive?: boolean;
   disabled: boolean;
-  /**
-   * Resolves true when the draft carrying `request` was placed in the opened thread. `placeFirst`
-   * marks the user's own text, placed before the page is left (`BotsView`'s `onOpenThread`).
-   */
-  onPrepared(
-    preview: PreparedProfilePreview,
-    request?: string,
-    placeFirst?: boolean,
-  ): Promise<boolean> | boolean;
+  /** Resolves true when the draft carrying `request` was placed in the opened thread. */
+  onPrepared(preview: PreparedProfilePreview, request?: string): Promise<boolean> | boolean;
   onOpen(sessionId: string): void;
   onUnarchive?(sessionId: string): Promise<boolean>;
   onOpenNote?(ref: string): void;
   memoryApi?: Pick<VaultApi, "entries" | "note" | "metadata">;
   onOpenUrl?(url: string): void;
-  onAskInMainChat?(bot: BotRow): Promise<void>;
   runMemoryAction?(action: () => Promise<void>): Promise<void>;
   /** A memory request of this page is still running, possibly from a card since unmounted. */
   memoryPending?: boolean;
@@ -74,6 +65,8 @@ export function BotThreads({
   const [refresh, setRefresh] = useState(0);
   const request = useRef<{ key: string; command: string; session: string } | null>(null);
   const action = useRef<AbortController | null>(null);
+  /** The pending preparation that drafts a memory request, the only kind that needs `memoryApi`. */
+  const memoryDraft = useRef<AbortController | null>(null);
   const key = `${bot.bot_id}:${bot.profile_id}:${bot.workspace_id}:${bot.profile?.revision}`;
   const current = useRef(key);
   current.current = key;
@@ -111,15 +104,18 @@ export function BotThreads({
       action.current?.abort();
       action.current = null;
     };
-  }, [
-    key,
-    launch,
-    memoryApi,
-    disabled,
-    bot.workspace?.active,
-    bot.workspace?.policy,
-    bot.profile?.archived,
-  ]);
+  }, [key, launch, disabled, bot.workspace?.active, bot.workspace?.policy, bot.profile?.archived]);
+  // The memory API arrives after the Bot's own page: it must not drop a New task thread click.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a memory draft depends on the memory API
+  useEffect(
+    () => () => {
+      if (!action.current || action.current !== memoryDraft.current) return;
+      action.current.abort();
+      action.current = null;
+      setBusy(false);
+    },
+    [memoryApi],
+  );
 
   async function create() {
     if (disabled || action.current || !bot.profile || bot.profile.archived) return;
@@ -185,17 +181,13 @@ export function BotThreads({
   }
 
   /**
-   * Prepares a Bot-bound task thread whose unsent draft is `compose(the Bot's memory folder)`.
-   * Resolves true when the thread was prepared and `onPrepared` placed the draft, false when
-   * nothing was drafted. `kind` keys the retry, so a repeat of the same request reuses its command
-   * and session, also after a draft that was not placed.
+   * Prepares a Bot-bound task thread whose unsent draft asks for a review of the Bot's memory
+   * folder. A repeat reuses the request's command and session, also after a draft that was not
+   * placed.
    */
-  async function prepareMemory(
-    kind: "review" | "forget" | "replace",
-    compose: (ref: string) => string,
-  ): Promise<boolean> {
-    if (!memoryEligible || action.current || !bot.profile || bot.profile.archived) return false;
-    const requestKey = `${key}:${kind}`;
+  async function prepareReview(): Promise<void> {
+    if (!memoryEligible || action.current || !bot.profile || bot.profile.archived) return;
+    const requestKey = `${key}:review`;
     if (request.current?.key !== requestKey)
       request.current = {
         key: requestKey,
@@ -205,6 +197,7 @@ export function BotThreads({
     const captured = request.current;
     const controller = new AbortController();
     action.current = controller;
+    memoryDraft.current = controller;
     setBusy(true);
     setError(null);
     try {
@@ -218,7 +211,7 @@ export function BotThreads({
         bot.bot_id,
       );
       if (controller.signal.aborted || current.current !== key || !currentMemoryEligible.current)
-        return false;
+        return;
       if (!("session_id" in answer) || !answer.launchable) {
         const permissionMode = "prefs" in answer ? answer.prefs.mode : null;
         setError(
@@ -234,7 +227,7 @@ export function BotThreads({
                 .join(" ")}`
             : problemText("launch_blocked"),
         );
-        return false;
+        return;
       }
       if (
         answer.session_id !== captured.session ||
@@ -243,27 +236,24 @@ export function BotThreads({
         answer.workspace_id !== bot.workspace_id
       )
         throw new Error("invalid_response");
+      // The request ids stay, so another press finds this thread and makes no second one.
       if (answer.runtime === "codex") {
-        request.current = null;
         setError(t("bots.memory.claudeOnly"));
-        return false;
+        return;
       }
       if (!answer.bot_memory || answer.bot_memory.bot_id !== bot.bot_id) {
         setError(t("bots.memory.draftError"));
-        return false;
+        return;
       }
       const placed = await onPrepared(
         answer,
-        compose(botMemoryFolder(answer.bot_memory)),
-        kind === "replace",
+        tf("bots.memory.reviewRequest", { ref: botMemoryFolder(answer.bot_memory) }),
       );
       if (placed) request.current = null;
       setRefresh((value) => value + 1);
-      return placed;
     } catch {
       if (!controller.signal.aborted && current.current === key)
         setError(t("bots.memory.draftError"));
-      return false;
     } finally {
       if (action.current === controller) {
         action.current = null;
@@ -309,32 +299,13 @@ export function BotThreads({
         onOpenUrl={onOpenUrl ?? (() => {})}
         {...(memoryApi
           ? {
-              onReview: () =>
-                withMemoryLock(async () => {
-                  await prepareMemory("review", (ref) => tf("bots.memory.reviewRequest", { ref }));
-                }),
-              onForget: () =>
-                withMemoryLock(async () => {
-                  await prepareMemory("forget", (ref) => tf("bots.memory.forgetRequest", { ref }));
-                }),
-              onDraftReplacement: async (text: string) => {
-                let drafted = false;
-                await withMemoryLock(async () => {
-                  drafted = await prepareMemory("replace", () => text);
-                });
-                return drafted;
-              },
-              ...(onAskInMainChat
-                ? {
-                    onAskInMainChat: (currentBot: BotRow) =>
-                      withMemoryLock(() => onAskInMainChat(currentBot)),
-                  }
-                : {}),
+              onReview: () => withMemoryLock(prepareReview),
             }
           : {})}
       />
       {learningApi && bot.workspace ? (
         <BotLearningCard
+          key={bot.bot_id}
           api={learningApi}
           bot={bot}
           disabled={disabled || !bot.workspace.active || !bot.profile || bot.profile.archived}
@@ -373,7 +344,9 @@ export function BotThreads({
           ) : (
             <>
               {shown.length === 0 ? (
-                <p>{t("bots.threads.empty")}</p>
+                <p>
+                  {t(listing.threads.length ? "bots.threads.allArchived" : "bots.threads.empty")}
+                </p>
               ) : (
                 <ul className="bot-thread-list">
                   {shown.map((thread) => {
@@ -394,7 +367,7 @@ export function BotThreads({
                           <span>{label}</span>
                           <span className="bots-note">
                             <time dateTime={thread.created_at}>
-                              {new Date(thread.created_at).toLocaleDateString()}
+                              {new Date(thread.created_at).toLocaleDateString("en-US")}
                             </time>
                             {` · ${thread.session_id.slice(0, 8)}`}
                             {thread.archived ? ` · ${t("bots.threads.archived")}` : ""}

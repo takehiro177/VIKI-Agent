@@ -5,6 +5,7 @@ import {
   MAX_SPAWN_FAILURES,
   type ParseRequest,
   type ParseResponse,
+  WORKER_LOAD_MS,
   type WorkerLike,
 } from "./markdownParser";
 import type { ParseResult } from "./markdownTree";
@@ -86,7 +87,7 @@ describe("createWorkerParser", () => {
     parser.request({}, "b", 2000, collect("b"));
     parser.request({}, "c", 250, collect("c"));
     expect(texts(workers[0])).toEqual(["a"]);
-    expect([...timers.values()].map((timer) => timer.ms)).toEqual([250]);
+    expect([...timers.values()].map((timer) => timer.ms)).toEqual([250 + WORKER_LOAD_MS]);
 
     workers[0]?.reply(tree(1));
     expect(texts(workers[0])).toEqual(["a", "b"]);
@@ -158,7 +159,6 @@ describe("createWorkerParser", () => {
     ]);
     expect(timers.size).toBe(1);
 
-    // An error from a dropped worker changes nothing.
     workers[0]?.error();
     expect(workers).toHaveLength(3);
     expect(seen).toHaveLength(2);
@@ -338,5 +338,20 @@ describe("createWorkerParser", () => {
     expect(seen.at(-1)).toEqual(["huge", tree(MAX_CACHED_NODES + 1)]);
     expect(parser.cached("huge")).toBeUndefined();
     expect(parser.cached("small")).toEqual(tree(10));
+  });
+});
+
+describe("a worker that has not answered yet", () => {
+  it("gets the load allowance on top of its deadline, and so does its replacement", () => {
+    const { parser, workers, timers, fireTimer, collect } = setup();
+    const delay = () => [...timers.values()].map((timer) => timer.ms);
+    parser.request({}, "a", 250, collect("a"));
+    expect(delay()).toEqual([250 + WORKER_LOAD_MS]);
+    workers[0]?.reply(tree(1));
+    parser.request({}, "b", 250, collect("b"));
+    expect(delay()).toEqual([250]);
+    fireTimer();
+    parser.request({}, "c", 250, collect("c"));
+    expect(delay()).toEqual([250 + WORKER_LOAD_MS]);
   });
 });

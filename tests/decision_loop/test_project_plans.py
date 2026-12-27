@@ -3,6 +3,7 @@ sent, and the finding."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -72,9 +73,6 @@ def _never(*entries: str, invalid: bool = False) -> DecisionSettings:
     return DecisionSettings(never_send=entries, never_send_invalid=invalid)
 
 
-# ---- stalled projects --------------------------------------------------------------------------
-
-
 def test_a_project_is_stalled_at_14_days_and_not_a_minute_sooner() -> None:
     on_time = _goal("a", touched=NOW - timedelta(days=14))
     almost = _goal("b", touched=NOW - timedelta(days=13, hours=23, minutes=59))
@@ -102,6 +100,13 @@ def test_at_most_three_stalled_projects_are_offered() -> None:
     offers = _stalled(*goals)
     assert len(offers) == contracts.MAX_PROJECT_PLANS == 3
     assert [o.facts["ref"] for o in offers] == [f"10-projects/p{i}/p{i}.md" for i in range(3)]
+
+
+def test_a_settled_project_does_not_take_one_of_the_three_places() -> None:
+    goals = [_goal(f"p{i}", touched=NOW - timedelta(days=15 + i)) for i in range(5)]
+    settled = {_stalled(*goals)[0].item_key}
+    offers = project_plans.stalled_projects(goals, SCOPE, NOW, SETTINGS, settled)
+    assert [o.facts["ref"] for o in offers] == [f"10-projects/p{i}/p{i}.md" for i in range(4)]
 
 
 def test_a_held_back_project_does_not_take_one_of_the_three_places() -> None:
@@ -156,9 +161,6 @@ def test_a_project_whose_ref_is_not_admitted_gets_no_offer(ref: str) -> None:
     assert _stalled(_goal(ref=ref)) == []
 
 
-# ---- overdue tasks -----------------------------------------------------------------------------
-
-
 def test_a_task_is_worth_checking_at_3_days_past_due_and_not_at_2() -> None:
     assert len(_overdue(_task(ago=3))) == 1
     assert len(_overdue(_task(ago=10))) == 1
@@ -180,6 +182,14 @@ def test_files_are_offered_in_the_order_their_first_item_appears() -> None:
         "10-projects/rose/tasks.md",
         "10-projects/orchid/tasks.md",
     ]
+
+
+def test_a_settled_tasks_file_makes_room_for_the_next() -> None:
+    rose = [_task(f"R{n}", slug="rose", ago=9, line=n) for n in (1, 2, 3)]
+    facts = replace(_tasks(*rose), more=(_task("O", slug="orchid", ago=8),))
+    (first,) = project_plans.overdue_tasks(facts, SCOPE, TODAY, SETTINGS)
+    offers = project_plans.overdue_tasks(facts, SCOPE, TODAY, SETTINGS, {first.item_key})
+    assert [o.facts["project"] for o in offers] == ["rose", "orchid"]
 
 
 def test_an_overdue_files_key_names_its_ref_and_its_overdue_tasks_in_sorted_order() -> None:
@@ -233,9 +243,6 @@ def test_a_tasks_file_whose_ref_is_not_admitted_gets_no_offer_and_leaves_the_oth
     good = _task("Water", slug="rose", line=2)
     offers = _overdue(bad, good)
     assert [o.facts["ref"] for o in offers] == ["10-projects/rose/tasks.md"]
-
-
-# ---- never-send --------------------------------------------------------------------------------
 
 
 def test_never_send_keeps_a_project_or_tasks_file_from_a_plan() -> None:
@@ -300,9 +307,6 @@ def test_a_never_send_folder_inside_a_project_holds_its_plans() -> None:
     assert _stalled(garden, settings=_never("10-PROJECTS/Garden/Journal/")) == []
 
 
-# ---- what the model is sent --------------------------------------------------------------------
-
-
 def test_a_project_plan_sends_only_its_kind_to_the_model() -> None:
     (stalled,) = _stalled(_goal())
     (overdue,) = _overdue(_task())
@@ -331,9 +335,6 @@ def test_a_project_plan_sends_only_its_kind_to_the_model() -> None:
             "found",
         ):
             assert private not in sent, private
-
-
-# ---- finding -----------------------------------------------------------------------------------
 
 
 def _found(look: str = "overdue_tasks", title: str = "Orchid") -> Finding:
@@ -368,3 +369,11 @@ def test_a_finding_is_keyed_by_its_type_and_mission_and_keeps_a_blank_project_bl
     assert stalled.title == words.type_words("stalled_project")
     assert stalled.facts["project"] == ""
     assert stalled.item_key != project_plans.finding(_found()).item_key
+
+
+def test_an_overdue_offer_is_keyed_by_the_facts_and_made_only_for_the_most_overdue() -> None:
+    items = tuple(_task(f"T{n}", ago=9, line=n) for n in range(3))
+    far = _task("Fourth", slug="rose", ago=9)
+    facts = replace(_tasks(*items, far), overdue_keys=((items[0].ref, "a-key"),))
+    (offer,) = project_plans.overdue_tasks(facts, SCOPE, TODAY, SETTINGS)
+    assert (offer.facts["ref"], offer.item_key) == (items[0].ref, "a-key")

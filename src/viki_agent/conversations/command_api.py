@@ -20,13 +20,16 @@ from viki_agent.api_json import json_response as _json
 from viki_agent.api_json import unique_object as _unique
 from viki_agent.conversations.command_runtime import CommandRunner
 from viki_agent.conversations.commands import CommandError, CommandInput
-from viki_agent.conversations.continuation import MAX_CONTINUATION_BYTES, Continuation
+from viki_agent.conversations.continuation import Continuation
 from viki_agent.conversations.turn_parts import part_data
 from viki_agent.session import CommandDispatchRejected
 
 MAX_COMMAND_REQUESTS = 4
 MAX_COMMAND_BODY_BYTES = 2048
 COMMAND_BODY_TIMEOUT_S = 5.0
+_PARTS = "/api/v2/sessions/{session_id}/parts"
+# Only the window's own token opens it: no `viki-agent` command reads a chat's parts.
+OWNER_GATES: frozenset[tuple[str, str]] = frozenset({("GET", _PARTS)})
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +114,7 @@ def command_routes(
                 "empty_draft": 400,
                 "unsupported_attachment": 400,
                 "attachment_unavailable": 409,
+                "context_unavailable": 409,
             }.get(exc.code, 503)
             if status >= 500:
                 # Storage and DPAPI failures arrive typed, so this is where the log learns of
@@ -149,6 +153,8 @@ def command_routes(
                 return _json(asdict(await runner.find_draft_command(sid, int(raw_revision))))
             if raw_query:
                 return _failure("invalid_input", "Check the session ID.", 400)
+            if request.url.path.endswith("/parts"):
+                return _json({"parts": [asdict(part) for part in await runner.chat_parts(sid)]})
             actor = runner.manager.get(sid)
             if actor is None:
                 raise CommandDispatchRejected("no_target")
@@ -170,20 +176,20 @@ def command_routes(
             query = request.query_params
             limit = query.get("limit", "50")
             after = query.get("after")
+            # A window from before `newest` reads the pages in id order.
+            newest = "newest" in query
             if (
-                set(query) - {"after", "limit"}
+                set(query) - {"after", "limit", "newest"}
+                or query.get("newest", "1") != "1"
                 or any(len(query.getlist(key)) != 1 for key in query)
                 or not limit.isascii()
                 or not limit.isdecimal()
                 or len(limit) > 3
-                or (after is not None and not _uuid(after))
+                or (after is not None and not newest and not _uuid(after))
             ):
                 return _failure("invalid_page", "Check the paging for the send history.", 400)
-            return _json(asdict(await runner.list(after=after, limit=int(limit))))
-        # Only a continuation needs room for earlier messages. Ordinary command
-        # submissions retain their small streaming limit and strict schema.
-        continuing = raw_query == b"continue=1"
-        if raw_query and not continuing:
+            return _json(asdict(await runner.list(after=after, limit=int(limit), newest=newest)))
+        if raw_query:
             return _failure("invalid_input", "Check the submission.", 400)
         if (
             request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -193,18 +199,17 @@ def command_routes(
             return _failure(
                 "invalid_representation", "Send the submission as uncompressed JSON.", 415
             )
-        budget = MAX_CONTINUATION_BYTES if continuing else MAX_COMMAND_BODY_BYTES
         length = request.headers.get("content-length")
         if length is not None:
             if not length.isascii() or not length.isdecimal() or len(length) > 10:
                 return _failure("invalid_body", "Check the submission.", 400)
-            if int(length) > budget:
+            if int(length) > MAX_COMMAND_BODY_BYTES:
                 return _failure("too_large", "The submitted data is too large.", 413)
         body = bytearray()
         try:
             with anyio.fail_after(COMMAND_BODY_TIMEOUT_S):
                 async for chunk in request.stream():
-                    if len(chunk) > budget - len(body):
+                    if len(chunk) > MAX_COMMAND_BODY_BYTES - len(body):
                         return _failure("too_large", "The submitted data is too large.", 413)
                     body.extend(chunk)
         except TimeoutError:
@@ -214,11 +219,9 @@ def command_routes(
         except ValueError, RecursionError:
             value = None
         continuation = None
-        if continuing:
+        if isinstance(value, dict) and "continuation" in value:
             try:
-                continuation = Continuation.parse(
-                    value.pop("continuation", None) if isinstance(value, dict) else None
-                )
+                continuation = Continuation.parse(value.pop("continuation"))
             except ValueError:
                 return _failure("invalid_input", "Check the conversation context.", 400)
         if (
@@ -238,11 +241,15 @@ def command_routes(
         receipt.pop("text")
         receipt.pop("attachments", None)
         receipt.pop("parts", None)
+        if continuation is not None and record.state != "not_dispatched":
+            parts = await runner.chat_after(record.command_id, continuation, record.session_id)
+            receipt["parts"] = [asdict(part) for part in parts]
         return _json(receipt, 202 if created else 200)
 
     return [
         Route("/api/v2/sessions/{session_id}/target", endpoint, methods=["GET"]),
         Route("/api/v2/sessions/{session_id}/draft-command", endpoint, methods=["GET"]),
+        Route(_PARTS, endpoint, methods=["GET"]),
         Route("/api/v2/commands", endpoint, methods=["GET", "POST"]),
         Route("/api/v2/commands/{command_id}", endpoint, methods=["GET"]),
         Route("/api/v2/commands/{command_id}/submission", endpoint, methods=["GET"]),

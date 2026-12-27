@@ -3,6 +3,7 @@ import { tf } from "../../i18n/t";
 import { type CardAnswer, type CardOption, ownerLineText } from "./kanbanBody";
 import {
   CARD_TEXT_CAP,
+  cardLineWords,
   cardMessage,
   checkThreadMessage,
   fixThreadMessage,
@@ -469,4 +470,13 @@ describe("publish clause in the four ref-only card-work messages", () => {
       expect(lines[1]).toBe(JSON.stringify(ref));
     });
   }
+});
+
+describe("cardLineWords", () => {
+  it("does not call a request with no answer a failure", () => {
+    const lost = "No answer came, so it may have gone through.";
+    expect(cardLineWords(new TypeError("Failed to fetch"))).toContain(lost);
+    expect(cardLineWords(new DOMException("", "TimeoutError"))).toContain(lost);
+    expect(cardLineWords({ code: "internal" })).toBe("That did not work. Try again.");
+  });
 });

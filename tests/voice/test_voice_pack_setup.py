@@ -141,9 +141,6 @@ def _progress(lines: list[dict[str, Any]], step: str) -> list[tuple[int, int]]:
     return [(line["done"], line["total"]) for line in lines if line.get("step") == step]
 
 
-# ---- a full, from-scratch install -------------------------------------------------------------
-
-
 def test_full_install_produces_the_designed_layout_and_done(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -180,7 +177,7 @@ def test_full_install_produces_the_designed_layout_and_done(tmp_path: Path) -> N
     assert (server_dir / "_internal" / "x").read_bytes() == b"lib\n"
     assert (server_dir / "_internal" / "extra.dll").read_bytes() == b"extra\n"
     assert not voice_pack.partial_dir(data).exists()
-    assert list(voice_pack.downloads_dir(data).iterdir()) == []
+    assert not voice_pack.downloads_dir(data).exists()
 
     snapshot = voice_pack.snapshot_dir(data)
     assert (snapshot / "weights.bin").read_bytes() == file_blobs[files[0].url]
@@ -319,9 +316,6 @@ def test_a_bad_archive_is_refused_without_promoting_a_broken_tree(tmp_path: Path
     assert _lines(out)[-1] == {"type": "error", "code": "bad_archive"}
 
 
-# ---- disk space, checked before any request ----------------------------------------------------
-
-
 def test_disk_full_sends_no_request(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -371,6 +365,35 @@ def test_disk_check_counts_kokoro_bytes(tmp_path: Path) -> None:
     assert _lines(out) == [{"type": "error", "code": "disk_full"}]
 
 
+def test_an_unfinished_unpack_does_not_count_against_the_resume(tmp_path: Path) -> None:
+    archives, blobs = _archive_pins()
+    files, model_blobs = _model_pins()
+    unpacked, leftover = 5_000_000, 4_000_000
+    data = tmp_path / "data"
+    need = sum(p.size for p in archives) + sum(p.size for p in files) + unpacked + 1024**3
+    partial = voice_pack.partial_dir(data)
+    partial.mkdir(parents=True)
+    (partial / "half.dll").write_bytes(b"\0" * leftover)
+
+    def free(_path: Path) -> int:
+        return need - leftover if (partial / "half.dll").exists() else need
+
+    out = io.StringIO()
+    code = voice_pack_setup.main(
+        ["install", "--data", str(data)],
+        opener=FakeOpener({**blobs, **model_blobs}),
+        out=out,
+        archives=archives,
+        files=files,
+        kokoro=(),
+        unpacked=unpacked,
+        disk_free=free,
+    )
+
+    assert code == 0, _lines(out)
+    assert not (voice_pack.server_dir(data) / "half.dll").exists()
+
+
 def test_an_installed_server_needs_no_disk_space_for_its_archives(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -397,6 +420,56 @@ def test_an_installed_server_needs_no_disk_space_for_its_archives(tmp_path: Path
     assert {url for url, _ in opener.requests} == {pin.url for pin in files}
 
 
+def _install_beside_leftover_archive(data: Path) -> tuple[int, io.StringIO, Path]:
+    """Install with the server in place and an archive an earlier, stopped run left behind."""
+    data.mkdir()
+    _seed_server(data)
+    leftover = voice_pack.downloads_dir(data) / "server.tar.gz"
+    leftover.parent.mkdir()
+    leftover.write_bytes(b"an archive already unpacked")
+    out = io.StringIO()
+    code = voice_pack_setup.main(
+        ["install", "--data", str(data)],
+        opener=FakeOpener({}),
+        out=out,
+        archives=(),
+        files=(),
+        kokoro=(),
+        unpacked=0,
+        disk_free=lambda path: 10**12,
+    )
+    return code, out, leftover
+
+
+def test_an_installed_server_clears_the_archives_a_stopped_install_left(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    code, out, leftover = _install_beside_leftover_archive(data)
+
+    assert code == 0, _lines(out)
+    assert _lines(out)[-1] == {"type": "done"}
+    assert not leftover.exists()
+    assert (voice_pack.server_dir(data) / voice_pack.SERVER_EXE).is_file()
+
+
+def test_an_archive_that_cannot_be_deleted_does_not_fail_the_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    real = voice_pack.remove_tree
+
+    def held_open(path: Path) -> None:
+        if path == voice_pack.downloads_dir(data):
+            raise PermissionError("in use by another program")
+        real(path)
+
+    monkeypatch.setattr(voice_pack, "remove_tree", held_open)
+    code, out, leftover = _install_beside_leftover_archive(data)
+
+    assert code == 0, _lines(out)
+    assert _lines(out)[-1] == {"type": "done"}
+    assert leftover.exists()
+
+
 def test_a_server_tree_without_its_exe_is_replaced(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -421,9 +494,6 @@ def test_a_server_tree_without_its_exe_is_replaced(tmp_path: Path) -> None:
     assert code == 0, _lines(out)
     assert (broken / voice_pack.SERVER_EXE).is_file()
     assert not (broken / "leftover.txt").exists()
-
-
-# ---- resume across two launches, as a kill-and-relaunch would ----------------------------------
 
 
 def test_install_resumes_after_a_kill(tmp_path: Path) -> None:
@@ -468,9 +538,6 @@ def test_install_resumes_after_a_kill(tmp_path: Path) -> None:
     assert opener.requests[-1] == (pin.url, partial_size)
     assert (voice_pack.snapshot_dir(data) / pin.name).read_bytes() == body
     assert _lines(out)[-1] == {"type": "done"}
-
-
-# ---- dictation: the in-app installer for one small-q8_0/turbo model (AC-1) --------------------
 
 
 def test_dictation_installs_weights_and_vad_and_emits_progress_then_done(tmp_path: Path) -> None:
@@ -716,9 +783,6 @@ def test_dictation_model_id_reaches_dictation_files_and_model_dir(tmp_path: Path
     assert (directory / "sub" / "extra.bin").read_bytes() == file_blobs[files[1].url]
 
 
-# ---- dictation/install argument refusals: exit 2, nothing written (AC-2) -----------------------
-
-
 def test_unknown_model_exits_2_with_nothing_written(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -788,9 +852,6 @@ def test_install_with_model_exits_2_with_nothing_written(tmp_path: Path) -> None
     assert not (data / "voice").exists()
 
 
-# ---- progress throttling: at most 1/0.25s per step, first and last always land -----------------
-
-
 def test_progress_is_throttled_but_first_and_last_always_land(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -818,9 +879,6 @@ def test_progress_is_throttled_but_first_and_last_always_land(
     assert code == 0
     dones = [done for done, _ in _progress(_lines(out), "model")]
     assert dones == [10, 40, 70, 100]
-
-
-# ---- errors: a structured code, and an unexpected failure --------------------------------------
 
 
 def test_a_setup_error_surfaces_as_an_error_line(
@@ -939,9 +997,6 @@ def test_an_unexpected_exception_is_write_failed_with_no_traceback_on_stdout(
     assert "Traceback" not in out.getvalue()
 
 
-# ---- the import guard: only setup, fetch and unpack may import one another ---------------------
-
-
 def test_only_setup_fetch_and_unpack_import_each_other() -> None:
     allowed = {"voice_pack_setup", "voice_pack_fetch", "voice_pack_unpack"}
     source_root = REPO / "src" / "viki_agent"
@@ -973,9 +1028,6 @@ def test_only_setup_fetch_and_unpack_import_each_other() -> None:
         if hit:
             offenders.append(f"{path.relative_to(REPO)}: {sorted(hit)}")
     assert offenders == []
-
-
-# ---- the real process under -I -B: proves the imports resolve, no network ----------------------
 
 
 def test_help_runs_under_isolated_mode(tmp_path: Path) -> None:

@@ -52,8 +52,8 @@ def reading(
 def test_no_reading_yet_holds_with_no_end_at_every_brake(brake: str) -> None:
     # The reading lives in memory: until this launch's first one, a reached limit cannot be told
     # from a free one.
-    assert no_reading() is None
-    assert plan_hold(no_reading(), brake, NOW) == Hold(None)
+    assert no_reading(None, None) is None
+    assert plan_hold(no_reading(None, None), brake, NOW) == Hold(None)
 
 
 @pytest.mark.parametrize("which", ["five_hour", "seven_day", "top_level"])

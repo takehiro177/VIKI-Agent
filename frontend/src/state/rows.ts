@@ -31,8 +31,8 @@
  *
  * One more (App docstring's composer rule; src/state/rows.unit.test.ts pins it):
  * - menuCommands(commands): the session's own `/` list, minus the terminal-only ones (driver.py's
- *   TERMINAL_ONLY: clear, doctor, color — the CLI already drops these before session.started
- *   arrives, so this is a defensive re-application of the same rule, not the primary filter),
+ *   TERMINAL_ONLY, which already drops them before session.started arrives: this is a defensive
+ *   re-application of the same rule, not the primary filter),
  *   vault skills (`skill: true`) first and the rest alphabetically, each group alphabetical by
  *   code point — the same ordering driver.py's own `sorted(commands, key=lambda c: (not c.skill,
  *   c.name))` produces (Python's default string comparison is by code point too), so this
@@ -62,7 +62,6 @@ function parseTime(iso: string): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-/** A key identifying `ms`'s local calendar day, comparable with === . */
 function localDayKey(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
@@ -128,8 +127,8 @@ export function rowTitle(row: SessionRow): string {
  * Whether `row.title` carries nothing beyond the server's bare first-prompt fallback, rather
  * than a real custom or AI title. catalog.py's `_row_from_state` sets `title =
  * _clip(custom_title or ai_title or first_prompt_raw, TITLE_LEN)` and `first_prompt =
- * _clip(first_prompt_raw, PROMPT_LEN)` (TITLE_LEN 80, PROMPT_LEN 200, catalog.py ~668); `_clip`
- * (catalog.py ~546) collapses whitespace runs to one space and cuts to its limit with "…" as the
+ * _clip(first_prompt_raw, PROMPT_LEN)` (TITLE_LEN 80, PROMPT_LEN 200); `_clip`
+ * collapses whitespace runs to one space and cuts to its limit with "…" as the
  * last character when cut. So without a custom or AI title, `title` is `first_prompt`'s own text
  * collapsed the same way and cut to the shorter limit: short enough to need no cut, the two
  * fields are byte-for-byte equal; long enough to end in "…", `first_prompt` starts with `title`
@@ -182,13 +181,9 @@ export function rosterRunning(agents: readonly AgentInfo[], running: readonly st
  * imported (Python and TS builds don't share modules) — the same relationship WRITE_TOOLS in
  * unload.ts has to session.py's copy.
  *
- * It has that relationship's sync check too (rows.unit.test.ts reads driver.py). The
- * original note here declined one because "a menu that occasionally shows one extra
- * terminal-only command is a cosmetic slip" — true, but only of drift in that direction. The
- * other direction is the one that costs: offering /color from the server and having this stale
- * copy filter it back out leaves a command that never appears, with every Python test green and
- * the debugger pointed at a server behaving correctly. */
-const TERMINAL_ONLY = new Set(["clear", "doctor", "color"]);
+ * rows.unit.test.ts reads driver.py to keep the two in step: a stale copy here would hide a
+ * command the server offers. */
+const TERMINAL_ONLY = new Set(["clear", "doctor", "color", "focus", "reload-plugins"]);
 
 /** Command names off the wire never carry a leading slash; strip one anyway so the rule reads
  * the same if that ever changes, rather than silently keeping a slashed name out of both the

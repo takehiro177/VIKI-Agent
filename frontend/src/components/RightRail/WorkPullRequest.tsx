@@ -93,7 +93,7 @@ export function MainCheckoutPull({
             ].includes(code)
           )
             setRead({ status: "ok", refusal: code, readAt: Date.now() });
-          else setRead({ status: "failed", refusal: null });
+          else setRead((known) => ({ refusal: null, ...known, status: "failed" }));
         },
       );
     },

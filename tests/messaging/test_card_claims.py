@@ -72,9 +72,6 @@ def _taint(
     return session_id
 
 
-# --- claim_run: shape and basic success ---
-
-
 def test_claim_run_claims_a_fresh_check(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -123,9 +120,6 @@ def test_claim_run_claims_a_fresh_fix_once_its_check_has_ended(store: SessionSto
     assert row["kind"] == "fix"
     assert row["review_key"] == "b" * 64
     assert row["state"] == "live"
-
-
-# --- shape validation ---
 
 
 def test_claim_run_refuses_a_kind_other_than_check_or_fix(store: SessionStore) -> None:
@@ -214,9 +208,6 @@ def test_claim_run_refuses_an_unknown_bot(store: SessionStore) -> None:
     assert error.value.code == "not_found"
 
 
-# --- the session must be fresh ---
-
-
 def test_claim_run_refuses_a_session_already_bound_by_session_profile_bindings(
     store: SessionStore,
 ) -> None:
@@ -291,9 +282,6 @@ def test_claim_run_refuses_another_bots_unprepared_main_chat(store: SessionStore
                 now=_STAMP,
             )
     assert error.value.code == "main_chat"
-
-
-# --- replay ---
 
 
 def test_claim_run_replays_an_identical_check_claim(store: SessionStore) -> None:
@@ -385,9 +373,6 @@ def test_claim_run_refuses_a_session_replaying_onto_a_different_review_key(
     assert error.value.code == "invalid_input"
 
 
-# --- card_held: a live run on the card refuses any claim, including its own kind ---
-
-
 def test_claim_run_refuses_while_a_live_run_holds_the_card(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -466,9 +451,6 @@ def test_claim_run_refuses_a_fix_while_its_check_is_still_live(store: SessionSto
     assert error.value.code == "card_held"
 
 
-# --- checked: a second check or fix for the same review key ---
-
-
 def test_claim_run_refuses_a_second_check_for_an_ended_review_key(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -521,9 +503,6 @@ def test_claim_run_refuses_a_second_fix_for_an_ended_review_key(store: SessionSt
     assert error.value.code == "checked"
 
 
-# --- fix: its check must exist and have ended ---
-
-
 def test_claim_run_refuses_a_fix_without_any_check_for_the_key(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -557,9 +536,6 @@ def test_claim_run_refuses_a_fix_whose_review_key_is_someone_elses_check(
                 now=_LATER,
             )
     assert error.value.code == "invalid_input"
-
-
-# --- capped: MAX_FIXES holds across the whole card ---
 
 
 def test_pruning_keeps_the_fix_limit_across_different_reviews(store: SessionStore) -> None:
@@ -684,9 +660,6 @@ def test_claim_run_allows_exactly_max_fixes(store: SessionStore) -> None:
         ).fetchone()
     assert replayed is False
     assert fixes == card_claims.MAX_FIXES
-
-
-# --- vault taint inheritance (F4): a claimed session joins the vault's own taint ---
 
 
 def test_claim_run_inherits_vault_taint_into_a_fresh_check(store: SessionStore) -> None:
@@ -920,9 +893,6 @@ def test_claim_run_raises_and_writes_no_card_run_when_the_taint_insert_fails(
     assert row is None
 
 
-# --- the IntegrityError backstop: a race the pre-checks cannot see ---
-
-
 def test_claim_run_maps_a_live_index_conflict_to_card_held(
     store: SessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -979,9 +949,6 @@ def test_claim_run_maps_a_review_index_conflict_to_checked(
                 now=_LATER,
             )
     assert error.value.code == "checked"
-
-
-# --- prune and workspace scoping ---
 
 
 @pytest.mark.parametrize("kind", ["thread", "routine"])
@@ -1047,9 +1014,6 @@ def test_claim_run_scopes_the_card_to_the_bots_own_workspace(store: SessionStore
     assert row_a["card_key"] != row_b["card_key"]
 
 
-# --- the fix count's query plan (R2-3 / A-9) ---
-
-
 def test_claim_run_fix_count_searches_the_review_index(store: SessionStore) -> None:
     """The same unscoped fix count R2-3 found in `rows_for_bot` was also in `claim_run`'s
     `capped` check; it takes the same scoping (A-9), so it searches the covering partial index
@@ -1081,9 +1045,6 @@ def test_claim_run_fix_count_searches_the_review_index(store: SessionStore) -> N
         plan = _plan(connection, sql, params)
     assert any("SEARCH card_runs" in step and "card_runs_review" in step for step in plan), plan
     assert not any("SCAN card_runs" in step for step in plan), plan
-
-
-# --- claim_task: the window's Start claims a fresh session for the card's task run ---
 
 
 def _task(
@@ -1259,8 +1220,6 @@ def test_claim_task_inherits_vault_taint(store: SessionStore) -> None:
         _task(connection, bot, session_id)
     assert EpisodeStore(store).tainted(session_id) is True
 
-
-# --- check and fix on a card with a card copy need the copy's folder trusted ---
 
 _FOLDER = "00000000-0000-4000-8000-00000000f001"
 

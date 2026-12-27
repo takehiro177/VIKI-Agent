@@ -545,7 +545,7 @@ def test_the_reclaim_warning_is_one_line_per_launch_and_a_count(
     caplog.set_level(logging.WARNING, logger="viki_agent.conversations.approvals")
     for index in (1, 2, 3):
         service.record(later(index), ITEM)
-    assert rows(service, "owner").count(NEXT_OWNER) == 0  # all three reclaimed
+    assert rows(service, "owner").count(NEXT_OWNER) == 0
     # From the moment a scope is full every answered card reclaims, and a warning per turn is
     # what the rotating log must not grow by. The pattern is the hard rule 8 assertion too: a
     # count and nothing else, so no choice_id, scope, session_id, owner or body can be in it.
@@ -638,7 +638,6 @@ def test_invalid_identity_is_refused_before_any_row(
         QuestionChoice({"q-1": 1}, ""),  # type: ignore[dict-item]
         QuestionChoice({1: "a"}, ""),  # type: ignore[dict-item]
         QuestionChoice({}, None),  # type: ignore[arg-type]
-        QuestionChoice({"q-1": "x" * (64 << 10)}, ""),
         "permission",
     ],
 )
@@ -647,6 +646,24 @@ def test_unusable_choice_is_refused_before_any_row(service: ApprovalService, cho
         service.record(dataclasses.replace(INPUT, choice=choice), ITEM)
     assert failure.value.code == "invalid_choice"
     assert service.list().approvals == []
+
+
+def test_a_choice_is_measured_in_utf_8_and_a_longer_one_is_too_large(
+    service: ApprovalService,
+) -> None:
+    framing = len(b'{"kind":"question","answers":{},"response":""}')
+    room = (64 << 10) - framing
+    answer = "あ" * (room // 3) + "x" * (room % 3)
+    for grown in ("x", "あ"):
+        with pytest.raises(ApprovalError) as failure:
+            service.record(
+                dataclasses.replace(INPUT, choice=QuestionChoice({}, answer + grown)), ITEM
+            )
+        assert failure.value.code == "too_large"
+    assert service.list().approvals == []
+    choice = QuestionChoice({}, answer)
+    service.record(dataclasses.replace(INPUT, choice=choice), ITEM)
+    assert service.get(INPUT.choice_id).choice == choice
 
 
 @pytest.mark.parametrize(
@@ -945,7 +962,7 @@ def test_transitions_decrypt_outside_the_writer_reservation(
 
 
 def test_reasons_is_the_union_of_the_state_table() -> None:
-    """The frozen public name and the table finish() enforces cannot drift apart."""
+    """finish() accepts these reasons and no others."""
     tabled = {
         "stale_request",
         "runtime_changed",
@@ -955,6 +972,5 @@ def test_reasons_is_the_union_of_the_state_table() -> None:
         "owner_changed",
         "internal",
     }
-    assert tabled == approvals.REASONS  # SIM300: the constant belongs on the right
     listed = {reason for reasons in approvals._REASONS_FOR.values() for reason in reasons}
     assert listed == tabled | {""}

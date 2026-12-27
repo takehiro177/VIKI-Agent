@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import { t, tf } from "../../i18n/t";
+import { hasAnyUnsavedWork, hasUnsavedWork } from "../../state/unsavedWork";
+import { resetCardDrafts } from "./cardDrafts";
 import {
   type CardMessageView,
   KanbanNeedsYou,
@@ -17,6 +19,7 @@ import { CARD_TEXT_CAP } from "./kanbanMessage";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  resetCardDrafts();
 });
 
 const body = (over: Partial<CardBody> = {}): CardBody => ({
@@ -87,6 +90,7 @@ function setup(over: Partial<KanbanNeedsYouProps> = {}) {
   const onOpenNote = vi.fn();
   const onResume = vi.fn();
   const props: KanbanNeedsYouProps = {
+    workspaceId: "w1",
     items: [],
     counts: null,
     reading: false,
@@ -384,6 +388,28 @@ describe("KanbanNeedsYou", () => {
     });
     expect(container.querySelectorAll("article")).toHaveLength(0);
     expect(screen.getByText(tf("kanban.notice.undone", { title: "A card" }))).toBeTruthy();
+  });
+
+  it("an Undo that failed says the answer stands, and what its Bot got", () => {
+    const refused = tf("kanban.notice.undo_refused", { title: "A card" });
+    const shown = (ended: KanbanNotice) => {
+      const view = setup({ notice: { kind: "undo_refused", title: "A card", ended } });
+      const text = screen.getByRole("status").textContent;
+      view.unmount();
+      return text;
+    };
+    expect(shown({ kind: "saved", title: "A card", undo: false })).toBe(refused);
+    expect(shown({ kind: "wake_failed", title: "A card", bot: bot("Engineer") })).toBe(
+      `${refused} ${tf("kanban.notice.wake_failed", { bot: "Engineer" })}`,
+    );
+  });
+
+  it("names the earlier cards whose Bot was not reached, beside the newest answer's Undo", () => {
+    const missed = [{ kind: "wake_failed", title: "Card A", bot: bot("Engineer") } as const];
+    setup({ notice: { kind: "saved", title: "Card B", undo: true, missed } });
+    const ending = tf("kanban.notice.wake_failed", { bot: "Engineer" });
+    expect(screen.getByText(tf("kanban.notice.missed", { title: "Card A", ending }))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("kanban.notice.undo") })).toBeTruthy();
   });
 
   it("shows the thread and full notice text", () => {
@@ -1027,6 +1053,7 @@ describe("KanbanNeedsYou embedded", () => {
 
 describe("a waiting publish (D-7)", () => {
   const props = (items: NeedsYouItem[]): KanbanNeedsYouProps => ({
+    workspaceId: "w1",
     items,
     counts: null,
     reading: false,
@@ -1083,5 +1110,100 @@ describe("an item's extra slot", () => {
     const { container } = setup({ items: [item({ extra: "<b>no</b>" })] });
     expect(container.querySelector("article b")).toBeNull();
     expect(container.querySelector("h3")?.nextSibling?.textContent).toBe("<b>no</b>");
+  });
+});
+
+describe("a typed answer", () => {
+  const replyBox = () =>
+    screen.queryByLabelText(t("kanban.needs.reply_label")) as HTMLTextAreaElement | null;
+  const noteBox = () =>
+    screen.queryByLabelText(t("kanban.needs.send_back_label")) as HTMLTextAreaElement | null;
+  const review = () => item({ card: card({ status: "review" }) });
+  const type = (box: HTMLTextAreaElement | null, value: string) =>
+    fireEvent.change(box as HTMLTextAreaElement, { target: { value } });
+
+  it("comes back after the item left the page, in the same vault only", () => {
+    const first = setup({ items: [item()] });
+    type(replyBox(), "a long answer");
+    first.unmount();
+
+    const other = setup({ items: [item()], workspaceId: "w2" });
+    expect(replyBox()?.value).toBe("");
+    other.unmount();
+
+    setup({ items: [item()] });
+    expect(replyBox()?.value).toBe("a long answer");
+  });
+
+  it("brings an opened send-back note back open, without taking the focus", () => {
+    const first = setup({ items: [review()] });
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.send_back_open") }));
+    expect(document.activeElement).toBe(noteBox());
+    type(noteBox(), "please add the test output");
+    expect(hasAnyUnsavedWork()).toBe(true);
+    first.rerender(<KanbanNeedsYou {...first.props} items={[]} />);
+    // No box is left to send or cancel it in, so closing the window asks nothing.
+    expect(hasAnyUnsavedWork()).toBe(false);
+    first.rerender(<KanbanNeedsYou {...first.props} />);
+
+    expect(noteBox()?.value).toBe("please add the test output");
+    expect(document.activeElement).not.toBe(noteBox());
+    expect(hasAnyUnsavedWork()).toBe(true);
+  });
+
+  it("is not offered as the answer to another question", () => {
+    const asks = (question: string) => item({ read: read({ needs: { question, options: [] } }) });
+    const view = setup({ items: [asks("Which one?")] });
+    type(replyBox(), "the first");
+    view.rerender(<KanbanNeedsYou {...view.props} items={[asks("When?")]} />);
+    expect(replyBox()?.value).toBe("");
+    expect(hasAnyUnsavedWork()).toBe(false);
+  });
+
+  it("still counts while the cards are read, and beside Bot Home's shorter list", () => {
+    const view = setup({ items: [item()] });
+    type(replyBox(), "a long answer");
+    view.rerender(<KanbanNeedsYou {...view.props} items={[item({ read: null })]} reading />);
+    expect(hasAnyUnsavedWork()).toBe(true);
+    view.unmount();
+    setup({ items: [], notice: { kind: "undone", title: "Another card" }, embedded: true });
+    expect(hasAnyUnsavedWork()).toBe(true);
+  });
+
+  it("holds nothing back while its card waits for the first Start, which shows no box", () => {
+    const view = setup({ items: [item()] });
+    type(replyBox(), "a long answer");
+    expect(hasAnyUnsavedWork()).toBe(true);
+    const start = <button type="button">Start</button>;
+    view.rerender(<KanbanNeedsYou {...view.props} items={[item({ start })]} />);
+    expect(replyBox()).toBeNull();
+    expect(hasAnyUnsavedWork()).toBe(false);
+  });
+
+  it("makes closing the window ask until Cancel drops it, and never asks for a view change", () => {
+    setup({ items: [review()] });
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.send_back_open") }));
+    expect(hasAnyUnsavedWork()).toBe(false);
+    type(noteBox(), "redo it");
+    expect(hasAnyUnsavedWork()).toBe(true);
+    expect(hasUnsavedWork()).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: t("kanban.needs.cancel") }));
+    expect(hasAnyUnsavedWork()).toBe(false);
+    expect(noteBox()).toBeNull();
+  });
+
+  it("is dropped once it was sent in message mode", () => {
+    const view = setup({
+      items: [item({ botName: "Chief" })],
+      canWrite: false,
+      message: messageView(),
+    });
+    type(replyBox(), "yes");
+    const sent = messageView({
+      sent: new Map([["kanban/a.md", { sha256: "a".repeat(64), botName: "Chief" }]]),
+    });
+    view.rerender(<KanbanNeedsYou {...view.props} message={sent} />);
+    expect(hasAnyUnsavedWork()).toBe(false);
   });
 });

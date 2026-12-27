@@ -144,8 +144,8 @@ type Sending =
 
 const codeOf = (error: unknown) => (error instanceof PullsApiError ? error.code : "unavailable");
 
-/** The worktree branch's GitHub pull request in Review's push panel: read through the user's own
- * `gh` while Review shows and each time Review answers again (its Refresh, a commit, a push), never
+/** The worktree branch's GitHub pull request, in Review's push panel or on the worktree's page: read through the user's own
+ * `gh` while it shows and each time Review answers again (its Refresh, a commit, a push), never
  * on a timer. Send to chat reads its review comments and puts them in the worktree's chat. */
 export function PullRequest({
   pulls,
@@ -165,6 +165,8 @@ export function PullRequest({
   onOpenUrl(url: string): void;
 }) {
   const [reading, setReading] = useState<Reading>({ status: "loading" });
+  /** A read is on its way; what the last one said stays on screen until it answers. */
+  const [fetching, setFetching] = useState(true);
   const [sending, setSending] = useState<Sending>({ phase: "idle" });
   const [note, setNote] = useState<{ text: string; refusal: boolean } | null>(null);
   const sendCall = useRef<AbortController | null>(null);
@@ -173,13 +175,15 @@ export function PullRequest({
   useEffect(() => {
     if (!shown) return;
     const controller = new AbortController();
+    const answered = (next: Reading) => {
+      if (controller.signal.aborted) return;
+      setReading(next);
+      setFetching(false);
+    };
+    setFetching(true);
     pulls.api.status(workspaceId, worktreeId, controller.signal).then(
-      (answer) => {
-        if (!controller.signal.aborted) setReading({ status: "ready", answer });
-      },
-      (error) => {
-        if (!controller.signal.aborted) setReading({ status: "failed", code: codeOf(error) });
-      },
+      (answer) => answered({ status: "ready", answer }),
+      (error) => answered({ status: "failed", code: codeOf(error) }),
     );
     return () => controller.abort();
   }, [pulls.api, workspaceId, worktreeId, shown, reloadKey]);
@@ -265,7 +269,7 @@ export function PullRequest({
   return (
     <section className="review-pull" aria-label={t("pulls.heading")}>
       <h3>{t("pulls.heading")}</h3>
-      {reading.status === "loading" && <p className="review-reason">{t("issues.loading")}</p>}
+      {fetching && <p className="review-reason">{t("issues.loading")}</p>}
       {reading.status === "failed" && (
         <>
           <p role="alert" className="review-refusal">

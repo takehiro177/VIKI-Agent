@@ -12,9 +12,9 @@ A health read is due for a ready worktree when a chat tied to it (`WorktreeLinks
 a turn after the tree's last read began, or when the tree has no reading younger than
 `HEALTH_TTL_S` and a chat tied to it is not closed; never-read trees first, then the oldest read.
 A folder's pull requests are due while the pull switch is on and the folder was never read or
-was read `PULL_TTL_S` ago, the least recently read first. A failed read keeps its code and its
-time, so it is tried again only for a new reason or after the TTL; a busy `gh` (`overloaded`)
-keeps no code and the folder's earlier pull requests, and counts from its start like any read;
+was read `PULL_TTL_S` ago, the least recently read first. A failed read keeps its time, so it is
+tried again only for a new reason or after the TTL; a busy `gh` (`overloaded`) keeps the
+folder's earlier pull requests too, and counts from its start like any read;
 a pull result that lands after the switch went off is dropped, and so are the pull readings.
 A failed health read keeps the tree's `dirty_since`.
 
@@ -46,11 +46,7 @@ if TYPE_CHECKING:
 
 # A tree's git health is read again after this long while a chat tied to it is open.
 HEALTH_TTL_S = 1800.0
-# A folder's pull requests are listed again after this long while the switch is on.
 PULL_TTL_S = 600.0
-
-# The code kept for a health answer with no usable row for the tree.
-_INVALID_ROW = "invalid_row"
 
 
 class Start(Protocol):
@@ -76,8 +72,7 @@ class _Job[T]:
 class _HealthRead:
     workspace_id: str
     at: float
-    health: Health | None
-    error: str | None
+    health: Health | None  # None: the read failed
     dirty_since: float | None = None  # kept through a failed read, cleared by a clean one
 
 
@@ -85,7 +80,6 @@ class _HealthRead:
 class _PullRead:
     at: float
     facts: Mapping[str, PullFacts]
-    error: str | None
 
 
 class Sight:
@@ -118,7 +112,7 @@ class Sight:
 
     def read_cards(
         self, scope: str, due: Sequence[tuple[str, datetime]]
-    ) -> dict[str, tuple[datetime, CardFacts | None]]:
+    ) -> dict[str, tuple[datetime | None, CardFacts | None]]:
         """In the pass's worker thread."""
         return {} if self._cards is None else self._cards.read(scope, due)
 
@@ -130,7 +124,7 @@ class Sight:
         links: WorktreeLinks,
         pulls_on: bool,
         terminals_on: bool,
-        cards: Mapping[str, tuple[datetime, CardFacts | None]],
+        cards: Mapping[str, tuple[datetime | None, CardFacts | None]],
     ) -> Readings:
         """Keeps this pass's card reads and the finished jobs' results, starts the due reads and
         answers the readings: fresh health, pull requests while the switch is on, card facts and
@@ -198,20 +192,15 @@ class Sight:
             return
         kept = self._health.get(job.key)
         before = None if kept is None else kept.dirty_since
-        error = job.future.exception()
-        if error is not None:
-            self._health[job.key] = _HealthRead(
-                job.workspace_id, job.at, None, _code(error), before
-            )
-            return
-        found = _row(job.future.result(), job.key)
-        if isinstance(found, str):
-            self._health[job.key] = _HealthRead(job.workspace_id, job.at, None, found, before)
+        failed = job.future.exception() is not None
+        found = None if failed else _row(job.future.result(), job.key)
+        if found is None:
+            self._health[job.key] = _HealthRead(job.workspace_id, job.at, None, before)
             return
         changes, conflicts, behind = found
         dirty = (job.at if before is None else before) if changes > 0 else None
         health = Health(job.workspace_id, changes, conflicts, behind, dirty)
-        self._health[job.key] = _HealthRead(job.workspace_id, job.at, health, None, dirty)
+        self._health[job.key] = _HealthRead(job.workspace_id, job.at, health, dirty)
 
     def _harvest_pulls(self, on: bool) -> None:
         job = self._pull_job
@@ -226,15 +215,15 @@ class Sight:
             return
         error = job.future.exception()
         if isinstance(error, CodeError) and error.code == "overloaded":
-            # Busy `gh`: no error and the earlier facts stay, but the read counts as started.
+            # Busy `gh`: the earlier facts stay, but the read counts as started.
             kept = self._pulls.get(job.key)
-            self._pulls[job.key] = _PullRead(job.at, {} if kept is None else kept.facts, None)
+            self._pulls[job.key] = _PullRead(job.at, {} if kept is None else kept.facts)
             return
         if error is not None:
-            self._pulls[job.key] = _PullRead(job.at, {}, _code(error))
+            self._pulls[job.key] = _PullRead(job.at, {})
             return
         facts = _pull_facts(job.workspace_id, job.future.result())
-        self._pulls[job.key] = _PullRead(job.at, facts, None)
+        self._pulls[job.key] = _PullRead(job.at, facts)
 
     def _start_health(
         self, mono: float, chats: Iterable[ChatFacts], links: WorktreeLinks, ready: dict[str, Tree]
@@ -308,31 +297,25 @@ def _retrieve(future: asyncio.Future[Any]) -> None:
         future.exception()
 
 
-def _code(error: BaseException) -> str:
-    """A failure's code, else its type: never its text."""
-    return error.code if isinstance(error, CodeError) else type(error).__name__
-
-
-def _row(answer: object, worktree_id: str) -> tuple[int, int, int | None] | str:
-    """The tree's `(changes, conflicts, behind)` from a `CodeHealth.read` answer, else the code
-    of why there is none: the row's own `error`, or `_INVALID_ROW`."""
+def _row(answer: object, worktree_id: str) -> tuple[int, int, int | None] | None:
+    """The tree's `(changes, conflicts, behind)` from a `CodeHealth.read` answer, or None when
+    the row is missing, malformed or carries its own `error`."""
     rows = answer.get("worktrees") if isinstance(answer, Mapping) else None
     if not isinstance(rows, list):
-        return _INVALID_ROW
+        return None
     row = next(
         (r for r in rows if isinstance(r, Mapping) and r.get("worktree_id") == worktree_id),
         None,
     )
     if row is None:
-        return _INVALID_ROW
-    error = row.get("error")
-    if error is not None:
-        return error if isinstance(error, str) else _INVALID_ROW
+        return None
+    if row.get("error") is not None:
+        return None
     changes, conflicts, behind = row.get("changes"), row.get("conflicts"), row.get("base_behind")
     if type(changes) is not int or type(conflicts) is not int:
-        return _INVALID_ROW
+        return None
     if behind is not None and type(behind) is not int:
-        return _INVALID_ROW
+        return None
     return changes, conflicts, behind
 
 

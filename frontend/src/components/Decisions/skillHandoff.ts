@@ -32,11 +32,13 @@ export function applyHandoffText(detail: SkillProposalDetail): string {
   const sessions = detail.sessions.join(", ");
   const triggerWords = SKILL_TRIGGER_WORDS[detail.trigger];
   const block = `${fence}SKILL.md\n${bodyTrimmed}\n${fence}`;
+  // The file ends with one line break, so only such a text has the file's hash.
+  const hash = /[^\n]\n$/.test(body) ? ` Its sha256 should start with ${r12} afterwards.` : "";
 
   if (detail.policy === "protected") {
     const targetLine = isNew
-      ? `Target: .claude/skills/${detail.name}/SKILL.md, a new skill. Its sha256 should start with ${r12} afterwards.`
-      : `Target: .claude/skills/${detail.name}/SKILL.md, replacing the version whose sha256 starts with ${b12}. Its sha256 should start with ${r12} afterwards.`;
+      ? `Target: .claude/skills/${detail.name}/SKILL.md, a new skill.${hash}`
+      : `Target: .claude/skills/${detail.name}/SKILL.md, replacing the version whose sha256 starts with ${b12}.${hash}`;
 
     return [
       "Apply an approved skill proposal through your /retro flow. I approved it in VIKI Agent's Approvals.",
@@ -48,8 +50,8 @@ export function applyHandoffText(detail: SkillProposalDetail): string {
     ].join("\n");
   } else {
     const createLine = isNew
-      ? `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, ending with one line break. Its sha256 should start with ${r12} afterwards. Change nothing else.`
-      : `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, ending with one line break, replacing the version whose sha256 starts with ${b12}. Its sha256 should start with ${r12} afterwards. Change nothing else.`;
+      ? `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, ending with one line break.${hash} Change nothing else.`
+      : `Create .claude/skills/${detail.name}/SKILL.md in this vault with exactly the content below, ending with one line break, replacing the version whose sha256 starts with ${b12}.${hash} Change nothing else.`;
 
     return [
       createLine,

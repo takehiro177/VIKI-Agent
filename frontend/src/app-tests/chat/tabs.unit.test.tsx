@@ -155,7 +155,6 @@ function storedLayout(): PaneLayout | null {
   );
 }
 
-/** Alpha alone in the left pane, Beta in the right one, which has the focus. */
 function twoPanes(): PaneLayout {
   return moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
 }
@@ -272,7 +271,6 @@ test("All's close item closes chats' tabs, and keeps the one in front and one wi
 test("All's close item keeps the tab of a chat whose fork has unsent text", async () => {
   const { socket } = mount({ rest: listing([...IDS, D]) });
   await openTabs([...IDS, D]);
-  // Fork is offered for a chat the app runs.
   act(() => socket.receive(vaultSessions(1, [B])));
   const menu = document.querySelector(`[data-session-id="${B}"] .sess-menu`) as HTMLElement;
   fireEvent.click(menu);
@@ -362,6 +360,32 @@ test("a closed chat's tab stays and reopens existing-only", async () => {
 
   expect(opens(socket)).toEqual([[B, true]]);
   expect(selectedTab()).toBe(B);
+});
+
+test("a chat closed from another window does not hand its place to a draft's tab", async () => {
+  const { socket } = mount();
+  await settled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "half written message" },
+  });
+  await openTabs([A]);
+  const draft = () => screen.getByRole("tab", { name: /^Draft 1/ });
+  expect(draft().getAttribute("aria-selected")).toBe("false");
+  expect(selectedTab()).toBe(A);
+
+  act(() =>
+    socket.receive({
+      v: 2,
+      type: "session.closed",
+      session_id: A,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { reason: "requested" },
+    }),
+  );
+  expect(tabIdsShown()).toContain(A);
+  expect(draft().getAttribute("aria-selected")).toBe("false");
 });
 
 test("a stored two-pane layout opens each pane's chat existing-only once and selects the focused one", async () => {

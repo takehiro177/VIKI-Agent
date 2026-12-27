@@ -76,6 +76,12 @@ test.each(RULES)("base.css %s", (selector, declarations) => {
   for (const declaration of declarations) expect(rule).toMatch(declaration);
 });
 
+test("the forced-colors block marks whatever is selected, pressed or current, unlike a focus ring", () => {
+  const forced = narrowBlock(css, FORCED);
+  for (const state of ['[aria-selected="true"]', '[aria-pressed="true"]', "[aria-current]"])
+    expect(forced.slice(0, forced.indexOf("outline: 1px dashed Highlight"))).toContain(state);
+});
+
 test("the forced-colors block outlines the count", () => {
   expect(css).toMatch(/\.attention-count\s*\{\s*outline:\s*1px solid CanvasText/);
 });

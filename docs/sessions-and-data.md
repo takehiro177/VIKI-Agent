@@ -14,7 +14,8 @@ second transcript database.
   the list and search and cannot be resumed there. If you had only archived it, VIKI Agent also
   deletes that archive label, unless it is a profile chat. Otherwise it is listed under
   **Conversations whose record is missing**, where **Remove** deletes its labels; a profile chat
-  that has not started is listed there with **Open** instead.
+  that has not started is listed there with **Open** instead. In a chat whose agent changed, only
+  that part goes, and the chat shows what the next agent was told of it.
 - **Archiving:** hides a chat from the active sidebar list. You can archive a listed chat even
   when it shows "This conversation is unavailable."
 
@@ -27,8 +28,9 @@ For Between chats, VIKI Agent also reads Claude Code's list of running sessions 
 
 Codex stores its sign-in and chats under `codex/` in the app data folder. VIKI reads the history
 through the installed Codex CLI. Reopen a Codex chat from the sidebar to resume its thread.
-When you continue with a different agent, VIKI opens a new draft with recent messages for
-review. Each chat stays tied to the history of the agent that ran it.
+When you change the agent of a chat, each agent's history holds the part it answered. VIKI Agent
+shows the parts as one chat. It records their ids, order, times, agents and models, and no
+message text.
 
 Work a chat [hands to another agent](using-the-app.md#hand-work-to-another-agent) is a chat of its own
 in that agent's history. VIKI Agent adds a record of ids, times and how the work ended, without
@@ -37,7 +39,11 @@ the task, title or result.
 ### The app's own data folder
 
 The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs,
-a browser profile and `session-tmp/`, the private temp folders of running Claude processes. The **Data locations** view shows the active paths.
+a browser profile, `session-tmp/`, the private temp folders of running Claude processes, and
+`review-runs/`, the copies that [checks](using-the-app.md#have-a-change-checked) read. The
+**Data locations** view shows the paths of your vaults, the database and its backups, images, logs,
+the browser profile, the scratch folder and Claude Code's folder. It does not list `session-tmp/`,
+`review-runs/`, Codex's `codex/` or Magpie's `magpie/`, which are in the same app data folder.
 
 The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
@@ -70,9 +76,10 @@ copying the files alone may not make those values readable under another account
 
 ### Worktrees and the work home
 
-Worktrees VIKI makes live in the work home, outside the app-data folder. **Reset** and the vault
-backup do not touch them. Archived worktrees are kept as Git refs under `refs/viki/archive/` for
-30 days. The app-data folder also holds `session-tmp/`, which VIKI clears at launch.
+Worktrees VIKI makes live in the work home, outside the app-data folder. The vault backup does not
+touch them, and a **Settings** reset does not turn **Clean up idle worktrees** back on. Archived
+worktrees are kept as Git refs under `refs/viki/archive/` for 30 days. The app-data folder also
+holds `session-tmp/` and `review-runs/`, which VIKI clears at launch.
 
 ### Bot usage log
 
@@ -103,8 +110,9 @@ For each Bot, the database also keeps what [Learning](bots.md#learning) needs, n
 
 An ordinary vault keeps new records in `memory/`. For protected and read-only vaults, VIKI Agent
 stores new Bot records in `<data>/bot-records/<workspace id>/memory/`. To keep those records,
-back up the whole app data folder. Removing a Bot or unregistering its vault deletes the learning
-rows above and leaves the record files in place. **Reset** keeps the rows. **Export settings**
+back up the whole app data folder. Removing a Bot deletes the learning rows above but its marks,
+which stay until you clear them; unregistering its vault deletes the marks too. Both leave the
+record files in place. **Reset** keeps the rows. **Export settings**
 and **Export diagnostics** omit them.
 
 ### Magpie data
@@ -167,12 +175,19 @@ Open a chat's own tools to **Export Markdown** or export a JSON archive with att
 The Data view's vault backup copies a vault's notes, not every file in it.
 
 - **Preview:** review the preview's note count, skipped items and instruction files.
+- **Folders left out:** a folder whose name starts with a dot, such as `.agents`, is not copied.
+- **Stopped saves:** a skipped `.viki-` file was left by a save that stopped partway, and a note's
+  text may be only there. Resolve the save under **Recovery** in the Vault view, then back up again.
+- **Limits:** a backup holds at most 2,000 notes and 256 MB, from a vault of at most 20,000 files
+  and folders. A larger vault is refused; nothing is copied.
 - **Destination:** must be outside registered vaults, the app data folder, `~/.claude` and
   `~/.codex`.
 - **Protection:** the backup is not encrypted, and a folder on the same disk does not protect
   against losing that disk.
 - **Restore:** verifies a backup into a new folder and registers it read-only. It does not
-  overwrite an existing vault.
+  overwrite an existing vault. A restore that stopped can leave a folder ending in `.partial`,
+  which VIKI Agent does not delete: restoring under the same name is refused until you delete or
+  rename that folder.
 
 ### Settings and diagnostics files
 
@@ -181,7 +196,8 @@ The Data view's vault backup copies a vault's notes, not every file in it.
 - **Diagnostics:** can include selected local facts such as paths, settings, vault and project
   registrations or a log tail.
 - **Redaction:** VIKI Agent applies a redaction filter, but the output may still describe your
-  machine or work. Inspect the file before sharing it.
+  machine or work. Inspect the file before sharing it. Vault and project names, and their folders
+  when you tick **Folder paths**, are kept whole unless they look like they hold a secret.
 - **Import settings:** previews and validates settings values. It does not import transcripts,
   vault notes or routines.
 
@@ -200,16 +216,18 @@ Choose the categories to reset and type `RESET` to confirm. The result lists eac
 separately. A refusal for one category leaves any completed resets in effect.
 
 - **Settings** removes saved model connections and their API keys and resets other preferences
-  to their defaults. It keeps permission modes, Never send rules, the send level, hidden
-  previews, Decision permissions and limits, and paused routines. It also keeps Bot task limits,
-  the daily run limit,
-  automatic learning and project choices, the vaults where Bots ask first, and disabled MCP
-  servers.
+  to their defaults. It keeps permission modes, your Claude accounts and where each is used, the
+  choice in **Let Claude Code use its other sign-in methods**, whether idle worktrees are cleaned
+  up, Never send rules, the send level, what Decision watches, its permissions and limits, and
+  paused routines. It also keeps which agent runs worker chats and each Bot, Bot task limits, the
+  daily run limit, automatic learning and project choices, the vaults where Bots ask first, and
+  disabled MCP servers.
 - **Send history** removes affected Bot thread groupings and releases the Bot worktree of
   each chat whose send history it deletes. A shared thread's worktree is released when none
   of its chats retains send history, even when automatic cleanup is off.
 - You can also clear drafts, approval records and chat-only scratch files.
 - **Refusals:** the running browser profile is refused, and a scratch folder in use is refused.
+  A scratch folder reached through a link is refused too, since the files are somewhere else.
 - **Retained items:** an in-flight submission or an answer recorded during this launch can be
   retained, so the result may say **partial**.
 - **Other app data:** other data kept by VIKI Agent, including routines, queues, task records and
@@ -217,7 +235,9 @@ separately. A refusal for one category leaves any completed resets in effect.
   chosen rows under **Data** on the **Decision** page to clear Decision data.
 
 Reset does not erase Claude Code transcripts or registered vaults. Codex keeps its native chat
-history as well. Reset does not undo changes already made to files in a vault.
+history as well. Reset does not undo changes already made to files in a vault. It leaves the
+database copies that updates made in the app-data folder (`app.sqlite3.v<N>-backup-<id>.sqlite3`),
+and those still hold what the app stored at that time. Delete them yourself to remove it there too.
 
 > [!CAUTION]
 > Reset is irreversible for the rows it removes. Export any conversation you need and make a cold

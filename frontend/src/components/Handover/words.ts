@@ -1,4 +1,3 @@
-/** A handover's states, and the words and times they are shown with. */
 import { en, type Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import type { AgentProvider } from "../../protocol";

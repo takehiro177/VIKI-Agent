@@ -20,7 +20,8 @@ from viki_agent.api_json import unique_object
 from viki_agent.events import CodexModelOption, ModelOption
 
 # This release includes paginated native history and the stable browser login exchange.
-MIN_VERSION = "0.166.0"
+_MIN_VERSION = (0, 166, 0)
+MIN_VERSION = ".".join(map(str, _MIN_VERSION))
 CHUNK = 64 * 1024
 MAX_FRAME = 16 * 1024 * 1024
 CALL_TIMEOUT_S = 30.0
@@ -139,7 +140,7 @@ def _private_environment(home: Path, rules_for: _RuleSubject | None = None) -> d
         raise CodexRPCError("profile") from None
     config = home / "config.toml"
     try:
-        notify = tomllib.loads(config.read_text(encoding="utf-8")).get("notify")
+        notify = tomllib.loads(config.read_text(encoding="utf-8-sig")).get("notify")
     except OSError, ValueError:
         pass  # Leave missing, unreadable or invalid settings to Codex.
     else:
@@ -254,7 +255,7 @@ class CodexRPC:
             result = await self.call("initialize", params)
             user_agent = result.get("userAgent")
             match = _SERVER_VERSION.match(user_agent) if isinstance(user_agent, str) else None
-            if match is None or tuple(map(int, match[1].split("."))) < (0, 166, 0):
+            if match is None or tuple(map(int, match[1].split("."))) < _MIN_VERSION:
                 raise CodexRPCError("incompatible")
             if not matches_folder(self._home, result.get("codexHome")):
                 raise CodexRPCError("profile")

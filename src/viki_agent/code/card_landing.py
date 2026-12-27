@@ -472,7 +472,7 @@ class CardLanding:
     def _prepare(self, check: ProvenCheck, project: str) -> Target:
         p = self._publish
         policy = self._allowed(check, project)
-        row, _ = p._card(check.vault_id, check.ref, check.worktree_id)
+        row, _, _ = p._card(check.vault_id, check.ref, check.worktree_id)
         workspace = self._store.get_workspace(project)
         if workspace is None or project != row["workspace_id"] or project != check.project:
             raise CodeError("card_changed")
@@ -540,7 +540,7 @@ class CardLanding:
             if remote_oid(self._git, target.folder, target.remote, target.base) != target.base_oid:
                 raise CodeError("base_moved")
         # All network waits precede the last local admission and Stop all generation check.
-        row, sessions = p._card(check.vault_id, check.ref, check.worktree_id)
+        row, sessions, _ = p._card(check.vault_id, check.ref, check.worktree_id)
         if any(p._live(session) for session in sessions):
             raise CodeError("card_busy")
         if row["workspace_id"] != target.project:
@@ -963,7 +963,7 @@ class CardLanding:
             for _ in range(3):
                 try:
                     check = await asyncio.to_thread(self._run, run_id)
-                    _, sessions = await asyncio.to_thread(
+                    _, sessions, _ = await asyncio.to_thread(
                         self._publish._card, check.vault_id, check.ref, check.worktree_id
                     )
                     if any(self._publish._live(s) for s in sessions):

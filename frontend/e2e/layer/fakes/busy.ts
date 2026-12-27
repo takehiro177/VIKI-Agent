@@ -94,9 +94,7 @@ export interface Day {
   answered: string[];
   /** The next answer is refused with this error code. */
   refuse: string | null;
-  /** Another window answers this chat's request. */
   answerElsewhere(title: string): void;
-  /** This chat asks for one more permission. */
   askAgain(title: string): void;
   /** The suggestions reported as seen, by key. */
   seen(): string[];

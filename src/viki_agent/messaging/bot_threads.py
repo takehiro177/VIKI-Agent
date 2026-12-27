@@ -163,7 +163,13 @@ class BotThreadService:
             ).fetchall()
             if len(rows) > MAX_THREADS:
                 raise BotError("corrupt")
-            return {"threads": [self._decode(row) for row in rows]}
+        threads, unreadable = [], 0
+        for row in rows:
+            try:
+                threads.append(self._decode(row))
+            except BotError, protection.ProtectionError:
+                unreadable += 1  # one damaged row must not hide the vault's other threads
+        return {"threads": threads, **({"unreadable": unreadable} if unreadable else {})}
 
     def save(
         self, workspace_id: str, thread_id: str, expected_revision: object, state: object
@@ -286,7 +292,13 @@ class BotThreadService:
                 (workspace_id, thread_id, revision),
             ).rowcount
             if not changed:
-                raise BotError("conflict")
+                kept = connection.execute(
+                    "SELECT 1 FROM bot_threads WHERE workspace_id=? AND thread_id=?",
+                    (workspace_id, thread_id),
+                ).fetchone()
+                if kept is not None:
+                    raise BotError("conflict")
+                return {"removed": True}  # asked again after a lost answer
             # Mark the group's copies released before its membership, their owner, goes.
             connection.execute(
                 "UPDATE bot_code_copies SET state='released' WHERE thread_id=? AND state='bound'",

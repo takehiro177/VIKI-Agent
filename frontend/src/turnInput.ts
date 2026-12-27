@@ -183,8 +183,9 @@ export type FileRefusal =
 
 /** Sorts a dropped, picked or pasted batch one file at a time, in order: an accepted image
  * type is checked against the per-file size, then the running count and turn bytes (each
- * accepted image adds to both). Text files use their own size limit and go to `documents`
- * by extension. Never throws or aborts the batch. */
+ * accepted image adds to both). A text-insert-eligible file has a size limit of its own and goes to
+ * `documents` by its extension, whatever its browser MIME type, or is `text_too_large`; everything
+ * else is `unsupported_type`. Never throws or aborts the batch. */
 export function sortFiles(
   files: readonly File[],
   existingBytes = 0,
@@ -219,9 +220,8 @@ export function sortFiles(
     ) {
       documents.push(file);
     } else if (isTextInsertName(file.name)) {
-      if (file.size > MAX_TEXT_INSERT_BYTES)
-        refused.push({ name: file.name, reason: "text_too_large" });
-      else documents.push(file);
+      if (file.size <= MAX_TEXT_INSERT_BYTES) documents.push(file);
+      else refused.push({ name: file.name, reason: "text_too_large" });
     } else {
       refused.push({ name: file.name, reason: "unsupported_type" });
     }

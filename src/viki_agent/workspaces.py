@@ -53,7 +53,7 @@ from viki_agent.storage import SessionStore, StateError, WorkspaceRow
 
 logger = logging.getLogger(__name__)
 
-RowKind = Literal["vault", "code"]  # the kinds a registration row can hold
+RowKind = Literal["vault", "code"]
 
 GIT_TIMEOUT_S = 5.0
 MAX_INSTRUCTION_BYTES = 1 << 20
@@ -116,7 +116,7 @@ SCRATCH_NAME = "Chat only"
 # app created. Nothing here writes a note into it; the CLI owns everything under it.
 SCRATCH_POLICY: PolicyKind = "ordinary"
 SCRATCH_CHAT = ("scratch", "chat")  # <data_dir>/scratch/chat; the one shared chat cwd
-_SCRATCH_SENTINEL = ".viki-scratch"  # never created; names the chain `check_file` walks
+SCRATCH_SENTINEL = ".viki-scratch"  # never created; names the chain `check_file` walks
 
 _DRIVE_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _DRIVE_FIXED = 3
@@ -270,6 +270,11 @@ _MESSAGES = {
         "The protected vault {name} is in the Recycle Bin. Restore it, or empty the Recycle Bin, "
         "then try again."
     ),
+    "protected_nested": (
+        "{name}, at {path}, holds this protected project, lies inside it or can't be checked for "
+        "it. Removing the project would end its protection there. Move one folder out of the "
+        "other, then remove the project."
+    ),
     "stale_inspection": (
         "This folder changed since you read its trust page. Read it again before you trust it."
     ),
@@ -278,6 +283,10 @@ _MESSAGES = {
         "project."
     ),
     "overlaps_registration": "This folder overlaps a registered vault.",
+    "registered_folder_gone": (
+        "The folder of a registered vault or project is gone from {display}. Use another name or "
+        "location, or make that folder again and open it."
+    ),
     "destination_not_empty": "The destination already has content.",
     "protected_root": "A protected vault's policy cannot be changed.",
     "invalid_transition": "That policy change is not allowed from the current policy.",
@@ -682,7 +691,7 @@ def denied_roots(
         if path.is_absolute():
             entries += entry(path, "claude_home")
     if sys.platform != "win32":
-        entries += entry("/", "drive_root", prefix=False)  # the one POSIX drive root
+        entries += entry("/", "drive_root", prefix=False)
         if env.get("TMPDIR"):
             entries += entry(env["TMPDIR"], "temp")
         for relative, category in _HOME_DENY:
@@ -789,23 +798,12 @@ def _has_git_metadata(folder: Path) -> bool:
     return False
 
 
-def probe_identity(
-    root: CanonicalRoot, *, git_available: bool, trusted: bool = False
-) -> RootIdentity:
+def probe_identity(root: CanonicalRoot, *, git_available: bool) -> RootIdentity:
     """Record what identifies this directory: Git root commits, common dir, instruction hashes.
 
-    Git runs read-only with two capped calls (`probe_git_identity`), inside
-    `winproc.untrusted_git` unless `trusted` is set. Only a code row already admitted `ordinary`
-    passes `trusted=True`, so that its identity survives repository settings the untrusted read
-    refuses (a shared clone's alternates, a local include), as its rail lookups do. A folder
-    where Bots work (one with a Bot-copy Git settings baseline) is never probed with Git on
-    inspection: `WorkspaceService._refresh_identity` passes `git_available=False` and keeps the
-    stored Git fields. A vault stays untrusted at every policy — that promise is unconditional —
-    and so does every registration probe, trusted project included: a folder earns
-    `trusted=True` only once `set_policy` has already admitted it. An absent Git, a scope
-    override or any failure leaves the physical identity and the hashes to carry the binding.
-    """
-    git = probe_git_identity(root, git_available=git_available, trusted=trusted)
+    An absent Git, a scope override or any failure leaves the physical identity and the hashes
+    to carry the binding."""
+    git = probe_git_identity(root, git_available=git_available, trusted=False)
     return RootIdentity(
         git_root_oids=git.git_root_oids,
         git_common_dir=git.git_common_dir,
@@ -817,7 +815,16 @@ def probe_identity(
 
 
 def probe_git_identity(root: CanonicalRoot, *, git_available: bool, trusted: bool) -> GitProbe:
-    """The Git half of `probe_identity`; `ok` only when both reads ran and answered."""
+    """The Git half of `probe_identity`: two capped read-only calls, inside
+    `winproc.untrusted_git` unless `trusted`. `ok` only when both ran and answered.
+
+    Only a code row already admitted `ordinary` passes `trusted=True`, so that its identity
+    survives repository settings the untrusted read refuses (a shared clone's alternates, a
+    local include), as its rail lookups do. A vault stays untrusted at every policy — that
+    promise is unconditional — and so does every registration probe, trusted project
+    included. A folder where Bots work (one with a Bot-copy Git settings baseline) is never
+    probed with Git on inspection: `WorkspaceService._refresh_identity` passes
+    `git_available=False` and keeps the stored Git fields."""
     if not git_available or rails._has_git_scope_override():
         return GitProbe((), None, False)
 
@@ -1063,7 +1070,7 @@ def scratch_root(data_dir: Path) -> Path:
             protection.create_private_directory(level)
     # `check_file` walks the unresolved chain and refuses a link anywhere in it. The sentinel
     # is never created; naming a file inside the root is what makes the root itself an ancestor.
-    storage.check_file(root / _SCRATCH_SENTINEL)
+    storage.check_file(root / SCRATCH_SENTINEL)
     return root
 
 
@@ -1178,7 +1185,6 @@ def _new_row(
     face_dir: str | None = None,
     bootstrap: Bootstrap = "none",
     command_id: str | None = None,
-    active: int = 0,
     kind: RowKind = "vault",
 ) -> WorkspaceRow:
     stamp = _now()
@@ -1199,7 +1205,7 @@ def _new_row(
         "face_dir": face_dir,
         "bootstrap": bootstrap,
         "command_id": command_id,
-        "active": active,
+        "active": 0,
         "created_at": stamp,
         "updated_at": stamp,
     }
@@ -1243,6 +1249,16 @@ def _shares_identity(candidate: RootIdentity, row: WorkspaceRow) -> bool:
     return any(
         digest == stored.instruction_hashes.get(name)
         for name, digest in candidate.instruction_hashes.items()
+    )
+
+
+def _inherited_project(row: WorkspaceRow) -> bool:
+    """Whether a project is protected only because it matched a protected folder when it was
+    registered or re-pointed, never because its user protected it."""
+    return (
+        row["kind"] == "code"
+        and row["policy"] == "protected"
+        and _identity_of(row).inherits_from is not None
     )
 
 
@@ -1682,6 +1698,8 @@ class WorkspaceService:
                         hint="cancel_bootstrap",
                         workspace_id=row["workspace_id"],
                     )
+                if self._folder_gone(row):
+                    raise WorkspaceError("registered_folder_gone", display=row["display_root"])
                 raise WorkspaceError("destination_not_empty", hint="open_existing")
             self._refuse_overlaps(root.key, rows, places=places)
             row = _new_row(
@@ -1770,7 +1788,7 @@ class WorkspaceService:
             return _to_workspace(result["row"])
 
     def remove_pending(self, workspace_id: str) -> None:
-        """Drop a pending bootstrap row. A protected row is never removed by this service."""
+        """Drop a pending bootstrap row, never a protected one."""
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
             if current is None:
@@ -1784,17 +1802,23 @@ class WorkspaceService:
     def remove(self, workspace_id: str) -> None:
         """Delete a project's registration row. Nothing inside the root is touched (ADR-050).
         A code row an earlier version stored as the selection goes too: the selection is the
-        row's own `active` flag, so the delete clears it in the same write."""
+        row's own `active` flag, so the delete clears it in the same write.
+
+        A protected row stays, except a project that is protected only by a match
+        (`_inherited_project`): adding it again judges it afresh, so a real copy is protected
+        again, and one that matched by chance has a way out. It stays too while something
+        depends on it (`_refuse_needed_protection`)."""
 
         def refuse(current: WorkspaceRow | None) -> None:
             if current is None:
                 raise WorkspaceError("unknown_workspace")
-            if current["policy"] == "protected":
+            if current["policy"] == "protected" and not _inherited_project(current):
                 raise WorkspaceError("protected_root")
             if current["kind"] != "code":
                 raise WorkspaceError("not_removable")
 
-        refuse(self._store.get_workspace(workspace_id))
+        checked = self._store.get_workspace(workspace_id)
+        refuse(checked)
         # Worktrees live in their own table, unreachable from the `update_workspace`
         # callback below, so this read and the delete cannot share one transaction; a worktree
         # created in the gap slips through. Add a lock shared with worktree creation if that
@@ -1807,12 +1831,81 @@ class WorkspaceService:
         for name, running in self._live_checks:
             if running(workspace_id):
                 raise WorkspaceError("project_busy", running=name)
+        if checked is not None and checked["policy"] == "protected":
+            self._refuse_needed_protection(checked, worktrees)
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
             refuse(current)
+            if (
+                current is not None
+                and checked is not None
+                and current["policy"] == "protected"
+                and current["revision"] != checked["revision"]
+            ):
+                raise WorkspaceError("stale_revision")  # moved or re-pointed since the checks
             return None
 
         self._update_workspace(workspace_id, changed)
+
+    def _refuse_needed_protection(
+        self, row: WorkspaceRow, worktrees: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Refuse to drop inherited project `row` while its protection may be the only one:
+
+        - a protected vault it matches is not known to be on its drive, so this folder may be
+          that vault, moved or restored here;
+        - another registration or a worktree holds this folder or lies inside it, or may: writes
+          there are refused only because of this row."""
+        rows = self._store.list_workspaces()
+        places = {place.workspace_id: place for place in self.protected_places(rows)}
+        place = places.get(row["workspace_id"])
+        if place is None or place.located == "gone":
+            return
+        identity = _identity_of(row)
+        # A copy of a copy names only the project it matched first: follow it to the vault.
+        by_id = {other["workspace_id"]: other for other in rows}
+        sources: set[str] = set()
+        source = identity.inherits_from
+        while source is not None and source in by_id and source not in sources:
+            sources.add(source)
+            source = _identity_of(by_id[source]).inherits_from
+        for other in rows:
+            if (
+                other["workspace_id"] == row["workspace_id"]
+                or other["policy"] != "protected"
+                or _inherited_project(other)
+                or not (other["workspace_id"] in sources or _shares_identity(identity, other))
+            ):
+                continue
+            vault = places[other["workspace_id"]]
+            if vault.located in ("gone", "unknown"):
+                raise WorkspaceError(
+                    "protected_unresolved",
+                    workspace_id=vault.workspace_id,
+                    name=vault.name,
+                    path=vault.stored_display,
+                )
+            if vault.located == "moved" and _in_recycle_bin(vault.current_display):
+                raise WorkspaceError(
+                    "protected_moved",
+                    workspace_id=vault.workspace_id,
+                    name=vault.name,
+                    path=vault.current_display,
+                    in_bin=True,
+                )
+        neighbours = [
+            (other["canonical_key"], other["name"], other["display_root"])
+            for other in rows
+            if other["policy"] != "protected"
+        ]
+        neighbours += [
+            (root_key(tree["path"]), Path(tree["path"]).name, tree["path"]) for tree in worktrees
+        ]
+        for key, name, path in neighbours:
+            try:
+                self.refuse_protected_overlap(key, search=Path(path), places=[place])
+            except WorkspaceError:
+                raise WorkspaceError("protected_nested", name=name, path=path) from None
 
     def _refuse_overlaps(
         self,
@@ -1829,7 +1922,19 @@ class WorkspaceService:
             if row["workspace_id"] == skip or row["policy"] == "protected":
                 continue
             if _overlaps(key, row["canonical_key"]):
+                if self._folder_gone(row):
+                    raise WorkspaceError("registered_folder_gone", display=row["display_root"])
                 raise WorkspaceError("overlaps_registration", workspace_id=row["workspace_id"])
+
+    def _folder_gone(self, row: WorkspaceRow) -> bool:
+        """Whether a registration's folder is no longer at its path, so a refusal says that and
+        not that a folder is in the way. A vault still being set up has no identity to compare."""
+        return row["bootstrap"] != "pending" and self.current_root(_to_workspace(row)) is None
+
+    def _collision(self, row: WorkspaceRow) -> WorkspaceError:
+        """Why another folder can't take this registration's key."""
+        code = "registered_folder_gone" if self._folder_gone(row) else "case_collision"
+        return WorkspaceError(code, display=row["display_root"])
 
     def _bind(
         self,
@@ -1841,8 +1946,6 @@ class WorkspaceService:
         source: WorkspaceSource,
         layout: Layout,
         name: str,
-        face_dir: str | None = None,
-        select: bool = False,
         bind_protected: bool = False,
         kind: RowKind = "vault",
         confirm_recreated: bool = False,
@@ -1878,7 +1981,6 @@ class WorkspaceService:
                 source=source,
                 layout=layout,
                 name=name,
-                face_dir=face_dir,
                 workspace_id=workspace_id,
                 kind=kind,
                 places=places,
@@ -1908,12 +2010,6 @@ class WorkspaceService:
                 places=places,
             )
         row: WorkspaceRow = result["row"]
-        if (
-            select
-            and result["created"]
-            and not any(other["active"] for other in self._store.list_workspaces())
-        ):
-            self._store.select_workspace(row["workspace_id"])
         return _to_workspace(row), bool(result["created"])
 
     def _evaluate(
@@ -1927,7 +2023,6 @@ class WorkspaceService:
         source: WorkspaceSource,
         layout: Layout,
         name: str,
-        face_dir: str | None,
         workspace_id: str,
         kind: RowKind,
         places: Sequence[ProtectedPlace] = (),
@@ -1957,7 +2052,7 @@ class WorkspaceService:
                 others = [other for other in rows if other["workspace_id"] != row["workspace_id"]]
                 for other in others:
                     if other["canonical_key"] == root.key:
-                        raise WorkspaceError("case_collision", display=other["display_root"])
+                        raise self._collision(other)
                 if row["policy"] == "protected":
                     # Protection follows the folder: only another protected vault holds it
                     # back. A registration around its new place is then refused by its key.
@@ -1986,7 +2081,9 @@ class WorkspaceService:
             # folder no longer resolves is re-pointed (criteria 4 to 6 still run for it), a
             # protected one only once its old folder is known to be gone; while the registered
             # folder still resolves it is a per-directory case difference
-            if row["workspace_id"] in stale and row["kind"] == kind:
+            if row["workspace_id"] in stale:
+                if row["kind"] != kind:
+                    raise WorkspaceError("kind_mismatch")
                 if row["policy"] == "protected":
                     _refuse_recreated(row, places, confirmed=confirm_recreated)
                 relink = row
@@ -2030,7 +2127,6 @@ class WorkspaceService:
                         source=source,
                         layout=layout,
                         identity=inherited,
-                        face_dir=face_dir,
                         command_id=command_id,
                         kind=kind,
                     ),
@@ -2054,7 +2150,6 @@ class WorkspaceService:
                 source=source,
                 layout=layout,
                 identity=identity,
-                face_dir=face_dir,
                 command_id=command_id,
                 kind=kind,
             ),
@@ -2100,7 +2195,11 @@ class WorkspaceService:
         """Point a registration whose folder no longer resolves at the folder made again at its
         path (a restore, a fresh clone, a copy back). A protected row stays protected; an
         ordinary one drops to `existing_readonly`, so the owner trusts the new folder again; a
-        folder that shares a protected row's identity (`inherit`) becomes protected."""
+        folder that shares a protected row's identity (`inherit`) becomes protected.
+
+        Chats would load the new folder's hooks and settings, so at every policy the row stops
+        being the selected one and counts as `opened`: `select` asks before it is chosen again.
+        The policy revision always moves, so a trust page read before this is stale."""
         result: dict[str, WorkspaceRow] = {}
 
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
@@ -2112,11 +2211,11 @@ class WorkspaceService:
                 raise WorkspaceError("unknown_workspace")
             if current["physical_id"] == root.physical_id:
                 result["row"] = current  # another call re-pointed it already
-                return None
+                return current  # None would delete the registration
             others = [row for row in rows if row["workspace_id"] != workspace_id]
             for other in others:
                 if other["physical_id"] == root.physical_id or other["canonical_key"] == root.key:
-                    raise WorkspaceError("case_collision", display=other["display_root"])
+                    raise self._collision(other)
             if current["policy"] == "protected":
                 self.refuse_protected_overlap(
                     root.key, places=self._places_in(rows, places), skip=workspace_id
@@ -2137,8 +2236,10 @@ class WorkspaceService:
                 display_root=root.display,
                 identity=_identity_json(replace(identity, inherits_from=inherits_from)),
                 policy=policy,
-                policy_revision=current["policy_revision"] + int(policy != current["policy"]),
+                policy_revision=current["policy_revision"] + 1,
                 revision=current["revision"] + 1,
+                source="opened",
+                active=0,
                 updated_at=_now(),
             )
             result["row"] = row
@@ -2153,7 +2254,8 @@ class WorkspaceService:
         A name the user never customised — still the old root's own basename — follows
         the move to the new one, the same way a fresh registration derives a name; any other
         name stays. A protected row is held back only by another protected row: its protection
-        follows the folder.
+        follows the folder. A recorded Git folder inside the old root moves with it here, since
+        a project where Bots work is never read with Git again (`_refresh_identity`).
         """
         places = self.protected_places()  # read before the transaction
         result: dict[str, WorkspaceRow] = {}
@@ -2164,7 +2266,7 @@ class WorkspaceService:
             others = [row for row in rows if row["workspace_id"] != workspace_id]
             for other in others:
                 if other["canonical_key"] == root.key:
-                    raise WorkspaceError("case_collision", display=other["display_root"])
+                    raise self._collision(other)
             if current["policy"] == "protected":
                 self.refuse_protected_overlap(
                     root.key, places=self._places_in(rows, places), skip=workspace_id
@@ -2175,9 +2277,15 @@ class WorkspaceService:
             name = row["name"]
             if name == Path(current["display_root"]).name:
                 name = Path(root.display).name or root.display
+            identity, old_key = _identity_of(current), current["canonical_key"]
+            common = identity.git_common_dir
+            if common is not None and _under(common, old_key):
+                inside = common[len(old_key) :].lstrip(os.sep)
+                identity = replace(identity, git_common_dir=os.path.join(root.key, inside))
             row.update(
                 canonical_key=root.key,
                 display_root=root.display,
+                identity=_identity_json(identity),
                 name=name,
                 revision=current["revision"] + 1,
                 updated_at=_now(),
@@ -2330,6 +2438,9 @@ class WorkspaceService:
         def changed(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
             if current is None:
                 raise WorkspaceError("unknown_workspace")
+            if current["physical_id"] != root.physical_id:
+                result["row"] = current  # re-pointed meanwhile: what was read is another folder's
+                return current
             row = dict(current)
             row["identity"] = _identity_json(recorded(_identity_of(current)))
             row["updated_at"] = _now()
@@ -2457,8 +2568,6 @@ class WorkspaceService:
                 workspace = self._refresh_identity(workspace, root)
         return workspace
 
-    # --- selection and the active workspace -----------------------------------------------
-
     def select(
         self,
         command_id: str,
@@ -2481,12 +2590,14 @@ class WorkspaceService:
         is not chosen (`refuse_protected_overlap`, with its bounded search): chats there could
         edit the protected vault's files.
         """
+        physical_id = None
         if workspace_id is not None:
             row = self._store.get_workspace(workspace_id)
             if row is None:
                 raise WorkspaceError("unknown_workspace")
             if row["kind"] != "vault":
                 raise WorkspaceError("vault_required")
+            physical_id = row["physical_id"]
             if row["source"] == "opened" and row["policy"] != "ordinary":
                 inspection = self.inspect_policy(workspace_id)
                 if not inspection.root_available:
@@ -2502,7 +2613,8 @@ class WorkspaceService:
                 )
         if before_commit is not None:
             before_commit()
-        self._store.select_workspace(workspace_id)
+        if not self._store.select_workspace(workspace_id, physical_id):
+            raise WorkspaceError("stale_revision")
 
     def selected_id(self) -> str | None:
         return next(
@@ -2555,7 +2667,8 @@ class WorkspaceService:
         )
 
     def _environment_workspace(self, override: str, rows: list[WorkspaceRow]) -> Workspace | None:
-        """`VIKI_VAULT` runs criteria 1 and 3–5; its result is never persisted."""
+        """`VIKI_VAULT` runs criteria 1 and 3–5. A folder it names is never registered; one that is
+        registered and moved is reattached, as opening it does."""
         try:
             root = canonical_root(override, deny=self.deny())
         except WorkspaceError as exc:
@@ -2567,18 +2680,32 @@ class WorkspaceService:
                     logger.warning("VIKI_VAULT ignored: pending_bootstrap")
                     return None
                 if row["physical_id"] != root.physical_id:
-                    logger.warning("VIKI_VAULT ignored: case_collision")
+                    logger.warning("VIKI_VAULT ignored: %s", self._collision(row).code)
                     return None
                 if row["kind"] == "code":
                     logger.warning("VIKI_VAULT ignored: code_root")
                     return None
+                if row["canonical_key"] != root.key or row["display_root"] != root.display:
+                    searched = self._search_verdict(root, rows, self.protected_places(rows), ())
+                    try:
+                        if searched is not None:
+                            raise searched
+                        row = self._reattach(row["workspace_id"], root)
+                    except (WorkspaceError, StateError) as exc:  # an unfinished save freezes rows
+                        logger.warning("VIKI_VAULT ignored: %s", exc.code)
+                        return None
                 return _to_workspace(row)
         identity = probe_identity(root, git_available=self._git_available())
         protected = [row for row in rows if row["policy"] == "protected"]
         try:
-            self.refuse_protected_overlap(root.key, places=self.protected_places(rows))
-        except WorkspaceError:
-            logger.warning("VIKI_VAULT ignored: protected_overlap")
+            self.refuse_protected_overlap(
+                root.key,
+                physical_id=root.physical_id,
+                search=Path(root.display),
+                places=self.protected_places(rows),
+            )
+        except WorkspaceError as exc:
+            logger.warning("VIKI_VAULT ignored: %s", exc.code)
             return None
         policy: PolicyKind = "existing_readonly"
         inherits = None

@@ -23,7 +23,9 @@ export function AgentChip({
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const alternatives = CHAT_AGENTS.filter((value) => value !== agent);
-  const detail = continuationBlocked ?? (carriesContext ? t("chat.agent.continue_detail") : "");
+  const detail = (other: ChatAgent) =>
+    continuationBlocked ??
+    (carriesContext ? tf("chat.agent.continue_detail", { agent: agentLabel(other) }) : "");
   return (
     <Dropdown.Root open={open} onOpenChange={setOpen}>
       <Dropdown.Trigger
@@ -77,7 +79,7 @@ export function AgentChip({
                       ? t(`chat.agent.continue.${other}`)
                       : tf("chat.agent.new", { agent: agentLabel(other) })}
                   </span>
-                  {detail && <span className="d chip-model-desc">{detail}</span>}
+                  {detail(other) && <span className="d chip-model-desc">{detail(other)}</span>}
                 </span>
               </Dropdown.Item>
             ))

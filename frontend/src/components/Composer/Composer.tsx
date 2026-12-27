@@ -12,12 +12,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { tf } from "../../i18n/t";
 import type { Command, ModelOption } from "../../protocol";
-import type { ChatAgent } from "../../state/chatAgents";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { trimTrailingNewlines } from "../../state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "../../state/excerptApi";
 import { DictationStrip, MicButton } from "../../voice/DictationControls";
@@ -33,7 +35,9 @@ import type { McpStart } from "../Mcp/McpSetup";
 import { ComposerBeam } from "./ComposerBeam";
 import { ExcerptChips } from "./ExcerptChips";
 import { isComposingKeydown } from "./ime";
+import { MentionMenu } from "./MentionMenu";
 import { ModelChip } from "./ModelChip";
+import { type Mention, type MentionAgent, mentionAt, mentionMatches } from "./mention";
 import type { ChipNote } from "./modelChoice";
 import { SlashMenu } from "./SlashMenu";
 import { type SkillSource, useSlashSkills } from "./useSlashSkills";
@@ -41,7 +45,7 @@ import "./Composer.css";
 
 /** The characters a Japanese keyboard can produce where the user meant to start a command. */
 const SLASH_PREFIXES = ["/", "／", "・"];
-/** The prefixes that make the text a command on send; "・" only starts a bullet there. */
+/** The prefixes a command's text is held back by while a reply runs; "・" only starts a bullet. */
 const COMMAND_PREFIXES = ["/", "／"];
 
 export type ComposerActivity = { state: ActivityState; label: string; since?: number };
@@ -58,6 +62,8 @@ interface HandsFreeFinal {
   text: string;
   serial: number;
   editorKey: string | undefined;
+  /** The box held text of its own before the words landed. */
+  mixed: boolean;
 }
 
 export interface ComposerProps {
@@ -113,6 +119,15 @@ export interface ComposerProps {
   /** Filtered CLI commands or a provider-specific skill lookup for the slash menu. */
   commands?: readonly Command[];
   skillSource?: SkillSource | undefined;
+  /** The agents `@` offers, in a chat that can hand work over; `onMenu` says whether the menu is
+   * up, so the caller can read an account only then. */
+  handOver?:
+    | {
+        own: ChatAgent;
+        agents: readonly MentionAgent[];
+        onMenu?: (open: boolean) => void;
+      }
+    | undefined;
   /** Rendered first inside `.composer-actions`, ahead of `mcpControl`. Omitted, nothing renders
    * here. */
   recipient?: ReactNode;
@@ -207,7 +222,24 @@ function startsWithCommand(text: string, commands: readonly Command[] | undefine
   const prefix = COMMAND_PREFIXES.find((candidate) => text.startsWith(candidate));
   if (prefix === undefined) return false;
   const token = text.slice(prefix.length).split(/\s/)[0];
-  return commands?.some((command) => command.name === token) === true;
+  if (token === undefined) return false;
+  return (
+    commands?.some((command) => command.name === token || command.aliases?.includes(token)) === true
+  );
+}
+
+/** `after` is `before` with text added. What is added is cut to what still fits in `max`, so
+ * the words already in the box stay whole. */
+function fitAddition(before: string, after: string, max: number): string {
+  // Text added at the end is found by the start, text added inside by the words after it.
+  let tail = 0;
+  if (!after.startsWith(before))
+    while (tail < before.length && before.at(-1 - tail) === after.at(-1 - tail)) tail += 1;
+  const at = before.length - tail;
+  let end = at + Math.max(0, max - before.length);
+  // An emoji is two units: a cut between them would leave half of one.
+  if (end > at && end < after.length && /[\ud800-\udbff]/.test(after.charAt(end - 1))) end -= 1;
+  return before.slice(0, at) + after.slice(at, end) + before.slice(at);
 }
 
 /** The working line's clock: mounted only once `since` is known, ticks itself once a second
@@ -262,6 +294,7 @@ export function Composer({
   lastPrompt,
   commands,
   skillSource,
+  handOver,
   recipient,
   suggestions,
   agentControl,
@@ -313,11 +346,22 @@ export function Composer({
   // Why a blocked Enter did nothing. Cleared by the next edit, or whenever `running` or
   // `submitDisabled` changes.
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null);
+  // Set while `maxLength` has just cut added text. `cutting` marks the edit that did the cut, so
+  // that edit keeps the line and the next one drops it.
+  const [cut, setCut] = useState(false);
+  const cutting = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const positionMenuRef = useRef<(() => void) | null>(null);
   // Set right before a programmatic setText (draft or recall) so the layout effect below
   // knows to focus the box and move the caret once the new value has committed to the DOM.
   const caretToEndRef = useRef(false);
+  const pendingCaretRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    textareaRef.current?.setSelectionRange(caret, caret);
+  });
 
   // Dictation runs only under the provider; without one the hook idles and the inert
   // glyph stays. It edits the draft through setText alone, so it cannot send a turn.
@@ -344,21 +388,48 @@ export function Composer({
     text,
     // A dictated final is an edit: a send still in flight must not clear the box over it.
     setText: (next, start, end) => {
+      const before = editSerial.current;
       editSerial.current += 1;
-      if (handsFreeCaptureRef.current) {
-        handsFreeFinalRef.current = { text: next, serial: editSerial.current, editorKey };
+      const over = maxLength !== undefined && next.length > maxLength;
+      const fitted = over ? fitAddition(text, next, maxLength) : next;
+      if (over) {
+        cutting.current = fitted !== text;
+        setCut(true);
       }
-      setText(next, start, end);
+      if (handsFreeCaptureRef.current) {
+        // Cut words are never sent unseen: the stale serial makes hands-free refuse them.
+        const serial = over ? -1 : editSerial.current;
+        const prior = handsFreeFinalRef.current;
+        const mixed = prior ? prior.mixed || prior.serial !== before : text.trim() !== "";
+        handsFreeFinalRef.current = { text: fitted, serial, editorKey, mixed };
+      }
+      setText(
+        fitted,
+        Math.min(start ?? fitted.length, fitted.length),
+        Math.min(end ?? fitted.length, fitted.length),
+      );
     },
     caret: () => textareaRef.current?.selectionEnd ?? text.length,
     composing: () => composingRef.current,
     focusBox: (caret) => {
+      // The words can arrive while the user types in another field, such as a commit message.
+      const held = document.activeElement;
+      if (
+        held !== textareaRef.current &&
+        held?.closest("input, textarea, select, [contenteditable]")
+      )
+        return;
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(caret, caret);
     },
     endOnFinal: Boolean(handsFree?.active),
     onCaptureDone: () => {
       if (handsFreeCaptureRef.current) handsFreeDoneRef.current = true;
+    },
+    onStartFailed: () => {
+      if (!handsFreeCaptureRef.current) return;
+      handsFreeCaptureRef.current = false;
+      handsFree?.dispatch({ type: "captureFailed" });
     },
     onTranscribing: (on) => handsFree?.transcribing?.(on),
   });
@@ -372,6 +443,10 @@ export function Composer({
     const bridge = handsFree;
     if (!bridge) return;
     const hasContent = text.trim() !== "" || hasAttachments;
+    if (lastFinal.mixed) {
+      bridge.dispatch({ type: "sendRefused", draft: true });
+      return;
+    }
     const blocked =
       composingRef.current ||
       editSerial.current !== lastFinal.serial ||
@@ -426,15 +501,17 @@ export function Composer({
   // The capture's own outcome, read off `dictation.phase` going back to idle: a composition still
   // holding the final counts as heard (the open issue this freezes: captureDone then sendRefused,
   // once the composition commits too late to send), a landed final attempts the send, and no final
-  // at all is reported empty. A deliberate exit (Escape) clears the ref first, so that outcome is
-  // never reported (the reducer ignores these events once it is off, but the Composer test checks
-  // the dispatch mock directly).
+  // at all is reported failed when dictation says why it stopped, else empty. "unavailable" turning
+  // idle is only a status read. A deliberate exit (Escape, Cancel) clears the ref first, so that
+  // outcome is never reported (the reducer ignores these events once it is off, but the Composer
+  // test checks the dispatch mock directly).
   const handsFreePrevPhaseRef = useRef(dictation.phase);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the phase transition itself should fire this; the body reads handsFree and attemptHandsFreeSend fresh off the render it runs in.
   useEffect(() => {
     const previous = handsFreePrevPhaseRef.current;
     handsFreePrevPhaseRef.current = dictation.phase;
-    if (!handsFreeCaptureRef.current || dictation.phase !== "idle" || previous === "idle") return;
+    if (!handsFreeCaptureRef.current || dictation.phase !== "idle") return;
+    if (previous === "idle" || previous === "unavailable") return;
     handsFreeCaptureRef.current = false;
     const bridge = handsFree;
     if (!bridge) return;
@@ -455,7 +532,7 @@ export function Composer({
     const lastFinal = handsFreeFinalRef.current;
     handsFreeFinalRef.current = null;
     if (lastFinal === null) {
-      bridge.dispatch({ type: "captureEmpty" });
+      bridge.dispatch({ type: dictation.notice === null ? "captureEmpty" : "captureFailed" });
       return;
     }
     bridge.dispatch({ type: "captureDone" });
@@ -463,8 +540,9 @@ export function Composer({
   }, [dictation.phase]);
 
   // The loop's `listening` edge starts one toggled capture (voice/handsFree.ts owns when
-  // `listening` is true; this only opens the mic once per rising edge, and only once dictation
-  // itself is ready, so no call races the status fetch `useDictation` kicks off on mount). This
+  // `listening` is true; this only opens the mic once per rising edge, once the capture before it
+  // has closed). A box still "unavailable" reads the status again first: Enter found dictation
+  // ready, so an install finished since this box's own read, or that read failed. This
   // runs after the outcome effect above, so the capture it just started is never read as the
   // outcome of this same render's idle phase. Its falling edge with that capture still open is the
   // mode ending some other way than this box's Esc (the strip's End, the toggle, a hidden window,
@@ -482,7 +560,8 @@ export function Composer({
       }
       return;
     }
-    if (handsFreeWasListeningRef.current || dictation.phase !== "idle") return;
+    if (handsFreeWasListeningRef.current) return;
+    if (dictation.phase !== "idle" && dictation.phase !== "unavailable") return;
     handsFreeWasListeningRef.current = true;
     handsFreeCaptureRef.current = true;
     handsFreeDoneRef.current = false;
@@ -499,9 +578,36 @@ export function Composer({
     Boolean(commands?.length || skillSource) &&
     isComposingSlashToken(text) &&
     text !== closedSlashText;
+  const [slashList, setSlashList] = useState<{ id: string; activeId: string }>();
   const skills = useSlashSkills(skillSource, slashMenuOpen);
   const loadingSkills = slashMenuOpen && Boolean(skillSource) && skills === undefined;
   const hasModels = Boolean(models && models.length > 0);
+
+  // Only typing opens the `@` menu: not a paste, an undo, a restored draft or a moved caret.
+  const [mention, setMention] = useState<(Mention & { editor: string | undefined }) | null>(null);
+  const [activeMention, setActiveMention] = useState<string>();
+  const mentionMenuId = useId();
+  const mentionRows =
+    focused &&
+    handOver &&
+    mention &&
+    mention.editor === editorKey &&
+    text.slice(mention.start, mention.end) === mention.typed
+      ? handOver.agents.filter((row) => mentionMatches(agentLabel(row.agent), mention.typed))
+      : [];
+  const mentionOpen = mentionRows.length > 0;
+  const openList = mentionOpen
+    ? { id: mentionMenuId, activeId: activeMention }
+    : (suggestions ?? (slashMenuOpen ? slashList : undefined));
+  const onMentionMenuRef = useRef(handOver?.onMenu);
+  onMentionMenuRef.current = handOver?.onMenu;
+  // What was typed, not what matches: the account read can be what brings a row in.
+  const mentioning = Boolean(focused && handOver && mention);
+  useEffect(() => {
+    if (!mentioning) return;
+    onMentionMenuRef.current?.(true);
+    return () => onMentionMenuRef.current?.(false);
+  }, [mentioning]);
 
   // Send waits for every chip to be `fresh`, and a command cannot carry an excerpt.
   const [chipsFresh, setChipsFresh] = useState(false);
@@ -557,6 +663,8 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: must rerun on every text change; the body clears the notice unconditionally, it never reads `text` itself.
   useEffect(() => {
     setBlockedNotice(null);
+    setCut(cutting.current);
+    cutting.current = false;
   }, [text]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the body clears the notice unconditionally on any change to either flag; it never reads them itself.
@@ -637,7 +745,7 @@ export function Composer({
         )
           continue;
         let height = child.offsetHeight;
-        if (child.matches(".draft-recovery, .local-drafts")) {
+        if (child.matches(".draft-recovery")) {
           height =
             (child.querySelector<HTMLElement>(":scope > summary")?.offsetHeight ?? 0) +
             px(style.paddingTop) +
@@ -659,7 +767,7 @@ export function Composer({
         : maximum;
       const free = Math.max(0, budget - core - fixed);
       const bodies = slot.querySelectorAll<HTMLElement>(
-        ":scope > .draft-recovery[open], :scope > .local-drafts[open], :scope > .draft-conflict > pre",
+        ":scope > .draft-recovery[open], :scope > .draft-conflict > pre",
       );
       const count = Array.from(bodies).filter(
         (body) => body.offsetHeight > 0 && getComputedStyle(body).display !== "none",
@@ -715,7 +823,7 @@ export function Composer({
       const panelFocused =
         focus instanceof Element &&
         slot?.contains(focus) &&
-        focus.closest(".draft-recovery, .local-drafts, .draft-conflict");
+        focus.closest(".draft-recovery, .draft-conflict");
       if (followBottom && slot && !panelFocused) {
         slot.scrollTop = slot.scrollHeight;
         // A late status row can grow below the focused field after the browser exposed it.
@@ -750,7 +858,6 @@ export function Composer({
               if (prior?.width !== size.width || prior?.height !== size.height) changed = true;
               sizes.set(entry.target, size);
             }
-            // Ignore unchanged dimensions and the textarea's own height notifications.
             if (changed) update();
           });
     const conversation = el.closest(".conversation");
@@ -807,7 +914,7 @@ export function Composer({
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (!slashMenuOpen || !el) return;
+    if (!(slashMenuOpen || mentionOpen) || !el) return;
     const input = el.closest<HTMLElement>(".composer");
     const slot = el.closest<HTMLElement>(".composer-slot");
     const conversation = slot?.closest<HTMLElement>(".conversation");
@@ -851,7 +958,13 @@ export function Composer({
       slot.removeEventListener("scroll", position);
       conversation.removeEventListener("scroll", position);
     };
-  }, [slashMenuOpen]);
+  }, [slashMenuOpen, mentionOpen]);
+
+  /** For the buttons that go away or disable themselves when pressed: the focus would drop to the
+   * page, and the next words typed with it. */
+  function focusBox(): void {
+    textareaRef.current?.focus();
+  }
 
   // One line for each cause, in the order attemptSend checks them; sending.current alone (the
   // in-flight `pending` note) gets no notice of its own — that note already shows.
@@ -893,7 +1006,31 @@ export function Composer({
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>): void {
     editSerial.current += 1;
     setClosedSlashText(null);
-    setText(event.target.value, event.target.selectionStart, event.target.selectionEnd);
+    const { value: next, selectionStart, selectionEnd } = event.target;
+    const { inputType } = event.nativeEvent as InputEvent;
+    const found = /^(insertFrom|history)/.test(inputType ?? "")
+      ? null
+      : mentionAt(next, selectionStart);
+    setMention(found && { ...found, editor: editorKey });
+    setText(next, selectionStart, selectionEnd);
+  }
+
+  // The picked name takes the place of what was typed, as typing would, so that one undo takes it
+  // back. Without `insertText` (no browser engine) the text is set.
+  function handleMentionPick(agent: ChatAgent): void {
+    const el = textareaRef.current;
+    if (!el || !mention) return;
+    const spaced = text[mention.end] === " ";
+    const insert = `@${agentLabel(agent)}${spaced ? "" : " "}`;
+    const caret = mention.start + insert.length + (spaced ? 1 : 0);
+    setMention(null);
+    el.focus();
+    el.setSelectionRange(mention.start, mention.end);
+    if (!document.execCommand?.("insertText", false, insert)) {
+      editSerial.current += 1;
+      setText(text.slice(0, mention.start) + insert + text.slice(mention.end), caret);
+      pendingCaretRef.current = caret;
+    } else if (spaced) el.setSelectionRange(caret, caret);
   }
 
   // The only rewrite of the user's own words: the prefix and the token they were filtering on
@@ -923,8 +1060,8 @@ export function Composer({
       return;
     }
     // No `slashMenuOpen` guard here: when the menu is open and wants this key, SlashMenu's own
-    // capture-phase listener already stopped it from reaching this handler at all (see the
-    // docstring above) — so whatever arrives here is this box's to read, menu or no menu.
+    // capture-phase listener already stopped it from reaching this handler at all — so whatever
+    // arrives here is this box's to read, menu or no menu.
     if (event.key === "Enter" && !event.shiftKey) {
       if (isComposingEvent(event)) return; // the IME's own Enter closes its candidate window
       event.preventDefault();
@@ -932,14 +1069,13 @@ export function Composer({
       return;
     }
     if (event.key === "Escape") {
-      if (isComposingEvent(event)) return;
+      // One press does one thing: a held key that closed a dialog must not go on to stop the reply.
+      if (isComposingEvent(event) || event.repeat) return;
       if (handsFree?.active) {
         // The first Esc leaves hands-free; it never stops the running turn. Marked
         // handled, so the window's own Esc listeners leave it alone.
         event.preventDefault();
-        handsFreeCaptureRef.current = false;
-        if (dictating) dictationControls.cancel();
-        handsFree.dispatch({ type: "exit", reason: "esc" });
+        leaveHandsFree();
         return;
       }
       if (dictating) dictationControls.cancel();
@@ -961,6 +1097,13 @@ export function Composer({
     }
   }
 
+  /** Esc's and the dictation strip's Cancel: the capture closes and the mode ends quietly. */
+  function leaveHandsFree(): void {
+    handsFreeCaptureRef.current = false;
+    if (dictating) dictationControls.cancel();
+    handsFree?.dispatch({ type: "exit", reason: "esc" });
+  }
+
   // With the loop on but not listening, the mic opens no capture of its own: a press is the loop's
   // `micPressed` (an interrupt while it speaks, ignored otherwise), and the listening edge above
   // opens the capture.
@@ -974,7 +1117,19 @@ export function Composer({
         : dictationControls;
 
   return (
-    <div className="composer-wrap" data-activity={presence.state}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the picker is the keyboard way in.
+    <div
+      className="composer-wrap"
+      data-activity={presence.state}
+      onDragOver={(event) => {
+        if (onFiles && event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!onFiles || event.dataTransfer.files.length === 0) return;
+        event.preventDefault();
+        onFiles(Array.from(event.dataTransfer.files), "drop");
+      }}
+    >
       {attachmentStrip}
       {showChips && excerpts && onExcerptsChange && excerptApi && excerptWorkspaceId ? (
         <ExcerptChips
@@ -1014,6 +1169,17 @@ export function Composer({
           query={text.slice(1)}
           onPick={handleSlashPick}
           onClose={handleSlashClose}
+          onActive={setSlashList}
+        />
+      )}
+      {mentionOpen && (
+        <MentionMenu
+          id={mentionMenuId}
+          own={handOver?.own}
+          agents={mentionRows}
+          onPick={handleMentionPick}
+          onClose={() => setMention(null)}
+          onActive={setActiveMention}
         />
       )}
       {blockedNotice ? (
@@ -1021,7 +1187,19 @@ export function Composer({
           {blockedNotice}
         </div>
       ) : null}
-      {dictationApi ? <DictationStrip view={dictation} controls={dictationControls} /> : null}
+      {cut && maxLength !== undefined ? (
+        <div className="composer-blocked jp" role="status">
+          {tf("shell.message_cut", { max: maxLength.toLocaleString("en-US") })}
+        </div>
+      ) : null}
+      {dictationApi ? (
+        <DictationStrip
+          view={dictation}
+          controls={
+            handsFree?.active ? { ...dictationControls, cancel: leaveHandsFree } : dictationControls
+          }
+        />
+      ) : null}
       <div
         className={
           quietWhenIdle && presence.state === "idle"
@@ -1067,14 +1245,6 @@ export function Composer({
             // A short pane can scroll outside the slot; expose the whole focused control.
             event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
           }}
-          onDragOver={(event) => {
-            if (onFiles && event.dataTransfer.types.includes("Files")) event.preventDefault();
-          }}
-          onDrop={(event) => {
-            if (!onFiles || event.dataTransfer.files.length === 0) return;
-            event.preventDefault();
-            onFiles(Array.from(event.dataTransfer.files), "drop");
-          }}
         >
           {attachmentControl ?? (
             <svg
@@ -1089,15 +1259,25 @@ export function Composer({
           )}
           <textarea
             ref={textareaRef}
-            aria-autocomplete={suggestions ? "list" : undefined}
-            aria-controls={suggestions?.id}
-            aria-activedescendant={suggestions?.activeId}
+            aria-autocomplete={openList ? "list" : undefined}
+            aria-controls={openList?.id}
+            aria-activedescendant={openList?.activeId}
             className={`composer-box jp${sendingText !== undefined && trimTrailingNewlines(text) === sendingText ? " sending" : ""}`}
             rows={1}
             maxLength={maxLength}
             value={text}
             onChange={handleChange}
             onPaste={(event) => {
+              if (maxLength !== undefined) {
+                const pasted = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                const room = maxLength - text.length + (selectionEnd - selectionStart);
+                if (pasted.length > Math.max(0, room)) {
+                  // A full box takes nothing, so no edit follows to carry the mark.
+                  cutting.current = room > 0;
+                  setCut(true);
+                }
+              }
               if (!onFiles || event.clipboardData.files.length === 0) return;
               // Text beside the file is the user's paste: let the browser place it, and skip
               // the file handoff, or a normal copy-paste would swallow the text as a file.
@@ -1105,9 +1285,14 @@ export function Composer({
               event.preventDefault();
               onFiles(Array.from(event.clipboardData.files), "paste");
             }}
-            onSelect={(event) =>
-              onSelection?.(event.currentTarget.selectionStart, event.currentTarget.selectionEnd)
-            }
+            onSelect={(event) => {
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              // A caret that leaves the word closes the menu.
+              setMention((now) =>
+                now && (selectionStart !== now.end || selectionEnd !== now.end) ? null : now,
+              );
+              onSelection?.(selectionStart, selectionEnd);
+            }}
             onKeyDown={handleKeyDown}
             onCompositionStart={() => {
               composingRef.current = true;
@@ -1174,7 +1359,10 @@ export function Composer({
                     aria-label="Steer"
                     title="Send this message to the agent working on the current reply."
                     disabled={steerDisabled}
-                    onClick={() => void attemptSend()}
+                    onClick={() => {
+                      focusBox();
+                      void attemptSend();
+                    }}
                   >
                     <svg
                       className="ico"
@@ -1193,7 +1381,10 @@ export function Composer({
                   className="composer-stop"
                   aria-label="Stop"
                   title="Stops the reply. Agents running in the background keep going."
-                  onClick={onStop}
+                  onClick={() => {
+                    focusBox();
+                    onStop();
+                  }}
                 >
                   <span className="composer-stop-dot" aria-hidden="true" />
                   Stop
@@ -1206,7 +1397,10 @@ export function Composer({
                 className="composer-submit"
                 aria-label={sendLabel ?? "Send"}
                 disabled={pending || sendDisabled}
-                onClick={() => void attemptSend()}
+                onClick={() => {
+                  focusBox();
+                  void attemptSend();
+                }}
               >
                 <svg
                   className="ico"

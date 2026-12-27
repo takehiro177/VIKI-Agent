@@ -173,8 +173,9 @@ Where you set them:
   that signing in creates it. An account added since VIKI Agent started says it is not in use
   until VIKI Agent restarts.
 - **Settings › Vault › Claude account per vault**, a project's **Settings** tab (**Claude account**), **Bot settings › Claude
-  account** and the account select beside a new chat's message box appear only while this launch
-  runs at least one account besides the default. Choosing Default for a folder or a Bot removes
+  account** and the account select beside a new chat's message box appear while this launch
+  runs at least one account besides the default. Without one, each appears only where the stored
+  pick names an account that is gone. Choosing Default for a folder or a Bot removes
   its pick; a Bot without a pick follows its folder's. A new chat's select starts at "Use the
   folder's or Bot's choice", which sends nothing; any other choice is saved with that chat's
   preferences before it starts. A pick naming an account that is gone shows as "An account that
@@ -194,6 +195,9 @@ Which account a chat runs on:
   to clear any override from the previous attempt.
 - **A removed account:** a choice or pick naming an account that is not in this launch's list
   refuses the start with "This chat's Claude account is no longer set up." and starts no process.
+  No pick changes by itself: choose another account where the pick was made.
+- **A signed-out account:** the chat's error card names the account, and its **Sign in** button
+  signs in that one. A plain `claude auth login` in a terminal reaches only the default account.
 
 Claude Code gets the account only as `CLAUDE_CONFIG_DIR` in that process's environment, with the
 same command line; the default account leaves the environment as it is. The chat list,
@@ -244,6 +248,10 @@ When Claude Code updates to a newer 2.x version, you can continue an existing Bo
 chat. The next time Claude Code starts for that chat, VIKI Agent checks the profile against
 the new version and what Claude Code reports at startup. If the new version cannot run the
 profile, the chat tells you before sending your message. A new chat uses the current version.
+
+A chat made on a version VIKI Agent was not tested with continues on a tested one when its
+transcript shows that it last ran on that version or an older one. After a downgrade, or if the
+chat was never sent, start a new chat.
 
 Settings › Providers flags a version older than the tested range.
 

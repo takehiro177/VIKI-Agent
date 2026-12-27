@@ -19,7 +19,11 @@ export function PaneTree({ root, renderGroup, onResize }: PaneTreeProps): ReactN
   return <SplitView split={root} renderGroup={renderGroup} onResize={onResize} />;
 }
 
-type Preview = { index: number; px: number } | null;
+/** The dragged pair by its two panes, so a pane that closes during the drag ends the preview. */
+type Preview = { pair: string; px: number } | null;
+
+const pairOf = (split: PaneSplit, index: number) =>
+  `${split.children[index]?.id}:${split.children[index + 1]?.id}`;
 
 function SplitView({
   split,
@@ -29,7 +33,9 @@ function SplitView({
   const axis: "width" | "height" = split.dir === "row" ? "width" : "height";
   const [node, setNode] = useState<HTMLDivElement | null>(null);
   const [totalPx, setTotalPx] = useState<number | null>(null);
-  const [preview, setPreview] = useState<Preview>(null);
+  const [held, setPreview] = useState<Preview>(null);
+  const at = held ? split.children.findIndex((_, index) => pairOf(split, index) === held.pair) : -1;
+  const preview = held && at >= 0 ? { index: at, px: held.px } : null;
 
   useLayoutEffect(() => {
     setTotalPx(null);
@@ -100,7 +106,8 @@ function SplitView({
             min={floors[index] ?? 0}
             max={pairPx - (floors[index + 1] ?? 0)}
             defaultValue={pairPx / 2}
-            onPreview={(px) => setPreview({ index, px })}
+            onPreview={(px) => setPreview({ pair: pairOf(split, index), px })}
+            onCancel={() => setPreview(null)}
             onCommit={(px) => commit(index, px)}
           />
         </div>,

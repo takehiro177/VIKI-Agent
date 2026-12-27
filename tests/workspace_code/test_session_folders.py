@@ -82,9 +82,6 @@ def _chats(
     return manager, drivers, spaces
 
 
-# --- the spawn ----------------------------------------------------------------------------------
-
-
 async def test_ticked_folder_reaches_the_argv(tmp_path: Path) -> None:
     ticked: list[str] = []
     manager, drivers, spaces = _chats(tmp_path, ticked)
@@ -262,12 +259,9 @@ def test_create_app_fences_the_bot_copy_area_out_of_the_shared_folders(
     launches, snapshot, display, folder = _first_chat_with_a_shared_project(
         tmp_path, monkeypatch, area
     )
-    assert folder != "" and Path(folder).parent == area  # the folder is made, and still refused
+    assert folder != "" and Path(folder).parent == area
     assert [launch.add_dirs for launch in launches] == [(display,)]
     assert snapshot["data"]["state"]["info"]["additional_folders"] == [display]
-
-
-# --- which folders ------------------------------------------------------------------------------
 
 
 async def test_folders_are_the_ticked_trusted_code_folders(env: Env) -> None:
@@ -311,9 +305,6 @@ async def test_a_stored_code_selection_launches_chat_only_and_adds_the_ticked_fo
     env.store.select_workspace(active)  # a code selection an earlier version stored
     assert await _roots(env, [ticked]).folders(SESSION) == (Path(env.display(ticked)),)
     assert env.store.get_session_root(SESSION) is None
-
-
-# --- a shared project's work-home folder --------------------------------------------------------
 
 
 async def test_a_ticked_root_is_followed_by_its_shared_folder(env: Env) -> None:
@@ -413,9 +404,6 @@ async def test_the_shared_folder_is_read_again_at_every_spawn_and_made_by_nothin
     await again.close()
 
 
-# --- a removed folder -----------------------------------------------------------------------------
-
-
 async def test_a_session_root_on_a_removed_folder_refuses_with_the_removal_text(env: Env) -> None:
     workspace_id = env.code()
     roots = _roots(env, [])
@@ -425,6 +413,6 @@ async def test_a_session_root_on_a_removed_folder_refuses_with_the_removal_text(
         await roots.resolve(SESSION)
     assert (refusal.value.code, refusal.value.message) == (
         "bad_request",
-        "This session's folder is not trusted, or was removed from VIKI Agent, so it can't "
-        "start. Trust it in Settings and send again, or start a new chat.",
+        "This session's folder is not trusted, or was removed from VIKI Agent, so it can't start. "
+        "Trust it on its page in Projects, then send again. If it was removed, start a new chat.",
     )

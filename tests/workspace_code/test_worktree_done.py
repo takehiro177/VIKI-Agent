@@ -25,11 +25,15 @@ from tests.workspace_code.test_worktree_sweep import (
     _branches,
     _vault_intact,
     _vault_moved_in,
+    baseline,
     bind_copy,
+    change_on_resolve,
+    change_settings,
     push_commit,
 )
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
 from viki_agent.code import worktrees
@@ -40,7 +44,9 @@ from viki_agent.storage import StateError
 
 
 async def _done(home: Home, worktree_id: str) -> Decision:
-    return await home.rig.service.done(worktree_id)
+    decision = await home.rig.service.done(worktree_id)
+    await deleted(home.rig.service)
+    return decision
 
 
 async def _refusal(home: Home, worktree_id: str) -> str:
@@ -72,9 +78,6 @@ async def _set_refusal(home: Home, worktree_id: str, **kwargs: Any) -> str:
     with pytest.raises(WorktreeError) as refused:
         await _set(home, worktree_id, **kwargs)
     return refused.value.code
-
-
-# --- set_detail -----------------------------------------------------------------------------
 
 
 @needs_git
@@ -156,7 +159,9 @@ async def test_set_detail_refuses_an_invalid_purpose_before_any_write(
     )
 
     view = _view(home, worktree.worktree_id)
-    assert (view.purpose, view.pinned) == ("kept", False)  # the pin did not land either
+    assert (view.purpose, view.pinned) == ("kept", False)
+    japanese = "決済\u3000画面の修正 \U0001f469\u200d\U0001f4bb"
+    assert (await _set(home, worktree.worktree_id, purpose=japanese)).purpose == japanese
     assert (await _set(home, worktree.worktree_id, purpose="x" * MAX_PURPOSE)).purpose == (
         "x" * MAX_PURPOSE
     )
@@ -245,9 +250,6 @@ async def test_set_detail_names_an_unreadable_store_unavailable(
     assert await _set_refusal(home, worktree.worktree_id, pinned=True) == "unavailable"
 
 
-# --- done: what it does ---------------------------------------------------------------------
-
-
 @needs_git
 async def test_done_removes_a_clean_tree_at_once_with_cleanup_off_and_its_scratch_and_branch(
     tmp_path: Path,
@@ -293,7 +295,7 @@ async def test_done_archives_a_tree_with_work_in_it_and_keeps_its_branch(
     assert archive != ""
     assert _git(home.rig.repo, "show", f"{archive}:a.txt") == "committed\n"
     assert "note.txt" not in _git(home.rig.repo, "ls-tree", "-r", "--name-only", archive)
-    assert "viki/proof-1" in _branches(home.rig)  # the branch stays with its commits
+    assert "viki/proof-1" in _branches(home.rig)
     if change == "unpushed":
         assert _git(home.rig.repo, "show", "viki/proof-1:a.txt") == "committed\n"
     assert not tree.exists() and not note.exists()
@@ -350,7 +352,7 @@ async def test_done_unregisters_a_tree_whose_folder_was_deleted_by_hand(tmp_path
 
     assert (decision.action, decision.reason) == ("remove", "missing")
     assert home.rig.state(worktree.worktree_id) == "removed"
-    assert "viki/proof-1" in _branches(home.rig)  # a gone folder's branch stays
+    assert "viki/proof-1" in _branches(home.rig)
 
 
 @needs_git
@@ -373,9 +375,6 @@ async def test_two_done_calls_at_once_finish_the_tree_once(tmp_path: Path) -> No
     assert home.rig.state(worktree.worktree_id) == "removed"
 
 
-# --- done: refusals -------------------------------------------------------------------------
-
-
 @needs_git
 async def test_done_refuses_a_pinned_tree_until_it_is_unpinned(tmp_path: Path) -> None:
     home = _home(tmp_path)
@@ -389,6 +388,16 @@ async def test_done_refuses_a_pinned_tree_until_it_is_unpinned(tmp_path: Path) -
     assert home.rig.state(worktree.worktree_id) == "ready"
     assert _archive(home.rig, worktree.worktree_id) == ""
     await _set(home, worktree.worktree_id, pinned=False)
+    assert (await _done(home, worktree.worktree_id)).action == "archive"
+
+
+@needs_git
+async def test_done_archives_a_tree_whose_changed_file_is_dated_1601(tmp_path: Path) -> None:
+    home = _home(tmp_path)
+    worktree = await home.make()
+    edited = Path(worktree.path) / "a.txt"
+    edited.write_text("edited\n", encoding="utf-8")
+    os.utime(edited, (-11_644_400_000, -11_644_400_000))  # Windows cannot convert such a time
     assert (await _done(home, worktree.worktree_id)).action == "archive"
 
 
@@ -435,9 +444,30 @@ async def test_done_refuses_a_row_the_app_does_not_manage(tmp_path: Path) -> Non
     (folder / "tree").mkdir()
     adopted = _insert(home.rig, folder / "tree", "tree", "adopted")
 
-    assert await _refusal(home, adopted) == "unknown"
+    assert await _refusal(home, adopted) == "adopted"
 
     assert (folder / "tree").is_dir() and home.rig.state(adopted) == "ready"
+
+
+@needs_git
+@pytest.mark.parametrize("when", ["before", "under-the-lease"])
+async def test_done_names_changed_git_settings_and_the_sweep_does_not_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    home = _home(tmp_path)
+    worktree = await home.make()
+    baseline(home.rig)
+    if when == "before":
+        change_settings(home.rig.repo)
+    else:
+        change_on_resolve(home.rig, monkeypatch, 2)  # 1: the folder's load, 2: the lease wait
+
+    assert await _refusal(home, worktree.worktree_id) == "git_settings_changed"
+
+    _unchanged(home, worktree)
+    decisions = await home.rig.service.sweep()
+    assert [(d.action, d.reason) for d in decisions] == [("keep", "unknown")]
+    _unchanged(home, worktree)
 
 
 @needs_git
@@ -482,7 +512,7 @@ async def test_done_refuses_a_tree_a_process_has_open(
     worktree = await home.make()
     monkeypatch.setattr(worktrees, "has_process_inside", lambda _tree: True)
 
-    assert await _refusal(home, worktree.worktree_id) == "worktree_in_use"
+    assert await _refusal(home, worktree.worktree_id) == "in_use"
 
     _unchanged(home, worktree)
     assert home.scratch("proof-1").is_dir()
@@ -500,7 +530,7 @@ async def test_done_refuses_while_the_folder_is_leased_elsewhere(
         assert await _refusal(home, worktree.worktree_id) == "worktree_busy"
 
     _unchanged(home, worktree)
-    assert (await _done(home, worktree.worktree_id)).action == "remove"  # and then it goes
+    assert (await _done(home, worktree.worktree_id)).action == "remove"
 
 
 @needs_git
@@ -532,9 +562,6 @@ async def test_done_keeps_a_tree_of_an_untrusted_folder(tmp_path: Path) -> None:
     assert await _refusal(home, worktree.worktree_id) == "trust_required"
 
     assert Path(worktree.path).is_dir() and home.rig.state(worktree.worktree_id) == "ready"
-
-
-# --- what an earlier act left beside the tree -----------------------------------------------
 
 
 def _reclaim_leftover(tree: Path, worktree_id: str) -> Path:
@@ -641,6 +668,7 @@ async def test_merge_cleanup_deletes_a_reclaim_leftover_before_it_renames_the_tr
     decision = await home.rig.service.finish_merged(worktree.worktree_id, Prs())
 
     assert decision.action == "remove", decision
+    await deleted(home.rig.service)
     assert not Path(worktree.path).exists() and not os.path.lexists(trash)
 
 
@@ -655,13 +683,10 @@ async def test_done_keeps_a_tree_whose_trash_name_is_taken_and_renames_nothing(
     taken = Path(worktree.path).parent / f".trash-{worktree.worktree_id}"
     taken.write_text("not a folder\n", encoding="utf-8")
 
-    assert await _refusal(home, worktree.worktree_id) == "worktree_in_use"
+    assert await _refusal(home, worktree.worktree_id) == "in_use"
 
     _unchanged(home, worktree)
     assert taken.read_text(encoding="utf-8") == "not a folder\n"
-
-
-# --- the merge proof (AC-9, AC-10) ----------------------------------------------------------
 
 
 @needs_git

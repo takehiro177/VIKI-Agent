@@ -83,7 +83,7 @@ TYPE_WORDS: Mapping[str, str] = {
     "decision_notes": "recorded decision that needs you",
     "bridge_stopped": "messaging bridge that stopped",
     "chat_waiting": "chat waiting for your answer",
-    "send_uncertain": "message that may not have reached Claude Code",
+    "send_uncertain": "message that may not have arrived",
     "mcp_context": "MCP server filling a chat's context",
     "code_look": "project with changes left uncommitted",
     "long_task_look": "second look at a finished long task",

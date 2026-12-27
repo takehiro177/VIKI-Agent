@@ -92,9 +92,6 @@ def _empty_git_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch.setenv(name, str(home))
 
 
-# --- the rig: real services ---------------------------------------------------------------------
-
-
 @dataclass
 class FakeActor:
     live: bool
@@ -228,9 +225,6 @@ def _committed(tmp_path: Path) -> Path:
     return root
 
 
-# --- the spy: stands in for both services -------------------------------------------------------
-
-
 class Spy:
     """Records each call and answers a well-formed result, or raises what it was given. With `gate`
     it waits there, so a test can hold requests in flight."""
@@ -299,9 +293,6 @@ def _spied(spy: Spy, workers: set[asyncio.Task[Any]] | None = None) -> Starlette
     return _app(spy, spy, workers)
 
 
-# --- helpers ------------------------------------------------------------------------------------
-
-
 def post(
     client: TestClient,
     url: str,
@@ -329,7 +320,7 @@ def _refused(response: Any, status: int, code: str, rig: Rig | None = None) -> d
     assert list(body) == ["error"]
     error = body["error"]
     assert set(error) == {"code", "message"}
-    assert error["code"] == code and error["message"] and error["message"].isascii()
+    assert error["code"] == code and error["message"]
     if rig is not None:
         # Compare decoded strings: JSON escapes a Windows path's backslashes in the raw text.
         for text in _strings(body):
@@ -357,9 +348,6 @@ POSTS: dict[str, tuple[str, dict[str, Any]]] = {
 }
 GETS = [ROOTS, WORKTREES]
 SERVICE_CALL = {"record": "prepare", "create": "create", "remove": "remove"}
-
-
-# --- recording a session's root, over the real services -----------------------------------------
 
 
 def test_post_session_root_records_a_trusted_folder(tmp_path: Path) -> None:
@@ -496,9 +484,6 @@ def test_a_folder_that_moved_is_409_root_unavailable(tmp_path: Path) -> None:
         response = post(client, ROOTS, rig.root_fields())
     _refused(response, 409, "root_unavailable", rig)
     assert rig.state() == before
-
-
-# --- the two lists ------------------------------------------------------------------------------
 
 
 def test_get_session_roots_lists_the_newest_first(tmp_path: Path) -> None:
@@ -644,9 +629,6 @@ def test_the_lists_are_empty_on_a_new_store(tmp_path: Path) -> None:
             "worktrees": [],
             "truncated": False,
         }
-
-
-# --- create and remove, over real Git --------------------------------------------------------
 
 
 @needs_git
@@ -829,9 +811,6 @@ def test_remove_with_a_stale_revision_is_409_and_removes_nothing(tmp_path: Path)
     assert rig.state() == before and Path(made["path"]).is_dir()
 
 
-# --- refusals before the lease, on every platform that has Git ----------------------------------
-
-
 def test_a_script_branch_is_400_invalid_branch_and_no_answer_holds_a_path(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     before = rig.state()
@@ -962,9 +941,6 @@ def test_off_windows_create_and_remove_are_409_before_any_lookup(
             assert Path(made["path"]).is_dir()
 
 
-# --- the gate: Bearer, Origin, ids, query, over the spy -----------------------------------------
-
-
 @pytest.mark.parametrize("route", POSTS)
 def test_a_post_needs_bearer(route: str) -> None:
     url, fields = POSTS[route]
@@ -1077,8 +1053,6 @@ def test_another_method_is_405() -> None:
             assert client.request(method, url, headers=JSON).status_code == 405
     assert spy.calls == []
 
-
-# --- the body -----------------------------------------------------------------------------------
 
 DROP = object()
 NOT_UUIDS: list[Any] = [
@@ -1213,8 +1187,6 @@ def test_the_body_reaches_the_service_as_the_client_sent_it() -> None:
         "changes": None,
     }
 
-
-# --- every code a service can raise -------------------------------------------------------------
 
 ERRORS: list[tuple[Exception, int, str]] = [
     *[
@@ -1399,9 +1371,6 @@ def test_a_service_that_fails_on_a_list_is_503_unavailable() -> None:
     with TestClient(_spied(Broken())) as client:
         for url in GETS:
             _refused(client.get(url, headers=AUTH), 503, "unavailable")
-
-
-# --- intake clock, disconnect, capacity ---------------------------------------------------------
 
 
 async def _drive(

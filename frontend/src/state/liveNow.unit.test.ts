@@ -10,6 +10,8 @@ import {
   chatLine,
   chatState,
   cutLine,
+  finishedSinceShown,
+  type HandedWork,
   LINE_CHARS,
   type LiveNowLookups,
   type LiveNowPlaces,
@@ -117,6 +119,7 @@ function lookups(overrides: Partial<LiveNowLookups> = {}): LiveNowLookups {
     routineOf: () => null,
     unreadOf: () => false,
     lastShownOf: () => SHOWN_LATER,
+    shownTurnOf: () => null,
     onScreen: null,
     ...overrides,
   };
@@ -178,13 +181,30 @@ describe("membership", () => {
   it("shows a finished turn as Done when the chat was never shown in this window", () => {
     const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
     expect(only(liveNowOf(snapshot([finished]), NEVER, null)).state).toBe("done");
-    // With no known end, it still counts when never shown, and not once shown.
     const noEnd = view(A, { turns: [turn({ status: "success", user: null })] });
     expect(only(liveNowOf(snapshot([noEnd]), NEVER, null)).state).toBe("done");
-    expect(liveNowOf(snapshot([noEnd]), lookups({ lastShownOf: () => 0 }), null)).toEqual([]);
     // A turn read from history finished before this window could show it.
     const old = view(A, { turns: [turn({ status: "success", history: true, durationMs: 5 })] });
     expect(liveNowOf(snapshot([old]), NEVER, null)).toEqual([]);
+  });
+
+  it("shows the turn Claude Code started by itself until that turn has been on screen", () => {
+    // Its background agents ended while the user was in another chat: no prompt, so no known end.
+    for (const [status, state] of [
+      ["success", "done"],
+      ["error", "failed"],
+    ] as const) {
+      const answered = view(A, {
+        turns: [
+          turn({ id: "t1", status: "success", durationMs: 60_000 }),
+          turn({ id: "t2", status, user: null, durationMs: 5_000 }),
+        ],
+      });
+      const shown = (id: string | null) => lookups({ shownTurnOf: () => id });
+      expect(only(liveNowOf(snapshot([answered]), shown("t1"), null)).state).toBe(state);
+      expect(only(liveNowOf(snapshot([answered]), shown(null), null)).state).toBe(state);
+      expect(liveNowOf(snapshot([answered]), shown("t2"), null)).toEqual([]);
+    }
   });
 
   it("never shows the chat on screen as Done or as a failed turn, unread or not", () => {
@@ -319,6 +339,64 @@ describe("background agents", () => {
   });
 });
 
+describe("handed-over work", () => {
+  const codex = { agent: "codex" as const, title: "Add settings tests" };
+  const claude = { agent: "claude" as const, title: "Write the docs" };
+  const handing = (...work: HandedWork[]) =>
+    lookups({ handingOf: () => work.length > 0, workOf: () => work });
+  const over = (overrides: Partial<Turn> = {}) =>
+    turn({ durationMs: 60_000, blocks: [text("I asked Codex.")], ...overrides });
+  const lineOf = (chat: SessionView, using: LiveNowLookups) =>
+    only(liveNowOf(snapshot([chat]), using, null)).line;
+
+  it("keeps the asking chat under Working once its own reply is over, and without a process", () => {
+    const chat = view(A, { turns: [over()] });
+    const idle = { ...snapshot([chat]), live: { ids: new Set<string>(), startedSince: new Set() } };
+    expect(states(idle as AppSnapshot, handing(codex))).toEqual([[A, "working"]]);
+    expect(states(idle as AppSnapshot)).toEqual([]);
+  });
+
+  it("says who works on what, or how many are at work", () => {
+    const chat = view(A, { turns: [over()] });
+    expect(lineOf(chat, handing(codex))).toBe("Codex works on Add settings tests");
+    expect(lineOf(chat, handing(codex, claude))).toBe("2 agents at work");
+    // The chat's own background agents work too.
+    expect(lineOf({ ...chat, background: 1 }, handing(codex))).toBe("2 agents at work");
+    const thinking = view(A, { turns: [turn({ status: "running" })] });
+    expect(lineOf(thinking, handing(codex))).toBe("Codex works on Add settings tests");
+    // One that waits for the user is not at work, whatever the others do.
+    expect(lineOf(chat, handing({ ...codex, needs: true }))).toBe("Codex needs you");
+    expect(lineOf(chat, handing(claude, { ...codex, needs: true }))).toBe("Codex needs you");
+  });
+
+  it("lets the chat's own card, error and running tool speak first, and its wait", () => {
+    const running = (block: Block) =>
+      view(A, { turns: [turn({ status: "running", blocks: [block] })] });
+    const using = handing(codex);
+    const edit: Block = { kind: "tools", id: "g", rows: [tool("Edit", "src/x.ts", false)] };
+    expect(lineOf(running(edit), using)).toBe("Edit src/x.ts …");
+    expect(lineOf(view(A, { cards: [question("Which file?")] }), using)).toBe("Which file?");
+    expect(lineOf(view(A, { turns: [over()], error: ERROR }), using)).toBe("boom");
+    const failure: Block = {
+      kind: "notice",
+      id: "n",
+      tone: "error",
+      subject: "overloaded",
+      detail: "Overloaded. Try again.",
+    };
+    const failed = view(A, { turns: [over({ status: "error", blocks: [failure] })] });
+    expect(lineOf(failed, using)).toBe("Overloaded. Try again.");
+    const wait: Block = { kind: "handback", id: "w", done: false, states: [] };
+    expect(lineOf(running(wait), using)).toBe("Waiting for the other agent");
+  });
+
+  it("then says what the chat itself says", () => {
+    const chat = view(A, { turns: [over()] });
+    expect(states(snapshot([chat]), NEVER)).toEqual([[A, "done"]]);
+    expect(lineOf(chat, NEVER)).toBe("I asked Codex.");
+  });
+});
+
 describe("the pin", () => {
   const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
 
@@ -387,6 +465,13 @@ describe("kind and caption", () => {
     expect(only(liveNowOf(app(), lookups(), null)).caption).toBe("");
   });
 
+  it("is a handed-over chat with the chat that asked as the caption, before its folder", () => {
+    const using = lookups({ folderOf: () => "viki-agent", askerOf: () => "Fix the settings page" });
+    expect(only(liveNowOf(app(), using, null)).caption).toBe("for Fix the settings page");
+    const unknown = lookups({ folderOf: () => "viki-agent", askerOf: () => null });
+    expect(only(liveNowOf(app(), unknown, null)).caption).toBe("viki-agent");
+  });
+
   it("is a Bot with its name as the caption", () => {
     const row = only(liveNowOf(app(), lookups({ botOf: () => ({ name: "Ops" }) }), null));
     expect(row).toMatchObject({ kind: "bot", caption: "Ops" });
@@ -435,6 +520,11 @@ describe("the line", () => {
       "work to hand over, by its title",
       { tool: "Hand over", summary: "Add settings tests\nCover each field.\nModel: gpt-x" },
       "Wants to hand over Add settings tests",
+    ],
+    [
+      "a check to ask for, by its title",
+      { tool: "Ask for a check", summary: "Parser change\nCheck parser.py." },
+      "Wants to ask for a check: Parser change",
     ],
     ["a tool with no summary", { tool: "Write", summary: "" }, "Waiting for your approval"],
   ])("words %s", (_name, request, line) => {
@@ -664,6 +754,7 @@ describe("chatState", () => {
     onScreen: null,
     unreadOf: () => false,
     lastShownOf: () => SHOWN_LATER,
+    shownTurnOf: () => null,
     ...overrides,
   });
   const never = seen({ lastShownOf: () => null });
@@ -682,13 +773,13 @@ describe("chatState", () => {
 
   it("says failed for a start or crash error and for an unseen error turn only", () => {
     expect(chatState(view(A, { error: ERROR }), seen())).toBe("failed");
-    const errored = view(A, { turns: [turn({ status: "error" })] });
+    const errored = view(A, { turns: [turn({ status: "error", durationMs: 60_000 })] });
     expect(chatState(errored, never)).toBe("failed");
     expect(chatState(errored, seen())).toBeNull();
   });
 
   it("says done for an unseen success and null for a seen one", () => {
-    const finished = view(A, { turns: [turn()] });
+    const finished = view(A, { turns: [turn({ durationMs: 60_000 })] });
     expect(chatState(finished, never)).toBe("done");
     expect(chatState(finished, seen({ unreadOf: () => true }))).toBe("done");
     expect(chatState(finished, seen())).toBeNull();
@@ -790,7 +881,6 @@ describe("placeLiveNow", () => {
     expect(sinceOfFirst(later)).toBe(iso(T));
     const known = placeLiveNow([item("a", { since: iso(T - 3000) })], later.places, T + 6000);
     expect(sinceOfFirst(known)).toBe(iso(T - 3000));
-    // A second time, earlier or later, moves nothing.
     for (const since of [iso(T - 8000), iso(T + 2000)]) {
       expect(sinceOfFirst(placeLiveNow([item("a", { since })], known.places, T + 7000))).toBe(
         iso(T - 3000),
@@ -961,8 +1051,24 @@ describe("exports the chat Home shares", () => {
   });
 
   it("turnEnd is the prompt time plus the duration, null when unknown", () => {
-    expect(turnEnd(turn({ durationMs: 1000 }))).toBe(Date.parse(AT) + 1000);
-    expect(turnEnd(turn({ durationMs: 0 }))).toBeNull();
-    expect(turnEnd(turn({ user: null, durationMs: 1000 }))).toBeNull();
+    expect(turnEnd([turn({ durationMs: 1000 })])).toBe(Date.parse(AT) + 1000);
+    expect(turnEnd([turn({ durationMs: 0 })])).toBeNull();
+    expect(turnEnd([turn({ user: null, durationMs: 1000 })])).toBeNull();
+    expect(turnEnd([])).toBeNull();
+  });
+
+  it("a reply that took more messages ended its duration after the first one", () => {
+    const later = new Date(Date.parse(AT) + 540_000).toISOString();
+    const read = { text: "and this", command: "", at: later };
+    const parts = [
+      turn(),
+      turn({ id: "t1:steer", user: read }),
+      turn({ id: "t1:steer:steer", user: read, durationMs: 600_000 }),
+    ];
+    expect(turnEnd(parts)).toBe(Date.parse(AT) + 600_000);
+    expect(turnEnd(parts.slice(1))).toBeNull();
+    const steered = view(A, { turns: parts });
+    expect(finishedSinceShown(steered, Date.parse(AT) + 599_999, null)).toBe(true);
+    expect(finishedSinceShown(steered, Date.parse(AT) + 600_001, null)).toBe(false);
   });
 });

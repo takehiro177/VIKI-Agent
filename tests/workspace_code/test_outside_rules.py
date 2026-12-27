@@ -45,9 +45,6 @@ def _entry(
     return OutsideEntry(worktree, root_key(path), kind)  # type: ignore[arg-type]
 
 
-# --- lock reason ------------------------------------------------------------------------------
-
-
 def test_parse_lock_reason_reads_the_text_after_locked() -> None:
     entries = parse_worktree_list(_record("C:/a", "detached", "locked held for a reason"))
     entry = entries[root_key("C:/a")]
@@ -109,9 +106,6 @@ def test_parse_lock_reason_stays_out_of_equality() -> None:
 )
 def test_clean_reason(text: str, expected: str) -> None:
     assert clean_reason(text) == expected
-
-
-# --- classify ---------------------------------------------------------------------------------
 
 
 def _classify(
@@ -250,9 +244,6 @@ def test_classify_keeps_the_listing_key_and_lock_reason() -> None:
     assert (row.key, row.entry.locked, row.entry.lock_reason) == (root_key("C:/f"), True, "why")
 
 
-# --- base names and guards --------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("main_branch", "remote_heads", "expected"),
     [
@@ -352,8 +343,6 @@ def test_guard_has_nothing_to_say_about_other_classes(kind: str) -> None:
     row = _entry(kind, "C:/work/app", branch="refs/heads/main")
     assert guard(row, protected_keys=_keys("C:/work/app"), base_names=BASES) is None
 
-
-# --- verdict ----------------------------------------------------------------------------------
 
 CLEAN = OutsideProbe(changes=0, unpushed=0)
 
@@ -537,9 +526,6 @@ def test_verdict_a_guard_wins_over_every_other_fact(code: str) -> None:
 
 def test_verdict_a_guard_does_not_label_other_classes() -> None:
     assert verdict(_entry("main"), None, timed_out=False, guard="protected") == ("none", 0)
-
-
-# --- actions ----------------------------------------------------------------------------------
 
 
 def _acts(remove: bool = False, adopt: bool = False, forget: bool = False, unlock: bool = False):

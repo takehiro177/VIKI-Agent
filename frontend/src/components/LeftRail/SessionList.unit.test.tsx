@@ -258,6 +258,13 @@ test("the ⋯ opens the row menu without opening the session, and each item name
   expect(onOpen).not.toHaveBeenCalled();
 });
 
+test("a row whose chat cannot be forked has no Fork", () => {
+  const { container } = mount({ menu: { ...menuProps(), canFork: () => false } });
+  fireEvent.click(container.querySelector(".sess-menu") as HTMLElement);
+  const items = [...container.querySelectorAll(".row-menu .mi")].map((item) => item.textContent);
+  expect(items).toEqual(["Close session"]);
+});
+
 test("menu keys do not open the session", () => {
   for (const key of ["Enter", " "]) {
     const onOpen = vi.fn();
@@ -471,4 +478,44 @@ test("rowState.css gives the archive button a forced-colors outline", () => {
   expect(ruleIn(forced, ".sess-archivable .sess-archive:focus-visible")).toMatch(
     /outline:\s*2px solid Highlight/,
   );
+});
+
+test("the Other fold says whether its rows are shown", () => {
+  const { getByRole, queryByText } = mount({
+    other: [row({ session_id: "s2", title: "Hidden chat", other: true })],
+  });
+  const fold = getByRole("button", { name: "Other (1)" });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  expect(queryByText("Hidden chat")).toBeNull();
+  fireEvent.click(fold);
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  expect(queryByText("Hidden chat")).toBeTruthy();
+});
+
+const logos = (node: Element | null) =>
+  [...(node?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("src"));
+const WAS_CLAUDE = [
+  { session_id: "s0", provider: "claude" as const, model: null },
+  { session_id: "s1", provider: "codex" as const, model: null },
+];
+
+test("a chat two agents wrote shows both logos, the present one first, and says so", () => {
+  const { container } = mount({
+    groups: [{ label: "Today", rows: [row({ provider: "codex", parts: WAS_CLAUDE })] }],
+  });
+  const slot = container.querySelector(".session-provider");
+  expect(logos(slot)).toEqual(["/logos/agents/codex.svg", "/logos/agents/claude.svg"]);
+  expect(slot?.getAttribute("title")).toBe("Codex now, Claude Code before");
+  expect(slot?.getAttribute("aria-hidden")).toBe("true");
+  expect(container.querySelector(".sess")?.getAttribute("aria-description")).toBe(
+    "Codex now, Claude Code before",
+  );
+});
+
+test("a chat of one agent keeps its one logo in the slot, with nothing around it", () => {
+  const { container } = mount();
+  const slot = container.querySelector(".session-provider");
+  expect(logos(slot)).toEqual(["/logos/agents/claude.svg"]);
+  expect(slot?.getAttribute("title")).toBe("Claude Code");
+  expect(slot?.querySelector(".row-agents")).toBeNull();
 });

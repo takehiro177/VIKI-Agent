@@ -9,7 +9,6 @@ export interface TeamLive {
   sessions: Readonly<Record<string, SessionView | undefined>>;
   others: readonly OtherSession[];
   routines: RoutinesSnapshot | null;
-  verifier: "running" | "listed" | "absent" | "unknown";
   sessionRows: readonly SessionRow[];
   nowMs: number;
 }
@@ -103,8 +102,14 @@ export function botStatus(
   const next = owned
     .filter((r) => r.next_run !== null && whenLabel(r.next_run, live.nowMs) !== "")
     .sort((a, b) => Date.parse(a.next_run ?? "") - Date.parse(b.next_run ?? ""))[0];
+  // Under Pause all a routine keeps its next time, but nothing runs then.
   if (next?.next_run)
-    return { state: "idle", text: `Next: ${next.name} ${whenLabel(next.next_run, live.nowMs)}` };
+    return {
+      state: "idle",
+      text: snapshot?.scheduler?.paused
+        ? "All routines are paused"
+        : `Next: ${next.name} ${whenLabel(next.next_run, live.nowMs)}`,
+    };
   return bot.chat.started || (chat?.turns.length ?? 0) > 0 ? IDLE : NOT_STARTED;
 }
 

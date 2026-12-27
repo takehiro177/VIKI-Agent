@@ -193,7 +193,7 @@ def test_fixture_lines_spliced_into_a_synthetic_transcript_read_the_same_calls(
 
     spliced = {c.message_id: c for c in _read_all(written.path)}
     expected = {c.message_id: c for c in _read_all(TRANSCRIPT_FIXTURE)}
-    assert expected  # the fixture itself still yields calls
+    assert expected
     for message_id, call in expected.items():
         assert spliced[message_id] == call
 

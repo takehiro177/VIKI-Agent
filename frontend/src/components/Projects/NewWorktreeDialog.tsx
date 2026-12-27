@@ -8,6 +8,7 @@
 import { type ReactElement, useId, useRef, useState } from "react";
 import { t, tf } from "../../i18n/t";
 import type { NewWorktreeForm } from "../../state/projects";
+import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { isComposingKeydown } from "../Composer/ime";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import "./Projects.css";
@@ -29,7 +30,7 @@ const DEVICE_NAMES = new Set([
   ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`),
 ]);
 
-function nameOk(name: string): boolean {
+export function nameOk(name: string): boolean {
   return (
     NAME_RULE.test(name) &&
     !name.includes("..") &&
@@ -66,7 +67,12 @@ export interface NewWorktreeProject {
 export interface NewWorktreeStart {
   workspaceId?: string;
   name?: string;
-  firstMessage?: string;
+  /** Start from: a branch; without one, the current checkout. */
+  base?: string | undefined;
+  /** The projects ticked under Also in. */
+  alsoIn?: readonly string[] | undefined;
+  purpose?: string | undefined;
+  firstMessage?: string | undefined;
 }
 
 export interface NewWorktreeDialogProps {
@@ -78,7 +84,6 @@ export interface NewWorktreeDialogProps {
    * project first, then the ticked ones in list order. Without it the dialog has no Also in. */
   onCreateAcross?: ((workspaceIds: readonly string[], form: NewWorktreeForm) => void) | undefined;
   onClose: () => void;
-  restoreFocus?: () => HTMLElement | null;
 }
 
 export function NewWorktreeDialog({
@@ -87,7 +92,6 @@ export function NewWorktreeDialog({
   onCreate,
   onCreateAcross,
   onClose,
-  restoreFocus,
 }: NewWorktreeDialogProps): ReactElement {
   const [workspaceId, setWorkspaceId] = useState(
     projects.some((project) => project.workspaceId === start?.workspaceId)
@@ -95,10 +99,10 @@ export function NewWorktreeDialog({
       : (projects[0]?.workspaceId ?? ""),
   );
   const [name, setName] = useState(start?.name ?? "");
-  const [fromBranch, setFromBranch] = useState(false);
-  const [branch, setBranch] = useState("");
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const [purpose, setPurpose] = useState("");
+  const [fromBranch, setFromBranch] = useState(start?.base !== undefined);
+  const [branch, setBranch] = useState(start?.base ?? "");
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set(start?.alsoIn));
+  const [purpose, setPurpose] = useState(start?.purpose ?? "");
   const [firstMessage, setFirstMessage] = useState(start?.firstMessage ?? "");
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -110,12 +114,19 @@ export function NewWorktreeDialog({
     purpose: useId(),
     message: useId(),
   };
+  // The name is quick to type again; a purpose or a first message may not be.
+  const written =
+    purpose.trim() !== (start?.purpose ?? "").trim() ||
+    firstMessage.trim() !== (start?.firstMessage ?? "").trim();
+  useReportUnsavedWork("worktree", written);
+  const dismiss = (): void => {
+    if (!written || window.confirm(t("projects.new.discard"))) onClose();
+  };
   useModalFocus({
     active: true,
     dialogRef,
     initialFocusRef: nameRef,
-    onDismiss: onClose,
-    restoreFocus,
+    onDismiss: dismiss,
   });
 
   const chosenProject = projects.find((project) => project.workspaceId === workspaceId);
@@ -298,7 +309,7 @@ export function NewWorktreeDialog({
           onChange={(event) => setFirstMessage(event.target.value)}
         />
         <div className="projects-dialog-actions">
-          <button type="button" className="btn txt sm" onClick={onClose}>
+          <button type="button" className="btn txt sm" onClick={dismiss}>
             {t("projects.new.cancel")}
           </button>
           <button type="button" className="btn go sm" disabled={!ready} onClick={create}>

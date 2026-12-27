@@ -41,8 +41,6 @@ import {
   type Turn,
 } from "./view";
 
-// ---- fixtures --------------------------------------------------------------------------------
-
 function userMsg(text: string): UserMessageData {
   return { text, command: "", at: "" };
 }
@@ -123,16 +121,12 @@ function skillTurn(text: string): Turn {
   return turn("t", { blocks: [textBlock(text)] });
 }
 
-// ---- lastFinishedTurnId -----------------------------------------------------------------------
-
 test("lastFinishedTurnId: the last turn's id when not running, else null", () => {
   expect(lastFinishedTurnId(view([]))).toBeNull();
   expect(lastFinishedTurnId(view([turn("a", { status: "running" })]))).toBeNull();
   expect(lastFinishedTurnId(view([turn("a"), turn("b", { status: "error" })]))).toBe("b");
   expect(lastFinishedTurnId(view([turn("a", { status: "cancelled" })]))).toBe("a");
 });
-
-// ---- the history/running/non-success gate ------------------------------------------------------
 
 test("skillHint's gate beats a would-be long_session trigger", () => {
   expect(skillHint(view(turnsWithLastOverride(LONG_TURNS, { status: "running" })), [])).toBeNull();
@@ -143,8 +137,6 @@ test("skillHint's gate beats a would-be long_session trigger", () => {
   ).toBeNull();
   expect(skillHint(view(userTurns(LONG_TURNS)), [])?.trigger).toBe("long_session");
 });
-
-// ---- correction ---------------------------------------------------------------------------------
 
 test("correction: a user turn at index>=1 opening with a correction phrase, before a later success, triggers", () => {
   const turns = [
@@ -183,8 +175,6 @@ test("correction: a Japanese opener also triggers", () => {
   expect(skillHint(view(turns), [])?.trigger).toBe("correction");
 });
 
-// ---- repeated_request -----------------------------------------------------------------------
-
 const PIVOT = "aa bb cc dd ee"; // tokenizes to 5 distinct 2-letter words
 
 test("repeated_request: 2 similar others (one exactly at the 0.6 threshold) trigger with N = others + this chat", () => {
@@ -201,6 +191,13 @@ test("repeated_request: 2 similar others (one exactly at the 0.6 threshold) trig
     line: "You started 3 chats like this one. A skill can save repeating it.",
     reason: "I started 3 chats with a similar first message.",
   } satisfies SkillHint);
+});
+
+test("repeated_request: a chat a routine started neither counts nor gets the hint", () => {
+  const turns = [userTurn("u0", PIVOT)];
+  const run = (id: string): SessionRow => ({ ...row(id, PIVOT), automatic: true });
+  expect(skillHint(view(turns), [row("this", PIVOT), row("o1", PIVOT), run("o2")])).toBeNull();
+  expect(skillHint(view(turns), [run("this"), row("o1", PIVOT), row("o2", PIVOT)])).toBeNull();
 });
 
 test("repeated_request: only 1 similar other does not trigger", () => {
@@ -224,7 +221,7 @@ test("repeated_request: empty and slash-led prompts are skipped as candidates", 
   const sessions: SessionRow[] = [
     row("this", PIVOT),
     row("o1", "aa bb cc"), // 1 real match, at threshold
-    row("o2", ""), // empty: skipped
+    row("o2", ""),
     row("o3", "/aa bb cc dd ee"), // slash-led: skipped, though textually a perfect match
   ];
   expect(skillHint(view(turns), sessions)).toBeNull();
@@ -264,6 +261,18 @@ test("repeated_request: CJK bigram similarity matches a repeated Japanese first 
   expect(skillHint(view(turns), sessions)?.trigger).toBe("repeated_request");
 });
 
+test("repeated_request: Japanese words with a long mark are told apart", () => {
+  const add = "\u3092\u8ffd\u52a0\u3057\u3066"; // "add ..."
+  const user = `\u30e6\u30fc\u30b6\u30fc${add}`;
+  const server = `\u30b5\u30fc\u30d0\u30fc${add}`;
+  const maker = `\u30e1\u30fc\u30ab\u30fc${add}`;
+  const turns = [userTurn("u0", user)];
+  const hint = (first: string, second: string) =>
+    skillHint(view(turns), [row("this", user), row("o1", first), row("o2", second)])?.trigger;
+  expect(hint(user, user)).toBe("repeated_request");
+  expect(hint(server, maker)).toBeUndefined();
+});
+
 test("repeated_request: sessions are this chat first, then the matches newest first, at most 10 ids", () => {
   const turns = [userTurn("u0", PIVOT)];
   const matches = Array.from({ length: 10 }, (_, i) =>
@@ -273,8 +282,6 @@ test("repeated_request: sessions are this chat first, then the matches newest fi
   const hint = skillHint(view(turns), sessions);
   expect(hint?.sessions).toEqual(["this", "m9", "m8", "m7", "m6", "m5", "m4", "m3", "m2", "m1"]);
 });
-
-// ---- long_session -------------------------------------------------------------------------------
 
 test("long_session: user-turn count at and just below LONG_TURNS", () => {
   expect(skillHint(view(userTurns(LONG_TURNS)), [])?.trigger).toBe("long_session");
@@ -294,8 +301,6 @@ test("long_session: tool-row count at and just below LONG_TOOL_ROWS, routing's n
   });
   expect(skillHint(view([belowThreshold]), [])).toBeNull();
 });
-
-// ---- skillBlock -----------------------------------------------------------------------------------
 
 test("skillBlock: no fenced block returns null", () => {
   expect(skillBlock(skillTurn("just prose, no fences here"))).toBeNull();
@@ -445,16 +450,12 @@ test("skillBlock: many same-shaped inner openers resolve in roughly linear time,
   expect(result).toBe(`${"```a\n".repeat(n)}\`\`\`\n`);
 });
 
-// ---- fencedBlock (the shared algorithm) ----------------------------------------------------------
-
 test("fencedBlock: a custom info string and byte cap behave like skillBlock's own constants", () => {
   const text = ["```my-info", "hello", "```"].join("\n");
   expect(fencedBlock(skillTurn(text), "my-info", 100)).toBe("hello\n");
   expect(fencedBlock(skillTurn(text), "my-info", 3)).toBeNull(); // content over the byte cap
   expect(fencedBlock(skillTurn(text), "other-info", 100)).toBeNull(); // info string does not match
 });
-
-// ---- questionBlock --------------------------------------------------------------------------------
 
 function questionText(obj: unknown): string {
   return ["```decision-question", JSON.stringify(obj), "```"].join("\n");
@@ -520,8 +521,6 @@ test("questionBlock: content over 8,192 UTF-8 bytes returns null, even when othe
   expect(questionBlock(skillTurn(text))).toBeNull();
 });
 
-// ---- draftPrompt -------------------------------------------------------------------------------
-
 test("draftPrompt: without a hint there is no 'Why now' line, and a short lead is used verbatim", () => {
   const result = draftPrompt(skillTurn("fix the login bug"), null);
   expect(result).toContain('up to your reply that starts "fix the login bug".');
@@ -571,8 +570,6 @@ test("draftPrompt: a lead cut at 60 keeps a surrogate-pair character whole, neve
   expect(result).toContain(`up to your reply that starts "${prefix}${emoji}…"`);
   expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(result)).toBe(false);
 });
-
-// ---- second look: lookRef, changedRefs, secondLookHint ---------------------------------------
 
 function editRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowView {
   return { ...toolRow(`e-${rest}`), tool: "Edit", row: { head: "", rest, tail: "" }, ...overrides };

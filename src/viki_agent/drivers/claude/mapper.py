@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
@@ -17,10 +18,12 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
+from viki_agent.conversations import continuation
 from viki_agent.conversations.artifacts import (
     ArtifactDetailRef,
     ArtifactError,
     ArtifactStart,
+    _posix_key,
     classify_artifact,
     observe_result,
 )
@@ -84,14 +87,22 @@ _ROUTING_RE = re.compile(
 )
 _COMMAND_OPENERS = ("<command-name>", "<command-message>")
 _WORKFLOW_META_RE = re.compile(r"export\s+const\s+meta\s*=\s*\{[^}]*?name\s*:\s*['\"](.*?)['\"]")
-# Transcript user text the user did not type: IDE context blocks and injected notices.
+_STOPPED = "[Request interrupted"
+# Transcript user text the user did not type: IDE and browser context blocks and injected notices.
 _INJECTED = (
     "<ide_",
+    "<browser_instruction>",
     "<system-reminder>",
     "<task-notification>",
     "<local-command-stdout>",
-    "[Request interrupted",
+    "<local-command-stderr>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    _STOPPED,
 )
+_ANSWER = ("<local-command-stdout>", "</local-command-stdout>")
+# A `!` command typed in a terminal, saved before its output.
+_SHELL_INPUT = ("<bash-input>", "</bash-input>")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _EXIT_CODE_RE = re.compile(r"^Exit code (\d+)")
 
@@ -104,24 +115,22 @@ _HISTORY_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "w
 HistoryMedia = Callable[[str, str, int, str], Attachment | None]
 
 
-# --- pure helpers (also usable outside Mapper) -----------------------------------------------
-
-
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _vault_relative(path: str, vault: str) -> str:
-    """`path` relative to `vault` with `/` separators, when it is under the vault (case- and
-    separator-insensitive); otherwise `path` unchanged."""
-    norm_path = path.replace("\\", "/")
-    norm_vault = vault.replace("\\", "/")
-    if norm_path.lower() == norm_vault.lower():
-        return ""
-    prefix = norm_vault.lower() + "/"
-    if norm_path.lower().startswith(prefix):
-        return norm_path[len(prefix) :]
-    return path
+    """`path` relative to `vault` with `/` separators, when it is under the vault; otherwise
+    `path` unchanged. Letter case separates two folders on Linux, not on Windows (a drive path, on
+    whatever system it is read) or macOS, and macOS has two spellings of different lengths for one
+    name, so whole names are compared."""
+    parts = path.replace("\\", "/").split("/")
+    root = vault.replace("\\", "/").rstrip("/")
+    depth = root.count("/") + 1
+    fold = str.lower if root[1:2] == ":" else os.path.normcase
+    if fold(_posix_key("/".join(parts[:depth]))) != fold(_posix_key(root)):
+        return path
+    return "/".join(parts[depth:])
 
 
 def _first_string_value(data: dict[str, Any]) -> str:
@@ -135,12 +144,83 @@ def _strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
+def reply_stopped(entry: dict[str, Any]) -> bool:
+    """Whether the CLI wrote this transcript entry because the user stopped the reply."""
+    message = entry.get("message") if entry.get("type") == "user" else None
+    content = message.get("content") if isinstance(message, dict) else None
+    blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
+    texts = [b.get("text") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+    return any(isinstance(text, str) and text.startswith(_STOPPED) for text in texts)
+
+
+def _as_failure(events: list[Event]) -> list[Event]:
+    """The CLI puts an API error (a limit, an outage) into words of its own, as a reply."""
+    return [replace(e, failure=True) if isinstance(e, TextDone) else e for e in events]
+
+
 def injected_user_text(entry_or_text: dict[str, Any] | str) -> bool:
     """Whether a transcript user entry, or one text of it, is something the user did not type: a
     meta entry, a compaction summary, or text that opens with an `_INJECTED` prefix."""
     if isinstance(entry_or_text, str):
         return entry_or_text.lstrip().startswith(_INJECTED)
     return bool(entry_or_text.get("isMeta") or entry_or_text.get("isCompactSummary"))
+
+
+def is_command_answer(entry: dict[str, Any]) -> bool:
+    """Whether a transcript entry is what a command such as /context answered: a live process
+    sends that as an assistant message and saves it as this system entry."""
+    content = entry.get("content")
+    return (
+        entry.get("type") == "system"
+        and entry.get("subtype") == "local_command"
+        and isinstance(content, str)
+        and content.strip().startswith(_ANSWER[0])
+        and content.strip().endswith(_ANSWER[1])
+    )
+
+
+def steered_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The plain user entry that a steer folded into a running turn stands for; None for any other
+    entry. Claude Code saves the steer as a `queued_command` attachment, with no message."""
+    attachment = entry.get("attachment")
+    if (
+        entry.get("type") != "attachment"
+        or entry.get("isMeta") is True
+        or not isinstance(attachment, dict)
+        or attachment.get("type") != "queued_command"
+        or attachment.get("commandMode") != "prompt"
+        # A subagent handback folded into a running turn (CLI 2.1.281, verified live): its own
+        # isMeta flag and the sender's origin live inside the attachment, never on the entry.
+        or attachment.get("isMeta")
+    ):
+        return None
+    # Only a human-originated prompt (origin absent, or kind == "human") is the user's own.
+    origin = attachment.get("origin")
+    if "origin" in attachment and not (isinstance(origin, dict) and origin.get("kind") == "human"):
+        return None
+    prompt = attachment.get("prompt")
+    # A received cross-session message (between_chats.py's own carrier): already surfaced
+    # there, never the user's own words, so it must not also appear as a typed turn.
+    if not isinstance(prompt, str | list) or (
+        isinstance(prompt, str) and prompt.startswith("<cross-session-message")
+    ):
+        return None
+    if isinstance(prompt, list):
+        # Only text/image blocks are the user's typed turn. A tool_result block here would
+        # make _history_user read the whole entry as a reported tool result and emit a
+        # ToolDone instead (its list branch keys on any block being "tool_result") — a
+        # queued prompt is never that.
+        prompt = [
+            block
+            for block in prompt
+            if isinstance(block, dict) and block.get("type") in ("text", "image")
+        ]
+    timestamp = entry.get("timestamp") or attachment.get("timestamp", "")
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": prompt},
+        "timestamp": timestamp,
+    }
 
 
 # Command and task-notification tags are found with str.find, not the lazy DOTALL regexes that
@@ -448,6 +528,10 @@ def _summary(preview: str) -> str:
     return ""
 
 
+def _found(count: Any, noun: str) -> str:
+    return f"→ {count} {noun}{'' if count == 1 else 's'}"
+
+
 def _tail(tool: str, text: str, structured: Any) -> str:
     if tool in ("Bash", "PowerShell"):
         match = _EXIT_CODE_RE.match(text)
@@ -455,9 +539,9 @@ def _tail(tool: str, text: str, structured: Any) -> str:
     if not isinstance(structured, dict):
         return ""
     if tool == "Grep" and structured.get("mode") == "content" and "numLines" in structured:
-        return f"→ {structured['numLines']} lines"
+        return _found(structured["numLines"], "line")
     if tool in ("Grep", "Glob") and "numFiles" in structured:
-        return f"→ {structured['numFiles']} files"
+        return _found(structured["numFiles"], "file")
     if tool in ("Edit", "Write"):
         patch = structured.get("structuredPatch")
         if patch:
@@ -602,7 +686,8 @@ class Mapper:
         if block.get("type") == "thinking":
             start = self._thinking_start.pop(block_id, None)
             thinking_ms = int((self._clock() - start) * 1000) if start is not None else 0
-        return self._content_block_event(block, block_id, parent, thinking_ms)
+        events = self._content_block_event(block, block_id, parent, thinking_ms)
+        return _as_failure(events) if frame.get("error") else events
 
     def _next_index(self, msg_id: str) -> int:
         index = self._msg_block_count.get(msg_id, 0)
@@ -732,6 +817,13 @@ class Mapper:
                 and (type(frame["spawn_depth"]) is not int or frame["spawn_depth"] != 1)
             )
         ):
+            if (
+                isinstance(task_id, str)
+                and isinstance(tool_id, str)
+                and tool_id in self._subagent_ids
+                and not frame.get("parent_tool_use_id")
+            ):
+                self._task_tools[task_id] = tool_id  # a Workflow's stop may name only its task
             return []
         started = self._subagent_starts.get(tool_id)
         agent, model, description = (
@@ -803,11 +895,13 @@ class Mapper:
         return [started]
 
     def _close_subagent(self, tool_id: str, status: str, **details: Any) -> list[Event]:
-        """Ends a known routing row once per active episode. `details`: a task notification's
-        usage counts and summary, passed through to SubagentDone."""
+        """Ends a known routing row once per active episode. A saved notification says "killed"
+        for an agent the user stopped. `details`: a task notification's usage counts and summary,
+        passed through to SubagentDone."""
         if tool_id not in self._subagent_ids or tool_id in self._subagent_done:
             return []
         self._subagent_done.add(tool_id)
+        status = "stopped" if status == "killed" else status
         raw = status if status in _SUBAGENT_STATUSES else "failed"
         final = cast(Literal["completed", "failed", "stopped"], raw)
         return [SubagentDone(block_id=tool_id, status=final, **details)]
@@ -817,6 +911,12 @@ class Mapper:
         status = info.get("status") or "allowed"
         if status == "allowed":
             return []
+        # Past a plan's limit the reply goes on while paid extra usage covers it; only the end of
+        # that extra usage stops the chat.
+        paid = info.get("isUsingOverage") is True and info.get("overageInUse") is True
+        ends_paid = info.get("rateLimitType") in ("overage", "seven_day_overage_included")
+        if status == "rejected" and paid and not ends_paid:
+            status = "paid"
         return [
             RateLimit(
                 status=str(status),
@@ -826,7 +926,7 @@ class Mapper:
         ]
 
     def _result(self, frame: dict[str, Any]) -> list[Event]:
-        self._pending_reasons.clear()  # an unclaimed routing reason dies with the turn
+        self._pending_reasons.clear()
         self._held.clear()
         self._held_chars = 0
         self._at_line_start.clear()
@@ -889,6 +989,10 @@ class Mapper:
             meta = entry.get("compactMetadata") or {}
             trigger, pre_tokens = str(meta.get("trigger", "")), int(meta.get("preTokens", 0))
             return [Compacted(trigger=trigger, pre_tokens=pre_tokens)]
+        if is_command_answer(entry):
+            text = _strip_ansi(entry["content"].strip()[len(_ANSWER[0]) : -len(_ANSWER[1])])
+            block_id = str(entry.get("uuid", ""))
+            return [TextDone(block_id=block_id, text=text[: self._text_limit])] if text else []
         return []
 
     def _history_user(self, entry: dict[str, Any]) -> list[Event]:
@@ -919,9 +1023,7 @@ class Mapper:
         else:
             attachments, unavailable = (), ()
         if isinstance(content, str) and content.lstrip().startswith("<task-notification>"):
-            # Its text is otherwise dropped, but it still closes a background agent's row.
-            match = _parse_task_notification(content)
-            return self._close_subagent(*match) if match else []
+            return self._history_task_notification(content)
         has_entries = bool(attachments or unavailable)
         if (
             not isinstance(content, str)
@@ -929,8 +1031,11 @@ class Mapper:
             or injected_user_text(content)
         ):
             return []
+        typed = content.strip()
+        if typed.startswith(_SHELL_INPUT[0]) and typed.endswith(_SHELL_INPUT[1]):
+            content = f"!{typed[len(_SHELL_INPUT[0]) : -len(_SHELL_INPUT[1])]}"
         at = str(entry.get("timestamp", ""))
-        self._pending_reasons.clear()  # a new turn: an unclaimed routing reason dies with the old
+        self._pending_reasons.clear()
         # Only an entry that opens with the command tags is a command; the same tags further in
         # (a quoted excerpt, a fenced example) are the user's text.
         starts_command = content.lstrip().startswith(_COMMAND_OPENERS)
@@ -940,10 +1045,13 @@ class Mapper:
         # (stream_state._bounded), so a 20-turn history page can't blow past its 2 MiB cap.
         if match:
             name, args = match
-            text, from_agent = split(args or "")
+            text, from_agent, from_title = split(args or "")
+            if name == "/model" and text and entry.get("entrypoint") == "viki-agent":
+                return []  # saved for the model button; a typed choice never reaches Claude Code
             return [
                 UserMessage(
                     from_agent=from_agent or "",
+                    from_title=from_title,
                     text=text[: self._text_limit],
                     command=name,
                     at=at,
@@ -953,11 +1061,14 @@ class Mapper:
             ]
         if not has_entries and (back := returned(content)):
             return [replace(back, at=at)]
-        # Before the cut, which would take the tail that names the asking agent.
-        content, from_agent = split(content)
+        # Before the cut, which would take the tail that names the asking agent or quotes the chat.
+        content, from_agent, from_title = split(content)
+        content, earlier = (content, None) if from_agent else continuation.split(content)
         return [
             UserMessage(
                 from_agent=from_agent or "",
+                from_title=from_title,
+                earlier=earlier,
                 text=content[: self._text_limit],
                 command="",
                 at=at,
@@ -966,49 +1077,30 @@ class Mapper:
             )
         ]
 
+    def _history_task_notification(self, content: str) -> list[Event]:
+        """A saved task notification: its text is dropped, but it still closes a background
+        agent's row."""
+        match = _parse_task_notification(content)
+        return self._close_subagent(*match) if match else []
+
     def _history_attachment(self, entry: dict[str, Any]) -> list[Event]:
-        # A steer folded into a running turn, saved next to `queue-operation` entries that
-        # entry() routes nowhere (kind not handled above). Anything other than a prompt-mode
-        # queued_command maps to nothing, like the frozen "instructions" attachment already
-        # pinned in tests/acceptance/test_mapper_accept.py.
-        if entry.get("isMeta") is True:
-            return []
+        # A steer, or the notice of a background agent that ended, folded into a running turn:
+        # saved next to `queue-operation` entries that entry() routes nowhere (kind not handled
+        # above). Any other attachment maps to nothing, like the frozen "instructions" attachment
+        # already pinned in tests/acceptance/test_mapper_accept.py.
+        steered = steered_entry(entry)
+        if steered is not None:
+            return self._history_user(steered)
         attachment = entry.get("attachment")
-        if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
-            return []
-        if attachment.get("commandMode") != "prompt":
-            return []
-        # A subagent handback folded into a running turn (CLI 2.1.281, verified live): its own
-        # isMeta flag and the sender's origin live inside the attachment, never on the entry.
-        # Only a human-originated prompt (origin absent, or kind == "human") is the user's own.
-        if attachment.get("isMeta"):
-            return []
-        origin = attachment.get("origin")
-        if "origin" in attachment and not (
-            isinstance(origin, dict) and origin.get("kind") == "human"
+        if (
+            entry.get("isMeta") is not True
+            and isinstance(attachment, dict)
+            and attachment.get("type") == "queued_command"
+            and attachment.get("commandMode") == "task-notification"
+            and isinstance(attachment.get("prompt"), str)
         ):
-            return []
-        prompt = attachment.get("prompt")
-        if not isinstance(prompt, str | list):
-            return []
-        # A received cross-session message (between_chats.py's own carrier): already surfaced
-        # there, never the user's own words, so it must not also appear as a typed turn.
-        if isinstance(prompt, str) and prompt.startswith("<cross-session-message"):
-            return []
-        if isinstance(prompt, list):
-            # Only text/image blocks are the user's typed turn. A tool_result block here would
-            # make _history_user read the whole entry as a reported tool result and emit a
-            # ToolDone instead (its list branch keys on any block being "tool_result") — a
-            # queued prompt is never that.
-            prompt = [
-                block
-                for block in prompt
-                if isinstance(block, dict) and block.get("type") in ("text", "image")
-            ]
-        timestamp = entry.get("timestamp") or attachment.get("timestamp", "")
-        return self._history_user(
-            {"type": "user", "message": {"role": "user", "content": prompt}, "timestamp": timestamp}
-        )
+            return self._history_task_notification(attachment["prompt"])
+        return []
 
     def _history_media_blocks(
         self, blocks: list[dict[str, Any]]
@@ -1123,9 +1215,8 @@ class Mapper:
         content = message.get("content") or []
         if not content:
             return []
-        return self._content_block_event(content[0], f"{msg_id}:{index}", "", 0)
-
-    # --- shared between the two paths -------------------------------------------------------
+        events = self._content_block_event(content[0], f"{msg_id}:{index}", "", 0)
+        return _as_failure(events) if entry.get("isApiErrorMessage") else events
 
     def _content_block_event(
         self, block: dict[str, Any], block_id: str, parent: str, thinking_ms: int
@@ -1274,8 +1365,6 @@ class Mapper:
             )
         ]
 
-    # --- routing lines ("▸ routing: <agent> → [<model>]（<reason>）") ------------------------
-
     def _route_delta(self, block_id: str, chunk: str) -> str:
         """Applies the routing-line filter to one delta chunk of a main-thread text block,
         holding back an unterminated line that might still turn out to be a routing line. Only
@@ -1316,7 +1405,7 @@ class Mapper:
             if not is_routing:
                 emitted.append(buf[start : nl + 1])
             start = nl + 1
-            at_line_start = True  # right after a real newline is always a line start
+            at_line_start = True
         remainder = buf[start:]
         if at_line_start and len(remainder) <= MAX_ROUTING_LINE and remainder.startswith("▸"):
             if self._held_chars + len(remainder) > MAX_ROUTING_CHARS:

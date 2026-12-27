@@ -273,7 +273,7 @@ def test_inbox_triage_needs_the_grant_the_inbox_watch_and_a_prepare_policy() -> 
         assert item.work_allowed == ("prepare",), grant
     assert _detected(obs, **{"decision.grant.inbox_triage": "off"}) == []
     assert _detected(obs, **{"decision.watch.inbox": False}) == []
-    assert _detected(replace(obs, inbox=None)) == []  # the cycle did not read the host
+    assert _detected(replace(obs, inbox=None)) == []
     assert _detected(replace(obs, vault=None)) == []
     # An Ordinary or a Protected vault may prepare; no other policy lists the item.
     assert len(_detected(replace(obs, policy="protected"))) == 1

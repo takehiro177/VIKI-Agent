@@ -79,9 +79,6 @@ _HIRAGANA_PAIR = re.compile(r"[\u3040-\u309f]{2}")
 _SKILL_SUGGEST_TITLE = "A skill for this chat"
 
 
-# ---- per-request: the client's own page --------------------------------------------------------
-
-
 def learn_source(obs: Observation) -> contracts.Candidate | None:
     """One aggregate candidate over the vault's oldest kept inbox captures (already at most
     `brief.MAX_INBOX_ITEMS`, oldest first) whose excerpt holds a link -- one suggestion per batch
@@ -262,9 +259,6 @@ def skill_suggest(obs: Observation) -> contracts.Candidate | None:
     )
 
 
-# ---- per-request: vault changes (`vault_watch.read_changes`) ----------------------------------
-
-
 def note_link(obs: Observation) -> list[contracts.Candidate]:
     """One candidate per `obs.changes.links` pair: evidence is (A's
     mention line, A's tags) then (B's opening, B's tags), built only from the `NoteFacts`
@@ -371,9 +365,6 @@ def tasks_ticked(obs: Observation) -> list[contracts.Candidate]:
     return candidates
 
 
-# ---- beat-cached: a window of past rows --------------------------------------------------------
-
-
 def _reset_stamp(rows: Sequence[LearningRow], candidate_type: str) -> datetime | None:
     """The newest `acted_at`, or `feedback_at` of a useful, wrong or mute label, among *rows* of
     `candidate_type`: once the user acts on, or closes with a label, an earlier item of that
@@ -407,7 +398,7 @@ def _retro_due(
     rows: Sequence[LearningRow], scope: str, now: datetime, learn_since: datetime | None
 ) -> contracts.Candidate | None:
     """retro_due: `rules.RETRO_LABELS` or more wrong-or-mute-labelled rows, on topics other
-    than the four self-improvement types, created at or after the later of `_RETRO_WINDOW` back
+    than the self-improvement types, created at or after the later of `_RETRO_WINDOW` back
     from *now* and the last time the user acted on an earlier retro_due or closed it with a
     label (`_reset_stamp`; so the same pile of labels never drives two suggestions). No evidence:
     the judgement is about a window of history, not any one note or chat.
@@ -529,7 +520,6 @@ def _question_tune(
     rows: Sequence[LearningRow],
     scope: str,
     wording: Mapping[str, object],
-    now: datetime,
     learn_since: datetime | None,
 ) -> contracts.Candidate | None:
     """question_tune: non-IMPROVE rows created at or after the last time the user acted on
@@ -596,7 +586,7 @@ def from_rows(
     if retro is not None:
         candidates.append(retro)
     if not trial_open:
-        tune = _question_tune(rows, scope, wording, now, learn_since)
+        tune = _question_tune(rows, scope, wording, learn_since)
         if tune is not None:
             candidates.append(tune)
     return candidates

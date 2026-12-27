@@ -114,7 +114,7 @@ async def test_retry_claims_a_stopped_working_card_once_per_key(
     assert (started["worktree_id"] is None) == (kind == "plain")
     assert len(line.links()) == (0 if kind == "plain" else 1)
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
-    assert line.notified[-1] == copies.wid  # the watch took the claimed run
+    assert line.notified[-1] == copies.wid
     line.end_runs()
     aged(line)
     before = line.state()
@@ -144,11 +144,20 @@ async def test_retry_waits_a_minute_after_the_runs_end(
     base = parse_stamp(ended)
     now = [base + timedelta(seconds=RETRY_WAIT_S - 0.001)]
     line.line = line.wired(now=lambda: stamp(now[0]))
-    line.line.bind_hold(lambda: line.held, lambda: line.stops)
+    line.line.bind_hold(line.hold, lambda: line.stops)
     before = line.state()
     assert await retried_refused(line) == "retry_early"
     assert line.state() == before
     now[0] = base + timedelta(seconds=RETRY_WAIT_S)
+    await retried(line)
+
+
+async def test_retry_does_not_wait_for_an_end_stamped_before_the_clock_was_set_back(
+    copies: Copies, line: Line
+) -> None:
+    await ran_before(line, "code")
+    stopped(line, "code")
+    run_ended_at(line, ago(-9 * 3600))
     await retried(line)
     assert (own(line, RETRY), "task", "live") in sessions(line)
 

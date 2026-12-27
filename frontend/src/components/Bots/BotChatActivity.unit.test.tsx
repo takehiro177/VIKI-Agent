@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BotRow } from "../../clients/messaging/botsApi";
-import { BotConversationHelp, BotDeliverySummary } from "./BotChatActivity";
+import { type BotRow, BotsApiError } from "../../clients/messaging/botsApi";
+import { BotConversationHelp, BotDeliverySummary, botErrorText } from "./BotChatActivity";
 
 afterEach(cleanup);
 const bot: BotRow = {
@@ -53,8 +53,17 @@ describe("BotDeliverySummary", () => {
   });
 });
 
+it("tells a full conversation store from a full Bot list", () => {
+  const full = new BotsApiError(429, "capacity");
+  expect(botErrorText(full)).toBe("VIKI Agent can't store another conversation.");
+  expect(botErrorText(full, "bots")).toContain("The Bot limit was reached.");
+});
+
 it("describes per-Bot memory in the conversation help", () => {
   render(<BotConversationHelp />);
   expect(screen.getByText(/each Bot has its own memory folder/)).toBeTruthy();
   expect(screen.queryByText(/provider memory behavior/)).toBeNull();
+  expect(
+    screen.getByText(/go to the agent each time.*Claude Code also gets the memory rule/),
+  ).toBeTruthy();
 });

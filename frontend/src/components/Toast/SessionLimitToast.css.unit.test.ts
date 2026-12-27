@@ -1,7 +1,4 @@
-/**
- * SessionLimitToast.css facts that jsdom cannot see from a render, pinned against the source
- * text the same way LeftRail.css.unit.test.ts and RightRail.css.unit.test.ts pin theirs.
- */
+/** SessionLimitToast.css facts that jsdom cannot see from a render, pinned against the source text. */
 import { expect, test } from "vitest";
 import { readCss, ruleIn } from "../../testing/css";
 

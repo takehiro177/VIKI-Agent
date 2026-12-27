@@ -67,9 +67,8 @@ export interface VoiceboxApi {
 /** The current Voicebox choice, bundled for callers that need the api beside its settings. */
 export interface VoiceboxSettings {
   api: VoiceboxApi;
-  url: string;
   speakWhileWriting: boolean;
-  /** Which engine is speaking: the installed pack, or a separate Voicebox app. Governs wording only. */
+  /** Which engine is speaking: the installed pack, or a separate Voicebox app. */
   engine?: "pack" | "voicebox";
   /** The engine's spoken languages, when narrower than `VOICEBOX_LANGUAGES` (the pack speaks 10). */
   languages?: readonly string[];
@@ -190,47 +189,21 @@ export function createVoiceboxApi(token: string, fetcher: typeof fetch = fetch):
   return { status, speech };
 }
 
-const PROBLEMS: Record<string, (url: string) => string> = {
-  voicebox_unreachable: (url) =>
-    `Voicebox isn't answering at ${url}. Start the Voicebox app, then try again.`,
-  voicebox_timeout: () =>
-    "Voicebox took too long to make the speech. Try the 0.6B model size in Settings › Chat.",
-  voicebox_busy: () => "Voicebox is busy with another reading. Try again in a moment.",
-  voicebox_model_missing: () =>
-    "The voice model isn't downloaded in Voicebox. Download it there, or choose another model size in Settings › Chat.",
-  voicebox_profile_missing: () =>
-    "The chosen Voicebox voice is gone. Choose another in Settings › Chat.",
-  voicebox_refused: () => "Voicebox refused to make this speech. Check the voice in Voicebox.",
-  voicebox_invalid: () => "Voicebox answered with something that isn't speech audio.",
-  voicebox_off: () => "Choose a Voicebox voice in Settings › Chat.",
-  voicebox_pack_missing: () =>
-    "Natural voices aren't installed yet. Install them in Settings › Chat.",
-  voicebox_pack_failed: () => "Natural voices stopped working. Repair them in Settings › Chat.",
-};
-
-// Engine "pack" re-words the shared failure codes as "the natural voice" rather than naming the
-// separate Voicebox app; voicebox_pack_missing/voicebox_pack_failed and the default fallback read
-// the same for every engine, so they stay in PROBLEMS instead of being duplicated here.
-const PACK_PROBLEMS: Record<string, () => string> = {
-  voicebox_unreachable: () => "The natural voice didn't answer in time. Try again in a moment.",
-  voicebox_timeout: () => "The natural voice didn't answer in time. Try again in a moment.",
-  voicebox_busy: () => "The natural voice is busy with another reading. Try again in a moment.",
-  voicebox_refused: () => "The natural voice couldn't read this reply.",
-  voicebox_invalid: () => "The natural voice couldn't read this reply.",
-  voicebox_profile_missing: () => "Natural voices don't speak this language.",
-  voicebox_model_missing: () =>
+const PROBLEMS: Record<string, string> = {
+  voicebox_unreachable: "The natural voice didn't answer in time. Try again in a moment.",
+  voicebox_timeout: "The natural voice didn't answer in time. Try again in a moment.",
+  voicebox_busy: "The natural voice is busy with another reading. Try again in a moment.",
+  voicebox_refused: "The natural voice couldn't read this reply.",
+  voicebox_invalid: "The natural voice couldn't read this reply.",
+  voicebox_profile_missing: "Natural voices don't speak this language.",
+  voicebox_model_missing:
     "The natural voice model is missing. Repair natural voices in Settings › Chat.",
+  voicebox_off: "Choose a voice in Settings › Chat.",
+  voicebox_pack_missing: "Natural voices aren't installed yet. Install them in Settings › Chat.",
+  voicebox_pack_failed: "Natural voices stopped working. Repair them in Settings › Chat.",
 };
 
-/** An English note for a `VoiceboxError`'s code, for the reply or Settings to show. */
-export function voiceboxProblem(
-  code: string,
-  url: string,
-  engine: "pack" | "voicebox" = "voicebox",
-): string {
-  if (engine === "pack") {
-    const packText = PACK_PROBLEMS[code]?.();
-    if (packText) return packText;
-  }
-  return PROBLEMS[code]?.(url) ?? "Voicebox couldn't make the speech.";
+/** A note for a `VoiceboxError`'s code, for Settings to show. */
+export function voiceboxProblem(code: string): string {
+  return PROBLEMS[code] ?? "The natural voice couldn't make the speech.";
 }

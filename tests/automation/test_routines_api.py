@@ -175,6 +175,7 @@ def test_create_replay_read_and_revise(rig: Rig) -> None:
             "next_run": None,
             "last_run": None,
             "last_attempt": None,
+            "last_batch": [],
             "active_run": None,
             "active_runs": [],
         }
@@ -531,9 +532,6 @@ def test_an_imported_routine_is_flagged_and_never_applied(rig: Rig) -> None:
         )
     assert err.value.code == "invalid_selection"
     assert patch.calls == [] and rig.service.list() == []
-
-
-# --- the rehearsal: preview, resolved task, warnings, stop time ---
 
 
 def _preview(api: TestClient, document: dict[str, Any]) -> Any:
@@ -1005,9 +1003,7 @@ def test_last_attempt_is_the_newest_run_with_an_attempt_behind_a_newer_skip(rig:
         read = api.get(f"/api/v2/routines/{routine_id}", headers=HEADERS).json()
     for item in (listed, read):
         assert (item["last_run"], item["last_attempt"]) == (skipped, tried)
-
-
-# --- the routine services wired into the full app ---
+        assert item["last_batch"] == [tried]
 
 
 class FakeWindows:
@@ -1108,7 +1104,7 @@ async def test_window_set_transitions_wait_for_admission(transition: str) -> Non
             await _window_turn()
             assert not pending.done()
             assert manager.count == (0 if transition == "add" else 1)
-            assert calls.count("spawn") == 1  # spawning never waits for admission
+            assert calls.count("spawn") == 1
         await asyncio.wait_for(pending, HANG_GUARD_S)
         await _window_turn()
         assert manager.count == (1 if transition == "add" else 0)
@@ -1422,7 +1418,7 @@ async def test_profile_checkpoint_joins_its_real_write_before_cancellation(
             assert connection.execute(
                 "SELECT native_started FROM session_profile_bindings WHERE session_id=?",
                 (second_id,),
-            ).fetchone() == (1,)
+            ).fetchone() == (0,)  # nothing was dispatched, so the start is taken back
 
 
 async def test_a_foreign_host_reads_nothing_and_logs_hold_no_routine_text(
@@ -1456,7 +1452,7 @@ async def test_a_foreign_host_reads_nothing_and_logs_hold_no_routine_text(
             assert response.status_code == 400
         assert opened == []
         listed = await client.get("/api/v2/routines", headers=AUTH)
-        assert opened  # the spy sees the reads an admitted request makes
+        assert opened
         assert listed.json()["scheduler"] == {"state": "running", "attended": True, "paused": False}
 
         markers = ("name-5d1c9e", "purpose-5d1c9e", "prompt-5d1c9e", "5d1c9e-note.md")
@@ -1739,6 +1735,30 @@ async def test_last_window_removal_waits_for_committed_claim_handoff(
                 await asyncio.gather(pending, return_exceptions=True)
 
 
+@pytest.mark.parametrize(
+    ("code", "failures", "state"),
+    [("busy", 1, "running"), ("busy", 2, "unavailable"), ("corrupt", 1, "unavailable")],
+)
+async def test_recovery_tries_a_busy_store_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, failures: int, state: str
+) -> None:
+    reconcile = TaskStore.reconcile
+    calls: list[str] = []
+
+    def refusing(store: TaskStore, now: str) -> int:
+        calls.append(now)
+        if len(calls) <= failures:
+            raise StateError(code)
+        return reconcile(store, now)
+
+    monkeypatch.setattr(TaskStore, "reconcile", refusing)
+    _launch, app = _full_app(tmp_path, FakeClock(NOW))
+    async with _serving(app) as client:
+        listed = await client.get("/api/v2/routines", headers=AUTH)
+        assert listed.json()["scheduler"]["state"] == state
+    assert len(calls) == (2 if code == "busy" else 1)
+
+
 async def test_a_failed_recovery_leaves_the_scheduler_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1821,7 +1841,8 @@ async def test_manual_http_replay_survives_pruning_restart_and_failed_recovery(
         listed = await client.get("/api/v2/routines", headers=AUTH)
         assert listed.json()["scheduler"]["state"] == "unavailable"
         replay = _no_store(await client.post(path, headers=WRITE, json=request))
-        assert (replay.status_code, replay.json()) == (200, ids)
+        # The run is over, so the replay started nothing and says so.
+        assert (replay.status_code, replay.json()) == (200, {**ids, "ended": True})
         fresh = _no_store(
             await client.post(
                 path, headers=WRITE, json={"command_id": str(uuid4()), "expected_revision": 1}

@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 import type { AgentInfo, Envelope, HistoryItem, PermissionRequestedData } from "../protocol";
 import { rosterRunning, runningAgents } from "./rows";
 import {
+  approvalLine,
   groupRuns,
   type RunRequests,
   type RunRow,
@@ -100,8 +101,6 @@ const NO_REVIEWED: ReadonlySet<string> = new Set();
 test("runKey joins the session and block id with a colon", () => {
   expect(runKey("s1", "r1")).toBe("s1:r1");
 });
-
-// --- attribution -------------------------------------------------------------------------------
 
 test("a permission card naming one agent joins the one running row of that agent", () => {
   const sessions = {
@@ -198,8 +197,6 @@ test("a question card is ignored for attribution", () => {
   expect(groups.working[0]?.requests).toEqual([]);
 });
 
-// --- waitingSince ------------------------------------------------------------------------------
-
 test("a row's waitingSince is the smallest known raisedAt among its requests, else null", () => {
   const sessions = {
     s1: view("s1", {
@@ -224,19 +221,17 @@ test("a row's waitingSince is the smallest known raisedAt among its requests, el
   expect(groups.needs.find((r) => r.key === "s1:r2")?.waitingSince).toBeNull();
 });
 
-// --- grouping and order -------------------------------------------------------------------------
-
 test("needs and working keep walk order; review and done are newest first", () => {
   const sessions = {
     s1: view("s1", {
       turns: [
         turn("t0", [
-          routing("r1", { agent: "a" }), // working
-          routing("r2", { agent: "b", status: "completed" }), // review
+          routing("r1", { agent: "a" }),
+          routing("r2", { agent: "b", status: "completed" }),
         ]),
         turn("t1", [
-          routing("r3", { agent: "c" }), // working
-          routing("r4", { agent: "d", status: "completed" }), // review
+          routing("r3", { agent: "c" }),
+          routing("r4", { agent: "d", status: "completed" }),
         ]),
       ],
       cards: [permissionCard("req-1", "a")], // turns r1 into `needs`, out of `working`
@@ -245,7 +240,7 @@ test("needs and working keep walk order; review and done are newest first", () =
   const groups = groupRuns(sessions, NO_REVIEWED);
   expect(groups.needs.map((r) => r.key)).toEqual(["s1:r1"]);
   expect(groups.working.map((r) => r.key)).toEqual(["s1:r3"]);
-  expect(groups.review.map((r) => r.key)).toEqual(["s1:r4", "s1:r2"]); // newest (r4) first
+  expect(groups.review.map((r) => r.key)).toEqual(["s1:r4", "s1:r2"]);
 });
 
 test("a reviewed run moves from review to done", () => {
@@ -430,8 +425,6 @@ test("a row whose session has closed while its block still runs is ended: done, 
   expect(groups.done[0]?.background).toBe(false);
 });
 
-// --- runCounts -----------------------------------------------------------------------------------
-
 function row(block: RoutingBlock, overrides: Partial<RunRow> = {}): RunRow {
   return {
     key: runKey("s1", block.id),
@@ -560,8 +553,6 @@ test("runCounts for an ended row reads like a stopped one: status word plus the 
   expect(runCounts(ended, { startedAt: 0, tokens: 10 }, 999_999)).toBe("Stopped · 2 tool uses");
 });
 
-// --- runLine -------------------------------------------------------------------------------------
-
 test("runLine on a row with one pending request names its tool and summary, with no more-count", () => {
   const block = routing("r1");
   const withRequest = row(block, {
@@ -570,14 +561,13 @@ test("runLine on a row with one pending request names its tool and summary, with
   expect(runLine(withRequest)).toBe("Wants to write a.md");
 });
 
-test("runLine on a row with several pending requests adds how many more are waiting", () => {
-  const block = routing("r1");
+test("approvalLine adds how many more requests are waiting", () => {
   const requests = [
     permissionCard("req-1", "researcher", { tool: "Write", summary: "a.md" }).data,
     permissionCard("req-2", "researcher", { tool: "Edit", summary: "b.md" }).data,
     permissionCard("req-3", "researcher", { tool: "Bash", summary: "ls" }).data,
   ];
-  expect(runLine(row(block, { requests }))).toBe("Wants to write a.md (+2 more)");
+  expect(approvalLine(requests)).toBe("Wants to write a.md (+2 more)");
 });
 
 test("runLine on a running row with no requests shows its newest nested tool row, trailing an ellipsis while it is not done", () => {
@@ -663,8 +653,6 @@ test("runLine on an ended row shows its summary, ignoring any pending requests",
   const withoutSummary = row(routing("r1", { status: "running" }), { ended: true });
   expect(runLine(withoutSummary)).toBe("");
 });
-
-// --- runElapsed ------------------------------------------------------------------------------------
 
 test("runElapsed under a minute shows seconds alone", () => {
   expect(runElapsed(0)).toBe("0s");

@@ -320,6 +320,8 @@ def test_each_added_routine_is_a_notice_with_its_whole_card(rig: Rig) -> None:
                 "times": ["09:00"],
                 "days": [],
                 "timezone": "Asia/Tokyo",
+                "start_date": None,
+                "end_date": None,
             },
             "profile": {"profile_id": rig.profile_id, "name": "Review helper"},
             "workspace": {"workspace_id": rig.workspace_id, "name": "synthetic"},
@@ -336,13 +338,14 @@ def test_each_added_routine_is_a_notice_with_its_whole_card(rig: Rig) -> None:
         "times": [],
         "days": [],
         "timezone": None,
+        "start_date": None,
+        "end_date": None,
     }
     assert second["summary"]["profile"]["name"] == ""
     assert second["summary"]["workspace"]["name"] == ""
     # The chat never sees a notice or the prompt.
     replies = (added, rig.send("GET", "status"), rig.send("GET", "routines"))
     assert not [reply for reply in replies if secret in reply.text or "notice" in reply.text]
-    # A replay adds none.
     assert rig.send("POST", "routines", body).status_code == 200
     assert len(_notices(rig)) == 2
     dismissed = rig.decide(notice["change_id"], "dismiss")
@@ -427,6 +430,8 @@ def test_enabling_a_tested_routine_waits_for_apply_then_wakes_the_scheduler(rig:
                 "times": ["09:00"],
                 "days": [],
                 "timezone": "Asia/Tokyo",
+                "start_date": None,
+                "end_date": None,
             },
             "profile": {"profile_id": rig.profile_id, "name": "Review helper"},
             "workspace": {"workspace_id": rig.workspace_id, "name": "synthetic"},
@@ -698,7 +703,7 @@ def test_stop_on_the_notice_holds_a_routine_the_chat_has_not_turned_on(rig: Rig)
     routine_id = _tested_here(rig, _document(rig))
     [notice] = _notices(rig)
     assert notice["stopped"] is False
-    for _ in range(2):  # idempotent
+    for _ in range(2):
         stopped = rig.decide(notice["change_id"], "stop")
         assert (stopped.status_code, stopped.json()) == (200, {"state": "stopped"})
     [notice] = _notices(rig)
@@ -709,7 +714,6 @@ def test_stop_on_the_notice_holds_a_routine_the_chat_has_not_turned_on(rig: Rig)
     held = _enable(rig, routine_id)
     assert held.status_code == 202 and "pending" in held.json()
     assert rig.routines.get(routine_id)["state"] == "tested"
-    # Dismissing the notice keeps the stop.
     assert rig.decide(notice["change_id"], "dismiss").status_code == 200
     assert _notices(rig) == []
     _refused_with(_run(rig, routine_id), 409, "routine_paused", PAUSED)
@@ -718,9 +722,11 @@ def test_stop_on_the_notice_holds_a_routine_the_chat_has_not_turned_on(rig: Rig)
     [hold] = rig.held()
     assert code(rig.decide(hold["change_id"], "stop")) == (400, "invalid_input")
     assert code(rig.decide(ident(), "stop")) == (404, "not_found")
-    # The owner's own Apply still turns it on.
+    # The owner's own Apply still turns it on, and ends the stop.
     assert rig.decide(hold["change_id"]).status_code == 200
     assert rig.routines.get(routine_id)["state"] == "enabled"
+    assert not rig.changes.stopped(routine_id)
+    assert _run(rig, routine_id).status_code == 202
 
 
 def test_stop_before_test_admission_prevents_the_claim(
@@ -854,3 +860,14 @@ def test_turning_on_the_chat_s_own_enabled_routine_again_is_a_no_op(rig: Rig) ->
     )
     assert rig.journal() == journal and rig.scheduler.wakes == wakes
     assert rig.held() == []
+
+
+def test_the_cards_of_a_routine_with_dates_show_them(rig: Rig) -> None:
+    document = _document(rig)
+    dates = {"start_date": "2027-03-01", "end_date": "2027-03-05"}
+    routine_id = _tested(rig, {**document, "schedule": {**document["schedule"], **dates}})
+    assert _enable(rig, routine_id).status_code == 202
+    cards = [*rig.held(), *_notices(rig)]
+    assert cards
+    for card in cards:
+        assert dates.items() <= card["summary"]["schedule"].items()

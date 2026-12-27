@@ -4,6 +4,10 @@ Answer what waits for you here. The Decision Engine recognizes when action is ne
 
 With **Proactive VIKI** on, it suggests that step in the launcher or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
 
+The Decision Engine recognizes when action is needed, works out what should happen next and tells you why.
+
+With **Proactive VIKI** on, it suggests that step or starts the work you allow, within daily limits. A call that needs your judgment comes back to you. The optional Decision model also weighs each item against your goals and feedback.
+
 ## Waiting for you
 
 Select **Decide** in the right sidebar, or **Decision** in the left sidebar. The page lists everything that needs you, the longest wait first, beside the one you are answering. Answer a question, a plan or a permission on its own card, and the next one opens. For anything else, the row says why it waits and its button opens the place where you answer it. **When you have time** holds what VIKI suggests.
@@ -26,14 +30,14 @@ The Decision model assesses what needs your attention and what work could help. 
 
 ## Where goals come from
 
-VIKI reads active project overview titles as goal context: notes at `10-projects/<slug>/<slug>.md` with a heading such as `# Launch the website` and front matter containing `type: project` and `status: active`. Keep due tasks in that folder's `tasks.md`. VIKI uses up to eight active projects; their titles supply goal context, subject to **Never send**, and the overview body is not sent as goal text. A starter project with `status: seed` must become `active` to qualify. Chat and Bots do not require a goal note.
+VIKI reads active project overview titles as goal context: notes at `10-projects/<slug>/<slug>.md` with a heading such as `# Launch the website` and front matter containing `type: project` and `status: active`. Keep due tasks in that folder's `tasks.md`. VIKI uses up to 24 active projects; their titles supply goal context, subject to **Never send**, and the overview body is not sent as goal text. A starter project with `status: seed` must become `active` to qualify. Chat and Bots do not require a goal note.
 
 ## The launcher
 
 VIKI's launcher is the circle that floats over the window. Drag it anywhere, or move it with `Alt`+arrow keys and reset it with `Home`. Select it, or press `Alt`+`V` from anywhere in the window while no other dialog is open, to open VIKI's panel; `Esc` closes the panel again. Drag the panel's outer edges to resize it; double-click an edge, or press `Enter` on it, to restore that side's default. Its ring shows what's going on without a sound:
 
 - A gentle brighten for new information.
-- A number for waiting items.
+- A number for waiting items, or **?** when one of them asks you a question.
 - A pulsing ring for something it wants to flag.
 - A turning arc while it's running a chat for you.
 
@@ -56,7 +60,7 @@ Every item keeps the same feedback controls:
 - **Not now** sets it aside.
 - **Useful** records that it was right.
 - **Not useful** marks it wrong.
-- Its ⋯ menu's **Stop these** mutes that kind of item, with a reason if you give one: **Out of date**, **Already knew**, **Wrong topic** or **Bad timing**.
+- Its ⋯ menu has **Stop these**, which mutes that kind of item, and four reasons that mark it not useful and say why: **Out of date**, **Already knew**, **Wrong topic** or **Bad timing**.
 
 Unmute a kind from **How VIKI may reach you**. An item that still offers a way to start its work stays open after **Useful**, and its button reads **Marked useful**.
 
@@ -154,13 +158,13 @@ Open **What VIKI may do** to set its grants:
 - **Ask first** offers it as an action on its item in VIKI's launcher.
 - **Allowed** lets VIKI start it at its next check, within the daily limit.
 
-Message drafts always wait for you to select them. Each line shows its daily limit and today's count, and **More about this** holds its full rules.
+Message drafts always wait for you to select them. Each grant line shows its daily limit and today's count, and **More about this**, where a line has it, holds its full rules.
 
 | Grant | What VIKI may start or offer | Default | Daily limit (default, from 0 to 10) | Vault policy |
 |---|---|---|---|---|
 | **Prepare drafts** | A plan for a due task, in a chat that waits for your approval; message drafts for the chat you have open | **Allowed** | **Daily limit: drafts** (5); **Daily limit: message drafts** (3) | Ordinary or Protected |
 | **Start chats to do work** | A chat that does a due task under your normal permission prompts | **Ask first** | **Daily limit: chats** (3) | Ordinary |
-| **Start Bots' work** | A seat's tested routine set to **Only when a card is waiting** | **Ask first** | **Daily limit: Bot runs VIKI starts** (4) | Ordinary |
+| **Start Bots' work** | A seat's one enabled, tested routine set to **Only when a card is waiting** | **Ask first** | **Daily limit: Bot runs VIKI starts** (4) | Ordinary |
 | **Look on my behalf** | A plan-mode chat in a trusted project whose changes have sat for a day | **Allowed** | **Daily limit: looks VIKI starts** (3) | Ordinary or Protected |
 | **Take a second look at my work** | A plan-mode chat after a long or corrected reply that edited notes | **Allowed** | **Daily limit: second looks VIKI starts** (3) | Ordinary or Protected |
 | **Plan next steps for my projects** | A plan-mode chat for a stalled project or overdue tasks | **Allowed** | **Daily limit: project plans VIKI starts** (3) | Ordinary or Protected |
@@ -171,7 +175,7 @@ Plan-mode chats wait for your approval before making changes. **Approve** lets t
 
 Decision can run up to two chats at once. Each counts against its own daily limit. While one is open, Decision waits to start another chat on its own. Saved checks and inbox suggestions can still run. Look for **Started by VIKI** in your session list. **Stop** ends one chat and **Stop all** ends them all. Once you stop a chat, Decision won't restart that item on its own.
 
-Decision starts a Bot through its tested routine under **Start Bots' work**. Kanban can run up to two automatic cards at once without a routine. A vault card needs your first **Start** before Kanban runs it by itself. A run from a routine you turned on, or from Decision, counts as that Start. Code cards require **Bots work on their own** for automatic starts. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.
+Decision starts a Bot through its enabled, tested routine under **Start Bots' work**. Kanban can run up to two automatic cards at once without a routine. A vault card needs your first **Start** before Kanban runs it by itself. A run from a routine you turned on, or from Decision, counts as that Start. Code cards require **Bots work on their own** for automatic starts. Apart from the notice of a Bot whose delivery you turned on, VIKI does not message other chats or people or send to your phone.
 
 When Decision holds a chat under **Allowed**, **Why now** tells you why. You can start it yourself as under **Ask first**. Once you reach the daily limit for that kind of chat, the item offers no start. Chats you start from those items count too.
 
@@ -191,7 +195,7 @@ Open **Learning**, between **How VIKI is doing** and **Data**, to see what VIKI 
 
 **Learning** also shows how the work VIKI starts or offers on its own went over the last 30 days. After 10 outcomes of one kind, VIKI stops that kind while fewer than 1 in 4 was approved or used, says so, and offers **Try again**. It also stops raising a kind of second-look finding you turned down 5 times in a row, and offers **Show these again**. None of this changes your grants, daily limits or quiet hours.
 
-**Compare with another model version**, under **Advanced: version and comparison**, asks every new decision of a second version for comparison only, as a second paid call within the same daily cap. **Reset what VIKI learned** starts its numbers over; your decisions and labels stay.
+**Compare with another model version**, under **Advanced: version and comparison** in the **Decision model** row, asks every new decision of a second version for comparison only, as a second paid call within the same daily cap. **Reset what VIKI learned** starts its numbers over; your decisions and labels stay.
 
 ## Weekly check
 

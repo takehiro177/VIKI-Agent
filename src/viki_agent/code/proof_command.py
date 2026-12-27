@@ -14,9 +14,8 @@ from pathlib import Path
 from threading import Event
 
 from viki_agent import winproc
-from viki_agent.code.code_checkout import hooks_off
 from viki_agent.code.code_files import CodeError, is_private
-from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_git import CodeGit, hooks_off
 
 _OID = re.compile(r"[0-9a-f]{40}")
 _STOP_POLL_S = 0.2
@@ -108,7 +107,7 @@ DEEPEN = 1000  # commits a shallow clone gets to find the proven one in a merge
 def fetch_base(git: CodeGit, folder: Path, remote: str, branch: str) -> str:
     """Refresh just this branch. A non-fast-forward base update requires attention."""
     ref = f"refs/remotes/{remote}/{branch}"
-    with hooks_off(True) as hooks:
+    with hooks_off(CodeError("git_failed")) as hooks:
         git.output(
             folder,
             *hooks,
@@ -156,7 +155,7 @@ def pull_holds(
     that decide it, after one fetch of `DEEPEN` more of them with `deepen`."""
 
     def fetch(*depth: str) -> None:
-        with hooks_off(True) as hooks:
+        with hooks_off(CodeError("git_failed")) as hooks:
             git.output(
                 folder,
                 *hooks,
@@ -198,7 +197,7 @@ def pull_holds(
 
 def merged_tree(git: CodeGit, folder: Path, base: str, head: str) -> str:
     """Git's proposed tree for both the test checkout and later recovery."""
-    with hooks_off(True) as hooks:
+    with hooks_off(CodeError("git_failed")) as hooks:
         tree = git.answer(folder, *hooks, "merge-tree", "--write-tree", base, head)
     if tree is None or not _OID.fullmatch(tree.strip()):
         raise CodeError("base_changed")
@@ -238,7 +237,7 @@ def prove(
         raise CodeError("no_proof_command")
     with (
         git.original_objects(),
-        hooks_off(True) as hooks,
+        hooks_off(CodeError("git_failed")) as hooks,
         tempfile.TemporaryDirectory(prefix="viki-proof-") as temp,
     ):
         root = Path(temp)

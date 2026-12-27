@@ -1,8 +1,7 @@
 """The worktree cleanup policy: a deterministic `decide` for one row, no Git or disk I/O.
 
 Pure: no I/O, no clock reads. `worktree_probe` gathers `Facts` from Git and disk; `decide` only
-reads what it is given. Plan §4 (`docs/work/worktree-lifecycle.md`) names the decision order and
-the constants below verbatim.
+reads what it is given.
 """
 
 from __future__ import annotations
@@ -23,12 +22,13 @@ MAX_UNTRACKED_TOTAL = 200 * 1024 * 1024
 MAX_WALK_ENTRIES = 1_000_000
 WALK_TIMEOUT_S = 30
 
-# The 21 outcomes `decide` can return, plus the four the act phase (sweep) alone can report.
+# The outcomes `decide` can return, then those the act phase (sweep) alone can report.
 # `merged` means proven merged (a `merge_proof.Proof`); `not_merged` archives a clean tree
 # with nothing only on its branch that is not proven merged; `pr_open` keeps one whose pull
-# request is open.
+# request is open. `adopted` is for a tree the app did not make, which no cleanup touches.
 REASONS = (
     "unknown",
+    "adopted",
     "pinned",
     "untrusted",
     "live",
@@ -131,12 +131,11 @@ def decide(
     proof: Proof | None = None,
     changed: datetime | None = None,
 ) -> Decision:
-    """The cleanup verdict for one row, by Plan §4's decision order: the first matching check
-    wins. `in_area` says the row is one the app manages (its own area, or a work-home tree it
-    made); any other row is `unknown`. A `pinned` row is kept right after that. `copy` is the
-    row's Bot-copy binding: a `bound` copy is kept for its chat even when nothing runs in it;
-    a `released` one skips only the idle window (`recent`), and so does a `finishing` row, one
-    its owner is done with.
+    """The cleanup verdict for one row: the first matching check wins. `in_area` says the row is one
+    the app manages (its own area, or a work-home tree it made); any other row is `unknown`. A
+    `pinned` row is kept right after that. `copy` is the row's Bot-copy binding: a `bound` copy is
+    kept for its chat even when nothing runs in it; a `released` one skips only the idle window
+    (`recent`), and so does a `finishing` row, one its owner is done with.
 
     A row whose folder is gone (`not present`) is idle since `changed`, its row's last change
     (None keeps it `unknown`): kept `recent` within its tier, as a present tree, and removed as

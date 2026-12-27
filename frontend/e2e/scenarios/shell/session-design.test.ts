@@ -235,7 +235,6 @@ test.each([
           height: tileBox.height,
           width: tileBox.width,
           paneWidth: paneBox.width,
-          acronym: Boolean(brand.querySelector(".empty-acronym")),
           fits: [...brand.querySelectorAll<Element>(".tile-wordmark")].every((node) => {
             const box = node.getBoundingClientRect();
             return (
@@ -252,7 +251,6 @@ test.each([
       expect(probe.tileCount).toBeGreaterThan(800);
       expect(probe.fits).toBe(true);
       expect(probe.horizontalScroll).toBe(false);
-      expect(probe.acronym).toBe(false);
       if (width >= 1440 && scale === 1) {
         expect(probe.height, JSON.stringify(probe)).toBeGreaterThanOrEqual(60);
         expect(probe.width, JSON.stringify(probe)).toBeGreaterThan(probe.paneWidth * 0.6);
@@ -304,13 +302,11 @@ test("session rows show the shared state marks, and a finished row's check never
       expect(await mark.evaluate((node) => node.parentElement?.getAttribute("aria-hidden"))).toBe(
         "true",
       );
-      expect(await page.locator(".sess-activity").count()).toBe(0);
       expect(await page.locator(".sess-dot").count()).toBe(0);
       if (state === "done") {
         expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
       }
     }
-    // The one live motion left is the working dot's own breathing; reduced motion stills it.
     update([started]);
     const dot = page.locator(`[data-session-id="${ID}"] .state-mark-dot`);
     await dot.waitFor();

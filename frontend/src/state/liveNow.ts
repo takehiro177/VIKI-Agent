@@ -6,12 +6,14 @@
  * marks, when it last showed each chat, open-request times) it already keeps.
  *
  * Who is a candidate: a session the server's live list names (or whose `session.started` came
- * after that list, `LiveReport.startedSince`), or one with an open request, which the server's list
- * can be seconds behind on. This window must hold its view and not have closed it.
+ * after that list, `LiveReport.startedSince`), one with an open request, which the server's list
+ * can be seconds behind on, or one whose handed-over work goes on. This window must hold its view
+ * and not have closed it.
  * A session another process holds is left out; its list row already says it is live elsewhere.
  *
  * What shows, the first rule that matches: Needs you (an open permission, plan or question card),
- * Working (the last turn is running, or the chat's background agents still run), Failed (a start
+ * Working (the last turn is running, or the chat's background agents or the chats it handed work
+ * to still run), Failed (a start
  * or crash error, or a last turn that ended in error and has not been seen), Done (the last turn
  * succeeded and has not been seen). An idle or seen chat does not show. Unseen means the chat is
  * not the one on screen and either its last turn finished since this window last showed it
@@ -28,17 +30,20 @@
  *
  * The line, the first source that has one: the waiting card (`approvalLine`'s words, a plan
  * approval, or the question itself), a start or crash error's own message, the running turn's
- * newest tool as `toolLine` words it, else the agents it waits for (`waitingFor`), else Thinking or
- * Writing, else the count of background agents, else the last turn's own newest assistant text (`latestNote`), else a failed last turn's
- * own error text, else the newest text of an older turn. Flattened to one line and cut at `LINE_CHARS`. Callers render it as a text node only.
+ * newest tool as `toolLine` words it, else the agents it waits for (`waitingFor`), else who works on
+ * what was handed over, else Thinking or Writing, else the count of background agents, else the last
+ * turn's own newest assistant text (`latestNote`), else a failed last turn's own error text (before
+ * handed-over work), else the newest text of an older turn. Flattened to one line and cut at
+ * `LINE_CHARS`. Callers render it as a text node only.
  */
 
 import type { SessionColor } from "../clients/conversations/sessionMetadataApi";
-import { waitingFor } from "../components/Handover/words";
+import { type HandoverState, waitingFor } from "../components/Handover/words";
 import { t, tf } from "../i18n/t";
 import type { AgentProvider } from "../protocol";
-import { isChatAgent } from "./chatAgents";
+import { agentLabel, isChatAgent } from "./chatAgents";
 import { approvalLine, type RunRequests, toolLine } from "./runGroups";
+import { serverTurnId } from "./skillTriggers";
 import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
 import {
@@ -55,10 +60,25 @@ export type LiveNowState = "needs" | "working" | "failed" | "done" | "ready";
 
 /** Who does the work, for the mark in a row's kind slot: a terminal's agent (a roster id or
  * "shell"; `label` names a letter tile) or a chat's model (`connection` is the saved connection's
- * name when the caller has it). Data only: it changes neither order nor attention. */
+ * name when the caller has it; `before` the other agents that wrote a part of it). Data only: it
+ * changes neither order nor attention. */
 export type LiveNowWho =
   | { kind: "agent"; agent: string; label?: string }
-  | { kind: "chat"; model: string | null; connection?: string | null; provider?: AgentProvider };
+  | {
+      kind: "chat";
+      model: string | null;
+      connection?: string | null;
+      provider?: AgentProvider;
+      before?: readonly AgentProvider[];
+    };
+
+/** Handed-over work that goes on: whose, what its chat is called, and whether it waits for the
+ * user. */
+export interface HandedWork {
+  agent: AgentProvider;
+  title: string;
+  needs?: boolean;
+}
 
 /** What the row component draws; App builds one per session and one per open terminal. */
 export interface LiveNowRow {
@@ -74,6 +94,9 @@ export interface LiveNowRow {
   since?: string;
   color?: SessionColor | null;
   who?: LiveNowWho;
+  /** Only for a handed-over chat that stands under its asking chat: that chat, and how the work
+   * goes in the card's words (null when nothing says). */
+  handed?: { askerId: string; state: HandoverState | null; unread: boolean };
   selected: boolean;
   onOpen(): void;
   onStop?(): void;
@@ -90,7 +113,8 @@ export interface LiveNowSession {
   kind: LiveNowKind;
   state: LiveNowState;
   title: string;
-  /** The Bot's name, the routine's name or the folder label; "" when there is none. */
+  /** The Bot's name, the routine's name, the asking chat of a handed-over one or the folder label;
+   * "" when there is none. */
   caption: string;
   line: string;
   /** When the session entered its state, as an ISO time; absent when the window cannot tell. */
@@ -115,10 +139,16 @@ export interface LiveNowLookups {
   unreadOf(sessionId: string): boolean;
   /** When this window last showed the chat to the user (ms since the epoch), or null if never. */
   lastShownOf(sessionId: string): number | null;
+  /** The chat's last turn as this window last showed it: its id if it had finished, else null. */
+  shownTurnOf(sessionId: string): string | null;
   /** The chat on screen now, or null when no chat is. */
   onScreen: string | null;
   /** Whether work this chat handed to another agent still runs. */
   handingOf?(sessionId: string): boolean;
+  /** That work, for the chat's line. */
+  workOf?(sessionId: string): readonly HandedWork[];
+  /** What the chat that handed this one its work is called, or null. */
+  askerOf?(sessionId: string): string | null;
   /** Open requests' arrival times, for a Needs you row's `since`. */
   requests?: RunRequests;
 }
@@ -135,11 +165,13 @@ export function liveNowOf(
   pin: Pin | null,
 ): LiveNowSession[] {
   const sessions: LiveNowSession[] = [];
-  const asking = Object.values(snapshot.sessions).filter((view) => view.cards.length > 0);
+  const kept = Object.values(snapshot.sessions).filter(
+    (view) => view.cards.length > 0 || lookups.handingOf?.(view.sessionId),
+  );
   const ids = new Set([
     ...(snapshot.live?.ids ?? []),
     ...(snapshot.live?.startedSince ?? []),
-    ...asking.map((view) => view.sessionId),
+    ...kept.map((view) => view.sessionId),
   ]);
   for (const id of ids) {
     const view = snapshot.sessions[id];
@@ -273,7 +305,7 @@ function sessionOf(
     ...identityOf(id, lookups),
     state,
     title: lookups.titleOf(id),
-    line: cutLine(chatLine(view)),
+    line: cutLine(chatLine(view, lookups.workOf?.(id))),
     ...(since ? { since } : {}),
     stoppable: view.turns.at(-1)?.status === "running",
   };
@@ -285,6 +317,8 @@ function identityOf(id: string, lookups: LiveNowLookups): Pick<LiveNowSession, "
   if (routine !== null) return { kind: "routine", caption: routine };
   const bot = lookups.botOf(id);
   if (bot) return { kind: "bot", caption: bot.name };
+  const asker = lookups.askerOf?.(id);
+  if (asker) return { kind: "chat", caption: tf("handover.for", { chat: asker }) };
   return { kind: "chat", caption: lookups.folderOf?.(id) || "" };
 }
 
@@ -300,11 +334,12 @@ function stateOf(view: SessionView, lookups: LiveNowLookups, pinned: boolean): L
  * shown or it is marked unread. */
 export function chatState(
   view: SessionView,
-  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf" | "handingOf">,
+  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf" | "shownTurnOf" | "handingOf">,
 ): Exclude<LiveNowState, "ready"> | null {
   const id = view.sessionId;
   const unseen =
-    id !== seen.onScreen && (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id)));
+    id !== seen.onScreen &&
+    (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id), seen.shownTurnOf(id)));
   return derivedState(view, unseen, seen.handingOf?.(id) ?? false);
 }
 
@@ -323,21 +358,28 @@ function derivedState(
 
 /** True when the last turn finished after `lastShown`, or the chat was never shown in this
  * window. A turn read from history finished before this window could show it, so it never is;
- * a live turn whose end is unknown (no prompt time or duration) counts only when never shown. */
-export function finishedSinceShown(view: SessionView, lastShown: number | null): boolean {
+ * a live turn whose end is unknown (Claude Code started it by itself when background agents ended,
+ * so it has no prompt) counts unless it is `shownTurn`, the finished turn that was on screen. */
+export function finishedSinceShown(
+  view: SessionView,
+  lastShown: number | null,
+  shownTurn: string | null,
+): boolean {
   const last = view.turns.at(-1);
   if (!last || last.status === "running" || last.history) return false;
   if (lastShown === null) return true;
-  const ended = turnEnd(last);
-  return ended !== null && ended > lastShown;
+  const ended = turnEnd(view.turns);
+  return ended === null ? last.id !== shownTurn : ended > lastShown;
 }
 
-/** When a finished turn ended: its prompt's time plus its reported duration; null if unknown. */
-export function turnEnd(turn: Turn): number | null {
-  const at = turnStartedAt(turn);
-  if (at === undefined || turn.durationMs <= 0) return null;
-  const started = Date.parse(at);
-  return Number.isFinite(started) ? started + turn.durationMs : null;
+/** When the last of `turns`, finished, ended: its prompt's time plus its reported duration, which
+ * covers the messages it took on the way too, so the time is its first part's. Null if unknown. */
+export function turnEnd(turns: readonly Turn[]): number | null {
+  const last = turns.at(-1);
+  if (!last || last.durationMs <= 0) return null;
+  const first = turns.findLast((turn) => turn.id === serverTurnId(last.id));
+  const started = Date.parse((first && turnStartedAt(first)) ?? "");
+  return Number.isFinite(started) ? started + last.durationMs : null;
 }
 
 function sinceOf(
@@ -360,7 +402,7 @@ function sinceOf(
   // A start or crash error says nothing about when it came; a finished turn ended at its start
   // plus its reported duration.
   if (state === "failed" && last.status !== "error") return null;
-  const ended = turnEnd(last);
+  const ended = turnEnd(view.turns);
   return ended === null ? null : new Date(ended).toISOString();
 }
 
@@ -391,20 +433,37 @@ export function handoverWait(view: SessionView): string | null {
   return waits ? waitingFor(handedTo(view)) : null;
 }
 
+/** "Codex works on Add settings tests", or how many agents are at work with the chat's own
+ * `background` ones; first "Codex needs you" while one waits for the user. "" while no handed-over
+ * work goes on. */
+function handedLine(work: readonly HandedWork[], background: number): string {
+  const [first] = work;
+  if (!first) return "";
+  const waits = work.find((one) => one.needs);
+  if (waits) return tf("handover.needs", { agent: agentLabel(waits.agent) });
+  const count = work.length + background;
+  return count === 1
+    ? tf("handover.works_on", { agent: agentLabel(first.agent), title: first.title })
+    : tf("handover.agents_at_work", { count });
+}
+
 /** The one line a chat has to say, uncut; `cutLine` fits it to a row. Shared with the chat Home. */
-export function chatLine(view: SessionView): string {
+export function chatLine(view: SessionView, work: readonly HandedWork[] = []): string {
   const first = view.cards.at(0);
   if (first) return cardLine(first, view.cards);
   if (view.error?.message.trim()) return view.error.message;
   const last = view.turns.at(-1);
+  const background = view.background ?? 0;
+  const handed = handedLine(work, background);
   if (last?.status === "running") {
     const tool = runningTool(last);
     if (tool) return toolLine(tool);
     const wait = handoverWait(view);
     if (wait) return wait;
+    if (handed) return handed;
     return presence(view) === "thinking" ? t("live_now.line.thinking") : t("live_now.line.writing");
   }
-  const background = view.background ?? 0;
+  if (handed) return (last?.status === "error" && turnError(last)) || handed;
   if (background > 0) {
     return background === 1
       ? t("live_now.line.background.one")

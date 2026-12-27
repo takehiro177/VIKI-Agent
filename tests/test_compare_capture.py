@@ -11,6 +11,7 @@ TESTS = Path(__file__).parent
 REPO = TESTS.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
+import capture  # noqa: E402
 import compare_capture  # noqa: E402
 
 from viki_agent import config  # noqa: E402
@@ -31,9 +32,6 @@ def _out(scenario: str, frame: dict) -> dict:
 
 def _in(scenario: str, frame: dict) -> dict:
     return {"scenario": scenario, "dir": "in", "t_ms": 1, "frame": frame}
-
-
-# --- label() --------------------------------------------------------------------------------
 
 
 def test_label_default_type_subtype():
@@ -68,9 +66,6 @@ def test_label_result_with_and_without_terminal_reason():
     assert label({"type": "result", "subtype": "error_max_turns"}) == "result/error_max_turns/"
 
 
-# --- compare() --------------------------------------------------------------------------------
-
-
 def _scenario_setup(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     fixtures_dir = tmp_path / "fixtures"
     run_dir = tmp_path / "run"
@@ -95,6 +90,22 @@ def test_added_removed_and_shared_key_added_at_depth_two(tmp_path, monkeypatch):
     assert entry["added"] == ["system/added"]
     assert entry["removed"] == ["system/removed"]
     assert entry["keys_diff"] == {"system/shared": {"added": ["a/two"], "removed": []}}
+
+
+def test_a_key_added_or_removed_inside_a_list_item_is_reported(tmp_path, monkeypatch):
+    fixtures_dir, run_dir = _scenario_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(compare_capture, "FIXTURES", {"X": ("fx",)})
+
+    init = {"type": "system", "subtype": "init", "tools": ["Read"], "agents": []}
+    fixture = {**init, "mcp_servers": [{"name": "a", "scope": "s"}]}
+    run = {**init, "mcp_servers": [{"name": "b", "url": "u"}, {"name": "c"}], "agents": [{"x": 1}]}
+    _write(fixtures_dir / "fx.jsonl", [_out("X", fixture)])
+    _write(run_dir / "X.jsonl", [_out("X", run)])
+
+    # a list that is empty on one side has no item to compare
+    assert compare_capture.compare(run_dir)["X"]["keys_diff"] == {
+        "system/init": {"added": ["mcp_servers/[]/url"], "removed": ["mcp_servers/[]/scope"]}
+    }
 
 
 def test_hook_frames_set_apart(tmp_path, monkeypatch):
@@ -197,9 +208,6 @@ def test_initialize_reply_diff_for_scenario_01(tmp_path, monkeypatch):
     assert init["commands_count"] == {"run": 2, "fixture": 2}
 
 
-# --- mapper replay ------------------------------------------------------------------------------
-
-
 def test_mapper_replay_reports_an_error_event(tmp_path, monkeypatch):
     fixtures_dir, run_dir = _scenario_setup(tmp_path, monkeypatch)
     monkeypatch.setattr(compare_capture, "FIXTURES", {"X": ("fx",)})
@@ -260,9 +268,6 @@ def test_mapper_replay_exception_is_reported_not_raised(tmp_path, monkeypatch):
     report = compare_capture.compare(run_dir)
     assert report["X"]["mapper"]["run_exception"] == "RuntimeError"
     assert report["X"]["mapper"]["fixture_exception"] == "RuntimeError"
-
-
-# --- history pass --------------------------------------------------------------------------------
 
 
 def _write_transcript(path: Path, entries: list[dict]) -> None:
@@ -428,9 +433,6 @@ def test_no_summary_scratch_root_omits_history(tmp_path, monkeypatch):
     assert "history" not in report["12"]
 
 
-# --- main() -----------------------------------------------------------------------------------
-
-
 def test_main_writes_only_compare_json(tmp_path, monkeypatch):
     fixtures_dir = tmp_path / "fixtures"
     run_dir = tmp_path / "run"
@@ -446,9 +448,6 @@ def test_main_writes_only_compare_json(tmp_path, monkeypatch):
     assert after - before == {run_dir / "compare.json"}
     written = json.loads((run_dir / "compare.json").read_text(encoding="utf-8"))
     assert written == {"12": {"pass": None, "error": None, "baseline": "M0b"}}
-
-
-# --- fixture-less run replay ---------------------------------------------------------------------
 
 
 def test_baseline_scenario_reports_a_run_mapper_exception(tmp_path, monkeypatch):
@@ -506,6 +505,20 @@ def test_run_file_counts_torn_and_non_object_lines(tmp_path, monkeypatch):
     entry = report["X"]
     assert entry["skipped_lines"] == 2
     assert entry["keys_diff"] == {}
+
+
+def test_every_default_scenario_is_compared_with_its_committed_fixture() -> None:
+    named_only = capture.REFUSED.keys() | capture.NAMED_ONLY.keys()
+    missing = []
+    for path in sorted(compare_capture.FIXTURES_DIR.glob("*.jsonl")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        (key, *others) = {json.loads(line).get("scenario") for line in lines if line.strip()}
+        # A fixture whose lines name no scenario, or only some do, was not captured by one.
+        if others or key is None or key in named_only or key not in capture.SCENARIOS:
+            continue
+        if path.stem not in compare_capture.FIXTURES.get(key, ()):
+            missing.append((key, path.stem))
+    assert missing == []
 
 
 def test_baseline_scenario_counts_torn_and_non_object_lines(tmp_path, monkeypatch):

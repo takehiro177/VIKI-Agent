@@ -155,7 +155,6 @@ async function click(element: Element) {
   await settled();
 }
 
-/** App with the worktree's page open in Projects; `over` holds the client under test. */
 async function openWorktreePage(
   options: { seed?: SessionRootJson[]; durable?: FakeDurable; pulls?: boolean } = {},
 ) {
@@ -343,7 +342,7 @@ test("a draft the text would push over the cap refuses as too long and changes n
   const full = "x".repeat((1 << 20) - 10);
   const { fake, durable } = await openWorktreePage({ durable: withDraft(full) });
   await sendToChat();
-  expect(screen.getByRole("alert").textContent).toContain("too long");
+  expect(screen.getByRole("alert").textContent).toContain("no room for this text");
   expect(inProjects()).toBe(true);
   expect(durable.saves).toEqual([]);
   nothingSent(fake, durable);

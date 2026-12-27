@@ -170,8 +170,6 @@ function routineItem(overrides: Partial<RoutineItem> = {}): RoutineItem {
   };
 }
 
-// ---- pageFacts: readiness gate ------------------------------------------------------------
-
 test("pageFacts returns null while rails are loading", () => {
   expect(pageFacts(basePage({ railsStatus: "loading" }))).toBeNull();
 });
@@ -201,8 +199,6 @@ test("force computes a page while unsettled, with git and routine coming through
   expect(page?.git).toEqual({ state: "unknown", dirty: null });
   expect(page?.routine).toBeNull();
 });
-
-// ---- pageFacts: fields ----------------------------------------------------------------------
 
 test("native_waiting counts open native decision cards", () => {
   const sessions = { s1: view("s1", { generation: "g1", cards: [toolCard("req1")] }) };
@@ -284,8 +280,6 @@ test("routine is null when no item qualifies", () => {
   expect(page?.routine).toBeNull();
 });
 
-// ---- pageFacts: skill hint --------------------------------------------------------------------
-
 test("a finished chat's hint rides in page facts", () => {
   const turns = Array.from({ length: LONG_TURNS }, (_, i) => liveUserTurn(`u${i}`));
   const sessionView = view("s1", { turns });
@@ -330,7 +324,6 @@ test("a title is sanitized (control characters dropped) and clipped to 120 code 
 test("titles line up with sessions by id when the hint names multiple sessions with rows in different order", () => {
   // Create a view for s1 with a few turns to avoid triggering long_session
   const sessionView = view("s1", { turns: [liveUserTurn("u1"), liveUserTurn("u2")] });
-  // Rows provided in reverse order, with distinct titles
   const rows = [
     sessionRow("s3", "Third session"),
     sessionRow("s2", "Second session"),
@@ -346,7 +339,6 @@ test("titles line up with sessions by id when the hint names multiple sessions w
   const page = pageFacts(
     basePage({ skill: { view: sessionView, rows: rowsWithPrompt, off: false } }),
   );
-  // Verify that titles match the session ids by id, not by row order
   if (page?.skill) {
     expect(page.skill.sessions).toBeDefined();
     for (const [index, sessionId] of (page.skill.sessions ?? []).entries()) {
@@ -363,8 +355,6 @@ test('a row whose title is just its own first-prompt fallback reports "" in skil
   const page = pageFacts(basePage({ skill: { view: sessionView, rows: [row], off: false } }));
   expect(page?.skill).toEqual({ trigger: "long_session", sessions: ["s1"], titles: [""] });
 });
-
-// ---- pageFacts: suggest ----------------------------------------------------------------------
 
 test("suggest reports the chat's title and used skill names once its last turn is live and succeeded", () => {
   const turns: Turn[] = [liveUserTurn("u0", { user: { text: "", command: "/connect", at: "" } })];
@@ -424,6 +414,26 @@ test("used trims a Skill tool-call's own name before matching the vault skill-na
     basePage({ skill: { view: sessionView, rows: [sessionRow("s1", "Plan")], off: false } }),
   );
   expect(page?.suggest?.used).toEqual(["connect"]);
+});
+
+test("used knows a skill asked for by name or by its file, as a Codex chat's are", () => {
+  const sessionView = view("s1", {
+    turns: [
+      liveUserTurn("u0", { user: { text: "/connect the notes", command: "", at: "" } }),
+      liveUserTurn("u1", {
+        user: {
+          text: "Check it. Use the skill at .claude/skills/weekly/SKILL.md for this task.",
+          command: "",
+          at: "",
+        },
+      }),
+      liveUserTurn("u2", { user: { text: "see /tmp/x and and/or", command: "", at: "" } }),
+    ],
+  });
+  const page = pageFacts(
+    basePage({ skill: { view: sessionView, rows: [sessionRow("s1", "Plan")], off: false } }),
+  );
+  expect(page?.suggest?.used).toEqual(["connect", "weekly"]);
 });
 
 test("used merges Skill tool calls (tools and routing blocks) and slash commands, distinct, in first-seen order", () => {
@@ -486,8 +496,6 @@ test("used caps at 32, keeping the first 32 in first-seen order", () => {
   expect(page?.suggest?.used).toEqual(Array.from({ length: 32 }, (_, i) => `skill-${i}`));
 });
 
-// ---- pageFacts: second look -------------------------------------------------------------------
-
 const LOOK_SESSION = "11111111-1111-4111-8111-111111111111";
 
 function editRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowView {
@@ -500,7 +508,6 @@ function editRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowVie
   };
 }
 
-/** A corrected chat whose last turn edited `refs`. */
 function lookView(refs: string[], sessionId = LOOK_SESSION): SessionView {
   return view(sessionId, {
     turns: [
@@ -564,8 +571,6 @@ test("the largest second_look encodes within 1,700 bytes", () => {
   );
 });
 
-// ---- pageFacts: context and sources -----------------------------------------------------------
-
 function webRow(rest: string, overrides: Partial<ToolRowView> = {}): ToolRowView {
   return {
     ...skillToolRow("x"),
@@ -601,14 +606,16 @@ test("context reports the chat in view's context share as a whole percent", () =
   expect(page?.context).toEqual({ session: LOOK_SESSION, percent: 75 });
   expect(lookPage(view(LOOK_SESSION, { contextPercent: 0 }), [])?.context?.percent).toBe(0);
   expect(lookPage(view(LOOK_SESSION, { contextPercent: 100 }), [])?.context?.percent).toBe(100);
+  // A chat over its limit is the fullest there is, so it must not read as unknown.
+  expect(lookPage(view(LOOK_SESSION, { contextPercent: 104 }), [])?.context?.percent).toBe(100);
 });
 
-test("context is null without a look input, a view or a whole percent from 0 to 100", () => {
+test("context is null without a look input, a view or a whole percent from 0 up", () => {
   const percent = (contextPercent: number | null) =>
     lookPage(view(LOOK_SESSION, { contextPercent }), [])?.context;
   expect(pageFacts(basePage())?.context).toBeNull();
   expect(lookPage(null, [])?.context).toBeNull();
-  for (const bad of [null, -1, 101, 70.5, Number.NaN]) expect(percent(bad)).toBeNull();
+  for (const bad of [null, -1, 70.5, Number.NaN]) expect(percent(bad)).toBeNull();
 });
 
 test("sources reports a live reply that fetched a web page and whether it read a vault note", () => {
@@ -660,8 +667,6 @@ test("sources reports a steered reply under the server's turn id, not its client
   steered.turns = steered.turns.map((turn) => ({ ...turn, id: "t1:steer" }));
   expect(lookPage(steered, [])?.sources?.turn).toBe("t1");
 });
-
-// ---- firstRun --------------------------------------------------------------------------------------
 
 test("firstRun returns the first review row", () => {
   const sessions = {

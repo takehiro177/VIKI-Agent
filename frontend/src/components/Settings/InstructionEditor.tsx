@@ -166,6 +166,7 @@ export function InstructionEditor({
       return;
     }
     setDraft(proposal.text);
+    setNotice(null); // "Saved." or a refusal was about the text before
   }, [proposal]);
 
   if (base === null) {
@@ -191,20 +192,40 @@ export function InstructionEditor({
     if (STALE_SCOPE.has(code)) onStaleScope?.();
   }
 
-  /** Re-read the file after a conflict: the disk version becomes the base when it is editable. */
-  async function takeDiskVersion() {
-    let found: ReturnType<typeof instructionNote>;
+  async function readDisk(): Promise<{ source: string; sha256: string } | null> {
     try {
-      found = instructionNote(await api.note(scope.workspaceId, name), name);
+      const found = instructionNote(await api.note(scope.workspaceId, name), name);
+      return found?.source === undefined || found.sha256 === undefined
+        ? null
+        : { source: found.source, sha256: found.sha256 };
     } catch {
-      found = null;
+      return null;
     }
+  }
+
+  /** The disk already holds the draft (made elsewhere, or a save whose answer was lost):
+   * nothing is left to write, so it becomes the base. */
+  function settleSaved(found: { source: string; sha256: string }, sent: string): boolean {
+    const text = editableText(found.source);
+    if ("reason" in text || text.text !== sent) return false;
+    onFile(found.source, found.sha256);
+    setBase({ ...text, sha256: found.sha256 });
+    setDisk(null);
+    setPrevious(null);
+    setNotice({ role: "status", text: tf("settings.persona.editor.already", { name }) });
+    return true;
+  }
+
+  /** Re-read the file after a conflict: the disk version becomes the base when it is editable. */
+  async function takeDiskVersion(sent: string) {
+    const found = await readDisk();
     if (!mounted.current) return;
-    if (found?.source === undefined || found.sha256 === undefined) {
+    if (found === null) {
       // The save was refused for a change on disk; say so even though that version is unreadable.
       warn("settings.persona.editor.conflict_unread");
       return;
     }
+    if (settleSaved(found, sent)) return;
     onFile(found.source, found.sha256);
     const text = editableText(found.source);
     if ("reason" in text) {
@@ -250,7 +271,7 @@ export function InstructionEditor({
       if (outcome.status === "conflict") {
         // A conflict that left a journal row is for recovery; any other holds nothing to wait for.
         if (outcome.cleanup_pending) fail("publication_busy");
-        else await takeDiskVersion();
+        else await takeDiskVersion(sent);
         return;
       }
       if (outcome.sha256 === null) throw new Error("invalid_response");
@@ -263,7 +284,15 @@ export function InstructionEditor({
       // The Replace button unmounts with the disk version; keep the keyboard where the text is.
       if (replacing) textarea.current?.focus();
     } catch (error) {
-      if (mounted.current) fail(error instanceof VaultWriteError ? error.code : "other");
+      if (error instanceof VaultWriteError) {
+        if (mounted.current) fail(error.code);
+      } else {
+        // No answer: the save may still have been written.
+        const found = await readDisk();
+        if (!mounted.current) return;
+        if (found === null) warn("settings.persona.editor.unheard");
+        else if (!settleSaved(found, sent)) fail("other");
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }

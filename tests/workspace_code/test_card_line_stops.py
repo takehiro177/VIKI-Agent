@@ -162,12 +162,12 @@ async def test_an_owner_stopped_card_is_not_retried_after_a_restart(
         vault(line)
     else:
         line.switch()
-    await line.start()  # live
+    await line.start()
     turn_ended(line, "cancelled")
     await line.watch.reconcile()
     aged(line)
     fresh = line.wired()
-    fresh.bind_hold(lambda: line.held, lambda: line.stops)
+    fresh.bind_hold(line.hold, lambda: line.stops)
     line.line = fresh
     before = line.state()
     assert await retried_refused(line) == "owner_stopped"

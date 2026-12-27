@@ -16,10 +16,9 @@ export const CARD_TEXT_CAP = 200;
 /**
  * The text Kanban previews and, only on **Send message**, sends into the card's Bot's own chat.
  *
- * F11 found that a ref — a Bot-writable file name — must never reach a message sent in the
+ * A ref — a Bot-writable file name — must never reach a message sent in the
  * owner's voice undetected; here a decide option's label is Bot-written too, and this function
- * and the four ref-only ones below (`wakeThreadMessage`, `resumeThreadMessage`,
- * `checkThreadMessage`, `fixThreadMessage`) are the only places either is allowed to reach such a
+ * and the ref-only `…ThreadMessage` ones below are the only places either is allowed to reach such a
  * message at all. The message is always exactly three
  * lines: a fixed instruction line with no Bot-written text on it at all, then the ref as its own
  * JSON string line, then the owner's line as its own JSON string line — so Bot-written text never
@@ -38,20 +37,20 @@ export const CARD_TEXT_CAP = 200;
  * `wakeThreadMessage`, `resumeThreadMessage`, `resumePlainThreadMessage`, `opsThreadMessage`,
  * `startThreadMessage`, `startPlainThreadMessage`,
  * `handoffThreadMessage`, `waitOverThreadMessage`, `checkThreadMessage` and `fixThreadMessage` are
- * the other such places: the owner never reads one of them before it is sent. A busy Bot's new task thread, a stopped card's Resume and a code card's Start are sent
- * unread by the owner's own choice (2026-11-28); the
- * window-side Verifier launcher's claimed check and fix starts (section 4) are sent unread the
- * same way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
+ * the other such places: the owner never reads one of them before it is sent. A busy Bot's new
+ * task thread, a stopped card's Resume and a code card's Start are sent unread by the owner's own
+ * choice; the window-side Verifier launcher's claimed check and fix starts are sent unread the same
+ * way, bounded instead by its own per-key and per-card caps. Each keeps the same cap and
  * hidden-character refusals, and keeps the ref alone on its own line so it still never shares a
  * line with template text.
  *
- * The first line of the wake, resume and start texts ends with a fixed catalog sentence pointing to
+ * The first line of the texts that carry `{check}` in the catalog ends with a fixed catalog sentence pointing to
  * /kanban for how to ask for the check (`seated`: a Bot holds the Verifier seat, see `verifierSeated`), so it carries no
  * Bot-written text either.
  */
 export function cardMessage(ref: string, answer: CardAnswer, date: string): string | null {
   // Review as is and Cancel card are the owner's own status change (kanbanBody.answerCard skips
-  // the Needs you question for them too, section 4): neither has Bot-facing text to send, in
+  // the Needs you question for them too): neither has Bot-facing text to send, in
   // write mode or message mode.
   if (answer.kind === "review" || answer.kind === "cancel") return null;
   if ([...ref].length > CARD_TEXT_CAP) return null;
@@ -95,7 +94,7 @@ type RefThreadKey =
   | "kanban.wake.fix_thread";
 
 /** A card-line refusal in words: the kanban catalog's row for the code, else the projects one,
- * else the generic line. Own keys only, so a code like "toString" reads as generic. */
+ * else the generic line; a request that failed with no answer says so. Own keys only, so a code like "toString" reads as generic. */
 export function cardLineWords(error: unknown): string {
   const code =
     typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
@@ -104,7 +103,9 @@ export function cardLineWords(error: unknown): string {
   for (const key of [`kanban.refusal.${code}`, `projects.refusal.${code}`]) {
     if (Object.hasOwn(en, key)) return t(key as Key);
   }
-  return t("kanban.refusal.other");
+  // What `fetch` throws for a dropped connection, and its time limit.
+  const unheard = error instanceof TypeError || error instanceof DOMException;
+  return t(unheard ? "kanban.refusal.no_answer" : "kanban.refusal.other");
 }
 
 /** True when a Bot of this workspace holds the Verifier seat. */
@@ -124,8 +125,8 @@ export function wakeMessage(seated: boolean): string {
 
 /** Shared by `wakeThreadMessage` and the Resume/check/fix messages below: the ref alone, as its
  * own JSON-string line under a fixed instruction line with no Bot-written text on it, with the
- * same cap and hidden-character refusals `cardMessage`'s doc above states (F11). `seated` fills
- * `{check}` for the rows that carry it (wake, resume, start). */
+ * same cap and hidden-character refusals `cardMessage`'s doc above states. `seated` fills
+ * `{check}` for the rows that carry it. */
 function refThreadMessage(key: RefThreadKey, ref: string, seated = false): string | null {
   if ([...ref].length > CARD_TEXT_CAP) return null;
   const text = tf(key, { card: JSON.stringify(ref), check: checkText(seated) });
@@ -139,20 +140,20 @@ export function wakeThreadMessage(ref: string, seated: boolean): string | null {
 }
 
 /** The text Kanban sends, unread, to Resume a stopped card: a fresh task thread of the run's
- * Bot, naming the card from its newest Handoff line. Same F11 rule as `wakeThreadMessage`. */
+ * Bot, naming the card from its newest Handoff line. Same rule for the ref as `wakeThreadMessage`. */
 export function resumeThreadMessage(ref: string, seated: boolean): string | null {
   return refThreadMessage("kanban.wake.resume_thread", ref, seated);
 }
 
 /** The text Kanban sends, unread, to Resume a stopped card with no project: as
- * `resumeThreadMessage`, but told to work in the vault. Same F11 rule as `wakeThreadMessage`. */
+ * `resumeThreadMessage`, but told to work in the vault. Same rule for the ref as `wakeThreadMessage`. */
 export function resumePlainThreadMessage(ref: string, seated: boolean): string | null {
   return refThreadMessage("kanban.wake.resume_plain_thread", ref, seated);
 }
 
 /** The text Kanban sends, unread, to hand a troubled card to the Ops Bot: the trouble's
  * `kanban.ops.<trouble>` sentence on the instruction line, the ref alone on its own line. Same
- * cap and hidden-character refusals as `refThreadMessage` (F11). */
+ * cap and hidden-character refusals as `refThreadMessage`. */
 export function forChief(trouble: Trouble): boolean {
   return trouble === "question" || trouble === "unproven" || trouble === "no_predicate";
 }
@@ -167,21 +168,21 @@ export function opsThreadMessage(ref: string, trouble: Trouble): string | null {
 }
 
 /** The text Kanban sends, unread, to Start a todo code card: the owner Bot's task thread in the
- * card's worktree, told to work only there, commit on its branch and never push. Same F11 rule as
+ * card's worktree, told to work only there, commit on its branch and never push. Same rule for the ref as
  * `wakeThreadMessage`. */
 export function startThreadMessage(ref: string, seated: boolean): string | null {
   return refThreadMessage("kanban.wake.start_thread", ref, seated);
 }
 
 /** The text Kanban sends, unread, to Start a todo card with no project: the owner Bot's task
- * thread, told to work in the vault. Same F11 rule as `wakeThreadMessage`. */
+ * thread, told to work in the vault. Same rule for the ref as `wakeThreadMessage`. */
 export function startPlainThreadMessage(ref: string, seated: boolean): string | null {
   return refThreadMessage("kanban.wake.start_plain_thread", ref, seated);
 }
 
 /** The text Kanban sends, unread, to start a card another seat handed on: the owner Bot's task
- * thread, continuing from the newest Handoff line (`plain`: a card with no project). Same F11
- * rule as `wakeThreadMessage`. */
+ * thread, continuing from the newest Handoff line (`plain`: a card with no project). Same rule
+ * for the ref as `wakeThreadMessage`. */
 export function handoffThreadMessage(ref: string, seated: boolean, plain: boolean): string | null {
   return refThreadMessage(
     plain ? "kanban.wake.handoff_plain_thread" : "kanban.wake.handoff_thread",
@@ -191,7 +192,7 @@ export function handoffThreadMessage(ref: string, seated: boolean, plain: boolea
 }
 
 /** The text Kanban sends, unread, to start a card whose waited-for cards are ready (`plain`: a
- * card with no project). Same F11 rule as `wakeThreadMessage`. */
+ * card with no project). Same rule for the ref as `wakeThreadMessage`. */
 export function waitOverThreadMessage(ref: string, seated: boolean, plain: boolean): string | null {
   return refThreadMessage(
     plain ? "kanban.wake.wait_over_plain_thread" : "kanban.wake.wait_over_thread",
@@ -201,13 +202,13 @@ export function waitOverThreadMessage(ref: string, seated: boolean, plain: boole
 }
 
 /** The text the window-side Verifier launcher sends, unread, to start a claimed check task
- * thread. Same F11 rule as `wakeThreadMessage`. */
+ * thread. Same rule for the ref as `wakeThreadMessage`. */
 export function checkThreadMessage(ref: string): string | null {
   return refThreadMessage("kanban.wake.check_thread", ref);
 }
 
 /** The text the window-side Verifier launcher sends, unread, to send a FAILed card back to its
- * worker's Bot for a fix. Same F11 rule as `wakeThreadMessage`. */
+ * worker's Bot for a fix. Same rule for the ref as `wakeThreadMessage`. */
 export function fixThreadMessage(ref: string): string | null {
   return refThreadMessage("kanban.wake.fix_thread", ref);
 }

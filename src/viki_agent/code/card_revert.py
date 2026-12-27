@@ -8,8 +8,9 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from viki_agent.code.code_checkout import admit, held, hooks_off
+from viki_agent.code.code_checkout import admit, held
 from viki_agent.code.code_files import CodeError
+from viki_agent.code.code_git import hooks_off
 from viki_agent.code.code_remote import remote_oid
 from viki_agent.code.issues import GH_TIMEOUT_S, GhTarget
 from viki_agent.code.pr_actions import WriteRefused, _created, _merge_ready
@@ -77,7 +78,7 @@ async def revert_squash(
 
     def build() -> GhTarget | None:
         current = guard()
-        with hooks_off(True) as hooks:
+        with hooks_off(CodeError("git_failed")) as hooks:
             parents = git.output(folder, *hooks, "rev-list", "--parents", "-1", red).split()
             if parents != [red, target.base_oid]:
                 return None
@@ -121,7 +122,7 @@ async def revert_squash(
         return replace(current, branch=branch, head_oid=oid)
 
     def publish(repair: GhTarget) -> bool:
-        with gh.slot(wait=GH_TIMEOUT_S), hooks_off(True) as hooks:
+        with gh.slot(wait=GH_TIMEOUT_S), hooks_off(CodeError("git_failed")) as hooks:
             head = repair.head_oid
             repo = f"--repo={'/'.join(repair.repo)}"
             body = f"Restores the prior tree. Proof exit code: 0\n{head}"
@@ -186,8 +187,7 @@ async def revert_squash(
                                 f"--body={body}",
                             ],
                             "create_refused",
-                        ),
-                        repair.repo,
+                        )
                     )
                     if created.number is None:
                         return False

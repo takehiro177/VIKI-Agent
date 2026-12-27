@@ -121,6 +121,18 @@ def test_three_cards_claim_three_decision_runs_in_one_transaction(
     assert not any(ref in stored for ref, _key in cards)
 
 
+def test_the_summary_groups_every_run_of_one_start(
+    tasks: TaskStore, service: RoutineService
+) -> None:
+    routine_id = _ready(tasks, service)
+    first, second, third = _start(tasks, routine_id, CARDS_WAITING[:3], places=3)
+    tasks.finish(first.attempt_id, "blocked", "needs_decision", T0)
+    tasks.finish(second.attempt_id, "blocked", "needs_decision", T0)
+    tasks.finish(third.attempt_id, "succeeded", "", T0)
+    batch = tasks.summaries()[routine_id]["last_batch"]
+    assert sorted(run["attempt"]["outcome"] for run in batch) == ["blocked", "blocked", "succeeded"]
+
+
 async def test_run_decision_starts_each_run_of_the_batch_it_claims(
     stack: Stack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -170,7 +182,6 @@ def test_a_card_another_open_run_holds_is_skipped(
     before = _stored(tasks)
     assert _code(lambda: _start(tasks, late, CARDS_WAITING[:3])) == "run_active"
     assert _stored(tasks) == before
-    # A run's end frees its card.
     assert tasks.finish(held.attempt_id, "succeeded", "", _at(1))
     assert _refs(_start(tasks, late, CARDS_WAITING[:3])) == [CARDS_WAITING[1][0]]
 

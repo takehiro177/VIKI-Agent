@@ -102,6 +102,14 @@ def test_find_program_posix_tries_only_the_bare_name(
     assert find_program(["name"], str(tmp_path)) == tmp_path / "name"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe's quoting of PATH entries")
+def test_find_program_reads_a_quoted_folder_that_holds_a_semicolon(tmp_path: Path) -> None:
+    folder = tmp_path / "a;b"
+    folder.mkdir()
+    (folder / "name.cmd").write_text("", encoding="utf-8")
+    assert find_program(["name"], f'"{folder}"') == folder / "name.cmd"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows files have no execute bit")
 def test_find_program_posix_skips_a_file_without_the_execute_bit(tmp_path: Path) -> None:
     assert sys.platform != "win32"
@@ -131,7 +139,7 @@ def test_find_program_ignores_relative_and_empty_path_entries(
     # "." resolves (as cwd) to tmp_path, which does hold a match; it must still lose because it
     # is not absolute. A trailing empty entry (a doubled separator) must not match either.
     assert find_program(["name"], f".{os.pathsep}{os.pathsep}") is None
-    assert find_program(["name"], str(tmp_path)) == tmp_path / exe  # the absolute entry works
+    assert find_program(["name"], str(tmp_path)) == tmp_path / exe
 
 
 def test_installed_pairs_every_agent_in_order(

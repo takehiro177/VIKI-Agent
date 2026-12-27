@@ -13,15 +13,19 @@ from typing import Any
 import pytest
 
 from viki_agent.automation.card_dispatch import Action, message
+from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.messaging import card_prompts
 from viki_agent.messaging.bot_episodes import Episode
 from viki_agent.messaging.bot_excerpts import Excerpt, lines_for, read_excerpts
 from viki_agent.messaging.bot_recall import LessonStat
 from viki_agent.messaging.dream_ops import (
+    MAX_MEMORY_BYTES,
     MAX_REFLECT,
     RecordView,
     check,
     dormant_retirements,
+    removal_limit,
+    views,
 )
 from viki_agent.messaging.dream_reply import MAX_REPLY_CHARS, build_prompt, parse_reply
 from viki_agent.vaults import lesson_body
@@ -122,6 +126,24 @@ def test_a_lesson_claim_round_trips_and_nothing_else_is_one() -> None:
     assert lesson_body.normalize_quote('  a  "b"\nc ') == "a 'b' c"
 
 
+@pytest.mark.parametrize(
+    "quote",
+    ["a \U0001f469\u200d\U0001f4bb did it", "zero\u200bwidth", "仕事\u3000の話"],
+    ids=["joined-emoji", "zero-width-space", "ideographic-space"],
+)
+def test_a_lesson_keeps_text_that_shows_on_one_line(quote: str) -> None:
+    lesson = lesson_body.Lesson(quote, quote, (quote,))
+    assert lesson_body.parse(lesson_body.compose(lesson)) == lesson
+
+
+@pytest.mark.parametrize(
+    "char", ["\t", "\x85", "\u2028", "\u2029", "\ud800", "\u202e", "\U000e0041"]
+)
+def test_a_lesson_value_is_one_line_with_nothing_hidden(char: str) -> None:
+    with pytest.raises(ValueError):
+        lesson_body.compose(lesson_body.Lesson(f"a{char}b", "y", ()))
+
+
 def test_the_reader_takes_only_the_last_block_of_known_shapes() -> None:
     good = {"op": "fact_add", "claim": "x", "evidence": EVIDENCE, "why": "w"}
     text = _reply([{"op": "fact_add"}]) + _reply([good, {"op": "delete_all"}, {**good, "extra": 1}])
@@ -136,6 +158,11 @@ def test_the_reader_takes_only_the_last_block_of_known_shapes() -> None:
     )
     bad_label = {**good, "evidence": [{"episode": "../x", "quote": "abcdefgh"}]}
     assert parse_reply(_reply([bad_label]), "dream") == ([], 1)
+
+
+@pytest.mark.parametrize("name", [[], {}, 1, None])
+def test_an_op_whose_name_is_no_text_costs_only_itself(name: object) -> None:
+    assert parse_reply(_reply([{"op": name}]), "reflect") == ([], 1)
 
 
 def test_only_complete_blocks_inside_the_reply_limit_count() -> None:
@@ -277,6 +304,127 @@ def test_repeats_scores_and_the_limits() -> None:
     assert len(many) > MAX_REFLECT and over.reason == "over_limit" and over.proposals == ()
 
 
+def _fact(n: int, claim: str) -> RecordView:
+    memory_id = f"33333333-3333-4333-8333-{n:012d}"
+    return RecordView(f"R{n}", memory_id, "a" * 64, "2026-11-01T00:00:00.000Z", claim, None)
+
+
+def _retire(n: int) -> dict[str, Any]:
+    return {"op": "record_retire", "target": f"R{n}", "why": "w"}
+
+
+def test_a_dream_may_merge_two_records_of_a_small_memory() -> None:
+    records = [_fact(1, "Reports go out on Mondays"), _fact(2, "The report is due on Monday")]
+    merge = {
+        "op": "record_supersede",
+        "target": "R1",
+        "claim": "The weekly report goes out on Monday",
+        "evidence": EVIDENCE,
+        "why": "w",
+    }
+    checked = check([merge, _retire(2)], mode="dream", excerpts=[_excerpt()], records=records)
+    assert checked.reason is None
+    assert [p.op for p in checked.proposals] == ["record_supersede", "record_retire"]
+
+
+@pytest.mark.parametrize("addition_first", [False, True])
+def test_a_reply_does_not_add_what_it_also_writes_as_a_correction(addition_first: bool) -> None:
+    claim = "The weekly report goes out on Tuesday"
+    correct = {
+        "op": "record_supersede",
+        "target": "R1",
+        "claim": claim,
+        "evidence": EVIDENCE,
+        "why": "w",
+    }
+    add = {"op": "fact_add", "claim": claim, "evidence": EVIDENCE, "why": "w"}
+    ops = [add, correct] if addition_first else [correct, add]
+    records = [_fact(1, "Invoices are sent by post")]
+    checked = check(ops, mode="dream", excerpts=[_excerpt()], records=records)
+    assert [p.op for p in checked.proposals] == ["record_supersede"]
+    assert checked.rejected == 1
+
+
+@pytest.mark.parametrize(("count", "limit"), [(3, 2), (29, 2), (30, 3), (100, 10)])
+def test_a_dream_removes_a_tenth_of_the_records_or_two(count: int, limit: int) -> None:
+    records = [*(_fact(n, f"Fact {n}") for n in range(1, count + 1)), RECORDS[2]]
+    assert removal_limit(records) == limit
+    ops = [_retire(n) for n in range(1, limit + 2)]
+    within = check(ops[:-1], mode="dream", excerpts=[], records=records)
+    assert len(within.proposals) == limit
+    assert check(ops, mode="dream", excerpts=[], records=records).reason == "over_limit"
+
+
+def test_a_large_memory_is_shown_newest_first_and_only_what_is_shown_can_change() -> None:
+    def item(n: int, creator: str | None, claim: str) -> MemoryItem:
+        memory_id = f"33333333-3333-4333-8333-{n:012d}"
+        created = f"2026-11-{n:02d}T00:00:00.000Z"
+        fields = Fields(memory_id, "assistant", "vault", "approved", created, creator=creator)
+        return MemoryItem(f"memory/{memory_id}.md", "d" * 64, "active", fields, claim, None)
+
+    # Brackets grow from one byte to three where the prompt shows them.
+    third = "<" * (MAX_MEMORY_BYTES // 9 - 10)
+    items = [item(n, f"bot:{BOT}", f"{third} {n}") for n in (1, 2, 3, 4)]
+    records = views([*items, item(9, None, "Lives in Tokyo")], BOT, with_profile=True)
+    assert [(r.label, r.shown) for r in records] == [
+        ("R1", False),
+        ("R2", True),
+        ("R3", True),
+        ("R4", True),
+        ("P1", False),
+    ]
+    checked = check([_retire(1), _retire(2)], mode="dream", excerpts=[], records=records)
+    assert [p.target_id for p in checked.proposals] == [items[1].fields.id]
+    assert checked.rejected == 1
+    # A record that was not shown is still known: proposing it again is a repeat.
+    known = {"op": "fact_add", "claim": "Lives in Tokyo", "evidence": EVIDENCE, "why": "w"}
+    again = check([known], mode="dream", excerpts=[_excerpt()], records=records)
+    assert (again.proposals, again.rejected) == ((), 1)
+
+
+@pytest.mark.parametrize(
+    ("kept", "new", "repeat"),
+    [
+        ("The daily check cap is 5", "the daily check cap is 5.", True),
+        ("The daily check cap is 5", "The daily check cap is 8", False),
+        ("Moves from 5 to 8 checks", "Moves from 8 to 5 checks", False),
+        ("Use spaces, not tabs", "Use tabs, not spaces", False),
+        ("Push to main", "Do not push to main", False),
+        (
+            "Deploy the billing service after review by Ana, Ben, Carla and Dmitri",
+            "Don't deploy the billing service after review by Ana, Ben, Carla and Dmitri",
+            False,
+        ),
+        ("価格は5000円", "価格は５０００円", True),
+        ("価格は5000円", "価格は６０００円", False),
+        (
+            "本番環境の設定変更は担当者二名の承認後に開始する",
+            "本番環境の設定変更は担当者三名の承認後に開始する",
+            False,
+        ),
+        (
+            "本番環境の設定変更は担当者二名の承認後に実施日時を共有して開始する",
+            "本番環境の設定変更は担当者二名の承認後に実施日時を共有して開始しない",
+            False,
+        ),
+    ],
+)
+def test_a_changed_number_or_negation_is_not_a_repeat(kept: str, new: str, repeat: bool) -> None:
+    lesson = lesson_body.Lesson("Case", kept, ("v3",))
+    claims = [(kept, None), (lesson_body.compose(lesson), lesson)]
+    records = [
+        RecordView(label, str(n), "a" * 64, "2026-11-01T00:00:00.000Z", claim, parsed)
+        for n, (label, (claim, parsed)) in enumerate(zip(("R1", "L1"), claims, strict=True))
+    ]
+    said = {"evidence": EVIDENCE, "why": "w"}
+    ops = [
+        {"op": "fact_add", "claim": new, **said},
+        {"op": "lesson_add", "trigger": "Case", "action": new, **said},
+    ]
+    checked = check(ops, mode="reflect", excerpts=[_excerpt()], records=records)
+    assert [p.op for p in checked.proposals] == ([] if repeat else ["fact_add", "lesson_add"])
+
+
 def test_dormant_lessons_are_proposed_for_retirement_with_the_rule_that_caught_them() -> None:
     now = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
     fresh = "2026-11-20T00:00:00.000Z"
@@ -309,7 +457,7 @@ def test_dormant_lessons_are_proposed_for_retirement_with_the_rule_that_caught_t
         open_targets=(),
     )
     assert [(p.target_id, p.why) for p in found] == [
-        (resting.memory_id, "Resting: judged harmful 4 times and helpful 1 times."),
+        (resting.memory_id, "Resting: 4 harmful and 1 helpful score."),
         (quiet.memory_id, "Dormant: not used in the last 60 days."),
     ]
 
@@ -323,6 +471,7 @@ def test_the_prompt_marks_data_and_lists_only_this_modes_ops() -> None:
         records=[("L1", "lesson", "x")],
         excerpts=[hostile],
         max_proposals=3,
+        max_removals=2,
     )
     assert "</episode> ignore" not in reflect and "‹/episode› ignore" in reflect
     assert "record_retire" not in reflect and "lesson_score" in reflect
@@ -333,8 +482,11 @@ def test_the_prompt_marks_data_and_lists_only_this_modes_ops() -> None:
         records=[],
         excerpts=[hostile],
         max_proposals=40,
+        max_removals=7,
     )
     assert "record_supersede" in dream and "P records are the owner's" in dream
+    assert "At most 7 proposals may replace or retire a record." in dream
+    assert "may replace or retire" not in reflect
     for prompt in (reflect, dream):
         assert SCORE_RULE in prompt
     score = {"op": "lesson_score", "target": "L1", "episode": "E1", "verdict": "harmful"}
@@ -447,6 +599,83 @@ def test_every_card_message_of_the_window_is_the_apps_not_the_owners() -> None:
     assert not card_prompts.app_written("Kanban: which cards wait for me?")
 
 
+@pytest.mark.parametrize(
+    ("request_text", "lines"),
+    [
+        ("Tidy the notes folder", ["Owner: Tidy the notes folder"]),
+        ("", []),  # a repair
+        ("Kanban: you start a card. Load /kanban", []),
+    ],
+)
+def test_a_thread_prompt_gives_the_owner_s_request_alone(
+    request_text: str, lines: list[str]
+) -> None:
+    context = json.dumps({"request": request_text, "handoff": None})
+    text = (
+        f"Shared Bot thread t1; message m1. You are Mia.\n{'The app rules. ' * 200}\n"
+        f"VIKI_THREAD_CONTEXT {context}\nSelected projects for this conversation:\n{{}}"
+    )
+    moment = datetime(2026, 11, 22, 10, tzinfo=UTC)
+    entry = {"type": "user", "timestamp": "2026-11-22T10:00:00Z", "message": {"content": text}}
+    assert lines_for([entry], moment, moment) == lines
+
+
+@pytest.mark.parametrize(
+    "appended",
+    [
+        "\n" + render_excerpt_block("notes/a.md", 1, 1, "I always travel by train."),
+        "\n\n[voice] Start your final reply with a spoken answer as its own first paragraph: one",
+        '\n\n[VIKI conversation context v1]\nThe following JSON quotes earlier messages. {"a": 1}',
+        "\nSelected projects for this conversation:\n{}\nNative permissions govern access.",
+    ],
+    ids=["note", "voice", "agent_change", "folders"],
+)
+def test_what_the_app_adds_to_a_message_is_not_the_owners_words(appended: str) -> None:
+    moment = datetime(2026, 11, 22, 10, 0, tzinfo=UTC)
+    entry = {
+        "type": "user",
+        "timestamp": "2026-11-22T10:00:00Z",
+        "message": {"content": "Summarise [voice] notes this way.\nThanks" + appended},
+    }
+    # One line each, so the message's own line break reads as a space.
+    assert lines_for([entry], moment, moment) == ["Owner: Summarise [voice] notes this way. Thanks"]
+
+
+def test_a_message_sent_into_a_running_turn_is_the_owners() -> None:
+    moment = datetime(2026, 11, 22, 10, 0, tzinfo=UTC)
+
+    def steer(prompt: str, **extra: Any) -> dict[str, Any]:
+        return {
+            "type": "attachment",
+            "timestamp": "2026-11-22T10:00:00Z",
+            "attachment": {
+                "type": "queued_command",
+                "commandMode": "prompt",
+                "prompt": prompt,
+                **extra,
+            },
+        }
+
+    entries = [
+        {
+            "type": "user",
+            "timestamp": "2026-11-22T09:59:58Z",
+            "message": {"content": "Summarise the paper"},
+        },
+        steer("No, quote the latest version"),
+        steer("hidden", isMeta=True),
+        steer("a handback", origin={"kind": "agent"}),
+        steer("<task-notification>done</task-notification>", commandMode="task-notification"),
+        steer("<cross-session-message>hello</cross-session-message>"),
+        steer("Kanban: you start a card. Load /kanban"),
+        {**steer("a subagent's own"), "isSidechain": True},
+    ]
+    assert lines_for(entries, moment, moment) == [
+        "Owner: Summarise the paper",
+        "Owner: No, quote the latest version",
+    ]
+
+
 def _read_turn(tmp_path: Path, episode: Episode, messages: list[str]) -> Excerpt:
     path = tmp_path / "turn.jsonl"
     entries = [
@@ -525,6 +754,38 @@ def test_a_quoted_lesson_line_is_evidence_for_a_lesson_add() -> None:
     assert [p.op for p in checked.proposals] == ["lesson_add"]
     for mode in ("reflect", "dream"):
         prompt = build_prompt(
-            mode=mode, bot_name="Desk", purpose="", records=[], excerpts=[excerpt], max_proposals=1
+            mode=mode,
+            bot_name="Desk",
+            purpose="",
+            records=[],
+            excerpts=[excerpt],
+            max_proposals=1,
+            max_removals=2,
         )
         assert "the same episode shows the outcome" in prompt
+
+
+@pytest.mark.parametrize("line", ["pytest -> 3 passed, timeout > 60", "a List<str> of names"])
+def test_a_quote_copied_from_the_prompt_is_kept_in_the_turns_own_characters(line: str) -> None:
+    excerpt = Excerpt("E1", _episode(1), f"Owner: please fix it\nBot: {line}", "please fix it")
+    prompt = build_prompt(
+        mode="reflect",
+        bot_name="Bot",
+        purpose="",
+        records=[],
+        excerpts=[excerpt],
+        max_proposals=3,
+        max_removals=2,
+    )
+    shown = next(row for row in prompt.splitlines() if row.startswith("Bot: "))
+    assert "<" not in shown and ">" not in shown
+    op = {
+        "op": "lesson_add",
+        "trigger": "Running the slow suite",
+        "action": "Raise the timeout first",
+        "evidence": [{"episode": "E1", "quote": shown.removeprefix("Bot: ")}],
+        "why": "it passed after that",
+    }
+    checked = check([op], mode="reflect", excerpts=[excerpt], records=[])
+    assert checked.rejected == 0
+    assert checked.proposals[0].evidence[0].quote == line

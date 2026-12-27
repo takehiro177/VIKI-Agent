@@ -19,8 +19,6 @@ import { resetSourcesEnv, type SourcesEnv, useSourcesEnv } from "./sourcesEnv";
 afterEach(cleanup);
 beforeEach(resetSourcesEnv);
 
-// --- fixtures ----------------------------------------------------------------------------------
-
 function turn(blocks: Block[], id = "t1"): Turn {
   return { id, user: null, blocks, status: "success", usage: null, durationMs: 0, history: false };
 }
@@ -110,8 +108,6 @@ function publish(overrides: Partial<PublishSourcesInput> = {}): SourcesEnv {
   return env;
 }
 
-// --- inVault -------------------------------------------------------------------------------------
-
 describe("inVault", () => {
   test("false when the active workspace is not a vault", () => {
     expect(publish({ kind: "code" }).inVault("s1")).toBe(false);
@@ -171,8 +167,6 @@ describe("inVault", () => {
     expect(publish({ roots }).inVault("s1")).toBe(false);
   });
 });
-
-// --- saveAsNote: both save paths ------------------------------------------------------------------
 
 describe("saveAsNote", () => {
   test("null save publishes no saveAsNote", () => {
@@ -289,8 +283,6 @@ describe("saveAsNote", () => {
   });
 });
 
-// --- peek ------------------------------------------------------------------------------------------
-
 describe("peek", () => {
   test("absent without a vault", () => {
     expect(publish({}).peek).toBeUndefined();
@@ -329,8 +321,6 @@ describe("peek", () => {
   });
 });
 
-// --- resolve ---------------------------------------------------------------------------------------
-
 describe("resolve", () => {
   test("absent without a search client", () => {
     expect(publish({}).resolve).toBeUndefined();
@@ -367,8 +357,6 @@ describe("resolve", () => {
     await expect(env.resolve?.("s1", ["b1"])).rejects.toThrow("boom");
   });
 });
-
-// --- publish lifecycle -------------------------------------------------------------------------------
 
 describe("publish lifecycle", () => {
   test("publishes null before mount and again after unmount", () => {
@@ -407,4 +395,27 @@ describe("publish lifecycle", () => {
     rerender(<Harness input={{ ...data, workspaceId: "ws-2" }} />);
     expect(result.current).not.toBe(first);
   });
+});
+
+test("save as note resolves past the lookup's 16 ids", async () => {
+  const toolSources = vi.fn(async (_sid: string, ids: readonly string[]) => ({
+    state: "ready",
+    reason: "",
+    request_id: "r",
+    items: ids.map((id) => ({
+      tool_use_id: id,
+      tool: "WebFetch" as const,
+      url: `https://example.com/${id}`,
+    })),
+  }));
+  const openDraft = vi.fn();
+  const rows = Array.from({ length: 17 }, (_, i) => toolRow(`w${i}`, "WebFetch", "example.com"));
+  const env = publish({
+    save: "editor",
+    openDraft,
+    search: fakeSearch(toolSources as unknown as ConversationSearchApi["toolSources"]),
+  });
+  await env.saveAsNote?.("s1", turn([textBlock("Answer"), toolsBlock(...rows)]));
+  expect(toolSources.mock.calls.map((call) => call[1].length)).toEqual([16, 1]);
+  expect(openDraft.mock.calls[0]?.[0].content).toContain("- https://example.com/w16");
 });

@@ -14,7 +14,7 @@ import logging
 import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import httpx
 import pytest
@@ -26,7 +26,7 @@ from tests.app.test_agent_api_worktrees import STAMP, Trees, as_chat, other_chat
 from viki_agent.app import agent_api
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.outside_worktrees import OutsideListing, OutsideRow, OutsideService
-from viki_agent.code.worktrees import OutsideRemoval, Worktree, WorktreeError
+from viki_agent.code.worktrees import OutsideReason, OutsideRemoval, Worktree, WorktreeError
 from viki_agent.workspaces import root_key
 
 HEAD_A = "a" * 40
@@ -95,7 +95,9 @@ class FakeOutside:
 
 
 class OutsideTrees(Trees):
-    """`Trees` that also adopts, moves in and removes an outside tree."""
+    """`Trees` that also adopts, moves in and removes an outside tree (`removal` answers)."""
+
+    removal = OutsideRemoval("removed")
 
     current = listed()
 
@@ -138,7 +140,7 @@ class OutsideTrees(Trees):
             ignored_count,
             unlock,
         )
-        return OutsideRemoval("removed")
+        return self.removal
 
     async def move(
         self, worktree_id: str, name: str, policy_revision: int, root_physical_id: str
@@ -179,9 +181,6 @@ def adopt_body(**given: Any) -> dict[str, Any]:
 
 def remove_body(**given: Any) -> dict[str, Any]:
     return {"project": "demo-app", "path": LISTED, "unlock": False, **given}
-
-
-# --- read -------------------------------------------------------------------------------------
 
 
 def test_a_chat_reads_the_outside_list_of_a_project(
@@ -300,9 +299,6 @@ def test_the_read_of_an_unknown_project_or_without_the_service_is_refused(
     assert code(bare.send("GET", "projects/demo-app/outside")) == (503, "unavailable")
 
 
-# --- held changes -----------------------------------------------------------------------------
-
-
 def test_adopt_is_held_with_the_exact_summary_and_applies_with_what_was_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -311,7 +307,7 @@ def test_adopt_is_held_with_the_exact_summary_and_applies_with_what_was_recorded
     response = rig.send("POST", "worktrees/adopt", adopt_body(name="login-fix"))
     assert response.status_code == 202
     change_id = response.json()["pending"]["change_id"]
-    assert fake.calls == []  # nothing happened
+    assert fake.calls == []
     [hold] = rig.held()
     assert (hold["change_id"], hold["kind"], hold["session_id"]) == (
         change_id,
@@ -389,6 +385,21 @@ def test_outside_remove_is_held_and_applies_with_the_head_recorded_at_request_ti
     assert fake.calls == [
         ("remove_outside", workspace_id, revision, physical_id, LISTED, HEAD_A, 0, False)
     ]
+
+
+@pytest.mark.parametrize("reason", get_args(OutsideReason))
+def test_an_applied_removal_that_kept_the_folder_ends_failed_with_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: OutsideReason
+) -> None:
+    rig, fake, _workspace_id = outside_rig(tmp_path, monkeypatch, FakeOutside())
+    fake.removal = OutsideRemoval("kept", reason)
+    asked = rig.send("POST", "worktrees/outside-remove", remove_body())
+    refused = rig.decide(asked.json()["pending"]["change_id"])
+    assert code(refused) == (409, "worktree_kept")
+    words = agent_api._OUTSIDE_KEPT[reason]
+    assert refused.json()["error"]["message"] == f"Kept. {words}"
+    [change] = rig.send("GET", "status").json()["changes"]["recent"]
+    assert change["state"] == "failed"
 
 
 @pytest.mark.parametrize(
@@ -491,7 +502,6 @@ def test_a_chat_never_adopts_moves_or_removes_directly(
     response = rig.send("POST", *sent)
     assert response.status_code == 202 and "pending" in response.json()
     assert fake.calls == [] and len(rig.held()) == 1
-    # The calling chat's status names the hold by action and name alone.
     pending = rig.send("GET", "status").json()["changes"]["pending"]
     assert [sorted(row) for row in pending] == [
         ["action", "change_id", "expires_in_s", "kind", "name"]
@@ -514,9 +524,6 @@ def test_the_hold_belongs_to_the_chat_that_asked_never_a_field_of_the_body(
     assert [hold["session_id"] for hold in rig.held()] == [OTHER]
     assert rig.send("GET", "status").json()["changes"]["pending"] == []
     assert fake.calls == []
-
-
-# --- the locked tree --------------------------------------------------------------------------
 
 
 def test_a_locked_tree_is_refused_until_the_chat_asks_for_the_unlock_in_the_held_change(
@@ -549,9 +556,6 @@ def test_an_unlock_for_a_tree_that_is_not_locked_is_not_sent(
     assert LOCKED_TEXT not in rig.held()[0]["summary"]["name"]
     assert rig.decide(asked.json()["pending"]["change_id"]).status_code == 200
     assert fake.calls[0][-1] is False
-
-
-# --- the cost of a chat's request -------------------------------------------------------------
 
 
 @pytest.mark.parametrize("operation", ["adopt", "outside-remove"], ids=["adopt", "outside-remove"])
@@ -658,9 +662,6 @@ async def test_a_cancelled_listing_holds_the_slot_until_its_worker_thread_is_don
             while (third := await read()).status_code == 429:
                 await asyncio.sleep(0.01)
         assert third.status_code == 200 and len(outside.calls) == 2
-
-
-# --- refused before a hold --------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -852,8 +853,6 @@ def test_no_grant_gets_the_one_identical_401(
     assert code(browser) == (403, "forbidden_origin")
     assert fake.calls == [] and rig.held() == []
 
-
-# --- every service code -----------------------------------------------------------------------
 
 # Every code adopt, move, remove_outside and the outside list can raise: the repository's and the
 # lease's, then each operation's own, with the status the agent surface answers.

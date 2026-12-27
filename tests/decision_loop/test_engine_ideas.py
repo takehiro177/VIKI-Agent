@@ -124,7 +124,7 @@ class IdeaRig(PictureRig):
             clock=self.clock,
             attended=lambda: self.attended,
             zone=JST,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
             seats=self.seats,
             chats=self.chats,
             sight=self.sight,

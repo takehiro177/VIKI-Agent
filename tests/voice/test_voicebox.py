@@ -14,7 +14,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from viki_agent.voice import voicebox, voicebox_http
+from viki_agent.voice import voice_pack, voicebox, voicebox_http
 from viki_agent.voice.voicebox import Voicebox
 from viki_agent.voice.voicebox_http import (
     MAX_JSON_BYTES,
@@ -130,9 +130,6 @@ def _box(fake: FakeRequest, settings: Mapping[str, object] = SETTINGS) -> Voiceb
     return Voicebox(lambda: settings, request=fake)
 
 
-# --- speech ---------------------------------------------------------------------------------
-
-
 async def test_speech_sends_engine_null() -> None:
     fake = FakeRequest({"/generate/stream": (200, WAV)})
 
@@ -238,9 +235,6 @@ async def test_speech_maps_each_answer_to_its_code(answer: Answer, code: str) ->
     assert excinfo.value.code == code
 
 
-# --- the gate -------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("phase", ["connect", "getresponse"])
 async def test_cancel_interrupts_the_http_socket(
     phase: str, monkeypatch: pytest.MonkeyPatch
@@ -258,6 +252,7 @@ async def test_cancel_interrupts_the_http_socket(
     connection = Mock()
     connection.close.side_effect = closed.set
     connection.getresponse.return_value.read1.return_value = b""
+    connection.getresponse.return_value.length = 0
     getattr(connection, phase).side_effect = hold
     sock = Mock()
     sock.shutdown.side_effect = lambda how: release.set()
@@ -347,9 +342,6 @@ async def test_an_expired_speech_frees_the_gate_while_its_thread_still_reads(
         assert fake.log == [("enter", "First."), ("enter", "Second."), ("exit", "Second.")]
     finally:
         hold.set()
-
-
-# --- pack -------------------------------------------------------------------------------------
 
 
 async def test_pack_speech_goes_to_the_pack_address_with_the_language_profile() -> None:
@@ -543,9 +535,6 @@ async def test_a_superseded_pack_waiter_gets_busy() -> None:
     assert isinstance(results[1], VoiceboxError) and results[1].code == "voicebox_busy"
 
 
-# --- warm -------------------------------------------------------------------------------------
-
-
 async def test_warm_sends_ready_in_english() -> None:
     fake = FakeRequest({"/generate/stream": (200, WAV)})
     pack = FakePack(address=("localhost", 9100), profile="pack-narrator")
@@ -573,12 +562,43 @@ async def test_warm_uses_the_chosen_pack_voice() -> None:
     await box.warm()
 
     assert pack.profile_calls == [("en", "af_heart")]  # Kokoro's default, Kokoro ready
+    assert json.loads(fake.calls[0][4] or b"")["model_size"] is None
 
 
-async def test_warm_refuses_before_any_start_for_a_system_pick() -> None:
+@pytest.mark.parametrize(
+    ("spoken", "picks", "expected"),
+    [
+        ("ja", {}, ("ja", "Ono_Anna")),  # the dictation language comes first
+        ("ja", {"ja": "system"}, ("en", "Ryan")),
+        ("auto", {"en": "system"}, ("zh", "Vivian")),  # the server is still kept ready
+        ("vi", {}, ("en", "Ryan")),  # not a pack language
+    ],
+)
+async def test_warm_readies_a_language_the_pack_will_speak(
+    spoken: str, picks: dict[str, str], expected: tuple[str, str]
+) -> None:
+    fake = FakeRequest({"/generate/stream": (200, WAV)})
+    pack = FakePack(address=("localhost", 9100), profile="pack-narrator")
+    settings = {
+        "voice.speech_engine": "pack",
+        "voice.dictation_language": spoken,
+        "voice.pack_voices": json.dumps(picks),
+    }
+
+    await Voicebox(lambda: settings, request=fake, pack=pack).warm()
+
+    assert pack.address_calls == 1
+    assert pack.profile_calls == [expected]
+    body = fake.calls[0][4]
+    assert body is not None
+    assert json.loads(body)["language"] == expected[0]
+
+
+async def test_warm_refuses_before_any_start_with_every_language_on_a_system_voice() -> None:
     fake = FakeRequest({})
     pack = FakePack()
-    settings = {"voice.speech_engine": "pack", "voice.pack_voices": '{"en": "system"}'}
+    picks = json.dumps(dict.fromkeys(voice_pack.LANGUAGES, "system"))
+    settings = {"voice.speech_engine": "pack", "voice.pack_voices": picks}
     box = Voicebox(lambda: settings, request=fake, pack=pack)
 
     with pytest.raises(VoiceboxError) as excinfo:
@@ -656,9 +676,6 @@ async def test_warm_does_not_supersede_a_waiting_real_request() -> None:
         ("enter", "Real."),
         ("exit", "Real."),
     ]
-
-
-# --- status ---------------------------------------------------------------------------------
 
 
 NOT_YET_VOICEBOX = [

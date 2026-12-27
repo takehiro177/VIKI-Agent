@@ -8,7 +8,6 @@ import type { OutsideApi } from "../../clients/code/outsideApi";
 import {
   type ArchiveJson,
   type BotCopyJson,
-  type DecisionJson,
   type RemovalJson,
   type RootsApi,
   RootsApiError,
@@ -17,9 +16,10 @@ import {
 import type { StorageJson } from "../../clients/code/storageApi";
 import { en } from "../../i18n";
 import type { Key } from "../../i18n/index";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import {
   actionLabel,
+  arrowWords,
   createRefusalText,
   type ProjectGroup,
   type ProjectRow,
@@ -29,9 +29,10 @@ import { formatBytes } from "../Data/formatBytes";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { CheckGlyph, type CheckState } from "../RightRail/CheckGlyph";
 import { OutsideList, refusalWords } from "../Workbench/OutsideList";
+import { nameOk } from "./NewWorktreeDialog";
 import { PendingSteps } from "./PendingSteps";
 import { StageMark } from "./StageMark";
-import { changedWords, keptWords } from "./WorktreeFacts";
+import { changedWords, keptWords, refusedKeepWords, stageWhy } from "./WorktreeFacts";
 import "./WorktreeTable.css";
 
 // The codes the worktree and session-root routes answer that no other catalog row words; anything
@@ -43,7 +44,6 @@ const REFUSALS: Record<string, Key> = {
   not_repository_root: "projects.refusal.top_folder",
   worktree_not_ready: "projects.refusal.not_ready",
   worktree_busy: "projects.refusal.not_ready",
-  no_commits: "projects.refusal.no_commits",
   vault_locked: "projects.refusal.busy",
   git_unavailable: "projects.refusal.git",
   git_failed: "projects.refusal.git",
@@ -53,38 +53,34 @@ const REFUSALS: Record<string, Key> = {
   untrusted: "projects.draft.changed",
 };
 
-/** The refusals the Worktrees catalog words: `restore`'s three, a Bot copy's folder, Git settings
- * that changed under a Bot copy, and the chat limit. */
 const WORKTREES_KEYS: Record<string, Key> = {
   no_archive: "worktrees.refusal.no_archive",
+  home_changed: "worktrees.refusal.home_changed",
   branch_moved: "worktrees.refusal.branch_moved",
   branch_in_use: "worktrees.refusal.branch_in_use",
+  denied_location: "worktrees.outside.refusal.denied_location",
   bot_copy_root: "worktrees.refusal.bot_copy_root",
   git_settings_changed: "worktrees.refusal.git_settings_changed",
   too_many_sessions: "worktrees.refusal.too_many_sessions",
 };
 
-const PROJECTS_KEYS: Record<string, Key> = {
-  trust_required: "projects.refusal.trust_required",
-  worktree_limit: "projects.refusal.worktree_limit",
-  branch_exists: "projects.refusal.branch_exists",
-  invalid_branch: "projects.refusal.invalid_branch",
-  worktree_in_use: "projects.refusal.worktree_in_use",
-};
-
 /** Own keys only: a code like "toString" gets OTHER, not an inherited property. */
 export function refusalText(code: string): string {
   if (Object.hasOwn(WORKTREES_KEYS, code)) return t(WORKTREES_KEYS[code] as Key);
-  if (Object.hasOwn(PROJECTS_KEYS, code)) return t(PROJECTS_KEYS[code] as Key);
   if (Object.hasOwn(REFUSALS, code)) return t(REFUSALS[code] as Key);
   const own = `projects.refusal.${code}`;
   if (code !== "other" && Object.hasOwn(en, own)) return t(own as Key);
   return t("projects.refusal.generic");
 }
 
+/** A Restore whose answer never came; no server code. */
+const NO_ANSWER = "no_answer";
+
 /** Restore's own words for the codes it shares with Create: a branch in the way is for the owner to
  * rename or delete with Git, not a name to choose again. */
 function restoreWords(code: string): string {
+  if (code === NO_ANSWER) return t("projects.table.no_answer");
+  if (code === "worktree_limit") return t("worktrees.refusal.restore_limit");
   return code === "branch_exists"
     ? t("worktrees.refusal.restore_branch_exists")
     : refusalText(code);
@@ -93,42 +89,39 @@ function restoreWords(code: string): string {
 /** The Git reasons a Remove keeps a tree for; each has its words in the cleanup list's catalog. */
 const KEPT_BY_GIT = new Set(["hidden_changes", "worktree_refs", "in_progress", "unpushed"]);
 
-/** Why Clean up kept a worktree: a keep reason has its catalog words; any other code reads as a
- * refusal. `recent` carries no date here, so it ends at "Changed recently.". */
-function doneWords(code: string): string {
-  if (!Object.hasOwn(en, `worktrees.reason.${code}`)) return refusalText(code);
-  const words = keptWords({
-    worktree_id: "",
-    action: "keep",
-    reason: code as DecisionJson["reason"],
-    idle_since: null,
-    eligible_at: null,
-    bytes: null,
-  });
-  return code === "recent" ? words.replace("; eligible from .", ".") : words;
-}
-
 /** What a Remove answer says: removed, or why the worktree was kept and what to do next. One
  * function, so every place that shows a Remove answer says the same thing. */
 export function outcomeWords(wt: Pick<WorktreeJson, "branch">, removal: RemovalJson): string {
   if (removal.outcome === "removed") return tf("projects.remove.removed", { branch: wt.branch });
   const { reason } = removal;
   if (reason === "dirty" && removal.changes !== null)
-    return tf("projects.remove.dirty", { count: removal.changes });
+    return tn("projects.remove.dirty", removal.changes, { count: removal.changes });
   if (reason !== null && KEPT_BY_GIT.has(reason))
     return tf("projects.remove.kept", { reason: t(`worktrees.reason.${reason}` as Key) });
+  if (reason === "has_archive") return t("projects.remove.has_archive");
   if (reason === "trash_left") return t("projects.remove.trash_left");
   if (reason === "protected_inside") return t("projects.remove.protected_inside");
+  if (reason === "embedded_repo")
+    return tf("projects.remove.embedded_repo", { folder: removal.repository ?? "" });
   if (reason === "git_refused") return t("projects.remove.git_refused_path");
   return t("projects.remove.git_refused");
 }
 
 const codeOf = (error: unknown) => (error instanceof RootsApiError ? error.code : "unavailable");
 
+/** A time limit or a lost connection, not a refusal: the server may still have done it. */
+const unanswered = (error: unknown) => !(error instanceof RootsApiError);
+
 const SETTINGS_CHANGED = "git_settings_changed";
 
-/** The name rule the server enforces for a worktree name. */
-const NAME_OK = /^[a-z0-9._-]{1,64}$/;
+/** The words for a Clean up or Remove from list that ended in `error`, where no button to confirm
+ * changed Git settings is at hand: those words say where it is. */
+export function doneRefusalText(error: unknown): string {
+  if (unanswered(error)) return t("projects.done.no_answer");
+  const code = codeOf(error);
+  if (code === SETTINGS_CHANGED) return refusalText(code);
+  return refusedKeepWords(code) ?? t("projects.done.failed");
+}
 
 /** A Move in refusal in words: the outside routes' codes first, then the roots routes'. */
 function moveRefusal(code: string): string {
@@ -153,7 +146,7 @@ function archiveRows(archives: ArchiveJson[], rows: readonly ProjectRow[]) {
   const visible = archives
     .filter((item) => !rows.some((row) => row.worktreeId === item.worktree_id))
     .sort((a, b) => (a.archived_at < b.archived_at ? 1 : a.archived_at > b.archived_at ? -1 : 0))
-    .map((item) => ({ item, date: new Date(item.archived_at).toLocaleString() }));
+    .map((item) => ({ item, date: new Date(item.archived_at).toLocaleString("en-US") }));
   for (const [date, group] of Map.groupBy(visible, (row) => row.date)) {
     if (group.length < 2) continue;
     for (const [index, row] of group.entries()) {
@@ -196,16 +189,11 @@ export interface WorktreeTableProps {
   onOpenCard?(card: { vault_id: string; ref: string }): void;
 }
 
-/** A row's git words: "2 changed ↑3 ↓1", "clean", or "Git status unknown." when the read failed. */
+/** A row's git words: "2 changed ↑3 ↓1", "clean", "clean ↑? ↓?" with no base to count against, or "Git status unknown." when the read failed. */
 export function gitWords(row: ProjectRow): string {
   const git = row.facts.git;
   if (git === null) return row.gitUnknown ? t("projects.git_unknown") : "";
-  const parts = [
-    changedWords(git.changes, git.truncated ?? false),
-    git.ahead > 0 ? tf("projects.line.ahead", { count: git.ahead }) : "",
-    (git.behind ?? 0) > 0 ? tf("projects.line.behind", { count: git.behind ?? 0 }) : "",
-  ];
-  return parts.filter(Boolean).join(" ");
+  return `${changedWords(git.changes, git.truncated ?? false)} ${arrowWords(git)}`.trimEnd();
 }
 
 /** A row's pull request: the words ("PR #41", "PR #41 draft") and, for an open pull request with
@@ -214,9 +202,10 @@ export function gitWords(row: ProjectRow): string {
 export function prWords(row: ProjectRow): { words: string; check: CheckState | null } {
   const pr = row.facts.pr;
   if (pr?.read !== "ok" || pr.pull === null) return { words: "", check: null };
-  const { number, state, draft, checks } = pr.pull;
+  const { number, state, draft, checks, noChecks } = pr.pull;
   if (state !== "open") return { words: tf("projects.pr.row_plain", { number }), check: null };
   if (draft) return { words: tf("projects.pr.row_draft", { number }), check: null };
+  if (noChecks) return { words: tf("projects.pr.row_plain", { number }), check: null };
   const check = checks === "failed" ? "failed" : checks === "pending" ? "running" : "passed";
   return { words: tf("projects.pr.row_plain", { number }), check };
 }
@@ -277,7 +266,6 @@ export function WorktreeTable({
   const [doneRefusal, setDoneRefusal] = useState<{ id: string; code: string } | null>(null);
   const [restoreRefusal, setRestoreRefusal] = useState<{ id: string; code: string } | null>(null);
   const [message, setMessage] = useState("");
-  /** The adopted row whose Move in name prompt is open, its text and the last refusal. */
   const [moveFor, setMoveFor] = useState<string | null>(null);
   const [moveName, setMoveName] = useState("");
   const [moveError, setMoveError] = useState<string | null>(null);
@@ -347,6 +335,20 @@ export function WorktreeTable({
     return () => controller.abort();
   }, []);
 
+  // A worktree that is gone, from here or from the tree beside it, may have been archived. One still
+  // being removed has no row but no archive to list yet either, so it counts as here.
+  const listed = roots.worktrees
+    .filter((wt) => wt.workspace_id === folder.workspace_id && wt.state !== "removed")
+    .map((wt) => wt.worktree_id)
+    .join(" ");
+  const wasListed = useRef(listed);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the listed ids decide.
+  useEffect(() => {
+    const before = wasListed.current.split(" ").filter(Boolean);
+    wasListed.current = listed;
+    if (before.some((id) => !listed.includes(id))) void loadArchives();
+  }, [listed]);
+
   async function remove(wt: WorktreeJson) {
     if (!rootId) return;
     setActing(wt.worktree_id);
@@ -361,7 +363,8 @@ export function WorktreeTable({
       setMessage(outcomeWords(wt, removal));
     } catch (error) {
       const code = codeOf(error);
-      if (!settingsChanged(code)) setMessage(refusalText(code));
+      if (unanswered(error)) setMessage(t("projects.done.no_answer"));
+      else if (!settingsChanged(code)) setMessage(refusalText(code));
     }
     setActing(null);
     void refresh();
@@ -385,7 +388,8 @@ export function WorktreeTable({
       );
     } catch (error) {
       const code = codeOf(error);
-      if (!settingsChanged(code)) setDoneRefusal({ id: row.key, code });
+      if (unanswered(error)) setMessage(t("projects.done.no_answer"));
+      else if (!settingsChanged(code)) setDoneRefusal({ id: row.key, code });
     }
     setActing(null);
     void refresh();
@@ -395,7 +399,7 @@ export function WorktreeTable({
   async function moveIn(wt: WorktreeJson, event: FormEvent) {
     event.preventDefault();
     if (!outsideApi || !rootId || movingId !== null) return;
-    if (!NAME_OK.test(moveName)) {
+    if (!nameOk(moveName)) {
       setMoveError(t("worktrees.move.invalid_name"));
       return;
     }
@@ -413,7 +417,7 @@ export function WorktreeTable({
     } catch (error) {
       const code = codeOf(error);
       if (settingsChanged(code)) setMoveFor(null);
-      else setMoveError(moveRefusal(code));
+      else setMoveError(unanswered(error) ? t("projects.table.no_answer") : moveRefusal(code));
     }
     setMovingId(null);
     void refresh();
@@ -449,7 +453,8 @@ export function WorktreeTable({
       setMessage(t("worktrees.restored"));
     } catch (error) {
       const code = codeOf(error);
-      if (!settingsChanged(code)) setRestoreRefusal({ id: worktreeId, code });
+      if (!settingsChanged(code))
+        setRestoreRefusal({ id: worktreeId, code: unanswered(error) ? NO_ANSWER : code });
     }
     setActing(null);
     void refresh();
@@ -506,7 +511,8 @@ export function WorktreeTable({
         void loadArchives();
       }
     } catch (error) {
-      if (stillShown(review, signal)) setSettingsFailure(codeOf(error));
+      if (stillShown(review, signal))
+        setSettingsFailure(unanswered(error) ? NO_ANSWER : codeOf(error));
     }
     setSettingsReview(null);
     setSettingsPending(null);
@@ -600,11 +606,13 @@ export function WorktreeTable({
     const bot = wt?.bot_copy;
     const adopted = wt?.origin === "adopted" && wt.state !== "removed";
     const botLabel = bot ? botCopyLabel(bot) : null;
-    const whyKey: Key = !row.facts.trusted
-      ? "projects.why.untrusted"
-      : row.facts.phase === "failed"
-        ? "projects.why.failed"
-        : (`projects.why.${row.stage}` as Key);
+    const why = row.facts.protected
+      ? t("projects.why.protected")
+      : !row.facts.trusted
+        ? t("projects.why.untrusted")
+        : row.facts.phase === "failed"
+          ? t("projects.why.failed")
+          : stageWhy(row.facts, row.stage);
     const removable = wt !== undefined && (wt.state === "ready" || wt.state === "kept");
     const failedCreation = row.kind === "pending" && row.facts.phase === "failed";
     const steps = showsSteps(row) && row.pendingId !== null ? row.pendingId : null;
@@ -619,42 +627,51 @@ export function WorktreeTable({
           <td>
             <StageMark stage={row.stage} />
           </td>
-          <td className="wtable-main">
-            <div className="wtable-head">
-              {row.worktreeId !== null ? (
-                <button
-                  type="button"
-                  id={nameId}
-                  className="btn txt sm wtable-name"
-                  onClick={() => row.worktreeId !== null && onOpenWorktree(row.worktreeId)}
-                >
-                  {row.name}
-                </button>
-              ) : (
-                <strong id={nameId} className="wtable-name">
-                  {row.name}
-                </strong>
+          <td>
+            <div className="wtable-main">
+              <div className="wtable-head">
+                {row.worktreeId !== null ? (
+                  <button
+                    type="button"
+                    id={nameId}
+                    className="btn txt sm wtable-name"
+                    onClick={() => row.worktreeId !== null && onOpenWorktree(row.worktreeId)}
+                  >
+                    {row.name}
+                  </button>
+                ) : (
+                  <strong id={nameId} className="wtable-name">
+                    {row.name}
+                  </strong>
+                )}
+                {wt?.state === "kept" && (
+                  <span className="chip">
+                    {t(wt.has_archive ? "projects.table.kept_archive" : "projects.table.kept")}
+                  </span>
+                )}
+                {bot?.released && <span className="chip">{t("worktrees.bot.released")}</span>}
+                {adopted && <span className="chip">{t("worktrees.adopted_chip")}</span>}
+              </div>
+              {botLabel !== null && <span className="wtable-reason">{botLabel}</span>}
+              {adopted && <span className="wtable-reason">{t("worktrees.adopted_note")}</span>}
+              {wt?.state === "kept" && wt.has_archive && (
+                <span className="wtable-reason">{t("projects.remove.has_archive")}</span>
               )}
-              {wt?.state === "kept" && <span className="chip">{t("projects.table.kept")}</span>}
-              {bot?.released && <span className="chip">{t("worktrees.bot.released")}</span>}
-              {adopted && <span className="chip">{t("worktrees.adopted_chip")}</span>}
+              {row.purpose !== "" && <span className="wtable-reason">{row.purpose}</span>}
+              {steps !== null ? (
+                <PendingSteps
+                  pendingId={steps}
+                  step={row.step}
+                  error={row.error}
+                  fetch={row.fetch}
+                  base={group.base ?? ""}
+                  onRetry={onRetry}
+                />
+              ) : (
+                <span className="wtable-reason">{why}</span>
+              )}
+              {wt && <span className="wtable-path">{wt.path}</span>}
             </div>
-            {botLabel !== null && <span className="wtable-reason">{botLabel}</span>}
-            {adopted && <span className="wtable-reason">{t("worktrees.adopted_note")}</span>}
-            {row.purpose !== "" && <span className="wtable-reason">{row.purpose}</span>}
-            {steps !== null ? (
-              <PendingSteps
-                pendingId={steps}
-                step={row.step}
-                error={row.error}
-                fetch={row.fetch}
-                base={group.base ?? ""}
-                onRetry={onRetry}
-              />
-            ) : (
-              <span className="wtable-reason">{t(whyKey)}</span>
-            )}
-            {wt && <span className="wtable-path">{wt.path}</span>}
           </td>
           <td>
             {wt
@@ -718,96 +735,98 @@ export function WorktreeTable({
           showMove ||
           showConfirm ||
           showCleanup) && (
-          <tr className="wtable-detail">
+          <tr>
             <td colSpan={COLUMNS}>
-              {failedCreation && row.error !== "fetch_offline" && (
-                <p role="alert" className="wtable-refusal">
-                  {createRefusalText(row.error)}
-                </p>
-              )}
-              {showStart && startRefusal && (
-                <>
+              <div className="wtable-detail">
+                {failedCreation && row.error !== "fetch_offline" && (
                   <p role="alert" className="wtable-refusal">
-                    {refusalText(startRefusal.code)}
+                    {createRefusalText(row.error)}
                   </p>
-                  {startRefusal.code === "too_many_sessions" && onRaiseLimit && (
-                    <button type="button" className="btn txt sm" onClick={onRaiseLimit}>
-                      {t("shell.limit.change")}
-                    </button>
-                  )}
-                </>
-              )}
-              {showDone && doneRefusal && (
-                <p role="alert" className="wtable-refusal">
-                  {doneWords(doneRefusal.code)}
-                </p>
-              )}
-              {showMove && wt && (
-                <form className="wtable-form" onSubmit={(event) => void moveIn(wt, event)}>
-                  <label>
-                    {t("worktrees.move.name")}
-                    <input
-                      ref={moveBox}
-                      value={moveName}
-                      maxLength={64}
-                      spellCheck={false}
-                      disabled={movingId !== null}
-                      onChange={(event) => setMoveName(event.target.value)}
-                    />
-                  </label>
-                  <span className="wtable-reason">{t("worktrees.move.hint")}</span>
-                  <button type="submit" className="btn go sm" disabled={movingId !== null}>
-                    {movingId === wt.worktree_id
-                      ? t("worktrees.move.moving")
-                      : t("worktrees.move.submit")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn txt sm"
-                    disabled={movingId !== null}
-                    onClick={() => setMoveFor(null)}
-                  >
-                    {t("worktrees.move.cancel")}
-                  </button>
-                  {moveError !== null && (
+                )}
+                {showStart && startRefusal && (
+                  <>
                     <p role="alert" className="wtable-refusal">
-                      {moveError}
+                      {refusalText(startRefusal.code)}
                     </p>
-                  )}
-                </form>
-              )}
-              {showCleanup && (
-                <ConfirmDialog
-                  label={tf("projects.cleanup.title", { name: row.name })}
-                  confirmLabel={t("projects.cleanup.confirm")}
-                  body={tf("projects.cleanup.body", { branch: row.branch })}
-                  destructive
-                  irreversible
-                  onConfirm={() => {
-                    setCleaning(null);
-                    void finish(row);
-                  }}
-                  onCancel={() => setCleaning(null)}
-                />
-              )}
-              {showConfirm && wt && (
-                <ConfirmDialog
-                  label={t("projects.more.remove")}
-                  confirmLabel={t("projects.remove.confirm_label")}
-                  body={
-                    bot
-                      ? `${confirmWords(wt.branch)} ${t("worktrees.bot.remove_warning")}`
-                      : confirmWords(wt.branch)
-                  }
-                  destructive
-                  irreversible
-                  onConfirm={() => {
-                    setConfirming(null);
-                    void remove(wt);
-                  }}
-                  onCancel={() => setConfirming(null)}
-                />
-              )}
+                    {startRefusal.code === "too_many_sessions" && onRaiseLimit && (
+                      <button type="button" className="btn txt sm" onClick={onRaiseLimit}>
+                        {t("shell.limit.change")}
+                      </button>
+                    )}
+                  </>
+                )}
+                {showDone && doneRefusal && (
+                  <p role="alert" className="wtable-refusal">
+                    {refusedKeepWords(doneRefusal.code) ?? refusalText(doneRefusal.code)}
+                  </p>
+                )}
+                {showMove && wt && (
+                  <form className="wtable-form" onSubmit={(event) => void moveIn(wt, event)}>
+                    <label>
+                      {t("worktrees.move.name")}
+                      <input
+                        ref={moveBox}
+                        value={moveName}
+                        maxLength={64}
+                        spellCheck={false}
+                        disabled={movingId !== null}
+                        onChange={(event) => setMoveName(event.target.value)}
+                      />
+                    </label>
+                    <span className="wtable-reason">{t("worktrees.move.hint")}</span>
+                    <button type="submit" className="btn go sm" disabled={movingId !== null}>
+                      {movingId === wt.worktree_id
+                        ? t("worktrees.move.moving")
+                        : t("worktrees.move.submit")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn txt sm"
+                      disabled={movingId !== null}
+                      onClick={() => setMoveFor(null)}
+                    >
+                      {t("worktrees.move.cancel")}
+                    </button>
+                    {moveError !== null && (
+                      <p role="alert" className="wtable-refusal">
+                        {moveError}
+                      </p>
+                    )}
+                  </form>
+                )}
+                {showCleanup && (
+                  <ConfirmDialog
+                    label={tf("projects.cleanup.title", { name: row.name })}
+                    confirmLabel={t("projects.cleanup.confirm")}
+                    body={tf("projects.cleanup.body", { branch: row.branch })}
+                    destructive
+                    irreversible
+                    onConfirm={() => {
+                      setCleaning(null);
+                      void finish(row);
+                    }}
+                    onCancel={() => setCleaning(null)}
+                  />
+                )}
+                {showConfirm && wt && (
+                  <ConfirmDialog
+                    label={t("projects.more.remove")}
+                    confirmLabel={t("projects.remove.confirm_label")}
+                    body={
+                      bot
+                        ? `${confirmWords(wt.branch)} ${t("worktrees.bot.remove_warning")}`
+                        : confirmWords(wt.branch)
+                    }
+                    destructive
+                    irreversible
+                    onConfirm={() => {
+                      setConfirming(null);
+                      void remove(wt);
+                    }}
+                    onCancel={() => setConfirming(null)}
+                  />
+                )}
+              </div>
             </td>
           </tr>
         )}
@@ -842,7 +861,9 @@ export function WorktreeTable({
           )}
           {settingsFailure !== null && (
             <p role="alert" className="wtable-refusal">
-              {refusalText(settingsFailure)}
+              {settingsFailure === NO_ANSWER
+                ? t("projects.table.no_answer")
+                : refusalText(settingsFailure)}
             </p>
           )}
         </div>

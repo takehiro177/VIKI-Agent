@@ -82,11 +82,9 @@ function api(over: Partial<CodeApi> = {}): CodeApi {
 function setup(over: Partial<CodeSidebarProps> = {}) {
   const props: CodeSidebarProps = {
     api: api(),
-    folders: [folder(A, "Alpha"), folder(B, "Beta")],
-    activeId: A,
+    folder: folder(A, "Alpha"),
     selected: null,
     onOpen: vi.fn(),
-    onOpenProjects: vi.fn(),
     ...over,
   };
   return { props, ...render(<CodeSidebar {...props} />) };
@@ -107,11 +105,11 @@ test("unsaved refs stay reachable without a tree entry or automatic editing", as
   await settle();
   const upper = retained(A, "Src/missing.ts");
   const lower = retained(A, "src/missing.ts");
-  const inactive = retained(B, "inactive/deleted.ts");
+  const elsewhere = retained(B, "elsewhere/deleted.ts");
   act(() => {
     putBuffer(upper);
     putBuffer(lower);
-    putBuffer(inactive);
+    putBuffer(elsewhere);
   });
   const unsaved = screen.getByRole("group", { name: "Unsaved changes" });
   expect(
@@ -119,17 +117,13 @@ test("unsaved refs stay reachable without a tree entry or automatic editing", as
       .getAllByRole("button")
       .map((row) => row.textContent),
   ).toEqual(["Src/missing.ts", "src/missing.ts"]);
-  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
-    "Alpha (unsaved)",
-    "Beta (unsaved)",
-  ]);
   expect(screen.queryByText("private draft text")).toBeNull();
   expect(props.onOpen).not.toHaveBeenCalled();
   fireEvent.click(within(unsaved).getByRole("button", { name: lower.ref }));
   const request: CodeOpenRequest = {
     api: props.api,
-    folder: props.folders[0] ?? folder(A, "Alpha"),
-    folderKey: codeFolderKey(props.folders[0] ?? null),
+    folder: props.folder,
+    folderKey: codeFolderKey(props.folder),
     path: lower.ref,
     withDiff: false,
   };
@@ -147,36 +141,32 @@ test("unsaved refs stay reachable without a tree entry or automatic editing", as
       name: upper.ref,
     }),
   ).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Project"), { target: { value: B } });
-  await settle();
-  const inactiveRows = within(screen.getByRole("group", { name: "Unsaved changes" }));
-  expect(inactiveRows.queryByRole("button", { name: lower.ref })).toBeNull();
-  fireEvent.click(inactiveRows.getByRole("button", { name: inactive.ref }));
-  expect(props.onOpen).toHaveBeenLastCalledWith({
-    api: props.api,
-    folder: props.folders[1],
-    folderKey: codeFolderKey(props.folders[1] ?? null),
-    path: inactive.ref,
-    withDiff: false,
-  });
   for (const method of [props.api.file, props.api.diff, props.api.search, props.api.save])
     expect(method).not.toHaveBeenCalled();
-  act(() => dropBuffer(B, inactive.ref));
-  expect(screen.queryByRole("group", { name: "Unsaved changes" })).toBeNull();
-  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
-    "Alpha (unsaved)",
-    "Beta",
-  ]);
   unmount();
   expect(getBuffer(A, upper.ref)).toBe(upper);
   expect(getBuffer(A, lower.ref)).toBe(lower);
+});
+
+test("the unsaved list holds this project's files alone and goes with the last of them", async () => {
+  const mine = retained(B, "mine.ts");
+  putBuffer(mine);
+  putBuffer(retained(A, "other-project.ts"));
+  setup({ folder: folder(B, "Beta") });
+  await settle();
+  const rows = within(screen.getByRole("group", { name: "Unsaved changes" })).getAllByRole(
+    "button",
+  );
+  expect(rows.map((row) => row.textContent)).toEqual([mine.ref]);
+  act(() => dropBuffer(B, mine.ref));
+  expect(screen.queryByRole("group", { name: "Unsaved changes" })).toBeNull();
 });
 
 test("unsaved refs retain the registered folder gate without reading draft text", async () => {
   const draft = retained(A, "missing.ts");
   putBuffer(draft);
   const { props, rerender } = setup({
-    folders: [folder(A, "Alpha", { root_available: false })],
+    folder: folder(A, "Alpha", { root_available: false }),
   });
   const row = within(screen.getByRole("group", { name: "Unsaved changes" })).getByRole("button", {
     name: draft.ref,
@@ -192,7 +182,7 @@ test("unsaved refs retain the registered folder gate without reading draft text"
     policy: "existing_readonly",
   });
   const replacementApi = api();
-  rerender(<CodeSidebar {...props} api={replacementApi} folders={[replacement]} />);
+  rerender(<CodeSidebar {...props} api={replacementApi} folder={replacement} />);
   await settle();
   expect(props.onOpen).not.toHaveBeenCalled();
   fireEvent.click(
@@ -213,20 +203,15 @@ test("unsaved refs retain the registered folder gate without reading draft text"
 });
 
 test("the explorer emits exact selections without reading or rendering file content", async () => {
-  const { props, container } = setup({
-    activeId: B,
-    folders: [folder(A, "Alpha"), folder(B, "Beta"), folder("vault", "Vault", { kind: "vault" })],
-  });
+  const { props, container } = setup();
   await settle();
-  expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe(B);
-  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(["Alpha", "Beta"]);
-  expect(vi.mocked(props.api.tree).mock.calls[0]?.slice(0, 2)).toEqual([B, ""]);
+  expect(vi.mocked(props.api.tree).mock.calls[0]?.slice(0, 2)).toEqual([A, ""]);
   expect(document.activeElement).toBe(document.body);
   fireEvent.click(screen.getByRole("button", { name: "a.ts" }));
   expect(props.onOpen).toHaveBeenCalledExactlyOnceWith({
     api: props.api,
-    folder: props.folders[1],
-    folderKey: codeFolderKey(props.folders[1] ?? null),
+    folder: props.folder,
+    folderKey: codeFolderKey(props.folder),
     path: "a.ts",
     withDiff: false,
   });
@@ -258,8 +243,8 @@ test("nested refs and changes select the current registered folder without eager
   fireEvent.click(screen.getByRole("button", { name: "a b.ts" }));
   expect(props.onOpen).toHaveBeenLastCalledWith({
     api: props.api,
-    folder: props.folders[0],
-    folderKey: codeFolderKey(props.folders[0] ?? null),
+    folder: props.folder,
+    folderKey: codeFolderKey(props.folder),
     path: "src/a b.ts",
     withDiff: false,
   });
@@ -268,22 +253,13 @@ test("nested refs and changes select the current registered folder without eager
   fireEvent.click(screen.getByRole("button", { name: ".M a.ts" }));
   expect(props.onOpen).toHaveBeenLastCalledWith({
     api: props.api,
-    folder: props.folders[0],
-    folderKey: codeFolderKey(props.folders[0] ?? null),
+    folder: props.folder,
+    folderKey: codeFolderKey(props.folder),
     path: "a.ts",
     withDiff: true,
   });
   expect(props.api.file).not.toHaveBeenCalled();
   expect(props.api.diff).not.toHaveBeenCalled();
-});
-
-test("folder changes clear selection but unmounting a drawer does not clear it", async () => {
-  const { props, unmount } = setup();
-  await settle();
-  fireEvent.change(screen.getByLabelText("Project"), { target: { value: B } });
-  expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(null);
-  unmount();
-  expect(props.onOpen).toHaveBeenCalledTimes(1);
 });
 
 test("refresh reloads the list and emits a fresh current request once", async () => {
@@ -296,7 +272,7 @@ test("refresh reloads the list and emits a fresh current request once", async ()
     path: "a.ts",
     withDiff: true,
   };
-  const { props, rerender } = setup({ api: client, folders: [alpha], selected: request });
+  const { props, rerender } = setup({ api: client, folder: alpha, selected: request });
   fireEvent.click(screen.getByRole("tab", { name: "Files" }));
   await settle();
   expect(screen.getByRole("button", { name: "a.ts" }).getAttribute("aria-current")).toBe("true");
@@ -305,7 +281,7 @@ test("refresh reloads the list and emits a fresh current request once", async ()
   expect(props.api.tree).toHaveBeenCalledTimes(2);
   expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(request);
   expect(vi.mocked(props.onOpen).mock.calls[0]?.[0]).not.toBe(request);
-  rerender(<CodeSidebar {...props} folders={[folder(A, "Alpha", { policy_revision: 4 })]} />);
+  rerender(<CodeSidebar {...props} folder={folder(A, "Alpha", { policy_revision: 4 })} />);
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await settle();
   expect(props.onOpen).toHaveBeenCalledTimes(1);
@@ -323,24 +299,25 @@ test("private changes and unavailable roots cannot emit file requests", async ()
   await settle();
   expect(screen.getByText("Private")).toBeTruthy();
   expect(screen.queryByRole("button", { name: ".M a.ts" })).toBeNull();
-  rerender(<CodeSidebar {...props} folders={[folder(A, "Alpha", { root_available: false })]} />);
+  rerender(<CodeSidebar {...props} folder={folder(A, "Alpha", { root_available: false })} />);
   expect(screen.getByRole("alert").textContent).toBe("The folder is not where it was registered.");
   expect(props.onOpen).not.toHaveBeenCalled();
 });
 
-test("empty and untrusted explorers retain guidance and explicit Projects access", async () => {
-  const { props, rerender } = setup({ folders: [] });
-  expect(screen.getByText("No projects yet. Add one in Projects.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Open in Projects" }));
-  expect(props.onOpenProjects).toHaveBeenCalledExactlyOnceWith();
-  expect(props.api.tree).not.toHaveBeenCalled();
-  rerender(
-    <CodeSidebar
-      {...props}
-      api={api({ changes: vi.fn().mockRejectedValue(new CodeApiError("trust_required")) })}
-      folders={[folder(A, "Alpha", { policy: "existing_readonly" })]}
-    />,
-  );
+test("a trusted project's chip says so, with no way to choose another project or leave this one", async () => {
+  setup();
+  await settle();
+  expect(screen.getByText("Trusted")).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open in Projects" })).toBeNull();
+});
+
+test("an untrusted project says so and what trusting it shows", async () => {
+  setup({
+    api: api({ changes: vi.fn().mockRejectedValue(new CodeApiError("trust_required")) }),
+    folder: folder(A, "Alpha", { policy: "existing_readonly" }),
+  });
+  expect(screen.getByText("Not trusted")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
   await settle();
   expect(screen.getByText("Trust this project in Projects to see its Git changes.")).toBeTruthy();
@@ -363,22 +340,19 @@ test("the Files and Changes tabs retain their roving keyboard behavior", async (
 });
 
 test.each([false, true])(
-  "reopening the explorer retains the inactive preview folder and selection (diff=%s)",
+  "reopening the explorer retains the open file and its list (diff=%s)",
   async (withDiff) => {
     const { props, unmount } = setup();
     await settle();
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: B } });
     if (withDiff) fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
     await settle();
     const label = withDiff ? ".M a.ts" : "a.ts";
     fireEvent.click(screen.getByRole("button", { name: label }));
     const selected = vi.mocked(props.onOpen).mock.calls.at(-1)?.[0];
     if (!selected) throw new Error("missing selected request");
-    expect(selected.folder.workspace_id).toBe(B);
     unmount();
     render(<CodeSidebar {...props} selected={selected} />);
     await settle();
-    expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe(B);
     expect(
       screen
         .getByRole("tab", { name: withDiff ? "Changes" : "Files" })
@@ -389,3 +363,24 @@ test.each([false, true])(
     expect(props.api.diff).not.toHaveBeenCalled();
   },
 );
+
+test("refresh keeps the open folders and reads them again", async () => {
+  const tree = vi.fn().mockImplementation(async (_id: string, path: string) => ({
+    path,
+    entries:
+      path === ""
+        ? [{ name: "src", type: "dir", size: null }]
+        : [{ name: "b.ts", type: "file", size: 1 }],
+    truncated: false,
+  }));
+  setup({ api: api({ tree }) });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "src" }));
+  await settle();
+  tree.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await settle();
+  expect(screen.getByRole("button", { name: "src" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "b.ts" })).toBeTruthy();
+  expect(tree.mock.calls.map((call) => call[1])).toEqual(["", "src"]);
+});

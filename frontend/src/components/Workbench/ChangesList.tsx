@@ -5,6 +5,7 @@ import {
   CodeApiError,
   type CodeChanges,
 } from "../../clients/code/codeApi";
+import { rootRefusal } from "./rootRefusal";
 
 type State =
   | { phase: "loading" }
@@ -20,6 +21,8 @@ export function errorWord(code: string): string {
       return "This folder is not a Git repository.";
     case "not_repository_root":
       return "Git features need the repository's top folder.";
+    case "git_settings_changed":
+      return rootRefusal(code);
     default:
       return "Git is not available.";
   }

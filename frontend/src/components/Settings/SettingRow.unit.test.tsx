@@ -217,7 +217,6 @@ test("the text field follows the document unless the user typed something of the
     onChange: vi.fn(),
   };
   const view = render(<SettingRow {...props} value="Synth User" />);
-  // Nothing typed: a reset arriving from the store empties the field.
   view.rerender(<SettingRow {...props} value="" />);
   expect((screen.getByLabelText("Display name") as HTMLInputElement).value).toBe("");
 
@@ -414,6 +413,85 @@ test("Work home saves a native folder selection and resets to the inherited fold
   expect(onChange).toHaveBeenLastCalledWith("code.work_home", null);
 });
 
+function rowOf(key: string, spec: KeySpec, onChange: (key: string, value: unknown) => void) {
+  return (value: unknown, source: SettingSource) => (
+    <SettingRow
+      settingKey={key}
+      spec={spec}
+      value={value}
+      source={source}
+      readOnlyNoticeId={null}
+      status={null}
+      error={null}
+      onChange={onChange}
+    />
+  );
+}
+
+test("Reset after a refused number shows the default again, with no error", () => {
+  const onChange = vi.fn<(key: string, value: unknown) => void>();
+  const row = rowOf("chat.max_live_sessions", BOUNDED_SPEC, onChange);
+  const view = render(row(50, "setting"));
+  const input = screen.getByLabelText("Sessions running at once") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "5000" } });
+  fireEvent.blur(input);
+  expect(screen.getByRole("alert")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  view.rerender(row(30, "default"));
+  expect(input.value).toBe("30");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Reset drops a typed address, so a later blur does not send it again", () => {
+  const onChange = vi.fn<(key: string, value: unknown) => void>();
+  const spec: KeySpec = {
+    scope: "app",
+    applies: "now",
+    kind: "string",
+    allowed: null,
+    default: null,
+    personal: false,
+  };
+  const row = rowOf("voice.voicebox_url", spec, onChange);
+  const view = render(row("http://127.0.0.1:17494", "setting"));
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "http://example.invalid" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  view.rerender(row("http://127.0.0.1:17493", "default"));
+  expect(input.value).toBe("http://127.0.0.1:17493");
+  onChange.mockClear();
+  fireEvent.blur(input);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("an emptied name shows the inherited one and saves once", () => {
+  const onChange = vi.fn<(key: string, value: unknown) => void>();
+  const spec = DOCUMENT.keys["identity.assistant_name"] as KeySpec;
+  const row = rowOf("identity.assistant_name", spec, onChange);
+  const view = render(row("Ken", "setting"));
+  const input = screen.getByLabelText("Assistant name") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.blur(input);
+  view.rerender(row("VIKI", "default"));
+  expect(input.value).toBe("VIKI");
+  fireEvent.blur(input);
+  expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+test("a name is saved without outer spaces, and one of only spaces counts as empty", () => {
+  const onChange = vi.fn<(key: string, value: unknown) => void>();
+  const spec = DOCUMENT.keys["identity.assistant_name"] as KeySpec;
+  render(rowOf("identity.assistant_name", spec, onChange)("Ken", "setting"));
+  const input = screen.getByLabelText("Assistant name");
+  fireEvent.change(input, { target: { value: " Aria\u3000" } });
+  fireEvent.blur(input);
+  expect(onChange).toHaveBeenLastCalledWith("identity.assistant_name", "Aria");
+  fireEvent.change(input, { target: { value: "\u3000 " } });
+  fireEvent.blur(input);
+  expect(onChange).toHaveBeenLastCalledWith("identity.assistant_name", null);
+});
+
 test.each(["Enter", "blur"])(
   "Work home keeps a typed draft until %s while the picker is unavailable",
   (save) => {
@@ -452,5 +530,35 @@ test.each(["Enter", "blur"])(
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith("code.work_home", "D:/work");
     expect(pick).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["before", "after"])(
+  "the old number typed back %s the running save's answer is sent last",
+  (when) => {
+    const spec = DOCUMENT.keys["chat.max_concurrent_sessions"] as KeySpec;
+    const onChange = vi.fn();
+    const row = (value: number, status: "saving" | null) => (
+      <SettingRow
+        settingKey="chat.max_concurrent_sessions"
+        spec={{ ...spec, kind: "number", bounds: [1, 100] }}
+        value={value}
+        source="setting"
+        readOnlyNoticeId={null}
+        status={status}
+        error={null}
+        onChange={onChange}
+      />
+    );
+    const view = render(row(30, null));
+    const box = screen.getByRole<HTMLInputElement>("spinbutton");
+    fireEvent.change(box, { target: { value: "50" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    view.rerender(row(30, "saving"));
+    fireEvent.change(box, { target: { value: "30" } });
+    if (when === "after") view.rerender(row(50, "saving"));
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange).toHaveBeenLastCalledWith("chat.max_concurrent_sessions", 30);
+    expect(onChange).toHaveBeenCalledTimes(2);
   },
 );

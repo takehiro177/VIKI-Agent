@@ -2,7 +2,8 @@
 
 Git runs only after the folder's policy is `ordinary`, and every call carries `HARDENING`, so a
 repository's own `core.fsmonitor` hook never runs, its `log.showSignature` starts no signature
-program and a path argument is never a pathspec.
+program, a path argument is never a pathspec and, on Windows, a path past MAX_PATH is read as any
+other.
 
 A Bot copy's files are the Bot's to write, so a program Git would start from that folder is the
 Bot's too. Each command there also runs with hooks at a private empty folder, without the
@@ -22,6 +23,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -37,14 +39,19 @@ from viki_agent.code.git_guard import GitGuard
 from viki_agent.storage import SessionStore
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
-HARDENING = ("-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "--literal-pathspecs")
+# Git for Windows without `core.longpaths` reads a file past MAX_PATH as deleted, and a commit
+# then lands that deletion.
+_LONG_PATHS = ("-c", "core.longpaths=true") if sys.platform == "win32" else ()
+HARDENING = (
+    *("-c", "core.fsmonitor=false", "-c", "log.showSignature=false", *_LONG_PATHS),
+    "--literal-pathspecs",
+)
 GIT_TIMEOUT_S = 5.0
 MAX_CHANGES = 2000
 ARGV_PATH_CHARS = 16_000
 # The filter drivers and named transports one Bot copy's commands can switch off: each is a few
 # `-c` options on every command line there.
 MAX_BOT_COPY_SETTINGS = 32
-# The most entries of a repository's `worktrees/` folder `admin_dir` reads.
 MAX_ADMIN_ENTRIES = 256
 
 _LOGGER = logging.getLogger(__name__)
@@ -196,6 +203,15 @@ def parse_status_v2(raw: str) -> Changes:
     )
 
 
+def nul_fields(raw: str) -> list[str]:
+    """The fields of NUL-terminated output; an unterminated tail is `ValueError`."""
+    if not raw:
+        return []
+    if not raw.endswith("\0"):
+        raise ValueError("unterminated output")
+    return raw.split("\0")[:-1]
+
+
 def chunks(paths: Iterable[str], limit: int = ARGV_PATH_CHARS) -> Iterator[list[str]]:
     """Consecutive groups of paths whose `len(path) + 1` sum fits `limit`; a path longer than
     the limit travels alone."""
@@ -265,6 +281,22 @@ class _Scope:
     owner: tuple[int, object]
     verified: dict[Path, _Verified]
     folders: ExitStack  # their private hooks folders, kept until the operation ends
+
+
+@contextmanager
+def hooks_off(refusal: Exception, off: bool = True) -> Iterator[tuple[str, ...]]:
+    """`-c core.hooksPath=<an empty private folder>` when `off`, so no repository hook runs;
+    nothing otherwise, so the user's hooks run as they set them. An `OSError` making the folder
+    (no usable temp folder, a full disk) raises `refusal`, the caller's own error."""
+    if not off:
+        yield ()
+        return
+    try:
+        tmp = tempfile.TemporaryDirectory(prefix="viki-hooks-", ignore_cleanup_errors=True)
+    except OSError:
+        raise refusal from None
+    with tmp as folder:
+        yield ("-c", f"core.hooksPath={folder}")
 
 
 def _pointer(root: Path) -> str:
@@ -468,10 +500,8 @@ class CodeGit:
             raise CodeError("git_unavailable")
         if self._guard is not None and self._guard.bot_copy(tree):
             raise CodeError("git_unavailable")
-        from viki_agent.code.code_checkout import hooks_off  # it imports this module
-
         with self.scope() as scope:
-            hooks = scope.folders.enter_context(hooks_off(True))
+            hooks = scope.folders.enter_context(hooks_off(CodeError("git_unavailable")))
             options = (*hooks, f"--git-dir={admin}", f"--work-tree={tree}")
             before = scope.verified.get(tree)
             scope.verified[tree] = _Verified(options, options, pinned=True)
@@ -496,11 +526,11 @@ class CodeGit:
             if found is not None and found.pointer is not None and _pointer(root) != found.pointer:
                 found = None
             if found is None:
-                from viki_agent.code.code_checkout import hooks_off  # it imports this module
-
                 scope.verified.pop(root, None)  # a recheck that refuses leaves it unverified
                 bot_copy = self._guard is not None and self._guard.bot_copy(root)
-                hooks = scope.folders.enter_context(hooks_off(bot_copy))
+                hooks = scope.folders.enter_context(
+                    hooks_off(CodeError("git_unavailable"), bot_copy)
+                )
                 # Read before the check, so a rewrite during it differs at the next command.
                 pointer = _pointer(root) if bot_copy else ""
                 if self._guard is not None:

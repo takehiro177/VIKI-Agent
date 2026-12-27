@@ -43,7 +43,6 @@ from viki_agent.decision_loop.contracts import CANDIDATES, KINDS, LEVELS, Candid
 if TYPE_CHECKING:
     from viki_agent.decision_loop.picture import Picture
 
-# An action name: `act_` and lower-case words joined by single underscores.
 NAME_SHAPE = "act_[a-z]+(?:_[a-z]+)*"
 # The item columns' bound on a candidate type.
 MAX_NAME = 32
@@ -80,7 +79,6 @@ SAVED_PREFIX = "act_my_"
 # The steps a saved record may hold, in the order it holds them: open the line's own open action,
 # put a `DRAFTS` text in a chat's box, start a plan-only chat.
 SAVED_STEPS = ("open_line", "draft_chat", "start_prepare")
-# The levels a saved record may be capped at.
 _SAVED_CAPS = ("list", "badge")
 # Saved records `install` takes: six fixed records plus these stay under `MAX_NAMES`.
 MAX_SAVED = 24
@@ -112,8 +110,7 @@ _SLOT = re.compile(r"\{([^{}]*)\}")
 # matched as a whole word (so "keyboard" passes) and assembled here because the legacy-name guard
 # bans the literal in every file.
 _BANNED = re.compile(r"jev|decision engine|\b" + "bo" + "ard\\b", re.IGNORECASE)
-# Draft texts, put in the chat's box as written. `_HANDOFF` equals `templates._HANDOFF_DRAFT`, which
-# this module cannot import (`templates` imports it).
+# Draft texts, put in the chat's box as written.
 _CARRY_ON = (
     "Your last turn stopped with an error. Tell me in a few lines what is done and what is left, "
     "then carry on from where you stopped."
@@ -130,6 +127,9 @@ _STEP_BACK = (
     "what you think the cause is, then wait for my reply."
 )
 _STATUS = "Tell me in a few lines where this stands and what is left. Do not change any file."
+# How a saved action's `why` ends, by whether its plan starts by itself.
+WHY_ASKS = " Nothing happens until you press a button."
+WHY_ITSELF = " Its plan-only chat starts by itself; you can switch that to ask first."
 # The messages an idea may offer to put in a chat's box, chosen by id; its run never writes one.
 DRAFTS: Mapping[str, str] = MappingProxyType(
     {"carry_on": _CARRY_ON, "handoff": _HANDOFF, "step_back": _STEP_BACK, "status": _STATUS}
@@ -148,8 +148,8 @@ class When:
 
 @dataclass(frozen=True)
 class Step:
-    """One button: `type` is one of `STEP_TYPES`; `text` is the message a `draft_chat` step puts
-    in the chat's box and is None for `open_chat`."""
+    """One button: `type` is one of `STEP_TYPES`, or of `SAVED_STEPS` in a saved action; `text` is
+    the message a `draft_chat` step puts in the chat's box and is None for the others."""
 
     type: str
     label: str

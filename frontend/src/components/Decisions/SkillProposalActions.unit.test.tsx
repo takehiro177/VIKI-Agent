@@ -73,9 +73,9 @@ test("edit mode starts from text, gates Save changes, and saves the typed value"
   expect(textarea.value).toBe("original");
   expect(textarea.rows).toBe(18);
   expect(textarea.getAttribute("spellcheck")).toBe("false");
-  expect(button("Save changes").disabled).toBe(true); // unchanged
+  expect(button("Save changes").disabled).toBe(true);
   fireEvent.change(textarea, { target: { value: "   " } });
-  expect(button("Save changes").disabled).toBe(true); // blank
+  expect(button("Save changes").disabled).toBe(true);
   fireEvent.change(textarea, { target: { value: "edited text" } });
   expect(button("Save changes").disabled).toBe(false);
   fireEvent.click(button("Save changes"));
@@ -107,7 +107,7 @@ test("reject mode starts blank, caps the reason at 200 chars, and rejects with t
   const input = screen.getByLabelText("Reason (optional)") as HTMLInputElement;
   expect(input.value).toBe("");
   expect(input.maxLength).toBe(200);
-  fireEvent.change(input, { target: { value: "  not helpful  " } });
+  fireEvent.change(input, { target: { value: "  not\t helpful  " } });
   fireEvent.click(button("Reject"));
   expect(onReject).toHaveBeenCalledWith("not helpful");
 });
@@ -228,4 +228,13 @@ test("bumping leaveEditKey still reports the kept draft as dirty, not idle mode 
   expect(onDirty).toHaveBeenLastCalledWith(true);
   rerender(<SkillProposalActions {...props} leaveEditKey={1} />);
   expect(onDirty).toHaveBeenLastCalledWith(true);
+});
+
+test("the draft takes no typing while it is saved", () => {
+  const { rerender, props } = setup();
+  fireEvent.click(button("Edit"));
+  const textarea = screen.getByLabelText("SKILL.md") as HTMLTextAreaElement;
+  expect(textarea.readOnly).toBe(false);
+  rerender(<SkillProposalActions {...props} busy />);
+  expect(textarea.readOnly).toBe(true);
 });

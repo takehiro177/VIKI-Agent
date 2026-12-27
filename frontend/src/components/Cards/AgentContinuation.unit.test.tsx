@@ -1,4 +1,3 @@
-/** The stopped-reply card's button to another agent, with that agent's own limit. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentContinuation } from "./AgentContinuation";

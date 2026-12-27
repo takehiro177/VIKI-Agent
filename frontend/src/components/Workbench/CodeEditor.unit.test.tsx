@@ -38,7 +38,6 @@ function ed(index = 0): FakeEditor {
   return found;
 }
 
-/** The body of the nth save request. */
 const sentBody = (save: ReturnType<typeof vi.fn>, n: number): unknown => save.mock.calls[n]?.[2];
 
 function fakeEditor(options: EditorOptions): FakeEditor {
@@ -157,7 +156,6 @@ function setup(over: Partial<Parameters<typeof CodeEditor>[0]> = {}) {
     policyRevision: 3,
     rootPhysicalId: "root1",
     file: file(),
-    fileVerified: true,
     fontSize: 13,
     wrap: false,
     onBlocked: vi.fn(),
@@ -623,6 +621,27 @@ describe("conflict", () => {
     expect(disabled("Close")).toBe(false);
   });
 
+  test("an accepted save over the conflict closes the disk version pane", async () => {
+    const t = await conflictOn(file({ sha256: "h9", text: "theirs = 9\n" }));
+    t.save.mockResolvedValue(saved("h10"));
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved.");
+    expect(screen.queryByText("Disk version")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use this version" })).toBeNull();
+  });
+
+  test("Use this version is off while a save is on its way", async () => {
+    const t = await conflictOn(file({ sha256: "h9", text: "theirs = 9\n" }));
+    const held = heldSave(t.save);
+    fireEvent.click(button("Save"));
+    expect(disabled("Use this version")).toBe(true);
+    fireEvent.click(button("Use this version"));
+    expect(t.area.value).toBe("a = 2\n");
+    await act(async () => held.resolve(saved("h10")));
+    expect(dirtyRefs("w1")).toEqual([]);
+    expect(t.area.value).toBe("a = 2\n");
+  });
+
   test("Revert after a conflict gives the disk version", async () => {
     const { area } = await conflictOn(disk());
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -655,6 +674,96 @@ describe("conflict", () => {
     expect(disabled("Save")).toBe(true);
     expect(area.value).toBe("a = 2\n");
     expect(getBuffer("w1", "src/a.py")?.base.sha256).toBe("h1");
+  });
+
+  test("a file renamed only in letter case takes the edit under its name on disk", async () => {
+    const { save, read } = setup();
+    save.mockResolvedValueOnce({ ...conflict(), renamed_to: "src/A.py" });
+    save.mockResolvedValueOnce(saved("h2"));
+    const area = await editor();
+    type(area, "a = 2\n");
+    fireEvent.click(button("Save"));
+    expect(
+      await screen.findByText(
+        "Another program renamed this file to src/A.py. Your edit is kept. Save again to save it there.",
+      ),
+    ).toBeTruthy();
+    expect(area.value).toBe("a = 2\n");
+    expect(read).not.toHaveBeenCalled();
+    // The tab still shows its unsaved mark, under the name it was opened with.
+    expect(getBuffer("w1", "src/a.py")?.text).toBe("a = 2\n");
+
+    fireEvent.click(button("Save"));
+    await screen.findByText("Saved.");
+    expect(save.mock.calls.map(([, path]) => path)).toEqual(["src/a.py", "src/A.py"]);
+    expect(sentBody(save, 1)).toMatchObject({ content: "a = 2\n", expected_sha256: "h1" });
+    expect(getBuffer("w1", "src/a.py")).toBeUndefined();
+    expect(disabled("Close")).toBe(false);
+  });
+
+  test("a renamed file that changed as well shows its version on disk", async () => {
+    const { save, read } = setup();
+    save.mockResolvedValueOnce({ ...conflict(), renamed_to: "src/A.py" });
+    save.mockResolvedValueOnce(conflict());
+    read.mockResolvedValue(file({ path: "src/A.py", sha256: "h9", text: "theirs = 9\n" }));
+    const area = await editor();
+    type(area, "a = 2\n");
+    fireEvent.click(button("Save"));
+    await screen.findByText(/renamed this file/);
+    fireEvent.click(button("Save"));
+    await screen.findByText("Disk version");
+    expect(read.mock.calls.map(([, path]) => path)).toEqual(["src/A.py"]);
+    expect(area.value).toBe("a = 2\n");
+  });
+
+  describe("a save whose answer was lost", () => {
+    const lost = [new DOMException("timed out", "AbortError"), new CodeApiError("unavailable")];
+
+    test.each(lost)("is saved when the file holds the text it sent", async (error) => {
+      const { save, read } = setup();
+      save.mockRejectedValue(error);
+      read.mockResolvedValue(file({ sha256: "h2", text: "a = 2\r\n", newline: "crlf" }));
+      type(await editor(), "a = 2\n");
+      fireEvent.click(button("Save"));
+      await screen.findByText("Saved.");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(getBuffer("w1", "src/a.py")).toBeUndefined();
+      expect(disabled("Close")).toBe(false);
+    });
+
+    test("was not saved when the file holds the old text, and may still land later", async () => {
+      const { save, read } = setup();
+      save.mockRejectedValueOnce(lost[0]);
+      read.mockResolvedValueOnce(file());
+      const area = await editor();
+      type(area, "a = 2\n");
+      fireEvent.click(button("Save"));
+      expect(
+        await screen.findByText("The file was not saved. Your edit is kept. Try again."),
+      ).toBeTruthy();
+      expect(screen.queryByText("Disk version")).toBeNull();
+      expect(area.value).toBe("a = 2\n");
+
+      save.mockResolvedValueOnce(conflict());
+      read.mockResolvedValueOnce(file({ sha256: "h2", text: "a = 2\n" }));
+      fireEvent.click(button("Save"));
+      await screen.findByText("Saved.");
+      expect(sentBody(save, 1)).toMatchObject({ expected_sha256: "h1" });
+      expect(screen.queryByText("Disk version")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    test("is a conflict when the file holds another text", async () => {
+      const { save, read } = setup();
+      save.mockRejectedValue(lost[0]);
+      read.mockResolvedValue(file({ sha256: "h9", text: "theirs = 9\n" }));
+      const area = await editor();
+      type(area, "a = 2\n");
+      fireEvent.click(button("Save"));
+      await screen.findByText("Disk version");
+      expect(screen.getByText(/This file changed elsewhere/)).toBeTruthy();
+      expect(area.value).toBe("a = 2\n");
+    });
   });
 
   test("a failed read of the disk version gives the generic words and keeps the edit", async () => {
@@ -724,7 +833,7 @@ describe("refusals", () => {
     ],
     [
       ["publication_busy", "recovery_required"],
-      "A previous save of this file needs recovery. Restart VIKI Agent, or forget its record under Stopped saves.",
+      "A previous save of this file has not finished. Save again in a moment. If this stays, finish it or forget its record under Stopped saves.",
     ],
     [["overloaded", "publication_limit", "vault_locked"], "Saving is busy. Try again in a moment."],
     [["something_new", "constructor"], "The file could not be saved. Your edit is kept."],
@@ -779,12 +888,17 @@ describe("refusals", () => {
     },
   );
 
-  test("a network failure is the generic refusal", async () => {
-    const { save } = setup();
+  test("a lost answer whose file cannot be read again claims neither", async () => {
+    const { save, read } = setup();
     save.mockRejectedValue(new TypeError("fetch failed"));
+    read.mockRejectedValue(new TypeError("fetch failed"));
     type(await editor(), "a = 2\n");
     fireEvent.click(button("Save"));
-    expect(await screen.findByText("The file could not be saved. Your edit is kept.")).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "VIKI can't tell whether the file was saved. Your edit is kept. Save again.",
+      ),
+    ).toBeTruthy();
   });
 
   test("a conflict with a cleanup pending blocks and points at the stopped saves", async () => {
@@ -794,7 +908,7 @@ describe("refusals", () => {
     fireEvent.click(button("Save"));
     expect(
       await screen.findByText(
-        "A previous save of this file needs recovery. Restart VIKI Agent, or forget its record under Stopped saves.",
+        "A previous save of this file has not finished. Save again in a moment. If this stays, finish it or forget its record under Stopped saves.",
       ),
     ).toBeTruthy();
     expect(props.onBlocked).toHaveBeenCalledTimes(1);

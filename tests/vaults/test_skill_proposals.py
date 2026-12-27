@@ -208,9 +208,6 @@ SCAN_FAILURES = pytest.mark.parametrize(
 )
 
 
-# ---- create --------------------------------------------------------------------------------
-
-
 def test_create_seals_and_lists(harness: Harness) -> None:
     item = harness.unchanged(harness.create)
 
@@ -496,6 +493,18 @@ def test_create_refuses_a_partial_catalog_without_the_target(harness: Harness) -
     assert harness.create()["base_revision"] == base
 
 
+def test_an_ordinary_nested_skill_or_an_unread_agent_does_not_stop_a_new_one(
+    harness: Harness,
+) -> None:
+    folded = "description: >-\n  Two\n\n# why\n  lines\nmetadata:\n  by: me\n\n  of: us"
+    harness.install(f"---\nname: folded\n{folded}\n---\n", name="folded")
+    agents = harness.vault / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "one.md").write_text(BROKEN, encoding="utf-8")
+
+    assert harness.create(skill("fresh-skill"))["base_revision"] is None
+
+
 def test_a_description_cut_elsewhere_still_rules_a_target_out(harness: Harness) -> None:
     """A cut description leaves the scan partial with nothing omitted, so a skill it does not
     list is absent. A file over the size limit is left out under the same reason: it blocks."""
@@ -597,7 +606,6 @@ def test_an_applied_proposal_makes_way_for_its_next_version(
     harness.mark(applied, approved_at=STAMP)
     base = harness.install(written, name=folder)
     assert harness.states() == {NAME: ("applied", False)}
-    # The applied text itself is still no change.
     assert _refusal(harness.create) == ("no_change", {})
 
     item = harness.unchanged(harness.create, NEXT)
@@ -611,6 +619,23 @@ def test_an_applied_proposal_makes_way_for_its_next_version(
         item["id"]
     ]
     assert harness.states() == {NAME: ("open", True)}
+
+
+def test_a_new_only_proposal_never_goes_over_a_skill_that_is_there(harness: Harness) -> None:
+    """A Bot's lesson offered as a skill, edited by the user and installed, is the user's now."""
+    applied = harness.create()
+    harness.mark(applied, approved_at=STAMP)
+    harness.install(TEXT)
+    before = harness.store.list_skill_proposals(harness.wid)
+    assert harness.states() == {NAME: ("applied", False)}
+
+    def offer(text: str) -> object:
+        return harness.service.create(
+            harness.wid, text, "repeated_request", [SESSION], new_only=True
+        )
+
+    assert _refusal(offer, NEXT) == ("proposal_conflict", {})
+    assert harness.store.list_skill_proposals(harness.wid) == before
 
 
 @pytest.mark.parametrize("state", ["open", "handed", "rejected", "stale", "source_missing"])
@@ -710,9 +735,6 @@ def test_an_edit_landing_after_the_read_keeps_its_text(
     assert [row["proposed_sha256"] for row in real(harness.wid)] == [edited_sha]
 
 
-# ---- inbox_items and the derived states ------------------------------------------------------
-
-
 def test_inbox_items_are_empty_without_an_active_vault_or_a_row(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -808,6 +830,18 @@ def test_a_changed_skill_written_from_the_handoff_block_reads_applied(harness: H
     assert harness.states()[NAME][0] == "applied"
 
 
+def test_a_skill_written_with_a_final_line_feed_the_proposal_lacks_reads_applied(
+    harness: Harness,
+) -> None:
+    proposed = _as_the_handoff_block_shows(TEXT)
+    item = harness.create(proposed)
+    harness.mark(item, approved_at=STAMP)
+
+    harness.install(proposed + "\n")
+
+    assert harness.states()[NAME][0] == "applied"
+
+
 @pytest.mark.parametrize(
     "changed",
     [
@@ -894,6 +928,8 @@ def test_state_waits_on_the_base_file(harness: Harness) -> None:
     harness.mark(item, approved_at=STAMP)
 
     assert harness.states() == {NAME: ("handed", False)}
+    harness.install(skill(body="Steps written elsewhere"))
+    assert harness.states() == {NAME: ("stale", False)}  # approved, so it asks for nothing
 
 
 def test_state_is_stale_when_the_file_changed_since(
@@ -929,9 +965,6 @@ def test_state_reads_the_file_only_when_its_digest_matches_neither_hash(
     }
     assert [args[1] for args in reads] == ["neither"]
     assert len(scans) == 1
-
-
-# ---- detail --------------------------------------------------------------------------------
 
 
 def test_detail_of_a_new_skill_adds_its_text_and_frontmatter(harness: Harness) -> None:
@@ -1098,9 +1131,6 @@ def test_detail_refuses_a_text_it_cannot_unseal(
         skill_proposals, "parse_skill_text", _raises(NativeAssetError("malformed_metadata"))
     )
     assert _refusal(harness.service.detail, kept["id"]) == ("unavailable", {})
-
-
-# ---- what no method does -------------------------------------------------------------------
 
 
 def test_the_trees_are_byte_identical_after_every_method(harness: Harness) -> None:

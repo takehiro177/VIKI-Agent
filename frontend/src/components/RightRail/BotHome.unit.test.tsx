@@ -1,3 +1,6 @@
+// @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present
+// under Vitest, which runs tests through Node, not a bundled browser.
+import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CardLineApiError } from "../../clients/code/cardLineApi";
@@ -104,7 +107,7 @@ const cardSource = (status: string) =>
   "- [x] a\n- [ ] b\n";
 const rawNote = (source: string) => ({ note: { source, sha256: SHA } });
 const writeOf = (saveNote: VaultApi["saveNote"]): KanbanWrite => ({
-  api: { saveNote },
+  api: { saveNote, note: async () => rawNote("") },
   workspaceId: "w1",
   policyRevision: 1,
   rootPhysicalId: "root-1",
@@ -115,7 +118,6 @@ const saved = (): VaultSaveOutcome => ({
   cleanup_pending: false,
 });
 
-/** Cards by ref: status, tags and an optional display title. */
 interface Card {
   status: string;
   tags?: string[];
@@ -546,13 +548,13 @@ describe("BotHome answers match Kanban", () => {
       {
         write: writeOf(vi.fn<VaultApi["saveNote"]>()),
         botsApi: botsOf([{ ...engineer, kanban_runs: [] }, verifier]),
-        copies: new Map([[ref, { openPr: true, lands: false }]]),
+        cardCopy: () => ({ openPr: true, lands: false }),
       },
     );
     const approve = { name: t("kanban.needs.approve") };
     expect(await screen.findByRole("button", approve)).toBeTruthy();
     expect(screen.getByText(/Merge it on GitHub, then choose Approve\./)).toBeTruthy();
-    view.rerender(<BotHome {...view.props} copies={new Map([[ref, { openPr: false }]])} />);
+    view.rerender(<BotHome {...view.props} cardCopy={() => ({ openPr: false })} />);
     await waitFor(() => expect(screen.queryByRole("button", approve)).toBeNull());
   });
 
@@ -717,7 +719,7 @@ describe("BotHome Resume", () => {
       note: async () => rawNote(cardSource("working")),
     };
     const onResume = vi
-      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
       .mockResolvedValue("thread");
     setup(api, {
       bot: stopped,
@@ -728,7 +730,7 @@ describe("BotHome Resume", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
-    expect(onResume).toHaveBeenCalledWith(stopped, "kanban/w.md");
+    expect(onResume).toHaveBeenCalledWith(stopped, "kanban/w.md", true);
     expect(
       await screen.findByText(tf("kanban.notice.resumed", { bot: "Engineer", title: "w" })),
     ).toBeTruthy();
@@ -755,7 +757,7 @@ describe("BotHome Resume", () => {
       note: async () => rawNote(cardSource("working")),
     };
     const onResume = vi
-      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
       .mockResolvedValue("thread");
     setup(api, {
       bot: stopped,
@@ -766,7 +768,7 @@ describe("BotHome Resume", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1));
-    expect(onResume).toHaveBeenCalledWith(stopped, "kanban/w.md");
+    expect(onResume).toHaveBeenCalledWith(stopped, "kanban/w.md", true);
     expect(screen.getByText(t("bots.home.answerInKanban"))).toBeTruthy();
   });
 
@@ -791,7 +793,7 @@ describe("BotHome Resume", () => {
       note: async () => rawNote(cardSource("working")),
     };
     const onResume = vi
-      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
       .mockRejectedValue(new CardLineApiError("card_held"));
     setup(api, {
       bot: stopped,
@@ -835,7 +837,7 @@ describe("BotHome hand-offs", () => {
       bot: stopped,
       botsApi: botsOf([stopped]),
       write: writeOf(vi.fn<VaultApi["saveNote"]>()),
-      onResume: vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>(),
+      onResume: vi.fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>(),
       nowMs: new Date(2026, 10, 10, 1).getTime(),
     });
     return note;
@@ -851,6 +853,50 @@ describe("BotHome hand-offs", () => {
     // The hand-off read moves the card out of Needs you into Planned in one commit: wait for that.
     await screen.findByRole("button", { name: /Planned/ });
     expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+  });
+});
+
+describe("BotHome notices", () => {
+  it("shows what Resume did beside an answer that was saved before it", async () => {
+    const stopped = botNamed("Engineer", "engineer", {
+      card_runs: [
+        runOf({
+          ref: "kanban/w.md",
+          state: "ended",
+          started_at: new Date(2026, 10, 9, 8).toISOString(),
+          ended_at: new Date(2026, 10, 9, 9).toISOString(),
+        }),
+      ],
+    });
+    const api = cardsApi({
+      "kanban/c.md": { status: "blocked", tags: OWN },
+      "kanban/w.md": { status: "working", tags: OWN, title: "Build form" },
+    });
+    const modified = new Date(2026, 10, 9, 7).getTime() / 1000;
+    api.entries = async () => ({
+      entries: ["kanban/c.md", "kanban/w.md"].map((ref) => ({ ref, modified })),
+      partial: false,
+      partial_reasons: [],
+    });
+    const onResume = vi
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
+      .mockResolvedValue("failed");
+    setup(api, {
+      bot: stopped,
+      botsApi: botsOf([stopped]),
+      write: writeOf(vi.fn<VaultApi["saveNote"]>().mockResolvedValue(saved())),
+      onResume,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /A · Ship/ }));
+    await screen.findByRole("button", { name: t("kanban.notice.undo") });
+    fireEvent.click(screen.getByRole("button", { name: /Resume/ }));
+    expect(
+      await screen.findByText(
+        tf("kanban.notice.resume_failed", { bot: "Engineer", title: "Build form" }),
+      ),
+    ).toBeTruthy();
+    // The answer can still be taken back.
+    expect(screen.getByRole("button", { name: t("kanban.notice.undo") })).toBeTruthy();
   });
 });
 
@@ -877,7 +923,7 @@ describe("BotHome Resume of a code card", () => {
       card_runs: [stoppedRun],
     });
     const onStartCard = vi.fn<NonNullable<BotHomeProps["onStartCard"]>>().mockResolvedValue();
-    const onResume = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+    const onResume = vi.fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>();
     setup(codeApi, {
       bot: coder,
       botsApi: botsOf([coder]),
@@ -925,7 +971,77 @@ describe("BotHome Resume of a code card", () => {
   });
 });
 
-/** The parts S6 joins: a Bot's worktrees, usage, lessons and the closed cards' results. */
+describe("BotHome: a vault card that waits for its first Start", () => {
+  const coder = botNamed("Engineer", "engineer");
+
+  it("offers Start under Needs you and says why a Start was refused", async () => {
+    const onStartCard = vi
+      .fn<NonNullable<BotHomeProps["onStartCard"]>>()
+      .mockRejectedValue(new CardLineApiError("card_held"));
+    setup(cardsApi({ "kanban/a.md": { status: "todo", tags: [...OWN] } }), {
+      bot: coder,
+      botsApi: botsOf([coder]),
+      onStartCard,
+      awaitingStart: new Set(["kanban/a.md"]),
+    });
+    expect(await screen.findByText(t("kanban.refusal.auto_unapproved"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(t("kanban.refusal.card_held"));
+    expect(onStartCard).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: "kanban/a.md" }),
+      coder.bot_id,
+    );
+  });
+
+  it("says that a review card's check waits for the first Start", async () => {
+    setup(cardsApi({ "kanban/a.md": { status: "review", tags: [...OWN] } }), {
+      bot: coder,
+      botsApi: botsOf([coder]),
+      awaitingStart: new Set(["kanban/a.md"]),
+    });
+    expect(await screen.findByText(t("kanban.needs.review_unapproved"))).toBeTruthy();
+  });
+});
+
+describe("BotHome: a passed review card whose publish waits", () => {
+  const LINE = "- 2026-11-20 · engineer · review · this card · ready for review · none";
+  const source =
+    "---\ntype: card\nstatus: review\nmodified: 2026-11-20\n---\n\n" +
+    "## Summary\nWhat: Ship it.\n\n## Check\nVerdict: PASS\n\n" +
+    `## Handoff\n${LINE}\n`;
+  const verifier = botNamed("Verifier", "verifier", {
+    card_runs: [
+      runOf({
+        ref: "kanban/r.md",
+        kind: "check",
+        review_key: createHash("sha256").update(LINE).digest("hex"),
+        state: "ended",
+        started_at: "2026-11-20T10:00:00.000Z",
+        ended_at: "2026-11-20T10:05:00.000Z",
+      }),
+    ],
+  });
+  const api: Api = {
+    entries: async () => ({
+      entries: [{ ref: "kanban/r.md", modified: Date.parse("2026-11-20T10:00:00.000Z") / 1000 }],
+      partial: false,
+      partial_reasons: [],
+    }),
+    metadata: async () => batchOf([item("kanban/r.md", { status: "review", tags: OWN })]),
+    note: async () => rawNote(source),
+  };
+
+  it.each([
+    [{ openPr: false, merged: false }, true],
+    [{ openPr: true, merged: false }, false],
+    [{ openPr: false, merged: true }, false],
+  ])("with the copy %o the item says so: %s", async (copy, says) => {
+    setup(api, { botsApi: botsOf([engineer, verifier]), cardCopy: () => copy });
+    await screen.findByText(t("kanban.card.verifier_pass"));
+    expect(screen.queryByText(t("kanban.card.publish_waiting")) !== null).toBe(says);
+  });
+});
+
 const ordinary = { name: "Vault", policy: "ordinary", active: true } as const;
 const ready = (over: Partial<BotRow> = {}) =>
   botNamed("Engineer", "engineer", { workspace: ordinary, ...over });
@@ -1591,7 +1707,7 @@ describe("BotHome heal view", () => {
   });
 
   it("leaves a card in away out of Needs you and lists it again once it leaves away", async () => {
-    const onResume = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+    const onResume = vi.fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>();
     const base = homeProps(api, props(view([REF]), { onResume }));
     const home = render(<BotHome {...base} />);
     await waitFor(() => expect(within(region()).queryByText(/Needs you/)).toBeNull(), guard);
@@ -1617,16 +1733,16 @@ describe("BotHome heal view", () => {
     const resume = await screen.findByRole("button", { name: /Resume/ }, guard);
     expect(screen.getByRole("button", { name: t("kanban.needs.review_as_is") })).toBeTruthy();
     fireEvent.click(resume);
-    await waitFor(() => expect(onResume).toHaveBeenCalledWith(writer, REF), guard);
+    await waitFor(() => expect(onResume).toHaveBeenCalledWith(writer, REF, true), guard);
   });
 
   it("resumes through the worker run's Bot, not an ended Ops run", async () => {
     const onResume = vi
-      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
       .mockResolvedValue("thread");
     setup(api, props(view([]), { onResume }));
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }, guard));
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1), guard);
-    expect(onResume).toHaveBeenCalledWith(worker, REF);
+    expect(onResume).toHaveBeenCalledWith(worker, REF, true);
   });
 });

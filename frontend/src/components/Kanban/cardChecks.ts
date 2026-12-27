@@ -196,7 +196,7 @@ function decide(entry: CardCheckEntry, bots: readonly BotRow[], workspaceId: str
   if (!checkEntry) {
     // No check has this key yet. Check when the Check section is empty, or when the app has
     // already been checking this card (any check or fix entry at all, any key) — otherwise a
-    // pre-existing verdict (a worker's subagent, or a card reviewed before this slice) is kept.
+    // verdict written by someone else (a worker's subagent, or by hand) is kept.
     const anyCheckOrFix = runs.some((r) => r.run.kind === "check" || r.run.kind === "fix");
     if (
       (read.body.verdict === "PASS" || read.body.verdict === "FAIL") &&
@@ -391,6 +391,19 @@ export function checkPassed(
   workspaceId: string,
 ): boolean {
   return entry.card.status === "review" && currentVerdict(entry, bots, workspaceId) === "PASS";
+}
+
+/** "A publish is waiting": a review card whose Verifier passed on its current key, with a copy
+ * whose pull request is neither open nor merged. */
+export function publishWaits(
+  entry: CardCheckEntry,
+  copy: { openPr: boolean; merged?: boolean } | null,
+  bots: readonly BotRow[],
+  workspaceId: string,
+): boolean {
+  return (
+    copy !== null && !copy.openPr && copy.merged !== true && checkPassed(entry, bots, workspaceId)
+  );
 }
 
 /** Why a review card with no live or pending action is still waiting, for Kanban's Needs you. */

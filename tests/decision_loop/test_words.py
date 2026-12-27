@@ -26,9 +26,6 @@ def _has_numeral(text: str) -> bool:
     return any(unicodedata.category(ch).startswith("N") for ch in text)
 
 
-# ---- due_words ----------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("days", "expected"),
     [
@@ -74,9 +71,6 @@ def test_due_words_takes_a_naive_time_as_it_is() -> None:
     assert due_words(datetime(2026, 10, 23, 1, 0, tzinfo=TOKYO), NOW.replace(tzinfo=None)) == (
         "due tomorrow"
     )
-
-
-# ---- age_words ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -130,9 +124,6 @@ def test_a_time_at_the_calendars_edge_reads_its_own_day() -> None:
     assert due_words(first, west) == "overdue"
 
 
-# ---- count_words --------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("n", "expected"),
     [
@@ -164,9 +155,6 @@ def test_count_bounds_are_the_designed_ones() -> None:
     )
 
 
-# ---- time_of_day --------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("hour", "minute", "expected"),
     [
@@ -193,9 +181,6 @@ def test_time_of_day_reads_the_time_as_given() -> None:
     local = datetime(2026, 10, 22, 7, 0, tzinfo=TOKYO)
     assert time_of_day(local) == "morning"
     assert time_of_day(local.astimezone(UTC)) == "evening"
-
-
-# ---- type_words ---------------------------------------------------------------------------------
 
 
 def test_type_words_name_every_candidate() -> None:
@@ -230,7 +215,7 @@ def test_type_words_name_the_look_items() -> None:
         "recorded decision that needs you",
         "messaging bridge that stopped",
         "chat waiting for your answer",
-        "message that may not have reached Claude Code",
+        "message that may not have arrived",
         "MCP server filling a chat's context",
     ]
 
@@ -272,9 +257,6 @@ def test_type_words_name_the_inbox_triage() -> None:
     ]
 
 
-# ---- wait_words ---------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("waited", "expected"),
     [
@@ -295,9 +277,6 @@ def test_type_words_name_the_inbox_triage() -> None:
 )
 def test_wait_words_read_each_bucket(waited: timedelta, expected: str) -> None:
     assert wait_words(NOW - waited, NOW) == expected
-
-
-# ---- no numerals ---------------------------------------------------------------------------------
 
 
 def test_no_word_holds_a_numeral() -> None:

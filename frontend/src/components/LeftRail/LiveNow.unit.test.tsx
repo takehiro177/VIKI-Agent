@@ -493,3 +493,40 @@ test("a row chatMenu answers draws that menu, and any other row keeps its own", 
   expect(screen.queryByRole("button", { name: "Actions for Dashboard v1" })).toBeNull();
   expect(screen.getByRole("button", { name: "Actions for Shell" })).toBeTruthy();
 });
+
+const logos = (node: Element | null) =>
+  [...(node?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("src"));
+
+test("a chat two agents wrote shows both logos, the present one first, and says so", () => {
+  const who = { kind: "chat" as const, model: null, provider: "codex" as const };
+  const { container } = render(
+    <LiveNow groups={of([row({ who: { ...who, before: ["claude"] } })])} nowMs={NOW} />,
+  );
+  const slot = container.querySelector(".live-now-kind");
+  expect(logos(slot)).toEqual(["/logos/agents/codex.svg", "/logos/agents/claude.svg"]);
+  expect(slot?.getAttribute("title")).toBe("Codex now, Claude Code before");
+  expect(slot?.querySelector(".sr-only")?.textContent).toBe("Codex now, Claude Code before");
+});
+
+test("a model connection's letter tile stands before the earlier agent's logo", () => {
+  const who = {
+    kind: "chat" as const,
+    model: "viki-llm/conn/qwen",
+    connection: "Mine",
+    before: ["codex" as const],
+  };
+  const { container } = render(<LiveNow groups={of([row({ who })])} nowMs={NOW} />);
+  const slot = container.querySelector(".live-now-kind");
+  expect(slot?.querySelector(".row-agents > :first-child")?.textContent).toBe("M");
+  expect(logos(slot)).toEqual(["/logos/agents/codex.svg"]);
+  expect(slot?.getAttribute("title")).toBe("Claude Code now, Codex before");
+});
+
+test("a handed-over chat's row keeps its one logo", () => {
+  const who = { kind: "chat" as const, model: null, before: ["codex" as const] };
+  const handed = { askerId: "a", state: null, unread: false };
+  const { container } = render(<LiveNow groups={of([row({ who, handed })])} nowMs={NOW} />);
+  const slot = container.querySelector(".live-now-kind");
+  expect(logos(slot)).toEqual(["/logos/agents/claude.svg"]);
+  expect(slot?.getAttribute("title")).toBeNull();
+});

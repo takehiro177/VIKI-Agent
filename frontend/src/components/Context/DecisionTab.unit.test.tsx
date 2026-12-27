@@ -15,12 +15,12 @@ const CALL_2_AT = "2026-10-21T13:10:00.000Z";
 const CALL_3_AT = "2026-10-21T12:30:00.000Z";
 const OPEN_CHAT = "fe07f4bf-5447-4a8d-9d58-b68385409b99";
 
-// Computed the same way the component reads a call's time (local HH:MM, DecisionLoop/wording.ts's
-// `localClock`), so no assertion here depends on the test runner's own timezone.
+// Computed the same way the component reads a call's time (local HH:MM, after the date for a day
+// other than today, which every stamp here is), so no assertion here depends on the test runner's own timezone.
 function clock(iso: string): string {
   const at = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  return `${at.getMonth() + 1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
 
 function neverCallsApi(): DecisionTabApi {
@@ -46,6 +46,17 @@ it("shows No decisions yet when nothing has ever been decided", async () => {
   const api = createFakeDecisionLoopApi({ calls: { enabled: true, latest: null, calls: [] } });
   render(<DecisionTab api={api} openChatId={null} enabled={true} />);
   expect(await screen.findByText("No decisions yet")).toBeTruthy();
+});
+
+it("names a call of today by its time alone", async () => {
+  const today = new Date();
+  today.setHours(0, 5, 0, 0);
+  const { calls } = decisionLoopExamples();
+  const list = calls.calls.map((call) => ({ ...call, at: today.toISOString() }));
+  const api = createFakeDecisionLoopApi({ calls: { ...calls, calls: list } });
+  render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  const picker = (await screen.findByRole("combobox", { name: "Call" })) as HTMLSelectElement;
+  expect(picker.options[0]?.textContent).toMatch(/^00:05 · /);
 });
 
 it("shows Rules only: no model call when rules decided last and no call exists", async () => {
@@ -288,7 +299,7 @@ it("selects the requested call once the calls list loads", async () => {
   expect(api.requests).toContainEqual({ method: "call", args: [CALL_2_ID] });
 });
 
-it("falls back to the newest call when the requested id is not listed", async () => {
+it("falls back to the newest call, and says so, when the requested id is not listed", async () => {
   const api = createFakeDecisionLoopApi();
   render(
     <DecisionTab
@@ -300,6 +311,59 @@ it("falls back to the newest call when the requested id is not listed", async ()
   );
   const picker = (await screen.findByRole("combobox", { name: "Call" })) as HTMLSelectElement;
   expect(picker.value).toBe(CALL_1_ID);
+  expect(screen.getByText(/^The call behind that answer is no longer listed\./)).toBeTruthy();
+});
+
+it.each([
+  ["names", CALL_1_ID],
+  ["wants the last one, which is", null],
+] as const)("reads the list again when a request %s a newer call", async (_what, callId) => {
+  const fake = createFakeDecisionLoopApi();
+  const full = await fake.calls();
+  const calls = vi
+    .fn()
+    .mockResolvedValueOnce({ ...full, calls: full.calls.slice(1) })
+    .mockResolvedValue(full);
+  const api = { calls, call: fake.call };
+  const { rerender } = render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  const picker = () => screen.findByRole<HTMLSelectElement>("combobox", { name: "Call" });
+  expect((await picker()).value).toBe(CALL_2_ID);
+
+  rerender(
+    <DecisionTab
+      api={api}
+      openChatId={null}
+      enabled={true}
+      requestedCall={{ callId, request: 1 }}
+    />,
+  );
+  await act(async () => {});
+  expect((await picker()).value).toBe(CALL_1_ID);
+  expect(screen.queryByText(/no longer listed/)).toBeNull();
+});
+
+it("reads the list again for a request that arrives while an older read is under way", async () => {
+  const fake = createFakeDecisionLoopApi();
+  const full = await fake.calls();
+  let answerFirst = (_: typeof full) => {};
+  const calls = vi
+    .fn()
+    .mockReturnValueOnce(new Promise<typeof full>((resolve) => (answerFirst = resolve)))
+    .mockResolvedValue(full);
+  const api = { calls, call: fake.call };
+  const { rerender } = render(<DecisionTab api={api} openChatId={null} enabled={true} />);
+  rerender(
+    <DecisionTab
+      api={api}
+      openChatId={null}
+      enabled={true}
+      requestedCall={{ callId: CALL_1_ID, request: 1 }}
+    />,
+  );
+  await act(async () => answerFirst({ ...full, calls: full.calls.slice(1) }));
+  const picker = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Call" });
+  expect(picker.value).toBe(CALL_1_ID);
+  expect(screen.queryByText(/no longer listed/)).toBeNull();
 });
 
 it("a fresh request for the same call re-selects it, even after the user picked another", async () => {
@@ -374,7 +438,7 @@ it("names why a whole idea reply was dropped", async () => {
   render(<DecisionTab api={api} openChatId={null} enabled={true} />);
   expect(
     await screen.findByText(
-      `Started at ${clock(IDEA_AT)} · The reply was dropped: the run tried to use a tool or raised a card`,
+      `Started at ${clock(IDEA_AT)} · No ideas: the run tried to use a tool or raised a card`,
     ),
   ).toBeTruthy();
 });

@@ -6,10 +6,11 @@ import {
   isArchiveOnly,
   type MissingRecord,
   missingRecords,
-  moveTab,
   moveTabTo,
   orderTabs,
+  sessionLabel,
 } from "./sessionOrganization";
+import { emptyView, type SessionView } from "./view";
 
 const ROW_A = "11111111-1111-1111-1111-111111111111";
 const ROW_B = "22222222-2222-2222-2222-222222222222";
@@ -176,15 +177,45 @@ test("orderTabs puts pinned first and keeps each group's order", () => {
   expect(orderTabs([A, B, C, D], [C, A])).toEqual([A, C, B, D]);
 });
 
-test("moveTab swaps inside the tab's own group only", () => {
-  expect(moveTab([A, B, C, D], C, -1, [A, B])).toEqual([A, B, C, D]);
-  expect(moveTab([A, B, C, D], B, -1, [A, B])).toEqual([B, A, C, D]);
-  expect(moveTab([A, B, C, D], C, 1, [A, B])).toEqual([A, B, D, C]);
-});
-
 test("moveTabTo moves before a tab or to the group's end, never across groups", () => {
   expect(moveTabTo([A, B, C, D], D, C, [A])).toEqual([A, B, D, C]);
   expect(moveTabTo([A, B, C, D], B, null, [A])).toEqual([A, C, D, B]);
   expect(moveTabTo([A, B, C, D], A, null, [A])).toEqual([A, B, C, D]);
   expect(moveTabTo([A, B, C, D], C, A, [A])).toEqual([A, B, C, D]);
+});
+
+const TASK = "Write tests for the settings page. Cover the empty file and the locked one.";
+const FIRST_WORDS = { title: "Write tests for the settings…", first_prompt: TASK };
+
+/** A chat that took work over; its first message holds the card's title. */
+function handedOver(fromTitle: string, over: Partial<SessionView> = {}): SessionView {
+  const user = { text: TASK, command: "", at: "", fromAgent: "codex" as const, fromTitle };
+  const turn = { id: "t1", user, blocks: [], status: "running" as const, usage: null };
+  return {
+    ...emptyView(ROW_A),
+    historyCursor: null,
+    turns: [{ ...turn, durationMs: 0, history: false }],
+    ...over,
+  };
+}
+
+test("a handed-over chat has the name the user gave it, else its card's title", () => {
+  const name = (listed: Partial<SessionRow> | null, view?: SessionView, title = "") =>
+    sessionLabel(
+      ROW_A,
+      listed ? [{ ...row(ROW_A), ...listed }] : [],
+      title ? [label(ROW_A, { title })] : [],
+      view,
+    );
+  const chat = handedOver("Add settings tests");
+  expect(name(null, chat)).toBe("Add settings tests");
+  expect(name({ title: "Add settings tests" })).toBe("Add settings tests");
+  // The list was read before the agent's own store had the title.
+  expect(name(FIRST_WORDS, chat)).toBe("Add settings tests");
+  expect(name({ title: "Codex chat", provider: "codex" }, chat)).toBe("Add settings tests");
+  // Renamed here, or in the agent's own app.
+  expect(name(FIRST_WORDS, chat, "Mine")).toBe("Mine");
+  expect(name({ title: "Renamed there" }, chat)).toBe("Renamed there");
+  // Handed over by a version that sent no title.
+  expect(name(FIRST_WORDS, handedOver(""))).toBe(FIRST_WORDS.title);
 });

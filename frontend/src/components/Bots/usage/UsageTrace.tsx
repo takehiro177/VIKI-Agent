@@ -131,11 +131,21 @@ export function UsageTrace({ trace, botName, onClose }: UsageTraceProps) {
                       <th scope="col">{t("botUsage.field.time")}</th>
                       <th scope="col">{t("botUsage.field.model")}</th>
                       <th scope="col">{t("botUsage.field.thread")}</th>
-                      <th scope="col">{t("botUsage.field.input")}</th>
-                      <th scope="col">{t("botUsage.field.output")}</th>
-                      <th scope="col">{t("botUsage.field.cacheReads")}</th>
-                      <th scope="col">{t("botUsage.field.cacheWrites")}</th>
-                      <th scope="col">{t("botUsage.field.context")}</th>
+                      <th scope="col" className="bot-usage-trace-num">
+                        {t("botUsage.field.input")}
+                      </th>
+                      <th scope="col" className="bot-usage-trace-num">
+                        {t("botUsage.field.output")}
+                      </th>
+                      <th scope="col" className="bot-usage-trace-num">
+                        {t("botUsage.field.cacheReads")}
+                      </th>
+                      <th scope="col" className="bot-usage-trace-num">
+                        {t("botUsage.field.cacheWrites")}
+                      </th>
+                      <th scope="col" className="bot-usage-trace-num">
+                        {t("botUsage.field.context")}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>

@@ -127,8 +127,6 @@ class PtyPump:
     def _put(self, item: bytes | _Resize, *, front: bool = False) -> bool:
         size = _cost(item)
         with self._ready:
-            # ponytail: input that would pass the cap is dropped whole; queue the part that fits
-            # if a refused paste should land in part.
             if self._stopped or self._queued + size > INPUT_QUEUE_BYTES:
                 return False
             if front:

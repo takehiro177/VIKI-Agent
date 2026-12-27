@@ -33,8 +33,6 @@ from viki_agent.decision_loop.templates import (
 
 _REPO_ROOT = Path(__file__).parents[2]
 
-# ---- builders: every field named explicitly once, varied with `replace` -------------------------
-
 _BASE_CANDIDATE = Candidate(
     item_key="item-key-1",
     type="approvals",
@@ -244,7 +242,7 @@ def _filled_candidate(candidate_type: str) -> Candidate:
             evidence=evidence,
             facts=facts,
             related_ref="10-projects/demo/tasks.md",
-            words={"due": "tomorrow"},
+            words={"due": "today"},
         )
     if candidate_type == "agent_runs":
         return _candidate(candidate_type, evidence=evidence, facts={**facts, "review": True})
@@ -333,8 +331,6 @@ def _filled_candidate(candidate_type: str) -> Candidate:
     raise AssertionError(f"unhandled type in test fixture: {candidate_type!r}")
 
 
-# ---- shared assertions ---------------------------------------------------------------------------
-
 _BANNED_SUBSTRINGS = ("jev", "decision engine")
 
 
@@ -366,9 +362,6 @@ def _assert_valid_body(body: ItemBody) -> None:
     if body.actions:
         assert body.actions[0].primary
         assert all(not later.primary for later in body.actions[1:])
-
-
-# ---- the full sweep: every candidate type, on both paths ----------------------------------------
 
 
 @pytest.mark.parametrize("candidate_type", contracts.CANDIDATES)
@@ -432,9 +425,6 @@ def test_running_mission_is_also_covered_by_the_full_field_check() -> None:
     assert "start_run" not in types
 
 
-# ---- title: passthrough and sanitizing -----------------------------------------------------------
-
-
 def test_title_is_the_candidates_own_text_verbatim() -> None:
     candidate = _candidate("approvals", title="Review budget v2 for 2026")
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
@@ -473,15 +463,42 @@ def test_overlong_field_is_cut_with_ellipsis() -> None:
     assert body.title[:299] == "x" * 299
 
 
-# ---- why: rules path --------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("reason_code", rules.REASONS)
 def test_why_on_rules_path_quotes_the_matching_reason_text(reason_code: str) -> None:
     candidate = _candidate("approvals")
     outcome = _outcome(reason=f"rules:{reason_code}")
     body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert body.why == RULE_REASON_WORDS[reason_code]
+
+
+@pytest.mark.parametrize(
+    ("overdue", "due", "why"),
+    [
+        (True, "overdue", RULE_REASON_WORDS["due_or_overdue"]),
+        (False, "today", RULE_REASON_WORDS["due_or_overdue"]),
+        (False, "this week", "Another task is due today or overdue."),
+    ],
+)
+def test_a_task_due_later_says_another_one_is_due(overdue: bool, due: str, why: str) -> None:
+    candidate = _candidate("tasks_due", facts={"overdue": overdue}, words={"due": due})
+    outcome = _outcome(reason="rules:due_or_overdue")
+    body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
+    assert body.why == why
+
+
+@pytest.mark.parametrize(
+    ("overdue", "what"),
+    [
+        (True, "A task is overdue (some task lists were not read)."),
+        (False, "A task is due today (some task lists were not read)."),
+    ],
+)
+def test_a_due_task_says_when_some_task_lists_were_not_read(overdue: bool, what: str) -> None:
+    facts = {"overdue": overdue, "partial": True}
+    candidate = _candidate("tasks_due", facts=facts, words={"due": "today"})
+    outcome = _outcome(reason="rules:due_or_overdue")
+    body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
+    assert body.what == what
 
 
 def test_why_falls_back_to_the_rules_path_when_answers_are_empty_even_without_the_prefix() -> None:
@@ -496,11 +513,8 @@ def test_why_on_rules_path_falls_back_for_an_unknown_reason_code() -> None:
     candidate = _candidate("approvals")
     outcome = _outcome(reason="rules:some_future_reason_not_yet_in_the_table")
     body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
-    assert body.why  # never empty
+    assert body.why
     _assert_field_text(body.why, limit=300, allow_digits=False)
-
-
-# ---- why: model path --------------------------------------------------------------------------
 
 
 def test_why_on_model_path_joins_up_to_three_reasons_in_priority_order() -> None:
@@ -572,9 +586,6 @@ def test_deadline_reason_needs_both_the_field_and_its_word() -> None:
     assert "due" not in body_deadline_only.why
 
 
-# ---- actions: grants gate start_prepare / start_run ----------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("grant", "expect_start"),
     [("ask", True), ("allowed", False), ("off", False)],
@@ -624,9 +635,6 @@ def test_coordinate_work_never_adds_an_action() -> None:
     assert all(action.type not in ("start_prepare", "start_run") for action in body.actions)
 
 
-# ---- actions: a running mission always wins; an ended one does not ------------------------------
-
-
 def test_running_mission_replaces_start_run_with_open_chat_and_stop() -> None:
     candidate = _candidate("tasks_due", related_ref="10-projects/demo/tasks.md")
     outcome = _outcome(work="run", reason="model:scored")
@@ -659,9 +667,6 @@ def test_ended_mission_does_not_replace_the_start_action(state: str) -> None:
     types = [action.type for action in body.actions]
     assert "start_run" in types
     assert "stop_mission" not in types
-
-
-# ---- actions: open_context, mission_report's chat, and uncommitted's bare item -------------------
 
 
 def test_call_id_adds_an_open_context_action_that_is_never_primary() -> None:
@@ -718,9 +723,6 @@ def test_uncommitted_has_no_base_action() -> None:
     assert body.actions == ()
 
 
-# ---- what: a mission_report's wording depends on its state and reason ---------------------------
-
-
 def _mission_report_candidate(*, state: str | None = None, reason: str | None = None) -> Candidate:
     """A mission_report candidate carrying just the facts `_mission_report_what` reads."""
     facts: dict[str, object] = {"workspace_id": "ws-1"}
@@ -758,8 +760,13 @@ def test_mission_report_what_matches_its_state_and_reason(
     state: str, reason: str, expected: str
 ) -> None:
     candidate = _mission_report_candidate(state=state, reason=reason)
-    body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
+    outcome = _outcome(reason="rules:mission_ended")
+    body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert body.what == expected
+    # A plan that waits has not ended, and "finished" is not said of a stop or an error.
+    code = "plan_ready" if reason == "ready" else "mission_ended"
+    assert body.why == RULE_REASON_WORDS[code]
+    assert "finished" not in body.why
     _assert_field_text(body.what, limit=300, allow_digits=False)
 
 
@@ -779,17 +786,14 @@ def test_ready_mission_reports_primary_action_is_still_open_chat() -> None:
     assert body.actions[0].primary is True
 
 
-# ---- evidence: capped at three, labelled by outside, excerpt never leaks -------------------------
-
-
 def test_evidence_caps_at_three_and_labels_by_outside() -> None:
     four = (_VAULT_EVIDENCE, _OUTSIDE_EVIDENCE, _VAULT_EVIDENCE, _OUTSIDE_EVIDENCE)
-    candidate = _candidate("approvals", evidence=four, facts={"workspace_id": "ws-1"})
+    candidate = _candidate("tasks_due", evidence=four, facts={"workspace_id": "ws-1"})
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert len(body.evidence) == 3
-    assert body.evidence[0].label == body.evidence[2].label  # both vault entries, same label
+    assert body.evidence[0].label == body.evidence[2].label
     assert body.evidence[0].workspace_id == "ws-1"
-    assert body.evidence[1].workspace_id is None  # outside: no vault workspace
+    assert body.evidence[1].workspace_id is None
     assert body.evidence[0].ref == "30-knowledge/some-note.md"
     # Outside evidence keeps its ref off the label too: workspace_id and ref are a pair or
     # neither, never one alone (the client's note chip needs both; see test_wire.py).
@@ -804,17 +808,17 @@ def test_every_evidence_chip_shape_matches_the_client_contract() -> None:
     `wire.item_view` has exactly one of the client's three key sets (`parse.ts`'s
     `itemEvidence`): a bare label, a vault note (`workspace_id` and `ref` together) or a chat
     (`session_id`). Before the fix, an outside ref produced a lone `ref` and a no-ref vault
-    entry (e.g. a skill proposal) a lone `workspace_id` — both shapes the client refuses."""
+    entry a lone `workspace_id` — both shapes the client refuses."""
     outside_without_ref = Evidence(ref=None, excerpt="x", outside=True, tags=())
     vault_without_ref = Evidence(ref=None, excerpt="x", outside=False, tags=())
     candidate = _candidate(
-        "approvals",
+        "tasks_due",
         evidence=(_VAULT_EVIDENCE, _OUTSIDE_EVIDENCE, outside_without_ref),
         facts={"workspace_id": "ws-1"},
     )
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     lone_candidate = _candidate(
-        "approvals", evidence=(vault_without_ref,), facts={"workspace_id": "ws-1"}
+        "tasks_due", evidence=(vault_without_ref,), facts={"workspace_id": "ws-1"}
     )
     lone_body = render(
         lone_candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"}
@@ -878,9 +882,19 @@ def test_evidence_label_allows_a_digit_from_a_dated_note_ref() -> None:
 )
 def test_evidence_label_falls_back_when_there_is_no_ref(outside: bool, expected: str) -> None:
     no_ref = Evidence(ref=None, excerpt="(never shown)", outside=outside, tags=())
-    candidate = _candidate("approvals", evidence=(no_ref,), facts={"workspace_id": "ws-1"})
+    candidate = _candidate("tasks_due", evidence=(no_ref,), facts={"workspace_id": "ws-1"})
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert body.evidence[0].label == expected
+
+
+def test_a_waiting_proposal_without_a_note_has_no_chip_and_one_note_has_one() -> None:
+    no_ref = Evidence(ref=None, excerpt="A skill", outside=False, tags=())
+    note = replace(_VAULT_EVIDENCE, ref="30-knowledge/a.md")
+    candidate = _candidate(
+        "approvals", evidence=(no_ref, note, no_ref, note), facts={"workspace_id": "ws-1"}
+    )
+    body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
+    assert [label.ref for label in body.evidence] == ["30-knowledge/a.md"]
 
 
 def test_evidence_excerpt_text_never_appears_in_the_rendered_body() -> None:
@@ -898,9 +912,6 @@ def test_evidence_excerpt_text_never_appears_in_the_rendered_body() -> None:
         assert "THE-SECRET-EXCERPT-42" not in haystack
 
 
-# ---- vocabulary completeness: no drift against rules.py / contracts.py --------------------------
-
-
 def test_rule_reason_words_cover_every_rules_reason() -> None:
     assert set(RULE_REASON_WORDS) == set(rules.REASONS)
 
@@ -913,9 +924,6 @@ def test_unknown_candidate_type_raises() -> None:
     candidate = _candidate("not_a_real_type")
     with pytest.raises(ValueError, match="not_a_real_type"):
         render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
-
-
-# ---- self-improvement: the draft action and its text ---------------------------------------------
 
 
 @pytest.mark.parametrize("candidate_type", _DRAFT_IMPROVE)
@@ -1166,7 +1174,6 @@ def test_skill_suggest_without_a_name_renders_no_chip_and_no_action() -> None:
     assert body.actions == ()
 
 
-# ---- vault-change items: `_what`/`_base_action` -----------------------------------
 # The never-send block itself is state.py's job (`build_state`, proved in test_state.py); here
 # only the fixed wording and the Approvals action, same as every other candidate type.
 
@@ -1201,8 +1208,6 @@ def test_change_items_open_approvals(candidate_type: str) -> None:
     assert action.label == ACTION_LABELS["open_approvals"]
     assert action.text is None
 
-
-# ---- Kanban cards -----------------------------------------------------------------------------
 
 _GRANTS = {"prepare": "off", "run": "off"}
 
@@ -1304,9 +1309,6 @@ def test_card_items_open_the_card_and_label_it_by_title(candidate_type: str) -> 
     )
     untitled = replace(_card(candidate_type, "blocked"), title="")
     assert _card_body(untitled, "card_needs_decision").evidence[0].label == "find-sources"
-
-
-# ---- routine seats ------------------------------------------------------------------------------
 
 
 def _seat_body(candidate: Candidate, reason: str = "seat_report") -> ItemBody:
@@ -1425,9 +1427,6 @@ def test_seat_items_keep_a_digit_seat_and_read_an_unknown_report_as_rule_words()
     )
     blank = _seat_body(_seat("seat_report", " ", reason="failed"))
     assert blank.what == "A Bot stopped with an error."
-
-
-# ---- Look items ---------------------------------------------------------------------------------
 
 
 def _look_body(candidate: Candidate, *, model: bool = False) -> ItemBody:
@@ -1569,7 +1568,7 @@ _MCP_WHAT_WITHOUT_SERVER = "An MCP server fills a large part of a chat's context
         ),
         (
             _look("send_uncertain"),
-            "A message you sent may not have reached Claude Code.",
+            "A message you sent may not have arrived.",
             "Check the chat before resending. Find the message in Send history.",
         ),
         (
@@ -1645,8 +1644,6 @@ def test_decision_notes_chip_each_ref_and_draft_one_message(model: bool) -> None
     assert many.label == "Go through them"
 
 
-# ---- the code look ------------------------------------------------------------------------------
-
 _CODE_LOOK_WHY = "VIKI can look them over in plan mode and tell you what is half-done or risky."
 
 
@@ -1704,12 +1701,10 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
     assert ("start_prepare", "Prepare a plan", False) in labels(due, "ask")
 
 
-# ---- the saved checks ---------------------------------------------------------------------------
-
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then Checks, and set Run in to This folder."
 _CHECK_WHAT = {
     "waiting": "{} moved to a new commit that its saved checks have not run on.",
     "running": "{}'s saved checks are running on its new commit.",
@@ -1796,8 +1791,6 @@ def test_a_saved_check_item_offers_run_checks_only_for_a_waiting_folder_on_ask_f
     assert [a.type for a in prepared.actions] == ["open_code"]
 
 
-# ---- the inbox triage ---------------------------------------------------------------------------
-
 _TRIAGE_WHAT = {
     "waiting": "Your inbox has captures with no suggested destination.",
     "running": "VIKI is suggesting destinations for your inbox captures.",
@@ -1865,8 +1858,6 @@ def test_an_inbox_triage_item_words_each_phase_and_its_actions() -> None:
     assert actions("waiting", work="none", prepare="ask") == [triage]
     assert actions("waiting", work="run", prepare="ask") == [triage]
 
-
-# ---- the second looks ---------------------------------------------------------------------------
 
 _SECOND_LOOK_WHY = (
     "VIKI can take a second look in plan mode and tell you if it finds a flaw, a better approach "
@@ -1990,8 +1981,6 @@ def test_a_running_second_look_offers_one_chat_to_open(found: str | None) -> Non
     ]
 
 
-# ---- the project plans --------------------------------------------------------------------------
-
 _PLAN_REF = "10-projects/garden/garden.md"
 _PLAN_WHY = {
     "stalled_project": (
@@ -2088,8 +2077,6 @@ def test_a_project_plan_offers_its_start_on_ask_first() -> None:
         assert labels(candidate_type, "off") == [("open_note", "Open note", True)]
 
 
-# ---- the message drafts -------------------------------------------------------------------------
-
 _HANDOFF_TEXT = (
     "This chat's context is nearly full. Write a handoff I can take to a fresh chat: the "
     "decisions we made, the open questions and the next steps, each as a short list that names "
@@ -2166,3 +2153,33 @@ def test_a_message_draft_drafts_its_fixed_text_into_its_chat() -> None:
     assert _second_look_body(plain, model=False).actions[0].text == _SOURCE_NOTE_TEXT.format(
         search=_SOURCE_NOTE_SEARCH
     )
+
+
+def test_why_of_an_overdue_deadline_says_overdue() -> None:
+    candidate = _candidate(
+        "tasks_due", deadline=datetime(2026, 10, 1, tzinfo=UTC), words={"deadline": "overdue"}
+    )
+    outcome = _outcome(reason="model:list")
+    answers = {"goal_link": NoulAnswer(0.9)}
+    body = render(
+        candidate, outcome, answers, mission=None, grants={"prepare": "off", "run": "off"}
+    )
+    assert body.why == "linked to one of your goals; overdue"
+
+
+@pytest.mark.parametrize(
+    ("age", "what"),
+    [
+        ("older", "There are items waiting in the inbox, the oldest from over a month ago."),
+        ("last week", "There are items waiting in the inbox, the oldest last week."),
+    ],
+)
+def test_what_of_an_inbox_names_the_oldest_items_age(age: str, what: str) -> None:
+    body = render(
+        _candidate("inbox", words={"age": age}),
+        _outcome(),
+        {},
+        mission=None,
+        grants={"prepare": "off", "run": "off"},
+    )
+    assert body.what == what

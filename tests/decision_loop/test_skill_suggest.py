@@ -125,9 +125,6 @@ def _observation(
     return Observation(**base)
 
 
-# ---- match_tokens ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("text", "tokens"),
     [
@@ -179,9 +176,6 @@ def test_match_tokens_cuts_the_folded_text_at_max_match_chars() -> None:
     assert len(folded) > improve.MAX_MATCH_CHARS
     assert improve.match_tokens(plain) == improve.match_tokens(folded[: improve.MAX_MATCH_CHARS])
     assert improve.match_tokens(plain + "weekly review") == improve.match_tokens(plain)
-
-
-# ---- pick_skill --------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -265,9 +259,6 @@ def test_pick_skill_blocks_every_pick_once_a_used_skill_still_fits() -> None:
     assert improve.pick_skill(other, STARTER, ["inbox"]) is None  # inbox (used) still fits at 4
 
 
-# ---- skill_suggest -----------------------------------------------------------------------------
-
-
 def test_skill_suggest_builds_the_chats_one_candidate() -> None:
     candidate = improve.skill_suggest(_observation("Process the inbox notes", used=("lint",)))
     assert candidate == contracts.Candidate(
@@ -324,9 +315,6 @@ def test_skill_suggest_words_a_japanese_chat_in_english() -> None:
 )
 def test_skill_suggest_is_none_without_a_vault_chat_and_a_pick(obs: Observation) -> None:
     assert improve.skill_suggest(obs) is None
-
-
-# ---- the state holds nothing of the match -------------------------------------------------------
 
 
 def test_a_suggestion_state_holds_no_skill_title_or_used_name() -> None:

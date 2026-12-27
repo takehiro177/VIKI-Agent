@@ -127,9 +127,6 @@ def build(
     return Starlette(routes=routes)
 
 
-# --- GET /api/v2/voice/pack ---------------------------------------------------------------------
-
-
 def test_pack_status_has_its_shape_and_is_not_cached() -> None:
     pack = FakePack()
     with TestClient(build(pack=pack)) as client:
@@ -162,11 +159,23 @@ def test_pack_status_route_never_spawns_warm() -> None:
     assert workers == set()
 
 
+def test_a_fallback_from_another_engine_is_not_listed_under_natural_voices() -> None:
+    pack = FakePack()
+    with TestClient(build(pack=pack, voicebox=FakeWarmBox(engine="voicebox"))) as client:
+        report = client.post(
+            REPORT_PATH,
+            json={"event": "fallback", "code": "voicebox_timeout"},
+            headers=POST_HEADERS,
+        )
+    assert (report.status_code, report.json()) == (200, {"ok": True})
+    assert pack.fallback_calls == []
+
+
 def test_fallback_reports_reach_pack_status() -> None:
     """A hands-free `fallback` report calls `pack.note_fallback`, and a later GET reflects it; any
     other event leaves the pack untouched."""
     pack = FakePack()
-    with TestClient(build(pack=pack)) as client:
+    with TestClient(build(pack=pack, voicebox=FakeWarmBox(engine="pack"))) as client:
         other = client.post(
             REPORT_PATH, json={"event": "dropped", "code": "esc"}, headers=POST_HEADERS
         )
@@ -182,9 +191,6 @@ def test_fallback_reports_reach_pack_status() -> None:
         status = client.get("/api/v2/voice/pack", headers=BEARER).json()["pack"]
     assert pack.fallback_calls == ["voicebox_timeout"]
     assert status["fallbacks"] == [{"code": "voicebox_timeout"}]
-
-
-# --- the Bearer and Origin checks every route shares ---------------------------------------------
 
 
 def test_pack_routes_need_the_bearer() -> None:
@@ -212,9 +218,6 @@ def test_post_needs_origin() -> None:
             foreign = {**BEARER, "origin": "https://evil.example"}
             assert client.post(path, json={}, headers=foreign).status_code == 403
             assert client.post(path, json={}, headers=POST_HEADERS).status_code == 200
-
-
-# --- the six installer actions --------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", _ACTIONS)
@@ -256,9 +259,6 @@ def test_pack_action_refusals_map_to_fixed_status_and_message(code: str) -> None
     )
 
 
-# --- warm ---------------------------------------------------------------------------------------
-
-
 def test_warm_skips_other_engines() -> None:
     pack = FakePack()
     pack.status_view = {"state": "stopped"}
@@ -280,11 +280,13 @@ def test_warm_skips_disallowed_states(state: str) -> None:
     assert box.warm_calls == 0
 
 
+@pytest.mark.parametrize("state", ["installing", "install_failed"])
 @pytest.mark.parametrize("installed", [True, False])
-def test_warm_during_an_install_needs_a_voice_that_works(installed: bool) -> None:
-    """While the fast voice is added, the installed one still speaks. In a repair it does not."""
+def test_warm_during_an_install_needs_a_voice_that_works(state: str, installed: bool) -> None:
+    """While the fast voice is added, and after that failed, the installed one still speaks. In a
+    repair it does not."""
     pack = FakePack()
-    pack.status_view = {"state": "installing", "installed": installed}
+    pack.status_view = {"state": state, "installed": installed}
     box = FakeWarmBox(engine="pack")
     with TestClient(build(pack=pack, voicebox=box)) as client:
         response = client.post(WARM_PATH, json={}, headers=POST_HEADERS)
@@ -355,9 +357,6 @@ async def test_a_failed_warm_logs_its_code(caplog: pytest.LogCaptureFixture) -> 
                 while workers:
                     await asyncio.sleep(0)
     assert "voice pack warm failed: voicebox_pack_failed" in caplog.text
-
-
-# --- POST /api/v2/voice/speech-settings -----------------------------------------------------------
 
 
 def test_speech_settings_not_registered_without_opener() -> None:

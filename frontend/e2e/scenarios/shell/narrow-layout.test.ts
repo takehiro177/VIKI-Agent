@@ -281,7 +281,6 @@ async function expectSmallLayout(page: Page, width: number): Promise<void> {
   expect(await page.locator('[data-region="right-rail"]').count()).toBe(0);
   expect(await page.locator(".topbar .tabs").count()).toBe(0);
 
-  // The conversation is the window, on the 16px gutter.
   expect((await box(page, '[data-region="message-column"]')).width).toBe(width - 32);
 
   // The pill and its contents: nothing spills out of the composer or the bar, and Send is inside.
@@ -459,7 +458,7 @@ describe("a short window", () => {
     const page = await open(w, { height: h, sessionsError: true });
     expect(
       await page
-        .getByText("Image attachments are unavailable. Reopen this conversation to try again.", {
+        .getByText("Image attachments are unavailable. Add an image to try again.", {
           exact: true,
         })
         .count(),

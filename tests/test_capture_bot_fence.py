@@ -59,3 +59,27 @@ async def test_44_opens_a_fenced_bot_session_before_any_provider(tmp_path: Path)
         GUARD_MATCHER,
     ]
     assert not (root / "memory").exists()
+
+
+@pytest.mark.parametrize("recall_subtype", ["success", "error_during_execution"])
+async def test_44_needs_a_recall_turn_that_really_answered(
+    tmp_path: Path, recall_subtype: str
+) -> None:
+    refusal = {"type": "tool_result", "content": capture.MSG_RECORDS}
+    turns = [
+        [{"type": "result", "subtype": recall_subtype}],
+        [
+            {"type": "user", "message": {"content": [refusal]}},
+            {"type": "result", "subtype": "success"},
+        ],
+    ]
+    cap = SimpleNamespace(
+        root=tmp_path / "scratch",
+        run_dir=tmp_path,
+        open=AsyncMock(),
+        turn=AsyncMock(side_effect=turns),
+        close=AsyncMock(),
+    )
+    rec = cast(capture.Recorder, None)
+    obs = await capture.SCENARIOS["44"][1](cast(capture.Capture, cap), rec)
+    assert obs["pass"] is (recall_subtype == "success")

@@ -254,7 +254,8 @@ def test_a_malformed_create_body_is_400(harness: Harness, raw: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [{}, {"action": "apply"}, {"action": 1}, {"action": "handoff", "x": 1}]
+    "body",
+    [{}, {"action": "apply"}, {"action": 1}, {"action": []}, {"action": "handoff", "x": 1}],
 )
 def test_a_malformed_action_body_is_400(harness: Harness, body: dict[str, Any]) -> None:
     proposal_id = harness.create().json()["proposal"]["id"]
@@ -349,7 +350,6 @@ def test_a_foreign_origin_is_403_on_every_route_and_an_absent_one_on_each_post(
         ):
             assert call.status_code == 403 and _code(call) == "forbidden_origin"
     assert harness.client.get(detail, headers=foreign).status_code == 403
-    # Nothing was created by the refused creates, and the GET still accepts an absent Origin.
     assert harness.create().status_code == 201
     assert harness.client.get(detail, headers=AUTH).status_code == 404
     assert harness.client.get(detail, headers={**AUTH, "Origin": ORIGIN}).status_code == 404

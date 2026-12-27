@@ -104,10 +104,9 @@
 .bot-usage-columns-peak {
   position: absolute;
   /* The inline `bottom` (set in UsageColumns.tsx) already lands this label's bottom edge on
-     the bar's top, so lifting it a further 100% of its own height (as this used to) stacked a
-     second label-height of lift on top, landing the tallest bar's label on the title row. A fixed
-     4px gap is the only lift it needs; the pinned line box below keeps "4px + its own height"
-     inside PEAK_HEADROOM's 20px budget (UsageColumns.tsx). */
+     the bar's top, so a 4px gap is the only lift it needs: lifted by its own height too, the
+     tallest bar's label would land on the title row. The pinned line box below keeps "4px + its
+     own height" inside PEAK_HEADROOM's 20px budget (UsageColumns.tsx). */
   transform: translateY(-4px);
   line-height: 1;
   white-space: nowrap;
@@ -170,7 +169,7 @@
   color: var(--t1);
 }
 
-.bot-usage-columns-num {
+.bot-usage-columns-table .bot-usage-columns-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

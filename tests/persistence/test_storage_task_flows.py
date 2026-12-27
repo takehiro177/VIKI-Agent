@@ -129,7 +129,7 @@ def _version_older(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_has_the_task_flows_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 58
+    assert storage.SCHEMA_VERSION == 60
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)
@@ -150,7 +150,7 @@ def test_a_store_one_version_older_upgrades_with_rows_intact(tmp_path: Path) -> 
         assert saved.execute("PRAGMA user_version").fetchone() == (_OLDER,)
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _ddl(saved) == {}
-        state._store._validate(saved, (_OLDER,))  # the store's own check, at the version it names
+        state._store._validate(saved, (_OLDER,))
     with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)
         assert _ddl(connection) == {}

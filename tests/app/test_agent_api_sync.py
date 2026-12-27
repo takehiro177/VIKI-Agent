@@ -169,9 +169,6 @@ def refusal(code_name: str) -> tuple[int, str]:
     return integration_api._STATUS[code_name], integration_api._MESSAGES[code_name]
 
 
-# --- health -----------------------------------------------------------------------------------
-
-
 def test_project_health_reads_the_whole_project_without_a_bot_copy(tmp_path: Path) -> None:
     views: dict[str, WorktreeView] = {}
 
@@ -228,9 +225,6 @@ def test_a_health_refusal_is_the_window_routes_own(tmp_path: Path) -> None:
     assert response.json()["error"]["message"] == refusal("trust_required")[1]
 
 
-# --- fetch ------------------------------------------------------------------------------------
-
-
 def test_project_fetch_fetches_the_base_at_the_registration_and_is_journaled(
     tmp_path: Path,
 ) -> None:
@@ -254,9 +248,6 @@ def test_each_fetch_refusal_is_the_window_routes_own(tmp_path: Path, code_name: 
     assert code(response) == (status, code_name)
     assert response.json()["error"]["message"] == message
     assert rig.journal() == []
-
-
-# --- update and abort: own tree at once, any other held ---------------------------------------
 
 
 def test_update_on_the_chats_own_cli_tree_merges_at_once(tmp_path: Path) -> None:
@@ -350,6 +341,29 @@ def test_update_on_another_chats_tree_waits_for_apply_and_applies_the_same_updat
     }
     # The head the chat read, at the registration it asked under.
     assert update.calls == [("update", theirs.worktree_id, revision, physical_id, OID, "base")]
+
+
+@pytest.mark.parametrize(
+    ("conflicts", "message"),
+    [
+        (1, "The merge stopped with 1 conflict. Fix it in a chat."),
+        (2, "The merge stopped with 2 conflicts. Fix them in a chat."),
+    ],
+)
+def test_an_applied_update_that_stops_with_conflicts_ends_failed(
+    tmp_path: Path, conflicts: int, message: str
+) -> None:
+    views: list[WorktreeView] = []
+    rig, _trees, _health, update, _ws, _reg = sync_rig(
+        tmp_path, lambda ws: views.append(tree("theirs", ws, owner=OTHER)) or views
+    )
+    update.outcome = UpdateResult("conflict", OID, True, "origin/main", conflicts)
+    body = {"source": "base", "head_oid": OID}
+    held = rig.send("POST", f"worktrees/{views[0].worktree_id}/update", body)
+    stopped = rig.decide(held.json()["pending"]["change_id"])
+    assert code(stopped) == (409, "update_conflict")
+    assert stopped.json()["error"]["message"] == message
+    assert [entry["state"] for entry in rig.journal()] == ["failed"]
 
 
 def test_abort_on_a_window_tree_waits_for_apply(tmp_path: Path) -> None:

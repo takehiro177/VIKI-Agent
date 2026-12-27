@@ -57,9 +57,16 @@ _TYPES: dict[str, type[Config]] = {
 class MessagingStoreError(Exception):
     """A fixed code; no saved value, path or storage detail is part of the exception."""
 
-    def __init__(self, code: Literal["unavailable", "corrupt"]) -> None:
+    def __init__(self, code: Literal["busy", "unavailable", "corrupt"]) -> None:
         self.code = code
         super().__init__(code)
+
+
+def _refused(error: Exception) -> MessagingStoreError:
+    """`busy` when another writer only held the store: the settings are fine, and a later read
+    has them. Everything else is `unavailable`."""
+    busy = isinstance(error, StateError) and error.code == "busy"
+    return MessagingStoreError("busy" if busy else "unavailable")
 
 
 @dataclass(frozen=True)
@@ -141,8 +148,8 @@ class MessagingConfigStore:
                     "SELECT body,enabled_workspace FROM messaging_config WHERE provider=?",
                     (provider,),
                 ).fetchone()
-        except protection.ProtectionError, StateError, sqlite3.Error:
-            raise MessagingStoreError("unavailable") from None
+        except (protection.ProtectionError, StateError, sqlite3.Error) as error:
+            raise _refused(error) from None
         if row is None:
             return None
         body, workspace = row
@@ -171,8 +178,8 @@ class MessagingConfigStore:
                     "INSERT OR REPLACE INTO messaging_config VALUES (?,1,?,NULL,?)",
                     (provider, body, stamp(datetime.now(UTC))),
                 )
-        except protection.ProtectionError, StateError, sqlite3.Error:
-            raise MessagingStoreError("unavailable") from None
+        except (protection.ProtectionError, StateError, sqlite3.Error) as error:
+            raise _refused(error) from None
 
     def remember(self, provider: Provider, workspace_id: str | None) -> None:
         """Record the workspace the bot was turned on in, or None for off; no row, no change."""
@@ -187,8 +194,8 @@ class MessagingConfigStore:
                     "UPDATE messaging_config SET enabled_workspace=?,updated_at=? WHERE provider=?",
                     (workspace_id, stamp(datetime.now(UTC)), provider),
                 )
-        except protection.ProtectionError, StateError, sqlite3.Error:
-            raise MessagingStoreError("unavailable") from None
+        except (protection.ProtectionError, StateError, sqlite3.Error) as error:
+            raise _refused(error) from None
 
     def remove(self, provider: Provider) -> bool:
         try:
@@ -197,6 +204,6 @@ class MessagingConfigStore:
                 deleted = connection.execute(
                     "DELETE FROM messaging_config WHERE provider=?", (provider,)
                 ).rowcount
-        except protection.ProtectionError, StateError, sqlite3.Error:
-            raise MessagingStoreError("unavailable") from None
+        except (protection.ProtectionError, StateError, sqlite3.Error) as error:
+            raise _refused(error) from None
         return deleted == 1

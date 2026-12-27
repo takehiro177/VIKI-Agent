@@ -97,7 +97,6 @@
   -webkit-line-clamp: 2;
 }
 
-/* Status, date and tags share one wrapping line under the summary. */
 .note-card-facts {
   display: flex;
   flex-wrap: wrap;
@@ -163,21 +162,6 @@
   overflow-wrap: anywhere;
 }
 
-.note-card-bookmark {
-  align-self: flex-start;
-  padding: 2px 6px;
-  border: 0;
-  background: none;
-  color: var(--t1);
-  font: inherit;
-  cursor: pointer;
-}
-
-.note-card-bookmark:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
 .note-card:has(:focus-visible) {
   outline: 2px solid var(--or);
   outline-offset: 2px;
@@ -187,7 +171,6 @@
   transform: translateY(-1px);
 }
 
-/* A list row highlights instead of lifting. */
 .note-card-compact:hover {
   transform: none;
 }

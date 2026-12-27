@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, BinaryIO
 
 import httpx2
 
-from viki_agent import compiled, protection, winproc
+from viki_agent import compiled, osfs, protection, winproc
 from viki_agent.api_json import unique_object
 from viki_agent.llm.connections import Connection, ConnectionError
 from viki_agent.llm.gateway import finish_cleanup
@@ -165,6 +165,22 @@ def _runtime_binary(path: Path, expected: tuple[str, int]) -> None:
             raise MagpieError("runtime_unavailable")
 
 
+def _drop_cut_unpack(path: Path, source: Path, expected: tuple[str, int]) -> None:
+    """Remove the first part of the pinned executable, which a killed 0.2.0 left at the final name.
+    Any other file there stays, for `_runtime_binary` to judge."""
+    if path.is_symlink() or path.is_junction():
+        return
+    info = path.stat(follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size >= expected[1]:
+        return
+    protection.require_private_file(path)
+    with path.open("rb") as found, gzip.open(source, "rb") as whole:
+        while chunk := found.read(1024 * 1024):
+            if whole.read(len(chunk)) != chunk:
+                return
+    path.unlink()
+
+
 def materialize(source: Path, root: Path, *, verified: bool = False) -> Path:
     """Create the original executable from an installed gzip without replacing existing files."""
     if source.name != "magpie.gz":
@@ -181,12 +197,20 @@ def materialize(source: Path, root: Path, *, verified: bool = False) -> Path:
         _private_directory(target_dir)
         target = target_dir / ("magpie.exe" if sys.platform == "win32" else "magpie")
         if os.path.lexists(target):
+            _drop_cut_unpack(target, source, expected)
+        if os.path.lexists(target):
             _runtime_binary(target, expected)
             return target
+        # A process killed mid-write must not leave a short file under the final name: every later
+        # start would refuse it.
+        for left in target_dir.glob("*.part"):
+            with contextlib.suppress(OSError):  # A stopped start may still be writing its own.
+                left.unlink()
+        part = target_dir / f"{secrets.token_hex(8)}.part"
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
         created = None
         try:
-            fd = os.open(target, flags | getattr(os, "O_BINARY", 0), 0o700)
+            fd = os.open(part, flags | getattr(os, "O_BINARY", 0), 0o700)
             with os.fdopen(fd, "wb") as stream:
                 created = os.fstat(stream.fileno())
                 _payload(source, expected, stream)
@@ -194,13 +218,15 @@ def materialize(source: Path, root: Path, *, verified: bool = False) -> Path:
                     os.fchmod(stream.fileno(), 0o700)
                 stream.flush()
                 os.fsync(stream.fileno())
-            _runtime_binary(target, expected)
+            _runtime_binary(part, expected)
+            osfs.rename_no_replace(part, target)
+            osfs.fsync_dir(target_dir)
         except BaseException:
             if created is not None:
                 with contextlib.suppress(OSError):
-                    current = target.stat(follow_symlinks=False)
+                    current = part.stat(follow_symlinks=False)
                     if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):
-                        target.unlink()
+                        part.unlink()
             raise
         return target
     except OSError, EOFError, protection.ProtectionError, zlib.error:

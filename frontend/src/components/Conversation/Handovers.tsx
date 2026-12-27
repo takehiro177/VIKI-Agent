@@ -53,6 +53,8 @@ export interface HandoverServices {
 
 export const HandoverContext = createContext<{
   parentId: string;
+  /** The chat with its earlier parts, when its agent changed. */
+  chat?: SessionView;
   services: HandoverServices;
 } | null>(null);
 
@@ -98,6 +100,7 @@ export const handoversAsText: RenderHandovers = (blocks, turn, asker) => {
         to: block.agent,
         title: block.title,
         model: block.model,
+        ...(block.review ? { review: true } : {}),
         nowMs: 0,
       });
   }
@@ -146,9 +149,18 @@ function useNow(running: boolean): number {
   return now;
 }
 
-function Unfolded({ work, openUrl }: { work: ChildWork; openUrl: (url: string) => void }) {
+function Unfolded({
+  work,
+  moved,
+  openUrl,
+}: {
+  work: ChildWork;
+  moved: number;
+  openUrl: (url: string) => void;
+}) {
   return (
     <>
+      {moved > 0 ? <p className="handover-heading">{t("handover.moved.note")}</p> : null}
       <div className="handover-heading">{t("handover.task")}</div>
       <div className="handover-task">{work.task}</div>
       {work.steps.length > 0 ? (
@@ -177,12 +189,14 @@ function Live({
   turn,
   asker,
   parentId,
+  chat,
   services,
 }: {
   blocks: HandoverBlock[] | [HandbackBlock];
   turn: Turn;
   asker: AgentProvider;
   parentId: string;
+  chat?: SessionView;
   services: HandoverServices;
 }) {
   const { store, records, observe } = services;
@@ -192,7 +206,7 @@ function Live({
   // Each Stop pressed here, by call, until the server has answered it.
   const [stops, setStops] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
   const [gives, setGives] = useState<ReadonlyMap<string, "sent" | "failed">>(() => new Map());
-  const parent = sessions[parentId];
+  const parent = chat ?? sessions[parentId];
   const busy = parent?.turns.at(-1)?.status === "running";
   useEffect(() => {
     if (busy) setGives(new Map());
@@ -243,6 +257,9 @@ function Live({
     const stop = stops.get(block.id);
     const give = gives.get(block.id);
     const state = stop === "sent" ? "working" : facts.state;
+    // A follow-up's call names no role: the record says it.
+    const review = entry?.review ?? block.review ?? false;
+    const moved = entry?.moved ?? 0;
     // Before the other chat exists, what needs the user is the start itself.
     const request =
       state !== "needs"
@@ -265,7 +282,8 @@ function Live({
       title: block.title,
       model: block.model,
       nowMs: now,
-      ...(work?.files ? { files: work.files } : {}),
+      ...(review ? { review, moved } : {}),
+      ...(work?.files && !review ? { files: work.files } : {}),
       ...(request
         ? {
             request: (
@@ -274,7 +292,7 @@ function Live({
           }
         : {}),
       ...(work && (work.task || work.result || work.steps.length > 0)
-        ? { children: <Unfolded work={work} openUrl={services.openUrl} /> }
+        ? { children: <Unfolded work={work} moved={moved} openUrl={services.openUrl} /> }
         : {}),
       ...(childId ? { onOpen: () => services.open(parentId, childId) } : {}),
       ...(entry?.held && !busy && give !== "sent"

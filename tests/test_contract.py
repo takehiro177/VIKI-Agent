@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal, get_args, get_origin, get_type_hints
 
 from viki_agent import events, session
+from viki_agent.automation import tasks
 from viki_agent.conversations.artifacts import ArtifactDetailRef, ArtifactResult, ArtifactStart
 from viki_agent.conversations.stream_state import StreamState
 from viki_agent.turn_input import Attachment
@@ -36,6 +37,7 @@ NESTED = (
     events.Usage,
     events.OtherSession,
     events.BackgroundShell,
+    events.ChatPart,
     events.SessionRow,
     events.SearchHit,
     events.SessionsResult,
@@ -243,3 +245,18 @@ def test_steer_events_serialise() -> None:
         "steer_id": "st_1",
         "outcome": "started",
     }
+
+
+def test_every_reason_a_routine_run_can_fail_with_has_words() -> None:
+    catalog = (Path(__file__).parents[1] / "frontend/src/i18n/routines.ts").read_text(
+        encoding="utf-8"
+    )
+    # "cancelled" is recorded as `app_closed`. A run's prompt is text alone, with no file and no
+    # vault excerpt that could be refused.
+    dispatch = {
+        reason
+        for reason in get_args(session.DispatchReason)
+        if "attachment" not in reason and "excerpt" not in reason
+    }
+    codes = (tasks.FAILED_CODES | tasks.BLOCKED_CODES | dispatch) - {"cancelled"}
+    assert {code for code in codes if f'"routines.reason.{code}"' not in catalog} == set()

@@ -47,6 +47,7 @@ import stat
 import struct
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -171,6 +172,35 @@ def prepend_user_bin(
         env["PATH"] = os.pathsep.join([*missing, path])
 
 
+def drop_own_venv(
+    env: MutableMapping[str, str], *, prefix: str = sys.prefix, scripts: str | None = None
+) -> None:
+    """Take this app's own virtual environment out of `env`. `uv run viki-agent` activates it, so
+    a check or a terminal in another project would run the app's `python` and `pytest`, and
+    `uv pip install` there would change the running app. Another active environment stays."""
+
+    def key(path: str) -> str:
+        return os.path.normcase(os.path.realpath(path))
+
+    active = env.get("VIRTUAL_ENV")
+    if not active or key(active) != key(prefix):
+        return
+    del env["VIRTUAL_ENV"]
+    env.pop("UV_RUN_RECURSION_DEPTH", None)
+    own = key(scripts or sysconfig.get_path("scripts"))
+    entries = env.get("PATH", "").split(os.pathsep)
+    env["PATH"] = os.pathsep.join(each for each in entries if not each or key(each) != own)
+
+
+def drop_newer_powershell_modules(env: MutableMapping[str, str]) -> None:
+    """Take a `PSModulePath` that PowerShell 7 wrote out of `env`. The Windows PowerShell in a
+    terminal, a sign-in window or a check would load that version's modules in place of its own
+    and miss cmdlets such as `Get-FileHash`; without the variable it makes its own list."""
+    entries = env.get("PSModulePath", "").split(";")
+    if any("powershell" in entry.lower().replace("/", "\\").split("\\") for entry in entries):
+        del env["PSModulePath"]
+
+
 def _names_batch(name: str) -> bool:
     """Whether Windows opens `name` as a batch file: it drops a name's trailing dots and
     spaces, so the suffix counts without them."""
@@ -230,17 +260,20 @@ def _path_value(env: Mapping[str, str]) -> str | None:
     return next((value for name, value in env.items() if name.upper() == "PATH"), None)
 
 
+def path_entries(path: str | None) -> list[str]:
+    """The absolute entries of `path` (a PATH value), in order. On Windows they are read as
+    cmd.exe reads them (`_windows_path_entries`). Each loses its surrounding whitespace; then
+    only absolute entries count, so neither an empty or relative entry nor the current folder
+    can answer a search."""
+    value = path or ""
+    raw = _windows_path_entries(value) if sys.platform == "win32" else value.split(os.pathsep)
+    return [entry for entry in map(str.strip, raw) if os.path.isabs(entry)]
+
+
 def find_on_path(name: str, path: str | None) -> Path | None:
-    """The first `name` in an entry of `path` (a PATH value) that `resolve_exe` accepts, or
-    None. Each entry loses its surrounding whitespace, and on Windows its surrounding quotes;
-    then only absolute entries count, so neither an empty or relative entry nor the current
-    folder can answer."""
-    for raw in (path or "").split(os.pathsep):
-        entry = raw.strip()
-        if sys.platform == "win32":
-            entry = entry.strip('"')
-        if not os.path.isabs(entry):  # an empty entry is not absolute either
-            continue
+    """The first `name` in an entry of `path` (`path_entries`) that `resolve_exe` accepts, or
+    None."""
+    for entry in path_entries(path):
         try:
             return resolve_exe(Path(entry) / name)
         except ValueError, OSError:
@@ -273,6 +306,7 @@ if sys.platform == "win32":
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     _JOB_OBJECT_LIMIT_JOB_MEMORY = 0x0200
     _PROCESS_TERMINATE = 0x0001
+    _THREAD_TERMINATE = 0x0001
     _PROCESS_SUSPEND_RESUME = 0x0800
     _PROCESS_SET_QUOTA = 0x0100
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -355,6 +389,8 @@ if sys.platform == "win32":
         "OpenProcess", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD
     )
     _CloseHandle = _fn("CloseHandle", wintypes.BOOL, wintypes.HANDLE)
+    _OpenThread = _fn("OpenThread", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _CancelSynchronousIo = _fn("CancelSynchronousIo", wintypes.BOOL, wintypes.HANDLE)
     _WaitForSingleObject = _fn(
         "WaitForSingleObject", wintypes.DWORD, wintypes.HANDLE, wintypes.DWORD
     )
@@ -981,7 +1017,6 @@ else:
     # alive before it is treated as ended, so wait_tree cannot hang on it forever.
     _EPERM_GRACE_S = 5.0
     _monotonic = time.monotonic
-    # The desktop's default-handler command for open_external().
     _OPENER: tuple[str, ...] = ("/usr/bin/open",) if sys.platform == "darwin" else ("xdg-open",)
     # The runtime-directory fallback's base, when TMPDIR/XDG_RUNTIME_DIR is unusable. A constant
     # (not tempfile.gettempdir(), read again) so tests can point it at tmp_path.
@@ -1308,8 +1343,6 @@ else:
                     result[pid] = started
             return result
 
-    # --- one running app: a flock and a FIFO in a private runtime directory ---------------------
-
     def _safe_name(name: str) -> str:
         """`name` as a file name: the Windows `Local\\...` names carry a backslash."""
         return re.sub(r"[^A-Za-z0-9._-]", "_", name)
@@ -1533,9 +1566,10 @@ def run(
     """Run a short command windowless and capture its UTF-8 output. Blocking: wrap in
     `asyncio.to_thread` from async code. `input`, when given, is written to its stdin;
     otherwise stdin is the null device. `env`, when given, goes to Popen as given; None
-    inherits the caller's environment, as today. Output is read as text, where a line ends
-    in `\\n` alone; with `keep_cr` it is read as bytes and decoded as UTF-8 with every `\\r`
-    kept (bytes that are not UTF-8 are replaced either way), and `input` goes in as UTF-8.
+    inherits the caller's environment. Output is read as text, where a line ends
+    in `\\n` alone, and bytes that are not UTF-8 are replaced; with `keep_cr` stdout is decoded
+    as UTF-8 with every `\\r` kept and each byte that is not UTF-8 as a lone surrogate
+    (`surrogateescape`), so a caller can tell, and `input` goes in as UTF-8.
 
     The command runs inside a kill-on-close Job like `spawn()`: git.exe is a wrapper whose
     grandchild inherits the pipes, so killing the launched pid alone would leave `timeout`
@@ -1574,6 +1608,8 @@ def run(
                     stdout, stderr = process.communicate(timeout=_DRAIN_S)
                 except subprocess.TimeoutExpired as late:
                     # Something outside the Job still holds a pipe: stop reading.
+                    if sys.platform == "win32":
+                        _end_pipe_threads(process)
                     for pipe in (process.stdout, process.stderr):
                         if pipe is not None:
                             with contextlib.suppress(OSError):
@@ -1585,15 +1621,34 @@ def run(
             except BaseException:
                 process.kill()  # a suspended pid that adopt() rejected would never exit
                 raise
-        return subprocess.CompletedProcess(
-            process.args, process.returncode, _utf8(stdout), _utf8(stderr)
-        )
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="surrogateescape")
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout, _utf8(stderr))
     finally:
         job.close()
 
 
 # How long `run()` goes on reading after a timeout ended its Job.
 _DRAIN_S = 5.0
+
+
+if sys.platform == "win32":
+
+    def _end_pipe_threads(process: subprocess.Popen[Any]) -> None:
+        """End the threads `communicate` left blocked on `process`'s pipes: closing a pipe waits
+        for the thread that is reading or writing it."""
+        for thread in [
+            value for value in vars(process).values() if isinstance(value, threading.Thread)
+        ]:
+            # The cancelled call raises in the thread, where the default hook prints a traceback.
+            cast(Any, thread)._invoke_excepthook = lambda *_: None
+            # Repeated, as a cancel finds nothing between two calls.
+            while thread.is_alive():
+                handle = _OpenThread(_THREAD_TERMINATE, False, thread.native_id)
+                if handle:
+                    _CancelSynchronousIo(handle)
+                    _CloseHandle(handle)
+                thread.join(0.01)
 
 
 def _utf8(data: str | bytes | None) -> Any:
@@ -1772,15 +1827,10 @@ def start_shell(command: str, *, cwd: str | os.PathLike[str], env: Mapping[str, 
 def _git_exe() -> Path:
     """Find native Git only in explicit absolute PATH directories, without a cwd fallback."""
     name = "git.exe" if sys.platform == "win32" else "git"
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        directory = Path(entry.strip('"') if sys.platform == "win32" else entry)
-        if not entry or not directory.is_absolute():
-            continue
-        try:
-            return resolve_exe(directory / name)
-        except OSError:
-            continue
-    raise FileNotFoundError("git executable not found in absolute PATH entries")
+    found = find_on_path(name, os.environ.get("PATH"))
+    if found is None:
+        raise FileNotFoundError("git executable not found in absolute PATH entries")
+    return found
 
 
 # Every `git()` child gets these options before its subcommand, so it reads the history the
@@ -2017,16 +2067,17 @@ def git(
     keep_cr: bool = False,
 ) -> str:
     """Run a git command: read-only, apart from the worktree service's `worktree add` and
-    `worktree remove`, the review services' `add`, `commit`, `merge --ff-only` and
-    `push`, the update service's `fetch` of one branch ref, `merge --no-edit`,
-    `merge --abort` and `merge --quit` (it clears a committed merge's stale marker, leaving
-    the index and the files as they are), the worktree cleanup's `commit-tree` and
-    `update-ref` of `refs/viki/archive/*` and of a swept branch, a restore's
+    `worktree remove`, the review services' `add`, `commit`, `merge --ff-only`, `push` and
+    `update-ref` of a pushed branch's remote-tracking copy, the update service's `fetch` of one
+    branch ref, `merge --no-edit`, `merge --abort` and `merge --quit` (it clears a committed
+    merge's stale marker, leaving the index and the files as they are), the worktree cleanup's
+    `commit-tree` and `update-ref` of `refs/viki/archive/*` and of a swept branch, a restore's
     `worktree add --no-checkout`, `read-tree` and `checkout-index`, the merge proof's
-    `merge-tree --write-tree` (it writes objects, never a ref or the worktree), and, when
-    `index` is given, a `read-tree`, `write-tree` or `add -A` into that private temporary
-    index. `--no-optional-locks` keeps git from taking
-    index.lock next to a live agent; `core.quotepath=off` keeps non-ASCII paths readable.
+    `merge-tree --write-tree` (it writes objects, never a ref or the worktree), the review
+    copy's `diff --output` into its own private folder, and, when `index` is given, a
+    `read-tree`, `write-tree`, `add -A` or `update-index --refresh` into that private temporary
+    index. `--no-optional-locks` keeps git from taking index.lock next to a live agent;
+    `core.quotepath=off` keeps non-ASCII paths readable.
 
     Every command reads the history the commit objects record, so a review shows the files a
     push sends and a merge proof judges the real parents: replace refs, the grafts file and the
@@ -2035,8 +2086,8 @@ def git(
     over any inherited value in any letter case). The child always gets an environment of its
     own, a copy of `os.environ` unless an option below changes it.
 
-    `keep_cr` reads the command's output with every `\\r` kept (`run`); the metadata and
-    settings reads of an untrusted read stay text.
+    `keep_cr` reads the command's output with every `\\r` kept and bytes that are not UTF-8 told
+    apart (`run`); the metadata and settings reads of an untrusted read stay text.
 
     `index`, when given, must be an absolute path: a relative one raises ValueError before any
     process starts. Its parent must be a fresh private folder holding nothing else, because the
@@ -2113,11 +2164,7 @@ def git(
                 keys = _setting_names(argv, cwd, env, timeout)
                 timeout = max(deadline - time.monotonic(), 0.0)
             argv += _filters_off(keys)
-        # `keep_cr` goes on only when asked, so a default call's `run` arguments stay as before.
-        if keep_cr:
-            done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env, keep_cr=True)
-        else:
-            done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env)
+        done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env, keep_cr=keep_cr)
     if done.returncode != 0:
         raise RuntimeError(f"git {args[0] if args else ''} failed: {done.stderr.strip()}")
     return done.stdout

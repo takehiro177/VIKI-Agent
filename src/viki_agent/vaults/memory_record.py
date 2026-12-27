@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Literal
 
+from viki_agent.one_line import is_one_line
+
 KINDS = frozenset({"owner", "assistant", "inference", "summary"})
 SCOPES = frozenset({"vault", "personal"})
 STATUSES = frozenset({"candidate", "approved", "retired"})
@@ -32,7 +34,7 @@ MAX_SOURCES = 16
 # The closing fence must sit within the first 20 lines: 11 fields, the marker's fence and its own.
 _HEAD_LINES = 20
 _MARKER = "viki_memory: 1"
-# The reader's own suffix rule (`vault.NOTE_SUFFIXES`), repeated to keep this module import-free.
+# The reader's own suffix rule (`vault.NOTE_SUFFIXES`), repeated to keep the reader out of here.
 _NOTE_SUFFIXES = frozenset({".md", ".markdown"})
 
 NOT_A_RECORD = "not_a_record"
@@ -180,7 +182,7 @@ def _fields(values: dict[str, str]) -> Fields:
     reviewed = _time(values["reviewed"]) if "reviewed" in values else None
     creator = values.get("creator")
     if creator is not None and not (
-        len(creator) <= 64 and creator.isprintable() and creator == creator.strip()
+        len(creator) <= 64 and is_one_line(creator) and creator == creator.strip()
     ):
         raise _Refusal("bad_value")
     sources = _sources(values["sources"]) if "sources" in values else ()
@@ -266,7 +268,7 @@ def _is_note_ref(ref: str) -> bool:
     parts = ref.split("/")
     return (
         1 <= len(ref) <= 512
-        and ref.isprintable()
+        and is_one_line(ref)
         and "\\" not in ref
         and ":" not in ref
         and all(part not in {"", ".", ".."} for part in parts)

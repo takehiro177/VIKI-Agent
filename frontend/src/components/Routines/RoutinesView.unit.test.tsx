@@ -135,7 +135,6 @@ const names = () =>
   Array.from(document.querySelectorAll(".routines-row-name")).map((el) => el.textContent);
 const WITH_CARD = { s1: { cards: [{}] } } as unknown as RoutinesViewProps["sessions"];
 
-/** Opens the create editor and makes it dirty. */
 async function dirtyEditor() {
   await click(screen.getByRole("button", { name: t("routines.new") }));
   await flush();
@@ -337,6 +336,17 @@ describe("RoutinesView", () => {
     expect(within(rows[1] as HTMLElement).getByText(t("routines.next_none"))).toBeTruthy();
     expect(within(rows[1] as HTMLElement).queryByText(t("routines.attention.chip"))).toBeNull();
     expect(document.querySelector("i")).toBeNull();
+  });
+
+  test("opening the selected routine from outside leaves the form for its detail", () => {
+    const { view, all } = setup(snap([item()]), { selectedId: "r1", visit: 1 });
+    const form = () => document.querySelector(".routine-editor form");
+    fireEvent.click(screen.getByRole("button", { name: "New routine" }));
+    expect(form()).toBeTruthy();
+    view.rerender(<RoutinesView {...all} />);
+    expect(form()).toBeTruthy();
+    view.rerender(<RoutinesView {...all} visit={2} />);
+    expect(form()).toBeNull();
   });
 
   test("groups attention and supplied occurrences, preserving order and keeping archived last", () => {

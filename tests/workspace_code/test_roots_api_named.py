@@ -20,13 +20,15 @@ from tests.workspace_code.test_code_api import ORIGIN
 from tests.workspace_code.test_code_git import _git
 from tests.workspace_code.test_roots_api import AUTH, _no_store, _refused, post
 from tests.workspace_code.test_worktree_home_cleanup import OWNER, Home, _home, _insert
+from tests.workspace_code.test_worktree_sweep import baseline, change_settings
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
 )
-from viki_agent.code import worktrees
+from viki_agent.code import worktree_archive, worktrees
 from viki_agent.code.projects import ProjectError
 from viki_agent.code.roots_api import root_routes
+from viki_agent.session import now_iso
 
 WORKTREES = "/api/v2/worktrees"
 Place = Callable[[str], tuple[Path, Path] | None]
@@ -104,9 +106,6 @@ def _done(client: TestClient, worktree_id: str, fields: dict[str, Any] | None = 
     return post(client, f"{WORKTREES}/{worktree_id}/done", {} if fields is None else fields)
 
 
-# --- New worktree -------------------------------------------------------------------------
-
-
 @needs_git
 def test_new_worktree_is_made_in_the_work_home_as_the_windows_own(tmp_path: Path) -> None:
     home = _home(tmp_path)
@@ -156,7 +155,7 @@ def test_a_branch_only_body_is_invalid_once_the_work_home_is_wired(tmp_path: Pat
     _refused(response, 400, "invalid_body")
     assert places.asked == []
     _untouched(home)
-    assert not home.rig.area.exists()  # no tree in the private area either
+    assert not home.rig.area.exists()
 
 
 @needs_git
@@ -216,9 +215,10 @@ def test_the_space_check_runs_after_the_request_is_checked(tmp_path: Path) -> No
         ("invalid_name", 400, {"name": "Bad Name"}, False),
         ("invalid_branch", 400, {"name": "ok", "branch": "bad branch"}, False),
         ("invalid_purpose", 400, {"name": "ok", "purpose": "two\nlines"}, False),
+        ("invalid_base", 400, {"name": "ok", "base": "fix/#12"}, False),
         ("ref_not_found", 404, {"name": "ok", "base": "no-such-branch"}, True),
     ],
-    ids=["name", "branch", "purpose", "base"],
+    ids=["name", "branch", "purpose", "base-name", "base"],
 )
 def test_a_refused_field_makes_nothing_and_says_its_own_code(
     tmp_path: Path, code: str, status: int, fields: dict[str, Any], placed: bool
@@ -314,9 +314,6 @@ async def test_create_named_refuses_an_origin_and_owner_that_do_not_match(
     _untouched(home)
 
 
-# --- done ---------------------------------------------------------------------------------
-
-
 @needs_git
 def test_done_removes_a_finished_tree_and_answers_its_decision(tmp_path: Path) -> None:
     home = _home(tmp_path)
@@ -336,7 +333,7 @@ def test_done_removes_a_finished_tree_and_answers_its_decision(tmp_path: Path) -
 
 
 @needs_git
-@pytest.mark.parametrize("kept", ["pinned", "unknown"])
+@pytest.mark.parametrize("kept", ["pinned", "adopted"])
 def test_done_answers_a_kept_reason_under_its_own_code(tmp_path: Path, kept: str) -> None:
     home = _home(tmp_path)
     with TestClient(_app(home, _places(home))) as client:
@@ -344,15 +341,56 @@ def test_done_answers_a_kept_reason_under_its_own_code(tmp_path: Path, kept: str
             worktree_id = _create(client, home, name="fix-login")["worktree_id"]
             home.rig.store.set_worktree_detail(worktree_id, pinned=True)
             tree = home.folder / "fix-login"
-        else:  # an adopted tree: no sweep manages it
+        else:
             tree = tmp_path / "adopted" / "tree"
             tree.mkdir(parents=True)
             worktree_id = _insert(home.rig, tree, "tree", "adopted")
         response = _done(client, worktree_id)
 
     error = _refused(response, 409, kept, None)
-    assert error["message"] != "Couldn't complete the operation. Try again."
+    assert (
+        error["message"]
+        == {
+            "pinned": "This worktree is pinned to keep. Unpin it first.",
+            "adopted": (
+                "You adopted this worktree, so VIKI Agent doesn't clean it up. Remove it instead."
+            ),
+        }[kept]
+    )
     assert tree.is_dir() and home.rig.state(worktree_id) == "ready"
+
+
+@needs_git
+def test_done_after_a_git_settings_change_answers_the_code_the_window_confirms(
+    tmp_path: Path,
+) -> None:
+    home = _home(tmp_path)
+    with TestClient(_app(home, _places(home))) as client:
+        worktree_id = _create(client, home, name="fix-login")["worktree_id"]
+        baseline(home.rig)
+        change_settings(home.rig.repo)
+        response = _done(client, worktree_id)
+
+    _refused(response, 409, "git_settings_changed")
+    assert home.rig.state(worktree_id) == "ready"
+
+
+@needs_git
+def test_the_list_marks_a_kept_worktree_whose_work_is_in_an_archive(tmp_path: Path) -> None:
+    home = _home(tmp_path)
+    with TestClient(_app(home, _places(home))) as client:
+        ids = [_create(client, home, name=name)["worktree_id"] for name in ("a", "b", "c")]
+        for worktree_id in ids[:2]:
+            home.rig.store.update_worktree_state(worktree_id, "ready", "kept", now_iso())
+        for worktree_id in (ids[0], ids[2]):
+            _git(home.rig.repo, "update-ref", worktree_archive.PREFIX + worktree_id, "HEAD")
+        rows = _no_store(client.get(WORKTREES, headers=AUTH), 200)["worktrees"]
+
+    assert {row["worktree_id"]: row.get("has_archive") for row in rows} == {
+        ids[0]: True,
+        ids[1]: None,
+        ids[2]: None,
+    }
 
 
 @needs_git

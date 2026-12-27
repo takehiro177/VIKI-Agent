@@ -31,9 +31,15 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from viki_agent.automation.brief import Goal, VaultFacts, read_goals, read_vault_facts
+from viki_agent.automation.brief import (
+    MAX_ACTED_TASKS,
+    Goal,
+    VaultFacts,
+    read_goals,
+    read_vault_facts,
+)
 from viki_agent.automation.kanban import Card, KanbanRead, read_kanban
-from viki_agent.automation.routines import parse_stamp
+from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.decision_loop import (
     action_registry,
     contracts,
@@ -58,19 +64,16 @@ from viki_agent.vaults.vault import ScanResult, VaultError, VaultService
 from viki_agent.workspaces import WorkspaceService
 
 if TYPE_CHECKING:
-    # Only for the type hint, as `vault_watch` holds it.
     from viki_agent.decision_loop.changes import Held
     from viki_agent.decision_loop.picture import Picture
 
 _ROUTINE_SOON_WORD = "soon"
 _ROUTINE_LATER_WORD = "later"
 _SKILL_NAME_CHARS = 64  # the longest skill name `native_assets` admits with `SKILL_NAME`
-# How long a card in each stale status sits unchanged before it reads stale.
 _STALE_AFTER: Mapping[str, timedelta] = {
     "working": contracts.CARD_STALE_WORKING,
     "todo": contracts.CARD_STALE_TODO,
 }
-# A card's status as the user reads it (`words["status"]`).
 _STATUS_WORDS: Mapping[str, str] = {
     "blocked": "blocked",
     "review": "ready for review",
@@ -112,6 +115,10 @@ class Observation:
     scan failed, and None when `gather` was not asked to read it or outside a vault workspace.
     `open_cards` maps each open Kanban card item's key to its type (one of `contracts.CARDS`);
     `gather` leaves it empty and its caller fills it, for `kanban_keep` and the card selection.
+    `answered` holds the keys of the items the user answered or VIKI set done, and `started` the
+    keys a stored mission holds: such an item shows no more, so `detect` lists it beside a kind's
+    cap and not within it (`contracts.within_cap`). `gather` leaves both empty and its caller
+    fills them.
     `policy` is the vault's policy as its registration holds it at this cycle
     (`WorkspaceService.get`; an unstored `VIKI_VAULT` vault keeps its own), None outside a vault
     workspace or when it could not be read (no vault change, no work); `gather` sets it on every
@@ -122,16 +129,17 @@ class Observation:
     Both are None otherwise. `decisions` is the vault's decision notes
     (`DecisionNotesReader.read`) once that read has run; `gather`, given a `decision_notes` reader,
     leaves it as `read_decisions` in the same way, whatever the vault's policy, for the engine to
-    run while Decisions is on. `code` is the engine's code-folder read
-    (`CodeHost.read`); `gather` leaves it None. `checks` is the engine's saved-check read
-    (`CheckHost.read`); `gather` leaves it None. `inbox_listed` is the vault's `00-inbox` captures
-    as (ref, modified stamp) pairs, the population and stamps `CaptureService.list` shows: `gather`
-    takes them from the shared scan (no further read) once it succeeded, and leaves them empty
-    otherwise. `inbox` is the engine's inbox-host read (`InboxHost.read`); `gather` leaves it None.
-    `picture` is the engine's picture of the pass (`picture.build_picture`), set just before
-    `detect`; `gather` leaves it None, and so does a picture that failed. `notes` holds all
-    vault-relative note refs from a complete scan, or None when the listing is partial, failed or
-    absent."""
+    run while Decisions is on. `code` is the engine's code-folder read (`CodeHost.read`); `gather`
+    leaves it None. `checks` is the engine's saved-check read (`CheckHost.read`); `gather` leaves
+    it None. `inbox_listed` is the vault's `00-inbox` captures as (ref, modified stamp) pairs, the
+    population and stamps `CaptureService.list` shows: `gather` takes them from the shared scan
+    (no further read) once it succeeded, and leaves them empty otherwise. `gather` leaves
+    `read_goals`, `brief.read_goals` over the shared scan, for the engine to run with the goals it
+    read last; None when that scan failed, or once it has run. `inbox` is the engine's
+    inbox-host read (`InboxHost.read`); `gather` leaves it None. `picture` is the engine's picture
+    of the pass (`picture.build_picture`), set just before `detect`; `gather` leaves it None, and so
+    does a picture that failed. `notes` holds all vault-relative note refs from a complete scan,
+    or None when the listing is partial, failed or absent."""
 
     scope: str
     kind: str
@@ -147,6 +155,8 @@ class Observation:
     skills: tuple[improve.SkillWords, ...] = ()
     kanban: KanbanRead | None = None
     open_cards: Mapping[str, str] = field(default_factory=dict)
+    answered: frozenset[str] = frozenset()
+    started: frozenset[str] = frozenset()
     policy: str | None = "ordinary"
     look: contracts.VaultLook | None = None
     read_look: Callable[[], contracts.VaultLook] | None = field(
@@ -161,6 +171,9 @@ class Observation:
     inbox_listed: tuple[tuple[str, str], ...] = ()
     inbox: contracts.InboxLook | None = None
     picture: Picture | None = None
+    read_goals: Callable[[Sequence[Goal]], tuple[Goal, ...]] | None = field(
+        default=None, compare=False, repr=False
+    )
     notes: frozenset[str] | None = None
 
 
@@ -198,17 +211,17 @@ def gather(
     decision_notes: Callable[[str], contracts.DecisionNotes] | None = None,
 ) -> Observation:
     """This cycle's `Observation`. Blocking reads go only through `reader` (one scan shared by
-    `read_vault_facts`, `read_goals`, Kanban and the deferred change and Look reads)
-    and `decisions.inbox`, for a vault workspace that is not
-    chat-only (the earlier engine's own gate); a "folder" or chat-only workspace gets neither,
-    same as the earlier engine. `catalog` (`NativeAssetInspector.inspect`, None without one) is
-    read once, for the vault's own skills (`Observation.skills`, each tokenized here through
-    `improve.skill_words`), only in such a vault cycle whose `page` reports `suggest` (a
-    vault chat in view whose last turn finished). Never raises: a failure anywhere is recorded
-    in `failures` and leaves that part empty instead -- a failed shared scan leaves `goals`
-    empty and no vault-change read, so it appends both
-    "goals_unknown" and "changes_unknown"; a catalog that raises leaves no skills and appends
-    "skills_unknown", and a partial one keeps the skills it read and appends
+    `read_vault_facts`, Kanban and the goals', vault-change and Look reads it leaves to run,
+    `Observation.read_goals`, `read_changes` and `read_look`) and `decisions.inbox`, for a vault
+    workspace that is not chat-only (the earlier engine's own gate); a "folder" or chat-only
+    workspace gets neither, same as the earlier engine. `catalog` (`NativeAssetInspector.inspect`,
+    None without one) is read once, for the vault's own skills (`Observation.skills`, each tokenized
+    here through `improve.skill_words`), only in such a vault cycle whose `page` reports `suggest`
+    (a vault chat in view whose last turn finished). Never raises: a failure anywhere is recorded in
+    `failures` and leaves that part empty instead -- a failed shared scan leaves no goals' and no
+    vault-change read, so it appends both "goals_unknown" and "changes_unknown"; a catalog that
+    raises leaves no skills and appends "skills_unknown", and a partial one keeps the skills it read
+    and appends
     "skills_partial". With `kanban`, the same vault cycle reads Kanban over the shared
     scan (`read_kanban`: at most four bounded `metadata` calls, no full read) and appends
     "kanban_partial" when that listing is incomplete or a card went unread; a failed shared scan
@@ -234,7 +247,7 @@ def gather(
         )
 
     vault: VaultFacts | None = None
-    goals: tuple[Goal, ...] = ()
+    pending_goals: Callable[[Sequence[Goal]], tuple[Goal, ...]] | None = None
     approvals: tuple[Mapping[str, Any], ...] = ()
     pending: Callable[[Held | None], VaultChanges] | None = None
     skills: tuple[improve.SkillWords, ...] = ()
@@ -268,7 +281,7 @@ def gather(
             if not scan.partial:
                 notes = frozenset(entry.ref for entry in scan.entries)
             inbox_listed = _inbox_listing(scan)
-            goals = read_goals(reader, scope, scan)
+            pending_goals = functools.partial(read_goals, reader, scope, scan)
             ticked = vault.tasks.ticked
             pending = functools.partial(read_changes, reader, scope, scan, today, ticked)
             if kanban:
@@ -300,7 +313,7 @@ def gather(
         scope,
         kind,
         vault,
-        goals,
+        (),
         approvals,
         page,
         tuple(failures),
@@ -312,6 +325,7 @@ def gather(
         read_look=pending_look,
         read_decisions=pending_decisions,
         inbox_listed=inbox_listed,
+        read_goals=pending_goals,
         notes=notes,
     )
 
@@ -395,6 +409,8 @@ def detect(
     read; `improve.skill_suggest` only tokenizes the chat's title, intersecting it with the
     skills' own tokens `gather` already built."""
     candidates: list[contracts.Candidate] = []
+    # Only the kinds VIKI starts once a key: a due task keeps its place while its chat runs.
+    settled = obs.answered | obs.started
     if settings.watch_approvals:
         approvals = _approvals(obs)
         if approvals is not None:
@@ -425,17 +441,21 @@ def detect(
     if settings.watch_decisions and obs.decisions is not None:
         candidates.extend(looks.decision_candidates(obs.decisions, obs.scope, now))
     if settings.grant_look != "off" and obs.code is not None:
-        candidates.extend(looks.code_candidates(obs.code, obs.scope, now))
+        candidates.extend(looks.code_candidates(obs.code, obs.scope, now, settled))
     if settings.grant_project_plan != "off" and "prepare" in POLICY_WORK.get(obs.policy or "", ()):
-        candidates.extend(project_plans.stalled_projects(obs.goals, obs.scope, now, settings))
+        candidates.extend(
+            project_plans.stalled_projects(obs.goals, obs.scope, now, settings, settled)
+        )
         if settings.watch_tasks and obs.vault is not None:
             candidates.extend(
-                project_plans.overdue_tasks(obs.vault.tasks, obs.scope, now.date(), settings)
+                project_plans.overdue_tasks(
+                    obs.vault.tasks, obs.scope, now.date(), settings, settled
+                )
             )
     if settings.grant_prepare != "off" and "prepare" in POLICY_WORK.get(obs.policy or "", ()):
         candidates.extend(message_drafts.offers(obs.page, obs.scope, settings.launcher_session))
     if settings.grant_check != "off" and obs.checks is not None:
-        candidates.extend(saved_checks.candidates(obs.checks, obs.scope))
+        candidates.extend(saved_checks.candidates(obs.checks, obs.scope, obs.answered))
     if (
         settings.grant_inbox_triage != "off"
         and settings.watch_inbox
@@ -484,10 +504,14 @@ def kanban_keep(obs: Observation) -> frozenset[str]:
     if kanban is None:
         return frozenset()
     if kanban.complete:
-        unread = {contracts.item_key(t, ref) for ref in kanban.unread for t in contracts.CARDS}
-        return frozenset(key for key in obs.open_cards if key in unread)
+        return unread_cards(kanban) & obs.open_cards.keys()
     read = {contracts.item_key(t, card.ref) for card in kanban.cards for t in contracts.CARDS}
     return frozenset(key for key in obs.open_cards if key not in read)
+
+
+def unread_cards(kanban: KanbanRead) -> frozenset[str]:
+    """The item keys of the cards `kanban` lists and could not read, whichever type they had."""
+    return frozenset(contracts.item_key(t, ref) for ref in kanban.unread for t in contracts.CARDS)
 
 
 def _approvals(obs: Observation) -> contracts.Candidate | None:
@@ -536,9 +560,10 @@ def _approvals(obs: Observation) -> contracts.Candidate | None:
 
 
 def _tasks_due(obs: Observation, now: datetime) -> list[contracts.Candidate]:
-    """One `Candidate` per kept task, all sharing the same aggregate `rules_evidence` (the
-    judgement is topic-wide, same as the earlier engine). `facts`: "workspace_id", "overdue"
-    (this task's own), "line_kind" and "session" (the picture's task key).
+    """One `Candidate` per task Decision acts on, the first `MAX_ACTED_TASKS` and the answered ones
+    beside them, all sharing the same aggregate `rules_evidence`
+    (the judgement is topic-wide). `facts`: "workspace_id", "overdue" (this task's own), "line_kind"
+    and "session" (the picture's task key), and "partial" while some task lists were not read.
     `words`: "due" and "deadline" (the same word:
     `due_words` without its "due " prefix, since `templates._what`/`_why` both prepend their own
     "due"/"is due ")."""
@@ -552,14 +577,17 @@ def _tasks_due(obs: Observation, now: datetime) -> list[contracts.Candidate]:
     if not rules.present("tasks_due", rules_evidence):
         return []
     today = now.date()
+    unread = {"partial": True} if tasks.partial else {}
     built: list[contracts.Candidate] = []
-    for item in tasks.items:
+    for item in (*tasks.items, *tasks.more):
         due_word = words.due_words(item.due, now).removeprefix("due ")
         deadline = datetime.combine(item.due, time.max, tzinfo=now.tzinfo)
         evidence = (contracts.Evidence(item.ref, item.text, False, item.tags),)
         built.append(
             contracts.Candidate(
-                item_key=contracts.item_key("tasks_due", item.ref, item.text),
+                item_key=contracts.item_key(
+                    "tasks_due", item.ref, f"{item.due.isoformat()} {item.text}"
+                ),
                 type="tasks_due",
                 title=item.text,
                 facts={
@@ -567,6 +595,7 @@ def _tasks_due(obs: Observation, now: datetime) -> list[contracts.Candidate]:
                     "overdue": item.due < today,
                     "line_kind": "task",
                     "session": f"{item.ref}:{item.line}",
+                    **unread,
                 },
                 words={"due": due_word, "deadline": due_word},
                 evidence=evidence,
@@ -579,12 +608,14 @@ def _tasks_due(obs: Observation, now: datetime) -> list[contracts.Candidate]:
                 work_allowed=("prepare", "run"),
             )
         )
-    return built
+    return contracts.within_cap(built, MAX_ACTED_TASKS, obs.answered)
 
 
 def _agent_runs(obs: Observation) -> contracts.Candidate | None:
     """`facts`: "workspace_id", "working", "review" (booleans; the counts live in
-    `rules_evidence` for `rules.decide`). Already shown wherever the page counts runs."""
+    `rules_evidence` for `rules.decide`). Already shown wherever the page counts runs. Runs to
+    review and runs only at work have a key each, so an answer to the first is over once none
+    waits for review, even while another chat works."""
     page = obs.page
     if page is None:
         return None
@@ -596,7 +627,9 @@ def _agent_runs(obs: Observation) -> contracts.Candidate | None:
         return None
     title = words.type_words("agent_runs")
     return contracts.Candidate(
-        item_key=contracts.item_key("agent_runs", obs.scope),
+        item_key=contracts.item_key(
+            "agent_runs", obs.scope, *(() if page.runs_review > 0 else ("working",))
+        ),
         type="agent_runs",
         title=title,
         facts={
@@ -679,7 +712,8 @@ def _uncommitted(obs: Observation) -> contracts.Candidate | None:
 
 
 def _routine(obs: Observation, now: datetime) -> contracts.Candidate | None:
-    """`facts`: "workspace_id", "routine_id" (opens it), "paused"; `words`: "next_run" - "soon"
+    """Keyed by the routine and its run, so an answer covers that run alone. `facts`:
+    "workspace_id", "routine_id" (opens it), "paused"; `words`: "next_run" - "soon"
     within `rules.ROUTINE_SOON` of `now`, else "later" (the same threshold the rules read, so the
     word never disagrees with the verdict)."""
     page = obs.page
@@ -695,7 +729,7 @@ def _routine(obs: Observation, now: datetime) -> contracts.Candidate | None:
     soon = page.next_run - now <= rules.ROUTINE_SOON
     title = words.type_words("routine")
     return contracts.Candidate(
-        item_key=contracts.item_key("routine", obs.scope),
+        item_key=contracts.item_key("routine", obs.scope, page.routine_id, stamp(page.next_run)),
         type="routine",
         title=title,
         facts={
@@ -760,7 +794,7 @@ def _cards(obs: Observation, now: datetime) -> list[contracts.Candidate]:
     type, the kept items (`kanban_keep`) of that type count against its cap first, so a
     listed card that comes back unread never loses its place; the qualifying cards whose items
     are open come next, then the rest, both in Kanban order, so an open card stays chosen over a
-    new one that sorts before it."""
+    new one that sorts before it. A card whose item the user answered takes no place."""
     assert obs.kanban is not None
     kept = kanban_keep(obs)
     chosen: list[contracts.Candidate] = []
@@ -772,7 +806,7 @@ def _cards(obs: Observation, now: datetime) -> list[contracts.Candidate]:
             if _qualifies(card, card_type, now)
         ]
         found.sort(key=lambda candidate: candidate.item_key not in obs.open_cards)  # stable
-        chosen.extend(found[:room])
+        chosen.extend(contracts.within_cap(found, room, obs.answered))
     return chosen
 
 

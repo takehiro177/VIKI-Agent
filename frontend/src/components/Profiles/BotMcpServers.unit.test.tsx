@@ -131,7 +131,7 @@ type Props = Omit<Parameters<typeof BotMcpServers>[0], "team" | "refresh">;
 
 function WithRoster(props: Props) {
   const [reload, setReload] = useState(0);
-  const team = useBotRows(props.bots, `${props.profileId}:${props.workspaceId}:${reload}`, "clear");
+  const team = useBotRows(props.bots, reload, `${props.profileId}:${props.workspaceId}`);
   return <BotMcpServers {...props} team={team} refresh={() => setReload((n) => n + 1)} />;
 }
 
@@ -321,7 +321,6 @@ describe("BotMcpServers changes", () => {
     await show({ mcpOff });
     fireEvent.click(sw(GROUP));
     await settle();
-    // The visible text and the live region's.
     expect(screen.getAllByText("Saving…")).toHaveLength(2);
   });
 
@@ -690,6 +689,56 @@ describe("BotMcpServers reading", () => {
     expect(mcpServersApi.reconnect).toHaveBeenCalledWith(CHAT, "b-auth");
   });
 
+  it("reconnects one server at a time, a failed one included", async () => {
+    const names = ["a-auth", "b-auth", "c-auth", "d-auth"];
+    let open = 0;
+    let most = 0;
+    const mcpServersApi = fakeMcp();
+    mcpServersApi.reconnect.mockImplementation(async (_session: string, name: string) => {
+      most = Math.max(most, ++open);
+      await Promise.resolve();
+      open -= 1;
+      if (name === "b-auth") throw new Error("still signed out");
+    });
+    await show({
+      inventoryApi: fakeInventory(names.map((name) => server(name, "needs-auth"))),
+      mcpServersApi,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await settle();
+    expect(mcpServersApi.reconnect.mock.calls.map((call) => call[1])).toEqual(names);
+    expect(most).toBe(1);
+  });
+
+  it("checks the Bot's new main chat after another window replaced it", async () => {
+    const bots = fakeBots();
+    const inventoryApi = fakeInventory();
+    await show({ bots, inventoryApi, renderOwn: () => <input aria-label="Half typed" /> });
+    const typed = screen.getByRole("textbox", { name: "Half typed" });
+    fireEvent.change(typed, { target: { value: "npx -y half" } });
+    bots.list.mockResolvedValue({
+      bots: [bot({ chat_session_id: OTHER_CHAT })],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await settle();
+    expect(inventoryApi.get.mock.calls.map((call) => call[0])).toEqual([CHAT, OTHER_CHAT]);
+    expect(screen.getByRole("textbox", { name: "Half typed" })).toBe(typed); // never unmounted
+    expect(screen.getByRole("button", { name: "Check again" }).hasAttribute("disabled")).toBe(
+      false,
+    );
+  });
+
+  it("asks the chat it knows when the Bot cannot be read again", async () => {
+    const bots = fakeBots();
+    const inventoryApi = fakeInventory();
+    await show({ bots, inventoryApi });
+    bots.list.mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await settle();
+    expect(inventoryApi.get.mock.calls.map((call) => call[0])).toEqual([CHAT, CHAT]);
+  });
+
   it("retries one failed row with its own reconnect", async () => {
     const inventoryApi = fakeInventory([server("a-ok"), server("c-fail", "failed")]);
     const mcpServersApi = fakeMcp();
@@ -771,7 +820,7 @@ describe("BotMcpServers sign-in steps", () => {
 });
 
 describe("BotMcpServers renderOwn", () => {
-  it("hands the live servers and one Check again to the own-server list", async () => {
+  it("hands the live servers to the own-server list", async () => {
     let seen: BotMcpLive | null = null;
     const inventoryApi = fakeInventory([server("alpha"), server("viki_mine")]);
     await show({
@@ -786,9 +835,6 @@ describe("BotMcpServers renderOwn", () => {
     const live = seen as BotMcpLive | null;
     expect(live?.servers?.map((row) => row.name)).toEqual(["alpha", "viki_mine"]);
     expect(live?.checking).toBe(false);
-    await act(async () => live?.checkAgain());
-    await settle();
-    expect(inventoryApi.get).toHaveBeenCalledTimes(2);
   });
 
   it("hands over null servers when no chat was read", async () => {

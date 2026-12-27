@@ -21,7 +21,6 @@ import { enterHandsFree, registerVoiceBrowser, spokenOf, strip, toggle } from ".
 
 const open = registerVoiceBrowser();
 
-/** A pressed mic: a capture is open. */
 function waitForOpenMic(page: Page): Promise<unknown> {
   return page.waitForFunction(
     () => document.querySelector(".voice-mic")?.getAttribute("aria-pressed") === "true",
@@ -88,7 +87,6 @@ describe("a spoken reply", () => {
       expect(spoken.map((entry) => entry.text).join(" ")).toContain("Never edit");
       for (const entry of spoken) expect(entry.voice).toBe("fake-zira");
 
-      // The end of the speech re-arms the mic: a new capture records.
       await finishSpeaking(page);
       await waitForOpenMic(page);
       await waitForText(page, ".voice-provisional", "partial-");
@@ -144,7 +142,6 @@ describe("a permission card", () => {
       );
       expect(approvals).toHaveLength(1);
 
-      // The first Esc leaves the mode and leaves the turn (and its card) running.
       await page.keyboard.press("Escape");
       await waitForCount(page, strip, 0);
       expect(await toggle(page).getAttribute("aria-pressed")).toBe("false");

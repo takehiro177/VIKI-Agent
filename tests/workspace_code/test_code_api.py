@@ -105,12 +105,9 @@ def _error(response: Any, status: int, code: str, env: Env) -> None:
     assert list(body) == ["error"] and set(body["error"]) == {"code", "message"}
     assert body["error"]["code"] == code
     assert body["error"]["message"]
-    # No answer names the folder, its parent or its location.
     assert ROOT_NAME not in response.text and str(env.root.parent) not in response.text
     assert response.content.isascii()
 
-
-# --- Bearer, Origin, UUID, query keys ---------------------------------------------------------
 
 ROUTES = ("tree", "file?path=a.txt", "search?q=a", "changes", "diff?path=a.txt")
 
@@ -185,9 +182,6 @@ def test_an_over_size_query_is_400_before_decoding(tmp_path: Path) -> None:
         for route, key in (("tree", "path"), ("file", "path"), ("search", "q")):
             query = f"?{key}=" + "a" * MAX_QUERY_BYTES
             _error(client.get(env.url(route) + query, headers=AUTH), 400, "invalid_query", env)
-
-
-# --- one test per status code of the table ---------------------------------------------------
 
 
 def test_400_invalid_path(tmp_path: Path) -> None:
@@ -316,7 +310,6 @@ async def test_429_overloaded_when_four_requests_are_running(
         assert all(r.status_code == 200 for r in await asyncio.gather(*calls))
         await asyncio.sleep(0)
         assert not workers
-        # The permits came back.
         assert (await client.get(env.url("tree"), headers=AUTH)).status_code == 200
 
 
@@ -339,9 +332,6 @@ def test_503_unavailable_and_any_unmapped_code(
     with TestClient(env.app()) as client:
         response = client.get(env.url("tree"), headers=AUTH)
     _error(response, 503, code, env)
-
-
-# --- the five success bodies -------------------------------------------------------------------
 
 
 def test_tree_lists_a_directory_and_an_empty_or_absent_path_is_the_root(tmp_path: Path) -> None:

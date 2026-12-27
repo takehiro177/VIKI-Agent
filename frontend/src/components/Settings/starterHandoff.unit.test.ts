@@ -10,7 +10,7 @@ const ADD: StarterItem = {
   path: ".claude/skills/example/SKILL.md",
   action: "add",
   diff: null,
-  text: "# Example\nA new skill.",
+  text: "# Example\nA new skill.\n",
 };
 const REPLACE: StarterItem = {
   path: "system/log.md",

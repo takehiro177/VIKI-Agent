@@ -9,11 +9,13 @@
  * The collapsed row shows the counts as one line, leaving out every kind at zero. A chat line
  * draws its live state with `StateMark`; its title comes from `chatTitle` (the app's own session
  * labels), every other line's from the line itself. `open_chat` goes to `onOpenChat`, any other
- * action to `onOpenAction`; with no `onOpenAction`, such a line has no button. Durations count
+ * action to `onOpenAction`, whose refusal shows under the lines; with no `onOpenAction`, such a
+ * line has no button. Durations count
  * from a line's `since` to `picture.at`, so the lines describe the picture as it was taken; the
  * open row says "As of …" with that time. `now` only decides which stamps are today (clock time)
  * and which are older (a short date), so a test can pin it.
  */
+import { useState } from "react";
 import type {
   ItemAction,
   PageView,
@@ -35,7 +37,7 @@ export interface SeesRowProps {
   /** A chat line's title, from the app's own session labels. */
   chatTitle?: (id: string) => string;
   onOpenChat: (sessionId: string) => void;
-  onOpenAction?: (action: ItemAction) => void;
+  onOpenAction?: (action: ItemAction) => string | null;
   now?: number;
 }
 
@@ -52,7 +54,6 @@ function duration(since: string, nowMs: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-/** The catalog's plural form for a number: "one" for 1, else "other". */
 const form = (n: number | null): "one" | "other" => (n === 1 ? "one" : "other");
 
 /** The flag line's words for one line, with its duration or percent when it has one. */
@@ -135,7 +136,6 @@ function lineTitle(line: PictureLineView, chatTitle?: (id: string) => string): s
   return line.title;
 }
 
-/** "4 chats · 2 worktrees · …", zero kinds left out, "1 chat" singular. */
 function countsLine(counts: Record<PictureCount, number>): string {
   return PICTURE_COUNTS.filter((kind) => counts[kind] > 0)
     .map((kind) =>
@@ -156,6 +156,7 @@ export function SeesRow({
   now = Date.now(),
 }: SeesRowProps) {
   const [open, toggle] = useRowOpen(false, openProp, onToggleProp);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const picture = page.picture;
   const seen = picture !== null && picture.state === "seen";
   // Durations describe the picture as taken, so they count to `picture.at`, not the browser clock.
@@ -177,8 +178,10 @@ export function SeesRow({
   }
 
   function openLine(line: PictureLineView, action: ItemAction): void {
-    if (action.type === "open_chat") onOpenChat(action.session_id ?? line.key);
-    else onOpenAction?.(action);
+    if (action.type === "open_chat") {
+      setRefusal(null);
+      onOpenChat(action.session_id ?? line.key);
+    } else setRefusal(onOpenAction?.(action) ?? null);
   }
 
   return (
@@ -192,6 +195,9 @@ export function SeesRow({
     >
       {asOf ? <p className="dloop-hint">{tf("decision_page.sees.as_of", { time: asOf })}</p> : null}
       {message !== null ? <p className="dloop-hint">{message}</p> : null}
+      {seen && picture.tasks_partial ? (
+        <p className="dloop-hint">{t("decision_page.sees.tasks_partial")}</p>
+      ) : null}
       {seen && picture.lines.length > 0 ? (
         <ul className="dloop-sees-lines" aria-label={t("decision_page.sees.lines")}>
           {picture.lines.map((line) => {
@@ -231,6 +237,11 @@ export function SeesRow({
             );
           })}
         </ul>
+      ) : null}
+      {refusal ? (
+        <p className="dloop-error" role="alert">
+          {refusal}
+        </p>
       ) : null}
       {seen && !picture.chats ? (
         <p className="dloop-hint">{t("decision_page.sees.chats_off")}</p>

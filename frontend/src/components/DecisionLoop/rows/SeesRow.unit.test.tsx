@@ -97,6 +97,15 @@ describe("SeesRow", () => {
     );
   });
 
+  test("the open row says when some task lists were not read", () => {
+    const words = "Some task lists were not read, so some due tasks may be missing here.";
+    setup(picture(), { open: true });
+    expect(screen.queryByText(words)).toBeNull();
+    cleanup();
+    setup(picture({ tasks_partial: true }), { open: true });
+    expect(screen.getByText(words)).toBeTruthy();
+  });
+
   test("a kind at zero is left out, and one is singular", () => {
     setup(picture({ counts: { ...picture().counts, chats: 1, terminals: 1, pulls: 1, tasks: 1 } }));
     expect(screen.getByRole("status").textContent).toBe(
@@ -130,7 +139,7 @@ describe("SeesRow", () => {
       ],
       [{ kind: "pull", flag: "changes_requested", number: 42 }, "#42: changes requested"],
       [{ kind: "worktree", flag: "conflict", count: 3 }, "3 files in conflict"],
-      [{ kind: "worktree", flag: "merged", number: 7 }, "Merged in #7, ready to clean"],
+      [{ kind: "worktree", flag: "merged", number: 7 }, "Merged in #7"],
       [
         { kind: "worktree", flag: "uncommitted", count: 4, since: minutesAgo(130) },
         "4 uncommitted changes for 2 hr",
@@ -366,4 +375,14 @@ describe("SeesRow", () => {
     expect(onOpenAction).toHaveBeenCalledWith(note);
     expect(onOpenChat).toHaveBeenCalledTimes(1);
   });
+});
+
+test("a line that cannot be opened says why, until a chat line is opened", () => {
+  setup(picture({ lines: [line({ kind: "card", key: "c", action: note }), line({})] }), {
+    onOpenAction: () => "That page isn't available here.",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open note" }));
+  expect(screen.getByRole("alert").textContent).toBe("That page isn't available here.");
+  fireEvent.click(screen.getByRole("button", { name: /^Open(?! note)/ }));
+  expect(screen.queryByRole("alert")).toBeNull();
 });

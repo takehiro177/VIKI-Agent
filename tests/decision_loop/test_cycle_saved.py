@@ -174,9 +174,6 @@ def newest_episode(episodes: DecisionLoopStore, of: Candidate) -> dict[str, Any]
     return dict(zip(("level", "timing", "work", "reason", "policy", "candidate"), row, strict=True))
 
 
-# ---- rules --------------------------------------------------------------------------------------
-
-
 def verdict(name: str, prefs: rules.Prefs | None = None) -> rules.Verdict:
     return rules.decide(name, {"kind": "chat"}, NOW, prefs or rules.Prefs())
 
@@ -218,9 +215,6 @@ def test_the_holds_stay_out_of_the_rendered_reasons() -> None:
     assert not set(rules.SAVED_HOLDS) & set(rules.REASONS)
 
 
-# ---- the cycle: shadow and unknown --------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("status", "reason"),
     [("shadow", "rules:saved_shadow"), ("retired", "rules:saved_unknown")],
@@ -234,7 +228,7 @@ async def test_a_held_saved_item_asks_no_judge_and_logs_silent(
     result = await cycle(episodes, item)  # every judge, live, shadow and trial, fails the test
     (done,) = result.committed
     assert (done.outcome.level, done.outcome.work, done.policy) == ("silent", "none", "rules")
-    assert (done.item.level, result.asked, result.loud, result.new_list) == ("silent", 0, 0, 0)
+    assert (done.item.level, result.loud, result.new_list) == ("silent", 0, 0)
     assert newest_episode(episodes, item) == {
         "level": "silent",
         "timing": "now",
@@ -263,12 +257,9 @@ async def test_shadow_stays_shadow_through_a_month_of_cycles(
         now = NOW + timedelta(days=day)
         item = candidate(item_key=item_key(SAVED, CHAT, "failed", str(day)))
         result = await cycle(episodes, item, now=now)
-        assert (result.committed[0].item.level, result.asked) == ("silent", 0)
+        assert result.committed[0].item.level == "silent"
     found = action_registry.record(SAVED)
     assert found is not None and found.status == "shadow"
-
-
-# ---- the cycle: by itself -----------------------------------------------------------------------
 
 
 async def test_a_by_itself_plan_action_takes_prepare(
@@ -318,9 +309,6 @@ async def test_a_saved_action_takes_no_work_otherwise(
     assert result.committed[0].outcome.work == "none"
 
 
-# ---- held_start ---------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("holds", "timing", "grant", "held"),
     [
@@ -355,10 +343,7 @@ def test_a_saved_type_without_a_plan_step_takes_no_start_hold(
 ) -> None:
     install(saved(steps=(OPEN, DRAFT), by_itself=False))
     assert held_start(SAVED, "prepare", "allowed", "at", holds) is None
-    assert held_start(UNKNOWN, "prepare", "allowed", "at", holds) is None  # no record at all
-
-
-# ---- the weekly check ---------------------------------------------------------------------------
+    assert held_start(UNKNOWN, "prepare", "allowed", "at", holds) is None
 
 
 def test_the_weekly_check_leaves_held_saved_episodes_out(episodes: DecisionLoopStore) -> None:

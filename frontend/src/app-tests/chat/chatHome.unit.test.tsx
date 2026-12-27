@@ -58,7 +58,6 @@ async function settled(): Promise<void> {
   });
 }
 
-/** A viewport of `width` px that announces a resize the way a window does. */
 function stubViewport(width: number) {
   let current = width;
   const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();

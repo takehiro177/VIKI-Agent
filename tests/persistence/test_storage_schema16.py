@@ -125,10 +125,10 @@ def _version_fifteen(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_is_v16_with_both_tables(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 58
+    assert storage.SCHEMA_VERSION == 60
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         assert _ddl(connection) == storage.CHECK_SCHEMAS_V47
 
 
@@ -146,9 +146,9 @@ def test_v15_store_upgrades_to_v16_with_rows_intact(tmp_path: Path) -> None:
         assert saved.execute("PRAGMA user_version").fetchone() == (15,)
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _ddl(saved) == {}
-        state._store._validate(saved, (15,))  # the store's own check, at the version it names
+        state._store._validate(saved, (15,))
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         assert _ddl(connection) == storage.CHECK_SCHEMAS_V47
         assert _rows(connection, (*_KEPT, *storage.CHECK_SCHEMAS)) == {
             **{name: kept for name, kept in _after_step_46(rows).items() if name in rows},

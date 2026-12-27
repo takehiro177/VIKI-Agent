@@ -16,7 +16,6 @@
   color: var(--t1);
 }
 
-/* A disabled checkbox's reason, on a line of its own under the row. */
 .thread-participant-reason {
   flex-basis: 100%;
   font-size: 11px;

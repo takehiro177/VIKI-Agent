@@ -12,7 +12,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { PartSessionContext } from "../../context/artifactContext";
 import type { AgentProvider, TurnStatus } from "../../protocol";
+import type { AgentChange, ChatTurns, PartStart } from "../../state/chatParts";
 import type { ExcerptApi } from "../../state/excerptApi";
 import { returnedId } from "../../state/handovers";
 import { timeLabel } from "../../state/rows";
@@ -40,6 +42,7 @@ import { AttachmentImages } from "./AttachmentImages";
 import { ExcerptText } from "./ExcerptText";
 import { handoversAsText, type RenderHandovers } from "./Handovers";
 import { Markdown } from "./Markdown";
+import { withMentions } from "./Mentions";
 
 /** What the name row over a sent message says when no display name is configured. */
 const DEFAULT_USER_LABEL = "You";
@@ -109,9 +112,10 @@ function UserTurnRow({
             api={excerptApi}
             workspaceId={workspaceId}
             onOpenVault={onOpenVault}
+            renderText={withMentions}
           />
         ) : (
-          text
+          withMentions(text)
         )}
         {user.attachments?.length || user.unavailable_attachments?.length ? (
           <AttachmentImages
@@ -120,7 +124,9 @@ function UserTurnRow({
           />
         ) : null}
       </div>
-      <div className="user-at">{`${userLabel} · ${timeLabel(user.at, nowMs)}`}</div>
+      <div className="user-at">
+        {[userLabel, timeLabel(user.at, nowMs)].filter(Boolean).join(" · ")}
+      </div>
       {identity.userAvatarId ? (
         <Avatar
           name={userLabel}
@@ -184,7 +190,7 @@ function returnedWait(turn: Turn): [HandbackBlock] {
 }
 
 /** Folds every maximal run of ADJACENT "tools"/"notice" blocks into one `PanelItem`, in arrival
- * order — see this file's "Grouped tool/notice panels" contract above. */
+ * order, so they share one panel. */
 function groupBlocks(blocks: readonly Block[]): (PanelItem | HandoverItem | PlainItem)[] {
   const items: (PanelItem | HandoverItem | PlainItem)[] = [];
   blocks.forEach((block, index) => {
@@ -289,35 +295,33 @@ export interface ReplyProps {
   /** Draws the handover blocks; must keep one identity, as this component is memoized. */
   renderHandovers?: RenderHandovers | undefined;
   asker?: AgentProvider | undefined;
+  /** Beside the assistant's name: which agent wrote this, in a chat of more than one. */
+  named?: boolean;
 }
 
-/** Memoized on the turn, which is what stops a delta from re-rendering the whole transcript: the
- * reducer replaces only the turn a frame touched (`replaceTurn` slices and writes one index), so
- * every other turn on screen comes back as the same object and bails out here — its markdown,
- * its tool rows and its thoughts are never reconciled again. `onOpenUrl` is stable (see
- * MemoizedMarkdown above), so nothing else defeats it.
- *
- * Deliberately NOT on the `.turn` wrapper below: that one takes callbacks App makes anew at every
- * render, so a memo there would never bail out. `UserTurn` has its own. */
 function EarlierConversation({
   context,
+  why,
   userLabel,
   onOpenUrl,
-  onOpenPrevious,
 }: {
-  onOpenPrevious: (() => void) | undefined;
   onOpenUrl: (url: string) => void;
   context: NonNullable<Turn["earlier"]>;
+  /** Why the messages themselves are not here. */
+  why: string;
   userLabel: string | undefined;
 }) {
-  const identity = useIdentity();
+  const more = context.left_out;
   return (
     <details className="earlier-conversation" open>
-      <summary>{tf("chat.agent.earlier", { agent: t(`chat.agent.${context.provider}`) })}</summary>
-      {onOpenPrevious && (
-        <button type="button" className="earlier-open" onClick={onOpenPrevious}>
-          {t("chat.agent.full_history")}
-        </button>
+      <summary>{t("chat.agent.earlier")}</summary>
+      <p className="agent-switch-note">{why}</p>
+      {more > 0 && (
+        <p className="agent-switch-note">
+          {more === 1
+            ? t("chat.agent.earlier_more_one")
+            : tf("chat.agent.earlier_more", { count: more })}
+        </p>
       )}
       {context.messages.map((item, index) => (
         <div className="earlier-pair" key={String(index) + item.user.slice(0, 12)}>
@@ -329,7 +333,7 @@ function EarlierConversation({
           )}
           {item.assistant && (
             <div className="earlier-answer">
-              <span className="reply-name">{identity.assistantName}</span>
+              <span className="reply-name">{t(`chat.agent.${item.agent}`)}</span>
               <MemoizedMarkdown text={item.assistant} onOpenUrl={onOpenUrl} />
             </div>
           )}
@@ -339,6 +343,81 @@ function EarlierConversation({
   );
 }
 
+const quotes = (turn: Turn | undefined): turn is Turn & Required<Pick<Turn, "earlier">> =>
+  Boolean(turn?.earlier && (turn.earlier.messages.length || turn.earlier.left_out));
+
+function ChangeLine({ change, modelName }: { change: AgentChange; modelName: ModelName }) {
+  const from = agentLabel(change.from);
+  const to = agentLabel(change.to);
+  const model = change.model ? modelName(change.model) : "";
+  return (
+    <div className="agent-change">
+      <span aria-hidden="true" className="agent-change-line">
+        <AgentIcon agent={change.from} size={16} />
+        <span>{from}</span>
+        <span>→</span>
+        <AgentIcon agent={change.to} size={16} />
+        <span>{model ? `${to} · ${model}` : to}</span>
+      </span>
+      <span className="sr-only">
+        {model
+          ? tf("chat.agent.changed_model", { from, to, model })
+          : tf("chat.agent.changed", { from, to })}
+      </span>
+    </div>
+  );
+}
+
+type ModelName = (model: string) => string;
+
+/** What stands where one agent took over from another. In place of a part that cannot be read
+ * stands what the next agent was told of it, which its first message keeps. */
+function PartBreak({
+  start,
+  turn,
+  modelName,
+  userLabel,
+  onOpenUrl,
+}: {
+  start: PartStart;
+  turn?: Turn;
+  modelName: ModelName;
+  userLabel: string | undefined;
+  onOpenUrl: (url: string) => void;
+}) {
+  const gone = <p className="agent-switch-note">{t("chat.agent.gone")}</p>;
+  return (
+    <>
+      {start.lost.map((change, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: parts never change their order.
+        <Fragment key={index}>
+          {change ? <ChangeLine change={change} modelName={modelName} /> : null}
+          {index === start.lost.length - 1 && quotes(turn) ? (
+            <EarlierConversation
+              context={turn.earlier}
+              why={tf("chat.agent.earlier_gone", { agent: agentLabel(start.change.to) })}
+              userLabel={userLabel}
+              onOpenUrl={onOpenUrl}
+            />
+          ) : (
+            gone
+          )}
+        </Fragment>
+      ))}
+      <ChangeLine change={start.change} modelName={modelName} />
+      {start.cut ? gone : null}
+    </>
+  );
+}
+
+/** Memoized on the turn, which is what stops a delta from re-rendering the whole transcript: the
+ * reducer replaces only the turn a frame touched (`replaceTurn` slices and writes one index), so
+ * every other turn on screen comes back as the same object and bails out here — its markdown,
+ * its tool rows and its thoughts are never reconciled again. `onOpenUrl` is stable (see
+ * MemoizedMarkdown above), so nothing else defeats it.
+ *
+ * Deliberately NOT on the `.turn` wrapper below: that one takes callbacks App makes anew at every
+ * render, so a memo there would never bail out. `UserTurn` has its own. */
 export const Reply = memo(function Reply({
   turn,
   onOpenUrl,
@@ -346,6 +425,7 @@ export const Reply = memo(function Reply({
   onDraftMarkdown,
   renderHandovers = handoversAsText,
   asker = "claude",
+  named = false,
 }: ReplyProps): ReactElement {
   const identity = useIdentity();
   const unresolved = identity.unresolved ?? false;
@@ -359,6 +439,12 @@ export const Reply = memo(function Reply({
       <div className="reply-body">
         <div className="reply-name-row">
           {unresolved ? null : <span className="reply-name">{identity.assistantName}</span>}
+          {named ? (
+            <span className="reply-agent">
+              <AgentIcon agent={asker} size={14} />
+              <span>{agentLabel(asker)}</span>
+            </span>
+          ) : null}
           {profile && !profile.botProfileId ? (
             <>
               <span className="chip">{`r${profile.revision}`}</span>
@@ -366,19 +452,21 @@ export const Reply = memo(function Reply({
             </>
           ) : null}
         </div>
-        {items.map((item) => {
-          if (item.kind === "panel") return renderPanel(item, running);
-          if (item.kind === "handovers")
-            return <Fragment key={item.id}>{renderHandovers(item.blocks, turn, asker)}</Fragment>;
-          return renderBlock(
-            item.block,
-            item.index === lastIndex,
-            running,
-            onOpenUrl,
-            targetBlockId,
-            turn.status === "success" ? onDraftMarkdown : undefined,
-          );
-        })}
+        <PartSessionContext.Provider value={turn.part?.sessionId ?? null}>
+          {items.map((item) => {
+            if (item.kind === "panel") return renderPanel(item, running);
+            if (item.kind === "handovers")
+              return <Fragment key={item.id}>{renderHandovers(item.blocks, turn, asker)}</Fragment>;
+            return renderBlock(
+              item.block,
+              item.index === lastIndex,
+              running,
+              onOpenUrl,
+              targetBlockId,
+              turn.status === "success" ? onDraftMarkdown : undefined,
+            );
+          })}
+        </PartSessionContext.Provider>
         {turn.status === "cancelled" ? <div className="reply-cancelled">Stopped</div> : null}
       </div>
     </div>
@@ -393,11 +481,6 @@ const FOLLOW_THRESHOLD_PX = 80;
  * after the wheel event, so the next frame alone is too soon to tell. */
 const WHEEL_SETTLE_MS = 150;
 
-/** The element that actually scrolls: Shell wraps this column in `.conversation-scroll`
- * (`.conversation-list` itself is a `flex:1` child of the auto-height `.message-column`,
- * which never becomes a scroll box). Falls back to the column when no such ancestor exists,
- * which is how the acceptance test renders it — standalone, driving `.conversation-list`'s
- * own scroll metrics directly. */
 /** Within this of the top, the user is asking for what came before. */
 const OLDER_THRESHOLD_PX = 120;
 
@@ -406,6 +489,11 @@ function boxOf(host: HTMLElement): string {
   return `${host.clientWidth}x${host.clientHeight}`;
 }
 
+/** The element that actually scrolls: Shell wraps this column in `.conversation-scroll`
+ * (`.conversation-list` itself is a `flex:1` child of the auto-height `.message-column`,
+ * which never becomes a scroll box). Falls back to the column when no such ancestor exists,
+ * which is how the acceptance test renders it — standalone, driving `.conversation-list`'s
+ * own scroll metrics directly. */
 function scrollHostOf(list: HTMLDivElement): HTMLElement {
   // `[data-scroll-host]` is the launcher panel's own marker (LauncherChat.tsx's
   // `.dloop-chat-messages`): the panel has no `.conversation-scroll` three-layer wrapper
@@ -424,6 +512,10 @@ export interface SavedScroll {
   turnId?: string;
   offset?: number;
 }
+
+/** Jumps already made. The caller keeps its jump object, so a column drawn again keeps its own
+ * saved position. */
+const appliedJumps = new WeakSet<object>();
 
 function turnNode(list: HTMLDivElement, turnId: string): HTMLElement | undefined {
   return Array.from(list.querySelectorAll<HTMLElement>("[data-turn-id]")).find(
@@ -585,12 +677,23 @@ const TurnMenu = memo(function TurnMenu({
   );
 });
 
+const asIs: ModelName = (model) => model;
+
+/** Names a turn by its session also in the newest part, so that its row stays when the chat goes on
+ * with another agent and this part becomes an earlier one. */
+const rowKey = (view: SessionView, turn: Turn): string =>
+  turn.part ? turn.id : `${view.sessionId}:${turn.id}`;
+
 export interface ConversationProps {
   /** Scrolls to and focuses one turn; `request` bumps to repeat an identical jump. With
    * `blockId` naming a routing block inside that turn, the jump moves to that one row instead
-   * of the turn — see this file's "Block-level jump" header note and the layout effect below. */
+   * of the turn. */
   jumpTo?: { turnId: string; request: number; blockId?: string } | undefined;
-  historyGap?: boolean;
+  /** Grows with each message this window sent in the chat: the column goes to its end, where the
+   * message appears. Other growth never moves a reader who scrolled away. */
+  sent?: number | undefined;
+  /** Loads the newest saved turns again, after a search hit left them out (`view.historyGap`). */
+  onReturnToLatest?: (() => void) | undefined;
   selectedTurns?: ReadonlySet<string>;
   /** Selection mode: each finished turn shows its checkbox. */
   selecting?: boolean;
@@ -618,7 +721,13 @@ export interface ConversationProps {
    * short to scroll at all, since then they never could; viki.ts refuses a second request while
    * one is in flight, so this needs no throttle of its own. */
   onLoadOlder?: () => void;
-  onOpenPrevious?: (() => void) | undefined;
+  /** Set for a chat of more than one agent, whose earlier parts `view.turns` holds too. */
+  chat?: Pick<ChatTurns, "starts" | "tail"> | undefined;
+  /** The change of agent that the message on its way makes. */
+  changing?: AgentChange | undefined;
+  /** Whether this session belongs to such a chat is still being asked. */
+  asking?: boolean;
+  modelName?: ModelName;
   /** Passed straight to every UserTurn; "You" when the shell has no display name. */
   userLabel?: string;
   /** Passed to every UserTurn so a sent excerpt shows as a citation; see UserTurnProps. */
@@ -632,7 +741,8 @@ export interface ConversationProps {
 
 export function Conversation({
   jumpTo,
-  historyGap = false,
+  sent,
+  onReturnToLatest,
   selectedTurns,
   selecting = false,
   onSelectTurn: onSelectTurnProp,
@@ -649,7 +759,10 @@ export function Conversation({
   nowMs,
   onOpenUrl,
   onLoadOlder,
-  onOpenPrevious,
+  chat,
+  changing,
+  asking = false,
+  modelName = asIs,
   userLabel,
   excerptApi,
   workspaceId,
@@ -672,7 +785,7 @@ export function Conversation({
   const rememberScrollRef = useRef(onRememberScroll);
   rememberScrollRef.current = onRememberScroll;
 
-  // Turn-completion aria-live (see this file's header comment). Seeded empty — never from
+  // Turn-completion aria-live. Seeded empty — never from
   // `view.turns` at mount — so a turn already over on this component's very first render (a
   // reload, a resumed transcript) can never read as "was running a moment ago".
   const previousStatusesRef = useRef<Map<string, Turn["status"]>>(new Map());
@@ -732,8 +845,13 @@ export function Conversation({
   // wide, the column three times taller), and the browser's scroll anchoring then keeps whatever
   // line sat at the old position in view — a third of the way up the transcript.
   const boxRef = useRef<string | undefined>(undefined);
-  const firstTurnId = view.turns[0]?.id;
-  const previousFirstRef = useRef(firstTurnId);
+  // What stands at the very top: a change of agent can come up above a turn already there.
+  const [firstTurn] = view.turns;
+  const firstStart = firstTurn && chat?.starts.get(firstTurn.id);
+  const firstKey =
+    firstTurn && `${rowKey(view, firstTurn)} ${firstStart ? firstStart.lost.length + 1 : 0}`;
+  const previousFirstRef = useRef(firstKey);
+  const askedCursorRef = useRef(view.historyCursor);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -765,24 +883,41 @@ export function Conversation({
     setFollowing(true);
   }
 
+  const sentRef = useRef(sent);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new send runs this.
+  useLayoutEffect(() => {
+    if (sent === undefined || sent === sentRef.current) return;
+    sentRef.current = sent;
+    jumpToLatest();
+  }, [sent]);
+
   // Runs after every render (a new turn, a delta, a status change): jumps to the bottom only
   // while the user was already there, so a streaming reply never fights a manual scroll-up.
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const host = scrollHostOf(list);
-    const prepended = firstTurnId !== previousFirstRef.current;
-    previousFirstRef.current = firstTurnId;
+    const prepended = firstKey !== previousFirstRef.current;
+    previousFirstRef.current = firstKey;
     const box = boxOf(host);
     const relaid = boxRef.current !== undefined && box !== boxRef.current;
     boxRef.current = box;
+    const cursor = view.historyCursor;
+    // The same for a page that brought no turn, only the next cursor (its turns are here
+    // already): a reader at the top has no scroll left to make.
+    const emptyPageAtTop =
+      cursor !== askedCursorRef.current &&
+      !prepended &&
+      !followingRef.current &&
+      host.scrollTop <= OLDER_THRESHOLD_PX;
+    askedCursorRef.current = cursor;
     // A page (the first one included) that does not fill the box leaves nothing to scroll, so
     // the scroll listener below would never ask for what came before it. viki.ts refuses a
     // second in-flight request, so this only has to hold off while one is known to be out.
     if (
-      typeof view.historyCursor === "string" &&
+      typeof cursor === "string" &&
       !view.historyLoading &&
-      host.scrollHeight <= host.clientHeight
+      (host.scrollHeight <= host.clientHeight || emptyPageAtTop)
     )
       askForOlder.current?.();
     if (followingRef.current) {
@@ -943,11 +1078,12 @@ export function Conversation({
   askForOlder.current = onLoadOlder;
 
   // Scrolls to and focuses jumpTo's turn, or, with a blockId naming a routing block inside it,
-  // that one row instead — see this file's header comment, "Block-level jump".
+  // that one row instead.
   useLayoutEffect(() => {
-    if (!jumpTo || !listRef.current) return;
+    if (!jumpTo || appliedJumps.has(jumpTo) || !listRef.current) return;
     const turn = turnNode(listRef.current, jumpTo.turnId);
     if (!turn) return;
+    appliedJumps.add(jumpTo);
     const target =
       (jumpTo.blockId === undefined ? undefined : routingNode(turn, jumpTo.blockId)) ?? turn;
     const host = scrollHostOf(listRef.current);
@@ -958,6 +1094,10 @@ export function Conversation({
     anchorRef.current = host.scrollHeight - host.scrollTop;
     target.focus({ preventScroll: true });
   }, [jumpTo]);
+
+  const ownAgent = view.provider ?? view.info?.provider ?? "claude";
+  const tail = chat?.tail ?? (changing ? { change: changing, lost: [], cut: false } : null);
+  const breakProps = { modelName, userLabel, onOpenUrl };
 
   return (
     <div
@@ -972,19 +1112,24 @@ export function Conversation({
         : {})}
     >
       {/* Screen-reader-only (base.css's .sr-only clips it; it must stay in the accessibility
-          tree, so never display:none) — see this file's header comment for what it says and
-          when. */}
+          tree, so never display:none). */}
       <div className="sr-only" role="status" aria-live="polite">
         <span key={announcement.n}>{announcement.text}</span>
       </div>
       {view.turns.map((turn, index) => {
-        const retryable = canRetry(turn, onRetryTurn);
+        // An earlier part is another session: what acts on the chat's own is not offered there.
+        const { part } = turn;
+        const sessionId = part?.sessionId ?? view.sessionId;
+        const agent = part?.provider ?? ownAgent;
+        const start = chat?.starts.get(turn.id);
+        const retryable = !part && canRetry(turn, onRetryTurn);
         // Whether the turn's "More actions" (⋯) menu has anything to hold — also what decides,
         // together with `retryable` and `renderTurnActions`, whether `.turn-actions` itself
         // renders at all.
         const menuOffered = Boolean(
-          onSelectTurn || onQuoteTurn || onBranchTurn || (turn.user && onReusePrompt),
+          onQuoteTurn || (!part && (onSelectTurn || onBranchTurn || (turn.user && onReusePrompt))),
         );
+        const extraActions = part ? undefined : renderTurnActions;
         const isJumpTarget = jumpTo?.turnId === turn.id;
         const targetBlockId = isJumpTarget ? jumpTo?.blockId : undefined;
         // A routing block in this turn matches targetBlockId only once RoutingRow's own
@@ -997,24 +1142,20 @@ export function Conversation({
         return (
           <div
             className={`turn${isJumpTarget && !hasRoutingTarget ? " turn-search-target" : ""}`}
-            key={turn.id}
+            key={rowKey(view, turn)}
             data-turn-id={turn.id}
             tabIndex={-1}
           >
-            {historyGap && !turn.history && view.turns[index - 1]?.history ? (
-              <p role="note">
-                Some saved turns between this search result and the current conversation are
-                omitted.
-              </p>
-            ) : null}
-            {turn.earlier && (
+            {start ? (
+              <PartBreak start={start} turn={turn} {...breakProps} />
+            ) : quotes(turn) && !asking ? (
               <EarlierConversation
-                onOpenPrevious={onOpenPrevious}
                 context={turn.earlier}
+                why={tf("chat.agent.earlier_elsewhere", { agent: agentLabel(agent) })}
                 userLabel={userLabel}
                 onOpenUrl={onOpenUrl}
               />
-            )}
+            ) : null}
             {turn.user ? (
               <UserTurn
                 user={turn.user}
@@ -1025,11 +1166,7 @@ export function Conversation({
                 onOpenVault={onOpenVault}
               />
             ) : turn.returned ? (
-              (renderHandovers ?? handoversAsText)(
-                returnedWait(turn),
-                turn,
-                view.provider ?? view.info?.provider ?? "claude",
-              )
+              (renderHandovers ?? handoversAsText)(returnedWait(turn), turn, agent)
             ) : null}
             {turn.blocks.length > 0 ? (
               <Reply
@@ -1038,13 +1175,16 @@ export function Conversation({
                 targetBlockId={targetBlockId}
                 onDraftMarkdown={onDraftMarkdown}
                 renderHandovers={renderHandovers}
-                asker={view.provider ?? view.info?.provider}
+                asker={agent}
+                named={chat !== undefined}
               />
+            ) : turn.status === "cancelled" ? (
+              <div className="reply-cancelled">Stopped</div>
             ) : null}
-            <SourcesStrip turn={turn} sessionId={view.sessionId} />
-            {turn.status !== "running" && (menuOffered || retryable || renderTurnActions) ? (
+            <SourcesStrip turn={turn} sessionId={sessionId} codex={agent === "codex"} />
+            {turn.status !== "running" && (menuOffered || retryable || extraActions) ? (
               <div className="turn-actions">
-                {selecting && onSelectTurn ? (
+                {selecting && onSelectTurn && !part ? (
                   <label className="turn-select">
                     <input
                       type="checkbox"
@@ -1060,22 +1200,40 @@ export function Conversation({
                     Retry…
                   </button>
                 ) : null}
-                {renderTurnActions?.(turn)}
+                {extraActions?.(turn)}
                 {menuOffered ? (
                   <TurnMenu
                     turn={turn}
                     selected={selectedTurns?.has(turn.id) ?? false}
-                    onSelectTurn={onSelectTurn}
+                    onSelectTurn={part ? undefined : onSelectTurn}
                     onQuoteTurn={onQuoteTurn}
-                    onBranchTurn={onBranchTurn}
-                    onReusePrompt={onReusePrompt}
+                    onBranchTurn={part ? undefined : onBranchTurn}
+                    onReusePrompt={part ? undefined : onReusePrompt}
                   />
                 ) : null}
               </div>
             ) : null}
+            {view.historyGap && turn.history && !view.turns[index + 1]?.history ? (
+              <p role="note">
+                {`${t("shell.history_gap")} `}
+                {onReturnToLatest ? (
+                  <button
+                    type="button"
+                    className="btn txt sm"
+                    onClick={() => {
+                      jumpToLatest();
+                      onReturnToLatest();
+                    }}
+                  >
+                    {t("shell.return_to_latest")}
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
           </div>
         );
       })}
+      {tail ? <PartBreak start={tail} {...breakProps} /> : null}
       {/* A message sent while Claude Code is still on its current step, shown here until its
           steer.ended arrives (sessionReducer.ts's steer.pending/steer.ended cases). App.tsx
           renders the card column as this component's own sibling, right after it, so DOM order
@@ -1084,7 +1242,7 @@ export function Conversation({
         <div className="steer-waiting" key={steer.steer_id}>
           <div className="steer-waiting-text">{steer.text}</div>
           {steer.images > 0 ? (
-            <div className="steer-waiting-images">{`+${steer.images} images`}</div>
+            <div className="steer-waiting-images">{`+${steer.images} ${steer.images === 1 ? "image" : "images"}`}</div>
           ) : null}
           <div className="steer-waiting-caption">
             {(view.provider ?? view.info?.provider) === "codex"
@@ -1108,7 +1266,17 @@ export function Conversation({
           ever on screen when the user has scrolled away from the bottom, which is when floating
           is exactly what it should do. */}
       {!following && view.turns.length > 0 ? (
-        <button type="button" className="jump-pill jp" onClick={jumpToLatest}>
+        <button
+          type="button"
+          className="jump-pill jp"
+          onClick={() => {
+            jumpToLatest();
+            // This button goes away: the focus stays in the column instead of dropping to the page.
+            const last = view.turns.at(-1);
+            if (last && listRef.current)
+              turnNode(listRef.current, last.id)?.focus({ preventScroll: true });
+          }}
+        >
           ↓ Jump to latest
         </button>
       ) : null}

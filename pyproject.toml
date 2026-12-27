@@ -82,6 +82,13 @@ preview = true
 explicit-preview-rules = true
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"fastapi".msg = "Use Starlette routes."
+"pydantic.BaseModel".msg = "Use a dataclass for app models."
+"pydantic.RootModel".msg = "Use a dataclass for app models."
+"pydantic.main.BaseModel".msg = "Use a dataclass for app models."
+"pydantic.create_model".msg = "Use a dataclass for app models."
+"pydantic.v1.BaseModel".msg = "Use a dataclass for app models."
+"pydantic.v1.create_model".msg = "Use a dataclass for app models."
 "claude_agent_sdk._internal".msg = "Public SDK API only (M0a gate)."
 "subprocess".msg = "Spawn through viki_agent.winproc.spawn() / run()."
 "asyncio.create_subprocess_exec".msg = "Spawn through viki_agent.winproc.spawn()."
@@ -91,10 +98,10 @@ explicit-preview-rules = true
 "os.startfile".msg = "Open through viki_agent.winproc.open_external()."
 "multiprocessing".msg = "Spawn through viki_agent.winproc."
 "webbrowser".msg = "Open through viki_agent.winproc.open_external()."
-"urllib.request".msg = "VIKI downloads nothing; only scripts/voice_fetch.py fetches pinned files (ADR-035)."
-"http.client".msg = "VIKI downloads nothing; only scripts/voice_fetch.py fetches pinned files (ADR-035)."
-"requests".msg = "VIKI downloads nothing; only scripts/voice_fetch.py fetches pinned files (ADR-035)."
-"urllib3".msg = "VIKI downloads nothing; only scripts/voice_fetch.py fetches pinned files (ADR-035)."
+"urllib.request".msg = "Only the pinned voice downloads fetch files (ADR-035, ADR-048)."
+"http.client".msg = "Only the pinned voice downloads fetch files (ADR-035, ADR-048)."
+"requests".msg = "Only the pinned voice downloads fetch files (ADR-035, ADR-048)."
+"urllib3".msg = "Only the pinned voice downloads fetch files (ADR-035, ADR-048)."
 "pywhispercpp".msg = "The speech engine is imported only in voice_worker.py (ADR-035)."
 "numpy".msg = "The speech engine is imported only in voice_worker.py (ADR-035)."
 

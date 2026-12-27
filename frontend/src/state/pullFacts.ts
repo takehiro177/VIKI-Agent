@@ -21,6 +21,8 @@ export type PrPull = {
   /** The branch it merges into; null when the server did not say. */
   base: string | null;
   checks: PrChecks;
+  /** GitHub lists no check. The rules count that as passed; the words must not. */
+  noChecks?: true;
   review: PrReview;
   /** `unknown` also stands for a server that does not report it. */
   mergeable: "yes" | "conflicting" | "unknown";
@@ -79,6 +81,7 @@ export function prFacts(status: PullStatusJson): PrFacts {
       title: p.title,
       base: p.base_ref_name ?? null,
       checks: checksOf(p),
+      ...(p.checks.length === 0 ? { noChecks: true as const } : {}),
       review: p.review_decision === null ? "none" : REVIEWS[p.review_decision],
       mergeable:
         p.mergeable === "MERGEABLE"

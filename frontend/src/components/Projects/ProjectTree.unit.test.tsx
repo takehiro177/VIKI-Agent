@@ -184,7 +184,6 @@ const prPull = (over: Partial<PrPull> = {}): PrFacts => ({
   },
 });
 
-/** The worktree's row with these pull request facts and this main button. */
 function prGroups(pr: PrFacts | undefined, action: ProjectGroup["rows"][number]["action"]) {
   const [group] = projectRows({
     folders: [folder],
@@ -244,4 +243,9 @@ test("a waiting kind is text on the row, with no button", () => {
     expect(screen.getByText(label)).toBeTruthy();
     expect(screen.queryByRole("button", { name: label })).toBeNull();
   }
+});
+
+test("a main checkout count the server cut short reads as a floor", () => {
+  show(groupsOf([], OK({ branch: "main", changes: 2000, truncated: true })));
+  expect(screen.getByText("Main checkout · main · 2000+ changed")).toBeTruthy();
 });

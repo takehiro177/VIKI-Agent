@@ -24,6 +24,7 @@ import {
   readConfiguration,
   writeConfiguration,
 } from "./mcpServersModel";
+import { profileFullKey } from "./profileCopy";
 
 const OWN_PREFIX = "viki_";
 
@@ -54,12 +55,13 @@ const REFUSALS: Readonly<Record<string, Key>> = {
   missing_key: "mcp.bot.own.refusal.missing_key",
 };
 
-type Busy = "add" | "remove" | "edit";
+type Busy = "add" | "remove" | "edit" | "read";
 
 const BUSY_TEXT: Readonly<Record<Busy, Key>> = {
   add: "mcp.bot.own.adding",
   remove: "mcp.bot.own.removing",
   edit: "mcp.bot.own.edit_saving",
+  read: "mcp.bot.own.reading",
 };
 
 /** Where focus goes once a save is over and the control is usable again. `from` is what had focus
@@ -71,21 +73,35 @@ interface FocusWant {
 }
 
 interface Editing {
-  index: number;
+  /** The stored name of the server the form is for. Positions move when another is removed. */
+  of: string;
   name: string;
   args: string;
   url: string;
 }
 
-/** The reason a failed parse or save is shown for; a stale profile has its own plain sentence. */
-function failureKey(error: unknown): Key {
+/** The reason a failed parse or, with `saving`, a failed save is shown for. */
+function failureKey(error: unknown, saving = false): Key {
   if (error instanceof ProfileApiError) {
-    if (error.code === "conflict") return "mcp.bot.own.error.stale";
     if (error.code === "invalid_document") {
       return (error.reason && REFUSALS[error.reason]) || "mcp.bot.own.refusal.general";
     }
+    const full = profileFullKey(error.code);
+    if (full) return full;
+    const unanswered = error.status === 0 || error.code === "intake_timeout";
+    // `invalid_input` is the client's own refusal: nothing was sent.
+    if (saving && unanswered && error.code !== "invalid_input")
+      return "mcp.bot.own.error.unanswered";
   }
   return "mcp.bot.own.error.failed";
+}
+
+/** A command copied over several lines, as the one line this field takes: without the `\` that
+ * joins its lines, which stands alone at a line's end. A path or a word that ends in one keeps it.
+ * Null when there is none, and the browser's own paste is right. */
+function joinedLines(pasted: string): string | null {
+  const joined = pasted.replace(/(^|\s)\\[ \t]*(?=\r|\n)/g, "$1");
+  return joined === pasted ? null : joined.replace(/\r\n|\r|\n/g, " ");
 }
 
 function runs(draft: McpServerDraft): string {
@@ -100,6 +116,7 @@ export function BotMcpOwn({
   definition,
   disabled = false,
   onRevised,
+  onStale,
   onBusy,
 }: {
   live: BotMcpLive;
@@ -107,8 +124,12 @@ export function BotMcpOwn({
   /** The saved profile on screen, never the form's unsaved edits. */
   definition: ProfileDefinition;
   disabled?: boolean;
-  /** Awaited after a save: the caller's re-read, so the row stays busy until it is over. */
-  onRevised: (receipt: ProfileReceipt) => void | Promise<void>;
+  /** Awaited after a save: the caller's re-read, so the row stays busy until it is over. It
+   * answers false when that read failed and the list on screen is still the old one. */
+  onRevised: (receipt: ProfileReceipt) => unknown;
+  /** Awaited when a save was refused because the profile changed elsewhere: the caller's read of
+   * the saved profile. It answers false when that read failed. */
+  onStale: () => Promise<boolean>;
   /** True from the click of Add, Remove or Edit until the save and `onRevised` are over, false
    * when it ends in any way (a refusal, a failure, this row unmounting). The caller holds its own
    * actions off for that whole time. */
@@ -123,9 +144,12 @@ export function BotMcpOwn({
   const [keyPaste, setKeyPaste] = useState<string | null>(null);
   const [copied, setCopied] = useState<Key | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [asking, setAsking] = useState<number | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  // A save whose re-read failed; the list is old until the profile on screen reaches it.
+  const [unread, setUnread] = useState<ProfileReceipt | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const command = useRef<{ key: string; id: string } | null>(null);
   const reported = useRef(false);
   const startedFrom = useRef<Element | null>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -205,6 +229,9 @@ export function BotMcpOwn({
       ...definition.document,
       tools: { ...tools, mcp_configuration: writeConfiguration([...next]) },
     };
+    // The same save again, after an answer that never came, gets the first one's receipt.
+    const key = JSON.stringify([definition.profile_id, definition.revision, document]);
+    if (command.current?.key !== key) command.current = { key, id: crypto.randomUUID() };
     begin();
     setBusy(kind);
     setSaved(false);
@@ -213,24 +240,43 @@ export function BotMcpOwn({
     try {
       receipt = await api.revise(
         definition.profile_id,
-        crypto.randomUUID(),
+        command.current.id,
         definition.revision,
         document,
       );
     } catch (error) {
+      const stale = error instanceof ProfileApiError && error.code === "conflict";
+      const reason = stale
+        ? (await onStale())
+          ? "mcp.bot.own.error.stale"
+          : "mcp.bot.own.error.stale_unread"
+        : failureKey(error, true);
       setBusy(null);
-      setFailure(failureKey(error));
+      setFailure(reason);
       end();
       return false;
     }
+    await reread(receipt);
+    return true;
+  }
+
+  async function reread(receipt: ProfileReceipt): Promise<void> {
+    let read = true;
     try {
-      await onRevised(receipt);
+      read = (await onRevised(receipt)) !== false;
     } finally {
+      setUnread(read ? null : receipt);
       setBusy(null);
-      setSaved(true);
+      setSaved(read);
       end();
     }
-    return true;
+  }
+
+  /** New text in the field ends what the last refusal offered to copy. */
+  function typed(next: string): void {
+    setKeyPaste(null);
+    setCopied(null);
+    setText(next);
   }
 
   async function add(): Promise<void> {
@@ -279,11 +325,12 @@ export function BotMcpOwn({
     }
   }
 
-  async function remove(index: number): Promise<void> {
+  async function remove(server: string): Promise<void> {
     setAsking(null);
-    setRemoving(drafts[index]?.name ?? null);
+    setRemoving(server);
+    if (editing?.of === server) setEditing(null);
     const done = await save(
-      drafts.filter((_, at) => at !== index),
+      drafts.filter((draft) => draft.name !== server),
       "remove",
     );
     setRemoving(null);
@@ -292,9 +339,8 @@ export function BotMcpOwn({
 
   async function saveEdit(): Promise<void> {
     if (!editing) return;
-    const { index } = editing;
-    const next = drafts.map((draft, at) => {
-      if (at !== index) return draft;
+    const next = drafts.map((draft) => {
+      if (draft.name !== editing.of) return draft;
       return draft.transport === "http"
         ? { ...draft, name: editing.name, url: editing.url }
         : { ...draft, name: editing.name, args: editing.args };
@@ -321,10 +367,9 @@ export function BotMcpOwn({
 
   function renderRow(row: ReturnType<typeof ownRows>[number]): ReactElement | null {
     const shown = row.name.slice(OWN_PREFIX.length);
-    const index = drafts.findIndex((draft) => draft.name === shown);
-    const draft = drafts[index];
+    const draft = drafts.find((server) => server.name === shown);
     if (!draft) return null;
-    const open = editing?.index === index;
+    const open = editing?.of === shown;
     return (
       <li key={row.name} className="bot-mcp-row bot-mcp-own-row" data-state={row.state}>
         <span className="bot-mcp-name mono">{shown}</span>
@@ -351,26 +396,26 @@ export function BotMcpOwn({
               <Dropdown.Item
                 className="mi"
                 onSelect={() =>
-                  setEditing({ index, name: draft.name, args: draft.args, url: draft.url })
+                  setEditing({ of: shown, name: draft.name, args: draft.args, url: draft.url })
                 }
               >
                 {t("mcp.bot.own.edit")}
               </Dropdown.Item>
-              <Dropdown.Item className="mi" onSelect={() => setAsking(index)}>
+              <Dropdown.Item className="mi" onSelect={() => setAsking(shown)}>
                 {t("mcp.bot.own.remove")}
               </Dropdown.Item>
             </Dropdown.Content>
           </Dropdown.Portal>
         </Dropdown.Root>
         <span className="bot-mcp-note bot-mcp-own-runs mono">{runs(draft)}</span>
-        {asking === index ? (
+        {asking === shown ? (
           <ConfirmDialog
             className="bot-mcp-own-confirm"
             label={tf("mcp.bot.own.confirm_title", { name: shown })}
             body={tf("mcp.bot.own.confirm_body", { name: shown })}
             confirmLabel={t("mcp.bot.own.remove")}
             destructive
-            onConfirm={() => void remove(index)}
+            onConfirm={() => void remove(shown)}
             onCancel={() => setAsking(null)}
           />
         ) : null}
@@ -475,10 +520,15 @@ export function BotMcpOwn({
             readOnly={busy !== null}
             autoComplete="off"
             spellCheck={false}
-            onChange={(event) => {
-              setKeyPaste(null);
-              setCopied(null);
-              setText(event.target.value);
+            onChange={(event) => typed(event.target.value)}
+            onPaste={(event) => {
+              const line = joinedLines(event.clipboardData.getData("text"));
+              if (busy !== null || line === null) return;
+              event.preventDefault();
+              const { selectionStart, selectionEnd, value } = event.currentTarget;
+              const before = value.slice(0, selectionStart ?? value.length);
+              const after = value.slice(selectionEnd ?? value.length);
+              typed(before + line + after);
             }}
           />
         </label>
@@ -512,6 +562,25 @@ export function BotMcpOwn({
       {failure ? (
         <p role="alert" className="bot-mcp-error">
           {t(failure)}
+        </p>
+      ) : null}
+      {unread !== null &&
+      unread.profile_id === definition.profile_id &&
+      unread.revision > definition.revision ? (
+        <p role="alert" className="bot-mcp-error">
+          {t("mcp.bot.own.saved_unread")}{" "}
+          <button
+            type="button"
+            className="btn txt sm"
+            disabled={locked}
+            onClick={() => {
+              begin();
+              setBusy("read");
+              void reread(unread);
+            }}
+          >
+            {t("mcp.bot.own.read_again")}
+          </button>
         </p>
       ) : null}
       {keyPaste !== null && isCommandLine ? (

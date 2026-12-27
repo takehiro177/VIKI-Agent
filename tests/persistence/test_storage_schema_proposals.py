@@ -18,7 +18,7 @@ from tests.persistence.test_storage import (
     _after_step_46,
     _after_step_48,
     _after_step_49,
-    _after_steps_50_to_58,
+    _after_steps_50_to_60,
     _downgrade_decision_proposals,
 )
 from tests.persistence.test_storage_schema_decision import (
@@ -124,12 +124,12 @@ def _v24_store(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_has_the_proposal_table(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 58
+    assert storage.SCHEMA_VERSION == 60
     assert storage.DECISION_PROPOSALS_SCHEMA_STEP == 25
     assert storage.DECISION_LOOP_SCHEMA_STEP == 24
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         assert _tables(connection, "decision_proposals") == storage.DECISION_PROPOSAL_SCHEMAS
         assert _indexes(connection, "decision_proposals") == [
             ("pk", ["proposal_id"]),
@@ -150,15 +150,15 @@ def test_v24_store_upgrades_with_backup(tmp_path: Path) -> None:
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v24-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         assert _tables(connection, "decision_proposals") == storage.DECISION_PROPOSAL_SCHEMAS
         assert _every_row(connection) == {
-            **_after_steps_50_to_58(_after_step_49(_after_step_48(_after_step_46(before)))),
+            **_after_steps_50_to_60(_after_step_49(_after_step_48(_after_step_46(before)))),
             "decision_proposals": [],
         }
     (backup,) = tmp_path.glob("app.sqlite3.v24-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        state.store._validate(saved, (24,))  # the store's own check, at the version it names
+        state.store._validate(saved, (24,))
         assert saved.execute("PRAGMA user_version").fetchone() == (24,)
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(saved) == before
@@ -234,7 +234,7 @@ def test_a_failed_step_25_keeps_v24(
     state = AppState(tmp_path / "state.json", Prefs())
     assert state.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-v24-model")
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         assert connection.execute("SELECT count(*) FROM drafts").fetchone() == (1,)
 
 

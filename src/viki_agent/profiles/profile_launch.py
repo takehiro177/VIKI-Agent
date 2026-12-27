@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from dataclasses import fields as dataclass_fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -49,8 +49,10 @@ from viki_agent.profiles.profile_capabilities import (
     START_CHECK_EVIDENCE,
     START_CHECK_VERSION,
     UNREVIEWED,
+    _numbers,
     baseline,
     evidence_version,
+    label_baseline,
     proven_evidence,
     same_evidence_class,
 )
@@ -77,6 +79,24 @@ from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_BINDINGS = 4096
 MAX_TITLES = MAX_SESSION_METADATA
+# How long a routine run's chat keeps its place at the least, and how many places one `prepare` at
+# a cap frees, so the next ones need not look again.
+SPENT_AFTER = timedelta(days=30)
+SPENT_BATCH = 64
+# The routine runs of one vault that nothing can need again once their transcript is gone. A run
+# that took a card, holds a Bot worktree or sits in a Bot thread keeps its row: the card line reads
+# it as the proof that a session was used.
+_SPENT = (
+    "FROM session_profile_bindings b "
+    "JOIN session_metadata m ON m.session_id=b.session_id AND m.scope=? "
+    "WHERE b.launch_origin='routine' AND b.runtime<>'codex' AND b.created_at<? AND m.pinned=0 "
+    "AND NOT EXISTS (SELECT 1 FROM task_attempts t "
+    "WHERE t.session_id=b.session_id AND t.state<>'done') "
+    "AND NOT EXISTS (SELECT 1 FROM card_runs c WHERE c.session_id=b.session_id) "
+    "AND NOT EXISTS (SELECT 1 FROM bot_code_copies k WHERE k.session_id=b.session_id) "
+    "AND NOT EXISTS (SELECT 1 FROM bot_thread_sessions r WHERE r.session_id=b.session_id) "
+    "AND NOT EXISTS (SELECT 1 FROM bots o WHERE o.chat_session_id=b.session_id)"
+)
 # native_initialized's refusals when Claude Code's start-up report does not confirm a launch.
 START_CHECK_CODES = frozenset(
     {"start_unconfirmed", "plan_mode_unconfirmed", "model_unconfirmed", "mcp_config_unconfirmed"}
@@ -179,10 +199,6 @@ def _reviewed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _numbers(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
-
-
 class ProfileLaunchService:
     def __init__(
         self,
@@ -194,6 +210,7 @@ class ProfileLaunchService:
         vault: Path,
         transcript_exists: Callable[[str], bool],
         *,
+        last_cli_version: Callable[[str], str | None],
         connections: Connections,
         route_can_start: Callable[[], bool],
     ) -> None:
@@ -201,6 +218,10 @@ class ProfileLaunchService:
         self.catalogs, self.readiness = catalogs, readiness
         self.store, self.scope = profiles.store, draft_scope(vault)
         self.transcript_exists = transcript_exists
+        # Whether a chat's transcript is surely gone; an OSError or StateError means unknown. The
+        # server binds the catalog's strict read.
+        self.transcript_gone: Callable[[str], bool] = lambda _session_id: False
+        self.last_cli_version = last_cli_version
         self.connections, self.route_can_start = connections, route_can_start
         self.mcp_directory: Path | None = None
         self.bot_settings_directory: Path | None = None
@@ -407,7 +428,6 @@ class ProfileLaunchService:
         try:
             return self._prepare(*args, launch_origin=launch_origin)
         except _SettingsMoved:
-            # ponytail: one re-run; settings rewritten faster than a prepare still answer conflict.
             return self._prepare(*args, launch_origin=launch_origin)
 
     def _prepare(
@@ -551,6 +571,7 @@ class ProfileLaunchService:
         now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         if self.transcript_exists(session_id):
             raise ProfileError("session_exists")
+        spent = self._spent_runs()
         with self.store._connection(write=True) as connection:
             if bot_id is not None:
                 owner = connection.execute(
@@ -618,6 +639,17 @@ class ProfileLaunchService:
                     effective_revision[0] if effective_revision else 0
                 ) != settings.document.revision:
                     raise _SettingsMoved()
+                for run in spent:
+                    if connection.execute(
+                        f"SELECT 1 {_SPENT} AND b.session_id=?",
+                        (self.scope, self._spent_before(), run),
+                    ).fetchone():
+                        for table in (
+                            "session_bot_memory",
+                            "session_profile_bindings",
+                            "session_metadata",
+                        ):
+                            connection.execute(f"DELETE FROM {table} WHERE session_id=?", (run,))
                 if (
                     connection.execute("SELECT count(*) FROM session_profile_bindings").fetchone()[
                         0
@@ -704,6 +736,43 @@ class ProfileLaunchService:
                         (self.scope, session_id, cipher, turn.text_bytes, now),
                     )
         return self.inspect_session(session_id)
+
+    @staticmethod
+    def _spent_before() -> str:
+        moment = datetime.now(UTC) - SPENT_AFTER
+        return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def _spent_runs(self) -> list[str]:
+        """The oldest finished routine runs of this vault whose place can go to a new chat, at
+        most SPENT_BATCH; none while there is room. A run whose transcript is gone can never be
+        opened again (`reopenable`). Drafts of chats that never sent make room in their table."""
+        with self.store._connection() as connection:
+            bindings, titles, drafts = connection.execute(
+                "SELECT (SELECT count(*) FROM session_profile_bindings),"
+                "(SELECT count(*) FROM session_metadata WHERE scope=?),"
+                "(SELECT count(*) FROM drafts WHERE scope=?)",
+                (self.scope, self.scope),
+            ).fetchone()
+            runs = (
+                []
+                if bindings < MAX_BINDINGS and titles < MAX_TITLES
+                else connection.execute(
+                    f"SELECT b.session_id {_SPENT} ORDER BY b.created_at,b.session_id",
+                    (self.scope, self._spent_before()),
+                ).fetchall()
+            )
+        if drafts >= MAX_DRAFT_KEYS:
+            self.store.reclaim_drafts(self.scope, max_keys=MAX_DRAFT_KEYS)
+        spent: list[str] = []
+        for (run,) in runs:
+            try:
+                if self.transcript_gone(run):
+                    spent.append(run)
+            except OSError, StateError:
+                continue
+            if len(spent) == SPENT_BATCH:
+                break
+        return spent
 
     def launch_check(self, bot_id: str, *, card: bool = False) -> dict[str, str | None] | None:
         """None when `prepare` of a fresh interactive task session of this Bot (on its profile's
@@ -1377,20 +1446,30 @@ class ProfileLaunchService:
             raise ProfileError("provider_unavailable")
         label = evidence_version(readiness.version)
         # An update is newer than the proven version this chat was bound on, which a later
-        # proven version may already have passed. An evicted catalog's version is found below.
-        bound = PROVEN_VERSIONS if catalog is None else (catalog["native_version"],)
-        older = [
-            version
-            for version in bound
-            if label == START_CHECK_VERSION
-            and readiness.version != label
-            and version in PROVEN_VERSIONS
-            and _numbers(version) < _numbers(readiness.version)
-        ]
+        # proven version may already have passed, or proven itself, for a chat bound on an
+        # unproven one. An evicted catalog's version is found below.
+        bound = (
+            (*PROVEN_VERSIONS, START_CHECK_VERSION)
+            if catalog is None
+            else (catalog["native_version"],)
+        )
+        older = []
+        if label == START_CHECK_VERSION and readiness.version != label:
+            older = [
+                version
+                for version in bound
+                if version in PROVEN_VERSIONS and _numbers(version) < _numbers(readiness.version)
+            ]
+        elif (
+            label in PROVEN_VERSIONS
+            and START_CHECK_VERSION in bound
+            and self._last_ran_by(session_id, readiness.version)
+        ):
+            older = [START_CHECK_VERSION]
         update = bool(older)
         if catalog is None and update:
             # A catalog can be evicted. The original launch hash still has to match
-            # every bound field, including one of the proven native versions.
+            # every bound field, including the label of an older version.
             for version in older:
                 previous = {
                     "provider": "claude",
@@ -1412,10 +1491,11 @@ class ProfileLaunchService:
                 or (not update and not same_evidence_class(catalog["native_version"], label))
                 or _reviewed(catalog["capabilities"])
                 != _reviewed(
-                    baseline(
-                        catalog["native_version"] if update else readiness.version,
-                        models_observed=bool(catalog["models"]),
+                    label_baseline(
+                        catalog["native_version"], models_observed=bool(catalog["models"])
                     )
+                    if update
+                    else baseline(readiness.version, models_observed=bool(catalog["models"]))
                 )
             ):
                 raise ProfileError("capability_changed")
@@ -1450,6 +1530,16 @@ class ProfileLaunchService:
             raise ProfileError("launch_blocked")
         return catalog
 
+    def _last_ran_by(self, session_id: str, version: str) -> bool:
+        """Whether the chat's transcript shows its last run on proven `version` or an older one.
+
+        A "2.x" binding does not keep its exact version, so without a transcript an update and
+        a downgrade look the same, and the answer is no."""
+        last = self.last_cli_version(session_id)
+        if last is None or not (last in PROVEN_VERSIONS or evidence_version(last) != last):
+            return False
+        return _numbers(last) <= _numbers(version)
+
     def _rebind_after_update(
         self,
         binding: dict[str, Any],
@@ -1461,7 +1551,7 @@ class ProfileLaunchService:
         connection_route: bool,
         write: bool,
     ) -> dict[str, Any]:
-        """Review a proven launch on a newer CLI. A preview changes neither stored row."""
+        """Review a bound launch on a newer CLI. A preview changes neither stored row."""
         catalog = self._catalog(
             connection_route=connection_route, observe=write, readiness=readiness
         )
@@ -1546,6 +1636,17 @@ class ProfileLaunchService:
             if changed != 1:
                 raise ProfileError("corrupt")
 
+    def native_unsent(self, session_id: str) -> None:
+        """Take `native_started` back for a Claude Code chat whose process ended with nothing sent:
+        it left no transcript, so the chat opens again as a prepared one."""
+        if self.transcript_exists(session_id):
+            return
+        with self.store._connection(write=True) as connection:
+            connection.execute(
+                "UPDATE session_profile_bindings SET native_started=0 WHERE session_id=?",
+                (session_id,),
+            )
+
     @staticmethod
     def _require_confirmed(
         document: dict[str, Any], prefs: Prefs, facts: StartFacts | None, *, model: str | None
@@ -1562,7 +1663,6 @@ class ProfileLaunchService:
         if pinned is None:
             return
         try:
-            # The server names in the generated --mcp-config file this process was given.
             names = set(json.loads(config_bytes(pinned))["mcpServers"])
         except McpConfigError:
             raise ProfileError("mcp_config_unconfirmed") from None

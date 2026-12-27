@@ -56,7 +56,6 @@ PLAN = Shape("chat", "failed", ("open", "plan"), None)
 NO_PLAN = Shape("chat", "failed", ("open", "draft"), "status")
 CODE = Shape("terminal", action_registry.LINE_FLAGS["terminal"][0], ("open", "plan"), None)
 MARKER = "Marker 5b3f"
-# The row changes that give each record status.
 STATUS_ROWS: dict[str, dict[str, object]] = {
     "active": {"state": "on", "turned_on_at": STAMP},
     "shadow": {"state": "shadow"},
@@ -119,8 +118,6 @@ def stored(n: object = 1, shape: Shape = PLAN, *, plan_button: bool = True) -> I
     return replace(item(n, candidate=found.type), body=body)
 
 
-# ---- the authority guard ------------------------------------------------------------------------
-
 MATRIX = list(
     itertools.product(
         (True, False),  # by the owner
@@ -175,9 +172,6 @@ def test_a_record_that_is_not_saved_admits_nothing(monkeypatch: pytest.MonkeyPat
         monkeypatch.setattr(action_registry, "REGISTRY", {record.candidate: other})
         for by_owner in (True, False):
             assert _admitted(record, "prepare", by_owner) is False
-
-
-# ---- starts -------------------------------------------------------------------------------------
 
 
 async def test_the_owner_starts_a_saved_plan_in_the_vault(rig: Rig) -> None:
@@ -273,9 +267,6 @@ async def test_a_saved_plan_counts_against_the_drafts_daily_limit(store: Session
     await refused("limit", rig.start(3))  # and the saved plan took a task's place
 
 
-# ---- the spec -----------------------------------------------------------------------------------
-
-
 def test_a_saved_spec_is_an_ideas() -> None:
     record = stored()
     assert mission_spec(record, "prepare") == MissionSpec(
@@ -296,8 +287,6 @@ def test_a_saved_spec_without_a_title_reads_saved_action() -> None:
     blank = replace(record, body=replace(record.body, title=" "))
     assert mission_spec(blank, "prepare").title == "Saved action"
 
-
-# ---- the owner's answer to a saved plan ----------------------------------------------------------
 
 NAME = "act_my_chat_failed"  # `PLAN`'s record name (`saved_actions.name_for`)
 SECOND_NAME = "act_my_chat_failed_b"
@@ -412,7 +401,8 @@ async def test_a_saved_plan_reports_only_its_failures(store: SessionStore) -> No
     after = Rig(store, clock=FakeClock(WALL + timedelta(hours=1)))
     assert await after.service.reconcile() == 2
     assert [(m.mission_id, m.state, m.reason) for m in await after.service.poll(WALL)] == [
-        (plain.mission_id, "unknown", "app_closed")
+        (erred.mission_id, "failed", "not_logged_in"),  # no cycle has listed it yet
+        (plain.mission_id, "unknown", "app_closed"),
     ]
     assert {row["mission_id"]: row["reason"] for row in rows(store) if row["state"] == "unknown"}[
         kept.mission_id

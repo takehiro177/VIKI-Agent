@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from viki_agent.automation.card_body import CardFacts
 from viki_agent.automation.kanban import Card
 from viki_agent.decision_loop.card_reads import CARD_READS, CardReads
+from viki_agent.vaults.vault import VaultError
 
 T0 = datetime(2026, 10, 21, 9, 0, tzinfo=UTC)
 SCOPE = "scope-one"
@@ -131,6 +134,54 @@ def test_a_read_error_keeps_none_until_the_stamp_moves() -> None:
     notes.broken.clear()
     assert one_pass(reads, SCOPE, [card("a", 9), cards[1]]) == ["kanban/a.md"]
     assert set(reads.facts()) == {"kanban/a.md", "kanban/b.md"}
+
+
+@pytest.mark.parametrize("code", ["target_busy", "read_failed", "changed"])
+def test_a_card_that_could_not_be_read_this_time_is_read_at_the_next_pass(code: str) -> None:
+    errors = [VaultError(code)]
+
+    def source(_scope: str, _ref: str) -> str:
+        if errors:
+            raise errors.pop()
+        return BODY
+
+    reads = CardReads(source)
+    assert one_pass(reads, SCOPE, [card("a")]) == ["kanban/a.md"]
+    assert not reads.facts()
+    assert one_pass(reads, SCOPE, [card("a")]) == ["kanban/a.md"]
+    assert reads.facts() == {"kanban/a.md": FACTS}
+
+
+def test_cards_that_keep_failing_wait_behind_the_others() -> None:
+    broken = {f"kanban/{index}.md" for index in range(CARD_READS)}
+
+    def source(_scope: str, ref: str) -> str:
+        if ref in broken:
+            raise VaultError("read_failed")
+        return BODY
+
+    # The broken ones are the oldest, so each would come first at every pass.
+    cards = [card(str(index)) for index in range(CARD_READS)]
+    cards.append(card("new", minutes=60))
+    reads = CardReads(source)
+    assert set(one_pass(reads, SCOPE, cards)) == broken
+    assert one_pass(reads, SCOPE, cards)[0] == "kanban/new.md"
+    assert reads.facts() == {"kanban/new.md": FACTS}
+
+
+def test_a_failed_read_leaves_what_an_earlier_one_found() -> None:
+    errors: list[VaultError] = []
+
+    def source(_scope: str, _ref: str) -> str:
+        if errors:
+            raise errors.pop()
+        return BODY
+
+    reads = CardReads(source)
+    one_pass(reads, SCOPE, [card("a")])
+    errors.append(VaultError("target_busy"))
+    one_pass(reads, SCOPE, [card("a", minutes=5)])
+    assert reads.facts() == {"kanban/a.md": FACTS}
 
 
 def test_read_keeps_nothing_until_keep() -> None:

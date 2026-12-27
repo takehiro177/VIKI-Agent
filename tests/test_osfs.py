@@ -9,6 +9,7 @@ import os
 import stat
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
@@ -22,6 +23,38 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows primi
 # Only stops the test if the fix regresses and the open blocks on the FIFO again; a fixed open
 # refuses a FIFO record at once, without waiting for a writer.
 HANG_GUARD_S = 30
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        os.open,
+        os.scandir,
+        os.path.islink,
+        # Elsewhere the mode of the folder decides, not the entry's.
+        pytest.param(os.unlink, marks=posix_only),
+    ],
+)
+def test_a_delete_retries_no_step_that_deletes_nothing(
+    tmp_path: Path, step: Callable[..., object]
+) -> None:
+    """Such a step's own error is the reason a caller sees: a retry of `islink` would answer
+    instead of raising, and one of `open` lacks its flags."""
+    refused = PermissionError(errno.EACCES, "synthetic")
+    with pytest.raises(PermissionError) as caught:
+        osfs.writable_again(step, str(tmp_path), refused)
+    assert caught.value is refused
+
+
+def test_remove_tree_deletes_a_folder_with_a_path_past_max_path(tmp_path: Path) -> None:
+    folder = tmp_path / "folder"
+    deep = folder / ("p" * 120) / ("q" * 120)
+    os.makedirs(osfs.long_path(deep))
+    Path(osfs.long_path(deep / "deep.txt")).write_text("x", encoding="utf-8")
+    assert len(str(deep / "deep.txt")) > 260
+    (folder / "beside.txt").write_text("x", encoding="utf-8")
+    osfs.remove_tree(folder)
+    assert not folder.exists()
 
 
 def test_rename_no_replace_moves_a_file(tmp_path: Path) -> None:
@@ -226,7 +259,6 @@ def test_rename_at_no_replace_reports_an_unsupported_flag_without_fallback(
             with pytest.raises(OSError) as refused:
                 osfs.rename_at_no_replace(src_fd, "note.md", dst_fd, "note.md")
             assert refused.value.errno == errno.ENOTSUP
-            # No link-and-unlink fallback ran: the source keeps its one name and its single link.
             assert source.read_bytes() == b"synthetic stage"
             assert not (dst_dir / "note.md").exists()
             assert os.stat(source).st_nlink == 1

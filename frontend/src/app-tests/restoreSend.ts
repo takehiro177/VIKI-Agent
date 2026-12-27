@@ -1,8 +1,13 @@
 import { act, fireEvent, screen } from "@testing-library/react";
+import type { VaultExcerptPart } from "../state/excerptApi";
 import { FAKE_GENERATION, type FakeDurable } from "../testDurable";
 
 /** Simulate recovery of a previous send without relying on draft UI. */
-export async function restoreSend(durable: FakeDurable, text: string): Promise<void> {
+export async function restoreSend(
+  durable: FakeDurable,
+  text: string,
+  parts?: readonly VaultExcerptPart[],
+): Promise<void> {
   const id = "33333333-3333-4333-8333-333333333333";
   const at = "2026-09-14T00:00:00.000Z";
   durable.commands.set(id, {
@@ -16,6 +21,7 @@ export async function restoreSend(durable: FakeDurable, text: string): Promise<v
     updated_at: at,
     bytes: new TextEncoder().encode(text).length,
     text,
+    ...(parts ? { parts } : {}),
   });
   await act(async () =>
     fireEvent.click(

@@ -136,9 +136,6 @@ def test_vikis_own_port_is_refused_before_a_process(
     assert _code(response, 409) == "port_reserved"
 
 
-# --- what the modules hold ----------------------------------------------------------------------
-
-
 def _held(module: str, words: tuple[str, ...]) -> list[str]:
     _, strings = _strings(_source(module))
     return [

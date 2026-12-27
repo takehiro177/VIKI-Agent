@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { PrPull } from "./pullFacts";
 import type { ProjectFacts } from "./stage";
 import { workWhy } from "./workWhy";
 
@@ -31,6 +32,42 @@ test("failed checks on an open pull request name the count and the number", () =
 test("a requested change names the pull request", () => {
   expect(workWhy(facts(), "needs_you", pull({ decision: "CHANGES_REQUESTED" }))).toBe(
     "Changes were requested on pull request #42.",
+  );
+});
+
+test("the count and the number also replace the lines of the worktree's own pull request facts", () => {
+  const pr = (over: Partial<PrPull>): Partial<ProjectFacts> => ({
+    pr: {
+      read: "ok",
+      pull: {
+        number: 42,
+        state: "open",
+        draft: false,
+        headMatches: true,
+        headOid: "1".repeat(40),
+        title: "x",
+        base: "main",
+        checks: "passed",
+        review: "none",
+        mergeable: "yes",
+        mergeState: "clean",
+        url: "https://github.com/o/r/pull/42",
+        ...over,
+      },
+    },
+  });
+  expect(workWhy(facts(pr({ checks: "failed" })), "needs_you", pull({ failed: 2 }))).toBe(
+    "2 checks failed on pull request #42.",
+  );
+  expect(
+    workWhy(
+      facts(pr({ review: "changes_requested" })),
+      "needs_you",
+      pull({ decision: "CHANGES_REQUESTED" }),
+    ),
+  ).toBe("Changes were requested on pull request #42.");
+  expect(workWhy(facts(pr({ mergeState: "behind" })), "needs_you", pull())).toBe(
+    "The pull request is behind its base.",
   );
 });
 

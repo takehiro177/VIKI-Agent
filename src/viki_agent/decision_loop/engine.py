@@ -4,7 +4,8 @@ request passes, and what the engine keeps between cycles.
 The clock. `start` runs a cycle at once ("app_open"), then one per cadence (`OBSERVE_S` for
 "change", 300 or 900 seconds for "5m" or "15m"), and one `COALESCE_S` after the first `wake` no
 cycle has covered yet, so a burst of wakes (a presence change, the launcher, an API write, an
-ended mission) makes one cycle. Every `HEARTBEAT_S` the beat closes the λ window: while
+ended mission) makes one cycle; a cycle halted before its end hands its wake back, due
+`COALESCE_S` later. Every `HEARTBEAT_S` the beat closes the λ window: while
 Decision is on, each scope that ran a cycle in it stores `arbiter.pace(λ, attention,
 nudges_per_hour)` as its `lambda`, where attention sums `contracts.ALPHA` of each level its
 cycles newly showed (`CycleResult.attention`: an alert 3, a nudge 1, a badge 0.1); then, while
@@ -20,15 +21,18 @@ the lock until that thread ends. A
 store failure there is logged by its code and leaves that scope's λ, snapshot or candidates as
 they were. A beat that fails otherwise logs one fixed line and is not made up; the clock goes
 on. A pass of the clock over two beats long (the computer slept) runs one cycle and starts the
-beats again from then; the checks and beats it slept through are not made up. One cycle runs at
-a time.
+beats again from then, and gives VIKI's chats the time back (`MissionService.slept`); the checks
+and beats it slept through are not made up. One cycle runs at a time.
 
 A cycle reads the settings. While Decision is on, not paused and `attended()`, it gathers the
 active workspace in a worker thread, Kanban too while `decision.watch.kanban` is on
 (`DecisionSettings.watch_kanban`) or, with a seat host (`seats`), while Start Bots' work
-(`decision.grant.team`) is not Off. While vault changes (`contracts.CHANGES`) are detected
-(`detectors.detects_changes`, which holds only in an ordinary vault, `Observation.policy`), it
-then reads what the scope's change rows hold back on the day of the cycle's one clock read
+(`decision.grant.team`) is not Off. It then runs the goals' read the gather left
+(`Observation.read_goals`) with the goals it read last in that scope, so an overview that is busy
+keeps its goal, and with a vault it could not list keeps them all, their last change unknown: a
+changed set of goals asks about every item again. While vault changes (`contracts.CHANGES`) are
+detected (`detectors.detects_changes`, which holds only in an ordinary vault, `Observation.policy`),
+it then reads what the scope's change rows hold back on the day of the cycle's one clock read
 (`ChangeProposals.held`, with whether the scope has room for another row, and `today`; rows that
 cannot be read count as the limit reached, logged by the code), before the vault-change read the
 gather left (`Observation.read_changes`). That read then skips, before
@@ -51,9 +55,12 @@ the observation's; otherwise no folder is read. When the gather read Kanban
 are read next, in a worker thread (`DecisionAgenda.open_items`; a failed read fails the cycle),
 as `Observation.open_cards`, so the card selection keeps their places and `cycle.run_cycle`
 keeps the items `detectors.kanban_keep` names open as they are; with Kanban off it keeps
-none. It then builds the picture (below) into `Observation.picture`. The cycle then detects its
-candidates (card items only while Kanban is on), adds its
-second looks and project-plan findings (below) and, when any is a Look mission
+none. It then reads, in a worker thread, the keys of the scope's answered items
+(`DecisionAgenda.answered_keys`) and those any stored mission holds (`MissionService.held_keys`;
+a failed read fails the cycle), as `Observation.answered` and `Observation.started`: such an item
+shows no more, so it takes no place of a kind's cap. It then builds the picture (below) into
+`Observation.picture`. The cycle then detects its candidates (card items only while Kanban is on),
+adds its second looks and project-plan findings (below) and, when any is a Look mission
 (`contracts.LOOK_MISSIONS`), a second look (`contracts.SECOND_LOOKS`) or a project plan
 (`contracts.PROJECT_PLANS`), drops each such one whose key a stored mission of any scope holds
 (`MissionService.taken`, in a worker thread; a failed read fails the cycle), so an offer closes
@@ -79,7 +86,8 @@ vault change no proposal could be filed for, by that same read of the rows, so t
 is spent on it: all of them at the limit, with no room or with rows not read, and any whose key
 a change row of the scope holds, or whose target an open row holds, adds the kept ideas and
 drops the repeats the overlap rule names (Ideas and the overlap rule, below), keeps the first
-`MAX_OPEN_ITEMS` by deadline (soonest first, none last), topic and title, runs `cycle.run_cycle`
+`MAX_OPEN_ITEMS` by deadline (soonest first, none last), topic and title, the answered ones only
+in places left free and at most `MAX_ANSWERED` (`_first`), runs `cycle.run_cycle`
 with the failure memory the last cycle of that scope handed back, each item's showings in the
 last day (`DecisionLoopStore.exposures_since`), λ, the arbiter's weights, T and C
 (`learning.inputs`): the scope's stored snapshot while learning is on, else, or when
@@ -107,15 +115,16 @@ a change the user saves while the cycle waits on reads, the model or an earlier 
 and reads the clock again for that start's holds; none starts unless Decision is still on, not
 paused and an app window open (`attended`). Just before that read, so that read stays the last
 await before the start, a mission, a saved check or an inbox run reads its item again (`_waits`)
-and starts only while the item is still open, timed
-now and held by no mission, as the cycle committed it: a Not useful, Mute or Later the user
-pressed since, or an item gone, holds that start, which is not remembered. No mission starts
-while the plan brake holds
-(`plan_brake.plan_hold` over a fresh `plan_reading()` and that read's `decision.plan_brake`; no
-reading yet this launch holds every one), while Never send differs from the cycle's settings or
-cannot be read, while a Stop all holds them (below), or once its work's grant is no longer
-"allowed"; the user's own start does not ask. A self-improvement item (`contracts.IMPROVE`)
-starts none, whatever the grants: it only prepares a draft; nor does a saved check
+and starts only while the item is still open, timed now and held by no mission, as the cycle
+committed it, and its type neither muted nor deferred: a Not useful, Mute or Later the user pressed
+since, or an item gone, holds that start, which is not remembered. No mission starts while the plan
+brake holds (`plan_brake.plan_hold` over a fresh `plan_reading` of the Claude account the start
+would run on, read in a worker thread just before the settings, and that read's
+`decision.plan_brake`; no reading of that account yet this launch holds the start), while Never
+send differs from the cycle's settings or cannot be read, while a Stop all holds them (below), or
+once its work's grant is no longer "allowed"; the user's own start does not ask. A self-improvement
+item (`contracts.IMPROVE`) starts none, whatever the grants: it only prepares a draft; nor does a
+saved check
 (`contracts.SAVED_CHECKS`) or an inbox suggestion (`contracts.INBOX_TRIAGE`), both below. A Look
 mission starts only for work prepare under Look on my behalf, a second look only for work prepare
 under Take a second look at my work (`decision.grant.second_look`), its brief leaving out the
@@ -139,8 +148,9 @@ app launches: `MissionService.start` refuses VIKI work already started at the it
 for an item whose mission the user stopped (`tried`), and a look, a second look or a project
 plan whose key any mission holds. The engine also remembers its last `MAX_ATTEMPTS` attempts,
 refused ones too, so it does not ask again for those each cycle. A look, a second look and a
-project plan skip that memory. A start of any type refused at the daily limit or while busy
-(VIKI's own start waits while any mission is open) is forgotten so a later cycle can ask again.
+project plan skip that memory. A start of any type refused at the daily limit, while busy
+(VIKI's own start waits while any mission is open) or by a store that does not work is forgotten
+so a later cycle can ask again.
 While Start Bots' work is Allowed, the engine then
 starts each seat start the plan made, in order, through the seat host alone (`SeatHost.start`,
 with the `decision.limit.team` of the settings read just before it and the cycle's day), never
@@ -152,13 +162,16 @@ any start wakes the clock once.
 The engine keeps no memory of seat starts: the next cycle's facts show the started run as open,
 so its seat starts nothing more. On or off, the cycle then
 polls the missions: each one that ended, or whose plan waits, becomes a `mission_report`
-candidate of its own scope until the user closes its item, and wakes the clock once.
+candidate of its own scope until the user closes its item, or its plan no longer waits, and wakes
+the clock once. The clock also polls before its first cycle, so the reports `reconcile` took up
+from an earlier launch keep their items open.
 
 Held starts. Each cycle hands `cycle.run_cycle` what holds VIKI's own starts as it begins
 (`cycle.Holds`, `CycleContext.holds`), so an item whose own start VIKI holds offers that start to
 the user and its why names the hold (`cycle.held_start`): the plan brake over a fresh
-`plan_reading()` at the cycle's clock read (no reading yet holds), quiet hours at that read in
-the user's zone, any open mission (`MissionService.running`, as VIKI's own start then waits),
+`plan_reading` of the account its start would run on, at the cycle's clock read (no reading yet
+holds), quiet hours at that read in the user's zone, any open mission
+(`MissionService.running`, as VIKI's own start then waits),
 and the `cycle.START_FAMILIES` whose missions started on the cycle's day, the user's own
 counted, reach their limit (`_limited`: `MissionService.count_looks`, `count_second_looks`,
 `count_project_plans` and `count_today` for prepare and run, against `decision.limit.look`,
@@ -167,8 +180,9 @@ inputs' worker thread; a failed read fails the cycle. The holds shape only the i
 still reads its own gates just before it, as above, so an item may name a hold one cycle after
 it began or ended. `starts_held` answers the same Stop all and plan brake holds for a start outside
 the cycles (a card start): True within a cadence of a Stop all, or while the plan brake holds over
-the settings read then and `plan_reading()`; a read error is True, and it never raises. With
-`plan=False` (work for an agent that spends another plan) only the Stop all counts.
+the settings read then and the `plan_reading` of that start's project and Bot; a read error is
+True, and it never raises. With `plan=False` (work for an agent that spends another plan) only the
+Stop all counts.
 
 Second looks. Each cycle lists, on the event loop, one finding item (`second_looks.finding`) for
 each second look of the scope whose plan card waits (`MissionService.findings`), whatever the grants
@@ -321,9 +335,12 @@ a task's `action.ref`, its tags unknown, so any tag rule holds it) or a run was 
 hold. A held run is not remembered, so it starts at the first cycle after the hold ends.
 
 The model. The cycle's `ask` answers None, leaving that item to the rules, while: no key is
-saved; a request was refused with 401 and the key has not been saved since; the day's spend
-over every scope plus pending estimates and this request's estimate reaches the daily cap;
-an unanswered call holds further asks for one minute, doubling to ten until a reply; a 429 or 529
+saved; a request was refused with 401 and the key has not been saved since; Decision is off or
+paused, no app window is open, Never send or What leaves this computer differs from the settings
+the item was built with, or the key was saved or removed since the cycle read it, all read again
+just before the request; the day's spend over every scope plus pending estimates and this
+request's estimate reaches the daily cap, read then too; an unanswered call holds further asks for
+one minute, doubling to ten until a reply; a 429 or 529
 cools every item for its `retry_after_s` (`COOL_S` when it named none); the last `WINDOW_S`
 seconds hold `MAX_PER_MINUTE` requests; or `MAX_IN_FLIGHT` requests stay in flight for
 `SLOT_WAIT_S`. Otherwise it makes one request and answers the reply or the model's error; a
@@ -340,14 +357,14 @@ Its measured spend counts toward the day under
 `TEST_SCOPE`, and it records no call, since a call row belongs to an item. `status` answers the
 model's state as the launcher and the page show it.
 
-Stopping. `stop`, `between_cycles` and a `recheck` past `RECHECK_S` halt a cycle at its next
-safe point: a request in flight is cancelled, and the cycle ends before its next request or its
-next item, so each item is committed whole or not at all. A halted cycle keeps the failures it
-met but hands back no counts. A cycle still waiting for the lock is dropped. `stop` and
-`between_cycles` halt every key test the same way. `between_cycles(work)` leaves the clock
-running and runs `work` in a worker thread under the cycle lock, so no cycle writes while it
-runs: the service's Delete all, Reset and proposal acts go through it, and Delete all and Reset
-drop the scope's self-improvement candidates there (`forget_improve`).
+Stopping. `stop`, `between_cycles` and a `recheck` whose items are not all committed after
+`RECHECK_S` halt a cycle at its next safe point: a request in flight is cancelled, and the cycle
+ends before its next request or its next item, so each item is committed whole or not at all. A
+halted cycle keeps the failures it met but hands back no counts. A cycle still waiting for the lock
+is dropped. `stop` and `between_cycles` halt every key test the same way. `between_cycles(work)`
+leaves the clock running and runs `work` in a worker thread under the cycle lock, so no cycle
+writes while it runs: the service's Delete all, Reset and proposal acts go through it, and Delete
+all and Reset drop the scope's self-improvement candidates there (`forget_improve`).
 
 Saved actions. The registry's saved records (`action_registry.install`) move only between
 cycles: once when the clock starts, before its first cycle, and after each `saved_act(work)`,
@@ -389,7 +406,8 @@ import logging
 import math
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import partial
@@ -397,6 +415,7 @@ from pathlib import PurePosixPath
 from typing import Protocol
 
 from viki_agent import protection
+from viki_agent.automation.brief import Goal
 from viki_agent.automation.card_body import CardFacts
 from viki_agent.automation.kanban import KanbanRead
 from viki_agent.automation.routines import parse_stamp
@@ -414,7 +433,7 @@ from viki_agent.decision_loop import (
     seats,
     second_looks,
 )
-from viki_agent.decision_loop.agenda import DecisionAgenda
+from viki_agent.decision_loop.agenda import COMES_AGAIN, DecisionAgenda
 from viki_agent.decision_loop.changes import _TARGETED, ChangeProposals, Held
 from viki_agent.decision_loop.contracts import (
     CANDIDATES,
@@ -449,6 +468,7 @@ from viki_agent.decision_loop.contracts import (
     DecisionSettings,
     InboxHost,
     InboxRun,
+    ItemRecord,
     LookHost,
     MissionRecord,
     ModelError,
@@ -456,6 +476,7 @@ from viki_agent.decision_loop.contracts import (
     ModelReply,
     ModelRequest,
     PageFacts,
+    SeatFacts,
     SeatHost,
     SecondLookHint,
     SecondLookYields,
@@ -469,6 +490,7 @@ from viki_agent.decision_loop.cycle import (
     CycleResult,
     Holds,
     Trial,
+    candidate_folder,
     cost_micro_usd,
     run_cycle,
     work_grants,
@@ -479,10 +501,11 @@ from viki_agent.decision_loop.detectors import (
     detects_changes,
     kanban_keep,
     seat_candidates,
+    unread_cards,
 )
 from viki_agent.decision_loop.ideas import Idea, build_digest, idea_candidates
 from viki_agent.decision_loop.key_store import DecisionKeyStore, KeyStatus
-from viki_agent.decision_loop.missions import MissionError, MissionService
+from viki_agent.decision_loop.missions import MissionError, MissionService, start_folder
 from viki_agent.decision_loop.overlap import drop_repeats
 from viki_agent.decision_loop.picture import (
     ChatSource,
@@ -494,6 +517,7 @@ from viki_agent.decision_loop.picture import (
 from viki_agent.decision_loop.plan_brake import PlanReading, no_reading, plan_hold
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.proposals import QuestionProposals
+from viki_agent.decision_loop.rules import Prefs
 from viki_agent.decision_loop.saved_actions import MAX_SHADOW
 from viki_agent.decision_loop.saved_offers import SavedOffers
 from viki_agent.decision_loop.saved_store import SavedActions
@@ -507,11 +531,14 @@ log = logging.getLogger(__name__)
 
 CADENCE_S: Mapping[str, float] = {"change": OBSERVE_S, "5m": 300.0, "15m": 900.0}
 WINDOW_S = 60.0  # the sliding window `MAX_PER_MINUTE` counts requests in
-SLOT_WAIT_S = 5.0  # how long a request waits for an in-flight slot: one request's deadline
+SLOT_WAIT_S = 5.0
 COOL_S = 60.0  # how long a 429 or 529 that names no wait cools every item
 MAX_COOL_S = 600.0
 RETRY_FIRST_S = 60.0
 RETRY_MAX_S = MAX_COOL_S
+# The answered items a cycle still decides, which keeps their text current. The rest cost it
+# nothing but their stored date, so a long list of them slows no cycle.
+MAX_ANSWERED = 10
 MAX_ATTEMPTS = 4 * MAX_OPEN_ITEMS  # the mission starts remembered, the oldest forgotten first
 MAX_KEPT_OFFERS = 10  # the chats' replies kept for a second-look offer, the oldest forgotten first
 # What `test_key` sends: one of the playbook's yes/no questions about a fixed, made-up item,
@@ -541,7 +568,8 @@ _MAX_TOKENS = 1_000_000  # the most input tokens a stored cost counts, as the cy
 class EngineStatus:
     """The Decision model as the launcher and the page show it. `state` is one of
     `wire.MODEL_STATES`; `checked_at` is when the last cycle decided; `last_error` the code of
-    the last model error; `last_test` (when, latency_ms) of the last key test answered."""
+    the newest request's error, None once a request is answered or the key is saved again or
+    removed; `last_test` (when, latency_ms) of the last key test answered."""
 
     state: str
     checked_at: datetime | None
@@ -562,6 +590,7 @@ class _Run:
     halt: asyncio.Event = field(default_factory=asyncio.Event)
     entered: bool = False
     step: str = "settings"
+    committed: bool = False  # every item is stored; only what follows from them is left
 
     async def dispatch[T](self, start: Callable[[], Awaitable[T]]) -> T:
         """A shutdown can run after admission but before this queued task gets a turn."""
@@ -629,11 +658,6 @@ def owner_of(obs: Observation) -> Owner:
     )
 
 
-def no_history(scope: str, item_key: str) -> History:
-    """An explicit empty history for every item."""
-    return History()
-
-
 class DecisionLoopEngine:
     """The Decision loop's clock, limits and memory; see the module docstring.
 
@@ -642,9 +666,10 @@ class DecisionLoopEngine:
     `detectors.detect`. `zone` is the user's time zone (None: this computer's), which places
     the day, quiet hours and the moment. `owner_for(obs)` and `history_for(scope, item_key)`
     feed each item's state in a worker thread. By default the history gives that item's earlier
-    showings and answers as counts only, without titles. `plan_reading()` is the newest plan
-    reading (None: none yet this launch, which holds them all), which the plan brake holds VIKI's
-    own mission, seat and inbox starts against.
+    showings and answers as counts only, without titles. `plan_reading(workspace_id, bot_id)` is
+    the newest plan reading of the Claude account a start in that project, or of that Bot, runs on
+    (`plan_brake.PlanReading`; None: none yet this launch, which holds the start), which the plan
+    brake holds VIKI's own mission, seat, inbox and idea starts against.
     `seats` reads and starts the vault routines' seats (None: no seat is read or started).
     `looks` reads the live app's Look (None: no app Look is read). `code` reads the trusted code
     folders for Look missions (None: no folder is read). `checks` reads and starts the saved
@@ -728,10 +753,10 @@ class DecisionLoopEngine:
         self._task: asyncio.Task[None] | None = None
         self._closing = False
         self._runs: set[_Run] = set()
+        self._starting: set[asyncio.Task[None]] = set()  # rechecks left to finish their starts
         self._wake_due: float | None = None
         self._wake_reason = "change"
         self._cadence_s = float(OBSERVE_S)
-        # the model's limits and state
         self._in_flight = 0
         self._window: deque[float] = deque()
         self._cool_until = -math.inf
@@ -744,14 +769,15 @@ class DecisionLoopEngine:
         self._rejected: tuple[str | None] | None = None  # the key stamp a 401 paused
         self._unreachable = False
         self._capped: tuple[str, int] | None = None  # (day, estimate) the cap last held back
-        self._last_error: str | None = None
+        # (code, the save stamp of the key it was asked with) of the newest request, if it failed
+        self._last_error: tuple[str, str | None] | None = None
         self._last_test: tuple[datetime, int] | None = None
         self._checked_at: datetime | None = None
-        # the memory between cycles
         self._failed: dict[str, dict[str, str]] = {}
         self._nudges: dict[str, float] = {}  # this λ window's attention newly asked, per scope
         self._improve: dict[str, list[Candidate]] = {}  # the beat's candidates, per scope
         self._reports: dict[str, MissionRecord] = {}
+        self._goals: dict[str, tuple[Goal, ...]] = {}  # each scope's goals as last read
         # (scope, item key) -> (state hash, work) of the last mission start made or refused; a
         # cache, as the stored missions keep the rule (`tried`)
         self._attempts: dict[tuple[str, str], tuple[str | None, str]] = {}
@@ -807,7 +833,8 @@ class DecisionLoopEngine:
 
     async def stop(self) -> None:
         """Close the sight, so no read starts after this, halt every cycle and key test at its
-        next safe point, cancelling a request in flight, and wait for the clock to end.
+        next safe point, cancelling a request in flight, and wait for the clock, and for a cycle
+        `recheck` left, to end.
 
         I-STOP: Once `stop()` has begun, no cycle body runs, no model request is sent and no
         start of VIKI's own is made."""
@@ -816,8 +843,9 @@ class DecisionLoopEngine:
         for run in list(self._runs):
             self._halt(run)
         self._event.set()
-        if self._task is not None:
-            await asyncio.wait((self._task,))
+        left = {*self._starting, *(() if self._task is None else (self._task,))}
+        if left:
+            await asyncio.wait(left)
 
     def wake(self, reason: str) -> None:
         """Ask for a cycle `COALESCE_S` after the first wake no cycle has covered yet; that
@@ -830,8 +858,10 @@ class DecisionLoopEngine:
         self._event.set()
 
     async def recheck(self) -> None:
-        """Run one cycle now and wait for it at most `RECHECK_S`; past that it is halted at its
-        next safe point, or dropped while it still waits for another cycle to end."""
+        """Run one cycle now and wait for it at most `RECHECK_S`. Past that, a cycle whose items
+        are all committed goes on without the caller, since starting a chat can take a minute;
+        any other is halted at its next safe point, or dropped while it still waits for another
+        cycle to end."""
         if self._closing:
             return
         run = _Run("launcher")
@@ -841,11 +871,15 @@ class DecisionLoopEngine:
         try:
             await self._clock.wait(finished, RECHECK_S)
         finally:
-            if not task.done():
-                self._halt(run)
-                if not run.entered:
-                    task.cancel()
-            await asyncio.wait((task,))
+            if run.committed and not task.done():
+                self._starting.add(task)
+                task.add_done_callback(self._starting.discard)
+            else:
+                if not task.done():
+                    self._halt(run)
+                    if not run.entered:
+                        task.cancel()
+                await asyncio.wait((task,))
 
     async def between_cycles[T](self, work: Callable[[], T]) -> T:
         """Run `work` in a worker thread while no cycle runs, and answer what it answers.
@@ -898,24 +932,37 @@ class DecisionLoopEngine:
         except Exception:
             return True
 
-    def starts_held(self, *, probe: bool = False, plan: bool = True) -> bool:
+    def starts_held(
+        self,
+        workspace_id: str | None = None,
+        bot_id: str | None = None,
+        *,
+        probe: bool = False,
+        plan: bool = True,
+        reading: Callable[[], Mapping[str, object] | None] | None = None,
+    ) -> bool:
         """Whether VIKI's own starts are held now, for a start that is not a cycle's (a card
-        start): within a cadence of a Stop all, or while the plan brake holds over the newest plan
-        reading and the settings read again. No reading yet holds, except for the first card's
-        `probe`. `plan=False` leaves the plan out, for an agent the reading says nothing about.
-        Synchronous, reads the settings on the calling thread, and never raises: a settings or
-        clock error holds."""
+        start) and runs in the project `workspace_id` (None: the vault) or as the Bot `bot_id`:
+        within a cadence of a Stop all, or while the plan brake holds over the newest plan reading
+        of that start's account and the settings read again. No reading yet holds, except for the
+        first card's `probe`. `plan=False` leaves the plan out, for an agent the reading says
+        nothing about; `reading` answers it for a start on an account of its own. Synchronous,
+        reads the settings on the calling thread, and never raises: a settings or clock error
+        holds."""
         try:
             if self._clock.monotonic() - self._stopped_at < self._cadence_s:
                 return True
             if not plan:
                 return False
             settings = self._read_settings()
-            reading = self._plan_reading()
+            wall = self._clock.wall()
             if reading is None:
-                return not probe
-            hold = plan_hold(reading, settings.plan_brake, self._clock.wall())
-            return hold is not None
+                found = self._plan_reading(workspace_id, bot_id)
+                if found is None and probe:
+                    return False
+            else:
+                found = reading()
+            return plan_hold(found, settings.plan_brake, wall) is not None
         except Exception:
             return True
 
@@ -961,19 +1008,22 @@ class DecisionLoopEngine:
         return (self._clock.wall() - _EPOCH) // timedelta(microseconds=1) * 1000
 
     async def _loop(self) -> None:
-        async with self._lock:  # the saved records, before the first cycle
+        async with self._lock:  # the saved records and the kept reports, before the first cycle
             await self._install_saved()
+            await self._poll(self._clock.wall())
         clock = self._clock
         trigger: str | None = "app_open"
         last_wall, last_mono = clock.wall(), clock.monotonic()
         next_beat = last_mono + HEARTBEAT_S
         next_check = last_mono
+        reached: datetime | None = None  # the last mission deadline the clock polled for
         while not self._closing:
             wall, mono = clock.wall(), clock.monotonic()
             gap = max((wall - last_wall).total_seconds(), mono - last_mono)
             last_wall, last_mono = wall, mono
             if gap > 2 * HEARTBEAT_S:
                 next_beat = mono + HEARTBEAT_S  # asleep: one cycle, and no beat is made up
+                self._missions.slept(timedelta(seconds=gap))
                 trigger = "heartbeat"
             elif mono >= next_beat:
                 try:
@@ -983,6 +1033,8 @@ class DecisionLoopEngine:
                 if self._closing:
                     break
                 next_beat = mono + HEARTBEAT_S
+                if (clock.wall() - last_wall).total_seconds() > 2 * HEARTBEAT_S:
+                    continue  # asleep during the beat: the chats get their time back first
             if trigger is None and self._wake_due is not None and mono >= self._wake_due:
                 trigger = self._wake_reason
             if trigger is None and mono >= next_check:
@@ -996,6 +1048,17 @@ class DecisionLoopEngine:
             until = min(
                 next_beat, next_check, math.inf if self._wake_due is None else self._wake_due
             )
+            limit, wall = self._missions.next_deadline(), clock.wall()
+            if (wall - last_wall).total_seconds() > 2 * HEARTBEAT_S:
+                continue  # asleep during this pass: the chats get their time back first
+            if limit is not None and limit != reached:
+                # A chat ends at its time limit, not at the next check, up to 15 minutes later.
+                if wall >= limit:
+                    reached = limit
+                    async with self._lock:
+                        await self._poll(wall)
+                    continue
+                until = min(until, clock.monotonic() + (limit - wall).total_seconds())
             await clock.wait(self._event, until - clock.monotonic())
             self._event.clear()
 
@@ -1076,8 +1139,11 @@ class DecisionLoopEngine:
                 if self._closing:
                     return
                 run.entered = True
+                due, reason = self._wake_due, self._wake_reason
                 self._wake_due = None  # this cycle covers every wake asked for so far
                 await self._cycle(run)
+                if due is not None and run.halt.is_set():  # cut off, it may have covered none
+                    self.wake(reason)
         finally:
             self._runs.discard(run)
 
@@ -1134,16 +1200,12 @@ class DecisionLoopEngine:
             ids = [chat.session_id for chat in chats]
             cards = obs.kanban.cards if settings.watch_kanban and obs.kanban is not None else ()
             due = self._sight.cards_due(obs.scope, cards)
-            missions, links, read = await _until_halted(
+            missions, links, read, plan = await _until_halted(
                 run, asyncio.to_thread(self._picture_reads, ids, obs.scope, due)
             )
             own = missions | {settings.launcher_session} if settings.launcher_session else missions
             # the chats `build_picture` keeps: the sight reads a tree only for one of them
-            kept = (
-                [c for c in chats if not c.read_only and c.session_id not in own]
-                if settings.watch_chats
-                else []
-            )
+            kept = [c for c in chats if c.session_id not in own] if settings.watch_chats else []
             readings = self._sight.step(
                 mono=self._clock.monotonic(),
                 chats=kept,
@@ -1180,7 +1242,7 @@ class DecisionLoopEngine:
                 obs=obs,
                 links=links,
                 readings=readings,
-                plan=self._plan_reading(),
+                plan=plan,
             )
         except _Halted:
             raise
@@ -1192,12 +1254,19 @@ class DecisionLoopEngine:
 
     def _picture_reads(
         self, ids: Sequence[str], scope: str, due: Sequence[tuple[str, datetime]]
-    ) -> tuple[frozenset[str], WorktreeLinks, dict[str, tuple[datetime, CardFacts | None]]]:
+    ) -> tuple[
+        frozenset[str],
+        WorktreeLinks,
+        dict[str, tuple[datetime | None, CardFacts | None]],
+        Mapping[str, object] | None,
+    ]:
         """The picture's reads, in its worker thread: which of the chats are missions, the
-        worktree links, and the bodies of the `due` cards."""
+        worktree links, the bodies of the `due` cards, and the vault's plan reading, last, as it is
+        the one that ages."""
         missions = self._missions.missions_among(ids)
         links = self._worktrees() if self._worktrees is not None else WorktreeLinks(0, {})
-        return missions, links, self._sight.read_cards(scope, due)
+        read = self._sight.read_cards(scope, due)
+        return missions, links, read, self._plan_reading(None, None)
 
     async def _decide(
         self,
@@ -1221,6 +1290,15 @@ class DecisionLoopEngine:
         if not _is_id(scope):
             return
         day = today.isoformat()
+        run.step = "goals"
+        last = self._goals.get(scope, ())
+        if obs.read_goals is not None:
+            goals = await _until_halted(run, asyncio.to_thread(obs.read_goals, last))
+            obs = replace(obs, goals=goals, read_goals=None)
+            self._goals[scope] = goals
+        elif "goals_unknown" in obs.failures:
+            # The same goals keep each item's state, but not when a project last changed.
+            obs = replace(obs, goals=tuple(replace(goal, touched=None) for goal in last))
         run.step = "vault_changes"
         obs, held = await _until_halted(run, asyncio.to_thread(self._watch, obs, settings, day))
         if settings.watch_vault_health and obs.read_look is not None:
@@ -1251,11 +1329,23 @@ class DecisionLoopEngine:
         if settings.watch_kanban and obs.kanban is not None:
             run.step = "open_cards"
             obs = replace(obs, open_cards=await asyncio.to_thread(self._open_cards, scope))
+        run.step = "answered"
+        answered, started = await asyncio.to_thread(self._settled, scope)
+        obs = replace(obs, answered=answered, started=started)
         run.step = "picture"
         obs = replace(obs, picture=await self._take_picture(run, obs, settings, today))
         run.step = "detect"
-        reports = [mission for mission in self._reports.values() if mission.scope == scope]
+        reports = [
+            mission
+            for mission in self._reports.values()
+            if mission.scope == scope
+            # a "ready" report points at a waiting plan: listed only while one waits
+            and (mission.reason != "ready" or self._missions.plan_waits(mission.mission_id))
+        ]
         detected = list(self._detect(obs, settings, reports, now))
+        there = {found.item_key for found in detected}  # what a step below drops is not gone
+        if obs.kanban is not None:
+            there |= unread_cards(obs.kanban)
         run.step = "second_looks"
         second, leave_out = await self._second_looks(
             run, obs, settings, wall, chat=presence.chat_id
@@ -1299,8 +1389,12 @@ class DecisionLoopEngine:
         ) = await asyncio.to_thread(self._inputs, obs, scope, wall - _DAY, settings, day)
         # What holds VIKI's own starts this cycle, so a held item offers its start to the user
         # (`cycle.held_start`); the starts still read their own gates just before them.
+        brake, brakes = await asyncio.to_thread(
+            self._brakes, settings, wall, {candidate_folder(found) for found in detected}
+        )
         holds = Holds(
-            brake=plan_hold(self._plan_reading(), settings.plan_brake, wall) is not None,
+            brake=brake,
+            brakes=brakes,
             quiet=quiet_until(settings.quiet, now) is not None,
             busy=bool(running),
             limited=limited,
@@ -1317,10 +1411,12 @@ class DecisionLoopEngine:
                 ),
             )
             # A mission's chat and a seat run waiting on a card have their own items already.
-            answered = {mission.session_id for mission in running}
+            elsewhere = {mission.session_id for mission in running}
             if self._seats is not None:
-                answered.update(waiting.session_id for waiting in self._seats.waiting())
-            detected.extend(looks.app_candidates(app, scope, now, exclude=answered))
+                elsewhere.update(waiting.session_id for waiting in self._seats.waiting())
+            detected.extend(
+                looks.app_candidates(app, scope, now, exclude=elsewhere, settled=answered)
+            )
         run.step = "improve"
         if obs.kind == "vault" and settings.watch_improve:
             detected.extend(
@@ -1338,24 +1434,23 @@ class DecisionLoopEngine:
         prefs = await asyncio.to_thread(self._store.preferences, scope, wall)
         # A saved action in shadow only logs silent items: it hides, drops and displaces nothing.
         shadow = [found for found in detected if _in_shadow(found)][:MAX_SHADOW]
-        served = _first(
-            drop_repeats(
-                (
-                    found
-                    for found in detected
-                    if not _in_shadow(found) and _fileable(found, held, settings.limit_changes)
-                ),
-                muted=prefs.muted,
-            )
+        unique = drop_repeats(
+            (
+                found
+                for found in detected
+                if not _in_shadow(found) and _fileable(found, held, settings.limit_changes)
+            ),
+            muted=prefs.muted,
         )
+        served = _first(unique, answered)
+        rested = [found for found in unique if found.item_key in answered]
         candidates = [*served, *shadow]
-        cap = round(settings.daily_cap_usd * _MICRO)
         sticky: set[str] = set()  # the items whose request failed for good in this cycle
 
         async def ask(
             item_key: str, request: ModelRequest, *, reversal: bool
         ) -> ModelReply | ModelError | None:
-            answer = await self._ask(run, scope, request, key, stamp, day, cap)
+            answer = await self._ask(run, scope, request, key, stamp, day, settings)
             if isinstance(answer, ModelError) and answer.code in STICKY_FAILURES and not reversal:
                 sticky.add(item_key)
             return answer
@@ -1365,7 +1460,7 @@ class DecisionLoopEngine:
         ) -> ModelReply | ModelError | None:
             # The live requests' limits, and no failure memory: a shadow's or a trial's failure
             # says nothing of the live answer the item keeps.
-            return await self._ask(run, scope, request, key, stamp, day, cap)
+            return await self._ask(run, scope, request, key, stamp, day, settings)
 
         warned_history = False
 
@@ -1405,6 +1500,8 @@ class DecisionLoopEngine:
             trial=trial,
             trial_ask=None if trial is None else shadow_ask,
             keep=kanban_keep(obs) if settings.watch_kanban else frozenset(),
+            unread=_unread(obs, settings),
+            there=frozenset(there.union(found.item_key for found in detected)),
             inbox_since=self._since,
             holds=holds,
             decisions=obs.decisions,
@@ -1420,7 +1517,7 @@ class DecisionLoopEngine:
         self._nudge += result.loud
         self._glow += result.new_list
         self._nudges[scope] = self._nudges.get(scope, 0.0) + result.attention
-        self._settle_reports(result)
+        self._settle_reports(result, rested)
         if run.halt.is_set():
             return
         run.step = "prune"
@@ -1431,6 +1528,7 @@ class DecisionLoopEngine:
         )
         run.step = "save_offers"
         await asyncio.to_thread(self._save_offer, scope, now)
+        run.committed = True
         run.step = "start_missions"
         await self._start_missions(run, scope, settings, result, leave_out, stop_alls)
         if planned is not None:
@@ -1451,7 +1549,10 @@ class DecisionLoopEngine:
                 and done.item.item_key not in silent
                 and done.candidate.type not in RULES_ONLY
             )
-            unmuted = tuple(candidate for candidate in served if candidate.type not in prefs.muted)
+            # A line the user answered an item about is served, whether or not the cycle ran it.
+            unmuted = tuple(
+                candidate for candidate in (*served, *rested) if candidate.type not in prefs.muted
+            )
             inputs = IdeaInputs(picture, unmuted, left)
             await self._consider_ideas(run, self._ideas, settings, inputs, now, day, stop_alls)
 
@@ -1473,16 +1574,20 @@ class DecisionLoopEngine:
         if settings.grant_team == "off" and not settings.watch_routines:
             return None
         kanban = obs.kanban if obs.kanban is not None else KanbanRead((), (), False)
-        facts = await _until_halted(
-            run, asyncio.to_thread(host.facts, obs.scope, seats.cards_since(kanban), day)
-        )
+
+        def read() -> tuple[SeatFacts, set[str | None]]:
+            facts = host.facts(obs.scope, seats.cards_since(kanban), day)
+            bots = {routine.bot_id for routine in facts.routines if routine.seat is not None}
+            return facts, {bot for bot in bots if self._braked(settings, wall, None, bot)}
+
+        facts, held = await _until_halted(run, asyncio.to_thread(read))
         plan = seats.plan(
             kanban,
             facts,
             host.waiting(),
             settings,
             policy=obs.policy,
-            hold=plan_hold(self._plan_reading(), settings.plan_brake, wall),
+            held=held,
             quiet=quiet_until(settings.quiet, now) is not None,
         )
         drafts = frozenset(found.routine_id for found in facts.routines if found.stop_at_draft)
@@ -1840,6 +1945,10 @@ class DecisionLoopEngine:
         items, _ = self._agenda.open_items(scope)
         return {item.item_key: item.candidate for item in items if item.candidate in CARDS}
 
+    def _settled(self, scope: str) -> tuple[frozenset[str], frozenset[str]]:
+        """The keys of the scope's answered items, and those a mission of any scope holds."""
+        return self._agenda.answered_keys(scope), self._missions.held_keys()
+
     def _inputs(
         self,
         obs: Observation,
@@ -2033,23 +2142,60 @@ class DecisionLoopEngine:
             if found is not None and found.state_hash is not None:
                 memory[key] = found.state_hash
 
-    def _settle_reports(self, result: CycleResult) -> None:
-        """Forget each mission report whose item the user has closed."""
+    def _settle_reports(self, result: CycleResult, answered: Sequence[Candidate]) -> None:
+        """Forget each mission report whose item the user has closed: one of `answered`, or one
+        closed while the cycle ran."""
         closed = {
             done.candidate.origin_session
             for done in result.committed
             if done.candidate.type == "mission_report" and done.item.state != "open"
-        }
+        } | {found.origin_session for found in answered if found.type == "mission_report"}
         for mission_id, mission in list(self._reports.items()):
             if mission.session_id in closed:
                 del self._reports[mission_id]
 
-    async def _gate(self, settings: DecisionSettings) -> _Gate | None:
+    def _braked(
+        self,
+        settings: DecisionSettings,
+        wall: datetime,
+        workspace_id: str | None,
+        bot_id: str | None,
+    ) -> bool:
+        """Whether the plan brake holds a start in the project `workspace_id` (None: the vault) or
+        of the Bot `bot_id` at `wall`. `plan_reading` can read the settings: call it in a worker
+        thread."""
+        reading = self._plan_reading(workspace_id, bot_id)
+        return plan_hold(reading, settings.plan_brake, wall) is not None
+
+    def _brakes(
+        self, settings: DecisionSettings, wall: datetime, folders: Collection[str | None]
+    ) -> tuple[bool, dict[str, bool]]:
+        """`Holds.brake` and `Holds.brakes` for `folders`, in a worker thread."""
+        return self._braked(settings, wall, None, None), {
+            folder: self._braked(settings, wall, folder, None)
+            for folder in folders
+            if folder is not None
+        }
+
+    async def _gate(
+        self,
+        settings: DecisionSettings,
+        workspace_id: str | None = None,
+        bot_id: str | None = None,
+    ) -> _Gate | None:
         """What holds a start VIKI makes on its own, read just before it, so that a change the
         user saves while the cycle waits on reads, the model or an earlier start holds it
         (`_Gate`); None, which holds every start, when the engine is closing, the settings cannot
         be read, Decision is off or paused or no window is open (`attended`). `settings` are the
-        cycle's own."""
+        cycle's own; the brake is that of the account a start in `workspace_id` (None: the vault)
+        or of `bot_id` runs on."""
+        if self._closing:
+            return None
+        # Before the settings, whose read must stay the last await before the start.
+        try:
+            reading = await asyncio.to_thread(self._plan_reading, workspace_id, bot_id)
+        except Exception:
+            return None
         if self._closing:
             return None
         fresh = await self._settings()
@@ -2061,7 +2207,7 @@ class DecisionLoopEngine:
         return _Gate(
             settings=fresh,
             quiet=quiet_until(fresh.quiet, wall.astimezone(self._zone)) is not None,
-            brake=plan_hold(self._plan_reading(), fresh.plan_brake, wall) is not None,
+            brake=plan_hold(reading, fresh.plan_brake, wall) is not None,
             never_send=fresh.never_send != settings.never_send or fresh.never_send_invalid,
         )
 
@@ -2069,14 +2215,21 @@ class DecisionLoopEngine:
         """Whether the scope's item under `key` still reads, as the store holds it now, open,
         timed now and held by no mission, as the cycle committed it: a start VIKI makes on its own
         reads it just before the start's settings read (`_gate`), so a Not useful, Mute or Later
-        the user pressed since holds that start, which is not remembered. An item gone, or a read
-        that fails, reads False."""
+        the user pressed since holds that start, which is not remembered. A Mute or Later on any
+        item of its type holds it too. An item gone, or a read that fails, reads False."""
+
+        def read() -> tuple[ItemRecord | None, Prefs]:
+            found = self._agenda.item(scope, key)
+            return found, self._store.preferences(scope, self._clock.wall())
+
         try:
-            found = await asyncio.to_thread(self._agenda.item, scope, key)
+            found, prefs = await asyncio.to_thread(read)
         except DecisionLoopError:
             return False
         return (
             found is not None
+            and found.candidate not in prefs.muted
+            and found.candidate not in prefs.later
             and found.state == "open"
             and found.timing == "now"
             and found.mission_id is None
@@ -2110,7 +2263,8 @@ class DecisionLoopEngine:
         no look, second look, project plan or saved plan starts while quiet hours hold, nor a
         saved plan of a name learning pauses (`_yields`). See the module docstring. A refused
         start is remembered like a started one, but a look's, a second look's or a project plan's
-        is not, nor is one refused while busy, at the daily limit or held by a gate."""
+        is not, nor is one refused while busy, at the daily limit or by a store that does not work,
+        or one held by a gate."""
         started = False
         paused: tuple[str, ...] | None = None  # the saved plan names learning pauses, read once
         for done in result.committed:
@@ -2153,11 +2307,13 @@ class DecisionLoopEngine:
             # the last await before the start.
             if not await self._waits(scope, item.item_key):
                 continue
-            gate = await self._gate(settings)
+            gate = await self._gate(settings, start_folder(item))
             if run.halt.is_set():
                 break
-            if gate is None or gate.brake or gate.never_send or self._stopped(stop_alls):
+            if gate is None or gate.never_send or self._stopped(stop_alls):
                 break
+            if gate.brake:  # a later item's folder can run on another account
+                continue
             quiet = (look or saved) and gate.quiet
             if quiet or work_grants(kind, gate.settings).get(work) != "allowed":
                 continue
@@ -2175,13 +2331,11 @@ class DecisionLoopEngine:
                     deadline=done.candidate.deadline,
                     leave_out=leave_out if kind in SECOND_LOOKS else (),
                 )
-            except MissionError as refusal:
-                # Busy and limit store no mission. A later cycle can ask again when a place
-                # frees or a new day begins.
-                if refusal.code in ("busy", "limit"):
+            except (MissionError, DecisionLoopError) as refusal:
+                # Busy, limit and a store that does not work store no mission. A later cycle can
+                # ask again when a place frees, a new day begins or the store works.
+                if refusal.code in ("busy", "limit", "unavailable"):
                     self._attempts.pop(attempt, None)
-                continue
-            except DecisionLoopError:
                 continue
             started = True
         if started:
@@ -2206,16 +2360,13 @@ class DecisionLoopEngine:
             return
         started = False
         for start in plan.starts:
-            gate = await self._gate(settings)
+            gate = await self._gate(settings, None, start.bot_id)
             if run.halt.is_set():
                 break
-            if (
-                gate is None
-                or gate.brake
-                or self._stopped(stop_alls)
-                or gate.settings.grant_team != "allowed"
-            ):
+            if gate is None or self._stopped(stop_alls) or gate.settings.grant_team != "allowed":
                 break
+            if gate.brake:  # a later seat's Bot can run on another account
+                continue
             if gate.quiet and start.routine_id not in drafts:
                 continue
             try:
@@ -2285,6 +2436,7 @@ class DecisionLoopEngine:
                 gate is None
                 or gate.quiet
                 or gate.settings.grant_check != "allowed"
+                or gate.settings.limit_check == 0  # also an item raised on an earlier day
                 or today > gate.settings.limit_check  # a lowered limit holds more that day
             ):
                 break
@@ -2352,6 +2504,7 @@ class DecisionLoopEngine:
                 or gate.never_send
                 or gate.settings.grant_inbox_triage != "allowed"
                 or not gate.settings.watch_inbox
+                or gate.settings.limit_inbox_triage == 0  # also an item raised on an earlier day
                 or today > gate.settings.limit_inbox_triage  # a lowered limit holds more that day
             ):
                 break
@@ -2427,10 +2580,11 @@ class DecisionLoopEngine:
         key: str | None,
         stamp: str | None,
         day: str,
-        cap: int,
+        settings: DecisionSettings,
     ) -> ModelReply | ModelError | None:
-        """The cycle's `ask`: the reply, the model's error, or None when a limit holds the
-        request back."""
+        """The cycle's `ask`: the reply, the model's error, or None when a limit, or a change the
+        user saved since the cycle read `settings` and the key at `stamp`, holds the request
+        back."""
         if run.halt.is_set() or self._closing:
             raise _Halted
         if key is None or self._ask_held(stamp):
@@ -2438,16 +2592,20 @@ class DecisionLoopEngine:
         estimate = cost_micro_usd(_estimate(request))
         reserved = 0
 
+        def reads() -> tuple[str | None, int]:
+            return self._keys.changed_at(), self._store.spent_on(day)
+
         async def reserve() -> bool:
             nonlocal reserved
-            # A key test or another ask may settle while the worker reads the day. Read
-            # again in that case. Nothing yields between the check and the reservation.
+            # A key test or another ask may settle while the workers read. Read again in that
+            # case. Nothing yields between the last read, the reservation and the request.
             while True:
                 revision = self._spend_revision
                 try:
-                    spent = await asyncio.to_thread(self._store.spent_on, day)
+                    saved, spent = await asyncio.to_thread(reads)
                 except DecisionLoopError:
                     return False
+                fresh = await self._settings()
                 if run.halt.is_set() or self._closing:
                     raise _Halted
                 # An in-progress write may already be in the total. Wait for it
@@ -2456,7 +2614,17 @@ class DecisionLoopEngine:
                     await asyncio.wait(tuple(self._spend_writes))
                 elif revision == self._spend_revision:
                     break
-            if spent + self._reserved + estimate >= cap:
+            if (
+                fresh is None
+                or not self._on(fresh, self._clock.wall())
+                or saved != stamp
+                or fresh.never_send != settings.never_send
+                or fresh.never_send_invalid
+                or fresh.send_level != settings.send_level
+                or (settings.watch_decisions and not fresh.watch_decisions)
+            ):
+                return False
+            if spent + self._reserved + estimate >= round(fresh.daily_cap_usd * _MICRO):
                 self._capped = (day, estimate)
                 return False
             self._capped = None
@@ -2557,8 +2725,9 @@ class DecisionLoopEngine:
         *,
         reserve: Callable[[], Awaitable[bool]] | None = None,
     ) -> ModelReply | ModelError | None:
-        """One request through an in-flight slot and the minute window; None when a limit
-        holds it back. Only a key test omits `reserve` and passes a 401 pause."""
+        """One request through an in-flight slot and the minute window; None when a limit, or
+        `reserve`, asked once the slot is taken, holds it back. Only a key test omits `reserve` and
+        passes a 401 pause."""
         if not await self._slot(run):
             return None
 
@@ -2580,6 +2749,7 @@ class DecisionLoopEngine:
                 return error
             if reply is not None:
                 self._unreachable = False
+                self._last_error = None
                 self._retry_at = -math.inf
                 self._retry_step = 0.0
             return reply
@@ -2638,7 +2808,7 @@ class DecisionLoopEngine:
         """Note a refused request: a 401 pauses the model until the key is saved again, a 429
         or 529 cools every item, an unreachable model is shown as such."""
         code = error.code if error.code in MODEL_ERROR_CODES else "failed"
-        self._last_error = code
+        self._last_error = (code, stamp)
         if code == "key_rejected":
             if not self._paused(stamp):
                 log.warning("decision model key rejected")
@@ -2698,7 +2868,9 @@ class DecisionLoopEngine:
             state = "rules"
         else:
             state = "ready"
-        return EngineStatus(state, self._checked_at, self._last_error, self._last_test)
+        failed = self._last_error
+        error = failed[0] if failed is not None and failed[1] == stamp else None
+        return EngineStatus(state, self._checked_at, error, self._last_test)
 
     def _status_reads(
         self, day: str
@@ -2775,6 +2947,27 @@ def _plan_offer(candidate: Candidate) -> bool:
     return candidate.type in PROJECT_PLANS and "found" not in candidate.facts
 
 
+def _unread(obs: Observation, settings: DecisionSettings) -> frozenset[str]:
+    """The types whose answered items come again (`DecisionAgenda.close_missing`) and whose source
+    this cycle did not read in full: with the switch off, no page report, an unknown git state, a
+    failed read or a partial Kanban listing, no candidate does not mean the fact is gone."""
+    page = obs.page
+    read = {
+        "approvals": settings.watch_approvals
+        and page is not None
+        and "proposals_unknown" not in obs.failures,
+        "agent_runs": settings.watch_chats and page is not None,
+        "uncommitted": settings.watch_vault_changes
+        and obs.vault is not None
+        and page is not None
+        and page.git_state == "known"
+        and page.git_dirty is not None,
+    }
+    if settings.watch_kanban and obs.kanban is not None and obs.kanban.complete:
+        read |= dict.fromkeys(CARDS, True)
+    return frozenset(kind for kind in COMES_AGAIN if not read.get(kind))
+
+
 def _reads_code(obs: Observation, settings: DecisionSettings) -> bool:
     """Whether a cycle reads the code folders: a vault cycle whose policy allows prepare
     (`POLICY_WORK`; a read-only vault or an unread policy does not) while Look on my behalf is
@@ -2820,9 +3013,12 @@ def _in_shadow(candidate: Candidate) -> bool:
     return found is not None and found.origin == "saved" and found.status == "shadow"
 
 
-def _first(candidates: Sequence[Candidate]) -> list[Candidate]:
+def _first(
+    candidates: Sequence[Candidate], answered: AbstractSet[str] = frozenset()
+) -> list[Candidate]:
     """The first `MAX_OPEN_ITEMS` distinct candidates: soonest deadline first (none last), then
-    in `CANDIDATES` order, then by title and key."""
+    in `CANDIDATES` order, then by title and key. Those whose key is in `answered` show no more, so
+    at most `MAX_ANSWERED` of them come along, and only in places the others leave free."""
     unique: dict[str, Candidate] = {}
     for candidate in candidates:
         unique.setdefault(candidate.item_key, candidate)
@@ -2837,7 +3033,11 @@ def _first(candidates: Sequence[Candidate]) -> list[Candidate]:
             candidate.item_key,
         )
 
-    return sorted(unique.values(), key=priority)[:MAX_OPEN_ITEMS]
+    ranked = sorted(unique.values(), key=priority)
+    waiting = [found for found in ranked if found.item_key not in answered][:MAX_OPEN_ITEMS]
+    room = min(MAX_ANSWERED, MAX_OPEN_ITEMS - len(waiting))
+    closed = [found for found in ranked if found.item_key in answered][:room]
+    return sorted([*waiting, *closed], key=priority)
 
 
 def _fileable(candidate: Candidate, held: tuple[Held, int] | None, limit: int) -> bool:
@@ -2876,7 +3076,7 @@ def _open_day(held: tuple[Held, int], limit: int) -> bool:
 
 def _tune_current(found: Candidate, wording: Mapping[str, object]) -> bool:
     """Whether a cached `question_tune` candidate still names a question worded as `wording`
-    has it now (#127 follow-up 1): the beat that cached it may have run under a wording an
+    has it now: the beat that cached it may have run under a wording an
     approved proposal, a trial or a reset has since moved past, or under a name the playbook
     no longer tunes."""
     name = found.facts.get("name")

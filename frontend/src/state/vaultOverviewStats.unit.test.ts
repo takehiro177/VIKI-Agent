@@ -10,6 +10,7 @@ import {
   dayNumber,
   FOLDER_SECTIONS,
   fallbackTitle,
+  fileDay,
   growthOf,
   leadOf,
   mapsOf,
@@ -58,12 +59,14 @@ test("sectionOf reads the vault's three review folders and nothing else", () => 
 
 test("fallbackTitle falls back to the stem for an ordinary note", () => {
   expect(fallbackTitle("30-knowledge/deny-rules-hold.md")).toBe("deny-rules-hold");
+  expect(fallbackTitle("a/NOTES.v2.Markdown")).toBe("NOTES.v2");
 });
 
 test("fallbackTitle names SKILL/README/index by their parent directory, any case", () => {
   expect(fallbackTitle(".claude/skills/research/SKILL.md")).toBe("research / SKILL.md");
   expect(fallbackTitle("docs/guide/readme.MD")).toBe("guide / readme.MD");
   expect(fallbackTitle("a/b/Index.md")).toBe("b / Index.md");
+  expect(fallbackTitle("a/ReadMe.markdown")).toBe("a / ReadMe.markdown");
 });
 
 test("fallbackTitle has no parent to borrow at the vault root", () => {
@@ -121,7 +124,31 @@ test("leadOf picks newest dated summary then exact ref", () => {
     note({ ref: "30-knowledge/a.md", title: "Same", summary: "a", created: "2026-10-20" }),
     note({ ref: "30-knowledge/empty.md", summary: "  ", modified: "2026-10-21" }),
   ];
-  expect(leadOf(rows)?.ref).toBe("30-knowledge/a.md");
+  expect(leadOf(rows, TODAY)?.ref).toBe("30-knowledge/a.md");
+});
+
+test("a note dated after today comes after every other dated note", () => {
+  const planned = note({ ref: "30-knowledge/planned.md", summary: "p", created: "2027-01-01" });
+  const today = note({ ref: "30-knowledge/today.md", summary: "t", created: "2026-10-20" });
+  const older = note({ ref: "30-knowledge/older.md", summary: "o", created: "2026-10-05" });
+  const rows = [planned, older, today];
+  expect(leadOf(rows, TODAY)).toBe(today);
+  expect(leadOf([planned], TODAY)).toBe(planned);
+  expect(recentGroups(rows, TODAY, 10).flatMap((group) => group.items)).toEqual([
+    today,
+    older,
+    planned,
+  ]);
+  expect(recentGroups(rows, TODAY, 2).flatMap((group) => group.items)).toEqual([today, older]);
+});
+
+test("fileDay names the local calendar day of a file time", () => {
+  const seconds = (hour: number, minute: number) =>
+    new Date(2026, 11, 25, hour, minute).getTime() / 1000;
+  expect(fileDay(seconds(0, 5))).toBe("2026-12-25");
+  expect(fileDay(seconds(23, 55))).toBe("2026-12-25");
+  for (const none of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    expect(fileDay(none)).toBeNull();
 });
 
 test("rediscover uses positive listing times, the inclusive 30-day boundary, and ref ties", () => {
@@ -170,14 +197,14 @@ test("groups by day", () => {
   const groups = recentGroups([older, today, yesterday], TODAY, 10);
 
   expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", olderLabel]);
-  expect(groups.map((g) => g.items.map((item) => item.row.ref))).toEqual([
+  expect(groups.map((g) => g.items.map((row) => row.ref))).toEqual([
     ["30-knowledge/today.md"],
     ["30-knowledge/yesterday.md"],
     ["30-knowledge/older.md"],
   ]);
 });
 
-test("recentGroups picks the later date for a row's day, and says added only when created matches it", () => {
+test("recentGroups picks the later date for a row's day", () => {
   const createdOnly = note({ ref: "30-knowledge/a.md", created: "2026-10-20" });
   const editedLater = note({
     ref: "30-knowledge/b.md",
@@ -188,9 +215,7 @@ test("recentGroups picks the later date for a row's day, and says added only whe
 
   expect(groups).toHaveLength(1);
   expect(groups[0]?.label).toBe("Today");
-  const verbs = new Map(groups[0]?.items.map((item) => [item.row.ref, item.verb]));
-  expect(verbs.get("30-knowledge/a.md")).toBe("added");
-  expect(verbs.get("30-knowledge/b.md")).toBe("updated");
+  expect(groups[0]?.items).toEqual([createdOnly, editedLater]);
 });
 
 test("recentGroups breaks a same-day tie by title, and truncates before grouping", () => {
@@ -205,10 +230,7 @@ test("recentGroups breaks a same-day tie by title, and truncates before grouping
     {
       day: TODAY,
       label: "Today",
-      items: [
-        { row: a, verb: "added" },
-        { row: b, verb: "added" },
-      ],
+      items: [a, b],
     },
   ]);
 });
@@ -243,6 +265,18 @@ test("growthOf buckets knowledge status, telling unreadable apart from no status
     unreadable: 1,
     other: 1,
   });
+});
+
+test("growthOf counts a status in any case, as the note's chip reads it", () => {
+  const growth = growthOf(
+    [
+      note({ ref: "30-knowledge/a.md", status: "Evergreen", confidence: "High" }),
+      note({ ref: "40-sources/b.md", status: "Processed" }),
+    ],
+    TODAY,
+  );
+  expect([growth.knowledge.status.evergreen, growth.knowledge.confidence.high]).toEqual([1, 1]);
+  expect(growth.sources.processed).toBe(1);
 });
 
 test("growthOf buckets knowledge confidence, with a missing value counting as none", () => {
@@ -326,7 +360,21 @@ test("ageText reports today/yesterday/days/weeks from captured, falling back to 
   expect(ageText(localIso(2026, 10, 13, 12), null, NOW)).toBe("7 days ago");
   expect(ageText(localIso(2026, 10, 6, 12), null, NOW)).toBe("2 weeks ago");
   expect(ageText(null, localIso(2026, 10, 19, 9), NOW)).toBe("yesterday"); // captured absent
-  expect(ageText("not-a-date", localIso(2026, 10, 19, 9), NOW)).toBe("yesterday"); // unparseable
-  expect(ageText(null, null, NOW)).toBe(""); // neither parses
-  expect(ageText(localIso(2026, 10, 25, 9), null, NOW)).toBe("today"); // future date clamps
+  expect(ageText("not-a-date", localIso(2026, 10, 19, 9), NOW)).toBe("yesterday");
+  expect(ageText(null, null, NOW)).toBe("");
+  expect(ageText(localIso(2026, 10, 25, 9), null, NOW)).toBe("today");
+});
+
+test("ageText counts calendar days, not blocks of 24 hours", () => {
+  const morning = new Date(2026, 9, 20, 8);
+  expect(ageText(localIso(2026, 10, 19, 22), null, morning)).toBe("yesterday");
+  expect(ageText(localIso(2026, 10, 18, 22), null, morning)).toBe("2 days ago");
+  // A date with no time is that day in every time zone.
+  expect(ageText("2026-10-20", null, morning)).toBe("today");
+  expect(ageText("2026-10-19", null, morning)).toBe("yesterday");
+});
+
+test("a day of another year is labelled with its year", () => {
+  const old = note({ ref: "30-knowledge/old.md", created: "2025-01-06" });
+  expect(recentGroups([old], TODAY, 1)[0]?.label).toBe("Mon, Jan 6, 2025");
 });

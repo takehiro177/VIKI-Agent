@@ -1,4 +1,3 @@
-/** ArchiveBar's own tests. */
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ArchiveBar } from "./ArchiveBar";
@@ -36,8 +35,8 @@ test("shows the retention note, pressed, while the archived list is showing", ()
   expect(chip?.getAttribute("aria-pressed")).toBe("true");
   const note = container.querySelector("p.archive-note");
   expect(note?.textContent).toBe(
-    "Archiving closes an open chat and hides it from this list. Claude Code still deletes each transcript 30 days " +
-      "after its last activity by default (cleanupPeriodDays).",
+    "Archiving closes an open chat and hides it from this list. Claude Code deletes the transcripts of its own chats 30 days " +
+      "after their last activity by default (cleanupPeriodDays).",
   );
 });
 

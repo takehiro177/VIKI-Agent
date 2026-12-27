@@ -226,6 +226,19 @@ it("lists proposals, records, runs and tainted sessions and sends each decision"
   expect(api.start).toHaveBeenCalledWith(bot.bot_id, "dream");
 });
 
+it("marks only the record that is not recalled for lack of room", async () => {
+  const [item] = overview().records;
+  if (!item) throw new Error("Missing record fixture");
+  const records = [
+    { ...item, no_room: false },
+    { ...item, memory_id: APPLIED, claim: "An older fact.", no_room: true },
+  ];
+  render(<BotLearningCard api={learningApi(overview({ records }))} bot={bot} disabled={false} />);
+  await act(async () => {});
+  const note = screen.getByText(t("bots.learning.noRoom"));
+  expect(note.closest("li")?.textContent).toContain("An older fact.");
+});
+
 it("holds the run buttons while a run is going and looks again until it ends", async () => {
   vi.useFakeTimers();
   try {
@@ -334,6 +347,34 @@ it("offers a retry when the overview cannot be read and writes the auto settings
   ).toBe(true);
 });
 
+it.each([
+  new BotLearningApiError(408, "intake_timeout"),
+  new BotLearningApiError(0, "invalid_response"),
+  new BotLearningApiError(0, "unavailable"),
+])("says what to do, not a code, when an answer brings no words: $code", async (failure) => {
+  const api = learningApi();
+  api.decide.mockRejectedValue(failure);
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: t("bots.learning.apply") }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(t("bots.learning.noAnswer"));
+});
+
+it("says that an automatic-learning setting was not saved", async () => {
+  const set = vi.fn(async () => {
+    throw new Error("settings_conflict");
+  });
+  const auto = { reflect: false, dream: false, set };
+  render(<BotLearningCard api={learningApi()} bot={bot} disabled={false} auto={auto} />);
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.click(screen.getByRole("checkbox", { name: t("bots.learning.autoDream") }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(t("bots.learning.autoFailed"));
+});
+
 it("shows the empty-records note when records_readable is true and there are no records", async () => {
   const api = learningApi(overview({ records_readable: true, records: [] }));
   render(<BotLearningCard api={api} bot={bot} disabled={false} />);
@@ -367,15 +408,116 @@ it("offers Retry when refreshing an active run fails", async () => {
       vi.advanceTimersByTime(50);
     });
     expect(screen.getByRole("alert")).toBeTruthy();
+    // What was loaded stays, and the next poll still comes.
+    expect(screen.getByText(t("bots.learning.running"))).toBeTruthy();
+    api.overview.mockResolvedValueOnce(
+      overview({ running: "66666666-6666-4666-8666-666666666666" }),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    api.overview.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
     api.overview.mockResolvedValue(overview());
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: t("bots.learning.retry") }));
     });
-    expect(api.overview).toHaveBeenCalledTimes(3);
+    expect(api.overview).toHaveBeenCalledTimes(5);
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: t("bots.learning.reflect") }).disabled,
     ).toBe(false);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("says that a run had no room for all it found", async () => {
+  const [run] = overview().runs as [LearningRun];
+  const api = learningApi(
+    overview({ runs: [{ ...run, state: "failed", reason: "proposals_full" }] }),
+  );
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  await act(async () => {});
+  expect(
+    screen.getByText(
+      tf("bots.learning.run.full", {
+        mode: t("bots.learning.run.reflect"),
+        proposed: 1,
+        rejected: 2,
+      }),
+    ),
+  ).toBeTruthy();
+});
+
+it("says why a run ended without proposals, in words", async () => {
+  const [run] = overview().runs as [LearningRun];
+  const runs = ["not_logged_in", "a_newer_code"].map((reason, index) => ({
+    ...run,
+    run_id: `${run.run_id}-${index}`,
+    state: "failed" as const,
+    reason,
+  }));
+  render(<BotLearningCard api={learningApi(overview({ runs }))} bot={bot} disabled={false} />);
+  await act(async () => {});
+  for (const reason of ["Claude Code is not signed in", "another reason"])
+    expect(
+      screen.getByText(
+        tf("bots.learning.run.failed", { mode: t("bots.learning.run.reflect"), reason }),
+      ),
+    ).toBeTruthy();
+});
+
+it("looks again for the result of a run that ended while the card was read", async () => {
+  vi.useFakeTimers();
+  try {
+    const [run] = overview().runs as [LearningRun];
+    const api = learningApi(
+      overview({ running: null, runs: [{ ...run, state: "running", finished_at: null }] }),
+    );
+    render(<BotLearningCard api={api} bot={bot} disabled={false} pollMs={50} />);
+    await act(async () => {});
+    expect(screen.queryByText(t("bots.learning.runs"))).toBeNull();
+    api.overview.mockResolvedValue(overview());
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    await act(async () => {});
+    expect(screen.getByText(t("bots.learning.runs"))).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(api.overview).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not list a run that is still going as a result", async () => {
+  const [run] = overview().runs as [LearningRun];
+  const api = learningApi(
+    overview({
+      running: run.run_id,
+      runs: [{ ...run, state: "running", proposed: 0, rejected: 0, finished_at: null }],
+    }),
+  );
+  render(<BotLearningCard api={api} bot={bot} disabled={false} pollMs={60_000} />);
+  await act(async () => {});
+  expect(screen.getByText(t("bots.learning.running"))).toBeTruthy();
+  expect(screen.queryByText(t("bots.learning.runs"))).toBeNull();
+});
+
+it("keeps the focus in the card when the answer takes the pressed button away", async () => {
+  const api = learningApi();
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  const apply = await screen.findByRole("button", { name: t("bots.learning.apply") });
+  api.overview.mockResolvedValue(overview({ proposals: [] }));
+  apply.focus();
+  await act(async () => {
+    fireEvent.click(apply);
+  });
+  expect(apply.isConnected).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: t("bots.learning") }));
 });

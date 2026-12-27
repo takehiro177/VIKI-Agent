@@ -66,7 +66,6 @@ test("a worker hands completion to a fresh Verifier through the native replay pa
         .getByRole("checkbox", { name: "Include Verifier", exact: true })
         .isChecked(),
     ).toBe(true);
-    // The message box is in the pane of the tab in front.
     await page
       .locator(".bot-thread-pane")
       .getByRole("textbox", { name: "Message the thread", exact: true })
@@ -113,7 +112,6 @@ test("a worker hands completion to a fresh Verifier through the native replay pa
     expect(listed.commands.map((row) => row.session_id).sort()).toEqual(
       [...submittedSessions].sort(),
     );
-    expect(await page.getByRole("button", { name: "Stop thread", exact: true }).count()).toBe(0);
   } finally {
     await page.close();
   }

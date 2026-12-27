@@ -9,7 +9,7 @@
  *   out. `bot` is the name of the member `noteBot` names, read from the thread's own `members`;
  *   null when `noteBot` is unset or names no current member.
  * - Proposal rows are the proposals with `attention`, in route order, minus a vault, skill,
- *   question or change proposal whose `origin.workspace_id` is not this window's active
+ *   question, change or action proposal whose `origin.workspace_id` is not this window's active
  *   `workspaceId` — another vault's proposal still exists, but this window cannot act on it, so
  *   it neither counts nor shows here (it still lists, disabled, in Approvals).
  * - Order: threads, then proposals.

@@ -4,20 +4,14 @@
  * and `AudioOut`): what it speaks and when, what it never speaks, and every way it ends. The
  * Composer's side is played through `bridge.dispatch`.
  */
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { type ReactElement, type ReactNode, useLayoutEffect } from "react";
+import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
+import { type ReactNode, useLayoutEffect } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   type MarkdownParser,
   SETTLED_DEADLINE_MS,
 } from "../components/Conversation/markdownParser";
 import { type ParseResult, parseMarkdown } from "../components/Conversation/markdownTree";
-import {
-  ReadAloudContext,
-  type ReadAloudSettings,
-  useReadAloudReply,
-} from "../components/Conversation/ReadAloud";
-import { t as tr } from "../i18n/t";
 import { type Card, emptyView, type SessionView, type Turn } from "../state/view";
 import type { DictationApi, VoiceStatus } from "./dictationTypes";
 import {
@@ -30,6 +24,7 @@ import {
 import { type AudioOut, createReadAloud } from "./readAloud";
 import { withSpokenAnswerRequest } from "./spokenAnswer";
 import { KEEP_WARM_MS, type UseHandsFreeOptions, useHandsFree } from "./useHandsFree";
+import type { ReadAloudSettings } from "./useReadAloudSettings";
 import {
   type VoiceboxApi,
   VoiceboxError,
@@ -59,7 +54,7 @@ const HARUKA = {
   default: false,
 };
 const TEXT = "The weather is fine today and you are here.";
-const CARD = { kind: "permission" } as unknown as Card;
+const CARD = { kind: "permission", data: { tool_use_id: "c1" } } as unknown as Card;
 const READY = { status: async () => ({ state: "ready" }) } as unknown as DictationApi;
 /** `READY` with the dictation server's own `language` set, as `DictationApi.status` reports it. */
 const readyLanguage = (language: string): DictationApi =>
@@ -379,7 +374,6 @@ test("unmount invalidates pending entry before it can request a local voice", as
   expect(load).not.toHaveBeenCalled();
 });
 
-/** The loop speaking t2's reply. */
 async function speaking(over: Partial<UseHandsFreeOptions> = {}) {
   const t = setup(over);
   await t.think();
@@ -527,6 +521,69 @@ describe("a card", () => {
     await t.update({ view: chat([T1, turn("t2", "running")], [CARD]) });
     expect(t.phase()).toBe("waiting");
   });
+
+  test("a background agent opened while the loop listened is said during the next reply, once", async () => {
+    const t = setup();
+    await t.enter();
+    await t.update({ view: chat([T1], [CARD]) });
+    expect(t.phase()).toBe("listening");
+    t.send("captureDone");
+    t.send("sendAccepted");
+    await t.update({ view: chat([T1, turn("t2", "running")], [CARD]) });
+    expect(t.phase()).toBe("waiting");
+    expect(t.spoken).toEqual(["Approval needed on screen"]);
+    await t.update({ view: chat([T1, turn("t2", "success")], [CARD]) });
+    expect(t.phase()).toBe("speaking");
+    expect(t.spoken).toEqual(["Approval needed on screen", TEXT]);
+  });
+
+  test("the reply's own card is said beside a background agent's that was said before", async () => {
+    const t = setup();
+    const own = { kind: "permission", data: { tool_use_id: "c2" } } as unknown as Card;
+    await t.enter();
+    await t.update({ view: chat([T1], [CARD]) });
+    t.send("captureDone");
+    t.send("sendAccepted");
+    await t.update({ view: chat([T1, turn("t2", "running")], [CARD]) });
+    await t.update({ view: chat([T1, turn("t2", "success")], [CARD]) });
+    expect(t.phase()).toBe("speaking");
+    act(() => t.hook.result.current.bridge.dispatch({ type: "micPressed" }));
+    await settled();
+    t.send("captureDone");
+    t.send("sendAccepted");
+    await t.update({ view: chat([T1, turn("t2", "success"), turn("t3", "running")], [CARD]) });
+    expect(t.phase()).toBe("thinking");
+    await t.update({
+      view: chat([T1, turn("t2", "success"), turn("t3", "running")], [CARD, own]),
+    });
+    expect(t.phase()).toBe("waiting");
+  });
+});
+
+test.each(["error", "blocked"] as const)(
+  "an accepted message whose start is refused (%s) ends the mode",
+  async (field) => {
+    const t = setup();
+    await t.think();
+    await t.update({ view: { ...chat([T1]), [field]: { code: "not_logged_in" } } });
+    expect(t.hook.result.current.state).toMatchObject({ phase: "off", notice: "turn_failed" });
+  },
+);
+
+test("a chat closed in another window during its reply ends the mode", async () => {
+  const t = setup();
+  await t.think();
+  await t.update({ view: chat([T1, turn("t2", "running")]) });
+  await t.update({ view: undefined });
+  expect(t.hook.result.current.state).toMatchObject({ phase: "off", notice: "turn_stopped" });
+});
+
+test("a new chat's message waits for its first view", async () => {
+  const t = setup({ view: undefined });
+  await t.think();
+  expect(t.phase()).toBe("thinking");
+  await t.update({ view: chat([turn("t1", "running")]) });
+  expect(t.phase()).toBe("thinking");
 });
 
 describe("every way out", () => {
@@ -759,36 +816,23 @@ describe("the reducer's late events", () => {
   });
 });
 
-function Reply({ shown }: { shown: Turn }): ReactElement {
-  const ui = useReadAloudReply(shown);
-  return <div>{ui.controls}</div>;
+/** Another playback on the shared controller, as a Settings preview starts one. */
+function playElsewhere(t: Awaited<ReturnType<typeof speaking>>, text: string): void {
+  const ticket = t.controller.begin("preview");
+  t.controller.play(ticket, "preview", [text], ZIRA as never, 1);
 }
 
-const replyButton = (key: string) =>
-  screen.queryByRole("button", { name: tr(`readaloud.${key}.label` as never) });
-
-test("the reply's own controls show and steer its hands-free playback", async () => {
+test("stopping the hands-free playback re-arms the loop", async () => {
   const t = await speaking();
-  render(
-    <ReadAloudContext.Provider value={t.readAloud}>
-      <Reply shown={turn("t2", "success")} />
-    </ReadAloudContext.Provider>,
-  );
-  expect(replyButton("read")).toBeNull();
-  act(() => replyButton("pause")?.click());
-  expect(t.controller.statusOf("handsfree:t2")).toBe("paused");
-  act(() => replyButton("resume")?.click());
-  expect(t.controller.statusOf("handsfree:t2")).toBe("speaking");
-  act(() => replyButton("stop")?.click());
+  act(() => t.controller.stopIf("handsfree:t2"));
   expect(t.controller.statusOf("handsfree:t2")).toBe("idle");
-  expect(replyButton("read")).not.toBeNull();
   expect(t.phase()).toBe("rearming");
 });
 
 const EARLIER = "This earlier reply is the one you asked to hear again.";
 
 test.each(["speaking", "rearming"] as const)(
-  "another reply's own Read while hands-free is %s ends the mode quietly instead of re-arming over it",
+  "another playback while hands-free is %s ends the mode quietly instead of re-arming over it",
   async (from) => {
     const t = from === "speaking" ? await speaking() : setup();
     if (from === "rearming") {
@@ -797,13 +841,7 @@ test.each(["speaking", "rearming"] as const)(
       await t.update({ view: chat([T1, turn("t2", "success", "")]) });
     }
     expect(t.phase()).toBe(from);
-    render(
-      <ReadAloudContext.Provider value={t.readAloud}>
-        <Reply shown={turn("t0", "success", EARLIER)} />
-      </ReadAloudContext.Provider>,
-    );
-    act(() => replyButton("read")?.click());
-    // Already, while the Read still prepares: a slow one never races the re-arm.
+    act(() => playElsewhere(t, EARLIER));
     expect(t.hook.result.current.state).toEqual(HANDS_FREE_OFF);
     await settled();
     expect(t.hook.result.current.state).toEqual(HANDS_FREE_OFF);
@@ -883,7 +921,6 @@ function voicebox(
   };
   const settings: VoiceboxSettings = {
     api,
-    url: "http://voicebox.invalid",
     speakWhileWriting,
     ...(engine !== undefined ? { engine } : {}),
     ...(languages !== undefined ? { languages } : {}),
@@ -948,7 +985,6 @@ function withVoicebox({
       box.requests[index]?.fail(new VoiceboxError(code));
       await settled();
     },
-    /** Ends the chunk now sounding. */
     async end() {
       box.ends.at(-1)?.();
       await settled();
@@ -1308,13 +1344,15 @@ describe("keeping the pack warm", () => {
 const ENTRY_BLOCKS = ["permission", "question", "running"] as const;
 
 function entryBlockedView(kind: (typeof ENTRY_BLOCKS)[number]): SessionView {
-  return kind === "running" ? chat([turn("t2", "running")]) : chat([T1], [{ kind } as Card]);
+  return kind === "running"
+    ? chat([turn("t2", "running")])
+    : chat([T1], [{ ...CARD, kind } as Card]);
 }
 
 test.each(ENTRY_BLOCKS)("an existing %s blocks entry until a fresh idle click", async (kind) => {
   const t = setup({ view: entryBlockedView(kind) });
   await t.enter();
-  expect(t.phase()).toBe("off");
+  expect(t.hook.result.current.state).toEqual({ ...HANDS_FREE_OFF, notice: "busy" });
   expect(t.hook.result.current.bridge.listening).toBe(false);
   await t.update({ view: chat([T1]) });
   expect(t.phase()).toBe("off");
@@ -1350,9 +1388,71 @@ test.each([...ENTRY_BLOCKS, "hidden"] as const)(
     act(() => t.hook.result.current.confirmNotice());
     expect(t.phase()).toBe("off");
     expect(t.hook.result.current.bridge.listening).toBe(false);
-    expect(t.hook.result.current.state.noticeOpen).toBe(false);
+    expect(t.hook.result.current.state).toEqual({
+      ...HANDS_FREE_OFF,
+      notice: kind === "hidden" ? null : "busy",
+    });
   },
 );
+
+/** One browser's lock manager, shared by every window: `ifAvailable` requests for one name. */
+function shareLocks(): void {
+  let held = false;
+  const locks = {
+    async request(_name: string, _options: LockOptions, run: (lock: Lock | null) => unknown) {
+      if (held) return run(null);
+      held = true;
+      try {
+        return await run({ name: "", mode: "exclusive" });
+      } finally {
+        held = false;
+      }
+    },
+  };
+  Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+}
+
+test("one window at a time holds the voice conversation", async () => {
+  shareLocks();
+  try {
+    const first = setup();
+    const second = setup();
+    await first.enter();
+    expect(first.phase()).toBe("listening");
+    await second.enter();
+    expect(second.hook.result.current.state).toEqual({
+      ...HANDS_FREE_OFF,
+      notice: "other_window",
+    });
+    await first.enter(); // the same button ends it
+    expect(first.phase()).toBe("off");
+    await second.enter();
+    expect(second.phase()).toBe("listening");
+    second.hook.unmount();
+    await settled();
+    await first.enter();
+    expect(first.phase()).toBe("listening");
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
+test("the first-use notice holds the conversation, and cancelling it gives it up", async () => {
+  shareLocks();
+  try {
+    const first = setup({}, false);
+    const second = setup();
+    await first.enter();
+    expect(first.hook.result.current.state.noticeOpen).toBe(true);
+    await second.enter();
+    expect(second.hook.result.current.state.notice).toBe("other_window");
+    act(() => first.hook.result.current.cancelNotice());
+    await second.enter();
+    expect(second.phase()).toBe("listening");
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});
 
 test("Escape closes the first-use notice before the app handles it", async () => {
   const t = setup({}, false);

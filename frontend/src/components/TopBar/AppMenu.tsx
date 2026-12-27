@@ -1,9 +1,7 @@
 /**
- * The gear menu that reaches every non-chat view: one 32px toggle in
- * `.topbar-right` before New session, a `role="menu"` panel below 800px it is the only way into
- * the views (the tabs are hidden there). Escape and the IME guard follow the `HeaderMenu`
- * pattern (copied, not imported: this menu's rows, disabled state and arrow-key movement are all
- * new). A disabled row is a focusable `aria-disabled` button, never hidden, never `disabled`.
+ * The gear menu that reaches every non-chat view: one 32px toggle opening a `role="menu"`
+ * panel. It sits in the top bar and in the left rail's utilities. A disabled row is a focusable `aria-disabled` button, never hidden, never
+ * `disabled`.
  */
 import { type MutableRefObject, type ReactElement, useEffect, useRef, useState } from "react";
 import { type CommandId, commandFor, shortcutLabel, type View } from "../../commands";
@@ -27,7 +25,7 @@ const ROWS: CommandId[] = [
   "data.reset",
 ];
 
-const SEARCH_ROWS: CommandId[] = ["search.conversations", "search.vault"];
+const SEARCH_ROWS: CommandId[] = ["search.conversations"];
 
 export function AppMenu({ snapshot, view, onCommand }: AppMenuProps): ReactElement {
   const [open, setOpen] = useState(false);
@@ -125,7 +123,7 @@ export function AppMenu({ snapshot, view, onCommand }: AppMenuProps): ReactEleme
                 itemRefs={itemRefs}
                 onSelect={(commandId) => {
                   setOpen(false);
-                  // Same rule as Escape (line 52): park focus on the toggle before the panel
+                  // Same rule as Escape: park focus on the toggle before the panel
                   // unmounts, or the clicked row goes with it and focus falls to <body>. A
                   // command that does mount a new view still wins its own focus, since that
                   // effect runs after this commit.

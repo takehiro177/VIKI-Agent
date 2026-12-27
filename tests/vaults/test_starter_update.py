@@ -122,9 +122,6 @@ def _document(
     }
 
 
-# --- empty_plan --------------------------------------------------------------------------
-
-
 def test_empty_plan_none_has_no_version_and_no_items() -> None:
     assert starter_update.empty_plan("none", None) == {
         "state": "none",
@@ -139,9 +136,6 @@ def test_empty_plan_none_has_no_version_and_no_items() -> None:
 def test_empty_plan_newer_carries_the_version_that_triggered_it() -> None:
     assert starter_update.empty_plan("newer", 9)["from_version"] == 9
     assert starter_update.empty_plan("newer", 9)["state"] == "newer"
-
-
-# --- _base_text: the "exact creation base" shortcut vs the version lookup -----------------
 
 
 def test_base_text_uses_the_manifests_own_sha_as_the_exact_creation_base() -> None:
@@ -167,9 +161,6 @@ def test_base_text_falls_back_to_the_version_lookup_off_the_manifest_version() -
 
 def test_base_text_is_none_when_the_reviewed_version_never_shipped_the_target() -> None:
     assert starter_update._base_text(HISTORY, 3, 3, {}, "_templates/area.md") is None
-
-
-# --- _generic_item: absent -----------------------------------------------------------------
 
 
 def test_generic_item_absent_and_in_manifest_files_does_nothing(tmp_path: Path) -> None:
@@ -212,9 +203,6 @@ def test_generic_item_absent_and_untracked_adds_the_current_text(tmp_path: Path)
         "diff": None,
         "text": AREA_TEMPLATE,
     }
-
-
-# --- _generic_item: skip (link, non-regular, oversize, invalid UTF-8) ----------------------
 
 
 def test_generic_item_skips_a_symlinked_file(tmp_path: Path) -> None:
@@ -284,9 +272,6 @@ def test_generic_item_crlf_and_bom_classify_like_lf(tmp_path: Path) -> None:
         tmp_path, "_templates/area.md", VAULT_ID, RESOURCES, HISTORY, 7, 7, {}
     )
     assert item is None  # normalises to exactly the current text
-
-
-# --- _generic_item: present, not FILLED -----------------------------------------------------
 
 
 def test_generic_item_nothing_when_disk_matches_current(tmp_path: Path) -> None:
@@ -365,9 +350,6 @@ def test_generic_item_manual_merge_with_diff_for_a_manual_file(tmp_path: Path) -
     assert item["diff"]
 
 
-# --- _generic_item: CLAUDE.md compares the vault_id-filled texts ---------------------------
-
-
 def test_generic_item_claude_md_nothing_when_filled_text_matches(tmp_path: Path) -> None:
     current_filled = starter_update._current_text(RESOURCES, "CLAUDE.md", VAULT_ID)
     _write(tmp_path / "CLAUDE.md", current_filled)
@@ -402,9 +384,6 @@ def test_generic_item_claude_md_manual_merge_when_edited(tmp_path: Path) -> None
     assert item["action"] == "manual"
     assert item["text"] == current_filled
     assert item["diff"]
-
-
-# --- _agents_item: AGENTS.md compares rules, Persona block cut out -------------------------
 
 
 def test_agents_item_absent_and_in_reviewed_versions_does_nothing(tmp_path: Path) -> None:
@@ -622,7 +601,7 @@ def test_agents_item_editor_sha256_is_the_raw_disk_bytes_not_normalised(tmp_path
     assert item["action"] == "editor"
     assert agents is not None
     proposal = agents["proposal"]
-    assert isinstance(proposal, str) and "\r" not in proposal  # the proposal is LF
+    assert isinstance(proposal, str) and "\r" not in proposal
     assert agents["sha256"] == hashlib.sha256(raw).hexdigest()
 
 
@@ -697,9 +676,6 @@ def test_agents_item_merges_against_base_when_rules_were_edited_to_match_nothing
     assert item["text"] is None
 
 
-# --- _obsolete_item -------------------------------------------------------------------------
-
-
 def test_obsolete_item_removes_an_untouched_shipped_file(tmp_path: Path) -> None:
     history = starter.History(
         texts={starter.text_sha(AREA_OLD): AREA_OLD},
@@ -736,9 +712,6 @@ def test_obsolete_item_never_emits_skip_for_an_unreadable_file(tmp_path: Path) -
     )
     (tmp_path / "old-note.md").mkdir()
     assert starter_update._obsolete_item(tmp_path, "old-note.md", history) is None
-
-
-# --- plan(): document validation -------------------------------------------------------------
 
 
 def test_plan_none_when_vault_id_is_missing_or_not_a_string(tmp_path: Path) -> None:
@@ -785,9 +758,6 @@ def test_plan_none_when_version_is_missing_non_int_or_bool(tmp_path: Path) -> No
     ) == starter_update.empty_plan("none", None)
 
 
-# --- plan(): newer ----------------------------------------------------------------------------
-
-
 def test_plan_newer_when_manifest_version_exceeds_starter_version(tmp_path: Path) -> None:
     document = _document(starter.STARTER_VERSION + 1)
     result = starter_update.plan(tmp_path, document, HISTORY, RESOURCES)
@@ -802,9 +772,6 @@ def test_plan_newer_when_record_exceeds_starter_version(tmp_path: Path) -> None:
     document = _document(starter.STARTER_VERSION)
     result = starter_update.plan(tmp_path, document, HISTORY, RESOURCES)
     assert result == starter_update.empty_plan("newer", starter.STARTER_VERSION + 2)
-
-
-# --- plan(): a clean, fully-current vault ----------------------------------------------------
 
 
 def test_plan_state_current_on_a_freshly_matching_vault(tmp_path: Path) -> None:
@@ -831,9 +798,6 @@ def test_plan_ignores_a_malformed_record(tmp_path: Path) -> None:
     document = _document(starter.STARTER_VERSION)
     result = starter_update.plan(tmp_path, document, HISTORY, RESOURCES)
     assert result["from_version"] == starter.STARTER_VERSION
-
-
-# --- plan(): notify and the record's effect on it --------------------------------------------
 
 
 def test_plan_notifies_when_available_and_reviewed_is_behind(tmp_path: Path) -> None:
@@ -882,9 +846,6 @@ def test_plan_state_current_at_starter_version_even_with_a_replace_item(tmp_path
     assert area_items and area_items[0]["action"] == "replace"
 
 
-# --- plan(): items in MANAGED order, then OBSOLETE sorted ------------------------------------
-
-
 def test_plan_orders_items_managed_then_obsolete_sorted(tmp_path: Path) -> None:
     old_sha = starter.text_sha(AREA_OLD)
     history = starter.History(
@@ -898,9 +859,6 @@ def test_plan_orders_items_managed_then_obsolete_sorted(tmp_path: Path) -> None:
     paths = [item["path"] for item in _items(result)]
     assert paths[: len(starter.MANAGED)] == list(starter.MANAGED)
     assert paths[len(starter.MANAGED) :] == ["aaa-note.md", "zzz-note.md"]
-
-
-# --- plan(): agents is non-null only with an editor item --------------------------------------
 
 
 def test_plan_agents_is_non_null_only_with_an_editor_item(tmp_path: Path) -> None:
@@ -917,7 +875,7 @@ def test_plan_agents_is_non_null_only_with_an_editor_item(tmp_path: Path) -> Non
     agents = result["agents"]
     assert isinstance(agents, dict) and agents["proposal"]
     non_agents_items = [item for item in _items(result) if item["path"] != "AGENTS.md"]
-    assert non_agents_items == []  # the rest of the clean vault stays "current"
+    assert non_agents_items == []
 
 
 def test_plan_state_current_when_every_item_is_a_skip(
@@ -931,9 +889,6 @@ def test_plan_state_current_when_every_item_is_a_skip(
     assert all(item["action"] == "skip" for item in _items(result))
     assert result["state"] == "current"
     assert result["notify"] is False
-
-
-# --- plan(): never touches an owner file, even if a (malformed) history mentions one ----------
 
 
 def test_plan_ignores_an_owner_target_even_if_history_lists_one(tmp_path: Path) -> None:

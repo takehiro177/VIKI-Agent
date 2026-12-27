@@ -31,7 +31,7 @@ from viki_agent.profiles.native_assets import (
     parse_skill_text,
 )
 from viki_agent.storage import SessionStore, StateError
-from viki_agent.vaults.proposals import _diff
+from viki_agent.vaults.proposals import _diff, _written_sha256s
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_SKILL_PROPOSALS = 100
@@ -42,7 +42,8 @@ TRIGGERS = ("button", "long_session", "repeated_request", "correction")
 ACTIONS = ("approve", "edit", "reject", "withdraw")
 
 SkillState = Literal["open", "handed", "applied", "rejected", "stale", "source_missing", "unknown"]
-# The states that still ask the user for something.
+# The states that still ask the user for something. An approved one whose skill then moved past the
+# proposal is done, though it reads `stale`.
 ATTENTION_STATES = frozenset({"open", "stale", "source_missing"})
 
 _CONTEXT = b"VIKI skill proposal v1\0"
@@ -91,14 +92,21 @@ class SkillProposalService:
         self._wall = wall
 
     def create(
-        self, workspace_id: str, text: str, trigger: str, sessions: list[str]
+        self,
+        workspace_id: str,
+        text: str,
+        trigger: str,
+        sessions: list[str],
+        *,
+        new_only: bool = False,
     ) -> dict[str, object]:
         """Seal one proposed `SKILL.md` for the active persistent vault.
 
         The vault's skills are scanned once. A target that a partial scan could have left out is
         refused rather than guessed at, and an installed target's digest becomes the base that
         the proposal changes. One proposal holds each name: a holder the same scan finds applied
-        is finished, and the new proposal replaces it.
+        is finished, and the new proposal replaces it. With `new_only`, a name that any proposal
+        or installed skill holds is refused instead (`proposal_conflict`).
         """
         active = self._workspaces.resolve_active()
         if active.chat_only or active.workspace.kind != "vault" or not active.workspace.persistent:
@@ -113,13 +121,15 @@ class SkillProposalService:
         catalog = self._catalog(source_id)
         installed = functools.cache(functools.partial(self._installed, source_id, head.name))
         base_sha256 = _base(catalog, head.name, proposed_sha256, installed)
+        if new_only and base_sha256 is not None:
+            raise SkillProposalError("proposal_conflict")
         # The replay check reads one list outside the write transaction; the write's own check,
         # the holder check inside `insert_skill_proposal` or `_replace`'s delete at the applied
         # holder's revision, is what keeps one name to one proposal.
         finished: SkillRow | None = None
         for held in self._store.list_skill_proposals(workspace_id):
             if held["name"] == head.name:
-                if self._state(held, catalog, installed) == "applied":
+                if not new_only and self._state(held, catalog, installed) == "applied":
                     finished = held
                     break
                 same = held["proposed_sha256"] == proposed_sha256
@@ -370,7 +380,8 @@ class SkillProposalService:
         """The first state whose condition holds. A folded target needs a canonical read; an
         exact target needs one only for a digest matching neither hash. Text that is not the base
         counts as applied when, with each CRLF turned to LF, it hashes to the proposal as it is
-        or with the one final line feed the hand-off's block leaves out."""
+        or with one final line feed more or less, as a file written from the hand-off's block can
+        have."""
         if catalog is None:
             return "unknown"
         try:
@@ -380,7 +391,11 @@ class SkillProposalService:
         proposed, base = row["proposed_sha256"], row["base_sha256"]
         if target is not None and (
             target.digest == proposed
-            or (target.digest != base and proposed in _lf_sha256s(_read_text(installed_text())))
+            or (
+                target.digest != base
+                and (text := _read_text(installed_text())) is not None
+                and proposed in _written_sha256s(text)
+            )
         ):
             return "applied"
         if row["rejected_at"] is not None:
@@ -403,7 +418,8 @@ class SkillProposalService:
             "origin": {"workspace_id": row["workspace_id"], "session_id": None},
             "revision": row["proposed_sha256"],
             "state": state,
-            "attention": state in ATTENTION_STATES,
+            "attention": state in ATTENTION_STATES
+            and not (state == "stale" and row["approved_at"]),
             "title": ("New skill: " if row["base_sha256"] is None else "Skill change: ") + name,
             "name": name,
             "relative_id": _relative_id(name),
@@ -533,12 +549,13 @@ def _relative_id(name: str) -> str:
 
 
 def _whole(catalog: NativeAssetCatalog) -> bool:
-    """Whether the scan left no entry out, so a skill it does not list is absent. A description
+    """Whether the scan left no skill out, so one it does not list is absent. A description
     shortened to `native_assets.MAX_DESCRIPTION_BYTES` makes a scan partial (`oversized`) with
-    nothing omitted and its skill still listed; any other reason, or any entry omitted, may stand
-    for the target."""
+    nothing omitted and its skill still listed, and an agent file it could not read is no skill;
+    any other reason, or any other entry omitted, may stand for the target."""
     return not catalog.partial or (
-        catalog.partial_reasons == ("oversized",) and catalog.omitted == 0
+        {*catalog.partial_reasons} <= {"oversized", "malformed_metadata"}
+        and catalog.omitted == catalog.unread_agents
     )
 
 
@@ -581,15 +598,6 @@ def _lf_sha256(text: str | None) -> str | None:
     if text is None:
         return None
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
-
-
-def _lf_sha256s(text: str | None) -> frozenset[str]:
-    """The LF text's hash and, when it does not end in a line feed, the hash with one added."""
-    if text is None:
-        return frozenset()
-    lf = text.replace("\r\n", "\n")
-    variants = (lf,) if lf.endswith("\n") else (lf, lf + "\n")
-    return frozenset(hashlib.sha256(value.encode("utf-8")).hexdigest() for value in variants)
 
 
 def _shadowed(catalog: NativeAssetCatalog | None, name: str) -> bool | None:

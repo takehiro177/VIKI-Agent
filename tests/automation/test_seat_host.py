@@ -45,7 +45,7 @@ from viki_agent.storage import StateError
 
 stack = stack_fixture
 NOW = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
-DAY = NOW.astimezone().date().isoformat()  # the local day NOW falls on
+DAY = NOW.astimezone().date().isoformat()
 SCOPE = "ab" * 32
 OWNER = "44444444-4444-4444-8444-4444444444ab"
 OTHER_VAULT = "33333333-3333-4333-8333-3333333333ab"
@@ -72,6 +72,13 @@ class _Runner:
         self.cards: tuple[Waiting, ...] = ()
         self.claims: list[dict[str, Any]] = []
         self.refusal: BaseException | None = None
+        self.waits: set[str] = set()  # the sessions of runs that only wait for their agents
+
+    def stop_waiting(self, session_id: str) -> bool:
+        if session_id not in self.waits:
+            return False
+        self.waits.remove(session_id)
+        return True
 
     async def run_decision(
         self, routine_id: str, revision: int, **claim: Any
@@ -203,6 +210,19 @@ def test_facts_name_the_vault_routines_with_their_seats(rig: Rig) -> None:
     assert facts.complete
 
 
+def test_facts_name_the_bot_a_routines_runs_belong_to(rig: Rig) -> None:
+    """The vault's Bot with the routine's profile, as its run is prepared; another vault's Bot
+    with the same profile is not it."""
+    owned, bot_id = rig.routine(run_only_if=SEAT), _ident()
+    bot = "INSERT INTO bots VALUES (?,?,?,?,?,1,?,?)"
+    rig.update(bot, _ident(), PROFILE_ID, OTHER_VAULT, _ident(), "a" * 64, _at(0), _at(0))
+    (routine,) = rig.host.facts(WORKSPACE_ID, None, DAY).routines
+    assert (routine.routine_id, routine.bot_id) == (owned, None)
+    rig.update(bot, bot_id, PROFILE_ID, WORKSPACE_ID, _ident(), "b" * 64, _at(0), _at(0))
+    (routine,) = rig.host.facts(WORKSPACE_ID, None, DAY).routines
+    assert routine.bot_id == bot_id
+
+
 def test_facts_skip_an_unreadable_routine_and_mark_incomplete(rig: Rig) -> None:
     good, broken = rig.routine(), rig.routine()
     rig.update(
@@ -323,7 +343,7 @@ def test_facts_hold_a_whole_batch_and_the_plan_reads_every_run_of_it(rig: Rig) -
     assert [run.attempt_id for run in facts.current[routine]] == ids and facts.complete
     moved = tuple(_seat_card(ref, "working", 1) for ref in BATCH_REFS)
     read = kanban.KanbanRead((*moved, _seat_card("kanban/new.md", "todo", 30)), (), True)
-    plan = seats.plan(read, facts, (), TEAM_HANDOFFS, policy="ordinary", hold=None, quiet=False)
+    plan = seats.plan(read, facts, (), TEAM_HANDOFFS, policy="ordinary", held=(), quiet=False)
     # Only the newer of the two open runs is the working item: its Stop would end both.
     assert [run.attempt_id for run in plan.working] == [ids[1]]
     assert [(report.attempt_id, report.reason) for report in plan.reports] == [(ids[0], "failed")]
@@ -340,7 +360,7 @@ def test_every_failed_run_of_a_batch_reports_though_the_newest_succeeds_last(rig
     facts = rig.host.facts(WORKSPACE_ID, NOW - timedelta(hours=1), DAY)
     assert [run.attempt_id for run in facts.current[routine]] == ids and facts.complete
     read = kanban.KanbanRead(tuple(_seat_card(ref, "review", 7) for ref in BATCH_REFS), (), True)
-    plan = seats.plan(read, facts, (), TEAM_HANDOFFS, policy="ordinary", hold=None, quiet=False)
+    plan = seats.plan(read, facts, (), TEAM_HANDOFFS, policy="ordinary", held=(), quiet=False)
     assert [(report.attempt_id, report.reason) for report in plan.reports] == [
         (ids[1], "failed"),
         (ids[2], "failed"),
@@ -458,7 +478,7 @@ def test_facts_keep_the_owners_new_card_past_thousands_of_windows(rig: Rig) -> N
     assert facts.runs[-1].finished == start + timedelta(minutes=1)  # the one left out
     assert not seats.owners(stale, facts) and seats.owners(fresh, facts)
     allowed = replace(contracts.DecisionSettings(), grant_team="allowed")
-    planned = seats.plan(read, facts, (), allowed, policy="ordinary", hold=None, quiet=False)
+    planned = seats.plan(read, facts, (), allowed, policy="ordinary", held=(), quiet=False)
     assert [planned_start.routine_id for planned_start in planned.starts] == [routine]
 
 
@@ -505,8 +525,8 @@ def test_a_card_a_mission_chat_wrote_is_not_the_owners(rig: Rig) -> None:
     )
     assert (run.started, run.finished) == (NOW + timedelta(minutes=20), NOW + timedelta(minutes=30))
     assert facts.complete
-    assert not seats.owners(_card(12), facts)  # inside the open mission
-    assert not seats.owners(_card(25), facts)  # inside the finished mission
+    assert not seats.owners(_card(12), facts)
+    assert not seats.owners(_card(25), facts)
     assert seats.owners(_card(7), facts)  # outside every window
 
 
@@ -561,7 +581,7 @@ def test_free_is_vikis_share_less_the_open_runs(rig: Rig) -> None:
 def test_places_are_the_runs_one_routine_may_have_open(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 1  # no settings: one
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 1
     monkeypatch.setattr(rig.service, "max_tasks", lambda: 3)
     assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 3
 
@@ -704,7 +724,6 @@ async def test_start_claims_through_the_runner_and_maps_refusals(rig: Rig) -> No
         with pytest.raises(DecisionLoopError) as err:
             await _start(rig, routine)
         assert err.value.code == "unavailable"
-    # A refused claim wakes nobody.
     assert rig.scheduler.wakes == wakes
 
 
@@ -1002,12 +1021,22 @@ async def test_stop_interrupts_the_open_decision_run(
     manual = rig.attempt(rig.routine(), 5, kind="manual")
     rig.manager.sessions[manual.session_id] = _Session()
     assert not await rig.host.stop(manual.routine_id)
-    # An interrupt that raises answers False and logs a fixed line only.
     running.busy, running.fails = True, True
     with caplog.at_level(logging.WARNING):
         assert not await rig.host.stop(mine)
     assert [r.getMessage() for r in caplog.records] == ["seat run interrupt failed"]
     assert "prompt text" not in caplog.text
+
+
+async def test_stop_ends_a_run_that_only_waits_for_its_agents(rig: Rig) -> None:
+    routine_id, other = rig.routine(), rig.routine()
+    waiting, elsewhere = _sessions(rig, routine_id), _sessions(rig, other)
+    waiting.busy = elsewhere.busy = False
+    rig.runner.waits = set(rig.manager.sessions)
+    assert await rig.host.stop(routine_id)
+    assert waiting.interrupts == 0 and len(rig.runner.waits) == 1
+    assert await rig.host.stop_all() == 1
+    assert not rig.runner.waits
 
 
 async def test_stop_all_interrupts_every_open_decision_run(rig: Rig) -> None:

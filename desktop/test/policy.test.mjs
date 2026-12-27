@@ -20,8 +20,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const DESKTOP_ROOT = join(here, "..");
 
-// -- isAppUrl --------------------------------------------------------------------------------
-
 test("isAppUrl accepts only the app origin, credential-free", () => {
   assert.equal(isAppUrl("http://127.0.0.1:8765/", APP_ORIGIN), true);
   assert.equal(isAppUrl("http://127.0.0.1:8765/anything?x=1#y", APP_ORIGIN), true);
@@ -49,8 +47,6 @@ test("isAppUrl accepts only the app origin, credential-free", () => {
     "embedded username and password",
   );
 });
-
-// -- sandboxOff (hard rule 7) -------------------------------------------------------------
 
 test('sandboxOff is true only for an exact true from hasSwitch("no-sandbox")', () => {
   assert.equal(
@@ -85,8 +81,6 @@ test('sandboxOff asks hasSwitch for "no-sandbox"', () => {
   });
   assert.deepEqual(asked, ["no-sandbox"]);
 });
-
-// -- allowsPermissionRequest -----------------------------------------------------------
 
 const OTHER_PORT = "http://127.0.0.1:9999/";
 const SAME_HOST_NAME = "http://localhost:8765/";
@@ -179,8 +173,6 @@ test("allowsPermissionRequest refuses media audio from a blob URL reporting the 
   );
 });
 
-// -- allowsPermissionCheck -------------------------------------------------------------
-
 for (const permission of grantedOnAppOrigin) {
   test(`allowsPermissionCheck grants ${permission} on the app origin`, () => {
     assert.equal(
@@ -249,15 +241,11 @@ test("allowsPermissionCheck refuses media audio off the app origin", () => {
   );
 });
 
-// -- spellcheckOn -----------------------------------------------------------------------
-
 test("spellcheckOn is true only on darwin", () => {
   assert.equal(spellcheckOn("darwin"), true);
   assert.equal(spellcheckOn("win32"), false);
   assert.equal(spellcheckOn("linux"), false);
 });
-
-// -- windowOptions -----------------------------------------------------------------------
 
 test("windowOptions matches the hardened contract exactly", () => {
   assert.deepEqual(windowOptions({ devTools: false, spellcheck: true }), {
@@ -288,8 +276,6 @@ test("windowOptions includes icon only when given", () => {
     "icon.ico",
   );
 });
-
-// -- menuTemplate (platform, packaged) -----------------------------------------------------------
 
 test("menuTemplate on darwin starts with appMenu and ends with windowMenu", () => {
   const template = menuTemplate({ platform: "darwin", packaged: false });
@@ -337,8 +323,6 @@ test("menuTemplate View submenu includes toggleDevTools only when unpackaged", (
     "togglefullscreen",
   ]);
 });
-
-// -- contextMenuTemplate ---------------------------------------------------------------------
 
 test("contextMenuTemplate is empty when nothing applies", () => {
   assert.deepEqual(
@@ -394,8 +378,6 @@ test("contextMenuTemplate on non-editable empty selection offers nothing", () =>
     [],
   );
 });
-
-// -- package.json ----------------------------------------------------------------------
 
 const pkg = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package.json"), "utf8"));
 
@@ -453,8 +435,6 @@ test("package.json names the product", () => {
 test("APP_ID matches package.json's build.appId", () => {
   assert.equal(APP_ID, pkg.build.appId);
 });
-
-// -- .npmrc -----------------------------------------------------------------------------
 
 const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 

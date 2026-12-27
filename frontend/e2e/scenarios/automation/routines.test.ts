@@ -113,7 +113,6 @@ test("a manual routine is created with its rehearsal, listed in the rail with no
   await createProfile(server);
   const page = await openRoutines(server);
 
-  // Create: a manual routine on the profile and the active workspace.
   await page.getByRole("button", { name: "New routine" }).click();
   await page.getByLabel("Name", { exact: true }).fill(NAME);
   await page.getByLabel("Prompt", { exact: true }).fill(PROMPT);
@@ -126,7 +125,6 @@ test("a manual routine is created with its rehearsal, listed in the rail with no
   expect(await turn.textContent()).toBe(`${INSTRUCTIONS}\n\n${PROMPT}`);
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
-  // Saved: a draft, in its detail.
   const detail = page.locator(".routine-detail");
   await detail.getByRole("heading", { level: 2, name: NAME }).waitFor();
   expect(await detail.locator("> p .chip").textContent()).toBe("Draft");

@@ -1118,7 +1118,7 @@ def _runner(publisher: CardPublish) -> CardRunner:
         line=unused,
         publisher=publisher,
         active=lambda: VAULT,
-        held=lambda: False,
+        held=lambda _bot: False,
         unread=lambda: False,
         stops=lambda: 0,
         now=lambda: datetime.now(UTC),

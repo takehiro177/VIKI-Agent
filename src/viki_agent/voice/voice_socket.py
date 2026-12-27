@@ -3,7 +3,8 @@
 SecurityMiddleware refuses a foreign Host or Origin before the app. The main socket's first-message
 authentication bounds pending connections on both routes. Only authenticated connections can take
 the capture slot. A new connection waits for a disconnected capture to finish cleaning up, but an
-active capture closes the newcomer with 1013. The client sends `begin`, PCM
+active capture closes the newcomer with 1013. A press given up while the engine starts leaves the
+engine loading, and the next press waits for it. The client sends `begin`, PCM
 s16le frames, then `end` or `cancel`; the server streams the engine's results and closes 1000
 after the capture's done, cancelled or error. `heard` goes only to a connection opened with
 `?heard=1`: a window that does not ask (an older frontend) closes its socket on a message it does
@@ -16,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
@@ -28,7 +30,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from viki_agent.api_json import unique_object
 from viki_agent.voice import voice_engine
 from viki_agent.voice.voice_engine import VoiceError, VoiceResult, _is_canonical_uuid
-from viki_agent.voice.voice_service import VoiceService
+from viki_agent.voice.voice_service import Capturing, VoiceService
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ MAX_AUDIO_BYTES = 16_384
 RECEIVE_GAP_S = 10.0
 SOCKET_WRITE_TIMEOUT_S = 5.0
 PREEMPT_WAIT_S = 2.0
+MAX_EARLY_BYTES = 1 << 20  # read ahead while the engine starts; the rest waits in the socket
 NORMAL = 1000
 BUSY = 1013
 BAD_MESSAGE = 4400
@@ -107,8 +110,11 @@ class _Session:
         final_timeout_s: float,
         *,
         sends_heard: bool,
+        previous: asyncio.Task[None] | None = None,
     ) -> None:
         self._service = service
+        self._previous = previous  # a press given up earlier whose engine may still be starting
+        self.left: asyncio.Task[None] | None = None  # this press, when it is given up that way
         self._websocket = websocket
         self._receive_gap_s = receive_gap_s
         self._final_timeout_s = final_timeout_s
@@ -123,6 +129,8 @@ class _Session:
         self.closing = asyncio.Event()
         self._wait_for_end = anyio.CancelScope()
         self._receiving: asyncio.Task[Message] | None = None
+        self._early: deque[Message] = deque()  # what came while the engine started, in order
+        self._early_receive: asyncio.Task[Message] | None = None  # and the read after those
         self._next_result: asyncio.Task[VoiceResult] | None = None
 
     async def run(self) -> int:
@@ -141,7 +149,7 @@ class _Session:
     async def _serve(self) -> int:
         while True:
             if self._receiving is None:
-                self._receiving = asyncio.ensure_future(self._websocket.receive())
+                self._receiving = asyncio.ensure_future(self._next_message())
             receiving = self._receiving
             waits: list[asyncio.Task[Any]] = [receiving]
             if self._open:
@@ -165,6 +173,14 @@ class _Session:
                 code = await self._expired()
             if code is not None:
                 return code
+
+    async def _next_message(self) -> Message:
+        if self._early:
+            return self._early.popleft()
+        if self._early_receive is not None:
+            receiving, self._early_receive = self._early_receive, None
+            return await receiving
+        return await self._websocket.receive()
 
     def _deadline(self) -> float:
         if self._capture is None or self._accepting:
@@ -246,12 +262,19 @@ class _Session:
 
     async def _begin(self, capture_id: str) -> int | None:
         self._capture = capture_id
-
-        async def starting() -> None:
-            await self._send({"type": "starting", "capture_id": capture_id})
-
+        beginning = asyncio.create_task(self._start(capture_id))
         try:
-            capturing = await self._service.begin(capture_id, starting=starting)
+            given_up = await self._watch_start(beginning, capture_id)
+        except BaseException:
+            await _cancel(beginning)
+            # A capture that opened all the same is the teardown's to cancel.
+            self._open = not beginning.cancelled() and beginning.exception() is None
+            raise
+        if given_up is not None:
+            self.left = asyncio.create_task(self._discard(beginning))
+            return given_up
+        try:
+            capturing = beginning.result()
         except VoiceError as exc:
             await self._send({"type": "error", "capture_id": capture_id, "code": exc.code})
             return NORMAL
@@ -259,6 +282,55 @@ class _Session:
         self._heard = self._loop.time()
         await self._send({"type": "capturing", "capture_id": capture_id, **asdict(capturing)})
         return None
+
+    async def _start(self, capture_id: str) -> Capturing:
+        said = False
+
+        async def starting() -> None:
+            nonlocal said
+            if not said:
+                said = True
+                await self._send({"type": "starting", "capture_id": capture_id})
+
+        if self._previous is not None and not self._previous.done():
+            await starting()
+            await asyncio.wait([self._previous])
+        return await self._service.begin(capture_id, starting=starting)
+
+    async def _watch_start(self, beginning: asyncio.Task[Capturing], capture_id: str) -> int | None:
+        """Read on while the engine starts, which can take over a minute: None once it has, or
+        the close code when the client cancels or leaves first."""
+        size = 0
+        while True:
+            if self._early_receive is None and size < MAX_EARLY_BYTES:
+                self._early_receive = asyncio.ensure_future(self._websocket.receive())
+            receiving = self._early_receive
+            waits: list[asyncio.Task[Any]] = [beginning]
+            if receiving is not None:
+                waits.append(receiving)
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            if beginning.done() or receiving is None:
+                return None
+            self._early_receive = None
+            message = receiving.result()
+            if message["type"] == "websocket.disconnect":
+                return _GONE
+            text = message.get("text")
+            if text is not None and _parse(text) == ("cancel", capture_id):
+                await self._send({"type": "cancelled", "capture_id": capture_id})
+                return NORMAL
+            self._early.append(message)
+            size += len(text or message.get("bytes") or b"")
+
+    async def _discard(self, beginning: asyncio.Task[Capturing]) -> None:
+        """Let the engine of a press given up go on loading, for the next press, and end the
+        capture it opens unheard."""
+        try:
+            await beginning
+        except VoiceError, TimeoutError:
+            return
+        self._open = True
+        await self._teardown()
 
     def _stop_accepting(self) -> None:
         self._accepting = False
@@ -277,6 +349,7 @@ class _Session:
 
     async def _teardown(self) -> None:
         await _cancel(self._receiving)
+        await _cancel(self._early_receive)
         if self._open and self._capture is not None:
             with contextlib.suppress(VoiceError):  # already ending, or the worker ended
                 await self._service.cancel(self._capture)
@@ -312,6 +385,7 @@ def voice_socket_route(
 ) -> WebSocketRoute:
     slot = anyio.CapacityLimiter(1)
     holder: _Session | None = None
+    left: asyncio.Task[None] | None = None  # the last press given up while its engine started
 
     async def take_slot() -> bool:
         try:
@@ -333,7 +407,7 @@ def voice_socket_route(
         return False
 
     async def endpoint(websocket: WebSocket) -> None:
-        nonlocal holder
+        nonlocal holder, left
         await websocket.accept()
         if not await authenticate(websocket):
             return
@@ -343,10 +417,16 @@ def voice_socket_route(
         # The one query this route reads; ASGI lets a websocket scope leave the key out.
         sends_heard = websocket.scope.get("query_string", b"") == b"heard=1"
         try:
-            holder = _Session(
-                service, websocket, receive_gap_s, final_timeout_s, sends_heard=sends_heard
+            holder = session = _Session(
+                service,
+                websocket,
+                receive_gap_s,
+                final_timeout_s,
+                sends_heard=sends_heard,
+                previous=left,
             )
-            code = await holder.run()
+            code = await session.run()
+            left = session.left or left
         finally:
             holder = None
             slot.release()

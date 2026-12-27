@@ -56,7 +56,15 @@ function fakeApi(): {
 }
 
 function listing(overrides: Partial<CaptureListing> = {}): CaptureListing {
-  return { captures: [], projects: [], partial: false, omitted: 0, run: null, ...overrides };
+  return {
+    captures: [],
+    projects: [],
+    partial: false,
+    omitted: 0,
+    omitted_projects: 0,
+    run: null,
+    ...overrides,
+  };
 }
 function run(overrides: Partial<SuggestionRun> = {}): SuggestionRun {
   return {
@@ -223,7 +231,7 @@ test("once the run ends, a failing follow-up list sets error and stops polling f
   expect(calls).toHaveLength(3);
 });
 
-test("a failed poll sets error and stops polling", async () => {
+test("a failed poll sets error until the next poll answers", async () => {
   const { api, calls, listCalls, runCalls } = fakeApi();
   const { result } = renderHook(() => useCaptureListing(api, "w1", { pollMs: POLL_MS }));
   listCalls[0]?.resolve(listing({ run: run({ state: "running" }) }));
@@ -236,8 +244,11 @@ test("a failed poll sets error and stops polling", async () => {
 
   expect(result.current.error).toBe("unavailable");
 
-  await advance(POLL_MS * 10);
-  expect(calls).toHaveLength(2);
+  await advance(POLL_MS);
+  expect(calls).toHaveLength(3);
+  runCalls[1]?.resolve(run({ state: "running" }));
+  await settle();
+  expect(result.current.error).toBeNull();
 });
 
 test("reload clears the error and issues a fresh list", async () => {
@@ -301,6 +312,25 @@ test("a 409 suggestion_running reloads instead of surfacing startError", async (
   listCalls[1]?.resolve(listing({ run: run({ state: "running" }) }));
   await settle();
   expect(result.current.listing?.run?.state).toBe("running");
+});
+
+test.each([
+  ["under way", run({ state: "running" }), null],
+  ["not there", null, "unavailable"],
+])("a suggest with no answer reads the list, which shows the run %s", async (_name, now, left) => {
+  const { api, listCalls, suggestCalls } = fakeApi();
+  const { result } = renderHook(() => useCaptureListing(api, "w1", { pollMs: POLL_MS }));
+  listCalls[0]?.resolve(listing());
+  await settle();
+  act(() => {
+    result.current.suggest();
+  });
+  suggestCalls[0]?.reject(new CapturesApiError("unavailable"));
+  await settle();
+  listCalls[1]?.resolve(listing({ run: now }));
+  await settle();
+  expect(result.current.listing?.run ?? null).toEqual(now);
+  expect(result.current.startError).toBe(left);
 });
 
 test("a non-409 suggest failure surfaces startError and does not reload", async () => {
@@ -395,6 +425,24 @@ test("unmount while polling clears the timer so no further request ever fires", 
   await advance(POLL_MS * 10);
 
   expect(calls).toHaveLength(1);
+});
+
+test("a list read before a suggestion started does not forget its run", async () => {
+  const { api, calls, listCalls, suggestCalls } = fakeApi();
+  const { result } = renderHook(() => useCaptureListing(api, "w1", { pollMs: POLL_MS }));
+  listCalls[0]?.resolve(listing());
+  await settle();
+
+  act(() => result.current.reload());
+  act(() => result.current.suggest());
+  suggestCalls[0]?.resolve(run({ state: "running" }));
+  await settle();
+  listCalls[1]?.resolve(listing());
+  await settle();
+
+  expect(result.current.listing?.run?.state).toBe("running");
+  await advance(POLL_MS);
+  expect(calls.at(-1)?.method).toBe("run");
 });
 
 test("a suggestion request clears starting in StrictMode", async () => {

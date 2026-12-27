@@ -36,6 +36,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     mount(): void {}
     unmount(): void {}
     focus(): void {}
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -241,7 +242,6 @@ const botRow = (id: string, over: Partial<ReturnType<typeof sessionRow>> = {}) =
   });
 const plainRow = () => sessionRow({ session_id: PLAIN, title: "Plain talk", modified: recently() });
 
-/** The chat tabs the window starts with, `active` selected. */
 function seedTabs(ids: string[], active: string): void {
   let layout = singlePane();
   for (const id of ids) layout = openTab(layout, id);
@@ -417,7 +417,12 @@ test("a terminal tab still leads with the terminal icon", async () => {
     start: async () => ({ code: "unavailable" }),
     close: () => true,
   };
-  const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+  const streams: TerminalStreams = {
+    attach: () => () => {},
+    input: () => {},
+    resize: () => {},
+    claim: () => {},
+  };
   const layout = openTerminal(openTab(singlePane(), PLAIN), TERMINAL);
   if (!layout) throw new Error("no room for the terminal tab");
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(layout, PLAIN)));

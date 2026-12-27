@@ -20,7 +20,7 @@ CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 @dataclass(frozen=True, kw_only=True)
 class Provider:
     id: AgentProvider
-    name: str  # as a person reads it
+    name: str
     # Its settings folder's name, in the user's home and inside a project. The deny lists read it:
     # what notes, the code editor and artifacts may show, and where exports, restores, worktrees
     # and the data folder may not go. Reading chats or skills from it is separate code.
@@ -28,6 +28,9 @@ class Provider:
     # The provider's own permission mode for each choice of **Worker chats**, "ask" and "auto";
     # None when it cannot run a worker chat.
     worker_modes: Mapping[str, str] | None
+    # The permission mode of a handed-over chat that only reads a frozen copy: its driver holds it
+    # to reading in that one. None when it can't.
+    reader_mode: str | None
     # Every permission mode id the provider has, and how far it reaches.
     modes: Mapping[str, ModeReach]
     # Whether its driver takes the app's own tools (`DriverConfig.app_tools`).

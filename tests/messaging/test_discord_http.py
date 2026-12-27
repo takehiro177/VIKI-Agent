@@ -396,7 +396,6 @@ async def test_literal_original_message_and_rest_confirmation(
         {"tts": True},
         {"mention_everyone": True},
         {"attachments": [{"id": OTHER}]},
-        {"embeds": [{}]},
         {"components": [{}]},
         {"poll": {}},
         {"message_reference": {}},
@@ -418,6 +417,18 @@ async def test_original_fresh_plain_owner_message_only(
 ) -> None:
     await http.bind()
     assert http.validate(post(**change), CUTOFF) is None
+
+
+async def test_a_link_preview_added_meanwhile_keeps_the_message(
+    http: DiscordHttp, server: Server
+) -> None:
+    await http.bind()
+    candidate = http.validate(post(), CUTOFF)
+    preview = [{"type": "link", "url": "https://example.com", "title": "The page"}]
+    assert candidate is not None and candidate == http.validate(post(embeds=preview), CUTOFF)
+    server.bodies[f"/channels/{CHANNEL}/messages/{POST}"]["embeds"] = preview
+    assert await http.confirm(candidate) == candidate
+    assert candidate.message == "literal synthetic text"
 
 
 async def test_timestamp_normalization_keeps_submillisecond_identity(http: DiscordHttp) -> None:
@@ -513,9 +524,11 @@ async def test_two_thousand_utf16_units_are_admitted(http: DiscordHttp) -> None:
     await http.send("\U0001f600" * 1000)
 
 
+@pytest.mark.parametrize("url", ["wss://gateway.discord.gg", "wss://gateway.discord.gg/"])
 async def test_gateway_returns_only_fixed_url_single_shard_and_bounded_quota(
-    http: DiscordHttp,
+    http: DiscordHttp, server: Server, url: str
 ) -> None:
+    server.bodies["/gateway/bot"]["url"] = url
     await http.bind()
     info = await http.gateway()
     assert (
@@ -533,6 +546,9 @@ async def test_gateway_returns_only_fixed_url_single_shard_and_bounded_quota(
     [
         {"url": "wss://evil.example.test/"},
         {"url": "wss://gateway.discord.gg/?token=bad"},
+        {"url": "wss://gateway.discord.gg.evil.example.test"},
+        {"url": "wss://gateway.discord.gg//"},
+        {"url": "ws://gateway.discord.gg"},
         {"shards": 2},
         {"shards": True},
         {

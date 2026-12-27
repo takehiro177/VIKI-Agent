@@ -21,7 +21,14 @@ from viki_agent.app.settings import (
 )
 from viki_agent.automation.card_body import newest_handoff, owner_done
 from viki_agent.automation.card_dispatch import Action, Bot, choose, digest, message, waits
-from viki_agent.automation.kanban import MAX_KANBAN_NOTES, Card, card_key, kanban_notes, read_kanban
+from viki_agent.automation.kanban import (
+    MAX_KANBAN_NOTES,
+    Card,
+    card_key,
+    names_project,
+    read_kanban,
+    shown_cards,
+)
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.code.card_line import (
     MAX_AUTO_CARDS,
@@ -155,7 +162,7 @@ class CardRunner:
         line: CardLine,
         publisher: CardPublish,
         active: Callable[[], str],
-        held: Callable[[], bool],
+        held: Callable[[str | None], bool],
         unread: Callable[[], bool],
         stops: Callable[[], int],
         now: Callable[[], datetime],
@@ -169,6 +176,7 @@ class CardRunner:
     ) -> None:
         self.store, self.reader, self.settings = store, reader, settings
         self.line, self.publisher = line, publisher
+        # Whether the plan of a Bot's account or Stop all holds its cards. None: Stop all alone.
         self.active, self.held, self.stops, self.now = active, held, stops, now
         self.claim, self.prepare, self.drafts, self.commands = claim, prepare, drafts, commands
         self.recover, self.finish = recover, finish
@@ -281,7 +289,7 @@ class CardRunner:
                 if len(refs) <= MAX_KANBAN_NOTES:
                     return kanban_runs(db, vault, refs)
             # Only larger histories need the current list of Kanban cards.
-            refs = tuple(note.ref for note in kanban_notes(self.reader.scan(vault)))
+            refs = tuple(sorted(shown_cards(self.reader, vault)))
             with self.store._connection() as db:
                 return kanban_runs(db, vault, refs)
         except Exception as error:
@@ -373,7 +381,7 @@ class CardRunner:
         self.notify(vault)
 
     def _may_work(self, vault: str) -> bool:
-        if self.held():
+        if self.held(None):
             return False
         doc = self.settings.read()
         if doc.document.read_only:
@@ -396,7 +404,7 @@ class CardRunner:
     ) -> list[tuple[Card, Action, DispatchContext]]:
         """The next runs. `waiting` collects each card held only by the missing approval, also
         when its Bot is busy or its retry is not due yet."""
-        if self.held():
+        if self.held(None):
             return []
         doc = self.settings.read()
         if doc.document.read_only:
@@ -426,10 +434,11 @@ class CardRunner:
             for row in rows:
                 histories.setdefault(row["card_key"], []).append(dict(row))
             result = []
+            paused: dict[str, bool] = {}
             for card in sorted(cards.values(), key=lambda c: (c.changed, c.ref)):
                 if card.status not in ("review", "blocked", "todo", "working", "done"):
                     continue
-                tags = {t[8:] for t in card.tags if t.startswith("project/")}
+                tags = {t[8:] for t in card.tags if names_project(t)}
                 folder = projects.get(next(iter(tags))) if len(tags) == 1 else None
                 if tags and folder is None:
                     continue
@@ -470,7 +479,7 @@ class CardRunner:
                 if (
                     card.status == "todo"
                     and newest_handoff(source) == ("owner", "todo")
-                    and (now - card.changed).total_seconds() < 10
+                    and abs((now - card.changed).total_seconds()) < 10
                 ):
                     continue
                 action = choose(
@@ -484,6 +493,11 @@ class CardRunner:
                     ),
                 )
                 if not action:
+                    continue
+                bot_id = action.bot["bot_id"]
+                if bot_id not in paused:
+                    paused[bot_id] = self.held(bot_id)
+                if paused[bot_id]:
                     continue
                 undone = action.kind == "fix" and rolled_back(db, vault, key, action.key)
                 # The repair of an undone merge needs a new copy, which only the switch allows.
@@ -499,12 +513,13 @@ class CardRunner:
                     if waiting is not None and len(waiting) < MAX_KANBAN_NOTES:
                         waiting.append((vault, card.ref))
                     continue
-                if action.bot["bot_id"] in busy:
+                if bot_id in busy:
                     continue
                 if (
                     action.kind == "retry"
                     and not history[0].get("interrupted")
-                    and (now - parse_stamp(history[0]["ended_at"])).total_seconds() < RETRY_WAIT_S
+                    and abs((now - parse_stamp(history[0]["ended_at"])).total_seconds())
+                    < RETRY_WAIT_S
                 ):
                     continue
                 command = tuple(policies[folder]["command"]) if folder in policies else ()
@@ -536,7 +551,7 @@ class CardRunner:
         await self.work(vault, before, closings)
 
     async def work(self, vault: str, before: int, closings: list[tuple[str, str, int]]) -> None:
-        if await asyncio.to_thread(self.held):
+        if await asyncio.to_thread(self.held, None):
             self._show_waiting(vault, ())
             return
         for run, ref, number in closings:
@@ -598,9 +613,9 @@ class CardRunner:
                 repair = action.key if action.kind == "fix" else None
                 self.line.admit_review(vault, card.ref, action.bot["bot_id"], repair=repair)
             elif context.project:
-                self.line.require_auto(context.project)
+                self.line.require_auto(context.project, action.bot["bot_id"])
             else:
-                self.line.require_auto_vault(vault)
+                self.line.require_auto_vault(vault, action.bot["bot_id"])
             if context.project and action.kind == "check":
                 policies = proof_commands(self.settings.read().effective["bots.proof_commands"])
                 command = policies.get(context.project, {}).get("command", ())
@@ -703,7 +718,7 @@ class CardRunner:
                 or result["draft"].get("parts")
                 or self.stops() != before
                 or self.closing
-                or await asyncio.to_thread(self.held)
+                or await asyncio.to_thread(self.held, bot_id)
                 or await asyncio.to_thread(self.active) != vault
             ):
                 return False
@@ -713,7 +728,7 @@ class CardRunner:
                 result["draft"]["revision"],
                 TurnInput(message(action, ref, context.command)),
             )
-            if self.closing or self.stops() != before or await asyncio.to_thread(self.held):
+            if self.closing or self.stops() != before or await asyncio.to_thread(self.held, bot_id):
                 return False
             await self.commands.submit(
                 CommandInput(row["run_id"], session, result["generation"], draft.revision),

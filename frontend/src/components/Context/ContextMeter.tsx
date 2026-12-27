@@ -15,6 +15,7 @@ import {
 } from "../../clients/conversations/contextApi";
 import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import { Loading } from "../Loading/Loading";
+import { rootScale } from "../Shell/useLayoutMode";
 import {
   AUTO_COMPACT_NOT_REPORTED_TEXT,
   AUTO_COMPACT_OFF_TEXT,
@@ -22,6 +23,7 @@ import {
   readAutoCompact,
 } from "./autoCompactRead";
 import { ContextBar, contextTone } from "./ContextBar";
+import { localClock } from "./localClock";
 import "./ContextMeter.css";
 
 export interface ContextMeterProps {
@@ -40,18 +42,6 @@ type Status =
   | { kind: "loading" }
   | { kind: "loaded"; report: ContextReport }
   | { kind: "error"; message: string };
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/** Local zero-padded HH:MM, or a dash placeholder when there is no timestamp to read. */
-function timeOf(observedAt: string | null): string {
-  if (observedAt === null) return "--:--";
-  const at = new Date(observedAt);
-  if (Number.isNaN(at.getTime())) return "--:--";
-  return `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
-}
 
 const fmt = (n: number): string => n.toLocaleString("en-US");
 
@@ -74,7 +64,6 @@ function reservedTokens(report: ContextReport): number {
     .reduce((sum, category) => sum + category.tokens, 0);
 }
 
-/** The top three used categories, largest first. */
 function topUsedCategories(report: ContextReport) {
   const used = (report.categories ?? []).filter((category) => category.kind === "used");
   return [...used].sort((a, b) => b.tokens - a.tokens).slice(0, 3);
@@ -130,14 +119,17 @@ export function ContextMeter({
   }, [open, sessionId, api]);
 
   // The popover is fixed to the window, so its offsets come from the ring's own box. One
-  // function serves the opening click and every window resize while it is open.
+  // function serves the opening click and every window resize while it is open. The text size
+  // zooms the page, which scales the offsets written here but not the window's own numbers.
   function placePopover(): void {
     if (!wrapRef.current) return;
     const rect = wrapRef.current.getBoundingClientRect();
-    const maxRight = Math.max(POPOVER_EDGE, window.innerWidth - POPOVER_WIDTH);
+    const scale = rootScale();
+    const maxRight = Math.max(POPOVER_EDGE, window.innerWidth / scale - POPOVER_WIDTH);
+    const right = (window.innerWidth - rect.right) / scale;
     setAnchor({
-      right: Math.min(maxRight, Math.max(POPOVER_EDGE, window.innerWidth - rect.right)),
-      bottom: window.innerHeight - rect.top + POPOVER_EDGE,
+      right: Math.min(maxRight, Math.max(POPOVER_EDGE, right)),
+      bottom: (window.innerHeight - rect.top) / scale + POPOVER_EDGE,
     });
   }
 
@@ -286,7 +278,7 @@ export function ContextMeter({
                     ))}
                   </p>
                 ) : null}
-                <p className="context-popover-meta">{`Reported by ${agent} at ${timeOf(loaded.observed_at)}`}</p>
+                <p className="context-popover-meta">{`Reported by ${agent} at ${localClock(loaded.observed_at)}`}</p>
               </>
             )
           ) : null}

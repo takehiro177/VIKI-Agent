@@ -37,7 +37,6 @@ test("below 800px the bar wraps instead of clipping, and keeps 27px as its minim
   expect(narrow).toMatch(/flex-wrap:\s*wrap/);
   expect(narrow).toMatch(/height:\s*auto/);
   expect(narrow).toMatch(/min-height:\s*27px/);
-  // Nothing in the S block hides a field; the fields the bar is given are the fields it shows.
   expect(narrow).not.toMatch(/display:\s*none/);
 });
 

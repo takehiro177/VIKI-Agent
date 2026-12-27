@@ -109,7 +109,7 @@ async def test_ops_claims_a_keyed_task_run_and_makes_no_copy(
     assert (done["run_id"], own(line, OPS), "task", "live") in line.runs()
     assert (copies.rows(), copies.bindings(), line.links()) == kept
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
-    assert line.notified[-1] == copies.wid  # the watch took the claimed run
+    assert line.notified[-1] == copies.wid
 
 
 async def test_ops_needs_approval_for_a_new_vault_card(line: Line) -> None:
@@ -161,7 +161,7 @@ async def test_ops_of_a_code_card_needs_its_project_switch(copies: Copies, line:
     """A code card is scoped by its project (`bots.auto_projects`), not by its vault's switch; a
     plain card by its vault's. The hold (Stop all, the plan pause) refuses either."""
     before = line.state()
-    assert await handed_refused(line) == "auto_off"  # the project is not switched on
+    assert await handed_refused(line) == "auto_off"
     assert line.state() == before
     vault(line, on=False)  # a code card ignores the vault's switch
     line.switch()
@@ -208,7 +208,7 @@ async def test_ops_six_deliveries_a_rolling_day(copies: Copies, line: Line, kind
     copies.sql("UPDATE card_runs SET started_at=?,ended_at=?", stamp(base), stamp(base))
     now = [base + timedelta(seconds=OPS_DAY_S - 0.001)]
     line.line = line.wired(now=lambda: stamp(now[0]))
-    line.line.bind_hold(lambda: line.held, lambda: line.stops)
+    line.line.bind_hold(line.hold, lambda: line.stops)
     review(line, kind)
     before = line.state()
     assert await handed_refused(line) == "ops_capped"

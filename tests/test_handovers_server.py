@@ -30,8 +30,9 @@ from viki_agent import protection, server
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.app.codex_login import CodexLogin
+from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
-from viki_agent.catalog import Catalog
+from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code import handover_returns
 from viki_agent.config import Config
 from viki_agent.conversations.handovers import GUIDANCE
@@ -39,6 +40,7 @@ from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 
 from replay import SID, Entry, FakeChild, init_frame, out, result_frame, user_in
 
@@ -119,6 +121,7 @@ class Stage:
         vault, _ = spaces.register_existing(str(uuid.uuid4()), str(self.vault))
         spaces.select(str(uuid.uuid4()), vault.workspace_id)
         self.vault_id = vault.workspace_id
+        self.git = False  # whether the app found Git at its start
         self.picks: dict[str, str] = {}  # the Claude account of a folder's new chats
         # `scripts` by session: what Claude Code does in the next processes of that chat.
         self.scripts: dict[str, list[list[Entry]]] = {}
@@ -221,6 +224,7 @@ class App:
         )
         work = {"id": WORK, "label": "Work", "folder": str(stage.work)}
         accounts = ClaudeAccounts(stage.home, [work], picks=lambda: stage.picks)
+        found = Readiness(config=config, launch_id=str(uuid.uuid4()), git_available=lambda: True)
         self.starlette = server.create_app(
             config=config,
             token=TOKEN,
@@ -230,6 +234,7 @@ class App:
             workspaces=service_at(stage.root, self.state.store),
             codex_login=CodexLogin(stage.data),
             agent_cli=stage.root / "viki-agent",
+            readiness=found if stage.git else None,
             opener=lambda _url: None,
             settings=self.settings,
             accounts=accounts,
@@ -237,10 +242,10 @@ class App:
         if reading is not None:
             self.read_plan(reading)
 
-    def read_plan(self, reading: dict[str, object]) -> None:
-        observe = self.manager._config.observe_limits  # pyright: ignore[reportPrivateUsage]
+    def read_plan(self, reading: dict[str, object], home: str | None = None) -> None:
+        observe = self.manager._observe_limits  # pyright: ignore[reportPrivateUsage]
         assert observe is not None
-        observe(reading)
+        observe(reading, home)
 
     def set_worker_mode(self, mode: str) -> None:
         revision = self.settings.read().document.revision
@@ -293,7 +298,7 @@ class App:
         assert card["question"].startswith("May I hand this work to ")
         assert (card["tool"], card["summary"]) == ("Hand over", f"{TITLE}\n{TASK}")
         assert "mcp__" not in json.dumps(card)
-        assert self.handovers() == []  # nothing has started yet
+        assert self.handovers() == []
         self.answer(ASKING, allow=True)
 
     def read(self, session_id: str = ASKING) -> dict[str, Any]:
@@ -352,9 +357,6 @@ def auto_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stage:
     return Stage(tmp_path, monkeypatch, "auto")
 
 
-# ---- the whole way ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("place", ["vault", "worktree"])
 def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, place: str) -> None:
     folder = stage.in_worktree() if place == "worktree" else stage.vault
@@ -373,7 +375,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         waiting = app.until("needs_user")
         child = waiting["session_id"]
         assert (waiting["call_id"], waiting["done_at"]) == ("toolu_1", None)
-        assert app.read(child) == {"handovers": [], "asked_by": ASKING}
+        assert app.read(child) == {"handovers": [], "asked_by": ASKING, "role": "work"}
         assert app.actor(child).started is not None
         assert app.actor(child).codex_mode == "ask"
         assert "turn.done" not in app.seen[ASKING].types
@@ -396,7 +398,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
             "from the user.",
         }
         events = app.seen[ASKING]
-        assert events.types.count("turn.started") == 1  # one reply from start to end
+        assert events.types.count("turn.started") == 1
         done = [e["data"]["handover"] for e in events if e["type"] == "tool.done"]
         assert (done[0]["handover"], done[0]["chat"]) == ("h1", child)
         assert done[1]["states"] == (("h1", "finished"),)
@@ -428,7 +430,7 @@ def test_another_claude_code_works_in_the_same_folder(stage: Stage, place: str) 
         (_, _, _, own), (sid, process, cwd, env) = stage.children
         assert (sid, cwd) == (child, folder)
         assert ENV_KEY in own and ENV_KEY not in env
-        assert "sdkMcpServers" not in process.process.replayer.seen[0]["request"]  # no tools
+        assert "sdkMcpServers" not in process.process.replayer.seen[0]["request"]
         assert process.argv[process.argv.index("--permission-mode") + 1] == "manual"
 
 
@@ -445,13 +447,25 @@ def test_the_projects_every_chat_may_edit_stay_out_of_codex(auto_stage: Stage) -
 
 
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:
-    with stage.launch() as app:
+    """And the plan pause reads that account's plan, not the default one's."""
+    with stage.launch(reading=nearly_used_up()) as app:
+        app.read_plan(READING, str(stage.work))
         app.manager.choose_account(ASKING, WORK)
         app.ask([*BEGIN, *hand_over(agent="claude"), *read_result(), END])
         app.allow_start()
         app.tool_answer(2)
         homes = [env.get("CLAUDE_CONFIG_DIR") for _, _, _, env in stage.children]
         assert homes == [str(stage.work)] * 2
+
+
+def test_the_plan_pause_holds_a_start_on_an_account_that_is_nearly_used_up(
+    auto_stage: Stage,
+) -> None:
+    with auto_stage.launch("auto") as app:  # the default account has room
+        app.read_plan(nearly_used_up(), str(auto_stage.work))
+        app.manager.choose_account(ASKING, WORK)
+        app.ask([*BEGIN, *hand_over(agent="claude"), END])
+        assert app.tool_answer(1).startswith("Not started (held): the user stopped all work")
 
 
 def test_a_follow_up_goes_on_without_another_card(stage: Stage) -> None:
@@ -476,7 +490,89 @@ def test_a_follow_up_goes_on_without_another_card(stage: Stage) -> None:
         assert (first["call_id"], second["call_id"]) == ("toolu_1", "toolu_3")
 
 
-# ---- refusals ----------------------------------------------------------------------------------
+def listed(app: App) -> dict[str, dict[str, Any]]:
+    found = app.client.get("/api/sessions", headers=BEARER)
+    assert found.status_code == 200, found.text
+    return {row["session_id"]: row for row in found.json()["sessions"]}
+
+
+def names_given(stage: Stage) -> list[str]:
+    return (stage.data / "synthetic-names.txt").read_text(encoding="utf-8").splitlines()
+
+
+def keep_transcript(stage: Stage, session_id: str, first_message: str) -> None:
+    """The transcript Claude Code would have written; the scripted one writes none."""
+    folder = project_dir(stage.home, stage.vault)
+    folder.mkdir(parents=True, exist_ok=True)
+    message = {"role": "user", "content": first_message}
+    entry = {"type": "user", "uuid": str(uuid.uuid4()), "parentUuid": None, "message": message}
+    entry |= {"sessionId": session_id, "entrypoint": "cli", "timestamp": now_iso()}
+    (folder / f"{session_id}.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+
+
+def test_the_list_says_who_asked_and_names_each_chat_by_its_title(stage: Stage) -> None:
+    script = [
+        *BEGIN,
+        *hand_over(),
+        *read_result(),
+        *hand_over(3, agent="claude"),
+        *read_result(4),
+        *hand_over(5, task="Look around", follow_up_to="h1"),
+        *read_result(6),
+        *hand_over(7, task="Look again", follow_up_to="h1"),
+        *read_result(8),
+        END,
+    ]
+    with stage.launch() as app:
+        app.ask(script)
+        app.allow_start()
+        app.answer(app.until("needs_user")["session_id"], allow=True)
+        app.tool_answer(2)
+        second = app.event("permission.requested", 2)
+        assert second["question"].startswith("May I hand this work to ")
+        app.answer(ASKING, allow=True)
+        app.tool_answer(8)
+        codex, claude, *again = (entry["session_id"] for entry in app.handovers())
+        assert again == [codex, codex]
+        [process] = [c for sid, c, _, _ in stage.children if sid == claude]
+        [sent] = [f for f in process.process.replayer.seen if f.get("type") == "user"]
+        keep_transcript(stage, claude, sent["message"]["content"])
+
+    with stage.launch() as app:  # a restart: both come from what is on disk
+        rows = listed(app)
+        # The asking chat has no transcript here, and both of its chats still name it.
+        assert ASKING not in rows
+        for child in (codex, claude):
+            assert (rows[child]["asked_by"], rows[child]["title"]) == (ASKING, TITLE)
+        keep_transcript(stage, ASKING, "Hand this on.")
+        assert listed(app)[ASKING]["asked_by"] is None
+    assert names_given(stage) == [TITLE]  # the follow-up gave no second name
+
+
+def test_the_list_says_when_it_cannot_read_who_asked(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(_store: object) -> dict[str, str]:
+        raise StateError("unavailable")
+
+    monkeypatch.setattr(server, "asking_chats", unreadable)
+    with stage.launch() as app:
+        found = app.client.get("/api/sessions", headers=BEARER).json()
+        assert (found["state"], found["reason"]) == ("error", "read_failed")
+
+
+def test_a_codex_thread_that_cannot_be_named_works_as_before(
+    stage: Stage, caplog: pytest.LogCaptureFixture
+) -> None:
+    (stage.data / "synthetic-no-names").touch()
+    with stage.launch() as app:
+        app.ask(FULL_TURN)
+        app.allow_start()
+        app.answer(app.until("needs_user")["session_id"], allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+    [logged] = [r.getMessage() for r in caplog.records if "name the handed-over" in r.getMessage()]
+    assert logged == "Codex did not name the handed-over chat: CodexRPCError"
+    assert TITLE not in caplog.text
 
 
 def test_deny_starts_nothing_and_says_who_said_no(stage: Stage) -> None:
@@ -548,9 +644,6 @@ def test_a_limit_codex_reaches_midway_comes_back_with_its_time(stage: Stage) -> 
         resets_at = app.handovers()[0]["resets_at"]
         assert (entry["state"], entry["result"]) == ("limit", "")
         assert entry["resets_at"].endswith(f"{datetime.fromtimestamp(resets_at):%H:%M}")
-
-
-# ---- who must agree to a start -----------------------------------------------------------------
 
 
 def test_under_auto_a_chat_in_auto_starts_codex_without_a_card(auto_stage: Stage) -> None:
@@ -630,9 +723,6 @@ def test_stop_all_holds_both(auto_stage: Stage) -> None:
             )
 
 
-# ---- stops and the app's end --------------------------------------------------------------------
-
-
 ABORTED = {**result_frame(subtype="error_during_execution"), "terminal_reason": "aborted_tools"}
 STOPPED_WAIT = [
     *BEGIN,
@@ -708,9 +798,6 @@ def test_the_app_closing_midway_interrupts_and_a_follow_up_goes_on(
         [again] = json.loads(app.tool_answer(3))["handovers"]
         assert (again["state"], again["result"]) == ("finished", "Codex used ask.")
         assert "permission.requested" not in app.seen[ASKING].types
-
-
-# ---- work that ends after its reply -------------------------------------------------------------
 
 
 LATE = [*BEGIN, *hand_over(), says("Codex is on it."), END]
@@ -861,7 +948,7 @@ def test_after_a_restart_only_the_button_brings_it_back(
     join(60.0)
     with stage.launch() as app:
         child = late(app, LATE)
-        if ended == "finished":  # the app ends before the message
+        if ended == "finished":
             app.answer(child, allow=True)
             app.until("finished")
     join(0.05)
@@ -937,15 +1024,13 @@ def test_a_new_effort_starts_the_next_process_with_the_message(stage: Stage) -> 
         assert [sid for sid, _, _, _ in stage.children].count(ASKING) == 2
 
 
-# ---- the routes ---------------------------------------------------------------------------------
-
-
 def test_the_routes_refuse_what_their_neighbours_refuse(stage: Stage) -> None:
     listed, stop = f"/api/v2/handovers/{ASKING}", f"/api/v2/handovers/{ASKING}/h1/stop"
     foreign = {**WINDOW, "origin": "https://example.com"}
     with stage.launch() as app:
         client = app.client
-        assert client.get(listed, headers=BEARER).json() == {"handovers": [], "asked_by": None}
+        nothing = {"handovers": [], "asked_by": None, "role": None}
+        assert client.get(listed, headers=BEARER).json() == nothing
         assert client.get(listed).status_code == 401
         assert client.get(listed, headers=foreign).status_code == 403
         assert client.get(f"{listed}?a=1", headers=BEARER).status_code == 400

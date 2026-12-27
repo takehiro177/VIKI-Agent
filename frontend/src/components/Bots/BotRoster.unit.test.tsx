@@ -44,7 +44,6 @@ function live(over: Partial<TeamLive> = {}): TeamLive {
     sessions: {},
     others: [],
     routines: { status: "ready", items: [], scheduler: null, error: null },
-    verifier: "listed",
     sessionRows: [],
     nowMs: NOW,
     ...over,

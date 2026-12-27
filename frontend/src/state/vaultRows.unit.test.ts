@@ -1,8 +1,36 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
-import { vaultRows } from "./vaultRows";
+import type { GitChip } from "../protocol";
+import { vaultChangeState, vaultRows } from "./vaultRows";
 
 const wire = (paths: unknown, truncated: unknown = false) => ({ paths, truncated });
+
+const git = (over: Partial<GitChip> = {}) => ({
+  git: {
+    branch: "main",
+    head: "abc1234",
+    committed_at: "",
+    dirty: 2,
+    state: "known",
+    ref_state: "branch",
+    ...over,
+  } satisfies GitChip,
+});
+
+test("the change state tells a list from the reasons there is none", () => {
+  const listed = vaultRows(wire([]), []);
+  const cut = vaultRows(wire([], true), []);
+  expect(vaultChangeState(git(), "ready", listed)).toBe("listed");
+  expect(vaultChangeState(git(), "loading", listed)).toBe("listed");
+  expect(vaultChangeState(git(), "ready", cut)).toBe("cut");
+  expect(vaultChangeState(null, "loading", null)).toBe("loading");
+  expect(vaultChangeState(git(), "error", listed)).toBe("unknown");
+  expect(vaultChangeState(git({ state: "unknown", dirty: null }), "ready", null)).toBe("unknown");
+  expect(vaultChangeState(git({ state: "not_repository" }), "ready", null)).toBe("no_git");
+  // Git answers and the server lists nothing: the vault lies in a bigger repository.
+  expect(vaultChangeState(git(), "ready", null)).toBe("outside");
+  expect(vaultChangeState(git({ dirty: 0 }), "ready", null)).toBe("listed");
+});
 
 test("a note row gets a letter, a name and its folder", () => {
   const out = vaultRows(

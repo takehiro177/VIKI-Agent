@@ -199,7 +199,7 @@ async def test_keyed_start_claims_under_its_derived_session(
     assert started["made"] is False
     assert (started["worktree_id"] is None) == (kind == "plain")
     assert len(line.links()) == (0 if kind == "plain" else 1)
-    assert line.notified[-1] == copies.wid  # the watch took the claimed run
+    assert line.notified[-1] == copies.wid
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -373,7 +373,7 @@ async def test_a_code_card_for_another_bot_is_card_seat(
     assert await keyed_checked(line, bot_id=other) == "card_seat"
     assert await keyed_refused(line, bot_id=other) == "card_seat"
     assert line.state() == before and line.line.auto_cards() == frozenset()
-    assert await keyed_checked(line) is None  # the copy's own Bot goes on
+    assert await keyed_checked(line) is None
     # Not only a keyed start: a first automatic start of a card whose given-back claim left the
     # copy with the first Bot is the first Bot's too.
     await keyed(line)
@@ -415,7 +415,7 @@ async def test_a_copy_another_bot_made_after_admission_is_card_seat(
     await ran_before(line, "code")
     line.line._admit = lambda *args: (copies.folder, None)  # type: ignore[method-assign]
     other = copies.other_bot(copies.folder)[0]
-    copies.sql("UPDATE bot_code_copies SET bot_id=?", other)  # the copy is the other Bot's
+    copies.sql("UPDATE bot_code_copies SET bot_id=?", other)
     before = (copies.rows(), copies.bindings(), line.links())
     assert [binding["bot_id"] for binding in before[1]] == [other]
     assert await keyed_refused(line) == "card_seat"

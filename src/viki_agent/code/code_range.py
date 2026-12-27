@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import CodeGit, chunks
+from viki_agent.code.code_git import CodeGit, chunks, nul_fields
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.vaults.vault_mutation import MutationError, code_ref
 
@@ -104,15 +104,6 @@ class _Delta:
     modes: tuple[str, str]
 
 
-def nul_fields(raw: str) -> list[str]:
-    """The fields of NUL-terminated output; an unterminated tail is `ValueError`."""
-    if not raw:
-        return []
-    if not raw.endswith("\0"):
-        raise ValueError("unterminated output")
-    return raw.split("\0")[:-1]
-
-
 def name_kind(path: str) -> Kind | None:
     """`private` or `unsupported_name` when the code reader would refuse the name, else None."""
     try:
@@ -154,16 +145,29 @@ def _tree_entry(record: str) -> tuple[str, TreeEntry]:
 
 
 def tree_entries(git: CodeGit, root: Path, rev: str, paths: Sequence[str]) -> dict[str, TreeEntry]:
-    """The entries of `paths` at `rev`; a path absent there is absent from the answer."""
+    """The entries of `paths` at `rev`; a path absent there is absent from the answer. `ls-tree`
+    descends into a folder when a path under it is asked too, and then lists all of the folder and
+    leaves its own entry out, so a path that is a folder of another asked path (a folder replaced
+    by a file, or the other way round) waits for a later round. The deepest paths go first, so
+    each round asks at least one."""
     _rev(rev)
-    asked = set(paths)
     found: dict[str, TreeEntry] = {}
-    for group in chunks(paths):
-        for record in _fields(git.output(root, "ls-tree", "-l", "-z", rev, "--", *group)):
-            path, entry = _tree_entry(record)
-            if path not in asked or path in found:
-                raise CodeError("git_failed")
-            found[path] = entry
+    left = list(paths)
+    while left:
+        folders = {
+            "/".join(parts[:depth])
+            for parts in (path.split("/") for path in left)
+            for depth in range(1, len(parts))
+        }
+        round_paths = [path for path in left if path not in folders]
+        asked = set(round_paths)
+        for group in chunks(round_paths):
+            for record in _fields(git.output(root, "ls-tree", "-l", "-z", rev, "--", *group)):
+                path, entry = _tree_entry(record)
+                if path not in asked or path in found:
+                    raise CodeError("git_failed")
+                found[path] = entry
+        left = [path for path in left if path in folders]
     return found
 
 
@@ -374,7 +378,9 @@ def integration(
     commits, commits_truncated = _commits(
         git.output(
             folder,
-            *("log", "-z", "--format=%H%x00%cI%x00%s", f"--max-count={MAX_COMMITS + 1}"),
+            # `i18n.logOutputEncoding` would otherwise choose the bytes, and they are read as UTF-8.
+            *("log", "-z", "--encoding=UTF-8", "--format=%H%x00%cI%x00%s"),
+            f"--max-count={MAX_COMMITS + 1}",
             *(f"{target}..{head_oid}", "--"),
         )
     )

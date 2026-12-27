@@ -26,6 +26,24 @@ const EMPTY: ModelConnectionDraft = {
   api_key: "",
 };
 
+/** The server's own limits (`llm/connections.py`). */
+const MAX_NAME = 80;
+const MAX_URL = 2048;
+const MAX_MODEL = 512;
+const MAX_KEY = 4096;
+
+/** What is sent: the server refuses a URL, model ID or key with a space in it, and a pasted
+ * value often brings one at either end. */
+function trimmed(draft: ModelConnectionDraft): ModelConnectionDraft {
+  return {
+    ...draft,
+    name: draft.name.trim(),
+    base_url: draft.base_url.trim(),
+    model: draft.model.trim(),
+    api_key: draft.api_key.trim(),
+  };
+}
+
 function connectionError(code: string) {
   switch (code) {
     case "stale_revision":
@@ -47,6 +65,12 @@ function connectionError(code: string) {
       return t("llm.rejected");
     case "https_required":
       return t("llm.https_required");
+    case "invalid_connection":
+      return t("llm.invalid_connection");
+    case "busy":
+      return t("llm.busy");
+    case "connection_limit":
+      return t("llm.connection_limit");
     default:
       return t("llm.failed");
   }
@@ -119,19 +143,40 @@ export function ModelConnectionsPanel({
   const duplicate = savedMagpie.some((connection) => connection.model === magpieModel);
   const capacity = listing !== null && listing.connections.length >= MAX_CONNECTIONS;
   const unreadable = error?.code === "connections_unavailable";
+  /** A connection in `next` that the shown list lacks and that matches what was sent:
+   * an earlier save whose answer was lost. The key is never compared. */
+  const alreadySaved = (next: ModelConnectionsListing, sent: ModelConnectionDraft) =>
+    next.connections.some(
+      (row) =>
+        !listing?.connections.some((old) => old.id === row.id) &&
+        row.name === sent.name &&
+        // The server drops a trailing slash.
+        row.base_url === sent.base_url.replace(/\/+$/, "") &&
+        row.model === sent.model &&
+        row.api_mode === sent.api_mode &&
+        row.has_api_key === (sent.api_key !== ""),
+    );
   const write = async (
     revision: number,
     target: ModelConnection | ModelConnectionDraft,
     apply: (revision: number) => Promise<ModelConnectionsListing>,
     signal?: AbortSignal,
+    done = (next: ModelConnectionsListing) => !("id" in target) && alreadySaved(next, target),
   ) => {
     try {
       return await apply(revision);
     } catch (error) {
-      if (!(error instanceof ModelConnectionError) || error.code !== "stale_revision") throw error;
+      if (!(error instanceof ModelConnectionError)) throw error;
+      // No answer that can be read: the list says whether the change was stored.
+      if (error.code === "unavailable" || error.code === "invalid_response") {
+        const next = await api.list().catch(() => null);
+        if (next && done(next)) return next;
+      }
+      if (error.code !== "stale_revision") throw error;
       if (!alive.current || signal?.aborted) throw error;
       const next = await api.list(signal);
       if (!alive.current || signal?.aborted) throw error;
+      if (done(next)) return next;
       if ("id" in target) {
         const current = next.connections.find((row) => row.id === target.id);
         if (
@@ -171,7 +216,6 @@ export function ModelConnectionsPanel({
       await work();
     } catch (error) {
       if (alive.current) {
-        if (card === "magpie") setGatewayKey("");
         setError({
           card,
           code: error instanceof ModelConnectionError ? error.code : "unavailable",
@@ -267,8 +311,12 @@ export function ModelConnectionsPanel({
             aria-label={`${t("llm.remove")}: ${connection.name}`}
             onClick={() =>
               void run(card, "remove", async () => {
-                const next = await write(listing.revision, connection, (revision) =>
-                  api.remove(revision, connection.id),
+                const next = await write(
+                  listing.revision,
+                  connection,
+                  (revision) => api.remove(revision, connection.id),
+                  undefined,
+                  (now) => !now.connections.some((row) => row.id === connection.id),
                 );
                 if (alive.current) setListing(next);
                 await store.refreshSettings();
@@ -288,11 +336,11 @@ export function ModelConnectionsPanel({
               keyAbort.current = controller;
               setBusy("key");
               setKeyResult(null);
+              const key = keyEdit.key.trim();
               void write(
                 listing.revision,
                 connection,
-                (revision) =>
-                  api.updateKey(connection.id, revision, keyEdit.key, controller.signal),
+                (revision) => api.updateKey(connection.id, revision, key, controller.signal),
                 controller.signal,
               )
                 .then(
@@ -333,7 +381,7 @@ export function ModelConnectionsPanel({
                 autoComplete="off"
                 spellCheck={false}
                 value={keyEdit.key}
-                maxLength={4096}
+                maxLength={MAX_KEY}
                 disabled={disabled}
                 onChange={(event) => setKeyEdit({ id: connection.id, key: event.target.value })}
               />
@@ -361,9 +409,7 @@ export function ModelConnectionsPanel({
           (keyResult.error === null ? (
             <p role="status">{t(managed ? "magpie.key_updated" : "llm.key_updated")}</p>
           ) : (
-            <p role="alert">
-              {keyResult.error === "stale_revision" ? t("llm.stale") : t("llm.failed")}
-            </p>
+            <p role="alert">{connectionError(keyResult.error)}</p>
           ))}
         {keyResult?.id === connection.id && keyResult.error === "stale_revision" && (
           <button
@@ -515,15 +561,13 @@ export function ModelConnectionsPanel({
                   duplicate
                 )
                   return;
-                const api_key = gatewayKey;
-                setGatewayKey("");
                 void run("magpie", "magpie-save", async () => {
                   const connection: ModelConnectionDraft = {
                     name: [...`Magpie \u00b7 ${magpieModel}`].slice(0, 80).join(""),
                     base_url: MAGPIE_BASE_URL,
                     api_mode: "anthropic",
                     model: magpieModel,
-                    api_key,
+                    api_key: gatewayKey.trim(),
                   };
                   const next = await write(listing.revision, connection, (revision) =>
                     api.save(revision, connection),
@@ -531,6 +575,7 @@ export function ModelConnectionsPanel({
                   if (alive.current) {
                     setListing(next);
                     setPicker(false);
+                    setGatewayKey("");
                     setMagpieModels(null);
                     setMagpieModel("");
                   }
@@ -573,7 +618,7 @@ export function ModelConnectionsPanel({
                               base_url: MAGPIE_BASE_URL,
                               api_mode: "anthropic",
                               model: "",
-                              api_key: gatewayKey,
+                              api_key: gatewayKey.trim(),
                             },
                             controller.signal,
                           );
@@ -690,8 +735,9 @@ export function ModelConnectionsPanel({
               event.preventDefault();
               if (!listing || disabled || capacity) return;
               void run("direct", "save", async () => {
-                const next = await write(listing.revision, draft, (revision) =>
-                  api.save(revision, draft),
+                const connection = trimmed(draft);
+                const next = await write(listing.revision, connection, (revision) =>
+                  api.save(revision, connection),
                 );
                 if (alive.current) {
                   setListing(next);
@@ -739,8 +785,8 @@ export function ModelConnectionsPanel({
                 </button>
               </div>
               <p className="settings-row-desc">{t("llm.local_help")}</p>
-              {field("name", t("llm.name"), 160)}
-              {field("base_url", t("llm.url"), 2048)}
+              {field("name", t("llm.name"), MAX_NAME)}
+              {field("base_url", t("llm.url"), MAX_URL)}
               <label className="llm-field">
                 <span>{t("llm.mode")}</span>
                 <select
@@ -753,13 +799,13 @@ export function ModelConnectionsPanel({
                   <option value="anthropic">Anthropic Messages</option>
                 </select>
               </label>
-              {field("model", t("llm.model"), 1024)}
+              {field("model", t("llm.model"), MAX_MODEL)}
               <datalist id={`${id}-models`}>
                 {models.map((model) => (
                   <option key={model} value={model} />
                 ))}
               </datalist>
-              {field("api_key", t("llm.key"), 4096)}
+              {field("api_key", t("llm.key"), MAX_KEY)}
               <p className="settings-row-desc">{t("llm.test_help")}</p>
               <div className="settings-actions">
                 <button
@@ -770,7 +816,7 @@ export function ModelConnectionsPanel({
                     void run("direct", "discover", async () => {
                       const controller = new AbortController();
                       testAbort.current = controller;
-                      const found = await api.discover(draft, controller.signal);
+                      const found = await api.discover(trimmed(draft), controller.signal);
                       if (alive.current) {
                         setModels(found);
                         const first = found[0];
@@ -790,7 +836,7 @@ export function ModelConnectionsPanel({
                     void run("direct", "test", async () => {
                       const controller = new AbortController();
                       testAbort.current = controller;
-                      const found = await api.test(draft, controller.signal);
+                      const found = await api.test(trimmed(draft), controller.signal);
                       if (alive.current) {
                         setModels(found);
                         setTested("text");
@@ -811,7 +857,7 @@ export function ModelConnectionsPanel({
                       void run("direct", "test-tools", async () => {
                         const controller = new AbortController();
                         testAbort.current = controller;
-                        await test(draft, controller.signal);
+                        await test(trimmed(draft), controller.signal);
                         if (alive.current && !controller.signal.aborted) setTested("tools");
                       });
                     }}

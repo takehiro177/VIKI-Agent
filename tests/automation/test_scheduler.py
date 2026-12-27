@@ -302,6 +302,16 @@ def test_next_five_after_end_date_is_empty() -> None:
     assert next_five([plan], now) == []
 
 
+def test_next_five_starts_at_a_start_date_beyond_the_scan() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    start = now + timedelta(days=SCAN_DAYS + 100)
+    schedule = _schedule("daily", ["09:00"], zone="UTC", start=start.date().isoformat())
+    items = next_five([RevisionPlan(1, EARLY, schedule)], now)
+    assert [item["at"] for item in items] == [
+        stamp(start + timedelta(days=day, hours=9)) for day in range(5)
+    ]
+
+
 def test_next_five_previews_unsaved_schedule() -> None:
     now = datetime(2026, 9, 27, tzinfo=UTC)
     raw = {
@@ -449,8 +459,6 @@ async def test_system_clock_wait_times_out_without_raising() -> None:
     assert isinstance(clock.wall(), datetime)
     assert isinstance(clock.monotonic(), float)
 
-
-# --- Scheduler: each due instant decided once ---
 
 SCOPE = "ab" * 32
 OWNER = "44444444-4444-4444-8444-4444444444ab"
@@ -689,7 +697,7 @@ async def test_misfires_are_skipped_and_a_rollback_claims_nothing_again(
     clock = FakeClock(NINE - timedelta(days=10, hours=1))
     scheduler, runner = _scheduler(store, clock)
     week_old, recent = _create(scheduler, ["09:00"]), _create(scheduler, ["09:00"])
-    assert await _pass(scheduler) is None  # nothing is enabled yet
+    assert await _pass(scheduler) is None
     _enable(scheduler, week_old)
     _move(clock, NINE - timedelta(days=3, hours=1))
     _enable(scheduler, recent)
@@ -1726,9 +1734,6 @@ async def test_a_decision_parses_only_the_governing_revision_and_its_successor(
     assert 1 <= len(parsed) <= 2
 
 
-# --- The loop: attended ticks, clock jumps, idle ---
-
-
 def _count_passes(scheduler: Scheduler, monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     """Every pass reads the plans once: record the wall time of each read."""
     read, passes = scheduler.routines.plans, []
@@ -1846,7 +1851,7 @@ async def test_an_idle_loop_reads_no_store(
     await _close(scheduler)
 
 
-async def test_a_start_beyond_the_preview_horizon_keeps_a_wake_armed(
+async def test_a_start_beyond_the_scan_wakes_at_its_first_slot(
     store: SessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = FakeClock(NINE)
@@ -1861,9 +1866,7 @@ async def test_a_start_beyond_the_preview_horizon_keeps_a_wake_armed(
         ),
     )[0]["routine_id"]
     _enable(scheduler, routine_id)
-    assert next_five(scheduler.routines.plans()[0].revisions, NINE) == []
-    horizon = await _pass(scheduler)
-    assert horizon is not None and NINE < horizon <= NINE + timedelta(days=SCAN_DAYS - 1)
+    assert await _pass(scheduler) == start
 
     passes = _count_passes(scheduler, monkeypatch)
     scheduler.start()
@@ -1880,12 +1883,9 @@ async def test_a_start_beyond_the_preview_horizon_keeps_a_wake_armed(
         await _tick(clock)
     assert reads == [] and len(passes) == 1
 
-    _move(clock, horizon)
-    await _tick(clock)
-    assert len(passes) == 2
     _move(clock, start)
     await _tick(clock)
-    assert len(passes) == 3
+    assert len(passes) == 2
     assert _occurrences(store, routine_id) == [(stamp(start), "claimed", "", 1)]
     assert len(runner.started) == 1
     await _close(scheduler)
@@ -2015,7 +2015,10 @@ async def test_upper_start_date_does_not_block_another_due_routine(
     due = _create(scheduler, ["09:00"])
     _enable(scheduler, due)
     _move(clock, NINE)
-    assert next_five(scheduler.routines.plan(future).revisions, clock.wall()) == []
+    first = datetime.fromisoformat(f"{start_date}T09:00:00+00:00")
+    assert next_five(scheduler.routines.plan(future).revisions, clock.wall())[0]["at"] == stamp(
+        first
+    )
 
     await _pass(scheduler)
     assert _occurrences(store, due) == [(stamp(NINE), "claimed", "", 1)]
@@ -2026,8 +2029,7 @@ async def test_upper_start_date_does_not_block_another_due_routine(
         connection.execute(
             "UPDATE routines SET state='paused',enabled_since=NULL WHERE routine_id=?", (due,)
         )
-    horizon = await _pass(scheduler)
-    assert horizon is not None and NINE < horizon <= NINE + timedelta(days=SCAN_DAYS - 1)
+    assert await _pass(scheduler) == first
 
 
 async def test_wake_passes_and_close_stops_the_loop(
@@ -2263,9 +2265,6 @@ async def test_start_after_close_starts_no_loop(store: SessionStore) -> None:
     loop_task = scheduler._loop_task
     scheduler.start()
     assert scheduler.status()["state"] == "stopped" and scheduler._loop_task is loop_task
-
-
-# --- Run only if a card waits ---
 
 
 def _create_gated(scheduler: Scheduler, times: list[str]) -> str:
@@ -2620,8 +2619,6 @@ async def test_a_failing_kanban_check_runs_the_slot_and_logs_one_fixed_line(
     assert [record.getMessage() for record in caplog.records] == ["routine Kanban check failed"]
     assert "vault detail" not in caplog.text
 
-
-# --- Run only if a note changed under a folder ---
 
 TEN = NINE + timedelta(hours=1)
 

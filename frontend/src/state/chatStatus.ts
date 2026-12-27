@@ -1,12 +1,12 @@
 /**
  * Chat status: what one chat says about itself for the chat Home, the first rule that matches:
- * needs (an open card), working (the last turn runs or background agents do), failed (a view error
- * or a last turn in error), stopped (cancelled), done (succeeded), else ready. Unlike Live now it
- * has no seen or unseen rule and shows a done or failed chat that is on screen, and it tells a
- * stopped turn from a failed one. Pure and React-free, with no clock read: `since` carries times
- * and the caller measures the age.
+ * needs (an open card), working (the last turn runs, or background agents or handed-over work do),
+ * failed (a view error or a last turn in error), stopped (cancelled), done (succeeded), else ready.
+ * Unlike Live now it has no seen or unseen rule and shows a done or failed chat that is on screen,
+ * and it tells a stopped turn from a failed one. Pure and React-free, with no clock read: `since`
+ * carries times and the caller measures the age.
  */
-import { chatLine, cutLine, turnEnd } from "./liveNow";
+import { chatLine, cutLine, type HandedWork, turnEnd } from "./liveNow";
 import { type SessionView, turnStartedAt } from "./view";
 
 export type ChatStatusState = "needs" | "working" | "failed" | "stopped" | "done" | "ready";
@@ -24,34 +24,37 @@ export interface ChatStatus {
   askedAt: string | null;
 }
 
-export function chatStatus(view: SessionView): ChatStatus {
+/** `work`: what the chat handed over and still goes on. */
+export function chatStatus(view: SessionView, work: readonly HandedWork[] = []): ChatStatus {
   const last = view.turns.at(-1);
-  const state = stateOf(view);
+  const state = stateOf(view, work.length > 0);
   return {
     state,
-    line: state === "ready" ? "" : cutLine(chatLine(view)),
+    line: state === "ready" ? "" : cutLine(chatLine(view, work)),
     since: sinceOf(view, state),
     turn: holdsWholeHistory(view) ? view.turns.filter((t) => t.user).length : null,
     askedAt: last?.asked ? (turnStartedAt(last) ?? null) : null,
   };
 }
 
-/** No older page is left and no history request is pending or failed. `historyCursor` is null for
+/** No older page is left, no history request is pending or failed, and the server left no turn out
+ * of the middle: its snapshot keeps the newest turns of this run, and no page brings the others. `historyCursor` is null for
  * a chat started here and after a page that ended the chain, a failed one included, so the cursor
  * alone cannot tell them apart; undefined means history was never asked for. */
 function holdsWholeHistory(view: SessionView): boolean {
   return (
     view.historyCursor === null &&
+    !view.truncated &&
     !view.historyLoading &&
     view.historyRequestId === null &&
     view.historyError === null
   );
 }
 
-function stateOf(view: SessionView): ChatStatusState {
+function stateOf(view: SessionView, handing: boolean): ChatStatusState {
   if (view.cards.length > 0) return "needs";
   const last = view.turns.at(-1);
-  if (last?.status === "running" || (view.background ?? 0) > 0) return "working";
+  if (last?.status === "running" || (view.background ?? 0) > 0 || handing) return "working";
   if (view.error !== null || last?.status === "error") return "failed";
   if (last?.status === "cancelled") return "stopped";
   if (last?.status === "success") return "done";
@@ -69,6 +72,6 @@ function sinceOf(view: SessionView, state: ChatStatusState): ChatStatus["since"]
   // A start or crash error says nothing about when it came.
   if (state === "failed" && last.status !== "error") return null;
   if (state !== "failed" && state !== "stopped" && state !== "done") return null;
-  const ended = turnEnd(last);
+  const ended = turnEnd(view.turns);
   return ended === null ? null : { kind: "ended", at: ended };
 }

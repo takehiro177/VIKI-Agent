@@ -62,6 +62,8 @@ function ThreadLog({
   renderCards,
   activityOf,
   unloaded,
+  error,
+  unreadable,
   onReload,
 }: {
   thread: TeamThread;
@@ -76,10 +78,15 @@ function ThreadLog({
   /** Not front and its history never loaded: the store only reads the shown thread, so the saved
    * messages would draw as blank rows with "No reply received". One line stands in for the log. */
   unloaded: boolean;
+  /** Why the vault's threads must be reloaded before this one can go on. */
+  error: ThreadSnapshot["error"];
+  /** How many of the vault's saved threads were left out as unreadable, in words. */
+  unreadable: string | null;
   onReload(): void;
 }) {
-  // The notes (and the source-status line) that tell the owner to reload saved threads.
   const asksReload =
+    !!error ||
+    unreadable !== null ||
     thread.note === "bots.thread.saveError" ||
     thread.note === "bots.thread.sourceError" ||
     thread.sourceStatus === "unavailable";
@@ -273,9 +280,9 @@ function ThreadLog({
                   >
                     <div className="bot-thread-entry-meta">
                       <time dateTime={message.at}>
-                        {new Date(message.at).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
+                        {new Date(message.at).toLocaleString("en-US", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
                         })}
                       </time>
                       {message.sessionId ? (
@@ -388,8 +395,15 @@ function ThreadLog({
           {t(thread.note)}
         </p>
       ) : null}
+      {thread.leftNote ? (
+        <p className="bot-thread-notice" role="status">
+          {thread.leftNote}
+        </p>
+      ) : null}
+      {error ? <p role="alert">{t(error)}</p> : null}
+      {unreadable ? <p role="status">{unreadable}</p> : null}
       {thread.sourceStatus === "loading" ? (
-        unloaded ? null : (
+        unloaded || error ? null : (
           <Loading>{t("bots.thread.loadingSources")}</Loading>
         )
       ) : thread.sourceStatus === "unavailable" && thread.note !== "bots.thread.sourceError" ? (
@@ -405,9 +419,8 @@ function ThreadLog({
 }
 
 /** One thread's message box: the @ recipient chooser, the Bot strip, Send, Steer and Stop, plus the two
- * lines that explain a box with no Bot or no send right. Every store call is addressed with
- * `thread.id`, so the box acts on the thread it draws whatever the store has selected. The
- * picker's choice (`first`) lives with the caller. */
+ * lines that explain a box with no Bot or no send right. The picker's choice (`first`) lives with
+ * the caller. */
 function ThreadComposer({
   store,
   snapshot,
@@ -550,6 +563,8 @@ function ThreadComposer({
       .filter((member) => member.sessionId && sessions[member.sessionId]?.cards.length)
       .map((member) => member.key),
   );
+  // The box caps typing; text a refused steer gave back can join newer text past it.
+  const tooLong = mention.body.length > 8000;
   /** The Send button's old disabled list, `running` (another thread busy) included: this is only
    * read while `!threadRunning`, where a global `running` can only mean another thread. */
   function sendDisabled(current: TeamThread): boolean {
@@ -562,6 +577,7 @@ function ThreadComposer({
       !sourceReady ||
       needsSelection ||
       !mention.body.trim() ||
+      tooLong ||
       !enabled.length ||
       current.messages.length >= 200
     );
@@ -574,6 +590,7 @@ function ThreadComposer({
     if (current.messages.length >= 200) return t("bots.thread.capacity");
     if (needsSelection) return "Choose a Bot with @.";
     if (!mention.body.trim()) return t("bots.thread.needsText");
+    if (tooLong) return t("bots.thread.tooLong");
     return undefined;
   }
   /** Why Steer is blocked; `submitDisabled` while running is simply whether this has an answer. */
@@ -581,6 +598,7 @@ function ThreadComposer({
     if (!store.steerable(current.id)) return t("bots.thread.steerWait");
     if ((current.attachments ?? []).length) return t("bots.thread.steerFiles");
     if (current.messages.length > 198) return t("bots.thread.capacity");
+    if (current.draft.length > 8000) return t("bots.thread.tooLong");
     return undefined;
   }
 
@@ -596,6 +614,7 @@ function ThreadComposer({
             api={assets}
             attachments={thread.attachments ?? []}
             onAttachments={(attachments) => store.attach(thread.id, attachments)}
+            onLeftBehind={(note) => store.leftBehind(thread.id, note)}
             destinationLabel={to?.name ?? ""}
             editorKey={thread.id}
             value={thread.draft}
@@ -651,6 +670,7 @@ function ThreadComposer({
                   address.body,
                   address.target?.key ?? firstKey,
                   thread.attachments ?? [],
+                  value,
                 );
               }
               return Promise.resolve(true);
@@ -666,10 +686,18 @@ function ThreadComposer({
   );
 }
 
-/** One shared thread as the body of a pane. It draws the thread it is given, never the store's
- * selection: the log always, and the message box only while `front`, since the app shows (loads)
- * just the front thread and a thread behind it can only draw what the store already holds. It
- * calls no `show` or `select`; the app decides which thread is shown. No heading and
+/** The Bot picked for each thread's next message. The pane leaves the page with its tab, and the
+ * kept draft no longer names the Bot, so the pick is kept as long as the store is. */
+const threadPicks = new WeakMap<BotThreadStore, Map<string, string>>();
+function picksOf(store: BotThreadStore): Map<string, string> {
+  const known = threadPicks.get(store) ?? new Map<string, string>();
+  threadPicks.set(store, known);
+  return known;
+}
+
+/** One shared thread as the body of a pane: the log always, and the message box only while `front`,
+ * since the app shows (loads) just the front thread and a thread behind it can only draw what the
+ * store already holds. It calls no `show`; the app decides which thread is shown. No heading and
  * no focus on mount: the tab strip already names it. */
 export function BotThreadPane({
   threadId,
@@ -707,25 +735,55 @@ export function BotThreadPane({
   assets?: AssetsApi | undefined;
   activityOf(sessionId: string | null): ComposerActivity;
 }) {
-  const [first, setFirst] = useState("");
+  const picks = picksOf(store);
+  const [first, setPick] = useState(() => picks.get(threadId) ?? "");
+  function setFirst(key: string): void {
+    picks.set(threadId, key);
+    setPick(key);
+  }
   const loaded = workspaceId !== undefined && snapshot.loadedFor === workspaceId;
   const thread = snapshot.threads.find((row) => row.id === threadId);
+  const reload = (
+    <button type="button" className="btn alt sm" onClick={() => store.reload()}>
+      {t("bots.thread.reload")}
+    </button>
+  );
+  // A thread the window still holds stays drawn when a reload is needed, so its unsent text and
+  // files can be copied first.
+  const held = !!snapshot.error && !!thread && thread.workspaceId === workspaceId;
   // With no vault open no thread can be in it, and nothing will ever load.
-  if (workspaceId === undefined || (workspaceId !== null && !loaded)) {
+  if (workspaceId === undefined || (workspaceId !== null && !loaded && !held)) {
     return (
       <section className="bot-thread-pane bot-thread-pane-state">
         {workspaceId !== undefined && snapshot.error ? (
-          <p role="alert">{t(snapshot.error)}</p>
+          <>
+            <p role="alert">{t(snapshot.error)}</p>
+            {reload}
+          </>
         ) : (
           <Loading>{t("bots.thread.paneLoading")}</Loading>
         )}
       </section>
     );
   }
+  const left = loaded && workspaceId !== null ? (snapshot.unreadable ?? 0) : 0;
+  const unreadable = left
+    ? tf(left === 1 ? "bots.thread.unreadable_one" : "bots.thread.unreadable_other", {
+        count: left,
+      })
+    : null;
   if (workspaceId === null || !thread || thread.workspaceId !== workspaceId) {
     return (
       <section className="bot-thread-pane bot-thread-pane-state">
-        <p role="status">{t("bots.thread.paneMissing")}</p>
+        <p role="status">
+          {t(snapshot.refused === threadId ? "bots.thread.capacity" : "bots.thread.paneMissing")}
+        </p>
+        {unreadable ? (
+          <>
+            <p role="status">{unreadable}</p>
+            {reload}
+          </>
+        ) : null}
         <button type="button" className="btn alt sm" onClick={onCloseTab}>
           {t("bots.thread.closeTab")}
         </button>
@@ -747,6 +805,8 @@ export function BotThreadPane({
         renderCards={renderCards}
         activityOf={activityOf}
         unloaded={!front && thread.sourceStatus !== undefined && thread.sourceStatus !== "ready"}
+        error={snapshot.error}
+        unreadable={unreadable}
         onReload={() => store.reload()}
       />
       {front ? (

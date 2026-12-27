@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from tests.conversations.test_session import FORK, HANG_GUARD_S, eventually, watch
-from viki_agent import protection, session_temp, winproc
+from viki_agent import osfs, protection, session_temp, winproc
 from viki_agent import session as session_module
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
@@ -193,7 +193,7 @@ async def test_an_exit_after_a_cancelled_close_still_deletes_the_folder(tmp_path
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await closing
-    assert folder.is_dir()  # the process still runs
+    assert folder.is_dir()
     spawns.fake.children[0].process.exit(3)
     await eventually(lambda: not driver.alive)
     assert driver._temp_release is not None
@@ -345,6 +345,23 @@ def test_release_is_once_and_deletes_read_only_files_and_inner_links_as_links(
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "kept"
 
 
+def test_release_and_purge_delete_a_folder_with_a_path_past_max_path(tmp_path: Path) -> None:
+    root = tmp_path / "session-tmp"
+    leftover = root / "0123abcd"
+    leftover.mkdir(parents=True)
+    temp = SessionTemp(root)
+    made = temp.make()
+    assert made is not None
+    for folder in (made.path, leftover):
+        deep = folder / "node_modules" / ("p" * 120) / ("q" * 120)
+        os.makedirs(osfs.long_path(deep))
+        Path(osfs.long_path(deep / "index.js")).write_text("x", encoding="utf-8")
+        assert len(str(deep / "index.js")) > 260
+    made.release()
+    temp.purge_leftovers()
+    assert list(root.iterdir()) == []
+
+
 def test_release_never_follows_a_folder_turned_into_a_link(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -381,7 +398,7 @@ def test_purge_deletes_only_noted_eight_hex_plain_folders(tmp_path: Path) -> Non
         + [made.path.name]
     )
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "kept"
-    assert (root / "cafebabe" / "keep.txt").exists()  # the link stays a link
+    assert (root / "cafebabe" / "keep.txt").exists()
 
 
 def test_purge_never_enters_a_linked_root(tmp_path: Path) -> None:

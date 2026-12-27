@@ -19,6 +19,7 @@ from __future__ import annotations
 import heapq
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
@@ -33,9 +34,9 @@ SCAN_BYTES = 8 * 1024 * 1024
 MAX_MESSAGES = 20
 TEXT_CHARS = 200
 NAME_CHARS = 64
-# The open tag's match window: far more than any real tag (from, from-name, timestamp and
-# optionally hop-chain, from-mode) ever needs, so an unterminated attribute run only ever costs a
-# bounded scan rather than the whole (up to SCAN_BYTES) carrier.
+# The open tag's match window: far more than any real tag (from, from-name and
+# optionally hop-chain, from-mode, timestamp) ever needs, so an unterminated attribute run only
+# ever costs a bounded scan rather than the whole (up to SCAN_BYTES) carrier.
 OPEN_TAG_MAX_CHARS = 4096
 
 _MARKER = b"<cross-session-message"
@@ -53,7 +54,7 @@ _TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z", 
 
 @dataclass(frozen=True, kw_only=True)
 class Received:
-    at: str  # the first carrier's timestamp attribute, verbatim
+    at: str  # the first carrier's own time, or its entry's, verbatim
     from_address: str  # the raw `from` attribute: a "uds:" address, or any other string
     from_name: str  # the `from-name` attribute, clipped
     text: str  # the first non-blank body line, clipped
@@ -122,15 +123,16 @@ def _carrier_of(entry: dict[str, Any]) -> str | None:
 
 def received_messages(raw: bytes) -> list[Received]:
     """Every `<cross-session-message>` element `raw` (one transcript's bytes, or a tail window of
-    one) carries through a recognised carrier, deduped by element text within these bytes — the
-    first carrier to record one wins and gives its `at`.
+    one) carries through a recognised carrier, deduped by sender and body within these bytes (one
+    message's carriers differ in `hop-chain`) — the first carrier to record one wins. Its `at` is
+    the element's `timestamp`, else the transcript entry's own.
 
     Fails closed line by line: a line that does not hold the marker, is not one of the three
     carrier shapes, or whose tag does not parse exactly as the module docstring describes
-    (a duplicate attribute, an empty or missing `from`/`from-name`, no closing tag, or a
-    timestamp that does not fullmatch the ISO 8601 shape), contributes nothing."""
+    (a duplicate attribute, an empty or missing `from`/`from-name`, no closing tag, or a time
+    that does not fullmatch the ISO 8601 shape), contributes nothing."""
     out: list[Received] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     for line in _iter_lines(raw):
         if _MARKER not in line:
             continue
@@ -164,17 +166,19 @@ def received_messages(raw: bytes) -> list[Received]:
         close_at = carrier.find(_CLOSE_TAG, match.end())
         if close_at == -1:
             continue
-        if not _TIMESTAMP_RE.fullmatch(attrs.get("timestamp", "")):
+        own_time = attrs.get("timestamp", "")
+        at = own_time or entry.get("timestamp")
+        if not isinstance(at, str) or not _TIMESTAMP_RE.fullmatch(at):
             continue
-        element = carrier[: close_at + len(_CLOSE_TAG)]
-        if element in seen:
-            continue
-        seen.add(element)
         body = carrier[match.end() : close_at]
+        key = (from_address, from_name, own_time, body)
+        if key in seen:
+            continue
+        seen.add(key)
         first_line = next((ln for ln in body.split("\n") if ln.strip()), "")
         out.append(
             Received(
-                at=attrs["timestamp"],
+                at=at,
                 from_address=from_address,
                 from_name=clipped_name,
                 text=_clip16(first_line, TEXT_CHARS),
@@ -208,15 +212,17 @@ def _resolve_sender(
     return session_id if _UUID_RE.fullmatch(session_id) else None
 
 
-def between_chats(catalog: Catalog) -> dict[str, object]:
+def between_chats(catalog: Catalog, newest: Mapping[str, str] | None = None) -> dict[str, object]:
     """The newest messages the vault's listed chats received from other Claude Code sessions: at
     most MAX_MESSAGES, newest first, read from the newest SCAN_SESSIONS listed non-other
     sessions' newest SCAN_BYTES of whole lines. Messages are not deduped across sessions, so one
-    message sent to several chats is one row per chat it reached.
+    message sent to several chats is one row per chat it reached. `newest` names, for a session
+    that is an earlier part of a chat, the one that stands for the chat now.
 
     `partial` when the listing itself is not ready, or a scanned transcript could not be read; a
     transcript that simply vanished, or holds nothing of the shape sought, is not a failure."""
     global _TAILS
+    newest = newest or {}
     listing = catalog.list_sessions()
     # Only a lowercase-UUID session id can ever pass the client's `to_session_id`/
     # `from_session_id` checks, so a listed row shaped otherwise is skipped outright.
@@ -244,7 +250,7 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
         key = (stat.st_size, stat.st_mtime_ns)
         known = tails.get(path)
         if known is not None and known[:2] == key:
-            newest = known[2]
+            tail = known[2]
         else:
             try:
                 raw = _tail_window(path, stat.st_size, window=SCAN_BYTES)
@@ -256,19 +262,20 @@ def between_chats(catalog: Catalog) -> dict[str, object]:
             # Keep only each tail's own newest MAX_MESSAGES before adding to the request's list:
             # the global cap below can never keep more than MAX_MESSAGES from any one tail anyway,
             # so this bounds the cost of a tail holding far more distinct elements than that.
-            newest = (
+            tail = (
                 tuple(heapq.nlargest(MAX_MESSAGES, received_messages(raw), key=lambda r: r.at))
                 if _MARKER in raw
                 else ()
             )
-        fresh[path] = (*key, newest)
-        for received in newest:
+        fresh[path] = (*key, tail)
+        for received in tail:
+            sender = _resolve_sender(received.from_address, socket_map, listed_ids)
             messages.append(
                 _Message(
                     at=received.at,
                     from_name=received.from_name,
-                    from_session_id=_resolve_sender(received.from_address, socket_map, listed_ids),
-                    to_session_id=row.session_id,
+                    from_session_id=newest.get(sender, sender) if sender else None,
+                    to_session_id=newest.get(row.session_id, row.session_id),
                     text=received.text,
                 )
             )

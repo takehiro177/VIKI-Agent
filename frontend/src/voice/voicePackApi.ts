@@ -87,7 +87,8 @@ export interface VoicePackFallback {
 
 export interface VoicePackStatus {
   state: PackState;
-  /** During an add-on download, the existing pack can still speak. */
+  /** During an add-on download, or after one failed or was cancelled, the existing pack can still
+   * speak. */
   installed?: boolean;
   reason: PackReason | null;
   error: string | null;
@@ -116,7 +117,7 @@ const ACT_TIMEOUT_MS: Partial<Record<PackAction, number>> = {
 
 /** An add-on install leaves an existing pack in place, unlike the initial download. */
 export function installedState(state: PackState, installed?: boolean): boolean {
-  if (state === "installing") return installed === true;
+  if (state === "installing" || state === "install_failed") return installed === true;
   return state === "stopped" || state === "starting" || state === "ready" || state === "failed";
 }
 
@@ -217,7 +218,8 @@ function parseFallbacks(value: unknown): VoicePackFallback[] {
 }
 
 function parseStatus(answer: Record<string, unknown>): VoicePackStatus {
-  const hasInstalled = answer.state === "installing" && "installed" in answer;
+  const hasInstalled =
+    (answer.state === "installing" || answer.state === "install_failed") && "installed" in answer;
   if (
     !exactKeys(answer, [
       "state",

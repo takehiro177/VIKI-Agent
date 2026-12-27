@@ -170,18 +170,29 @@ describe("peakAnchor", () => {
 });
 
 describe("DailyTable", () => {
+  test("drops a Bot that left the range although another Bot has its name", () => {
+    const first = { key: "a", label: "Chief (removed)", values: [1, 2, 3] };
+    const second = { key: "b", label: "Chief (removed)", values: [4, 5, 6] };
+    const { rerender } = render(<DailyTable dates={DATES} series={[first, second]} />);
+    rerender(<DailyTable dates={DATES} series={[second]} />);
+    expect(screen.getAllByRole("columnheader").map((node) => node.textContent)).toEqual([
+      "Date",
+      "Chief (removed)",
+    ]);
+    expect(screen.getAllByRole("cell").map((node) => node.textContent)).toEqual(["6", "5", "4"]);
+  });
+
   test("rows run newest date first, with scope headers and right-aligned counts, in a labelled scroll region", () => {
     render(
       <DailyTable
         dates={DATES}
         series={[
-          { label: "All Bots", values: [100, 400, 200] },
-          { label: "Research Bot", values: [40, 100, 50] },
+          { key: "all", label: "All Bots", values: [100, 400, 200] },
+          { key: "r", label: "Research Bot", values: [40, 100, 50] },
         ]}
       />,
     );
 
-    // F13: the table sits in its own focusable, named scroll region.
     const region = screen.getByRole("region", { name: "Daily tokens" });
     expect(region.tabIndex).toBe(0);
     expect(region.querySelector("table")).toBeTruthy();

@@ -342,10 +342,8 @@ test("Last approvals check section shows last read info when status is ready", (
       }}
     />,
   );
-  // Check that the section title and its pill exist
   expect(screen.getByRole("heading", { name: "Last approvals check" })).toBeTruthy();
   expect(screen.getByText("OK").getAttribute("data-tone")).toBe("ready");
-  // Verify the section contains all expected content
   const section = document.querySelector('[aria-labelledby="approvals-read-title"]');
   expect(section?.textContent).toContain("Last read");
   expect(section?.textContent).toContain("5");
@@ -378,11 +376,9 @@ test("Last approvals check section shows failed message when status is failed", 
     />,
   );
   expect(screen.getByText("Failed").getAttribute("data-tone")).toBe("error");
-  // Check that the failed message appears
   expect(
     screen.getByText("The latest read failed; this is the last successful read."),
   ).toBeTruthy();
-  // Verify the time is still shown, keyed off its machine-readable attribute
   const timeEl = document.querySelector("time");
   expect(timeEl?.tagName).toBe("TIME");
   expect(timeEl?.getAttribute("dateTime")).toBe(readAt);
@@ -425,10 +421,8 @@ test("Last approvals check section handles null attention", () => {
     />,
   );
   const section = document.querySelector('[aria-labelledby="approvals-read-title"]');
-  // Time and workspace should be shown
   expect(document.querySelector("time")?.getAttribute("dateTime")).toBe(readAt);
   expect(section?.textContent).toContain("workspace-123");
-  // But attention should not be mentioned
   expect(section?.textContent).not.toContain("need attention");
 });
 
@@ -448,7 +442,6 @@ test("Last approvals check section handles null workspaceId", () => {
     />,
   );
   const section = document.querySelector('[aria-labelledby="approvals-read-title"]');
-  // Time and attention should be shown
   expect(document.querySelector("time")?.getAttribute("dateTime")).toBe(readAt);
   expect(section?.textContent).toContain("2");
   expect(section?.textContent).toContain("need attention");
@@ -553,4 +546,17 @@ test("every rendered button carries the shared btn class and a variant, or is a 
         );
       }),
   ).toBe(true);
+});
+
+test("one waiting approval needs attention, in the singular", () => {
+  render(
+    <DiagnosticsPage
+      api={null}
+      snapshot={snapshotFixture()}
+      onNavigate={vi.fn()}
+      approvalsRead={{ status: "ready", readAt: null, workspaceId: null, attention: 1 }}
+    />,
+  );
+  const section = document.querySelector('[aria-labelledby="approvals-read-title"]');
+  expect(section?.textContent).toContain("1 needs attention");
 });

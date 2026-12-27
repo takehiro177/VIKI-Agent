@@ -732,6 +732,63 @@ HANDOVER_SCHEMAS = {
 HANDOVER_INDEXES = {
     "handovers_child": "CREATE INDEX handovers_child ON handovers(child_session)",
 }
+# Step 58: a chat whose agent changed (`conversations/chat_parts.py`). One row a part, oldest
+# first: a stretch of one agent's own session, which may come back later in the same chat. The
+# first part's session names the chat, and a chat of one part has no row. `command_id` is the
+# message that made the change. Ids, times and models only, and no foreign keys.
+# `codex_sessions.app_tools` says whether a chat's thread started with the app's own tools, which
+# is what it keeps; for a thread of an earlier build that is not known.
+CHAT_PARTS_SCHEMA_STEP = 58
+CHAT_PARTS_SCHEMAS = {
+    "chat_parts": """CREATE TABLE chat_parts (
+    chat_id TEXT NOT NULL CHECK(length(chat_id) = 36),
+    position INTEGER NOT NULL CHECK(position >= 1),
+    session_id TEXT NOT NULL CHECK(length(session_id) = 36),
+    provider TEXT NOT NULL CHECK(length(provider) BETWEEN 1 AND 32),
+    model TEXT CHECK(model IS NULL OR length(model) > 0),
+    command_id TEXT CHECK(command_id IS NULL OR length(command_id) = 36),
+    started_at TEXT CHECK(started_at IS NULL OR length(started_at) = 24),
+    PRIMARY KEY (chat_id, position),
+    CHECK(position > 1 OR session_id = chat_id),
+    CHECK((position = 1) = (command_id IS NULL)),
+    CHECK((command_id IS NULL) = (started_at IS NULL))
+) STRICT""",
+}
+CHAT_PARTS_INDEXES = {
+    "chat_parts_session": "CREATE INDEX chat_parts_session ON chat_parts(session_id)",
+}
+CHAT_PARTS_TRIGGERS = {
+    "chat_parts_one_chat": """CREATE TRIGGER chat_parts_one_chat BEFORE INSERT ON chat_parts
+WHEN EXISTS (SELECT 1 FROM chat_parts
+    WHERE session_id = NEW.session_id AND chat_id <> NEW.chat_id)
+BEGIN SELECT RAISE(ABORT, 'a session belongs to one chat'); END""",
+}
+_CHAT_PARTS = (
+    *CHAT_PARTS_SCHEMAS.values(),
+    *CHAT_PARTS_INDEXES.values(),
+    *CHAT_PARTS_TRIGGERS.values(),
+)
+# Step 59: a handed-over chat has a `role`, 'work', or 'review' for one that only reads a frozen
+# copy of the asking chat's folder. An ask of a review keeps when that copy was made (`copied_at`)
+# and how many files of the folder had changed when the work ended (`moved`, NULL when it could not
+# be told): no file name, no text. The step adds the columns by ALTER TABLE, which writes them into
+# the step-57 text ahead of the table's own checks; a fresh store is created with that same text.
+READER_SCHEMA_STEP = 59
+ROLE_COLUMN = "role TEXT NOT NULL DEFAULT 'work' CHECK(role IN ('work','review'))"
+COPY_COLUMNS = (
+    "copied_at TEXT CHECK(copied_at IS NULL OR length(copied_at) = 24)",
+    "moved INTEGER CHECK(moved IS NULL OR moved >= 0)",
+)
+WORKER_SCHEMAS_V59 = {
+    "worker_chats": WORKER_SCHEMAS_V57["worker_chats"].replace(
+        ",\n    CHECK((ended_at", f", {ROLE_COLUMN},\n    CHECK((ended_at"
+    ),
+}
+HANDOVER_SCHEMAS_V59 = {
+    "handovers": HANDOVER_SCHEMAS["handovers"].replace(
+        ",\n    PRIMARY KEY", f", {', '.join(COPY_COLUMNS)},\n    PRIMARY KEY"
+    ),
+}
 SCHEMA_VERSION = CARD_PROOF_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
@@ -746,6 +803,10 @@ _CODEX_VAULT_IDENTITY_COLUMN = (
 )
 _CODEX_SESSION_SCHEMA_V53 = _CODEX_SESSION_SCHEMA.replace(
     "\n) STRICT", f"\n, {_CODEX_VAULT_IDENTITY_COLUMN}) STRICT"
+)
+_CODEX_TOOLS_COLUMN = "app_tools INTEGER NOT NULL DEFAULT 0 CHECK(app_tools IN (0,1))"
+_CODEX_SESSION_SCHEMA_V58 = _CODEX_SESSION_SCHEMA_V53.replace(
+    ") STRICT", f", {_CODEX_TOOLS_COLUMN}) STRICT"
 )
 _SETTING_COMMAND_LIMIT = 1024
 _SETTINGS_FIELDS = ("version", "revision", "document", "updated_at")
@@ -829,6 +890,8 @@ _RECOGNISED_VERSIONS = (
     DECISION_SAVED_SCHEMA_STEP,
     CARD_APPROVAL_SCHEMA_STEP,
     HANDOVER_SCHEMA_STEP,
+    CHAT_PARTS_SCHEMA_STEP,
+    READER_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -986,6 +1049,7 @@ class CodexSessionRow(TypedDict):
     rooted: bool
     created_at: str
     thread_id: str | None
+    app_tools: bool  # its thread started with the app's own tools
 
 
 DraftRecord = dict[str, Any]
@@ -1197,14 +1261,9 @@ def check_file(path: Path) -> bool:
     for candidate in (path, *path.parents):
         try:
             info = candidate.lstat()
-            # On Linux, lstat can see a journal SQLite is unlinking at commit with zero
-            # links. Recheck that name briefly. Only absence or an ordinary file passes.
-            if (
-                info.st_nlink == 0
-                and sys.platform == "linux"
-                and candidate == path
-                and path.name.endswith(_SIDECARS)
-            ):
+            # On Linux and Windows, lstat can see a journal SQLite is deleting at commit with
+            # zero links. Recheck that name briefly. Only absence or an ordinary file passes.
+            if info.st_nlink == 0 and candidate == path and path.name.endswith(_SIDECARS):
                 for delay in (0.001, 0.004):
                     if info.st_nlink != 0 or not stat.S_ISREG(info.st_mode):
                         break
@@ -1318,6 +1377,25 @@ if sys.platform != "win32":
                 if held[1] == 0:
                     del _header_fds[key]
                     os.close(held[0])
+
+
+def draft_context(scope: str, key: str, revision: int, format_value: int) -> bytes:
+    """What a draft's body is sealed to: the body opens only as this revision of this draft."""
+    return f"VIKI draft v{format_value}\0{scope}\0{key}\0{revision}".encode("ascii")
+
+
+def _trim_check_runs(connection: sqlite3.Connection, check_id: str, keep: int) -> None:
+    """Delete the check's finished runs past its newest `keep` and its newest in the folder."""
+    connection.execute(
+        "DELETE FROM check_runs WHERE check_id=:check AND outcome<>'running' "
+        "AND run_id NOT IN (SELECT run_id FROM check_runs "
+        "WHERE check_id=:check AND outcome<>'running' "
+        "ORDER BY started_at DESC,run_id DESC LIMIT :keep) "
+        "AND run_id NOT IN (SELECT run_id FROM check_runs "
+        "WHERE check_id=:check AND outcome<>'running' AND worktree_id IS NULL "
+        "ORDER BY started_at DESC,run_id DESC LIMIT 1)",
+        {"check": check_id, "keep": keep},
+    )
 
 
 _STORE_SHAPE = (
@@ -1663,7 +1741,13 @@ class SessionStore:
             expected.extend(("table", name, name, sql) for name, sql in CARD_LINK_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
         if version >= WORKER_SCHEMA_STEP:
-            workers = WORKER_SCHEMAS_V57 if version >= HANDOVER_SCHEMA_STEP else WORKER_SCHEMAS
+            workers = (
+                WORKER_SCHEMAS_V59
+                if version >= READER_SCHEMA_STEP
+                else WORKER_SCHEMAS_V57
+                if version >= HANDOVER_SCHEMA_STEP
+                else WORKER_SCHEMAS
+            )
             expected.extend(("table", name, name, sql) for name, sql in workers.items())
             expected.extend(
                 ("index", name, "worker_chats", sql) for name, sql in WORKER_INDEXES.items()
@@ -1741,7 +1825,9 @@ class SessionStore:
             expected.sort(key=lambda value: value[1])
         if version >= CODEX_SESSIONS_SCHEMA_STEP:
             sql = (
-                _CODEX_SESSION_SCHEMA_V53
+                _CODEX_SESSION_SCHEMA_V58
+                if version >= CHAT_PARTS_SCHEMA_STEP
+                else _CODEX_SESSION_SCHEMA_V53
                 if version >= CODEX_VAULT_ACCESS_SCHEMA_STEP
                 else _CODEX_SESSION_SCHEMA
             )
@@ -1756,9 +1842,19 @@ class SessionStore:
             expected.append(("table", "card_approvals", "card_approvals", CARD_APPROVAL_SCHEMA))
             expected.sort(key=lambda value: value[1])
         if version >= HANDOVER_SCHEMA_STEP:
-            expected.extend(("table", name, name, sql) for name, sql in HANDOVER_SCHEMAS.items())
+            asks = HANDOVER_SCHEMAS_V59 if version >= READER_SCHEMA_STEP else HANDOVER_SCHEMAS
+            expected.extend(("table", name, name, sql) for name, sql in asks.items())
             expected.extend(
                 ("index", name, "handovers", sql) for name, sql in HANDOVER_INDEXES.items()
+            )
+            expected.sort(key=lambda value: value[1])
+        if version >= CHAT_PARTS_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in CHAT_PARTS_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "chat_parts", sql) for name, sql in CHAT_PARTS_INDEXES.items()
+            )
+            expected.extend(
+                ("trigger", name, "chat_parts", sql) for name, sql in CHAT_PARTS_TRIGGERS.items()
             )
             expected.sort(key=lambda value: value[1])
         if (
@@ -1936,7 +2032,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
                 connection.execute(sql)
-            for sql in (*WORKER_SCHEMAS_V57.values(), *WORKER_INDEXES.values()):
+            for sql in (*WORKER_SCHEMAS_V59.values(), *WORKER_INDEXES.values()):
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
                 connection.execute(sql)
@@ -1965,11 +2061,11 @@ class SessionStore:
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
-            connection.execute(_CODEX_SESSION_SCHEMA_V53)
+            connection.execute(_CODEX_SESSION_SCHEMA_V58)
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(CARD_APPROVAL_SCHEMA)
-            for sql in (*HANDOVER_SCHEMAS.values(), *HANDOVER_INDEXES.values()):
+            for sql in (*HANDOVER_SCHEMAS_V59.values(), *HANDOVER_INDEXES.values(), *_CHAT_PARTS):
                 connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2019,9 +2115,7 @@ class SessionStore:
             backup = False
         raise StateError("corrupt")
 
-    def _migrate_step(
-        self, connection: sqlite3.Connection, version: int, *, backup: bool = True
-    ) -> None:
+    def _migrate_step(self, connection: sqlite3.Connection, version: int, *, backup: bool) -> None:
         # The writer reservation excludes other migrations and preference commits. Readers
         # can still inspect v1 while a separate read-only connection makes its backup. Each table
         # is counted from the version that adds it until the step that drops it.
@@ -2564,7 +2658,25 @@ class SessionStore:
             counts["worker_chats"] = workers
             target, added = HANDOVER_SCHEMA_STEP, tuple(HANDOVER_SCHEMAS)
         elif version == HANDOVER_SCHEMA_STEP:
-            # Step 58 adds proof fields that read as unproven and an empty send-back ledger.
+            # Step 58 adds chat_parts, empty, and one column to codex_sessions; no row moves. A
+            # build through 57 refuses the store by its header: rollback means reverting to that
+            # build and restoring this step's verified backup
+            # (app.sqlite3.v57-backup-<id>.sqlite3), which loses every change made since then.
+            connection.execute("ALTER TABLE codex_sessions ADD COLUMN " + _CODEX_TOOLS_COLUMN)
+            for sql in _CHAT_PARTS:
+                connection.execute(sql)
+            target, added = CHAT_PARTS_SCHEMA_STEP, tuple(CHAT_PARTS_SCHEMAS)
+        elif version == CHAT_PARTS_SCHEMA_STEP:
+            # Step 59 gives every worker chat the role it had so far, `work`, and every ask two
+            # empty columns. A build through 58 refuses the store by its header: rollback means
+            # reverting to that build and restoring this step's verified backup
+            # (app.sqlite3.v58-backup-<id>.sqlite3), which loses every change made since then.
+            connection.execute("ALTER TABLE worker_chats ADD COLUMN " + ROLE_COLUMN)
+            for column in COPY_COLUMNS:
+                connection.execute("ALTER TABLE handovers ADD COLUMN " + column)
+            target, added = READER_SCHEMA_STEP, ()
+        elif version == READER_SCHEMA_STEP:
+            # Step 60 adds proof fields that read as unproven and an empty send-back ledger.
             for column in CARD_PROOF_COLUMNS:
                 connection.execute("ALTER TABLE card_runs ADD COLUMN " + column)
             connection.execute("DROP INDEX card_runs_review")
@@ -2626,7 +2738,7 @@ class SessionStore:
                     raise StateError("corrupt")
             if check_file(destination):
                 raise StateError("unavailable")
-            osfs.rename_no_replace(stage, destination)  # Never replaces, as for initial creation.
+            osfs.rename_no_replace(stage, destination)
             osfs.fsync_dir(destination.parent)
             # Validate the published recovery file before changing the source store.
             if not check_file(destination):
@@ -2689,6 +2801,7 @@ class SessionStore:
                 rooted=root is not None,
                 created_at=created_at,
                 thread_id=None,
+                app_tools=False,
             )
             connection.execute(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
@@ -2741,20 +2854,21 @@ class SessionStore:
                 raise StateError("conflict")
 
     @staticmethod
-    def _codex_row(values: tuple[str, str, int, str, str | None]) -> CodexSessionRow:
-        session_id, scope, rooted, created_at, thread_id = values
+    def _codex_row(values: tuple[str, str, int, str, str | None, int]) -> CodexSessionRow:
+        session_id, scope, rooted, created_at, thread_id, app_tools = values
         return CodexSessionRow(
             session_id=session_id,
             scope=scope,
             rooted=bool(rooted),
             created_at=created_at,
             thread_id=thread_id,
+            app_tools=bool(app_tools),
         )
 
     def codex_session(self, session_id: str) -> CodexSessionRow | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id "
+                "SELECT session_id,scope,rooted,created_at,thread_id,app_tools "
                 "FROM codex_sessions "
                 "WHERE session_id=?",
                 (session_id,),
@@ -2764,21 +2878,35 @@ class SessionStore:
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT session_id,scope,rooted,created_at,thread_id "
+                "SELECT session_id,scope,rooted,created_at,thread_id,app_tools "
                 "FROM codex_sessions "
                 "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
                 (scope, limit),
             ).fetchall()
             return [self._codex_row(row) for row in rows]
 
-    def bind_codex_thread(self, session_id: str, thread_id: str) -> None:
+    def automatic_sessions(self) -> frozenset[str]:
+        """The chats whose first message the user did not write: a routine run's, Decision's own
+        work, a card's start, check and fix, and a worker another chat started."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT session_id FROM task_attempts "
+                "UNION SELECT session_id FROM decision_missions "
+                "UNION SELECT session_id FROM card_runs WHERE kind IN ('task','check','fix') "
+                "UNION SELECT session_id FROM worker_chats"
+            ).fetchall()
+        return frozenset(session_id for (session_id,) in rows)
+
+    def bind_codex_thread(
+        self, session_id: str, thread_id: str, *, app_tools: bool = False
+    ) -> None:
         """A native thread id is immutable once a send could have reached it."""
         with self._connection(write=True) as connection:
             if (
                 connection.execute(
-                    "UPDATE codex_sessions SET thread_id=? WHERE session_id=? "
+                    "UPDATE codex_sessions SET thread_id=?,app_tools=? WHERE session_id=? "
                     "AND (thread_id IS NULL OR thread_id=?)",
-                    (thread_id, session_id, thread_id),
+                    (thread_id, app_tools, session_id, thread_id),
                 ).rowcount
                 != 1
             ):
@@ -2793,20 +2921,17 @@ class SessionStore:
     def session_origin(self, session_id: str) -> Literal["app", "profile"] | None:
         """Return the durable session kind, refusing a missing or stray profile binding."""
         with self._connection() as connection:
-            row = connection.execute(
-                "SELECT s.origin,b.session_id,b.runtime,c.session_id FROM sessions s "
-                "LEFT JOIN session_profile_bindings b ON b.session_id=s.session_id "
-                "LEFT JOIN codex_sessions c ON c.session_id=s.session_id "
-                "WHERE s.session_id=?",
+            # One statement: a chat prepared between two reads would look like a stray binding.
+            origin, binding, runtime, codex = connection.execute(
+                "SELECT s.origin,b.session_id,b.runtime,c.session_id "
+                "FROM (SELECT ? AS session_id) asked "
+                "LEFT JOIN sessions s ON s.session_id=asked.session_id "
+                "LEFT JOIN session_profile_bindings b ON b.session_id=asked.session_id "
+                "LEFT JOIN codex_sessions c ON c.session_id=s.session_id",
                 (session_id,),
             ).fetchone()
-            if row is None:
-                if connection.execute(
-                    "SELECT 1 FROM session_profile_bindings WHERE session_id=?", (session_id,)
-                ).fetchone():
-                    raise StateError("corrupt")
-                return None
-        origin, binding, runtime, codex = row
+        if origin is None and binding is None:
+            return None
         if binding is not None and ((runtime == "codex") != (codex is not None)):
             raise StateError("corrupt")
         if origin not in {"app", "profile"} or ((origin == "profile") != (binding is not None)):
@@ -2861,10 +2986,22 @@ class SessionStore:
 
     @staticmethod
     def _get_draft(connection: sqlite3.Connection, scope: str, key: str) -> DraftRecord | None:
-        row = connection.execute(
-            "SELECT revision,body,format,text_bytes,saved_at FROM drafts WHERE scope=? AND key=?",
-            (scope, key),
-        ).fetchone()
+        """The stored row; for a chat that has sent and has no row, as an older version's reset
+        left it, an empty record (`body` None) at its last send's revision. A send is found again
+        by its revision, so one that started over would answer an old send's receipt."""
+        row = (
+            connection.execute(
+                "SELECT revision,body,format,text_bytes,saved_at FROM drafts "
+                "WHERE scope=? AND key=?",
+                (scope, key),
+            ).fetchone()
+            or connection.execute(
+                "SELECT draft_revision,NULL,1,0,created_at FROM commands "
+                "WHERE scope=? AND session_id=? AND source_draft_id=? "
+                "ORDER BY draft_revision DESC LIMIT 1",
+                (scope, key, key),
+            ).fetchone()
+        )
         return (
             dict(zip(("revision", "body", "format", "text_bytes", "saved_at"), row, strict=True))
             if row
@@ -2933,18 +3070,21 @@ class SessionStore:
                 )
         return candidate
 
-    # An empty draft row nothing else depends on. Not text (`text_bytes`), not a quoted excerpt
-    # (format 3, which counts no text bytes), not an attachment (a draft-owned asset reference).
-    # Not the key of a chat or a source draft that has sent, in any scope: a send is found again
-    # by (session, source draft, revision), so a chat that has sent keeps its revision floor; a
-    # draft restarting at revision 1 would match that chat's old send of revision 1 and answer
-    # its receipt instead of sending.
-    _RECLAIMABLE_DRAFT = (
-        "d.text_bytes=0 AND d.format<>3 AND NOT EXISTS (SELECT 1 FROM asset_refs r "
-        "WHERE r.scope=d.scope AND r.owner_kind='draft' AND r.owner_id=d.key) "
-        "AND d.key NOT IN (SELECT session_id FROM commands "
-        "UNION ALL SELECT source_draft_id FROM commands)"
+    # Not text (`text_bytes`), not a quoted excerpt (format 3, which counts no text bytes), not an
+    # attachment (a draft-owned asset reference).
+    _EMPTY_DRAFT = (
+        "(d.text_bytes=0 AND d.format<>3 AND NOT EXISTS (SELECT 1 FROM asset_refs r "
+        "WHERE r.scope=d.scope AND r.owner_kind='draft' AND r.owner_id=d.key))"
     )
+    # The key of a chat or a source draft that has sent, in any scope: a send is found again by
+    # (session, source draft, revision), so a chat that has sent keeps its row, its revision
+    # floor. A draft restarting at revision 1 would match that chat's old send of revision 1 and
+    # answer its receipt instead of sending.
+    _SENT_DRAFT = (
+        "key IN (SELECT session_id FROM commands UNION ALL SELECT source_draft_id FROM commands)"
+    )
+    # An empty draft row nothing else depends on.
+    _RECLAIMABLE_DRAFT = f"{_EMPTY_DRAFT} AND NOT {_SENT_DRAFT}"
 
     def reclaim_drafts(self, scope: str, *, max_keys: int) -> int:
         """Delete the oldest empty draft rows of `scope` (`saved_at`, then `key`) until fewer than
@@ -3025,9 +3165,7 @@ class SessionStore:
             or not 1 <= len(owner_kind) <= 64
             or not 1 <= len(owner_id) <= 128
             or len(refs) > 32
-            or any(
-                not 1 <= len(asset_id) == 36 or not 1 <= len(role) <= 64 for asset_id, role in refs
-            )
+            or any(len(asset_id) != 36 or not 1 <= len(role) <= 64 for asset_id, role in refs)
             or len({role for _, role in refs}) != len(refs)
         ):
             raise StateError("invalid_input")
@@ -3158,19 +3296,6 @@ class SessionStore:
                 (scope,),
             ).fetchone()
         return row[0], row[1]
-
-    def replace_asset_refs(
-        self,
-        scope: str,
-        owner_kind: str,
-        owner_id: str,
-        refs: tuple[tuple[str, str], ...],
-        created_at: str,
-    ) -> tuple[str, ...]:
-        with self._connection(write=True) as connection:
-            return self._replace_asset_refs(
-                connection, scope, owner_kind, owner_id, refs, created_at=created_at
-            )
 
     def list_unreferenced_assets(self, scope: str, before: str, limit: int) -> list[AssetRow]:
         if not 1 <= limit <= 100:
@@ -3360,23 +3485,33 @@ class SessionStore:
             row = changed(current)
             if set(row) != set(_SESSION_METADATA_FIELDS) or row.get("session_id") != session_id:
                 raise StateError("invalid_input")
-            if current is None:
-                count = connection.execute(
-                    "SELECT count(*) FROM session_metadata WHERE scope=?", (scope,)
-                ).fetchone()[0]
-                if count >= MAX_SESSION_METADATA:
-                    raise StateError("capacity")
+            if current is None and self._session_metadata_full(connection, scope):
+                raise StateError("capacity")
             if row != current:
-                fields = ("scope", *_SESSION_METADATA_FIELDS)
-                connection.execute(
-                    f"INSERT INTO session_metadata ({','.join(fields)}) "
-                    f"VALUES ({','.join('?' for _ in fields)}) ON CONFLICT(scope,session_id) "
-                    "DO UPDATE SET revision=excluded.revision,title=excluded.title,"
-                    "pinned=excluded.pinned,archived=excluded.archived,"
-                    "unread=excluded.unread,color=excluded.color",
-                    (scope, *(row[field] for field in _SESSION_METADATA_FIELDS)),
-                )
+                self._put_session_metadata(connection, scope, row)
         return row
+
+    @staticmethod
+    def _session_metadata_full(connection: sqlite3.Connection, scope: str) -> bool:
+        """Whether `scope` has no room for one more label."""
+        count = connection.execute(
+            "SELECT count(*) FROM session_metadata WHERE scope=?", (scope,)
+        ).fetchone()[0]
+        return count >= MAX_SESSION_METADATA
+
+    @staticmethod
+    def _put_session_metadata(
+        connection: sqlite3.Connection, scope: str, row: dict[str, Any]
+    ) -> None:
+        fields = ("scope", *_SESSION_METADATA_FIELDS)
+        connection.execute(
+            f"INSERT INTO session_metadata ({','.join(fields)}) "
+            f"VALUES ({','.join('?' for _ in fields)}) ON CONFLICT(scope,session_id) "
+            "DO UPDATE SET revision=excluded.revision,title=excluded.title,"
+            "pinned=excluded.pinned,archived=excluded.archived,"
+            "unread=excluded.unread,color=excluded.color",
+            (scope, *(row[field] for field in _SESSION_METADATA_FIELDS)),
+        )
 
     def delete_session_metadata(
         self,
@@ -3482,6 +3617,19 @@ class SessionStore:
             ).fetchall()
         return [dict(zip(_COMMAND_FIELDS, row, strict=True)) for row in rows]
 
+    def list_recent_commands(
+        self, scope: str, before: tuple[str, str] | None, limit: int
+    ) -> list[CommandRow]:
+        """Newest acceptance first, from just after the `(created_at, command_id)` of `before`."""
+        older = " AND (created_at, command_id) < (?, ?)" if before else ""
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"SELECT {','.join(_COMMAND_FIELDS)} FROM commands WHERE scope=?{older} "
+                "ORDER BY created_at DESC, command_id DESC LIMIT ?",
+                (scope, *(before or ()), limit),
+            ).fetchall()
+        return [dict(zip(_COMMAND_FIELDS, row, strict=True)) for row in rows]
+
     @staticmethod
     def _find_draft_command(
         connection: sqlite3.Connection,
@@ -3558,7 +3706,9 @@ class SessionStore:
         scope: str,
         command_id: str,
         changed: Callable[[CommandRow | None], CommandRow],
+        also: Callable[[sqlite3.Connection], None] | None = None,
     ) -> CommandRow:
+        """`also` runs in the transaction of a real change; what it raises undoes both."""
         with self._connection(write=True) as connection:
             current = self._get_command(connection, scope, command_id)
             row = changed(current)
@@ -3568,11 +3718,14 @@ class SessionStore:
                     "WHERE scope=? AND command_id=?",
                     (row["state"], row["reason"], row["updated_at"], scope, command_id),
                 )
+                if also is not None:
+                    also(connection)
         return row
 
     # Every other table with a `command_id` column in the current schema (pinned by a test).
     # `task_flows` had one too; step 46 dropped it.
     _COMMAND_ID_TABLES = (
+        "chat_parts",
         "profile_commands",
         "routine_commands",
         "session_profile_bindings",
@@ -3619,16 +3772,8 @@ class SessionStore:
         every eligible row together would still leave no room, it deletes nothing and returns 0:
         history is never given up for a send that is refused anyway.
 
-        A row is eligible only when every rule of `_RECLAIMABLE_COMMAND` holds: written by an
-        earlier launch (`owner<>?`); in state `unknown` with reason `native_unconfirmed` (the
-        send is known to have reached the model; any other state or reason may hold text that
-        exists only here); not the newest row of its (session,
-        source draft); its session in no Bot thread group (`bot_thread_sessions`) and no bound
-        Bot code copy (`bot_code_copies`); its id not the `attempt_id` of an unended
-        `task_attempts` row and not a `command_id` of `profile_commands`, `routine_commands`,
-        `session_profile_bindings`, `setting_commands` or `workspaces`; and no `asset_refs` row
-        of owner kind `command` names it. A deleted row therefore never has asset references to
-        leave behind.
+        `_RECLAIMABLE_COMMAND` holds the rules. None of the rows it admits has an attachment, so
+        a deleted row leaves no asset references behind.
 
         The read, the walk and the delete share one `BEGIN IMMEDIATE`, as in
         `reclaim_approvals`: the set cannot change under the walk, and the delete re-derives the
@@ -3858,8 +4003,8 @@ class SessionStore:
             )
             row, patch_hash = changed(current, existing)
             if existing is not None and current is not None:
-                # An orphan receipt with no document (only possible on data from before
-                # `delete_settings` cleared `setting_commands` too) falls through and reapplies.
+                # A receipt with no document, which only an older version's reset could leave,
+                # falls through and reapplies.
                 return current, existing
             receipt: CommandReceipt = {
                 "command_id": command_id,
@@ -3889,15 +4034,6 @@ class SessionStore:
                 (command_id, command_id, _SETTING_COMMAND_LIMIT - 1),
             )
         return row, receipt
-
-    def delete_settings(self, guard: Callable[[SettingsRow | None], None]) -> None:
-        with self._connection(write=True) as connection:
-            guard(self._get_settings(connection))  # Raising here refuses before any write.
-            connection.execute("DELETE FROM settings WHERE scope='app'")
-            # Without this, a command_id from before the delete would replay against the
-            # gone document and `update_settings` would hand back a receipt this store no
-            # longer backs, instead of applying fresh.
-            connection.execute("DELETE FROM setting_commands")
 
     @staticmethod
     def _get_workspace(connection: sqlite3.Connection, workspace_id: str) -> WorkspaceRow | None:
@@ -4040,13 +4176,12 @@ class SessionStore:
             ).fetchall()
         return [cast(ProjectRow, dict(zip(_PROJECT_FIELDS, row, strict=True))) for row in rows]
 
-    def select_workspace(self, workspace_id: str | None) -> None:
+    def select_workspace(self, workspace_id: str | None, physical_id: str | None = None) -> bool:
         """Clear and set in one transaction, so the partial unique index never sees two.
 
-        `WorkspaceService.select` already checks the id exists before calling this, so a miss
-        here only means that row was removed in the gap between that check and this write. The
-        select route has no error for this path, so a lost race restores the previous
-        choice instead of leaving no workspace selected.
+        False when no such row exists or, with `physical_id`, when the row names another folder
+        by now: it was removed or re-pointed since the caller checked it. The previous choice
+        then stays.
         """
         with self._connection(write=True) as connection:
             previous = connection.execute(
@@ -4055,12 +4190,17 @@ class SessionStore:
             connection.execute("UPDATE workspaces SET active=0 WHERE active=1")
             if workspace_id is not None:
                 updated = connection.execute(
-                    "UPDATE workspaces SET active=1 WHERE workspace_id=?", (workspace_id,)
+                    "UPDATE workspaces SET active=1 WHERE workspace_id=? "
+                    "AND physical_id=COALESCE(?,physical_id)",
+                    (workspace_id, physical_id),
                 ).rowcount
-                if updated != 1 and previous is not None:
-                    connection.execute(
-                        "UPDATE workspaces SET active=1 WHERE workspace_id=?", previous
-                    )
+                if updated != 1:
+                    if previous is not None:
+                        connection.execute(
+                            "UPDATE workspaces SET active=1 WHERE workspace_id=?", previous
+                        )
+                    return False
+        return True
 
     def delete_scope_rows(
         self, table: Literal["drafts", "commands", "approvals"], scope: str, owner: str
@@ -4085,7 +4225,9 @@ class SessionStore:
         id. Only a previous launch's rows are dropped, and their native requests died with that
         launch's driver process.
 
-        `drafts` has neither state nor owner and loses the whole scope.
+        `drafts` has neither state nor owner and loses every text, quote and attachment. A chat
+        that has sent keeps an empty row for its revision (`_SENT_DRAFT`): it counts as deleted
+        when it held something, and is never reported as kept.
 
         The keep test is part of the DELETE rather than a check before it, so no admission can land
         in a gap: `BEGIN IMMEDIATE` orders every acceptance and every recording either wholly
@@ -4097,7 +4239,7 @@ class SessionStore:
             raise StateError("invalid_input")
         params: tuple[Any, ...]
         if table == "drafts":
-            clause, params = "", (scope,)
+            clause, params = f" AND NOT {self._SENT_DRAFT}", (scope,)
         elif table == "commands":
             marks = ",".join("?" for _ in _LIVE_COMMANDS)
             clause = f" AND NOT (state IN ({marks}) AND owner=?)"
@@ -4183,7 +4325,36 @@ class SessionStore:
                     )
                     connection.execute("DELETE FROM bot_threads WHERE thread_id=?", (thread_id,))
                 keep_peer_marks(connection, marks)
+            if table == "drafts":
+                return deleted + self._empty_sent_drafts(connection, scope), 0
         return deleted, present - deleted
+
+    def _empty_sent_drafts(self, connection: sqlite3.Connection, scope: str) -> int:
+        """Empty, at their next revision, the drafts of `scope` whose chat has sent. The new
+        revision makes a window that still shows the old text conflict instead of sending it.
+        Without a sealing key the row goes: `_get_draft` then answers its last send's revision."""
+        rows = connection.execute(
+            f"SELECT d.key,d.revision+1 FROM drafts d WHERE d.scope=? AND {self._SENT_DRAFT} "
+            f"AND NOT {self._EMPTY_DRAFT}",
+            (scope,),
+        ).fetchall()
+        now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        for key, revision in rows:
+            try:
+                body = protection.protect(b"", context=draft_context(scope, key, revision, 1))
+            except protection.ProtectionError:
+                connection.execute("DELETE FROM drafts WHERE scope=? AND key=?", (scope, key))
+            else:
+                connection.execute(
+                    "UPDATE drafts SET revision=?,body=?,format=1,text_bytes=0,saved_at=? "
+                    "WHERE scope=? AND key=?",
+                    (revision, body, now, scope, key),
+                )
+            connection.execute(
+                "DELETE FROM asset_refs WHERE scope=? AND owner_kind='draft' AND owner_id=?",
+                (scope, key),
+            )
+        return len(rows)
 
     @staticmethod
     def _release_copies(connection: sqlite3.Connection, worktree_ids: Sequence[str]) -> None:
@@ -4211,8 +4382,9 @@ class SessionStore:
             ).fetchone()
         return dict(zip(_VAULT_PROPOSAL_FIELDS, row, strict=True)) if row else None
 
-    def write_vault_proposal(self, row: dict[str, Any]) -> None:
+    def write_vault_proposal(self, row: dict[str, Any], *, finished: str | None = None) -> None:
         """Insert or replace one sealed proposal; a second open proposal for one ref is refused.
+        `finished` is the id of one whose text the note holds already: it goes in the same write.
 
         The UNIQUE (workspace_id, ref) refuses it too, as `invalid_input`. Reading the holder
         inside the same write transaction names the collision for what it is instead: another
@@ -4226,8 +4398,9 @@ class SessionStore:
                 "SELECT proposal_id FROM vault_proposals WHERE workspace_id=? AND ref=?",
                 (row["workspace_id"], row["ref"]),
             ).fetchone()
-            if held is not None and held[0] != row["proposal_id"]:
+            if held is not None and held[0] not in (row["proposal_id"], finished):
                 raise StateError("conflict")
+            connection.execute("DELETE FROM vault_proposals WHERE proposal_id=?", (finished,))
             connection.execute(
                 f"INSERT OR REPLACE INTO vault_proposals ({','.join(_VAULT_PROPOSAL_FIELDS)}) "
                 f"VALUES ({','.join('?' * len(_VAULT_PROPOSAL_FIELDS))})",
@@ -4391,6 +4564,32 @@ class SessionStore:
                 ).fetchall()
             found.update((row[0], row[1]) for row in rows)
         return found
+
+    def review_sessions(self, session_ids: list[str]) -> list[str]:
+        """Those of `session_ids` whose chat only reads a frozen copy (`worker_chats.role`), read
+        in chunks like `session_root_paths`."""
+        found: list[str] = []
+        unique = sorted(set(session_ids))
+        for start in range(0, len(unique), ROOT_LOOKUP_CHUNK):
+            chunk = unique[start : start + ROOT_LOOKUP_CHUNK]
+            with self._connection() as connection:
+                rows = connection.execute(
+                    "SELECT session_id FROM worker_chats WHERE role='review' "
+                    f"AND session_id IN ({','.join('?' * len(chunk))})",
+                    chunk,
+                ).fetchall()
+            found.extend(row[0] for row in rows)
+        return found
+
+    def list_review_sessions(self, limit: int) -> tuple[list[str], bool]:
+        """Every such chat, newest first; the bool says more than `limit` exist."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT session_id FROM worker_chats WHERE role='review' "
+                "ORDER BY created_at DESC,session_id LIMIT ?",
+                (limit + 1,),
+            ).fetchall()
+        return [row[0] for row in rows[:limit]], len(rows) > limit
 
     def session_roots_in_worktree(self, worktree_id: str) -> list[str]:
         with self._connection() as connection:
@@ -5071,14 +5270,15 @@ class SessionStore:
                 }
         return found
 
-    def worktree_name_used(self, workspace_id: str, name: str) -> bool:
-        """Whether a worktree of the folder holds `name`, in any state: the test
-        `insert_worktree` refuses as `name_taken`."""
+    def worktree_name_used(self, workspace_id: str, name: str, path: str) -> bool:
+        """Whether a worktree of the folder holds `name`, in any state (the test `insert_worktree`
+        refuses as `name_taken`), or any worktree holds `path`, as one of a project removed from
+        the list and added again does."""
         with self._connection() as connection:
             return (
                 connection.execute(
-                    "SELECT 1 FROM worktrees WHERE workspace_id=? AND name=?",
-                    (workspace_id, name),
+                    "SELECT 1 FROM worktrees WHERE (workspace_id=? AND name=?) OR path=?",
+                    (workspace_id, name, path),
                 ).fetchone()
                 is not None
             )
@@ -5295,7 +5495,9 @@ class SessionStore:
             )
 
     def insert_check_run(self, row: CheckRunRow, *, keep: int) -> None:
-        """Record one run of an existing check, then trim that check's finished runs to `keep`.
+        """Record one run of an existing check, then trim that check's finished runs to `keep`
+        and the newest one in the folder itself, which runs in its worktrees never push out: it
+        says which checks the user ran there.
 
         The check test, the insert and the trim share one write transaction, so a run cannot
         land after its check's delete. A `running` row is never trimmed.
@@ -5312,13 +5514,7 @@ class SessionStore:
                 f"VALUES ({','.join('?' * len(_CHECK_RUN_FIELDS))})",
                 tuple(row[field] for field in _CHECK_RUN_FIELDS),
             )
-            connection.execute(
-                "DELETE FROM check_runs WHERE check_id=? AND outcome<>'running' "
-                "AND run_id NOT IN (SELECT run_id FROM check_runs "
-                "WHERE check_id=? AND outcome<>'running' "
-                "ORDER BY started_at DESC,run_id DESC LIMIT ?)",
-                (row["check_id"], row["check_id"], keep),
-            )
+            _trim_check_runs(connection, row["check_id"], keep)
 
     def finish_check_run(
         self,
@@ -5334,8 +5530,8 @@ class SessionStore:
     ) -> bool:
         """Settle one run as a compare-and-set from `running`; True when this call settled it.
 
-        A settle trims that run's check's finished runs to `keep` in the same write transaction,
-        ordered as `insert_check_run` orders them; a compare-and-set that fails deletes nothing.
+        A settle trims that run's check's finished runs as `insert_check_run` does, in the same
+        write transaction; a compare-and-set that fails deletes nothing.
         """
         with self._connection(write=True) as connection:
             if (
@@ -5350,13 +5546,7 @@ class SessionStore:
             (check_id,) = connection.execute(
                 "SELECT check_id FROM check_runs WHERE run_id=?", (run_id,)
             ).fetchone()
-            connection.execute(
-                "DELETE FROM check_runs WHERE check_id=? AND outcome<>'running' "
-                "AND run_id NOT IN (SELECT run_id FROM check_runs "
-                "WHERE check_id=? AND outcome<>'running' "
-                "ORDER BY started_at DESC,run_id DESC LIMIT ?)",
-                (check_id, check_id, keep),
-            )
+            _trim_check_runs(connection, check_id, keep)
             return True
 
     def get_check_run(self, run_id: str) -> CheckRunRow | None:
@@ -5424,8 +5614,8 @@ class SessionStore:
     def interrupt_check_runs(self, ended_at: str, *, keep: int) -> int:
         """End every `running` row as `interrupted` with no result; the count of rows ended.
 
-        The same write transaction then trims every check's finished runs to `keep`, ordered as
-        `insert_check_run` orders them.
+        The same write transaction then trims every check's finished runs as `insert_check_run`
+        does.
         """
         with self._connection(write=True) as connection:
             ended = connection.execute(
@@ -5435,8 +5625,12 @@ class SessionStore:
             ).rowcount
             connection.execute(
                 "DELETE FROM check_runs WHERE run_id IN (SELECT run_id FROM (SELECT run_id,"
-                "ROW_NUMBER() OVER (PARTITION BY check_id ORDER BY started_at DESC,run_id DESC) "
-                "AS place FROM check_runs WHERE outcome<>'running') WHERE place>?)",
+                "worktree_id,ROW_NUMBER() OVER (PARTITION BY check_id "
+                "ORDER BY started_at DESC,run_id DESC) AS place,"
+                "ROW_NUMBER() OVER (PARTITION BY check_id,worktree_id "
+                "ORDER BY started_at DESC,run_id DESC) AS place_there "
+                "FROM check_runs WHERE outcome<>'running') "
+                "WHERE place>? AND (worktree_id IS NOT NULL OR place_there>1))",
                 (keep,),
             )
             return ended

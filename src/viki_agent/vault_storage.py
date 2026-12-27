@@ -1,11 +1,10 @@
 """The one bootstrap that creates a vault folder: a welcome note and an optional manifest, or
 the "viki" starter set (`starter.py`) under a manifest that names it.
 
-Every other path in the app is read-only toward a vault. This module writes only inside a
-leaf it creates itself, under a parent that passed the deny set. A cancel removes what it
-wrote only while every entry in the folder is the app's and unchanged; otherwise it keeps
-every file and only forgets the reservation. Creation installs no hooks and needs no Git, CLI
-or login; the starter copies only the app's own resources.
+This module writes only inside a leaf it creates itself, under a parent that passed the deny set.
+A cancel removes what it wrote only while every entry in the folder is the app's and unchanged;
+otherwise it keeps every file and only forgets the reservation. Creation installs no hooks and
+needs no Git, CLI or login; the starter copies only the app's own resources.
 """
 
 from __future__ import annotations
@@ -124,11 +123,12 @@ def _mkdir_chain(path: Path) -> None:
 
 
 def folder_name(name: str) -> str:
-    """The folder a vault name may create: NFC, printable, 1-64 chars, no trailing dot/space."""
+    """The folder a vault name may create: NFC, printable, 1-64 chars, no trailing dot/space;
+    each run of white space, such as the ideographic space, is one plain space."""
     if not isinstance(name, str) or len(name) > 4096:
         raise WorkspaceError("invalid_name")
     text = unicodedata.normalize("NFC", name)
-    kept = "".join(c for c in text if c.isprintable() and c not in _ILLEGAL)
+    kept = "".join(c for c in text if (c.isprintable() or c.isspace()) and c not in _ILLEGAL)
     cleaned = " ".join(kept.split()).rstrip(" .")
     if (
         not 1 <= len(cleaned) <= MAX_NAME_CHARS
@@ -190,7 +190,11 @@ class VaultBootstrap:
             if not isinstance(name, str) or not name.strip():
                 raise WorkspaceError("invalid_name")
             portable_metadata = portable_metadata or template == "viki"  # a starter has a manifest
-            leaf = folder_name(folder if folder is not None else name)
+            try:
+                leaf = folder_name(folder if folder is not None else name)
+            except WorkspaceError:
+                # The name itself is fine; the shorter limits are the folder's.
+                raise WorkspaceError("invalid_name", field="folder") from None
             reserved = self._workspaces.by_command(command_id)
             if reserved is not None and reserved.bootstrap == "complete":
                 return reserved, False, self._present(Path(reserved.root.display))

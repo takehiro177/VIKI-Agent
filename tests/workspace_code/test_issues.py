@@ -47,6 +47,7 @@ from viki_agent.code.issues import (
     MAX_BODY_CHARS,
     MAX_GH_RUNS,
     MAX_OUTPUT_CHARS,
+    READ_WAIT_S,
     VIEW_FIELDS,
     IssueReader,
 )
@@ -156,9 +157,6 @@ def _refuses(code: str, call: Any, *args: Any) -> None:
     with pytest.raises(CodeError) as caught:
         call(*args)
     assert caught.value.code == code
-
-
-# --- the reader --------------------------------------------------------------------------------
 
 
 def test_a_list_runs_gh_read_only_in_the_folder_with_its_own_sign_in(tmp_path: Path) -> None:
@@ -359,7 +357,7 @@ def test_a_renamed_or_moved_repository_keeps_its_issues(tmp_path: Path) -> None:
     setup = _setup(tmp_path, done=Done(stdout=json.dumps([_item(5, url=f"{moved}/5")])))
     [issue] = setup.reader.open_issues(setup.rig.workspace_id, None)
     assert (issue.number, issue.url) == (5, f"{moved}/5")
-    assert setup.run.calls[0]["argv"][4] == REPO  # asked about the remote's own name
+    assert setup.run.calls[0]["argv"][4] == REPO
     setup.run.done = Done(stdout=json.dumps(_item(5, body="x", url=f"{moved}/5")))
     assert setup.reader.issue(setup.rig.workspace_id, None, 5).url == f"{moved}/5"
 
@@ -404,7 +402,7 @@ def test_without_gh_nothing_runs(tmp_path: Path) -> None:
 def test_exit_4_is_signed_out_and_no_sign_in_is_attempted(tmp_path: Path) -> None:
     setup = _setup(tmp_path, done=Done(returncode=4, stdout="", stderr=STDERR))
     _refuses("gh_signed_out", setup.reader.open_issues, setup.rig.workspace_id, None)
-    assert len(setup.run.calls) == 1  # one run, no retry, no `gh auth`
+    assert len(setup.run.calls) == 1
     assert "auth" not in setup.run.calls[0]["argv"]
 
 
@@ -679,7 +677,25 @@ def test_an_issue_number_out_of_bounds_runs_nothing(tmp_path: Path, number: Any)
     assert setup.run.calls == []
 
 
-def test_at_most_two_reads_run_at_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("read", ["open_issues", "issue"])
+def test_a_read_waits_for_a_gh_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    setup = _setup(tmp_path)
+    waits: list[float] = []
+
+    def busy(wait: float = 0.0) -> Any:
+        waits.append(wait)
+        raise CodeError("overloaded")
+
+    monkeypatch.setattr(setup.reader.gh, "slot", busy)
+    number = () if read == "open_issues" else (1,)
+    _refuses("overloaded", getattr(setup.reader, read), setup.rig.workspace_id, None, *number)
+    assert waits == [READ_WAIT_S]
+
+
+def test_at_most_two_reads_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("viki_agent.code.issues.READ_WAIT_S", 0.0)
     setup = _setup(tmp_path)
     setup.run.gate = threading.Event()
     workers = [
@@ -699,9 +715,6 @@ def test_at_most_two_reads_run_at_once(tmp_path: Path) -> None:
     assert len(setup.run.calls) == MAX_GH_RUNS
     setup.run.gate = None
     assert setup.reader.open_issues(setup.rig.workspace_id, None) == ()
-
-
-# --- the route ---------------------------------------------------------------------------------
 
 
 def _app(reader: IssueReader) -> Starlette:
@@ -836,7 +849,10 @@ def test_the_route_names_gh_missing_and_not_github(tmp_path: Path) -> None:
         assert "github.com" in _refused(client.get(url, headers=AUTH), 409, "not_github")["message"]
 
 
-async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
+async def test_a_third_read_in_flight_gets_429(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.code.issues.READ_WAIT_S", 0.0)
     setup = _setup(tmp_path)
     setup.run.gate = threading.Event()
     url = f"/api/v2/code/{setup.rig.workspace_id}/issues"

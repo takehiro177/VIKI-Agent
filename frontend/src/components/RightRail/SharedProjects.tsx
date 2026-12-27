@@ -4,6 +4,7 @@ import type { SessionRootJson, WorktreeJson } from "../../clients/code/rootsApi"
 import type { HealthMainJson } from "../../clients/code/syncApi";
 import { t, tf } from "../../i18n/t";
 import { shareable } from "../../state/sharedProjects";
+import { changedWords } from "../Projects/WorktreeFacts";
 import { NeedsMark } from "./NeedsMark";
 import { ShowAll, WorkFold } from "./WorkFold";
 import "./WorkRows.css";
@@ -114,14 +115,9 @@ function needWords(count: number): string {
 
 function line(row: SharedProject): string {
   const parts: string[] = [];
-  // Main's parts appear only when its state is known.
   if (row.main?.branch) {
     parts.push(row.main.branch);
-    parts.push(
-      row.main.changes > 0
-        ? tf("projects.line.changed", { count: row.main.changes })
-        : t("projects.line.clean"),
-    );
+    parts.push(changedWords(row.main.changes, row.main.truncated));
   }
   const tail: string[] = [];
   if (row.worktrees > 0) {
@@ -147,6 +143,8 @@ export function SharedProjects({
   onToggle?: (() => void) | undefined;
 }): ReactElement | null {
   if (rows.length === 0) return null;
+  // Those that need the owner come first, so "Show all" hides them last.
+  const ordered = rows.toSorted((a, b) => Number(b.needYou > 0) - Number(a.needYou > 0));
   return (
     <WorkFold
       title={t("work_tab.shared.title")}
@@ -157,7 +155,7 @@ export function SharedProjects({
       <ShowAll total={rows.length}>
         {(count) => (
           <ul className="work-rows">
-            {rows.slice(0, count).map((row) => {
+            {ordered.slice(0, count).map((row) => {
               const text = line(row);
               return (
                 <li key={row.workspaceId}>

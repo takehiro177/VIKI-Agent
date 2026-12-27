@@ -426,7 +426,7 @@ test("capacity shows its copy and no Retry", () => {
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-test("decoder_unavailable's copy names uv sync", () => {
+test("decoder_unavailable's copy names both ways to repair the install", () => {
   render(
     <AttachmentStrip
       attachments={[failedItem("decoder_unavailable", false)]}
@@ -435,7 +435,7 @@ test("decoder_unavailable's copy names uv sync", () => {
       onCancel={vi.fn()}
     />,
   );
-  expect(screen.getByText(/uv sync/)).toBeTruthy();
+  expect(screen.getByText(/run its installer again, or uv sync in a source checkout/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 

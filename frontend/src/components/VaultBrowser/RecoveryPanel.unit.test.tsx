@@ -20,7 +20,7 @@ const entry: RecoveryEntry = {
   ref: "notes/old.md",
   byte_size: 2048,
   created_at: "2026-10-01T00:00:00.000Z",
-  expires_at: "2026-10-31T00:00:00.000Z",
+  expires_at: "2026-10-31T12:00:00.000Z",
 };
 const row: VaultRecoveryStatus = {
   operation_id: OP,
@@ -101,6 +101,69 @@ const outcome = (
 });
 afterEach(cleanup);
 
+describe("a save stopped before it reached its note", () => {
+  it.each(["reserved", "staged"] as const)(
+    "names the hidden file that may hold the only text (%s), and its record can go",
+    async (state) => {
+      const api = fakeApi({
+        resolve: vi.fn(async () => ({
+          operation_id: OP,
+          choice: "forget" as const,
+          stage_retained: true,
+          backup_retained: false,
+        })),
+      });
+      mount(api, [{ ...row, state, resolvable: ["forget"] }]);
+      expect(
+        await screen.findByText(new RegExp(`hidden file \\.viki-stage-${OP}\\.tmp`)),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Discard record" }));
+      expect(screen.getByText(/The note's file doesn't change/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await screen.findByText(/A hidden temporary file may remain in the vault/);
+      expect(api.resolve).toHaveBeenCalledWith(OP, "forget");
+      expect(screen.getByText("There are no unfinished save records.")).toBeTruthy();
+    },
+  );
+});
+
+it("says nothing about unfinished operations until they are read, also after Retry", async () => {
+  const answers: ((value: ReturnType<typeof list>) => void)[] = [];
+  const recovery = vi
+    .fn<VaultOpsApi["recovery"]>()
+    .mockRejectedValueOnce(new VaultOpsError("unavailable"))
+    .mockImplementation(() => new Promise((resolve) => void answers.push(resolve)));
+  mount(fakeApi({ recovery }));
+  expect(screen.queryByText("There are no unfinished operations.")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(answers).toHaveLength(1));
+  expect(screen.queryByText("There are no unfinished operations.")).toBeNull();
+  await act(async () => answers[0]?.(list([], [stuckRow])));
+  expect(screen.getByText("a/<b>.md → c/d.md")).toBeTruthy();
+  expect(screen.queryByText("There are no unfinished operations.")).toBeNull();
+});
+
+it("says the save records could not be read and reads them again on Retry", async () => {
+  const retry = vi.fn();
+  render(
+    <RecoveryPanel
+      api={fakeApi()}
+      workspaceId={W}
+      policyRevision={3}
+      rootPhysicalId="1:2"
+      publications={[]}
+      publicationsFailed
+      onRetryPublications={retry}
+      refreshKey={0}
+      onDone={vi.fn()}
+    />,
+  );
+  await screen.findByText("There are no unfinished operations.");
+  expect(screen.queryByText("There are no unfinished save records.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
 describe("RecoveryPanel", () => {
   it("lists a deleted note with size and expiry", async () => {
     mount(fakeApi());
@@ -168,6 +231,24 @@ describe("RecoveryPanel", () => {
     expect(screen.getByText("There are no unfinished save records.")).toBeTruthy();
   });
 
+  it.each([
+    ["a dropped connection", new TypeError("Failed to fetch")],
+    ["an unavailable answer", new VaultOpsError("unavailable")],
+    ["an operation still under way", new VaultOpsError("op_in_progress")],
+  ])(
+    "says a restore may have finished after %s, and has the lists read again",
+    async (_name, e) => {
+      const onDone = mount(fakeApi({ apply: vi.fn().mockRejectedValue(e) }));
+      fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+      expect(
+        await screen.findByText(
+          "The answer did not arrive. It may have finished; the list shows what is there now.",
+        ),
+      ).toBeTruthy();
+      expect(onDone).toHaveBeenCalledOnce();
+    },
+  );
+
   it("shows a typed sentence for a refusal and a generic line for an unknown code", async () => {
     const apply = vi.fn().mockRejectedValueOnce(new VaultOpsError("recovery_full"));
     mount(fakeApi({ apply }));
@@ -191,6 +272,69 @@ describe("RecoveryPanel", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(api.resolve).toHaveBeenCalledWith(OP, "forget");
     expect(screen.queryByText("notes/half.md")).toBeNull();
+  });
+
+  describe("a save stopped with the note at its hidden name", () => {
+    const stopped: VaultRecoveryStatus = {
+      ...row,
+      state: "backed_up",
+      resolvable: ["finish", "forget"],
+    };
+    const quiet = (over: Partial<VaultOpsApi> = {}) =>
+      fakeApi({ recovery: vi.fn(async () => list()), ...over });
+    async function finish(api: VaultOpsApi) {
+      const onDone = mount(api, [stopped]);
+      fireEvent.click(await screen.findByRole("button", { name: "Finish this save" }));
+      expect(api.resolve).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(onDone).toHaveBeenCalled());
+      expect(api.resolve).toHaveBeenCalledWith(OP, "finish");
+    }
+
+    it("finishes the save behind a confirm", async () => {
+      await finish(quiet());
+      expect(screen.getByText("Done: Finish this save.")).toBeTruthy();
+      expect(screen.queryByText("notes/half.md")).toBeNull();
+    });
+
+    it("keeps the row while the previous version still waits for its delete", async () => {
+      const resolve = vi.fn(async () => ({
+        operation_id: OP,
+        choice: "finish" as const,
+        stage_retained: false,
+        backup_retained: true,
+      }));
+      await finish(quiet({ resolve }));
+      expect(screen.getByText(/backup of the previous version/)).toBeTruthy();
+      expect(screen.getByText("notes/half.md")).toBeTruthy();
+    });
+
+    it("says why it could not finish, and reads the rows again", async () => {
+      await finish(
+        quiet({ resolve: vi.fn().mockRejectedValue(new VaultOpsError("not_resolvable")) }),
+      );
+      expect(screen.getByRole("status").textContent).toBe(
+        vaultCatalog.en["vault.recovery.finish_refused"],
+      );
+      expect(screen.getByText("notes/half.md")).toBeTruthy();
+    });
+
+    it("says to check the file when the record ended without saving the text", async () => {
+      await finish(
+        quiet({ resolve: vi.fn().mockRejectedValue(new VaultOpsError("unknown_publication")) }),
+      );
+      expect(screen.getByRole("status").textContent).toBe(
+        vaultCatalog.en["vault.recovery.finish_gone"],
+      );
+      expect(screen.queryByText("notes/half.md")).toBeNull();
+    });
+
+    it("says that discarding the record does not bring a missing note back", async () => {
+      mount(quiet(), [stopped]);
+      fireEvent.click(await screen.findByRole("button", { name: "Discard record" }));
+      expect(screen.getByText(/may be missing.*doesn't bring it back/)).toBeTruthy();
+      expect(screen.queryByText(/The note's file doesn't change/)).toBeNull();
+    });
   });
 
   it("offers only the choices the row lists, and renders refs as text", async () => {
@@ -801,14 +945,43 @@ describe("RecoveryPanel with an unreadable record", () => {
 });
 
 describe("RecoveryPanel restore refusals", () => {
-  it("tells the owner to restore into a shorter folder when the path is too long", async () => {
+  it("points to the stopped operation that blocks the vault", async () => {
+    const apply = vi.fn().mockRejectedValue(new VaultOpsError("vault_recovery_required"));
+    mount(fakeApi({ apply }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/Resolve it under Unfinished operations first/)).toBeTruthy();
+  });
+
+  it("tells the owner to move the vault folder when the path is too long", async () => {
     const apply = vi.fn().mockRejectedValue(new VaultOpsError("path_too_long"));
     mount(fakeApi({ apply }));
     fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
     expect(
       await screen.findByText(
-        "That location's path is too long for Windows. Restore it to a shorter folder.",
+        "That path is too long for Windows. Move the vault folder to a shorter path on the same drive, open it again, then restore the note.",
       ),
     ).toBeTruthy();
   });
+});
+
+it("does not report a discarded record as failed when the list cannot be read again", async () => {
+  const recovery = vi
+    .fn()
+    .mockResolvedValueOnce(list([], [stuckRow]))
+    .mockRejectedValue(new VaultOpsError("overloaded"));
+  const onDone = mount(fakeApi({ recovery }));
+  fireEvent.click(await screen.findByRole("button", { name: "Discard record" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(onDone).toHaveBeenCalled());
+  expect(screen.getByRole("status").textContent).toBe("Done: Discard record.");
+});
+
+// A time whose UTC day is not the local one; a UTC host has no such time.
+const OFFSET = new Date(2026, 11, 25, 12).getTimezoneOffset();
+const NEAR_MIDNIGHT = OFFSET < 0 ? new Date(2026, 11, 25, 0, 5) : new Date(2026, 11, 25, 23, 55);
+
+it.skipIf(OFFSET === 0)("names the local day a deleted note expires", async () => {
+  const expiring = { ...entry, expires_at: NEAR_MIDNIGHT.toISOString() };
+  mount(fakeApi({ recovery: vi.fn(async () => list([expiring])) }));
+  expect(await screen.findByText(/Expires 2026-12-25/)).toBeTruthy();
 });

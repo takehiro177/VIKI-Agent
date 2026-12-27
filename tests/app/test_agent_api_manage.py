@@ -106,9 +106,6 @@ def _weekly(rig: Rig) -> dict[str, Any]:
     return {**_document(rig)["schedule"], "kind": "weekly", "times": ["08:00"], "days": [1]}
 
 
-# Reads
-
-
 def test_a_routine_is_shown_whole_and_nothing_is_journaled(rig: Rig) -> None:
     routine_id = _enabled(rig, prompt=f"Mail from {SECRET}.")
     last_run = {"occurrence_id": ident(), "state": "finished"}
@@ -208,9 +205,6 @@ def test_profiles_are_listed_and_shown_with_what_uses_them(rig: Rig) -> None:
     assert code(rig.send("GET", f"profiles/{ident()}")) == (404, "not_found")
     assert code(rig.send("GET", "profiles/x")) == (400, "invalid_id")
     assert rig.journal() == []
-
-
-# Routine edits
 
 
 def test_a_schedule_edit_of_the_owner_s_routine_applies_at_once_and_keeps_it_on(rig: Rig) -> None:
@@ -379,7 +373,7 @@ def test_a_routine_edit_that_cannot_be_saved_is_refused_and_not_held(rig: Rig) -
         assert code(_patch(rig, "routines", routine_id, changes)) == (400, "invalid_input")
     # What is saved already: nothing to change, so no new revision needs a test.
     same = {"prompt": "Summarize overnight news."}
-    assert code(_patch(rig, "routines", routine_id, same)) == (400, "invalid_input")
+    assert code(_patch(rig, "routines", routine_id, same)) == (400, "unchanged")
     assert code(_patch(rig, "routines", routine_id, {"name": "x"}, 2)) == (409, "conflict")
     assert code(_patch(rig, "routines", ident(), {"name": "x"})) == (404, "not_found")
     rig.routines.archive(routine_id, ident(), 3)
@@ -403,9 +397,6 @@ def test_a_retried_routine_edit_answers_as_the_first_and_an_old_revision_conflic
     assert len(rig.journal()) == len(_notices(rig)) == rig.scheduler.wakes == 1
 
 
-# Routine pause, delete and test
-
-
 def test_a_pause_acts_at_once_and_only_the_owner_turns_it_back_on(rig: Rig) -> None:
     routine_id = _tested_here(rig, _document(rig))
     assert _enable(rig, routine_id).status_code == 200
@@ -417,7 +408,7 @@ def test_a_pause_acts_at_once_and_only_the_owner_turns_it_back_on(rig: Rig) -> N
     notice = _notices(rig)[-1]
     assert (notice["kind"], notice["summary"]["action"]) == ("managed", "routine_pause")
     assert notice["summary"]["routine_id"] == routine_id
-    assert _state(rig, routine_id, "pause", 3, command).status_code == 200  # a retry adds nothing
+    assert _state(rig, routine_id, "pause", 3, command).status_code == 200
     assert len(_notices(rig)) == 2 and rig.scheduler.wakes == wakes + 1
     assert _enable(rig, routine_id, 4).status_code == 202
     assert rig.routines.get(routine_id)["state"] == "paused"
@@ -499,9 +490,6 @@ def test_a_test_that_could_not_run_is_refused_and_not_held(rig: Rig) -> None:
     rig.routines.archive(routine_id, ident(), 3)
     assert code(_run(rig, routine_id)) == (409, "invalid_transition")
     assert rig.held() == [] and rig.runner.calls == []
-
-
-# Bots
 
 
 @pytest.mark.parametrize("kind", ["mcp", "auto", "connection", "routine"])
@@ -665,9 +653,6 @@ def test_a_stale_bot_delete_leaves_the_bot_and_its_delivery_alone(rig: Rig) -> N
     assert steps == [] and len(rig.bots.list()) == 1
     missing = rig.send("POST", f"bots/{ident()}/delete", {"expected_state_revision": 1})
     assert code(missing) == (404, "not_found")
-
-
-# Profiles
 
 
 def test_a_plain_profile_is_made_at_once_and_a_bot_on_it_waits_for_apply(rig: Rig) -> None:
@@ -883,14 +868,11 @@ def test_a_profile_that_cannot_be_edited_is_refused_and_not_held(rig: Rig) -> No
     assert code(_patch(rig, "profiles", "x", {"name": "x"})) == (400, "invalid_id")
     assert code(_patch(rig, "profiles", profile_id, {"name": "x"}, 2)) == (409, "conflict")
     same = {"name": "Review helper"}
-    assert code(_patch(rig, "profiles", profile_id, same)) == (400, "invalid_input")
+    assert code(_patch(rig, "profiles", profile_id, same)) == (400, "unchanged")
     rig.profiles.archive(profile_id, ident(), 1, True)
     refused = _patch(rig, "profiles", profile_id, {"name": "x"})
     assert code(refused) == (422, "profile_archived")
     assert rig.held() == [] and rig.journal() == []
-
-
-# What a chat and the log see, and how much a card takes
 
 
 def test_no_prompt_or_instructions_reach_status_or_the_log(
@@ -941,3 +923,25 @@ def test_only_the_profile_writes_take_a_512_kib_body(rig: Rig) -> None:
     # Past the old cap, so the document itself is what refuses it.
     assert code(_create_profile(rig, {"name": padding})) == (400, "invalid_document")
     assert code(_create_profile(rig, {"name": "x" * (513 << 10)})) == (413, "too_large")
+
+
+def test_a_refused_bot_apply_says_the_profile_changed(rig: Rig) -> None:
+    created = _create_profile(rig, {"name": "Scout", "instructions": "Look around."})
+    profile_id = created.json()["profile"]["profile_id"]
+    held = _held(rig, _create_bot(rig, profile_id), "bot_create")
+    assert _patch(rig, "profiles", profile_id, {"instructions": "Else."}).status_code == 200
+    error = rig.decide(held["change_id"]).json()["error"]
+    assert error["message"] == "It changed since the chat asked; ask the chat to look again."
+
+
+def test_a_bot_delete_waits_for_the_bots_working_chat(rig: Rig) -> None:
+    assert rig.bots is not None
+    _bot(rig, rig.profile_id)
+    [bot] = rig.bots.list()
+    rig.busy_chats.add(bot["chat_session_id"])
+    path = f"bots/{bot['bot_id']}/delete"
+    held = _held(rig, rig.send("POST", path, {"expected_state_revision": 1}), "bot_delete")
+    refused = rig.decide(held["change_id"])
+    assert code(refused) == (409, "busy")
+    assert "still working" in refused.json()["error"]["message"]
+    assert rig.bots.list() == [bot]

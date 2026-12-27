@@ -25,7 +25,8 @@ does not require a CLA.
   the check reports a new failure even if the same step failed on the base. Compare both logs.
 - Look for `[NOT RUN]` in the Python check output. It counts tests skipped because of the
   computer's settings and says if the private-word scan was off. For the release check on
-  Windows, enable Developer Mode, close VIKI Agent to free port 8765 and add `--require-env`.
+  Windows, enable Developer Mode, close VIKI Agent to free port 8765 and add `--require-env`,
+  which fails if any `[NOT RUN]` line is printed.
 - Describe the change, how you verified it, and any remaining limitations.
 - Include only material you are authorized to contribute. Identify third-party files, their
   sources and licenses, and any rights you cannot grant; their licenses must allow distribution

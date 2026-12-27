@@ -562,6 +562,11 @@ it("labels the model: Claude Code's default for null, the model for a ref, never
   expect(container.textContent).toContain("Model: Claude Code's default.");
   expect(container.textContent).not.toContain("inherited");
   cleanup();
+  const codex = preview("s1", { runtime: "codex" });
+  render(<RunningWork {...props} rows={[row()]} inspect={() => Promise.resolve(codex)} />);
+  await screen.findByText("Helper");
+  expect(document.body.textContent).toContain("Model: Codex default.");
+  cleanup();
   const pinned = preview("s2", {
     prefs: {
       mode: "plan",

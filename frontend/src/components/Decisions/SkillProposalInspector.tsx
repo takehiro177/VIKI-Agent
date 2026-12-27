@@ -16,9 +16,11 @@ import {
   SKILL_TRIGGER_WORDS,
   skillRefusal,
 } from "../../state/skillProposalsApi";
+import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { CopyButton } from "../Conversation/Copy";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import "./DecisionInbox.css";
+import { UNANSWERED, unanswered } from "./approvalExecutor";
 import { SkillProposalActions } from "./SkillProposalActions";
 import { SKILL_APPLY_NOTE, skillApplyDraft, trialHandoffText } from "./skillHandoff";
 
@@ -50,8 +52,8 @@ export function SkillProposalInspector({
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  // Whether SkillProposalActions is mid-edit with a draft that differs from detail.text.
   const [dirty, setDirty] = useState(false);
+  useReportUnsavedWork("skill", dirty);
   // Whether Escape has already stepped the actions view back to idle for the dirty draft held
   // now; cleared once the draft is clean again, so a later edit gets its own first free step.
   const [steppedBack, setSteppedBack] = useState(false);
@@ -97,19 +99,30 @@ export function SkillProposalInspector({
   }, [api, item.id, retryKey]);
 
   // Shared action runner: one in flight at a time, clears the last refusal, and turns a thrown
-  // error into the design's refusal line. The action itself decides what a success reports.
+  // error into the design's refusal line. The action itself decides what a success reports. A
+  // send that was not heard may have been recorded, so the list and the proposal are read again.
   function run(action: () => Promise<void>): void {
     if (busy) return;
     setBusy(true);
     setActionError(null);
     action()
-      .catch((error: unknown) => setActionError(skillRefusal(error)))
+      .catch(async (error: unknown) => {
+        if (!unanswered(error)) {
+          setActionError(skillRefusal(error));
+          return;
+        }
+        setActionError(UNANSWERED);
+        onChanged();
+        await api.detail(item.id).then(setDetail, () => {});
+      })
       .finally(() => setBusy(false));
   }
 
+  // Every answer drops an unsaved edit, so each one asks first.
+  const mayAnswer = () => !dirty || window.confirm("Discard your unsaved changes to this skill?");
+
   function approve(): void {
-    if (dirty && !window.confirm("Discard your unsaved changes to this skill?")) return;
-    if (!detail) return;
+    if (!mayAnswer() || !detail) return;
     const current = detail;
     run(async () => {
       await api.act(current.id, "approve", current.revision);
@@ -138,7 +151,7 @@ export function SkillProposalInspector({
   }
 
   function reject(reason: string | null): void {
-    if (!detail) return;
+    if (!mayAnswer() || !detail) return;
     const current = detail;
     run(async () => {
       await api.act(current.id, "reject", current.revision, undefined, reason ?? undefined);
@@ -147,7 +160,7 @@ export function SkillProposalInspector({
   }
 
   function withdraw(): void {
-    if (!detail) return;
+    if (!mayAnswer() || !detail) return;
     const current = detail;
     run(async () => {
       await api.act(current.id, "withdraw", current.revision);
@@ -269,13 +282,18 @@ export function SkillProposalInspector({
             ) : detail.diff_reason === "unreadable" ? (
               <p className="decision-inbox-note">Could not read the installed file.</p>
             ) : null}
-            <pre className="mono" style={{ maxHeight: "40vh", overflow: "auto" }}>
+            <pre
+              className="mono"
+              style={{ maxHeight: "calc(40vh / var(--font-scale, 1))", overflow: "auto" }}
+            >
               {detail.diff_reason ? detail.text : detail.diff}
             </pre>
             {busy || refreshFailed ? null : (
               <>
                 <p className="decision-inbox-note">
-                  Not evaluated. Try it in a new chat to see it work before you approve.
+                  {detail.state === "open"
+                    ? "Not evaluated. Try it in a new chat to see it work before you approve."
+                    : "Not evaluated. Try it in a new chat to see it work."}
                 </p>
                 <div className="decisions-batch">
                   <button

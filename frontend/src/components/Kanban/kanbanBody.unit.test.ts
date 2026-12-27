@@ -1378,6 +1378,24 @@ describe("newestHandoff", () => {
     expect(newestHandoff("## Handoff\n- 2026-11-18\n")).toBeNull();
   });
 
+  it("a heading pasted into a reply does not become a section of the card", () => {
+    const text = "Use this list:\n## Done when\n- [ ] pasted\n```\n## in code\n```";
+    const after = answerCard(FILLED_CARD, { kind: "reply", text }, "2026-11-19", "engineer");
+    expect(after).toContain("\n\\## Done when\n- [ ] pasted\n```\n## in code\n```\n");
+    expect(parseCardBody(after).done).toEqual(parseCardBody(FILLED_CARD).done);
+  });
+
+  it("a comment left open in a reply does not hide the verifier's verdict", () => {
+    const card = `${FILLED_CARD}\n## Check\n<!-- PASS or FAIL. -->\nVerdict: PASS\n`;
+    for (const text of ["Remove the <!-- mark", "Look:\n```\n<!-- here\n```"]) {
+      const after = answerCard(card, { kind: "reply", text }, "2026-11-19", "engineer");
+      expect(after).toContain("<\\!--");
+      expect(parseCardBody(after).verdict).toBe("PASS");
+    }
+    const closed = { kind: "reply", text: "Keep <!-- this --> as it is" } as const;
+    expect(answerCard(card, closed, "2026-11-19", null)).toContain("Keep <!-- this --> as it is");
+  });
+
   it("does not end the section early at a heading-looking line inside a fence (fence-aware)", () => {
     // Without `findSection`'s fence-awareness, "# not a real heading" would end the section right
     // there, and the real entry below the fence would fall outside it (null, not found).
@@ -1651,4 +1669,28 @@ it("includes recent assumptions and sourced Chief answers but requires a server 
       at: new Date(now - 8 * 86_400_000).toISOString(),
     }),
   ).toEqual(rows.slice(1, 3));
+});
+
+it.each([
+  { mark: "```", answer: { kind: "reply", text: "This one:\n```\nerror: exit 1" } },
+  { mark: "````", answer: { kind: "send_back", note: "Fails:\n````\nerror: exit 1" } },
+  { mark: "~~~", answer: { kind: "reply", text: "This one:\n~~~\nerror: exit 1" } },
+] as const)("a $mark fence the owner leaves open in a $answer.kind is closed", (open) => {
+  const { mark, answer } = open;
+  const card = [
+    "---",
+    "status: blocked",
+    "modified: 2026-12-01",
+    "---",
+    "## Needs you",
+    "Which log is it?",
+    "",
+    "## Handoff",
+    "- 2026-12-01 · engineer · blocked · this card · waits · none",
+    "",
+  ].join("\n");
+  const saved = answerCard(card, answer, "2026-12-02", "engineer");
+  expect(newestHandoff(saved)).toMatchObject({ seat: "owner" });
+  expect(saved).toContain(`error: exit 1\n${mark}\n`);
+  expect(saved.match(/^## Handoff$/gm)).toHaveLength(1);
 });

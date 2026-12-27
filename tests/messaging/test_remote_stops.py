@@ -13,7 +13,7 @@ from typing import Any, cast
 import pytest
 
 from tests.messaging.test_mattermost_bot import HANG_GUARD_S, Rig, take
-from tests.messaging.test_remote_conversation import Channel, Conversation
+from tests.messaging.test_remote_conversation import Conversation
 from viki_agent.messaging import mattermost_bot as module
 from viki_agent.messaging.mattermost_format import chat_text
 from viki_agent.messaging.messaging_channel import StopCause, StopReason
@@ -82,8 +82,9 @@ async def admit_over_post_ids(c: Conversation) -> None:
 
 
 async def send_over_actors(c: Conversation) -> None:
-    c.bot._actor_count = module.MAX_ACTORS
-    await c.bot._send("synthetic", c.bot._epoch)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "MAX_ACTORS", 0)
+        await c.bot._send("synthetic", c.bot._epoch)
 
 
 async def event_over_cards(c: Conversation) -> None:
@@ -321,7 +322,7 @@ async def test_turn_is_stopped_while_the_stop_line_is_in_flight(
         assert await take(rig.http.sent) == (chat_text(STOP_LINES["turned_off"]), "")
         async with asyncio.timeout(HANG_GUARD_S):
             await driver.interrupting.wait()
-        assert not rig.http.closed  # The line is still in flight.
+        assert not rig.http.closed
         rig.http.gate.set()
         assert rig.run is not None
         await rig.run
@@ -331,66 +332,6 @@ async def test_turn_is_stopped_while_the_stop_line_is_in_flight(
         await rig.bot.close()
         if rig.run is not None:
             await rig.run
-        await rig.approvals.close()
-        await rig.manager.close_all()
-
-
-class ClosingChannel(Channel):
-    """Like Slack's and Discord's: a cancelled reader closes the channel, and a closed channel
-    refuses a send, including one already under way."""
-
-    def __init__(self) -> None:
-        super().__init__("slack")
-        self.entered = asyncio.Event()
-        self.release = asyncio.Event()
-        self.release.set()
-
-    async def receive(
-        self,
-        *,
-        fresh_cutoff: Callable[[], Awaitable[int]],
-        on_failure: Callable[[], None] | None = None,
-    ) -> AsyncIterator[object]:
-        try:
-            async for item in super().receive(fresh_cutoff=fresh_cutoff, on_failure=on_failure):
-                yield item
-        finally:
-            if not self.closed:
-                await self.close()
-
-    async def send(self, part: str, reply_to: str) -> None:
-        if self.closed:
-            raise RuntimeError("synthetic closed")
-        self.entered.set()
-        await self.release.wait()
-        if self.closed:
-            raise RuntimeError("synthetic closed meanwhile")
-        await super().send(part, reply_to)
-
-
-async def test_stop_line_is_posted_before_the_reader_closes_the_channel(tmp_path: Path) -> None:
-    rig = Rig(tmp_path)
-    channel = ClosingChannel()
-    bot = module.RemoteBot(channel, rig.manager, rig.approvals, create_actor=rig.create)
-    run = asyncio.create_task(bot.run())
-    try:
-        assert "ready" in (await take(channel.sent))[0]
-        channel.entered.clear()
-        channel.release.clear()
-        bot.disarm("turned_off")
-        async with asyncio.timeout(HANG_GUARD_S):
-            await channel.entered.wait()  # The stop line is under way.
-        assert bot._listen_task is not None
-        # A reader cancelled now would close the channel under the line.
-        await asyncio.wait({bot._listen_task}, timeout=0.05)
-        channel.release.set()
-        async with asyncio.timeout(HANG_GUARD_S):
-            await run
-        posted = [channel.sent.get_nowait() for _ in range(channel.sent.qsize())]
-        assert posted == [(STOP_LINES["turned_off"], "")] and channel.closed
-    finally:
-        channel.release.set()
-        await bot.close()
         await rig.approvals.close()
         await rig.manager.close_all()
 

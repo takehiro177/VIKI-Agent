@@ -7,7 +7,8 @@ import { retryFlags } from "../components/Conversation/RetryReview";
 import type { Envelope } from "../protocol";
 import { applyEnvelope } from "./sessionReducer";
 import type { AppSnapshot } from "./store";
-import { unsavedWork, WRITE_TOOLS } from "./unload";
+import type { TerminalRow } from "./terminalProtocol";
+import { terminalAtWork, unsavedWork, WRITE_TOOLS } from "./unload";
 import { emptyView, type SessionView, type Turn } from "./view";
 
 const AT = "2026-09-12T08:00:00.000Z";
@@ -58,6 +59,36 @@ test("a running turn blocks the unload", () => {
   expect(unsavedWork(snapshot(run(turn)))).toBe(true);
 });
 
+test("background agents block the unload after the turn ended, until they end", () => {
+  const working = run([
+    ...turn,
+    done,
+    { type: "background.changed", data: { agents: 1, shells: [] } },
+  ]);
+  expect(unsavedWork(snapshot(working))).toBe(true);
+  const ended = run([
+    ...turn,
+    done,
+    { type: "background.changed", data: { agents: 1, shells: [] } },
+    { type: "background.changed", data: { agents: 0, shells: [] } },
+  ]);
+  expect(unsavedWork(snapshot(ended))).toBe(false);
+});
+
+test("a background command alone never blocks the window", () => {
+  const shell = {
+    block_id: "toolu_01",
+    description: "npm run dev",
+    started_at: "2026-12-07T09:14:03.120Z",
+  };
+  const view = run([
+    ...turn,
+    done,
+    { type: "background.changed", data: { agents: 0, shells: [shell] } },
+  ]);
+  expect(unsavedWork(snapshot(view))).toBe(false);
+});
+
 test("an open card blocks the unload after the turn ended", () => {
   const view = run([
     ...turn,
@@ -99,12 +130,13 @@ test("the retry review flags every file-writing tool as a write, MultiEdit inclu
     tool("b1", "Edit"),
     tool("b2", "MultiEdit"),
     tool("b3", "Read"),
+    tool("b4", "Monitor"),
     done,
   ]);
   const turnRows = view.turns.at(-1);
   expect(turnRows).toBeDefined();
   const flags = retryFlags(turnRows as Turn).map((row) => `${row.tool}:${row.flag}`);
-  expect(flags).toEqual(["Edit:write", "MultiEdit:write", "Read:null"]);
+  expect(flags).toEqual(["Edit:write", "MultiEdit:write", "Read:null", "Monitor:write"]);
   expect(WRITE_TOOLS).toContain("MultiEdit");
 });
 
@@ -115,3 +147,17 @@ test("one busy session among idle ones is enough", () => {
   expect(unsavedWork(snapshot(idle))).toBe(false);
   expect(unsavedWork({ sessions: {}, others: [], status: "open" })).toBe(false);
 });
+
+test.each([
+  ["working", false, true],
+  ["waiting", false, true],
+  ["idle", false, false],
+  [null, false, false],
+  ["working", true, false],
+] as const)(
+  "a terminal that is %s (ended: %s) blocks the unload: %s",
+  (activity, ended, blocks) => {
+    const row = { terminal_id: "t1", agent: "claude", activity, ended } as TerminalRow;
+    expect(terminalAtWork([row])).toBe(blocks);
+  },
+);

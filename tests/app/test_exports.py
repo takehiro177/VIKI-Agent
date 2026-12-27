@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import builtins
+import errno
 import json
+import os
 import socket
 import sys
 import threading
@@ -134,7 +136,7 @@ def test_export_redacts_planted_material_by_default(tmp_path: Path) -> None:
     selected_text = content_text(selected)
     assert TOKEN not in selected_text  # redact() strips the secret line even when included
     document = json.loads(selected_text)
-    assert "identity.display_name" not in document["settings"]  # personal key stays out
+    assert "identity.display_name" not in document["settings"]
     assert document["settings"]["appearance.theme"] == "dark"
     assert selected.files[0].redactions >= 1
 
@@ -238,7 +240,7 @@ def test_settings_export_drops_avatar_ids_with_or_without_identity(tmp_path: Pat
     text = content_text(included)
     assert "identity.user_avatar_id" not in text
     assert "identity.assistant_avatar_id" not in text
-    assert "identity.display_name" in text  # the other identity keys still export
+    assert "identity.display_name" in text
     assert "identity.assistant_name" in text
     assert json.loads(text)["settings"]["values"]["identity.assistant_name"] == "Nova"
 
@@ -261,7 +263,7 @@ def test_registrations_redact_display_root_unless_paths_included(tmp_path: Path)
     without_paths = svc.preview("diagnostics", {"registrations": True})
     document = json.loads(content_text(without_paths))
     assert document["workspaces"][0]["display_root"] == "<redacted>"
-    assert document["workspaces"][0]["name"] == "owner-vault"  # non-path fields still useful
+    assert document["workspaces"][0]["name"] == "owner-vault"
     assert without_paths.files[0].redactions >= 1
 
     with_paths = svc.preview("diagnostics", {"registrations": True, "paths": True})
@@ -309,6 +311,65 @@ def test_registration_strings_scrub_credentials_even_when_paths_included(
     assert rows[0]["name"] == "password=short-pass"
 
 
+LONG_NAME = "customer-portal-frontend-rewrite-2026"
+PORTABLE_ID = "8f14e45f-ceea-467f-9b1c-0d9c3b7a5e21"
+
+
+@pytest.mark.parametrize("kind", ["settings", "diagnostics"])
+def test_long_registration_names_paths_and_ids_are_exported_whole(
+    tmp_path: Path, kind: str
+) -> None:
+    svc, _store = retained_settings_exporter(tmp_path, {})
+    row = {
+        "name": LONG_NAME,
+        "display_root": rf"C:\work\{LONG_NAME}",
+        "policy": "ordinary",
+        "portable_id": PORTABLE_ID,
+    }
+    svc._workspaces_export = lambda: [row]
+    preview = svc.preview(kind, {"paths": True, "registrations": True})
+    assert json.loads(content_text(preview))["workspaces"] == [row]
+    assert preview.files[0].redactions == 0
+    hidden = json.loads(content_text(svc.preview(kind, {"registrations": True})))
+    assert hidden["workspaces"] == [row | {"display_root": "<redacted>"}]
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "sk-ant-api03-short",
+        "sk-proj-" + "aB3_" * 12,
+        "ghp_" + "a1B2" * 9,
+        "github_pat_" + "a1B2_" * 8,
+        "xoxb-" + "1234567890-" * 3,
+        "AIza" + "a1-B" * 9,
+        "Bearer abc",
+        "api_key=short",
+        "https://owner:short@example.com",
+    ],
+)
+def test_a_secret_in_a_registration_name_or_path_is_still_removed(
+    tmp_path: Path, secret: str
+) -> None:
+    svc, _store = retained_settings_exporter(tmp_path, {})
+    svc._workspaces_export = lambda: [
+        {"name": f"site {secret}", "display_root": rf"C:\work\{secret}"}
+    ]
+    preview = svc.preview("settings", {"paths": True})
+    assert json.loads(content_text(preview))["workspaces"] == [{"name": "", "display_root": ""}]
+    assert preview.files[0].redactions == 2
+
+
+@pytest.mark.parametrize("value", ["a1b2c3d4" * 4, "x" * 36, f"{{{PORTABLE_ID}}}"])
+def test_a_portable_id_that_is_no_uuid_goes_through_the_long_token_rule(
+    tmp_path: Path, value: str
+) -> None:
+    svc, _store = retained_settings_exporter(tmp_path, {})
+    svc._workspaces_export = lambda: [{"name": "a", "portable_id": value}]
+    rows = json.loads(content_text(svc.preview("settings", None)))["workspaces"]
+    assert rows == [{"name": "a", "portable_id": ""}]
+
+
 def test_export_opens_no_socket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("export must never open a socket")
@@ -339,7 +400,7 @@ def test_export_refuses_denied_destinations_and_existing_files(tmp_path: Path) -
 
     with pytest.raises(ExportError) as excinfo:
         write(svc, preview.preview_id, str(ok_dir))
-    assert excinfo.value.code == "exists"  # never overwrite
+    assert excinfo.value.code == "exists"
 
     missing = tmp_path / "does-not-exist"
     with pytest.raises(ExportError) as excinfo:
@@ -382,10 +443,10 @@ def test_write_refuses_device_and_unc_forms_and_every_denied_variant(tmp_path: P
     assert refused(f"\\\\?\\{vault_str}") == "invalid_path"
     assert refused(f"\\\\.\\{vault_str}") == "invalid_path"
     assert refused(f"\\\\?\\UNC\\{vault_str}") == "invalid_path"
-    assert refused(vault_str.replace("\\", "/")) == "denied_destination"  # forward slashes
-    assert refused(vault_str + "\\") == "denied_destination"  # trailing separator
-    assert refused(vault_str.upper()) == "denied_destination"  # case-insensitive
-    assert refused(str(sibling / ".." / "vault")) == "denied_destination"  # ".."
+    assert refused(vault_str.replace("\\", "/")) == "denied_destination"
+    assert refused(vault_str + "\\") == "denied_destination"
+    assert refused(vault_str.upper()) == "denied_destination"
+    assert refused(str(sibling / ".." / "vault")) == "denied_destination"
 
     link = tmp_path / "link_to_vault"
     make_junction(link, vault)
@@ -453,6 +514,29 @@ def test_expires_at_is_derived_from_the_injected_clock_and_wall_clock(tmp_path: 
     assert Path(still_valid.path).is_file()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows renames, with no link")
+def test_a_drive_without_hard_links_still_gets_the_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object, **__: object) -> None:
+        raise OSError(errno.EPERM, "no links here")
+
+    monkeypatch.setattr(os, "link", refuse)
+    svc = service(tmp_path)
+    preview = svc.preview("settings", None)
+    result = write(svc, preview.preview_id, str(tmp_path))
+    assert len(Path(result.path).read_bytes()) == result.bytes
+    assert not list(tmp_path.glob("*.part"))
+    assert sys.platform != "win32"
+    folder = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(FileExistsError):  # an earlier export is never replaced
+            exports._write_new(folder, Path(result.path).name, b"other")
+    finally:
+        os.close(folder)
+    assert len(Path(result.path).read_bytes()) == result.bytes
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
 def test_denied_root_that_is_a_junction_denies_both_its_spellings(tmp_path: Path) -> None:
     assert sys.platform == "win32"
@@ -481,7 +565,7 @@ def test_denied_root_that_is_a_junction_denies_both_its_spellings(tmp_path: Path
         with pytest.raises(ExportError) as excinfo:
             write(svc, preview.preview_id, str(destination))
         assert excinfo.value.code == "denied_destination", destination
-    assert not list(real.iterdir())  # nothing was written through either spelling
+    assert not list(real.iterdir())
 
     # A root that does not exist still denies by its literal spelling.
     missing = tmp_path / "missing_codex"
@@ -819,6 +903,20 @@ def test_export_does_not_follow_a_destination_replaced_during_create(
     assert not list(denied.rglob("settings.json"))
 
 
+@pytest.mark.parametrize("identity", [True, False])
+def test_settings_export_never_carries_the_sealed_model_connections(
+    tmp_path: Path, identity: bool
+) -> None:
+    svc = service(
+        tmp_path,
+        settings_values={"chat.llm_connections": "c2VhbGVk", "appearance.theme": "dark"},
+    )
+
+    text = content_text(svc.preview("settings", {"identity": identity}))
+
+    assert json.loads(text)["settings"]["values"] == {"appearance.theme": "dark"}
+
+
 @pytest.mark.parametrize("kind", ["settings", "diagnostics"])
 def test_failed_export_leaves_no_partial_file_and_the_same_preview_can_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
@@ -848,3 +946,25 @@ def test_failed_export_leaves_no_partial_file_and_the_same_preview_can_retry(
     result = write(svc, preview.preview_id, str(folder))
     assert Path(result.path).read_bytes() == content_text(preview).encode()
     assert list(folder.iterdir()) == [Path(result.path)]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("decision.never_send", '["20-areas/health-and-family-medical-records/","70-people/"]'),
+        ("voice.voicebox_profile", "3f2b1c9a-7d64-4e0b-9a51-2c8f6e1d0b47"),
+    ],
+)
+def test_checked_names_and_ids_are_not_taken_for_a_token(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    svc, _store = retained_settings_exporter(tmp_path, {key: value})
+    preview = svc.preview("settings", {"identity": True})
+    assert json.loads(content_text(preview))["settings"]["values"] == {key: value}
+
+
+def test_a_never_send_value_that_is_no_list_is_still_scrubbed(tmp_path: Path) -> None:
+    broken = {"decision.never_send": "a" * 40}
+    svc, _store = retained_settings_exporter(tmp_path, dict(broken))
+    preview = svc.preview("settings", {"identity": True})
+    assert json.loads(content_text(preview))["settings"]["values"] == {"decision.never_send": ""}

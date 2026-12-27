@@ -39,8 +39,6 @@ function prodRows() {
   });
 }
 
-// -- loadTable / loadTexts ---------------------------------------------------------------------
-
 test("the real table loads with loadTable and loadTexts", () => {
   const table = loadTable(TABLE_FILE);
   assert.ok(Array.isArray(table.allowed) && table.allowed.length > 0);
@@ -70,8 +68,6 @@ test("the real table loads with loadTable and loadTexts", () => {
   }
 });
 
-// -- the two per-platform CPython rows and the Linux CPython texts -------------------------------
-
 test("the two CPython rows are scoped to their own platforms", () => {
   const table = loadTable(TABLE_FILE);
   assert.deepEqual(table.components["python:cpython@3.14.7"].platforms, ["win32", "darwin"]);
@@ -94,8 +90,6 @@ test("the six Linux CPython licence texts pin their exact sha256", () => {
   }
 });
 
-// -- reviewProblems, licences only --------------------------------------------------------------
-
 test("reviewProblems over both real lockfiles' prodPackages has no licence problems, on win32, linux and darwin", () => {
   const table = loadTable(TABLE_FILE);
   const rows = prodRows();
@@ -115,8 +109,6 @@ test("reviewProblems over both real lockfiles' prodPackages has no licence probl
     assert.deepEqual(reviewProblems(components, table, platform), [], `platform ${platform}`);
   }
 });
-
-// -- reviewProblems, real bundled licence files -------------------------------------------------
 
 const nodeModulesInstalled =
   existsSync(join(DESKTOP_ROOT, "node_modules")) && existsSync(join(FRONTEND_ROOT, "node_modules"));

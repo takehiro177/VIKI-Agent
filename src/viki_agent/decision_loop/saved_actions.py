@@ -42,7 +42,6 @@ LEVEL_CAP = "badge"
 MAX_SHADOW = 16
 
 _KEYS = frozenset(("kind", "flag", "steps", "draft"))
-# A shape's step words and the record step each one becomes.
 _STEP_TYPES = {"open": "open_line", "draft": "draft_chat", "plan": "start_prepare"}
 _STEP_WORDS = {step_type: word for word, step_type in _STEP_TYPES.items()}
 # The idea card's button labels (`templates.ACTION_LABELS`; this module cannot import `templates`,
@@ -60,8 +59,6 @@ _OPEN_PLAIN = "Open it"
 _DRAFT_LABEL = "Draft it in this chat"
 _PLAN_LABEL = "Prepare a plan"
 _WHY = "You saved this from ideas you kept accepting. VIKI raises it again for the same thing."
-_WHY_ASKS = " Nothing happens until you press a button."
-_WHY_ITSELF = " Its plan-only chat starts by itself; you can switch that to ask first."
 _STATUS_OF_STATE = {"shadow": "shadow", "on": "active", "retired": "retired"}
 _MAX_REVISION = 1_000_000
 
@@ -177,7 +174,7 @@ def record_of(row: object) -> ActionRecord | None:
         steps=_steps_of(shape),
         title=f"My {kind} {flag}",
         what=f"{kind[:1].upper()}{kind[1:]} {flag}, for {{wait}}.",
-        why=_WHY + (_WHY_ITSELF if row.by_itself == 1 else _WHY_ASKS),
+        why=_WHY + (action_registry.WHY_ITSELF if row.by_itself == 1 else action_registry.WHY_ASKS),
         kind=action_registry.LOOK_ORIGIN[0].kind,
         level_cap=LEVEL_CAP,
         cooldown=COOLDOWN,

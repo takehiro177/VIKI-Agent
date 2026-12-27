@@ -18,7 +18,8 @@ spending a read on it, what no proposal could be filed for: a ticked-tasks file 
 lines' key a row holds, in any state, or that an open row targets, so the most ticked files not
 held get the archive reads; a link pair whose key a row holds, the search going on to the next
 target; and an older note whose superseded pair's key a row holds, or that an open row already
-marks replaced, the next alike older note taken instead. A `held` with no room
+marks replaced, the next alike older note taken instead; a note carrying `superseded_by` is
+neither side of a pair. A `held` with no room
 (`Held.room` false: no change of the scope can be filed that day) holds back every change, so
 the read stops after the changed notes, which still feed the user part: no archive, link or
 superseded read, each of those left empty. A
@@ -35,13 +36,15 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
-from viki_agent.automation.brief import TickedFile, tags_of
+from viki_agent.automation.brief import TickedFile, _body_text, tags_of
 from viki_agent.decision_loop.contracts import item_key
 from viki_agent.decision_loop.state import inline_tags
 from viki_agent.decision_loop.vault_guard import writable
@@ -52,6 +55,7 @@ from viki_agent.vaults.vault import (
     ScanResult,
     VaultError,
     VaultService,
+    _link_targets,
 )
 
 if TYPE_CHECKING:
@@ -73,10 +77,10 @@ MAX_SUPERSEDED_PAIRS = 2
 MAX_SUPERSEDED_POOL = 200
 SUPERSEDED_RATIO = 0.9
 MIN_SUPERSEDED_LETTERS = 4
+# The frontmatter key of a note already marked replaced: neither side of a new pair.
+_SUPERSEDED_BY = "superseded_by"
 # A candidate link target's stem must be at least this many (folded) characters.
 MIN_STEM_CHARS = 8
-# How much of a changed note's text a link search looks at, and how much of a note's body an
-# "opening" keeps.
 SCAN_WINDOW_CHARS = 16_000
 OPENING_CHARS = 600
 MENTION_CHARS = 300
@@ -87,7 +91,15 @@ MAX_ARCHIVE_TARGETS = 2
 
 _INBOX_PREFIX = "00-inbox/"
 _ARCHIVE_PREFIX = "90-archive/"
-_WORD = re.compile(r"\w+")
+# These hold notes put away or not filed yet; `archive/` is where Archive puts a plain vault's.
+_SHELVES = (_INBOX_PREFIX, _ARCHIVE_PREFIX, "archive/")
+# Kana and CJK ideographs. Japanese puts no space between words, so a `\w+` run also breaks
+# where one of these meets any other letter.
+_KANA_HAN = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+_JAPANESE = re.compile(f"[{_KANA_HAN}]")
+_WORD = re.compile(rf"(?:(?=[{_KANA_HAN}])\w)+|[^\W{_KANA_HAN}]+")
+# A character with the marks NFKC composes it with.
+_CLUSTER = re.compile(r".[\u0300-\u036f\u3099\u309a\uff9e\uff9f]*", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -98,7 +110,6 @@ class NoteFacts:
     title: str | None
     tags: tuple[str, ...] | None
     opening: str
-    linked_stems: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -160,8 +171,7 @@ def _norm(text: str) -> str:
 
 
 def _is_shelved(ref: str) -> bool:
-    folded = ref.casefold()
-    return folded.startswith(_INBOX_PREFIX) or folded.startswith(_ARCHIVE_PREFIX)
+    return ref.casefold().startswith(_SHELVES)
 
 
 def _folder(ref: str) -> str:
@@ -197,24 +207,9 @@ def _read(
         return None, exc.code
 
 
-def _body(text: str) -> str:
-    """`text` from just after its closing frontmatter `---` line onward, unchanged; the whole
-    text when there is no frontmatter block, empty when one opens but never closes (the same
-    rule `automation.brief` uses for an inbox excerpt). Both `_opening` and the link search
-    start here, never at a frontmatter line -- `created:`/`modified:` dates would otherwise
-    pair every note with whatever daily note shares their digits."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return text
-    for i in range(1, len(lines)):
-        if lines[i].strip() == "---":
-            return "".join(lines[i + 1 :])
-    return ""
-
-
 def _opening(text: str) -> str:
-    """`_body(text)`, cut to `OPENING_CHARS`."""
-    return _body(text)[:OPENING_CHARS]
+    """`_body_text(text)`, cut to `OPENING_CHARS`."""
+    return _body_text(text)[:OPENING_CHARS]
 
 
 def _tags(note: Note) -> tuple[str, ...] | None:
@@ -245,29 +240,41 @@ def _link_name(link: str) -> str:
     return name.removesuffix(suffix) if suffix.casefold() in NOTE_SUFFIXES else name
 
 
-def _linked_stems(links: tuple[str, ...]) -> tuple[str, ...]:
+def _linked_stems(note: Note) -> set[str]:
     """Each already-linked target's own name, folded, once, both as written and without a
     trailing note suffix (`_link_name`) -- what a later mention of the same note must not
     repeat. A note whose own stem ends in a note suffix (the file `X CLAUDE.md.md`), linked the
     usual way as `[[X CLAUDE.md]]`, matches the name as written; a name held too many
-    only holds a proposal back."""
-    names = (name for link in links for name in (PurePosixPath(link).name, _link_name(link)))
-    return tuple(dict.fromkeys(_norm(name) for name in names))
+    only holds a proposal back. A Markdown target is read decoded, without its `#` part."""
+    links = _link_targets(note.text) if note.links_cut else note.links
+    targets = (target for link in links for target in (link, unquote(link.partition("#")[0])))
+    names = (name for link in targets for name in (PurePosixPath(link).name, _link_name(link)))
+    return {_norm(name) for name in names}
+
+
+def _marked_replaced(note: Note) -> bool:
+    """Whether the note's own frontmatter says it is replaced. Read from the text: the parsed
+    frontmatter ends at the first line it cannot read, such as an item of a block list."""
+    head = note.text.removesuffix(_body_text(note.text))
+    return any(line.partition(":")[0].strip() == _SUPERSEDED_BY for line in head.splitlines())
 
 
 def _note_facts(note: Note) -> NoteFacts:
     display = note.display_metadata
     title = display.display_title if display is not None else None
-    return NoteFacts(note.ref, title, _tags(note), _opening(note.text), _linked_stems(note.links))
+    return NoteFacts(note.ref, title, _tags(note), _opening(note.text))
 
 
 def _mention(text: str, start: int, end: int) -> str:
-    """The line of `text` holding the span `[start, end)`, cut to `MENTION_CHARS`."""
+    """The line of `text` holding the span `[start, end)`, cut to `MENTION_CHARS` around it."""
     line_start = text.rfind("\n", 0, start) + 1
     line_end = text.find("\n", end)
     if line_end == -1:
         line_end = len(text)
-    return text[line_start:line_end].removesuffix("\r")[:MENTION_CHARS]
+    line = text[line_start:line_end].removesuffix("\r")
+    before = (MENTION_CHARS - (end - start)) // 2
+    cut = max(0, min(start - line_start - before, len(line) - MENTION_CHARS))
+    return line[cut : cut + MENTION_CHARS]
 
 
 def _stem_tokens(stem: str) -> tuple[str, ...]:
@@ -285,46 +292,82 @@ def _stem_tokens(stem: str) -> tuple[str, ...]:
 
 
 def _link_matches(a_text: str, pool: Sequence[NoteEntry]) -> list[tuple[NoteEntry, int, int]]:
-    """Entries of `pool` whose stem occurs in `a_text`'s first `SCAN_WINDOW_CHARS` as a
-    whole-word run, with that occurrence's `(start, end)` span, in order of first appearance.
-
-    One pass over `a_text`'s tokens. Stems are bucketed by `(first token, token count)`, each
-    bucket holding a set of its stems' own token tuples; at token `i`, every length a stem
-    starting there could have is tried once, each as one tuple build plus one set lookup --
-    never a per-stem scan: a crafted pool of thousands of same-length stems sharing a
-    first word, which the old per-stem comparison took up to 30 s on, costs about what the
-    token count alone would suggest.
-    """
-    by_first_length: dict[tuple[str, int], dict[tuple[str, ...], list[NoteEntry]]] = {}
+    """Entries of `pool` whose stem occurs in `a_text`'s first `SCAN_WINDOW_CHARS`, with that
+    occurrence's `(start, end)` span, in order of first appearance: as a whole-word run, or
+    anywhere for a stem written in Japanese. Never a per-stem scan: a large pool sharing a first
+    word or its first characters stays cheap."""
+    spaced: list[tuple[NoteEntry, tuple[str, ...]]] = []
+    japanese: list[tuple[NoteEntry, str]] = []
     for entry in pool:
         tokens = _stem_tokens(entry.title)
-        if tokens:
-            bucket = by_first_length.setdefault((tokens[0], len(tokens)), {})
-            bucket.setdefault(tokens, []).append(entry)
-    if not by_first_length:
+        if not tokens:
+            continue
+        folded = _norm(entry.title)
+        if _JAPANESE.search(folded):
+            japanese.append((entry, folded))
+        else:
+            spaced.append((entry, tokens))
+    window = a_text[:SCAN_WINDOW_CHARS]
+    found: dict[str, tuple[NoteEntry, int, int]] = {}
+    for entry, start, end in (*_word_runs(window, spaced), *_substrings(window, japanese)):
+        if entry.ref not in found or start < found[entry.ref][1]:
+            found[entry.ref] = (entry, start, end)
+    return sorted(found.values(), key=lambda match: match[1])
+
+
+def _word_runs(
+    window: str, stems: Sequence[tuple[NoteEntry, tuple[str, ...]]]
+) -> list[tuple[NoteEntry, int, int]]:
+    """Every occurrence of a stem's words as a run of `window`'s words, in one pass: stems are
+    bucketed by `(first word, word count)`, and at each word every length a stem starting there
+    could have is one tuple build and one lookup."""
+    buckets: dict[tuple[str, int], dict[tuple[str, ...], list[NoteEntry]]] = {}
+    for entry, tokens in stems:
+        bucket = buckets.setdefault((tokens[0], len(tokens)), {})
+        bucket.setdefault(tokens, []).append(entry)
+    if not buckets:
         return []
     lengths_by_first: dict[str, list[int]] = {}
-    for first, length in by_first_length:
+    for first, length in buckets:
         lengths_by_first.setdefault(first, []).append(length)
-    window = a_text[:SCAN_WINDOW_CHARS]
     matches = list(_WORD.finditer(window))
     folded = [_norm(match.group()) for match in matches]
-    total = len(folded)
-    found: dict[str, tuple[NoteEntry, int, int]] = {}
-    order: list[str] = []
+    found: list[tuple[NoteEntry, int, int]] = []
     for i, token in enumerate(folded):
         for length in lengths_by_first.get(token, ()):
             end = i + length
-            if end > total:
+            if end > len(folded):
                 continue
-            entries = by_first_length[(token, length)].get(tuple(folded[i:end]))
-            if entries is None:
-                continue
-            for entry in entries:
-                if entry.ref not in found:
-                    found[entry.ref] = (entry, matches[i].start(), matches[end - 1].end())
-                    order.append(entry.ref)
-    return [found[ref] for ref in order]
+            for entry in buckets[(token, length)].get(tuple(folded[i:end]), ()):
+                found.append((entry, matches[i].start(), matches[end - 1].end()))
+    return found
+
+
+def _substrings(
+    window: str, stems: Sequence[tuple[NoteEntry, str]]
+) -> list[tuple[NoteEntry, int, int]]:
+    """Every occurrence of a folded stem in `window` as `_norm` reads it, in one pass: at each
+    character, the lengths of the stems that begin with the next `MIN_STEM_CHARS`."""
+    by_stem: dict[str, list[NoteEntry]] = {}
+    lengths: dict[str, set[int]] = {}
+    for entry, stem in stems:
+        by_stem.setdefault(stem, []).append(entry)
+        lengths.setdefault(stem[:MIN_STEM_CHARS], set()).add(len(stem))
+    if not by_stem:
+        return []
+    pieces: list[str] = []
+    spans: list[tuple[int, int]] = []  # the window's span behind each folded character
+    for cluster in _CLUSTER.finditer(window):
+        piece = _norm(cluster.group())
+        pieces.append(piece)
+        spans.extend([cluster.span()] * len(piece))
+    folded = "".join(pieces)
+    found: list[tuple[NoteEntry, int, int]] = []
+    for i in range(len(folded) - MIN_STEM_CHARS + 1):
+        for length in lengths.get(folded[i : i + MIN_STEM_CHARS], ()):
+            for entry in by_stem.get(folded[i : i + length], ()):
+                found.append((entry, spans[i][0], spans[i + length - 1][1]))
+    return found
 
 
 def _stripped_letters(stem: str) -> str | None:
@@ -341,13 +384,17 @@ def _stripped_letters(stem: str) -> str | None:
 def _read_changed(
     reader: VaultService, scope: str, scan: ScanResult, today: date, budget: _Budget
 ) -> tuple[list[tuple[NoteEntry, Note]], bool]:
-    """Up to `MAX_CHANGED` notes modified at or after yesterday's local midnight, newest first,
-    each read once. `00-inbox/`, `90-archive/` and any ref `writable` refuses never qualify."""
-    cutoff = datetime.combine(today - timedelta(days=1), time.min).astimezone().timestamp()
+    """Up to `MAX_CHANGED` notes modified yesterday or today by the local clock, newest first,
+    each read once. `00-inbox/`, `90-archive/` and any ref `writable` refuses never qualify,
+    nor does a file time after today, which would hold a place until that day."""
+    since, until = (
+        datetime.combine(today + timedelta(days=days), time.min).astimezone().timestamp()
+        for days in (-1, 1)
+    )
     eligible = [
         entry
         for entry in scan.entries
-        if entry.modified >= cutoff and not _is_shelved(entry.ref) and writable(entry.ref)
+        if since <= entry.modified < until and not _is_shelved(entry.ref) and writable(entry.ref)
     ]
     read_notes: list[tuple[NoteEntry, Note]] = []
     partial = False
@@ -382,17 +429,20 @@ def _find_links(
 ) -> tuple[tuple[LinkPair, ...], bool]:
     if not read_notes:
         return (), False
-    pool = _link_pool(scan)
+    # The link a proposal writes names the note alone, so a name two notes share could open the
+    # other one, or the source itself.
+    named = Counter(_norm(entry.title) for entry in scan.entries)
+    pool = [entry for entry in _link_pool(scan) if named[_norm(entry.title)] == 1]
     pairs: list[LinkPair] = []
     used: set[str] = set()
     partial = False
     for a_entry, a_note in read_notes:
         if len(pairs) >= MAX_LINK_PAIRS:
             break
-        # The search (and so the mention line it finds) starts only after A's own frontmatter --
-        # never at a `created:`/`modified:` line.
-        body = _body(a_note.text)
-        already_linked = set(_linked_stems(a_note.links))
+        # Never a frontmatter line: `created:`/`modified:` dates would otherwise pair every note
+        # with whatever daily note shares their digits.
+        body = _body_text(a_note.text)
+        already_linked = _linked_stems(a_note)
         candidates = [
             entry
             for entry in pool
@@ -481,20 +531,20 @@ def _find_superseded(
         if _is_decision(a_note):
             continue
         a_stripped = _stripped_letters(a_entry.title)
-        if a_stripped is None:
+        # A note marked replaced is the older one of its pair, though marking it made it newer.
+        if a_stripped is None or _marked_replaced(a_note):
             continue
-        older = _superseded_candidate(scan, a_entry, a_stripped, taken, held)
-        if older is None:
-            continue
-        note, code = _read(reader, scope, older.ref, budget)
-        if note is not None:
-            if not _is_decision(note):
-                pairs.append(SupersededPair(_note_facts(note), facts_by_ref[a_entry.ref]))
-            taken.add(older.ref)
-        else:
-            partial = True
-            if code == "budget":
+        while older := _superseded_candidate(scan, a_entry, a_stripped, taken, held):
+            note, _ = _read(reader, scope, older.ref, budget)
+            if note is None:
+                partial = True
                 break
+            taken.add(older.ref)
+            if not (_marked_replaced(note) or _is_decision(note)):
+                pairs.append(SupersededPair(_note_facts(note), facts_by_ref[a_entry.ref]))
+                break
+        if budget.exhausted:
+            break
     return tuple(pairs), partial
 
 

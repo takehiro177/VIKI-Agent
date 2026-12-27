@@ -62,7 +62,12 @@ function row(id: string, overrides: Partial<TerminalRow> = {}): TerminalRow {
   };
 }
 
-const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+const streams: TerminalStreams = {
+  attach: () => () => {},
+  claim: () => {},
+  input: () => {},
+  resize: () => {},
+};
 const organization: SessionMetadataApi = {
   list: async () => [],
   patch: async () => {

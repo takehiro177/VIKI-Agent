@@ -6,6 +6,7 @@ import {
   childWork,
   createHandoversStore,
   handbackFacts,
+  movedRecords,
   recordKey,
   returnedId,
   useHandoverSync,
@@ -157,7 +158,6 @@ test("a message sent into the reply that hands work over changes nothing on its 
   expect(state(last("cancelled"))).toBe("stopped");
   expect(state(last("error"))).toBe("failed");
   expect(state(turn("t:steer", [], { steered: true }), last("running"))).toBe("starting");
-  // A later reply says nothing about this one.
   expect(state(last("success"), turn("next", [], { status: "running" }))).toBe("failed");
 });
 
@@ -218,7 +218,6 @@ test("the window observes the chats that still work, and again when one was clos
   hook.rerender({ parent });
   expect(observe).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenCalledTimes(1);
-  expect(hook.result.current("parent")).toBe(true);
   hook.unmount();
   expect(release).toHaveBeenCalledTimes(2);
 });
@@ -229,7 +228,12 @@ test("the record is read again when the other chat's turn ends", () => {
   const before = recordKey(parent, [], { child: running });
   expect(recordKey(parent, [], { child: running })).toBe(before);
   expect(recordKey(parent, [], { child: view("child", [turn("1", [])]) })).not.toBe(before);
-  expect(recordKey(view("plain", [turn("p", [], { user: null })]), [], {})).toBe("");
+  const plain = view("plain", [turn("p", [], { user: null })]);
+  expect(recordKey(plain, [], {})).toBe("");
+  // The list says that it handed work over, though no card of it is loaded.
+  const asks = recordKey(plain, [], {}, true);
+  expect(asks).not.toBe("");
+  expect(recordKey(plain, [entry("t1")], { child: running }, true)).not.toBe(asks);
 });
 
 test("reads made while one is out are one more read, with the way back", async () => {
@@ -245,6 +249,7 @@ test("reads made while one is out are one more read, with the way back", async (
   const first = store.refresh("parent");
   void store.refresh("parent");
   void store.refresh("parent");
+  expect(store.askedBy("parent")).toBeUndefined();
   answer({ entries: [entry("t1")], askedBy: null });
   await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   answer({ entries: [entry("t1", "finished")], askedBy: "grandparent" });
@@ -254,9 +259,30 @@ test("reads made while one is out are one more read, with the way back", async (
   expect(store.askedBy("parent")).toBe("grandparent");
 });
 
+test("a chat's new session has the last one's record until the server's own is read", () => {
+  const [open, done] = [[entry("t1")], [entry("t1", "finished")]];
+  const newestOf = (id: string) => (id === "first" || id === "second" ? "third" : id);
+  const read = new Map([
+    ["other", open],
+    ["first", done],
+    ["second", open],
+  ]);
+  expect(movedRecords(read, newestOf).get("third")).toBe(open);
+  // Read before the message that moves the work was in.
+  expect(movedRecords(new Map([...read, ["third", []]]), newestOf).get("third")).toBe(open);
+  const moved = new Map([...read, ["third", done]]);
+  expect(movedRecords(moved, newestOf)).toBe(moved);
+  expect(movedRecords(read, (id) => id)).toBe(read);
+});
+
 test("a chat whose handovers still run works, it is not done", () => {
   const chat = view("parent", [turn("p", [])]);
-  const seen = { onScreen: null, unreadOf: () => true, lastShownOf: () => null };
+  const seen = {
+    onScreen: null,
+    unreadOf: () => true,
+    lastShownOf: () => null,
+    shownTurnOf: () => null,
+  };
   expect(chatState(chat, seen)).toBe("done");
   expect(chatState(chat, { ...seen, handingOf: () => true })).toBe("working");
 });
@@ -266,6 +292,8 @@ test("a chat that was handed its work is read once for who asked", () => {
   expect(recordKey(child, [], {})).toBe("asked");
   const own = view("own", [turn("1", [], { user: { text: "hi", command: "", at: "" } })]);
   expect(recordKey(own, [], {})).toBe("");
+  // The list knows it also while the first message is on an older page.
+  expect(recordKey(own, [], {}, false, true)).toBe("asked");
 });
 
 const returnedTurn = turn("r", [], {
@@ -278,7 +306,7 @@ const returnedTurn = turn("r", [], {
 test("a turn the app opened reads the record, and ends like any reply", () => {
   expect(recordKey(view("own", [returnedTurn]), [], {})).toContain("r:returned:success");
   // Shown before it ended: it is news again.
-  expect(finishedSinceShown(view("own", [returnedTurn]), 0)).toBe(true);
+  expect(finishedSinceShown(view("own", [returnedTurn]), 0, null)).toBe(true);
 });
 
 test("the record is read again after the button, sent or refused", async () => {
@@ -323,4 +351,12 @@ test("an idle chat's record is read again after an ask ended", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a chat that was asked for a check is known by its own record", async () => {
+  const list = vi.fn(async () => ({ entries: [], askedBy: "parent", reads: true }));
+  const store = createHandoversStore({ list, stop: vi.fn(), give: vi.fn() } as HandoversApi);
+  expect(store.reads("child")).toBe(false);
+  await store.refresh("child");
+  expect(store.reads("child")).toBe(true);
 });

@@ -8,10 +8,12 @@ import codecs
 import contextlib
 import json
 import os
+import re
 import threading
 import traceback
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -19,7 +21,7 @@ from typing import Any, cast
 import pytest
 from claude_agent_sdk import CLIConnectionError
 
-from viki_agent import winproc
+from viki_agent import session, winproc
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.conversations.approval_runtime import ApprovalRunner
 from viki_agent.conversations.approvals import (
@@ -37,6 +39,7 @@ from viki_agent.drivers.claude.driver import (
     MSG_CRASHED,
     MSG_STOP_AT_DRAFT,
     MSG_STOP_KILLED,
+    TERMINAL_ONLY,
     ClaudeDriver,
     DriverConfig,
     check_billing,
@@ -45,11 +48,15 @@ from viki_agent.drivers.claude.driver import (
 )
 from viki_agent.drivers.claude.mapper import Mapper
 from viki_agent.events import (
+    BackgroundChanged,
+    BackgroundShell,
+    Command,
     Error,
     Event,
     OtherSession,
     PermissionRequested,
     SessionStarted,
+    Status,
     ToolRow,
     ToolStarted,
     TurnDone,
@@ -299,9 +306,6 @@ def sent_responses(spawner: FakeSpawner, child: int = 0) -> list[dict[str, Any]]
     return [f["response"] for f in seen if f["type"] == "control_response"]
 
 
-# --- turns and the event log --------------------------------------------------------------------
-
-
 async def test_terminal_provider_start_error_preserves_non_retryable_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -463,9 +467,6 @@ async def test_a_tool_start_marks_the_session_only_for_a_write_capable_tool(
     await actor.close()
 
 
-# --- cards --------------------------------------------------------------------------------------
-
-
 async def test_a_permission_card_round_trips_to_the_cli(tmp_path: Path) -> None:
     manager, spawner = setup(tmp_path, fixture("webfetch-denied"))
     actor = manager.create(SID)
@@ -539,9 +540,6 @@ async def test_a_stop_at_draft_denial_sends_the_fixed_reason(
     await actor.close()
 
 
-# --- stopping -------------------------------------------------------------------------------------
-
-
 async def test_interrupt_mid_stream_then_the_next_turn(tmp_path: Path) -> None:
     manager, _ = setup(tmp_path, fixture("interrupt-mid-stream"))
     actor = manager.create(SID)
@@ -571,7 +569,7 @@ async def test_a_stop_before_the_turn_starts_is_sent_once_it_does(tmp_path: Path
     await actor.send("hello")
     await actor.interrupt()
     replayer = spawner.children[0].process.replayer
-    assert [f["type"] for f in replayer.seen] == ["control_request", "user"]  # held back
+    assert [f["type"] for f in replayer.seen] == ["control_request", "user"]
     assert (await seen.until("turn.done"))["data"]["status"] == "cancelled"
     assert replayer.seen[2]["request"]["subtype"] == "interrupt"
     await actor.close()
@@ -631,7 +629,7 @@ async def test_an_unacknowledged_interrupt_kills_the_process_tree(tmp_path: Path
     assert seen.types[-2:] == ["turn.done", "error"]
     assert spawner.children[0].killed
     assert not actor.live
-    await eventually(lambda: spawner.children[0].released)  # the Job goes with it
+    await eventually(lambda: spawner.children[0].released)
 
 
 async def test_a_crash_is_reported_and_the_next_send_resumes(tmp_path: Path) -> None:
@@ -651,7 +649,7 @@ async def test_a_crash_is_reported_and_the_next_send_resumes(tmp_path: Path) -> 
     await actor.send("again")
     await seen.until("error", count=2)
     assert f"--resume={SID}" in spawner.children[1].argv
-    assert spawner.children[0].released  # the crashed driver released its Job
+    assert spawner.children[0].released
 
 
 async def test_a_crash_while_idle_is_reported_without_a_turn_done(tmp_path: Path) -> None:
@@ -671,11 +669,8 @@ async def test_a_crash_while_idle_is_reported_without_a_turn_done(tmp_path: Path
     await seen.until("turn.done")
     error = (await seen.until("error"))["data"]
     assert error == {"code": "crashed", "message": MSG_CRASHED, "recoverable": True}
-    assert seen.types[-2:] == ["turn.done", "error"]  # no second turn.done manufactured
+    assert seen.types[-2:] == ["turn.done", "error"]
     assert not actor.live
-
-
-# --- respawns, forks, guards ----------------------------------------------------------------------
 
 
 async def test_an_effort_change_before_any_send_reuses_the_session_id(tmp_path: Path) -> None:
@@ -844,7 +839,7 @@ async def test_an_effort_picked_during_the_live_elsewhere_check_is_the_one_spawn
         release.set()
     result = await attempt
     [(_, _, prefs, _)] = drivers.made
-    assert prefs.effort == "high" and not actor._effort_pending and actor.live
+    assert prefs.effort == "high" and not actor._next_effort and actor.live
     # A command still sees the configuration move under it; the user's resend then reaches a
     # process that already runs the new effort.
     changed = CommandDispatchResult("not_dispatched", "runtime_changed")
@@ -908,7 +903,7 @@ async def test_since_marks_the_first_start_and_forks_read_their_source(tmp_path:
     assert since and since.endswith("Z") and since[:4].isdigit()
     await actor.close()
     await actor.start()
-    assert actor.since == since  # the log still covers everything from the first start
+    assert actor.since == since
     assert manager.fork(SID, FORK).history_source == SID
 
 
@@ -963,9 +958,6 @@ async def test_the_billing_gate_refuses_non_subscription_auth(tmp_path: Path) ->
     error = (await seen.until("error"))["data"]
     assert error["code"] == "billing" and error["recoverable"] is False
     assert spawner.children[0].released and not actor.live
-
-
-# --- turns the user did not send, and frames nobody expected ------------------------------------
 
 
 async def test_a_command_is_labelled_only_when_the_session_offers_it(tmp_path: Path) -> None:
@@ -1058,9 +1050,6 @@ async def test_a_control_error_after_a_turn_still_ends_it(tmp_path: Path) -> Non
     await actor.close()
 
 
-# --- cards: withdrawn, orphaned, allowed ----------------------------------------------------------
-
-
 async def test_an_allowed_tool_carries_no_permission_updates(tmp_path: Path) -> None:
     manager, spawner = setup(tmp_path, fixture("webfetch-denied"))
     actor = manager.create(SID)
@@ -1070,7 +1059,7 @@ async def test_an_allowed_tool_carries_no_permission_updates(tmp_path: Path) -> 
     assert actor.respond(card["tool_use_id"], PermissionAnswer(allow=True))
     await seen.until("turn.done")
     reply = sent_responses(spawner)[0]["response"]
-    assert reply["behavior"] == "allow" and "updatedPermissions" not in reply  # never suggestions
+    assert reply["behavior"] == "allow" and "updatedPermissions" not in reply
     await actor.close()
 
 
@@ -1157,9 +1146,6 @@ async def test_a_crash_while_a_card_waits_cancels_it(tmp_path: Path) -> None:
     assert not actor.live and not actor.respond("toolu_1", PermissionAnswer(allow=True))
 
 
-# --- failures, races and guards -------------------------------------------------------------------
-
-
 async def test_a_second_stop_does_not_kill_the_process(tmp_path: Path) -> None:
     script = [
         *(user_in(), out(init_frame()), out(text_delta("x"))),
@@ -1170,7 +1156,7 @@ async def test_a_second_stop_does_not_kill_the_process(tmp_path: Path) -> None:
     seen = watch(actor)
     await actor.send("hello")
     await seen.until("text.delta")
-    await asyncio.gather(actor.interrupt(), actor.interrupt())  # a double click on Stop
+    await asyncio.gather(actor.interrupt(), actor.interrupt())
     assert (await seen.until("turn.done"))["data"]["status"] == "cancelled"
     assert not spawner.children[0].killed and actor.live
     await actor.close()
@@ -1312,6 +1298,69 @@ async def test_a_crash_during_a_failed_image_read_restores_the_launch_it_had(
     await actor.close()
 
 
+@pytest.mark.parametrize("text", ["/clear", " /new", "/reset now", "/Clear"])
+async def test_a_command_that_leaves_the_session_is_not_sent(tmp_path: Path, text: str) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    seen = watch(actor)
+
+    async def accept() -> TurnInput:
+        return TurnInput(text)
+
+    async def intent() -> None:
+        return None
+
+    assert await actor.send(text) is False
+    result = await actor.send_command(
+        expected_generation=actor.generation, accept=accept, dispatch_intent=intent
+    )
+    assert result == CommandDispatchResult("not_dispatched", "send_failed")
+    driver = drivers.made[0][0]
+    assert not [call for call in driver.calls if call.startswith("send")]
+    errors = [event["data"]["message"] for event in seen if event["type"] == "error"]
+    assert errors == [session.MSG_NEW_SESSION] * 2
+    assert "user.message" not in seen.types and actor.live  # the chat goes on as it was
+
+    assert await actor.send("/clearance rules") is True  # another word is no command
+    await actor.close()
+
+
+async def test_a_typed_model_or_effort_is_left_to_its_button(tmp_path: Path) -> None:
+    """Claude Code would change it for this process alone, unseen by the chat."""
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    seen = watch(actor)
+    for text in ("/model opus", "/effort high"):
+        assert await actor.send(text) is False
+    errors = [event["data"]["message"] for event in seen if event["type"] == "error"]
+    assert errors == [session.MSG_BUTTON_CHOICE] * 2
+    assert await actor.send("/model") is True  # without a choice it only answers
+    await actor.close()
+
+
+async def test_a_command_is_one_by_its_other_name_too(tmp_path: Path) -> None:
+    actor = gated(tmp_path, Drivers()).create(SID)
+    assert await actor.start()
+    assert actor.started is not None
+    usage = Command(name="usage", description="", aliases=("cost", "stats"))
+    actor.started = replace(actor.started, commands=[usage])
+    assert actor._command("/cost now") == ("/cost", "now")
+    assert actor._command("/costs now") == ("", "/costs now")
+    await actor.close()
+
+
+async def test_the_users_own_skill_named_new_is_sent(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.start()
+    assert actor.started is not None
+    own = Command(name="new", description="", argument_hint="", skill=True)
+    actor.started = replace(actor.started, commands=[own])
+    assert await actor.send("/new idea") is True
+    assert "send /new idea" in drivers.made[0][0].calls
+    await actor.close()
+
+
 async def test_an_effort_change_during_the_start_is_not_lost(tmp_path: Path) -> None:
     drivers = Drivers(gate_first=True)
     actor = gated(tmp_path, drivers).create(SID)
@@ -1322,7 +1371,9 @@ async def test_an_effort_change_during_the_start_is_not_lost(tmp_path: Path) -> 
     actor.set_effort("max")
     first.release.set()
     assert await start
+    assert shown_state(actor)["next_effort"] == "max"
     await actor.send("hello")
+    assert shown_state(actor)["next_effort"] == ""
     assert [prefs.effort for _, _, prefs, _ in drivers.made] == ["low", "max"]
     assert first.calls[-1] == "close"
 
@@ -1390,7 +1441,7 @@ async def test_closing_before_the_cli_picks_the_message_up_still_asks_it_to_stop
     actor = manager.create(SID)
     await actor.send("commit the vault and push")
     replayer = spawner.children[0].process.replayer
-    assert [f["type"] for f in replayer.seen] == ["control_request", "user"]  # not picked up yet
+    assert [f["type"] for f in replayer.seen] == ["control_request", "user"]
     await manager.close(SID)
     sent = [f["request"]["subtype"] for f in replayer.seen if f["type"] == "control_request"]
     assert "interrupt" in sent  # over a stdin still open, not into one already closed
@@ -1413,7 +1464,7 @@ async def test_a_model_is_remembered_only_once_it_applies(tmp_path: Path) -> Non
     await actor.set_model("bogus")  # the CLI refuses it
     assert (await seen.until("error"))["data"]["message"] == MSG_MODEL
     assert remembered() == "sonnet"
-    assert seen.types.count("session.started") == 1  # refused: no confirmation follows
+    assert seen.types.count("session.started") == 1
     await actor.set_model("opus")  # the CLI accepts it
     assert remembered() == "opus"
     confirmed = (await seen.until("session.started", count=2))["data"]
@@ -1501,9 +1552,6 @@ def test_a_registry_entry_nested_too_deep_is_skipped_the_rest_kept(tmp_path: Pat
     assert [o.pid for o in vault_sessions(home, vault, set())] == [me]
 
 
-# --- pure pieces ----------------------------------------------------------------------------------
-
-
 def test_check_billing() -> None:
     check_billing({"account": {"apiProvider": "firstParty", "subscriptionType": "Claude Max"}})
     for info, code in [
@@ -1519,6 +1567,12 @@ def test_check_billing() -> None:
             raise AssertionError(f"{info} passed the gate")
 
 
+def test_a_model_connections_exit_never_asks_for_a_claude_sign_in() -> None:
+    for route, code in ((object(), "bad_request"), (None, "not_logged_in")):
+        driver = cast(Any, SimpleNamespace(_config=SimpleNamespace(llm_route=route)))
+        assert ClaudeDriver._exit_words(driver, "Please run /login")[0] == code
+
+
 def test_classify_exit() -> None:
     # Its own code, not "crashed": the crash card offers to send the message again, and a
     # transcript that is gone cannot be resumed by trying once more.
@@ -1530,10 +1584,36 @@ def test_classify_exit() -> None:
 def test_menu_commands_put_vault_skills_first_and_drop_terminal_ones() -> None:
     raw = [
         {"name": n, "description": n}
-        for n in ("zeta", "clear", "retro", "alpha", "doctor", "capture")
+        for n in ("zeta", "clear", "retro", "alpha", "doctor", "focus", "__own", "capture")
     ]
     names = [(c.name, c.skill) for c in menu_commands(raw, frozenset({"retro", "capture"}))]
     assert names == [("capture", True), ("retro", True), ("alpha", False), ("zeta", False)]
+    [usage] = menu_commands([{"name": "usage", "aliases": ["cost", 3]}], frozenset())
+    assert usage.aliases == ("cost",)
+
+
+def test_the_menu_leaves_out_every_command_the_newest_capture_calls_a_terminal_s() -> None:
+    fixtures = Path(__file__).parents[1] / "fixtures" / "claude"
+    capture = fixtures / "profile-steer-fold-2.1.358.jsonl"
+    found = re.findall(
+        r'"terminal_slash_commands":\s*(\[[^\]]*\])', capture.read_text(encoding="utf-8")
+    )
+    names = {name for text in found for name in json.loads(text)}
+    assert names and names <= TERMINAL_ONLY
+
+
+@pytest.mark.parametrize(
+    ("listed", "typed"),
+    [
+        ("notes:save (MCP)", "mcp__notes__save"),
+        ("claude.ai Notes:save (MCP)", "mcp__claude_ai_Notes__save"),
+        ("claude.ai Foo (Beta):save (MCP)", "mcp__claude_ai_Foo_Beta__save"),
+        ("plugin:acme:notes:save (MCP)", "mcp__plugin_acme_notes__save"),
+        ("acme:save", "acme:save"),
+    ],
+)
+def test_a_servers_prompt_is_typed_by_the_name_claude_code_takes(listed: str, typed: str) -> None:
+    assert [c.name for c in menu_commands([{"name": listed}], frozenset())] == [typed]
 
 
 def test_app_state_persists_preferences(tmp_path: Path) -> None:
@@ -1574,9 +1654,6 @@ def test_user_defaults_follow_the_owners_settings(tmp_path: Path) -> None:
     # the process working directory is never one.
     settings(home / "settings.json", {"effortLevel": "low"})
     assert user_defaults(home, None) == Prefs(effort="low")
-
-
-# --- the launch gate before any spawn ----------------------------------------------------
 
 
 class _Spawnless:
@@ -1687,6 +1764,68 @@ async def test_a_refused_start_and_a_successful_one_both_reach_readiness(
     assert _login(readiness) == "signed_in"
 
 
+async def test_an_extra_account_s_sign_in_says_nothing_about_the_default_one(
+    tmp_path: Path,
+) -> None:
+    class Refused(GatedDriver):
+        async def open(self) -> SessionStarted:
+            raise StartError("billing", "refused")
+
+    async def work(_session: str, _launch: Launch, _account: str | None) -> str | None:
+        return str(tmp_path / "work")
+
+    readiness = _readiness()
+    readiness.observe_billing([])
+    home = tmp_path / "home"
+    (home / "sessions").mkdir(parents=True)
+    manager = SessionManager(
+        config=DriverConfig(cli=("claude.exe",), vault=tmp_path / "vault", env={}),
+        state=AppState(tmp_path / "state.json", Prefs()),
+        claude_home=home,
+        make_driver=lambda *_: Refused(),
+        readiness=readiness,
+    )
+    manager.bind_accounts((), work)
+    assert await manager.create(SID).start() is False
+    assert readiness.billing == "clear" and _login(readiness) == "unknown"
+
+    # A start that works, then a sign-out in the middle of the chat.
+    driver = GatedDriver()
+    driver.release.set()
+    emits: list[Callable[[Event], None]] = []
+
+    def make(_launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]) -> GatedDriver:
+        emits.append(emit)
+        return driver
+
+    opened = SessionManager(
+        config=DriverConfig(cli=("claude.exe",), vault=tmp_path / "vault", env={}),
+        state=AppState(tmp_path / "second.json", Prefs()),
+        claude_home=home,
+        make_driver=make,
+        readiness=readiness,
+    )
+    opened.bind_accounts((), work)
+    assert await opened.create(SID).start() is True
+    assert _login(readiness) == "unknown"
+    emits[0](Error(code="not_logged_in", message="Signed out.", recoverable=True))
+    assert _login(readiness) == "unknown"
+
+
+def test_a_refused_default_account_leaves_an_extra_one_usable(tmp_path: Path) -> None:
+    readiness = _readiness()
+    readiness.observe_billing([])
+    readiness.observe_start_error("billing")
+    manager = _gate_manager(tmp_path, cli=("claude.exe",), readiness=readiness)
+    with pytest.raises(StartError):
+        manager._claude_driver(Launch(SID), Prefs(), lambda _: None)
+    extra = Launch(SID, claude_config_dir=str(tmp_path / "work"))
+    manager._claude_driver(extra, Prefs(), lambda _: None)
+    readiness.observe_billing(["apiKeyHelper is set"])
+    with pytest.raises(StartError):
+        manager._claude_driver(extra, Prefs(), lambda _: None)
+
+
 async def test_each_spawn_starts_from_readiness_s_version_and_reports_a_newer_one(
     tmp_path: Path,
 ) -> None:
@@ -1713,7 +1852,7 @@ async def test_each_spawn_starts_from_readiness_s_version_and_reports_a_newer_on
         finally:
             await actor.close()
 
-    assert await started_version([]) == "2.1.259"  # the launch probe's
+    assert await started_version([]) == "2.1.259"
     assert await started_version(reported) == "2.1.304" and readiness.version == "2.1.304"
     assert await started_version([]) == "2.1.304"  # readiness's, though this CLI reports none
 
@@ -1860,9 +1999,6 @@ async def test_failed_effort_save_does_not_schedule_a_respawn(
     await actor.close()
 
 
-# --- the browser is gone --------------------------------------------------------------------------
-
-
 class CardDriver(GatedDriver):
     """A GatedDriver that opens at once, whose turn the test ends by hand (`busy`), and whose
     open cards the test lists in `cards`: respond() answers one and removes it."""
@@ -1924,7 +2060,7 @@ async def test_closing_for_a_gone_browser_denies_cards_and_lets_the_turn_end(
     await eventually(lambda: len(driver.answers) == 2)
     assert [answer for _, answer in driver.answers] == [PermissionAnswer(allow=False)] * 2
     await asyncio.sleep(0.02)
-    assert not closing.done() and "close" not in driver.calls  # the turn is still running
+    assert not closing.done() and "close" not in driver.calls
     driver.busy = False
     emits[0](TurnDone(status="success", usage=Usage()))
     await closing
@@ -1967,7 +2103,7 @@ async def test_settle_stops_denying_the_moment_a_window_is_back(
     driver.cards.append("card")  # open when the browser went away: nobody is there to choose
     windows = 0
     settling = asyncio.create_task(manager.settle(1.0, until=lambda: windows == 0))
-    async with asyncio.timeout(1.0):  # the card open when the browser went away is refused
+    async with asyncio.timeout(1.0):
         while not driver.answers:
             await asyncio.sleep(0.005)
     windows = 1  # the user relaunched; a window is back
@@ -1975,7 +2111,86 @@ async def test_settle_stops_denying_the_moment_a_window_is_back(
     driver.cards.append("after-the-window-returned")
     await asyncio.sleep(0.05)  # several DENY_POLL_S ticks, had the loop still been running
     assert [i for i, _ in driver.answers] == ["card"]
-    assert driver.busy and "close" not in driver.calls  # the turn is still the user's to watch
+    assert driver.busy and "close" not in driver.calls
+
+
+async def test_settle_gives_background_agents_the_grace_and_still_denies_their_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn is over and its agents still work: settle polls until they end, asleep between
+    two polls, and nobody is there to answer a card one of them raises meanwhile."""
+    monkeypatch.setattr("viki_agent.session.DENY_POLL_S", 0.1)
+    manager, driver, emits = with_cards(tmp_path)
+    actor = manager.create(SID)
+    assert await actor.start()
+    polls = 0
+    pending = driver.pending
+
+    def polled() -> list[str]:
+        nonlocal polls
+        polls += 1
+        return pending()
+
+    monkeypatch.setattr(driver, "pending", polled)
+    emits[0](BackgroundChanged(agents=1))
+    settling = asyncio.create_task(manager.settle(60.0))
+    clock = asyncio.get_running_loop().time
+    began = clock()
+    async with asyncio.timeout(HANG_GUARD_S):
+        while polls < 3:
+            await asyncio.sleep(0)
+    assert clock() - began >= 0.1  # two pauses of DENY_POLL_S: it sleeps, never spins
+    assert not settling.done()
+    driver.cards.append("agent-card")
+    async with asyncio.timeout(HANG_GUARD_S):
+        while not driver.answers:
+            await asyncio.sleep(0.005)
+    assert driver.answers == [("agent-card", PermissionAnswer(allow=False))]
+    assert not settling.done()
+    emits[0](BackgroundChanged(agents=0))
+    await asyncio.wait_for(settling, HANG_GUARD_S)
+    assert "close" not in driver.calls
+
+
+async def test_settle_does_not_wait_for_a_background_command(tmp_path: Path) -> None:
+    manager, _, emits = with_cards(tmp_path)
+    actor = manager.create(SID)
+    assert await actor.start()
+    shell = BackgroundShell(
+        block_id="toolu_01", description="npm run dev", started_at="2026-12-07T09:14:03.120Z"
+    )
+    emits[0](BackgroundChanged(agents=0, shells=(shell,)))
+    # Shorter than the grace: a settle that waited for the command would run into the guard.
+    await asyncio.wait_for(manager.settle(HANG_GUARD_S * 10), HANG_GUARD_S)
+    await actor.close()
+
+
+async def test_waiting_is_an_open_card_on_the_live_driver(tmp_path: Path) -> None:
+    manager, driver, _ = with_cards(tmp_path)
+    actor = manager.create(SID)
+    assert actor.waiting is False  # no process yet
+    assert await actor.start()
+    assert actor.waiting is False  # a process, and no card open
+    driver.cards.append("card")
+    assert actor.waiting is True
+    assert actor.respond("card", PermissionAnswer(allow=True))
+    assert actor.waiting is False  # answered
+    driver.cards.append("left-open")
+    await actor.close()
+    assert actor.waiting is False  # the process went with the close
+
+
+async def test_a_window_back_after_close_all_reopens_the_chat_afresh(tmp_path: Path) -> None:
+    drivers = Drivers()
+    manager = gated(tmp_path, drivers)
+    actor = manager.create(SID)
+    assert await actor.start()
+    await manager.close_all()
+    assert manager.get(SID) is None
+    reopened = manager.open(SID)
+    assert reopened is not actor
+    assert await reopened.start()
+    await manager.close_all()
 
 
 async def test_close_all_gives_up_on_a_session_that_will_not_close(
@@ -2023,9 +2238,6 @@ async def test_close_all_denies_open_cards_even_when_nobody_settled_first(
     await manager.close_all()
     assert [answer for _, answer in driver.answers] == [PermissionAnswer(allow=False)]
     assert driver.calls[-1] == "close"
-
-
-# --- recorded choices ---------------------------------------------------------------------
 
 
 def approval_runner(manager: SessionManager) -> ApprovalRunner:
@@ -2153,7 +2365,7 @@ async def test_process_exit_between_record_and_callback_is_not_delivered_stale_r
             await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
         assert entered.is_set()  # mark_delivering ran; a skip here would hang the wait above
         spawner.children[-1].process.exit(1)  # claude exits while mark_delivering is running
-        await seen.until("request.cancelled")  # the exited process withdrew the card
+        await seen.until("request.cancelled")
     finally:
         release.set()
         ApprovalService.mark_delivering = original  # type: ignore[method-assign]
@@ -2248,9 +2460,6 @@ def test_manager_forms_with_a_known_origin_read_no_store(
         manager.attach_prepared(other)
     manager.fork(FORK, other)
     assert reads == [other, FORK]
-
-
-# --- the app MCP config resolver ------------------------------------------------------------------
 
 
 def mcp_manager(
@@ -2358,8 +2567,6 @@ async def test_an_ordinary_session_never_resolves_an_mcp_config(tmp_path: Path) 
     await actor.close()
 
 
-# --- a profile start's own facts ------------------------------------------------------------------
-
 FACTS = StartFacts(version="2.1.304", mode="plan", models=("default",), mcp_servers=("viki_echo",))
 
 
@@ -2460,3 +2667,170 @@ async def test_a_runtime_lost_during_the_facts_read_is_closed_and_never_hooked(
     assert hooked == [] and driver.calls == ["open", "opened", "facts", "close"]
     assert not actor.live and actor.started is None
     assert seen.types == (["error"] if terminal_event else [])
+
+
+# --- a start, and what belongs to the process that ended
+
+
+async def test_a_failed_effort_save_does_not_end_a_process_that_is_still_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drivers = Drivers(gate_first=True)
+    actor = gated(tmp_path, drivers).create(SID)
+
+    async def accept() -> str:
+        return "hello"
+
+    async def intent() -> None:
+        return None
+
+    sending = asyncio.create_task(
+        actor.send_command(
+            expected_generation=actor.generation, accept=accept, dispatch_intent=intent
+        )
+    )
+    await asyncio.wait_for(drivers.created.wait(), HANG_GUARD_S)
+    driver = drivers.made[0][0]
+    await asyncio.wait_for(driver.opening.wait(), HANG_GUARD_S)
+    with monkeypatch.context() as patch:
+        patch.setattr(AppState, "remember", unavailable_state)
+        assert actor.set_effort("high") is False
+    driver.release.set()
+    result = await asyncio.wait_for(sending, HANG_GUARD_S)
+    assert result == CommandDispatchResult("unknown", "native_unconfirmed")
+    assert actor.live and driver.calls == ["open", "opened", "send hello"]
+
+
+async def test_a_compaction_ends_with_its_process(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.send("/compact")
+    first, _launch, _prefs, emit = drivers.made[0]
+    emit(Status(state="compacting"))
+    assert actor.recovery(None, 0)[0]["data"]["state"]["compacting"] is True
+    first.alive = False
+    emit(TurnDone(status="error", usage=Usage()))
+    emit(Error(code="crashed", message="synthetic loss", recoverable=True))
+    assert not actor.live
+    assert actor.recovery(None, 0)[0]["data"]["state"]["compacting"] is False
+
+
+def shown_state(actor: SessionActor) -> dict[str, Any]:
+    """The state a window that connects now is given."""
+    return actor.recovery(None, 0)[0]["data"]["state"]
+
+
+async def test_a_picked_effort_is_kept_until_a_process_starts_with_it(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.start()
+    assert actor.started is not None
+    emit = drivers.made[0][3]
+    emit(Status(state="compacting"))
+    seen = watch(actor)
+    assert actor.set_effort("max")
+    assert seen.envelopes == []  # the receipt answers the window that picked
+    emit(replace(actor.started, model="opus"))  # a model switch announces the same process again
+    assert shown_state(actor)["next_effort"] == "max" and shown_state(actor)["compacting"] is True
+    assert await actor.send("hello")
+    assert drivers.made[1][2].effort == "max" and shown_state(actor)["next_effort"] == ""
+    await actor.close()
+
+
+async def test_a_picked_effort_can_be_taken_back(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.start()
+    assert actor.set_effort("max") and shown_state(actor)["next_effort"] == "max"
+    assert actor.set_effort("low") and shown_state(actor)["next_effort"] == ""  # low is what runs
+    assert await actor.send("hello")
+    assert len(drivers.made) == 1  # nothing to apply, so a background command goes on
+    await actor.close()
+
+
+async def test_a_failed_effort_save_keeps_the_earlier_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor = gated(tmp_path, Drivers()).create(SID)
+    assert await actor.start()
+    assert actor.set_effort("high")
+    seen = watch(actor)
+    with monkeypatch.context() as patch:
+        patch.setattr(AppState, "remember", unavailable_state)
+        assert not actor.set_effort("max")
+    assert seen.types == ["error"] and shown_state(actor)["next_effort"] == "high"
+    await actor.close()
+
+
+async def test_an_effort_saved_without_a_process_is_told(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.send("hello")
+    first, _launch, _prefs, emit = drivers.made[0]
+    first.alive = False
+    emit(Error(code="crashed", message="synthetic loss", recoverable=True))
+    assert not actor.live
+    assert actor.set_effort("max") and shown_state(actor)["next_effort"] == "max"
+    assert await actor.send("again")
+    assert drivers.made[1][2].effort == "max" and shown_state(actor)["next_effort"] == ""
+    await actor.close()
+
+
+async def test_a_model_saved_without_a_process_is_reported(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.send("hello")
+    first, _launch, _prefs, emit = drivers.made[0]
+    first.alive = False
+    emit(Error(code="crashed", message="synthetic loss", recoverable=True))
+    seen = watch(actor)
+    await actor.set_model("opus")
+    assert [(e["type"], e["data"].get("model")) for e in seen] == [("status", "opus")]
+    assert actor.recovery(None, 0)[0]["data"]["state"]["info"]["model"] == "opus"
+
+
+async def test_a_refused_start_leaves_the_history_open_to_a_terminal(tmp_path: Path) -> None:
+    class Refusing(GatedDriver):
+        async def open(self) -> SessionStarted:
+            raise StartError("not_logged_in", "Sign in.")
+
+    actor = gated(tmp_path, Refusing()).open(SID, profile=False)
+    assert await actor.start() is False
+    assert actor.since is None
+
+
+async def test_a_start_waits_for_a_store_that_is_busy_for_a_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    real, loop_thread = AppState.launch_prefs, threading.get_ident()
+
+    def busy_on_the_loop(self: AppState, session_id: str) -> Prefs:
+        if threading.get_ident() == loop_thread:
+            raise StateError("busy")
+        return real(self, session_id)
+
+    monkeypatch.setattr(AppState, "launch_prefs", busy_on_the_loop)
+    assert await actor.send("hello")
+    assert drivers.made[0][0].calls == ["open", "opened", "send hello"]
+
+
+def test_a_drivers_plan_readings_name_the_extra_account_it_runs_on(tmp_path: Path) -> None:
+    manager = _gate_manager(tmp_path, cli=("claude.exe",), readiness=_readiness())
+    seen: list[tuple[dict[str, object], str | None]] = []
+
+    def observe(reading: dict[str, object], home: str | None = None) -> None:
+        seen.append((reading, home))
+
+    manager.bind_limits(observe)
+    work = str(tmp_path / "work")
+    for home in (None, work):
+        driver = manager._claude_driver(
+            Launch(SID, claude_config_dir=home), Prefs(), lambda _: None
+        )
+        assert isinstance(driver, ClaudeDriver)
+        report = driver._config.observe_limits
+        assert report is not None
+        report({"status": "allowed"})
+    assert [home for _reading, home in seen] == [None, work]

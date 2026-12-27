@@ -20,8 +20,9 @@ from datetime import datetime
 from typing import Any, cast
 
 from viki_agent.app import handover_words as words
-from viki_agent.app.codex_login import CodexLogin
-from viki_agent.code.handovers import HandoverRefused, Handovers, HandoverView
+from viki_agent.app.codex_login import CodexLimits, CodexLogin
+from viki_agent.code.handovers import MAX_MOVED, HandoverRefused, Handovers, HandoverView
+from viki_agent.code.worker_chats import Role
 from viki_agent.conversations.handovers import handed_over, parse_number
 from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, Ask
 from viki_agent.drivers.provider import AgentProvider
@@ -48,8 +49,9 @@ class AgentFacts:
     resets_at: int | None = None  # epoch seconds, when the limit's end is known
 
 
-# What the app knows of one agent: at once, or after a fresh check when asked for one.
-AgentCheck = Callable[[bool], Awaitable[AgentFacts]]
+# What the app knows of one agent for the chat of that id, which may give its account: at once, or
+# after a fresh check when asked for one.
+AgentCheck = Callable[[str, bool], Awaitable[AgentFacts]]
 
 
 def claude_limit(reading: Mapping[str, object] | None) -> int | None:
@@ -64,12 +66,14 @@ def claude_limit(reading: Mapping[str, object] | None) -> int | None:
     return until if until is not None and until > time.time() else None
 
 
-async def codex_facts(login: CodexLogin, fresh: bool) -> AgentFacts:
+async def codex_facts(login: CodexLogin, _session_id: str, fresh: bool) -> AgentFacts:
     if fresh:
         status, limits = await asyncio.gather(login.status(), login.limits())
     else:
         status, limits = login.known or await login.status(), login.known_limits
-    windows = (limits.five_hour_limit, limits.weekly_limit) if limits is not None else ()
+    windows = (
+        (limits.five_hour_limit, limits.weekly_limit) if isinstance(limits, CodexLimits) else ()
+    )
     ends = [
         window.resets_at
         for window in windows
@@ -143,7 +147,9 @@ class HandoverTools:
         tools: tuple[AppTool, ...] = ()
         try:
             if await asyncio.to_thread(self._setting) != "off":
-                offers = await asyncio.gather(*(self._offer(agent) for agent in self.agents))
+                offers = await asyncio.gather(
+                    *(self._offer(session_id, agent) for agent in self.agents)
+                )
                 ready = [offer for offer in offers if offer is not None]
                 tools = words.tools(ready) if ready else ()
             if not tools:
@@ -161,10 +167,10 @@ class HandoverTools:
             return None
         return ChatTools(self, session_id, agent, tools)
 
-    async def _offer(self, agent: AgentProvider) -> words.AgentOffer | None:
+    async def _offer(self, session_id: str, agent: AgentProvider) -> words.AgentOffer | None:
         try:
             async with asyncio.timeout(REFRESH_S):
-                facts = await self.agents[agent](False)
+                facts = await self.agents[agent](session_id, False)
         except TimeoutError:
             return None
         if not facts.ready:
@@ -210,23 +216,38 @@ class ChatTools:
         try:
             if agent is None:
                 raise _Refused("agent_not_ready")
-            task = self._task(call)
-            facts = await self._ready(agent)
-            must_ask = await self._app.handovers.check(self._session_id, agent=agent, task=task)
+            named_role = call.arguments.get("role")
+            role: Role = "review" if named_role == "review" else _role(named_role, "work")
             title = call.arguments.get("title")
             title = title if isinstance(title, str) else ""
+            task = self._task(call, role, title)
+            facts = await self._ready(agent)
+            must_ask = await self._app.handovers.check(
+                self._session_id, agent=agent, task=task, role=role
+            )
             if must_ask and len(call.arguments["task"]) + len(title) > MAX_CARD_CHARS:
                 raise _Refused("too_long")
             model = _choice(call.arguments.get("model"), facts.models)
             effort = _choice(call.arguments.get("effort"), facts.efforts)
             if must_ask:
                 card = words.start_card(
-                    name, title, call.arguments["task"], model or "", effort or ""
+                    name,
+                    title,
+                    call.arguments["task"],
+                    model or "",
+                    effort or "",
+                    review=role == "review",
                 )
                 if not await ask(card):
                     raise _Refused("declined")
             view = await self._app.handovers.start(
-                self._session_id, call.call_id, agent=agent, task=task, model=model, effort=effort
+                self._session_id,
+                call.call_id,
+                agent=agent,
+                task=task,
+                model=model,
+                effort=effort,
+                role=role,
             )
         except (HandoverRefused, _Refused) as exc:
             return _refusal(exc, "start", agent=name)
@@ -240,7 +261,8 @@ class ChatTools:
             name = provider(before.agent).name
             if before.state in _OPEN:
                 raise _Refused("busy")
-            task = self._task(call)
+            _role(call.arguments.get("role"), before.role)
+            task = self._task(call, before.role)
             await self._ready(before.agent)
             view = await self._app.handovers.follow_up(self._session_id, call.call_id, number, task)
         except (HandoverRefused, _Refused) as exc:
@@ -265,12 +287,31 @@ class ChatTools:
             _entry(view, cut, more=len(cut) < len(text))
             for (view, text), cut in zip(found, shown, strict=True)
         ]
+        for (view, _text), entry in zip(found, entries, strict=True):
+            if view.role == "review" and view.copied_at and view.state not in _OPEN:
+                entry["copy"] = await self._copy(view)
         body: dict[str, Any] = {"handovers": entries}
         if any(view.state in _OPEN for view, _text in found):
             body["why"] = words.WHY_USER_WROTE
         if any(shown):
             body["note"] = words.NOTE
         return _json(body)
+
+    async def _copy(self, view: HandoverView) -> dict[str, Any]:
+        """What the copy a review read holds against the folder now. When that can't be told,
+        the count taken when the review ended stands in; with neither, nothing is claimed."""
+        copy: dict[str, Any] = {"made_at": view.copied_at}
+        names = await self._app.handovers.moved(self._session_id, view.number)
+        if names is None and view.moved is None:
+            return copy
+        ended = view.moved or 0
+        count = ended if names is None else len(names)
+        if count == MAX_MOVED:  # there may be more than are named
+            count = max(count, ended)
+        copy |= {"changed_since": names or [], "changed_count": count}
+        if count:
+            copy["note"] = words.OLDER_STATE
+        return copy
 
     async def _stop(self, named: object) -> AppToolAnswer:
         try:
@@ -279,15 +320,15 @@ class ChatTools:
             return _refusal(exc, "stop", handover=_short(named))
         return _json({"handover": f"h{view.number}", "agent": view.agent, "state": view.state})
 
-    def _task(self, call: AppToolCall) -> str:
+    def _task(self, call: AppToolCall, role: Role, title: str = "") -> str:
         task = call.arguments.get("task")
         if not isinstance(task, str) or not task.strip():
             raise _Refused("too_long")
-        return handed_over(task, self._agent)
+        return handed_over(task, self._agent, title, review=role == "review")
 
     async def _ready(self, agent: AgentProvider) -> AgentFacts:
         check = self._app.agents.get(agent)
-        facts = AgentFacts() if check is None else await check(True)
+        facts = AgentFacts() if check is None else await check(self._session_id, True)
         if not facts.ready:
             raise _Refused("agent_not_ready")
         if facts.limited:
@@ -304,6 +345,14 @@ class ChatTools:
                 "next": words.next_step(provider(view.agent).name),
             }
         )
+
+
+def _role(value: object, usual: Role) -> Role:
+    """`usual` when the call names none. Any other word is refused: read as "work" it would let the
+    other agent change what the asking agent wanted only checked."""
+    if value is None or value == "" or value == usual:
+        return usual
+    raise _Refused("wrong_role")
 
 
 def _known(value: object) -> int:

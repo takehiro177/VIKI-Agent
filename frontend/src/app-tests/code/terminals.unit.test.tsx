@@ -94,6 +94,7 @@ const terminalStreams: TerminalStreams = {
   attach: () => () => {},
   input: () => {},
   resize: () => {},
+  claim: () => {},
 };
 
 function organization(): SessionMetadataApi {

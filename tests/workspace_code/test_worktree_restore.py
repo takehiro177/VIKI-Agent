@@ -7,11 +7,12 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import uuid
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -35,12 +36,14 @@ from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
     needs_git,
 )
+from viki_agent import winproc
 from viki_agent.code import worktree_archive, worktrees
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.session_roots import MSG_WORKTREE_UNAVAILABLE
 from viki_agent.code.worktree_archive import PREFIX
 from viki_agent.code.worktrees import (
     MAX_WORKTREES,
+    Removal,
     Worktree,
     WorktreeError,
     WorktreeService,
@@ -112,6 +115,19 @@ async def _swept(rig: Rig, *, remote: bool = False, chat: bool = False) -> tuple
     return worktree, status
 
 
+def _dated_again(rig: Rig, worktree_id: str, moment: datetime) -> None:
+    """The row's archive, the same work, made at `moment`."""
+    oid = _archive(rig, worktree_id)
+    parents = _git(rig.repo, "rev-parse", f"{oid}^1", f"{oid}^2").split()
+    done = winproc.run(
+        ["git", "commit-tree", "-p", parents[0], "-p", parents[1], "-m", "x", f"{oid}^{{tree}}"],
+        cwd=rig.repo,
+        env={**os.environ, "GIT_COMMITTER_DATE": f"{int(moment.timestamp())} +0000"},
+    )
+    assert done.returncode == 0, done.stderr
+    _git(rig.repo, "update-ref", PREFIX + worktree_id, done.stdout.strip())
+
+
 def _scene(rig: Rig, worktree: Worktree) -> tuple[object, ...]:
     """What a refused restore leaves as it found it: the row's state, every ref with its commit,
     the worktrees Git lists, and what sits at the tree's path."""
@@ -124,16 +140,13 @@ def _scene(rig: Rig, worktree: Worktree) -> tuple[object, ...]:
     )
 
 
-# ---- restore ---------------------------------------------------------------------------
-
-
 @needs_git
 async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     worktree, status = await _swept(rig, chat=True)
     tree = Path(worktree.path)
     archive = _archive(rig, worktree.worktree_id)
-    assert BRANCH in _branches(rig)  # an archive keeps its branch
+    assert BRANCH in _branches(rig)
     _git(rig.repo, "branch", "-q", "-D", BRANCH)  # gone by hand: the restore makes it again
     assert await _start_refusal(rig) == MSG_WORKTREE_UNAVAILABLE
     assert "restore it from its project's Worktrees tab in Projects" in MSG_WORKTREE_UNAVAILABLE
@@ -153,7 +166,7 @@ async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path:
     _git(rig.repo, "config", "--unset", "core.hooksPath")
     assert replace(restored, updated_at=worktree.updated_at) == worktree
     assert rig.state(worktree.worktree_id) == "ready"
-    assert _status(tree) == status  # on its branch at the archived HEAD, every change back
+    assert _status(tree) == status
     assert _git(tree, "show", ":a.txt") == "staged\n"
     assert (tree / "a.txt").read_bytes() == b"unstaged\n"
     assert (tree / "c.txt").read_bytes() == b"added\n"
@@ -164,7 +177,7 @@ async def test_a_swept_dirty_tree_comes_back_at_its_path_on_its_branch(tmp_path:
     assert head == worktree.base_oid
     assert _archive(rig, worktree.worktree_id) == ""
     assert rig.service.archives(rig.workspace_id) == []
-    assert await rig.roots.resolve(SESSION) == tree  # its chat starts again
+    assert await rig.roots.resolve(SESSION) == tree
 
 
 @needs_git
@@ -191,7 +204,7 @@ async def test_an_area_replaced_by_a_link_refuses_before_any_write(tmp_path: Pat
     worktree, _ = await _swept(rig)
     outside = tmp_path / "outside"
     outside.mkdir()
-    rig.area.rmdir()  # emptied by the sweep
+    rig.area.rmdir()
     if sys.platform == "win32":
         make_junction(rig.area, outside)
     else:
@@ -339,7 +352,7 @@ async def test_past_the_worktree_limit_the_row_stays_removed(tmp_path: Path) -> 
     assert await _refusal(rig, worktree.worktree_id) == "worktree_limit"
 
     assert _scene(rig, worktree) == before
-    assert rig.store.get_worktree(worktree.worktree_id) == row  # not even its stamp moved
+    assert rig.store.get_worktree(worktree.worktree_id) == row
 
 
 @needs_git
@@ -401,58 +414,149 @@ async def test_a_refused_add_puts_the_row_back_and_changes_nothing(
     [worktree_archive.ArchiveError("git_failed"), OSError("no private folder")],
     ids=["archive-error", "os-error"],
 )
-async def test_a_failure_after_the_add_keeps_the_tree_and_the_archive(
+async def test_a_failure_after_the_add_takes_the_tree_back_and_offers_the_archive_again(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     failure: Exception,
 ) -> None:
     rig = _rig(tmp_path)
-    worktree, _ = await _swept(rig)
-    archive = _archive(rig, worktree.worktree_id)
+    worktree, status = await _swept(rig)
+    before = _scene(rig, worktree)
+    real = worktree_archive.restore_files
 
     def failing(git: CodeGit, tree: Path, oid: str) -> None:
+        real(git, tree, oid)
+        (tree / "a.txt").unlink()  # part way: some files are there, some are not
         raise failure
 
-    monkeypatch.setattr(worktree_archive, "restore_files", failing)
-    caplog.set_level(logging.WARNING)
+    with monkeypatch.context() as patch:
+        patch.setattr(worktree_archive, "restore_files", failing)
+        caplog.set_level(logging.WARNING)
+        assert await _refusal(rig, worktree.worktree_id) == "git_failed"
 
-    assert await _refusal(rig, worktree.worktree_id) == "git_failed"
-
-    assert rig.state(worktree.worktree_id) == "kept"  # never `ready`: no sweep archives it
-    assert _archive(rig, worktree.worktree_id) == archive
-    assert root_key(worktree.path) in rig.listed()
-    assert f"restore kept a partial tree ({type(failure).__name__})" in caplog.text
+    assert _scene(rig, worktree) == before
+    assert rig.state(worktree.worktree_id) == "removed"
+    assert not os.path.lexists(rig.area / f".trash-{worktree.worktree_id}")
+    assert [found.worktree_id for found in rig.service.archives(rig.workspace_id)] == [
+        worktree.worktree_id
+    ]
+    assert f"restore stopped part way ({type(failure).__name__})" in caplog.text
     for secret in (worktree.path, worktree.worktree_id, BRANCH, str(tmp_path)):
         assert secret not in caplog.text
+    await _restore(rig, worktree.worktree_id)
+    assert _status(Path(worktree.path)) == status
+
+
+@needs_git
+@pytest.mark.parametrize(("refusals", "settled"), [(1, "removed"), (99, "kept")])
+async def test_a_failed_restore_whose_folder_is_open_is_taken_back_once_it_can_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusals: int, settled: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree, _ = await _swept(rig)
+    archive = _archive(rig, worktree.worktree_id)
+    real = os.rename
+    left = [refusals]
+
+    def rename(source: str | Path, target: str | Path) -> None:
+        if Path(source) == Path(worktree.path) and left[0] > 0:
+            left[0] -= 1
+            raise PermissionError
+        real(source, target)
+
+    def failing(git: CodeGit, tree: Path, oid: str) -> None:
+        raise worktree_archive.ArchiveError("git_failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", rename)
+        patch.setattr(worktrees, "_pause", lambda _seconds: None)
+        patch.setattr(worktree_archive, "restore_files", failing)
+        assert await _refusal(rig, worktree.worktree_id) == "git_failed"
+
+    assert rig.state(worktree.worktree_id) == settled
+    assert _archive(rig, worktree.worktree_id) == archive
+    if settled == "kept":  # the owner's Remove names the archive, not the files it lacks
+        assert (await _remove(rig, worktree.worktree_id)).reason == "has_archive"
+
+
+async def _half_restored(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[Worktree, str]:
+    """A tree whose restore the process stopped after the add, before any file was written, as the
+    next launch leaves it; and the status it had when it was archived."""
+    worktree, status = await _swept(rig)
+    with monkeypatch.context() as patch:
+        patch.setattr(worktree_archive, "restore_files", _crash)
+        with pytest.raises(_Crash):
+            await _restore(rig, worktree.worktree_id)
+    await rig.service.recover()
+    assert rig.state(worktree.worktree_id) == "kept"
+    return worktree, status
+
+
+async def _remove(rig: Rig, worktree_id: str) -> Removal:
+    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
+    return await rig.service.remove(
+        worktree_id, workspace.policy_revision, workspace.root.physical_id
+    )
+
+
+@needs_git
+async def test_a_remove_cut_short_never_drops_the_archive_of_a_half_restored_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The launch cannot tell this from a cleanup cut short after it saved the archive, except
+    that here the archive holds work the tree does not."""
+    rig = _rig(tmp_path)
+    worktree, _ = await _half_restored(rig, monkeypatch)
+    archive = _archive(rig, worktree.worktree_id)
+    rig.store.update_worktree_state(worktree.worktree_id, "kept", "removing", now_iso())
+
+    await rig.service.recover()
+
+    assert rig.state(worktree.worktree_id) == "kept"
+    assert _archive(rig, worktree.worktree_id) == archive
+
+
+@needs_git
+async def test_deleting_a_half_restored_folder_and_removing_it_offers_the_archive_for_30_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the refused Remove tells the user to do; an archive already past its 30 days by then
+    is not dropped by the next sweep."""
+    clock = [NOW]
+    rig = _rig(tmp_path, now=lambda: clock[0])
+    worktree, status = await _half_restored(rig, monkeypatch)
+    refused = await _remove(rig, worktree.worktree_id)
+    assert (refused.outcome, refused.reason) == ("kept", "has_archive")
+    shutil.rmtree(worktree.path)
+
+    assert (await _remove(rig, worktree.worktree_id)).outcome == "removed"
+    row = rig.store.get_worktree(worktree.worktree_id)
+    assert row is not None
+    settled = datetime.fromisoformat(row["updated_at"])
+    _dated_again(rig, worktree.worktree_id, settled - timedelta(days=40))
+    clock[0] = settled + timedelta(days=29)
+    await rig.service.sweep()
+    await _restore(rig, worktree.worktree_id)
+
+    assert _status(Path(worktree.path)) == status
 
 
 @needs_git
 async def test_removing_a_half_restored_tree_keeps_it_kept_and_a_sweep_leaves_its_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Remove of the tree a failed restore left (no index yet, so every file reads as deleted)
+    """A Remove of the tree a restore cut short left (no index yet, so every file reads as deleted)
     keeps it `kept`, never `ready`, so no later sweep archives that broken tree over the
     archive that holds its changes."""
     rig = _rig(tmp_path)
-    worktree, _ = await _swept(rig)
+    worktree, _ = await _half_restored(rig, monkeypatch)
     archive = _archive(rig, worktree.worktree_id)
     tree = Path(worktree.path)
 
-    def failing(git: CodeGit, path: Path, oid: str) -> None:
-        raise worktree_archive.ArchiveError("git_failed")  # a smudge filter missing, a timeout
+    removal = await _remove(rig, worktree.worktree_id)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(worktree_archive, "restore_files", failing)
-        assert await _refusal(rig, worktree.worktree_id) == "git_failed"
-    assert rig.state(worktree.worktree_id) == "kept"
-    workspace = rig.workspaces.get(rig.workspace_id, kind="code")
-
-    removal = await rig.service.remove(
-        worktree.worktree_id, workspace.policy_revision, workspace.root.physical_id
-    )
-
-    assert (removal.outcome, removal.reason, removal.worktree.state) == ("kept", "dirty", "kept")
+    assert (removal.outcome, removal.reason) == ("kept", "has_archive")
     assert rig.state(worktree.worktree_id) == "kept"
     stamp = PAST.timestamp()  # idle past its tier, so a `ready` row would be archived again
     _stamp_tree(tree, stamp)
@@ -513,7 +617,7 @@ async def test_a_row_outside_the_current_area_refuses_before_any_write(tmp_path:
 
     assert refused.value.code == "unavailable"
     assert _scene(rig, worktree) == before
-    assert rig.store.get_worktree(worktree.worktree_id) == row  # not even its stamp moved
+    assert rig.store.get_worktree(worktree.worktree_id) == row
     assert not os.path.lexists(moved)
 
 
@@ -597,8 +701,8 @@ async def _restored_work(rig: Rig, worktree: Worktree) -> str:
 @pytest.mark.parametrize(
     ("step", "settled"),
     [
-        ("before-the-archive", "kept"),
-        ("after-the-archive", "kept"),
+        ("before-the-archive", "ready"),
+        ("after-the-archive", "ready"),
         ("during-worktree-remove", "removed"),
         ("before-the-verdict", "removed"),
         ("before-the-trash-delete", "removed"),
@@ -608,27 +712,43 @@ async def test_an_archive_verdict_cut_short_at_any_step_leaves_the_work_findable
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, settled: str
 ) -> None:
     """The next launch settles the row, and the sweep after it purges only what holds no work:
-    a tree never renamed stays in place, `kept` (its archive, if saved, kept with it); once the
-    tree was renamed aside the work is in the archive, so the row settles `removed` (a path Git
-    still lists is unregistered first) and the archive is listed and restorable."""
+    a tree never renamed is `ready` again (its archive, if saved, dropped: the tree still holds
+    all of it), so the sweep archives it as if nothing had happened; once the tree was renamed
+    aside the work is in the archive, so the row settles `removed` (a path Git still lists is
+    unregistered first). Either way the archive is then listed and restorable."""
     rig = _rig(tmp_path)
     worktree = await _crash_at(rig, monkeypatch, step)
     wid = worktree.worktree_id
     tree = Path(worktree.path)
 
-    await rig.service.recover()  # the next launch
+    await rig.service.recover()
     assert rig.state(wid) == settled
-    await rig.service.sweep()  # the next round's purge and retention
-
-    assert rig.state(wid) == settled
-    assert not os.path.lexists(tree.parent / f".trash-{wid}") or settled == "kept"
-    if settled == "kept":
+    if settled == "ready":
         assert (tree / "a.txt").read_text(encoding="utf-8") == WORK
         assert root_key(worktree.path) in rig.listed()
-        assert (_archive(rig, wid) != "") == (step == "after-the-archive")
-    else:
-        assert root_key(worktree.path) not in rig.listed()
-        assert await _restored_work(rig, worktree) == WORK
+        assert _archive(rig, wid) == ""
+    await rig.service.sweep()  # the next round's purge, act and retention
+
+    assert rig.state(wid) == "removed"
+    assert not os.path.lexists(tree.parent / f".trash-{wid}")
+    assert root_key(worktree.path) not in rig.listed()
+    assert await _restored_work(rig, worktree) == WORK
+
+
+@needs_git
+async def test_a_cut_short_cleanup_keeps_its_archive_when_the_tree_lost_work_since(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await _crash_at(rig, monkeypatch, "after-the-archive")
+    archive = _archive(rig, worktree.worktree_id)
+    _git(Path(worktree.path), "checkout", "--", "a.txt")
+
+    await rig.service.recover()
+
+    assert rig.state(worktree.worktree_id) == "kept"
+    assert _archive(rig, worktree.worktree_id) == archive != ""
+    assert rig.service.archived_ids({rig.workspace_id}) == {worktree.worktree_id}
 
 
 @needs_git
@@ -664,9 +784,6 @@ async def test_a_crash_during_worktree_remove_that_git_still_refuses_keeps_the_r
 
     assert (removal.outcome, rig.state(wid)) == ("removed", "removed")
     assert await _restored_work(rig, worktree) == WORK
-
-
-# ---- archives --------------------------------------------------------------------------
 
 
 @needs_git

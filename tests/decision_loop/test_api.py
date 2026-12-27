@@ -44,6 +44,7 @@ from tests.decision_loop.test_service import (
     check_item,
     filed,
     filed_episode,
+    key_of,
     label,
     observation,
     pretty,
@@ -78,7 +79,7 @@ FOREIGN = "https://evil.invalid"
 JSON_TYPE = {"Content-Type": "application/json"}
 CAPACITY = 4  # requests served at once
 ID = "00000000-0000-4000-8000-0000000000e1"
-ITEM = item_key("tasks_due", TASKS, "Repot the basil")
+ITEM = key_of("Repot the basil")
 
 PRESENCE: dict[str, Any] = {
     "window": WINDOW,
@@ -201,7 +202,6 @@ HEARD: dict[str, tuple[str, tuple[object, ...]]] = {
     "POST data/delete": ("delete", (wire.parse_data_query(DATA_DELETE, delete=True),)),
 }
 
-# The listed codes, each with its status and fixed English message.
 STATUS = {
     "invalid_request": 400,
     "unknown_item": 404,
@@ -440,9 +440,6 @@ async def chunks(content: bytes) -> AsyncIterator[bytes]:
         yield content[start : start + 1024]
 
 
-# ---- admission: the Bearer, then the Origin, then a permit -------------------------------------
-
-
 @pytest.mark.parametrize("case", ROUTES, ids=name)
 async def test_every_route_answers_401_without_the_bearer_whatever_its_origin(case: Case) -> None:
     method, path, body, _status = case
@@ -507,7 +504,7 @@ async def test_a_full_house_answers_busy_only_after_the_bearer_and_the_origin_pa
         gate.set()
         assert [response.status_code for response in await asyncio.gather(*held)] == [200] * 4
         assert not workers
-        answered(await call(client, "GET", "launcher"))  # every permit came back
+        answered(await call(client, "GET", "launcher"))
     assert [method for method, _args in stub.seen] == ["launcher"] * (CAPACITY + 1)
 
 
@@ -535,9 +532,6 @@ async def test_every_refusal_releases_its_permit() -> None:
                 assert (await call(client, "GET", "page")).status_code == status
         stub.error = None
         answered(await call(client, "GET", "page"))
-
-
-# ---- bodies, query strings and path ids --------------------------------------------------------
 
 
 @pytest.mark.parametrize("case", ROUTES, ids=name)
@@ -647,7 +641,7 @@ async def test_a_body_past_the_cap_of_a_route_without_parameters_is_413(case: Ca
 
 async def test_an_observe_body_naming_the_launchers_most_items_fits_its_cap() -> None:
     # The client observes the items the launcher lists, at most MAX_OPEN_ITEMS of them.
-    keys = [item_key("tasks_due", TASKS, f"Task {n}") for n in range(MAX_OPEN_ITEMS)]
+    keys = [key_of(f"Task {n}") for n in range(MAX_OPEN_ITEMS)]
     stub = Stub()
     async with opened(stub) as client:
         observed = await call(client, "POST", "observe", {"event": "opened", "item_keys": keys})
@@ -772,9 +766,6 @@ async def test_a_path_id_that_is_not_a_canonical_uuid_is_unknown(
     assert stub.seen == []
 
 
-# ---- the error map -----------------------------------------------------------------------------
-
-
 def test_the_error_map_covers_every_code_the_loop_raises() -> None:
     assert set(LOOP_ERROR_CODES) <= set(STATUS) == set(MESSAGES)
     assert set(MISSION_CODES) == set(MISSION_ERROR_CODES)
@@ -889,9 +880,6 @@ async def test_a_client_gone_mid_body_is_400() -> None:
     assert stub.seen == []
 
 
-# ---- the service behind the routes -------------------------------------------------------------
-
-
 async def test_every_route_awaits_its_service_method_on_the_event_loop() -> None:
     stub = Stub()
     async with opened(stub) as client:
@@ -935,7 +923,7 @@ async def test_data_routes_round_trip_over_the_real_service(rig: Rig) -> None:
 
 async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> None:
     examples = wire.example_views()
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     rig.observation = observation(task(SEEDLINGS), inbox=1)
     async with opened(rig.service) as client:
         view = answered(await call(client, "GET", "launcher"))
@@ -963,7 +951,8 @@ async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> N
         assert [(row["candidate"], row["feedback_source"]) for row in reports] == [
             ("unwatched", "page")
         ]
-        assert rig.store.review_seen_at(SCOPE) == WALL
+        stored = {row["name"]: row["value"] for row in rig.rows("decision_preferences")}
+        assert stored["review_seen"] == stamp(WALL)
         assert set(answered(await call(client, "GET", "page"))) == set(examples["page"])
 
         page = answered(await call(client, "POST", "key", {"key": KEY}))
@@ -973,7 +962,7 @@ async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> N
 
         rig.model.answers = dict(STRONG)
         rig.clock.advance(60)
-        answered(await call(client, "POST", "launcher/open"))  # the Decision model decides
+        answered(await call(client, "POST", "launcher/open"))
         calls = answered(await call(client, "GET", "calls"))
         assert set(calls) == set(examples["calls"]) and calls["calls"]
         detail = answered(await call(client, "GET", f"calls/{calls['calls'][0]['call_id']}"))
@@ -1021,7 +1010,7 @@ async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> N
 
 
 async def test_the_real_services_refusals_answer_their_codes(rig: Rig) -> None:
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     start = {"item_key": listed, "work": "prepare"}
     rig.observation = observation(task(SEEDLINGS))
     async with opened(rig.service) as client:
@@ -1043,7 +1032,7 @@ async def test_the_real_services_refusals_answer_their_codes(rig: Rig) -> None:
         assert busy == (429, refusal("busy"))
         answered(await call(client, "POST", "missions/stop"))
 
-        unknown = {**FEEDBACK, "item_key": item_key("tasks_due", TASKS, "Not a task")}
+        unknown = {**FEEDBACK, "item_key": key_of("Not a task")}
         assert await refused("POST", "feedback", unknown) == (404, refusal("unknown_item"))
         answered(await call(client, "POST", "feedback", {**FEEDBACK, "item_key": listed}))
         closed = await refused("POST", "feedback", {**FEEDBACK, "item_key": listed})
@@ -1208,9 +1197,6 @@ async def test_reset_learning_over_http(rig: Rig) -> None:
     refused_with(named, 400, refusal("invalid_request"))
 
 
-# ---- question wording proposals -------------------------------------------------
-
-
 async def test_a_full_japanese_proposal_fits_the_request_and_the_store(rig: Rig) -> None:
     def request(size: int) -> bytes:
         data = {"name": "news", "question": _sized(size, KANJI)}
@@ -1329,7 +1315,7 @@ async def test_proposal_routes_refuse_as_their_codes_say(rig: Rig) -> None:
         again = await refused("POST", path, reject)  # its revision moved with the rejection
         assert again == (409, refusal("not_applicable"))
         late = await refused("POST", path, {**approve, "revision": rejected["revision"]})
-        assert late == (409, refusal("not_applicable"))  # a rejected proposal is not approved
+        assert late == (409, refusal("not_applicable"))
     assert [(record.state, record.reason) for record in rig.engine.proposals.list(SCOPE)] == [
         ("rejected", "Too vague")
     ]
@@ -1362,9 +1348,6 @@ async def test_proposal_routes_approve_then_undo(rig: Rig) -> None:
     )
     assert rig.engine.proposals.wording(SCOPE) == ({}, playbook.PLAYBOOK_VERSION, None)
     assert rig.engine.wakes == ["change"] * 3
-
-
-# ---- vault-change proposals ------------------------------------------------------------
 
 
 async def test_change_route_approves_drafts_again_and_rejects(rig: Rig) -> None:
@@ -1445,14 +1428,11 @@ async def test_change_route_refuses_as_its_codes_say(rig: Rig) -> None:
     assert label(filed_episode(rig, TASKS))[:3] == ("wrong", None, "page")
 
 
-# ---- what no response holds -------------------------------------------------------------
-
-
 async def test_no_response_carries_the_key(
     rig: Rig, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = KEY.encode()
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     rig.observation = observation(task(SEEDLINGS))
     rig.model.answers = dict(STRONG)
     responses: list[httpx.Response] = []
@@ -1470,8 +1450,8 @@ async def test_no_response_carries_the_key(
                 return response
 
             answered(await kept("POST", "key", {"key": KEY}))
-            answered(await kept("POST", "launcher/open"))  # the Decision model decides
-            assert set(rig.model.keys) == {KEY}  # the key went to the model alone
+            answered(await kept("POST", "launcher/open"))
+            assert set(rig.model.keys) == {KEY}
             call_id = answered(await kept("GET", "calls"))["calls"][0]["call_id"]
             start = {"item_key": listed, "work": "prepare"}
             mission_id = answered(await kept("POST", "missions", start))["mission_id"]
@@ -1538,7 +1518,7 @@ async def test_no_response_names_a_model_id(rig: Rig) -> None:
     rig.model.answers = dict(STRONG)
     async with opened(rig.service) as client:
         answered(await call(client, "POST", "key", {"key": KEY}))
-        answered(await call(client, "POST", "launcher/open"))  # the Decision model decides
+        answered(await call(client, "POST", "launcher/open"))
         listed = answered(await call(client, "GET", "calls"))["calls"]
         responses = [await call(client, "GET", f"calls/{entry['call_id']}") for entry in listed]
         responses.append(await call(client, "POST", "test"))

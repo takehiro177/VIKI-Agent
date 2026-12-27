@@ -129,9 +129,6 @@ def _rows(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row["id"]: row for row in document["agents"]}
 
 
-# --- which install, and how it updates ----------------------------------------------------------
-
-
 def test_the_sdk_copy_is_never_the_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     name = "claude.exe" if sys.platform == "win32" else "claude"
     bundled = _exe(tmp_path / "sdk" / name)
@@ -222,9 +219,6 @@ async def test_no_claude_starts_while_readiness_refuses(
     await _finished(updates)
     assert "claude" not in rig.probes
     assert [argv[0] for argv, _cwd in rig.runs] == [str(rig.codex)]
-
-
-# --- a run --------------------------------------------------------------------------------------
 
 
 async def test_one_click_runs_claude_then_codex(rig: Rig) -> None:
@@ -365,8 +359,6 @@ async def test_concurrent_reads_share_one_probe(rig: Rig) -> None:
     assert sorted(rig.probes) == ["claude", "codex"]
 
 
-# --- process end --------------------------------------------------------------------------------
-
 _GRANDCHILD = (
     "import subprocess, sys; print('done', flush=True);"
     "subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)'])"
@@ -431,9 +423,6 @@ async def test_close_waits_for_an_updater_about_to_finish(rig: Rig) -> None:
     assert len(rig.runs) == 1  # and Codex is not started while VIKI closes
 
 
-# --- environment and output ---------------------------------------------------------------------
-
-
 async def test_codex_gets_its_own_home_and_the_system_tools_first(
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -473,9 +462,6 @@ def test_output_is_bounded() -> None:
     lines = cli_updates._shown("\n".join(f"line {n}" for n in range(50))).split("\n")
     assert lines == [f"line {n}" for n in range(30, 50)]
     assert len(cli_updates._shown("word " * 5000)) <= 2000
-
-
-# --- the latest release -------------------------------------------------------------------------
 
 
 async def test_latest_is_looked_up_hourly_and_only_while_allowed(rig: Rig) -> None:
@@ -536,7 +522,7 @@ async def test_a_slow_failing_or_odd_lookup_changes_nothing_else(rig: Rig) -> No
     plain = await rig.updates().status()
     assert await updates.status() == plain
     assert await updates.status() == plain
-    assert calls == 2  # a failure is remembered too
+    assert calls == 2
     assert await rig.updates(fetch=broken, check_latest=lambda: True).status() == plain
 
 
@@ -562,9 +548,6 @@ async def test_the_registry_read_is_bounded_and_follows_nothing() -> None:
     url = "https://registry.npmjs.org/-/package/@openai/codex/dist-tags"
     assert [str(request.url) for request in seen] == [url] * 4
     assert not {"authorization", "cookie"} & set(seen[0].headers)
-
-
-# --- the routes ---------------------------------------------------------------------------------
 
 
 @pytest.fixture

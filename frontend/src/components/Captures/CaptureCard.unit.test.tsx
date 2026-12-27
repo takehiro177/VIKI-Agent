@@ -61,9 +61,11 @@ describe("CaptureCard: header", () => {
     expect(screen.queryByText(/^Modified /)).toBeNull();
   });
 
-  it("falls back to 'Modified {modified}' when captured is null", () => {
+  it("shows the file's time as a readable date and time when captured is null", () => {
     renderCard({ capture: capture({ captured: null, modified: "2026-10-09T12:00:00.000Z" }) });
-    expect(screen.getByText("Modified 2026-10-09T12:00:00.000Z")).toBeTruthy();
+    expect(screen.getByText(/^Modified /).textContent).toMatch(
+      /^Modified Oct (9|10), 2026, \d{1,2}:\d{2}\s[AP]M$/,
+    );
   });
 
   it("shows the preview without an ellipsis when not cut", () => {

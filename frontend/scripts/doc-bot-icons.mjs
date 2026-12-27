@@ -20,7 +20,7 @@ export const BOT_ICONS = [
   ),
   { file: "example-1.svg", seed: "example-bot-66", name: "Example" },
   { file: "example-2.svg", seed: "example-bot-185", name: "Example" },
-  // A new Bot can be given pink, one of the two hues no design draws (botHues.ts).
+  // A new Bot can be given pink, one of the two hues no seed draws (botHues.ts).
   { file: "example-3.svg", seed: "example-bot-28", name: "Example", hue: "pink" },
 ];
 

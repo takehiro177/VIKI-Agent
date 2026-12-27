@@ -52,8 +52,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// --- useRunStops -------------------------------------------------------------------------
-
 test("a fresh key is idle until asked", () => {
   const { result } = renderStops(undefined, { keys: new Set(["k1"]) });
   expect(result.current.phase("k1")).toBeUndefined();
@@ -160,8 +158,6 @@ test("the default `now` reads the real (faked) clock", async () => {
   await settle();
   expect(result.current.phase("k1")).toEqual({ kind: "sent", at: 4321 });
 });
-
-// --- RunStop -------------------------------------------------------------------------------
 
 /** Wires RunStop to a tiny local phase so a click can drive a real transition, the same as the
  * real AgentRuns+useRunStops pairing — proving focus moves only on the user's own click, not
@@ -343,6 +339,31 @@ test("Try again from a stale sent phase moves focus to the status, not the page"
   const status = screen.getByRole("status");
   expect(status.textContent).toBe("Stopping…");
   expect(document.activeElement).toBe(status);
+});
+
+test("a stop that fails moves focus from the status to Try again, and only from there", async () => {
+  const { api, pending } = fakeApi();
+  render(
+    <>
+      <input aria-label="Composer" />
+      <StopsHarness api={api} nowMs={0} />
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Stop Scout in Research" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+  expect(document.activeElement).toBe(screen.getByRole("status"));
+  pending[0]?.reject(new RunsApiError("timeout"));
+  await settle();
+  const again = screen.getByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(again);
+
+  fireEvent.click(again);
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  composer.focus();
+  pending[1]?.reject(new RunsApiError("timeout"));
+  await settle();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(document.activeElement).toBe(composer);
 });
 
 const FAILURE_CASES: ReadonlyArray<readonly [string, string]> = [

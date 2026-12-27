@@ -49,6 +49,8 @@ from viki_agent.storage import StateError
 from viki_agent.vaults.vault_mutation import MutationError
 
 MAX_ROOT_REQUESTS = 4
+MAX_PLAN_REQUESTS = 2
+PLAN_WAIT_S = 30.0  # with the plan itself, still inside the client's 120 s
 MAX_BODY_BYTES = 4096
 MAX_WORKTREE_ROWS = 256
 _LOGGER = logging.getLogger(__name__)
@@ -61,7 +63,8 @@ _RENAMED = {
 _STATUS = {
     code: status
     for status, codes in {
-        400: "invalid_body invalid_query invalid_branch invalid_name invalid_purpose disconnected",
+        400: "invalid_body invalid_query invalid_branch invalid_base invalid_name invalid_purpose "
+        "disconnected",
         401: "unauthorized",
         403: "forbidden_origin",
         404: "unknown_workspace unknown_worktree ref_not_found",
@@ -69,7 +72,7 @@ _STATUS = {
         409: "trust_required workspace_changed root_unavailable not_repository "
         "not_repository_root no_commits branch_exists worktree_limit worktree_not_ready "
         "worktree_busy worktree_in_use session_exists unsupported_filesystem "
-        "git_common_unavailable no_archive branch_moved branch_in_use bot_copy_root "
+        "git_common_unavailable no_archive home_changed branch_moved branch_in_use bot_copy_root "
         "git_settings_changed baseline_changed too_many_sessions adopt_changed "
         "name_taken denied_location main_worktree already_managed not_listed holds_base "
         "detached_head not_adopted other_volume has_chats locked submodule embedded_repo "
@@ -88,6 +91,10 @@ _MESSAGES = {
     "invalid_body": "Check what you sent.",
     "invalid_query": "Check your request.",
     "invalid_branch": "Branch names can use letters, numbers, and . _ - / (up to 100 characters).",
+    "invalid_base": (
+        "VIKI Agent can't start from a branch with this name. It can use names with letters, "
+        "numbers, and . _ - / (up to 100 characters)."
+    ),
     "disconnected": "The connection was interrupted. Try again.",
     "unauthorized": "Can't authenticate. Open VIKI Agent again.",
     "forbidden_origin": "This window can't do that.",
@@ -110,6 +117,10 @@ _MESSAGES = {
     "unsupported_filesystem": "Worktrees aren't supported in this environment.",
     "git_common_unavailable": _GIT,
     "no_archive": "This worktree has no archive to restore.",
+    "home_changed": (
+        "This worktree was archived from another work home. Set Work home back in "
+        "Settings › General, restore it, then change it again."
+    ),
     "branch_moved": "Its branch has moved since the archive. Restore it with Git by hand.",
     "branch_in_use": "Its branch is checked out in another worktree.",
     "git_unavailable": _GIT,
@@ -154,6 +165,8 @@ _RESTORE_BRANCH_EXISTS = (
 _KEPT_WORDS = "VIKI Agent keeps this worktree for now."
 _KEPT = {
     **dict.fromkeys((reason for reason in REASONS if reason not in _STATUS), _KEPT_WORDS),
+    "adopted": "You adopted this worktree, so VIKI Agent doesn't clean it up. Remove it instead.",
+    "in_use": "A program has a file or folder open inside it. Close it, then try again.",
     "pinned": "This worktree is pinned to keep. Unpin it first.",
     "pr_open": "Its pull request is still open. VIKI Agent removes it after the PR merges.",
     "protected_inside": (
@@ -452,6 +465,8 @@ def root_routes(
     placed folder after the request's checks and before any tree is made, refuses a window create
     with its `ProjectError` code (`low_disk`, a 507, or `work_home_unusable`)."""
     capacity = anyio.CapacityLimiter(MAX_ROOT_REQUESTS)
+    # A cleanup plan can run for most of a minute: it gets places of its own, and one more waits.
+    plans = anyio.CapacityLimiter(MAX_PLAN_REQUESTS)
 
     async def list_roots(_: Request) -> Response:
         found, truncated = await run_sync(roots.list, MAX_ROOT_ROWS)
@@ -494,9 +509,16 @@ def root_routes(
     def with_origins(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """`rows` with each one's `origin` when `origin_of` knows it, its `card` when `card_of`
         is given, and its `name`, `purpose`, `pinned` and `owner_session` when `place` is given
-        and `views` lists it. Blocking: off the loop."""
+        and `views` lists it. A `kept` one whose work is in an archive (a restore or a cleanup cut
+        short) has `has_archive`. Blocking: off the loop."""
         if rows:
             ids = [row["worktree_id"] for row in rows]
+            kept = [row for row in rows if row["state"] == "kept"]
+            if kept:
+                archived = worktrees.archived_ids({row["workspace_id"] for row in kept})
+                for row in kept:
+                    if row["worktree_id"] in archived:
+                        row["has_archive"] = True
             if place is not None:
                 listed, _ = worktrees.views(limit=MAX_WORKTREE_ROWS)
                 views = {view.worktree_id: view for view in listed}
@@ -528,7 +550,8 @@ def root_routes(
 
     async def made_ready(worktree: Worktree, *, start: bool) -> None:
         """Copy the include files into the window's new or restored tree, then, when `start` (a
-        create, not a restore), start the folder's setup check there when it has one. Nothing
+        create, not a restore), start the folder's setup check there when it has one, or leave
+        it waiting for a run to end. Nothing
         here is the route's answer."""
         if ready is None:
             return
@@ -542,7 +565,7 @@ def root_routes(
             found = await run_sync(ready.setup_check, view.workspace_id)
             if found is None:
                 return
-            started = await ready.start(view.workspace_id, view.worktree_id, found[0])
+            started = await ready.start(view.workspace_id, view.worktree_id, found[0], wait=True)
             if started != "running":
                 _LOGGER.warning("worktree setup not started (%s)", started)
         except Exception as error:
@@ -627,17 +650,20 @@ def root_routes(
         removal = await worktrees.remove(
             request.path_params["worktree_id"], body["policy_revision"], body["root_physical_id"]
         )
-        return json_response(
-            {
-                "worktree": (await wired(removal.worktree))[0],
-                "outcome": removal.outcome,
-                "reason": removal.reason,
-                "changes": removal.changes,
-            }
-        )
+        answer: dict[str, Any] = {
+            "worktree": (await wired(removal.worktree))[0],
+            "outcome": removal.outcome,
+            "reason": removal.reason,
+            "changes": removal.changes,
+        }
+        if removal.repository is not None:
+            answer["repository"] = removal.repository
+        return json_response(answer)
 
     async def list_cleanup(request: Request) -> Response:
-        decisions = await worktrees.plan(request.path_params["workspace_id"])
+        decisions = await worktrees.plan(
+            request.path_params["workspace_id"], abandoned=request.is_disconnected
+        )
         return json_response({"decisions": [asdict(decision) for decision in decisions]})
 
     async def list_archives(request: Request) -> Response:
@@ -737,9 +763,12 @@ def root_routes(
         *,
         post: bool,
         path_id: tuple[str, str] | None = None,
+        limiter: anyio.CapacityLimiter = capacity,
+        wait_s: float = 0,
     ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         """`path_id` names the path parameter that must be a canonical UUID, and the code
-        answered when it is not."""
+        answered when it is not. With `wait_s`, a request waits that long for a place of `limiter`
+        before it is refused."""
 
         async def admitted(request: Request) -> Response:
             origin = request.headers.get("origin")
@@ -751,8 +780,12 @@ def root_routes(
                 return _refusal("invalid_query")
             permit = object()
             try:
-                capacity.acquire_on_behalf_of_nowait(permit)
-            except anyio.WouldBlock:
+                if wait_s:
+                    with anyio.fail_after(wait_s):
+                        await limiter.acquire_on_behalf_of(permit)
+                else:
+                    limiter.acquire_on_behalf_of_nowait(permit)
+            except anyio.WouldBlock, TimeoutError:
                 return _refusal("overloaded")
             # A task of its own, shielded: a client that leaves does not cancel a create or a
             # remove partway.
@@ -761,7 +794,7 @@ def root_routes(
 
             def done(task: asyncio.Task[Response]) -> None:
                 workers.discard(task)
-                capacity.release_on_behalf_of(permit)
+                limiter.release_on_behalf_of(permit)
                 if not task.cancelled():
                     task.exception()
 
@@ -838,7 +871,13 @@ def root_routes(
         ),
         Route(
             "/api/v2/code/{workspace_id}/worktree-cleanup",
-            endpoint(list_cleanup, post=False, path_id=("workspace_id", "unknown_workspace")),
+            endpoint(
+                list_cleanup,
+                post=False,
+                path_id=("workspace_id", "unknown_workspace"),
+                limiter=plans,
+                wait_s=PLAN_WAIT_S,
+            ),
             methods=["GET"],
         ),
         Route(

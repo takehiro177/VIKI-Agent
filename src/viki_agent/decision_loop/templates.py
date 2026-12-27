@@ -12,19 +12,20 @@ both are the user's own wording, not something generated here.
 Contract this module reads from `Candidate.facts`/`Candidate.words` (owned here; the detectors
 fill it): `facts["workspace_id"]` and, for type "routine",
 `facts["routine_id"]`, both plain strings for the note/routine an action opens; `facts["overdue"]`
-(tasks_due), `facts["review"]`/`facts["working"]` (agent_runs), `facts["partial"]` (inbox),
-`facts["paused"]` (routine) and `facts["state"]`/`facts["reason"]` (mission_report: `state` one
-of `MISSION_STATES`, `reason` the mission's own end or ready reason) are booleans/strings that
-pick which fixed sentence applies; a mission_report's `reason` "ready" (a prepare mission's
-first waiting plan card, still "running") always wins over `state`, and so does "nothing" (a
-second look that found nothing, naming the chat from `facts["chat"]`, "your chat" when blank);
+(tasks_due), `facts["review"]`/`facts["working"]` (agent_runs), `facts["partial"]` (inbox and
+tasks_due), `facts["paused"]` (routine) and `facts["state"]`/`facts["reason"]` (mission_report:
+`state` one of `MISSION_STATES`, `reason` the mission's own end or ready reason) are
+booleans/strings that pick which fixed sentence applies; a mission_report's `reason` "ready" (a
+prepare mission's first waiting plan card, still "running") always wins over `state`, and so does
+"nothing" (a second look that found nothing, naming the chat from `facts["chat"]`, "your chat" when
+blank);
 a "stopped" `state` also reads `reason` ("deadline" or "owner") to tell the user's own Stop from
 the mission's deadline cutting it off. `words["due"]` (tasks_due's own
-timing, e.g. "today"/"tomorrow"), `words["age"]` (inbox's oldest item, e.g. "a few days old") and
+timing, e.g. "today"/"tomorrow"), `words["age"]` (inbox's oldest item, e.g. "last week") and
 `words["next_run"]` (routine's next run, e.g. "soon") feed a type's `what`; `words["deadline"]`
 (e.g. "tomorrow"), paired with `candidate.deadline` being set, feeds the universal "due {word}"
-reason in `why` for any type. Every key is read with `.get` and a safe fallback, so a candidate
-missing one never raises.
+reason ("overdue" as it is) in `why` for any type. Every key is read with `.get` and a safe
+fallback, so a candidate missing one never raises.
 
 The two Kanban card types (`contracts.CARDS`) read `facts["status"]` (`blocked`, `review`,
 `working` or `todo`), `facts["seat"]` (the rest of the card's first `owner/` tag, if any) and
@@ -113,11 +114,8 @@ fixed sentences per phase, the same on the rules and the model path. Its actions
 
 `why` follows two different registers on purpose: the rules path quotes a `rules.REASONS` text
 verbatim (a full sentence, since that is what `reasonText` in `wording.ts` already reads like),
-while the model path joins up to three lower-case fragments with "; ". Five of the `reasonText`
-strings this module would otherwise copy verbatim name a number (the due-hour thresholds, or
-counts from the old inbox/routine thresholds); since no field but `title` may carry a digit,
-those five are reworded here to the same meaning without one, and none of the fifteen needed
-the earlier engine's name and "decision engine" were reworded (none said either term).
+while the model path joins up to three lower-case fragments with "; ". Outside `title`, a digit
+only comes with a name a sentence quotes.
 
 `decided` and `against` are `render`'s word on the decisions already made (`cycle.Ruling`): the ref
 of the one that settles the item or that it goes against adds a first evidence chip, "Decided: "
@@ -181,6 +179,7 @@ _VAULT_EVIDENCE_LABEL = "A note in your vault"
 _BLANK_CHAT_LABEL = "A chat"
 
 _RULE_REASON_FALLBACK = "VIKI's rules flagged this."
+_OTHER_TASK_DUE_WHY = "Another task is due today or overdue."
 _MODEL_REASON_FALLBACK = "The Decision model found this worth mentioning."
 
 _MISSION_REPORT_DEFAULT_WHAT = "A chat VIKI started has finished."
@@ -197,10 +196,7 @@ _MISSION_REPORT_STOPPED_WHAT: Mapping[str, str] = {
     "owner": "You stopped a chat VIKI started.",
 }
 
-# Copied from the earlier wording module's `reasonText`, verbatim where it named no number;
-# reworded (still the same meaning) where it did, since only `title` may carry a digit here.
-# `mission_ended` has no entry in `wording.ts` (new to the Decision loop), so its text is this
-# module's own.
+# The sentence for each of `rules.REASONS`; no digits, since only `title` may carry one.
 RULE_REASON_WORDS: Mapping[str, str] = {
     "muted_by_owner": "You muted this topic.",
     "later_by_owner": "You chose Later.",
@@ -216,7 +212,7 @@ RULE_REASON_WORDS: Mapping[str, str] = {
     "routines_paused": "Routines are paused.",
     "routine_soon": "A routine runs soon.",
     "routine_later": "The next routine is not due soon.",
-    "mission_ended": "A chat VIKI started has finished.",
+    "mission_ended": "VIKI tells you when a chat it started ends.",
     "skill_hint": "This work may be worth keeping as a skill.",
     "needs_decision_model": "Only the Decision model offers this.",
     "labels_piled_up": "Several items were marked Not useful lately.",
@@ -235,7 +231,7 @@ RULE_REASON_WORDS: Mapping[str, str] = {
     "decision_needs_you": "A recorded decision waits for your answer or a second look.",
     "bridge_stopped": "A messaging bridge stopped.",
     "chat_waiting": "A chat is waiting for your answer.",
-    "send_uncertain": "A message may not have reached Claude Code.",
+    "send_uncertain": "A message may not have arrived.",
     "mcp_context_heavy": "An MCP server fills a large part of a chat's context.",
     "code_changes_waiting": "A project's changes have waited a day or more.",
     "work_finished": "Work just finished in a chat you have open.",
@@ -325,7 +321,7 @@ def render(
         if action.origin == "look":
             return _idea_item(candidate, action, call_id)
         if action.origin == "saved":
-            return _saved_item(candidate, action)
+            return _saved_item(candidate, action, outcome, grants, hold)
         return _action_item(candidate, action, call_id)
     if action_registry.is_saved_name(candidate.type):
         return _unknown_saved_item(candidate)
@@ -419,7 +415,6 @@ def _idea_item(
     )
 
 
-# A saved record's step type and the idea step word `_idea_actions` builds its button from.
 _SAVED_STEP_WORDS: Mapping[str, str] = {
     "open_line": "open",
     "draft_chat": "draft",
@@ -430,16 +425,21 @@ _SAVED_UNKNOWN_WHY = "Its buttons come back once the saved action loads again."
 
 
 def _saved_item(
-    candidate: contracts.Candidate, action: action_registry.ActionRecord
+    candidate: contracts.Candidate,
+    action: action_registry.ActionRecord,
+    outcome: contracts.Outcome,
+    grants: Mapping[str, str],
+    hold: str | None,
 ) -> contracts.ItemBody:
     """A saved action's body: the record's title, `what` and `why` with `{wait}` filled from
-    `words["wait"]` ("a while" when missing), no evidence, and exactly the record's steps as
-    buttons, in order, built by `_idea_actions` from facts whose steps and draft come from the
-    record: open is the line's own action in `facts["open"]` (none on a line without one),
-    draft is the record's own `DRAFTS` text into the chat `facts["session"]`, plan is
-    `start_prepare`. No other button, not even "See why" when `call_id` is set: a saved record
-    may produce no button outside its three step types. The candidate's own steps and draft are
-    not read."""
+    `words["wait"]` ("a while" when missing; `why` says that the plan starts by itself only while
+    `outcome` offers it as work and `grants` allows it, and why it is held when `hold` is set),
+    no evidence, and exactly the record's steps as buttons, in order, built by `_idea_actions` from
+    facts whose steps and draft come from the record: open is the line's own action in
+    `facts["open"]` (none on a line without one), draft is the record's own `DRAFTS` text into the
+    chat `facts["session"]`, plan is `start_prepare`. No other button, not even "See why" when
+    `call_id` is set: a saved record may produce no button outside its three step types. The
+    candidate's own steps and draft are not read."""
     wait = candidate.words.get("wait") or "a while"
     draft_id = next(
         (
@@ -463,10 +463,20 @@ def _saved_item(
     )
     if built:
         built[0] = replace(built[0], primary=True)
+    why = action.why.replace("{wait}", wait)
+    # A hold other than "limit" is only ever read under an Allowed grant, which `cycle` then shows
+    # as "ask": the plan still starts by itself once the hold ends.
+    starts_itself = outcome.work == "prepare" and (
+        grants.get("prepare") == "allowed" or hold not in (None, "limit")
+    )
+    if not starts_itself:
+        why = why.replace(action_registry.WHY_ITSELF, action_registry.WHY_ASKS)
+    if hold is not None:
+        why = f"{why} {HOLD_WHY[hold]}"
     return contracts.ItemBody(
         title=_field(action.title),
         what=_field(action.what.replace("{wait}", wait)),
-        why=_field(action.why.replace("{wait}", wait)),
+        why=_field(why),
         evidence=(),
         actions=tuple(built),
     )
@@ -518,9 +528,6 @@ def _idea_open(value: object) -> contracts.ActionSpec | None:
     return _action(kind, **ids)
 
 
-# ---- what ---------------------------------------------------------------------------------------
-
-
 def _what(candidate: contracts.Candidate) -> str:
     facts = candidate.facts
     words = candidate.words
@@ -528,10 +535,10 @@ def _what(candidate: contracts.Candidate) -> str:
     if candidate_type == "approvals":
         return "Something is waiting for your approval."
     if candidate_type == "tasks_due":
+        unread = " (some task lists were not read)" if facts.get("partial") else ""
         if facts.get("overdue"):
-            return "A task is overdue."
-        due = words.get("due")
-        return f"A task is due {due}." if due else "A task is due soon."
+            return f"A task is overdue{unread}."
+        return f"A task is due {words.get('due') or 'soon'}{unread}."
     if candidate_type == "agent_runs":
         if facts.get("review"):
             return "An agent run is ready for you to review."
@@ -542,7 +549,7 @@ def _what(candidate: contracts.Candidate) -> str:
         text = "There are items waiting in the inbox"
         age = words.get("age")
         if age:
-            text += f", the oldest {age}"
+            text += f", the oldest {'from over a month ago' if age == 'older' else age}"
         if facts.get("partial"):
             text += " (partly read)"
         return text + "."
@@ -850,7 +857,7 @@ _CHAT_WAITING_WHAT: Mapping[str, str] = {
 }
 _CHAT_WAITING_WHY = "Claude Code pauses that chat until you answer."
 _SEND_UNCERTAIN_SENTENCES = (
-    "A message you sent may not have reached Claude Code.",
+    "A message you sent may not have arrived.",
     "Check the chat before resending. Find the message in Send history.",
 )
 _MCP_CONTEXT_WHY = (
@@ -951,14 +958,10 @@ def _mission_report_what(facts: Mapping[str, object]) -> str:
     return _MISSION_REPORT_WHAT.get(state_key, _MISSION_REPORT_DEFAULT_WHAT)
 
 
-# ---- why ----------------------------------------------------------------------------------------
-
-
 def _why(
     candidate: contracts.Candidate, outcome: contracts.Outcome, answers: contracts.Answers
 ) -> str:
     if candidate.type in contracts.CARDS or candidate.type in contracts.SEATS:
-        # A card's or seat's why is its own sentence on the rules and the model path alike.
         sentence = (
             _card_why(candidate) if candidate.type in contracts.CARDS else _seat_why(candidate)
         )
@@ -984,6 +987,15 @@ def _why(
         return _SECOND_LOOK_NOTHING_WHY
     if not answers or outcome.reason.startswith("rules:"):
         code = outcome.reason.removeprefix("rules:")
+        if code == "mission_ended" and candidate.facts.get("reason") == "ready":
+            code = "plan_ready"  # that chat has not ended: it waits for an answer
+        if (
+            candidate.type == "tasks_due"
+            and code == "due_or_overdue"
+            and candidate.facts.get("overdue") is not True
+            and candidate.words.get("due") != "today"
+        ):
+            return _OTHER_TASK_DUE_WHY  # the rules judge all due tasks together
         return RULE_REASON_WORDS.get(code, _RULE_REASON_FALLBACK)
     fragments = _answer_reasons(candidate, answers)
     return "; ".join(fragments[:3]) if fragments else _MODEL_REASON_FALLBACK
@@ -1013,7 +1025,7 @@ _MESSAGE_DRAFT_WHY: Mapping[str, str] = {
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then Checks, and set Run in to This folder."
 _TRIAGE_WHY_AGAIN = (
     "Triage inbox says what happened, and Ask VIKI to suggest there runs it again when you choose."
 )
@@ -1075,7 +1087,8 @@ def _answer_reasons(candidate: contracts.Candidate, answers: contracts.Answers) 
         fragments.append("you haven't seen it lately")
     deadline_word = candidate.words.get("deadline")
     if candidate.deadline is not None and deadline_word:
-        fragments.append(f"due {deadline_word}")
+        overdue = deadline_word == "overdue"
+        fragments.append(deadline_word if overdue else f"due {deadline_word}")
     if _noul_at_least(answers, "fits_now", 0.7):
         fragments.append("about what you're working on")
     importance = answers.get("importance")
@@ -1100,9 +1113,6 @@ def _noul_at_least(answers: contracts.Answers, name: str, threshold: float) -> b
     return isinstance(answer, contracts.NoulAnswer) and answer.p >= threshold
 
 
-# ---- evidence -----------------------------------------------------------------------------------
-
-
 def _evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, ...]:
     """At most three `EvidenceLabel`s from `candidate.evidence`, never from an excerpt: a ref's
     label is its file name without the extension — a vault basename is already the note's
@@ -1123,12 +1133,16 @@ def _evidence(candidate: contracts.Candidate) -> tuple[contracts.EvidenceLabel, 
         return _ref_evidence(candidate.facts.get("refs"), workspace_id)
     if candidate.type in contracts.PROJECT_PLANS:
         return _plan_evidence(candidate.facts, workspace_id)
-    # A card's launcher chip reads its title, else the stem label like any note.
     card_title = (
         _field(candidate.title, _EVIDENCE_LABEL_LIMIT) if candidate.type in contracts.CARDS else ""
     )
     labels: list[contracts.EvidenceLabel] = []
-    for one in candidate.evidence[:3]:
+    evidence = candidate.evidence
+    if candidate.type == "approvals":
+        # A waiting proposal is not a note: one without a ref has no chip, and two changes of one
+        # note share theirs.
+        evidence = tuple({one.ref: one for one in evidence if one.ref}.values())
+    for one in evidence[:3]:
         ref = one.ref if not one.outside else None
         labels.append(
             contracts.EvidenceLabel(
@@ -1222,9 +1236,6 @@ def _evidence_label_text(one: contracts.Evidence) -> str:
         if name:
             return name
     return _OUTSIDE_EVIDENCE_LABEL if one.outside else _VAULT_EVIDENCE_LABEL
-
-
-# ---- actions ------------------------------------------------------------------------------------
 
 
 def _actions(
@@ -1525,12 +1536,6 @@ _DECISION_NOTES_DRAFT = (
     "only once I have answered. If an accepted one still holds, set its revisit date to the day I "
     "name, or clear it."
 )
-_HANDOFF_DRAFT = (
-    "This chat's context is nearly full. Write a handoff I can take to a fresh chat: the "
-    "decisions we made, the open questions and the next steps, each as a short list that names "
-    "the files and notes it concerns. Reply with the handoff alone, and do not create or change "
-    "any file."
-)
 _SOURCE_NOTE_DRAFT = (
     "Write a literature note in this vault for each web page you fetched in your last reply.",
     "Use this vault's own learn skill if it has one.",
@@ -1601,7 +1606,7 @@ def _message_draft(candidate: contracts.Candidate) -> str:
     """A message draft's fixed text (no chat text, URL or ref); the search-first sentence is
     left out only when the reply is known to have read a vault note."""
     if candidate.type == "context_handoff":
-        return _HANDOFF_DRAFT
+        return action_registry.DRAFTS["handoff"]
     search = () if candidate.facts.get("notes") is True else (_SOURCE_NOTE_SEARCH_FIRST,)
     return " ".join((*_SOURCE_NOTE_DRAFT, *search, _SOURCE_NOTE_SHOW_FIRST))
 
@@ -1640,9 +1645,6 @@ def _question_tune_draft(candidate: contracts.Candidate) -> str:
         "review in Approvals.",
     ]
     return "\n".join(lines)
-
-
-# ---- small helpers -------------------------------------------------------------------------------
 
 
 def _str_or_none(value: object) -> str | None:

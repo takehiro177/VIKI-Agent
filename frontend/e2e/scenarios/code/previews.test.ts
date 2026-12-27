@@ -34,7 +34,6 @@ import { type Server, startServer } from "../../server";
 import { newWorktree, openProjectsPage } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** The scratch folder of the server this test starts, set right after the start. */
 let SCRATCH = "";
 let CODE = "";
 /** A replay for the chat that opens in the new worktree: the CLI must stay up. */
@@ -48,7 +47,6 @@ const PYTHON = resolve("..", ".venv", "Scripts", "python.exe");
 
 let browser: Browser | undefined;
 let server: Server | undefined;
-/** The running server; a test that reads it before the start fails here. */
 function running(): Server {
   if (!server) throw new Error("the e2e server is not running");
   return server;
@@ -119,7 +117,6 @@ async function openApp(width: number): Promise<Page> {
   return page;
 }
 
-/** A worktree named `previews` on the Projects view, with its page's Previews tab open. */
 async function openPreviews(page: Page): Promise<Locator> {
   await newWorktree(page, "previews");
   const worktree = await openProjectsPage(page, "previews");
@@ -167,7 +164,6 @@ test.runIf(WINDOWS)(
     expect(argv.some((item) => item.startsWith("--proxy-bypass-list=<-loopback>;"))).toBe(true);
     expect(argv.some((item) => item.includes(TEST_TOKEN))).toBe(false);
 
-    // At 700 px, with the long command on screen, the Previews tab and the page fit the window.
     await page.setViewportSize({ width: 700, height: 900 });
     await page.locator(".previews").waitFor();
     // The shell undocks its rails a render after the resize: measure once they are gone.

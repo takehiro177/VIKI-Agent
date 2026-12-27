@@ -156,10 +156,6 @@ button.run-open:focus-visible {
   color: var(--t3);
 }
 
-.run > .run-body {
-  flex: 1 1 160px;
-}
-
 .run > .run-stop-confirm,
 .run > .run-stop-status,
 .run > .run-stop-failed {
@@ -168,7 +164,6 @@ button.run-open:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Jump: a quiet, right-aligned text button; it brightens on hover or focus. */
 .run-jump {
   flex: none;
   margin-left: auto;
@@ -246,10 +241,6 @@ button.run-open:focus-visible {
   white-space: pre;
 }
 
-.chat-home-shell .run-jump {
-  flex: none;
-}
-
 /* Peek stands in for the whole runs list: its own transcript lines run much longer than a run
    row's three, so it keeps within 70% of its tab and scrolls there instead of pushing the rest
    of the tab away. No vh: Electron's frameless window makes that unit answer the OS display,
@@ -257,6 +248,13 @@ button.run-open:focus-visible {
 .rail-agents:has(.run-peek) {
   max-height: 70%;
   overflow-y: auto;
+  padding-top: 0;
+}
+
+/* The section's own top padding, moved here: what sticks to the section's top would otherwise stop
+   below it, with the transcript showing through. */
+.rail-agents:has(.run-peek) > .rail-agents-head {
+  padding-top: 12px;
 }
 
 .run > .run-stop {

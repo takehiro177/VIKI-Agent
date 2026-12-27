@@ -171,7 +171,7 @@ Regular chat --> Claude Code --> Review reply and resulting files
 Chief is a Bot conversation for routing requests. With Claude Code and the Kanban pack, it records a request
 as a card for a specialist.
 
-- **Decision** can start a tested routine for a waiting card under **Start Bots' work**.
+- **Decision** can start an enabled, tested routine for a waiting card under **Start Bots' work**.
   This path works without JEV.
 - **A scheduled routine** starts at the time you set.
 
@@ -233,7 +233,7 @@ The Propose stage offers:
 The Work stage starts these, with the required grant and activity limits:
 
 - a chat for an eligible due task;
-- a Bot's tested routine when a card waits for its seat;
+- a Bot's enabled, tested routine when one of your cards waits for its seat;
 - plan-mode looks at trusted projects' day-old changes;
 - plan-mode second looks at the chat you have open;
 - plan-mode plans for stalled projects and overdue tasks;
@@ -311,7 +311,7 @@ Supported observations include:
 - bounded vault changes, stopped saves and deleted notes about to expire;
 - memories whose cited notes changed;
 - [decisions](decision-engine.md#decisions) that wait for your answer or are due a second look;
-- chats waiting for you and messages that may not have reached Claude Code;
+- chats waiting for you and messages that may not have arrived;
 - MCP servers filling a chat's context and stopped messaging bridges;
 - projects with changes left uncommitted for a day;
 - projects at a new commit their saved checks have not run on;
@@ -369,7 +369,7 @@ These rules also apply:
 The loop reaches you inside the app.
 
 - It does not choose among your devices or escalate to a messaging bridge after silence.
-- It starts a Bot only through that Bot's tested routine set to
+- It starts a Bot only through that Bot's enabled, tested routine set to
   **Only when a card is waiting**, under **Start Bots' work**.
 - Outside Decision, the [card starter](security.md#the-card-starter) can run up to two cards
   at once while VIKI Agent is running. A vault card waits for your first **Start**, even if a chat
@@ -477,7 +477,8 @@ create-only copy, under `attachments/`, of a chat attachment you choose to keep.
 The other cases:
 
 - **Protected vault:** VIKI Agent does not save into a protected vault. An edit there becomes a
-  proposal for you to hand to Claude Code.
+  proposal for you to hand to Claude Code. Choosing **Protected** is final: you can't change that
+  vault's policy again or remove it from the list.
 - **Read-only vault:** does not become writable because a note declares a title, tag or status.
 - **Other filesystems:** a vault stays read-only for VIKI Agent's own note saves and actions.
 - **New vaults and backups:** creating a new vault and restoring a backup into a new, read-only
@@ -657,8 +658,7 @@ Continuity also needs review:
 
 - Saved history can include material that has left the model's active context.
 - In Claude Code, a Bot's profile instructions are part of its system prompt, which compaction does
-  not summarize. An Agents › Profiles chat's instructions are first-turn text, which compaction
-  can drop.
+  not summarize.
 
 Check Context & loadout, restate current requirements and choose New conversation when a fresh
 context is appropriate. A new conversation preserves the previous conversation's history; it

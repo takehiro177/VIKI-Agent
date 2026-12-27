@@ -15,7 +15,7 @@ import { emptyView, type SessionView } from "./view";
  * `session.started` arrived after that answer was sent. Both halves are needed, because the
  * answer is only as fresh as the five-second vault poll: live.ts uses the list to retire a
  * session whose process died and `startedSince` to stop an older list retiring one that started
- * since. Absent until the first vault.sessions, which the server sends on connect.
+ * since. Absent until the first vault.sessions or session.snapshot.
  */
 export interface LiveReport {
   ids: ReadonlySet<string>;
@@ -189,14 +189,12 @@ export class AppStore {
     if (status !== this.snapshot.status) this.commit({ ...this.snapshot, status });
   }
 
-  /** Apply local tracking or history-request state to one session. */
   update(sessionId: string, change: (view: SessionView) => SessionView): void {
     const view = this.snapshot.sessions[sessionId] ?? emptyView(sessionId);
     const next = change(view);
     if (next !== view) this.setView(sessionId, next);
   }
 
-  /** Forget a session's view (the user closed it). */
   remove(sessionId: string): void {
     if (!(sessionId in this.snapshot.sessions)) return;
     const { [sessionId]: _dropped, ...sessions } = this.snapshot.sessions;

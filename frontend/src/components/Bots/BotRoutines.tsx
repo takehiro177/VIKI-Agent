@@ -1,4 +1,3 @@
-/** Owned routines use the existing editor, rehearsal, controls and isolated run history. */
 import { type ReactElement, useMemo, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import {
@@ -123,6 +122,9 @@ export function BotRoutines({
       return;
     setSelection({ botId: bot.bot_id, pane: next });
   }
+  // The scheduler arrives only with a read that worked, so it also marks a list as loaded.
+  const loaded = snapshot.status === "ready" || snapshot.scheduler !== null;
+  const reading = snapshot.status === "loading" || snapshot.status === "idle";
   const canCreate = bot.profile !== null && !bot.profile.archived && bot.workspace !== null;
   const refreshKey = selected
     ? JSON.stringify([
@@ -138,11 +140,13 @@ export function BotRoutines({
     <section className="bots-routines" aria-label="Bot routines">
       <h2>Routines</h2>
       <p>Scheduled routines need an awake host and an open VIKI Agent window.</p>
-      <p>
-        {snapshot.scheduler?.state === "running"
-          ? "Scheduler running"
-          : "Scheduler unavailable or stopped"}
-      </p>
+      {snapshot.scheduler ? (
+        <p>
+          {snapshot.scheduler.state === "running"
+            ? "Scheduler running"
+            : "Scheduler unavailable or stopped"}
+        </p>
+      ) : null}
       {snapshot.scheduler?.paused ? <p>{t("routines.paused_notice")}</p> : null}
       {blocked && pane.kind === "detail" ? <p role="alert">{blocked}</p> : null}
       <fieldset
@@ -154,7 +158,6 @@ export function BotRoutines({
           <summary>Scheduling and notifications</summary>
           <p>These scheduling and notification settings apply to all routines.</p>
           <RoutineControls
-            scheduler={snapshot.scheduler}
             controls={controls}
             onSettings={(changes) =>
               blockedRef.current
@@ -181,21 +184,25 @@ export function BotRoutines({
           New routine
         </button>
         {snapshot.status === "error" ? (
-          <p role="alert">Routine refresh failed. Showing the last loaded list.</p>
+          <p role="alert">
+            {loaded
+              ? "Routine refresh failed. Showing the last loaded list."
+              : "Routines could not be loaded."}
+          </p>
         ) : null}
         <button type="button" className="btn alt" onClick={onRefresh}>
           Refresh routines
         </button>
         {owned.length === 0 ? (
-          <p>
-            {snapshot.status === "loading" || snapshot.status === "idle" ? (
+          reading ? (
+            <p>
               <Loading inline announce={false}>
                 Loading routines…
               </Loading>
-            ) : (
-              "This Bot has no routines."
-            )}
-          </p>
+            </p>
+          ) : loaded ? (
+            <p>This Bot has no routines.</p>
+          ) : null
         ) : (
           <ul className="bots-routines-list">
             {owned.map((item) => (
@@ -263,6 +270,7 @@ export function BotRoutines({
             setSelection({ botId: bot.bot_id, pane: { kind: "detail", routineId: id } });
             onRefresh();
           }}
+          onChanged={onRefresh}
           onCancel={() => select({ kind: "detail", routineId: null })}
         />
       ) : null}

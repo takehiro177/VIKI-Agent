@@ -12,12 +12,15 @@ manual is stale. Exit code 0 only when everything passed.
 
 What this computer could not run: after the Python lane, one `[NOT RUN] <n> tests skipped because
 of this computer: <reason> (<count>), ...` line counts the skipped testcases of `.check/pytest.xml`
-whose message matches `ENV_SKIPS` (no symlink privilege, no junctions, no 8.3 names, no git, a port
-in use ...), and `[NOT RUN] the private-word scan is off: no .private-words.json` says that scan
-did not run. Both print before the last line and change no exit code, except that `--require-env`
-(the release gate) fails with the label `skipped for this computer` when any test was skipped
-because of this computer. When 3 or more tests failed once and passed on the rerun, a second
-`FLAKY:` line names the release rule: rerun each alone three times before you merge.
+whose message matches `ENV_SKIPS` or, on Windows, `WINDOWS_ENV_SKIPS` (no symlink privilege, no
+junctions, no 8.3 names, no git, a port in use ...), and `[NOT RUN] the private-word scan is off:
+no .private-words.json` says that scan did not run (a list with no `replace` words counts as not
+run too). After the frontend lane, `[NOT RUN] desktop
+tests skipped because of this computer: ...` says that `desktop/node_modules` is missing. They
+print before the last line and change no exit code, except that `--require-env` (the release gate)
+fails with the label `skipped for this computer` when any of these lines is printed. When 3 or
+more tests failed once and passed on the rerun, a second `FLAKY:` line names the release rule:
+rerun each alone three times before you merge.
 
 Python lane: `ruff check`, then `ruff format --check`, then the three pyright commands and pytest
 at once (four stages). A failure is reported in the order of `PY_CHECKS`, not the order of finish.
@@ -27,32 +30,36 @@ pytest also writes `.check/pytest.xml` (JUnit). The unit stage (`npm run test`) 
 
 Reruns: a pytest, unit or browser stage reruns once only when its first run ended by itself with
 exit code 1 (a stage killed for a limit, or ended with another code, fails with a `[RERUN]` line).
-pytest then reruns
-with `--lf --lfnf=none` and no `-n`, reading the first failures from its `lastfailed` cache only if
-this stage wrote it (not older than the stage start; none when `PYTEST_ADDOPTS` has
-`-p no:cacheprovider`); the unit stage reruns only its failed files, with `--no-file-parallelism`
-(report `.check/unit-rerun.json`). A stage whose rerun exits 0 passes and prints `FLAKY: <ids>`
-(unit ids `<path> > <test>` or `<path>`, pytest node ids, as in `scripts/linux_results.py`). A
-missing or unreadable report means no rerun. `--no-rerun` turns every rerun off, and none starts
-once the check is stopping. When `PYTEST_ADDOPTS` names `--basetemp=<X>` the pytest rerun uses
-`--basetemp=<X>-rerun`, because pytest clears a named basetemp at start and the first run's kept
-folders would go. A unit stage whose own log shows Vitest's "unhandled errors" banner, or cannot
-be read, is not rerun and stays failed, since Vitest's JSON report does not record those errors.
-The browser stage reruns the files of its report (`.check/e2e.json`) that did not pass, and every
-`frontend/e2e/**/*.test.ts` on disk that did not finish: no entry in the report, or an entry whose
-status is `passed` but holds a `pending` test (what a worker that died leaves). They run alone and
-one at a time (`--no-file-parallelism`, report `.check/e2e-rerun.json`), with `VIKI_E2E_EVIDENCE`
-set in the child's environment to the first run's evidence folder (that variable, or
-`frontend/test-results/e2e-evidence`) plus `-rerun`, so the first run's pictures stay. With the
-banner in the first run's log, the browser stage reruns only when every unhandled error is a worker
-that died on a file that did not finish (the banner's count equals the "Worker exited unexpectedly"
-lines, each naming such a file); any other unhandled error stays failed. A file with only skipped
-tests is finished. The browser stage passes only when its rerun exits 0, the rerun's own
-log has no banner and its report holds, for every file it ran, a `passed` entry with at least one
-test and none pending; then `FLAKY: <ids>` names each failed test as `<path> > <test>`, or the
-file's `<path>` when it did not finish or failed without naming a test.
+pytest then reruns with `--lf --lfnf=none` and no `-n`, reading the first failures from its
+`lastfailed` cache only if this stage wrote it (not older than the stage start; none when
+`PYTEST_ADDOPTS` has `-p no:cacheprovider`); the unit stage reruns only its failed files, with
+`--no-file-parallelism` (report `.check/unit-rerun.json`). A stage whose rerun exits 0 passes and
+prints `FLAKY: <ids>` (unit ids `<path> > <test>` or `<path>`, pytest node ids, as in
+`scripts/linux_results.py`). But a pytest rerun whose log counts a skipped or xfailed test, or that
+leaves an id in `lastfailed`, stays failed, and a Vitest rerun must pass the test of every failed id
+(as said of the browser rerun). A missing or unreadable report means no rerun. `--no-rerun` turns
+every rerun off, and none starts once the check is stopping. When `PYTEST_ADDOPTS` names
+`--basetemp=<X>` the pytest rerun uses `--basetemp=<X>-rerun`, because pytest clears a named
+basetemp at start and the first run's kept folders would go. A unit stage whose own log shows
+Vitest's "unhandled errors" banner, or cannot be read, is not rerun and stays failed, since Vitest's
+JSON report does not record those errors. The browser stage reruns the files of its report
+(`.check/e2e.json`) that did not pass, and every `frontend/e2e/**/*.test.ts` on disk that did not
+finish: no entry in the report, or an entry whose status is `passed` but holds a `pending` test
+(what a worker that died leaves). They run alone and one at a time (`--no-file-parallelism`, report
+`.check/e2e-rerun.json`), with `VIKI_E2E_EVIDENCE` set in the child's environment to the first run's
+evidence folder (that variable, or `frontend/test-results/e2e-evidence`) plus `-rerun`, so the first
+run's pictures stay. With the banner in the first run's log, the browser stage reruns only when
+every unhandled error is a worker that died on a file that did not finish (the banner's count equals
+the "Worker exited unexpectedly" lines, each naming such a file); any other unhandled error stays
+failed. A file with only skipped tests is finished. The unit and browser stages pass only when the
+rerun exits 0, the rerun's own log has no banner and its report holds, for every file it ran, a
+`passed` entry with at least one test and none pending, with every failed test `passed` in it; then
+`FLAKY: <ids>` names each failed test as `<path> > <test>`, or the file's `<path>` when it did not
+finish or failed without naming a test.
 Before a pytest run that may be rerun (reruns on, cache on) the `lastfailed` file is deleted, so it
 holds only this run's failures and not ids of older runs or renamed tests; `--no-rerun` leaves it.
+The pytest stage's exit code (`None`: stopped or not started) goes to `.check/pytest-exit.txt`,
+which the Linux check reads.
 
 Disk: pytest does not start with under `DISK_START_MIN` free on the drive of its temp root (the
 `--basetemp` in `PYTEST_ADDOPTS`, else the system temp folder), and a running pytest is killed
@@ -62,6 +69,14 @@ Git: on Windows, when the first `git.exe` on PATH is Git's `cmd/git.exe` launche
 `mingw64/bin/git.exe` beside it exists, the pytest stage (and its rerun) gets that folder first on
 its PATH, in the child's environment only, after a `[GIT] pytest runs <path>` line; otherwise PATH
 is untouched. An environment a stage is given (the browser rerun's) is never replaced.
+
+pytest options: when `PYTEST_ADDOPTS` holds an option that narrows the run (`-k`, `-m`, `-x`,
+`--lf`, `--ignore`, a test path ...), a check with the Python lane starts nothing, names the option
+and exits 2, since it would prove less than it says.
+
+One check at a time: a run holds `.check/running.lock` until it ends, because two runs in one
+checkout would read each other's reports and failed-test lists. A second run starts nothing, prints
+one line and exits 2.
 
 Logs: `.check/` under the repo root is emptied of files at start. Every stage tees its output
 (stdout and stderr together) to the console and to `.check/NN-<slug>.log`, NN in launch order; its
@@ -117,9 +132,15 @@ from time import perf_counter, time
 from typing import IO
 from xml.etree import ElementTree as ET  # noqa: S405 (our own pytest's JUnit file)
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 REPO = Path(__file__).resolve().parents[1]
 FRONTEND = REPO / "frontend"
 DESKTOP = REPO / "desktop"
+DESKTOP_MODULES = DESKTOP / "node_modules"
 CHECK_DIR = REPO / ".check"  # per-stage logs and pytest.xml; emptied of files at the start of a run
 PY_CHECKS = [
     ["ruff", "check", "src", "tests", "scripts"],
@@ -148,7 +169,7 @@ FE_SCRIPTS = [  # frontend/package.json; check:docs fails on a stale generated m
     "build",
     "e2e",
 ]
-DESKTOP_SCRIPTS = ["lint", "test"]  # npm scripts in desktop/package.json
+DESKTOP_SCRIPTS = ["lint", "test"]
 # Skip messages (searched, any letter case) of tests that skip because of this computer, each with
 # the reason printed in the `[NOT RUN]` line. Taken from the messages the tests give.
 # A message that names a platform is a fixed skip (it skips on every machine of that platform), not
@@ -163,13 +184,40 @@ ENV_SKIPS: tuple[tuple[str, str], ...] = (
     ),
     ("this volume refuses junctions", r"refuses junctions|junctions unavailable"),
     ("this volume makes no 8.3 short names", r"\bno [\w -]*8\.3"),
-    ("git is not available", r"git is (not available|unavailable)"),
+    ("git is not available", r"git is (not available|unavailable)|git not installed"),
     ("a port is in use", r"\bports?\b.*\bin use\b"),
     ("no free drive letter for subst", r"drive letter|subst unavailable"),
     ("sh, node or bash is not on PATH", r"\bno (sh|node|bash)\b"),
+    ("the speech engine is not installed", r"no engine installed"),
+    ("the temporary folder's path looks like a secret", r"tmp_path looks secret-shaped"),
 )
-# Printed after FLAKY: when this many tests failed once and passed alone (the release rule).
+# Tests for Windows alone: elsewhere they give the same message, which then says nothing about the
+# computer. On Windows these win over `PLATFORM_SKIP`.
+WINDOWS_ENV_SKIPS: tuple[tuple[str, str], ...] = (
+    ("long paths are switched on", r"long paths off"),
+    ("Git Bash is not in its default folder", r"\bno git bash\b"),
+    ("git is not available", r"\bneed git\b|git is not available, or not Windows"),
+    ("there is no IPv6 loopback", r"no IPv6 loopback"),
+    ("the code page lacks a letter", r"code page has no"),
+)
+# The words of desktop's own tests when they skip for a missing `node_modules`.
+DESKTOP_SKIP = "node_modules is not installed"
+# pytest options that leave tests out or stop early.
+NARROWING_OPTIONS = frozenset(
+    ("--deselect", "--ignore", "--ignore-glob", "--lf", "--last-failed", "--exitfirst")
+    + ("--maxfail", "--sw", "--stepwise", "--sw-skip", "--stepwise-skip")
+    + ("--co", "--collect-only", "--setup-only", "--setup-plan")
+)
+# Options whose next word may be a folder or a file without naming a test.
+PATH_OPTIONS = frozenset(("--basetemp", "--junitxml", "--junit-xml", "--rootdir", "--confcutdir"))
+# With this many tests that failed once and passed alone, the summary names the release rule.
 FLAKY_RULE_MIN = 3
+RUN_LOCK = "running.lock"  # in CHECK_DIR
+# pytest's own exit code, in CHECK_DIR: `scripts/linux/run.sh` copies it out for the Linux check.
+PYTEST_EXIT = "pytest-exit.txt"
+# pytest's summary line when it counts a test it did not run to a pass or a failure.
+SKIPPED_SUMMARY = re.compile(r"\b\d+ (?:skipped|xfailed)\b.* in \d+\.\d+s")
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 # A hung stage (a wedged subprocess, a frozen test run) must not block a person or CI forever.
 IDLE_LIMIT_S = 15 * 60  # no growth of the stage's log
@@ -177,14 +225,14 @@ TOTAL_LIMIT_S = 90 * 60
 DISK_START_MIN = 15 * 1024**3  # free bytes on pytest's temp drive under which pytest does not start
 DISK_KILL_MIN = 3 * 1024**3  # free bytes under which a running pytest is killed
 DISK_POLL_S = 10.0
-POLL_S = 1.0  # how often a waiting stage looks at its limits
+POLL_S = 1.0
 PUMP_JOIN_S = 5.0  # how long a finished stage waits for its output; a stray grandchild can hold it
 PYTEST_LASTFAILED = REPO / ".pytest_cache" / "v" / "cache" / "lastfailed"
 UNHANDLED_ERRORS = re.compile(r"Vitest caught (\d+) unhandled errors? during the test run")
 DEAD_WORKER = re.compile(
     r"Worker exited unexpectedly .* while running test file (\S.*?)\s*$", re.MULTILINE
 )
-_rerun = True  # main turns it off with --no-rerun
+_rerun = True
 _running: set[subprocess.Popen[bytes]] = set()
 _log_numbers = itertools.count(1)
 _console = Lock()
@@ -208,18 +256,36 @@ def _echo(text: str) -> None:
     with _console:
         try:
             sys.stdout.write(text)
-        except UnicodeEncodeError:  # a console codec that cannot show a stage's character
+        except UnicodeEncodeError:
             encoding = sys.stdout.encoding or "ascii"
             sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
         sys.stdout.flush()
+
+
+def _run_lock() -> IO[bytes] | None:
+    """This run's open lock file, or None while another run holds it. The system frees the lock
+    when the process ends, however it ends."""
+    CHECK_DIR.mkdir(exist_ok=True)
+    lock = (CHECK_DIR / RUN_LOCK).open("ab")
+    try:
+        if sys.platform == "win32":
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock
 
 
 def _reset_check_dir() -> None:
     global _log_numbers
     CHECK_DIR.mkdir(exist_ok=True)
     for entry in CHECK_DIR.iterdir():
-        if entry.is_file() or entry.is_symlink():  # files and links only; a folder is left alone
-            with contextlib.suppress(OSError):  # another check of this repo may hold the log open
+        if entry.name == RUN_LOCK:
+            continue  # POSIX would remove the held file, and the next run would lock a new one
+        if entry.is_file() or entry.is_symlink():
+            with contextlib.suppress(OSError):  # a viewer may hold the log open
                 entry.unlink()
     _log_numbers = itertools.count(1)
 
@@ -267,8 +333,16 @@ class _Tee(Thread):
 
 
 def _pytest_temp_root() -> Path:
-    found = re.search(r"--basetemp[=\s]+(\S+)", os.environ.get("PYTEST_ADDOPTS", ""))
-    return Path(found.group(1)) if found else Path(tempfile.gettempdir())
+    """Where pytest puts its folders: the last `--basetemp` of its own options, split as it does."""
+    found = tempfile.gettempdir()
+    with contextlib.suppress(ValueError):  # an unclosed quote, which pytest itself refuses
+        words = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+        for index, word in enumerate(words):
+            if word.startswith("--basetemp="):
+                found = word.partition("=")[2]
+            elif word == "--basetemp" and index + 1 < len(words):
+                found = words[index + 1]
+    return Path(found)
 
 
 def _low_disk(root: Path, floor: int) -> str | None:
@@ -324,10 +398,6 @@ def _native_git_dir() -> Path | None:
             return native
         return None
     return None
-
-
-def _run(cmd: list[str], cwd: Path, watch_disk: bool | None = None) -> bool:
-    return _run_code(cmd, cwd, watch_disk) == 0
 
 
 def _run_code(
@@ -562,22 +632,48 @@ def _rerun_env() -> dict[str, str]:
     return {**os.environ, "VIKI_E2E_EVIDENCE": first.rstrip("/\\") + "-rerun"}
 
 
-def _e2e_rerun_passed(rerun: list[str]) -> bool:
-    """Whether the browser rerun's own log has no unhandled-errors banner and its report holds a
-    passed, finished entry (at least one test, none pending) for every file it was given."""
-    planned = rerun[rerun.index("--") + 1 : rerun.index("--no-file-parallelism")]
+def flaky_rule(count: int) -> str | None:
+    """The release rule's words for `count` flaky tests; None under `FLAKY_RULE_MIN`."""
+    if count < FLAKY_RULE_MIN:
+        return None
+    return (
+        f"{count} tests failed once and passed alone. Many failures that pass alone usually mean"
+        " load or shared state. Rerun each alone three times before you merge (the release gate's"
+        " rule)."
+    )
+
+
+def _vitest_rerun_passed(rerun: list[str], ids: list[str]) -> bool:
+    """Whether a Vitest rerun's own log has no unhandled-errors banner, its report holds a passed,
+    finished entry (at least one test, none pending) for every file it was given, and every failed
+    test of `ids` passed in it: a file passes with a skipped test."""
+    planned = [
+        _file_key(name)
+        for name in rerun[rerun.index("--") + 1 : rerun.index("--no-file-parallelism")]
+    ]
     report = next(arg for arg in rerun if arg.startswith("--outputFile=")).partition("=")[2]
     reported = _reported(Path(report))
-    return (
-        _unhandled_errors(rerun) is False
-        and reported is not None
-        and all(
-            (result := reported.get(key, {})).get("status") == "passed"
-            and bool(result.get("assertionResults"))
-            and not _pending(result)
-            for key in planned
-        )
-    )
+    if _unhandled_errors(rerun) is not False or reported is None:
+        return False
+    statuses: dict[str, set[object]] = {}
+    for key in planned:
+        result = reported.get(key, {})
+        assertions = result.get("assertionResults")
+        if result.get("status") != "passed" or _pending(result):
+            return False
+        if not isinstance(assertions, list) or not assertions:
+            return False
+        for item in assertions:
+            if isinstance(item, dict):
+                name = f"{_show(FRONTEND / key)} > {item.get('fullName')}"
+                statuses.setdefault(name, set()).add(item.get("status"))
+    return all(statuses.get(name) == {"passed"} for name in ids if " > " in name)
+
+
+def rerun_skipped(log: str) -> bool:
+    """Whether a pytest rerun's log counts a skipped test. pytest drops a skipped test from its
+    failed list, so neither exit 0 nor the list shows that the test did not pass."""
+    return SKIPPED_SUMMARY.search(COLOR.sub("", log)) is not None
 
 
 def _pytest_plan(cmd: list[str], began: float) -> tuple[list[str], list[str]] | None:
@@ -636,6 +732,9 @@ def _run_stage(cmd: list[str], cwd: Path, stopped: Event | None = None) -> bool:
         with contextlib.suppress(OSError):
             PYTEST_LASTFAILED.unlink(missing_ok=True)
     code = _run_code(cmd, cwd)
+    if cmd[0] == "pytest":
+        CHECK_DIR.mkdir(exist_ok=True)
+        (CHECK_DIR / PYTEST_EXIT).write_text(f"{code}\n", encoding="utf-8")
     if code == 0:
         return True
     if not _rerun:
@@ -657,15 +756,21 @@ def _run_stage(cmd: list[str], cwd: Path, stopped: Event | None = None) -> bool:
     browser = _is_e2e(cmd)
     if _run_code(rerun, cwd, env=_rerun_env() if browser else None) != 0:
         return False
-    if browser and not _e2e_rerun_passed(rerun):
+    if cmd[0] == "pytest":
+        log = _log_text(rerun)
+        # An id still in `lastfailed` did not run again: a parameter id can change per run.
+        if log is None or rerun_skipped(log) or _read_json(PYTEST_LASTFAILED):
+            _echo(
+                "[RERUN] pytest stays failed: its rerun skipped or missed a failed test, or left"
+                " no log\n"
+            )
+            return False
+    elif not _vitest_rerun_passed(rerun, ids):
+        _echo(f"[RERUN] {' '.join(cmd)} stays failed: its rerun did not pass each failed test\n")
         return False
     _echo("FLAKY: " + ", ".join(ids) + "\n")
-    if len(ids) >= FLAKY_RULE_MIN:
-        _echo(
-            f"FLAKY: {len(ids)} tests failed once and passed alone. Many failures that pass alone"
-            " usually mean load or shared state. Rerun each alone three times before you merge"
-            " (the release gate's rule).\n"
-        )
+    if rule := flaky_rule(len(ids)):
+        _echo(f"FLAKY: {rule}\n")
     return True
 
 
@@ -920,9 +1025,29 @@ def _frontend_lane(npm: str | None, stopped: Event | None = None) -> list[str]:
 
 def _private_words_file() -> Path:
     """Where the private-word list is, worked out as `scrub_fixture` does but without importing it
-    (its loader raises on a broken file, and the scan line only asks whether the file is there)."""
+    (its loader raises on a broken file)."""
     named = os.environ.get("VIKI_PRIVATE_WORDS")
     return Path(named) if named else REPO / ".private-words.json"
+
+
+def _private_words_gap() -> str | None:
+    """Why the private-word scan has no word to look for; None when the list has `replace` words."""
+    path = _private_words_file()
+    if not path.is_file():
+        return "no .private-words.json"
+    try:
+        words = json.loads(path.read_text(encoding="utf-8")).get("replace")
+    except OSError, ValueError, AttributeError:
+        words = None
+    return None if words else "no `replace` words in .private-words.json"
+
+
+def _computer_reason(message: str) -> str | None:
+    """What this computer lacks, when a skip message says so."""
+    rows = WINDOWS_ENV_SKIPS if sys.platform == "win32" else ()
+    if not PLATFORM_SKIP.search(message):
+        rows += ENV_SKIPS
+    return next((why for why, words in rows if re.search(words, message, re.IGNORECASE)), None)
 
 
 def _env_skips() -> dict[str, int]:
@@ -937,27 +1062,63 @@ def _env_skips() -> dict[str, int]:
         skipped = case.find("skipped")
         if skipped is None:
             continue
-        message = skipped.get("message") or ""
-        if PLATFORM_SKIP.search(message):
-            continue
-        for reason, pattern in ENV_SKIPS:
-            if re.search(pattern, message, re.IGNORECASE):
-                found[reason] = found.get(reason, 0) + 1
-                break
+        if reason := _computer_reason(skipped.get("message") or ""):
+            found[reason] = found.get(reason, 0) + 1
     return found
 
 
-def _report_not_run(require_env: bool) -> list[str]:
-    """Print what this computer could not run, before the last line; the failed label when
-    `--require-env` is set and something was skipped for the computer."""
-    skips = _env_skips()
+def _desktop_skips() -> str | None:
+    """Why desktop's own tests skipped some of themselves on this computer; None when they ran."""
+    if not DESKTOP_MODULES.is_dir():
+        return "desktop/node_modules is not installed"
+    # The frontend's `npm run test` logs under the same name, but desktop's runs after it.
+    if DESKTOP_SKIP in (_log_text(["npm", "run", "test"]) or ""):
+        return "node_modules is not installed in both frontend/ and desktop/"
+    return None
+
+
+def _report_not_run(require_env: bool, *, python: bool = True, desktop: bool = False) -> list[str]:
+    """Print what this computer could not run in the lanes that ran, before the last line; the
+    failed label when `--require-env` is set and something was skipped for the computer, the
+    private-word scan included."""
+    skips = _env_skips() if python else {}
     if skips:
         total = sum(skips.values())
         reasons = ", ".join(f"{reason} ({count})" for reason, count in skips.items())
         _echo(f"[NOT RUN] {total} tests skipped because of this computer: {reasons}\n")
-    if not _private_words_file().is_file():
-        _echo("[NOT RUN] the private-word scan is off: no .private-words.json\n")
-    return ["skipped for this computer"] if skips and require_env else []
+    unscanned = _private_words_gap() if python else None
+    if unscanned:
+        _echo(f"[NOT RUN] the private-word scan is off: {unscanned}\n")
+    missing = _desktop_skips() if desktop else None
+    if missing:
+        _echo(f"[NOT RUN] desktop tests skipped because of this computer: {missing}\n")
+    return ["skipped for this computer"] if require_env and (skips or unscanned or missing) else []
+
+
+def _narrowing_option(options: str) -> str | None:
+    """The first word of `PYTEST_ADDOPTS` that leaves tests out or stops the run early."""
+    try:
+        words = iter(shlex.split(options))
+    except ValueError:
+        return None  # pytest refuses it too
+    for word in words:
+        if word.startswith("--"):
+            name, _, value = word.partition("=")
+            if name in NARROWING_OPTIONS:
+                return word
+            if name in PATH_OPTIONS and not value:
+                next(words, None)
+        elif word.startswith("-"):
+            for at, letter in enumerate(word[1:], start=2):
+                if letter in "kmx":
+                    return word
+                if letter in "cnoprW":  # the rest of the word, or the next one, is its value
+                    if not word[at:]:
+                        next(words, None)
+                    break
+        elif word.startswith("@") or (REPO / word.partition("::")[0]).exists():
+            return word
+    return None
 
 
 def _route_stop_signals() -> None:
@@ -992,6 +1153,22 @@ def main() -> int:
     args = parser.parse_args()
     if args.since is not None and args.fe and not args.py:
         parser.error("--since needs the Python lane")
+    if args.py or not args.fe:
+        narrowing = _narrowing_option(os.environ.get("PYTEST_ADDOPTS", ""))
+        if narrowing is not None:
+            print(
+                f"PYTEST_ADDOPTS holds {narrowing}, so pytest would not run every test. Unset it."
+            )
+            return 2
+    lock = _run_lock()
+    if lock is None:
+        print("Another check of this checkout is running. Wait for it, or check in a worktree.")
+        return 2
+    with lock:
+        return _check(args)
+
+
+def _check(args: argparse.Namespace) -> int:
     global _rerun
     _rerun = not args.no_rerun
     both = args.py == args.fe
@@ -1022,8 +1199,7 @@ def main() -> int:
             npm = shutil.which("npm")
             failed += _frontend_checks(npm, FE_SCRIPTS)
             failed += _desktop_checks(npm)
-    if both or args.py:
-        failed += _report_not_run(args.require_env)
+    failed += _report_not_run(args.require_env, python=both or args.py, desktop=both or args.fe)
     print("\n" + ("FAILED: " + ", ".join(failed) if failed else "All checks passed."))
     return 1 if failed else 0
 

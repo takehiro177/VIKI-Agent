@@ -136,6 +136,8 @@ export interface HealMemory {
   spent: ReadonlySet<string>;
   /** Sessions of runs an attempt's answer called stopped by their owner. */
   stopped?: ReadonlySet<string> | undefined;
+  /** Attempts whose last answer said the Bot's profile can't start a chat: the card is not away. */
+  unready?: ReadonlySet<string> | undefined;
   /** Attempts the server answered started, with when (epoch ms) they were asked. */
   started?: ReadonlyMap<string, number> | undefined;
 }
@@ -240,7 +242,7 @@ interface CardHeal {
   w: CardRunView | null;
   inScope: boolean;
   stopped: boolean;
-  /** Row 4a: W was stopped by the owner, so the card waits in Needs you. */
+  /** W was stopped by the owner, so the card waits in Needs you. */
   ownerStopped: boolean;
   trouble: Trouble | null;
   /** When a `seat_locked` card not yet unchanged for `SEAT_LOCK_S` turns into one. */
@@ -312,7 +314,10 @@ function seatLock(
   );
   if (task === null || task.bot.bot_id === owner.bot.bot_id) return none;
   const wakeMs = (modifiedS + SEAT_LOCK_S) * 1000;
-  return input.nowMs >= wakeMs ? { locked: true, wakeMs: null } : { locked: false, wakeMs };
+  // A file stamped before the clock was set back is no fresh change.
+  return Math.abs(input.nowMs - modifiedS * 1000) >= SEAT_LOCK_S * 1000
+    ? { locked: true, wakeMs: null }
+    : { locked: false, wakeMs };
 }
 
 function analyse(input: HealInput): Analysis {
@@ -460,7 +465,10 @@ function analyse(input: HealInput): Analysis {
       (!handoffOk ||
         ranSince ||
         (opsId !== null && (memory?.dead.has(opsId) === true || memory?.used.has(opsId) === true)));
-    const waitsRetry = stopped && trouble === null && input.held?.has("retry") !== true;
+    const unready = (id: string | null): boolean =>
+      id !== null && memory?.unready?.has(id) === true;
+    const waitsRetry =
+      stopped && trouble === null && input.held?.has("retry") !== true && !unready(retryId);
     let chip: HealChip | null = null;
     if (scoped && known && !ownerStopped) {
       if (opsLive) chip = chiefDelivery ? "chief_live" : "ops_live";
@@ -474,7 +482,11 @@ function analyse(input: HealInput): Analysis {
       !ownerStopped &&
       (trouble === null
         ? waitsRetry
-        : gates.seat && gates.day && !opsFailed && input.held?.has("ops") !== true);
+        : gates.seat &&
+          gates.day &&
+          !opsFailed &&
+          input.held?.has("ops") !== true &&
+          !unready(opsId));
     cards.push({
       card,
       read,
@@ -561,9 +573,10 @@ export function retryActions(input: HealInput): HealActions<RetryAction> {
     const { card, w } = h;
     if (!h.inScope || !h.stopped || h.ownerStopped || h.trouble !== null || w === null) continue;
     if (card.unread !== null || h.read === undefined) continue;
-    const dueMs = endedMs(w) + RETRY_WAIT_S * 1000;
-    if (input.nowMs < dueMs) {
-      due.push(dueMs);
+    const waitMs = RETRY_WAIT_S * 1000;
+    // An end far ahead was stamped before the computer's clock was set back: it has waited.
+    if (Math.abs(input.nowMs - endedMs(w)) < waitMs) {
+      due.push(endedMs(w) + waitMs);
       continue;
     }
     if (h.retryKey === null || h.retrySession === null) continue;

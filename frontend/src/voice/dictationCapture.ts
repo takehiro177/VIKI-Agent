@@ -89,12 +89,15 @@ function connectCapture(
   };
   // A track we stop ourselves does not fire `ended`; this guards a fake or a late event.
   let endedReported = false;
+  const reportEnded = () => {
+    if (stopping || endedReported) return;
+    endedReported = true;
+    onEnded();
+  };
   for (const track of stream.getTracks()) {
-    track.addEventListener("ended", () => {
-      if (stopping || endedReported) return;
-      endedReported = true;
-      onEnded();
-    });
+    track.addEventListener("ended", reportEnded);
+    // Unplugged while the worklet loaded: its event has passed. Told once the caller has the handle.
+    if (track.readyState === "ended") setTimeout(reportEnded);
   }
   source.connect(node);
   // The node writes silence to its output; connecting it keeps the graph pulling it.

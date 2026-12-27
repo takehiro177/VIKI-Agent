@@ -24,7 +24,7 @@ export const catalog = defineCatalog({
     "settings.page.workspaces.hint": "Your vault and other vaults",
     "settings.page.bots.hint": "Bot agents and project routing",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
-    "settings.page.privacy.hint": "Previews and paths in diagnostics",
+    "settings.page.privacy.hint": "Folder paths in diagnostics",
     "settings.page.diagnostics.hint": "App details and troubleshooting",
     "settings.page.general.desc": "Names, avatars and code display.",
     "settings.page.appearance.desc": "Theme, text size, density and motion.",
@@ -68,9 +68,10 @@ export const catalog = defineCatalog({
     "settings.bots.switched": "Switched to {model}.",
     "settings.bots.switch_changed": "This profile changed. Open this page again.",
     "settings.bots.switch_failed":
-      "Couldn't switch the model. Try again, or edit the profile in Bot settings.",
+      "Couldn't confirm the switch. If this row still names the old model, try again or edit the profile in Bot settings.",
     "settings.bots.team_text_title": "Team text",
     "settings.bots.team_text_ready": "New team text is ready for {count} Bots.",
+    "settings.bots.team_text_ready.one": "New team text is ready for {count} Bot.",
     "settings.bots.team_text_help":
       "Update all saves each selected Bot's purpose, instructions and any name change shown below. Your model and effort stay the same. Earlier revisions remain available.",
     "settings.bots.team_text_rename": "Rename {before} to {after} and update its text",
@@ -78,7 +79,10 @@ export const catalog = defineCatalog({
     "settings.bots.team_text_compare": "Compare",
     "settings.bots.team_text_changed": "{bot} changed since this page read it. Open it to compare.",
     "settings.bots.team_text_failed": "Couldn't update {bot}.",
+    "settings.bots.team_text_unanswered":
+      "No answer came for {bot}. The list shows what is there now.",
     "settings.bots.team_text_done": "Updated {count} Bots.",
+    "settings.bots.team_text_done.one": "Updated {count} Bot.",
     "settings.vault.lead":
       "Your vault holds your notes and is where chats start. A project's trust, sharing and Claude account are on its page in Projects.",
     "settings.vault.account_heading": "Claude account per vault",
@@ -88,6 +92,11 @@ export const catalog = defineCatalog({
     "settings.tab.privacy": "Privacy and Storage",
     "settings.tab.diagnostics": "Diagnostics and About",
     "settings.page.other": "Other",
+
+    "field.account_folder_taken":
+      "This folder belongs to the default account or to another account here.",
+    "accounts.skipped":
+      "Not used: this folder is the default account's, another account's or a file. Remove it and add another folder.",
 
     "settings.value.inherit": "Use {source}",
     "settings.value.empty": "(not set)",
@@ -102,6 +111,7 @@ export const catalog = defineCatalog({
     "settings.search.label": "Search settings",
     "settings.search.placeholder": "Search settings",
     "settings.search.results": "{count} settings match.",
+    "settings.search.results.one": "{count} setting matches.",
     "settings.search.empty": "No settings match.",
     "settings.search.open_page": "Open this page",
 
@@ -179,7 +189,7 @@ export const catalog = defineCatalog({
     "settings.value.chat_worker_agent.codex": "Codex",
     "settings.key.chat_worker_mode.label": "Hand work to other agents",
     "settings.key.chat_worker_mode.desc":
-      "Lets a chat hand part of its work to Claude Code or Codex, up to 3 at once. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto, Approve for me or Full access starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
+      "Lets a chat hand part of its work to Claude Code or Codex, up to 3 at once across all chats. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto, Approve for me or Full access starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
     "settings.value.chat_worker_mode.off": "Off",
     "settings.value.chat_worker_mode.ask": "Ask",
     "settings.value.chat_worker_mode.auto": "Auto",
@@ -267,11 +277,8 @@ export const catalog = defineCatalog({
     "settings.key.voice_speak_while_writing.label": "Speak while VIKI writes",
     "settings.key.voice_speak_while_writing.desc":
       "In hands-free, start playing the spoken answer while VIKI is still writing the reply. " +
-      "Needs a Voicebox voice.",
+      "Needs a natural or Voicebox voice.",
 
-    "settings.key.privacy_hide_previews.label": "Hide instruction previews",
-    "settings.key.privacy_hide_previews.desc":
-      "Hide the previews of CLAUDE.md and AGENTS.md in a vault's Details.",
     "settings.key.privacy_diagnostics_include_paths.label": "Include folder paths in diagnostics",
 
     "settings.persona.intro":
@@ -287,6 +294,7 @@ export const catalog = defineCatalog({
     "settings.persona.editor.dirty": "Unsaved changes",
     "settings.persona.editor.saved": "Saved.",
     "settings.persona.editor.no_change": "Nothing changed on disk.",
+    "settings.persona.editor.already": "Saved. {name} on disk already has this text.",
     "settings.persona.editor.conflict":
       "{name} changed on disk after you opened it. Your edit is kept and nothing was saved. The version on disk is below: choose “Replace the version on disk” to save your edit over it, or Discard changes to use it.",
     "settings.persona.editor.conflict_unread":
@@ -326,11 +334,13 @@ export const catalog = defineCatalog({
     "settings.persona.editor.refusal.protected":
       "This text matches the instructions of a protected vault, and saving it would lock this vault. Nothing was saved and your edit is kept. Change the text, then save again.",
     "settings.persona.editor.refusal.recovery":
-      "A previous save of {name} needs recovery, and {name} may be missing until VIKI Agent restarts. Restarting VIKI Agent finishes that save, unless something changed in the meantime (for example the vault moved, its policy changed, or another program wrote {name}). Discarding its record under “Saves stopped partway through” in the Vault view does not bring {name} back; if another program wrote it, that version stays.",
+      "In the Vault view, under “Saves stopped partway through”, choose “Finish this save” for {name}, or restart VIKI Agent if it isn't offered. That finishes the previous save, unless something changed in the meantime (for example the vault moved, its policy changed, or another program wrote {name}). {name} may be missing until VIKI Agent restarts or you finish the save. Discarding its record does not bring {name} back; if another program wrote it, that version stays.",
     "settings.persona.editor.refusal.overloaded": "Saving is busy. Try again in a moment.",
     "settings.persona.editor.refusal.too_large":
       "{name} would be over 2 MiB, so it can't be saved here.",
     "settings.persona.editor.refusal.other": "{name} couldn't be saved. Your edit is kept.",
+    "settings.persona.editor.unheard":
+      "No answer came, so {name} may already hold your edit. The edit is kept here. Save again to check.",
     "settings.persona.running_vault":
       "These are the instruction files in the running vault, {name}.",
     "settings.persona.files.title": "Instruction files in this vault",
@@ -380,7 +390,7 @@ export const catalog = defineCatalog({
     "settings.persona.draft.open_add": "Add a Persona section",
     "settings.persona.draft.add_send": "Draft adding it in a new chat",
     "settings.persona.draft.sent":
-      "Drafted in a new chat editor. Send it there to ask Claude Code to edit AGENTS.md under its own permissions.",
+      "Drafted in a new chat editor. Send it there to ask your agent to edit AGENTS.md under its own permissions.",
     "settings.persona.editor.proposal_dirty":
       "Save or discard your changes to AGENTS.md first, then open the update again.",
     "settings.persona.editor.proposal_stale":

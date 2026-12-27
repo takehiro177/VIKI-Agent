@@ -200,10 +200,10 @@ test("round trips a layout with file tabs as v2", () => {
 });
 
 test("serializeLayout writes files in ascending f-number order regardless of insertion order", () => {
-  let l = openFile(singlePane(), FILE_A, () => true) as PaneLayout; // f1
-  l = openFile(l, FILE_B, () => true) as PaneLayout; // f2
+  let l = openFile(singlePane(), FILE_A, () => true) as PaneLayout;
+  l = openFile(l, FILE_B, () => true) as PaneLayout;
   const FILE_C = { workspaceId: "w1", ref: "notes/c.md" };
-  l = openFile(l, FILE_C, () => true) as PaneLayout; // f3
+  l = openFile(l, FILE_C, () => true) as PaneLayout;
   l = closeTab(l, "f2"); // frees f2; files' insertion order is now f1, f3
   const FILE_D = { workspaceId: "w1", ref: "notes/d.md" };
   l = openFile(l, FILE_D, () => true) as PaneLayout; // reuses f2 (smallest free)
@@ -211,7 +211,7 @@ test("serializeLayout writes files in ascending f-number order regardless of ins
 
   const text = serializeLayout(l);
   const wireFiles = JSON.parse(text).files as Record<string, unknown>;
-  expect(Object.keys(wireFiles)).toEqual(["f1", "f2", "f3"]); // written in ascending order regardless
+  expect(Object.keys(wireFiles)).toEqual(["f1", "f2", "f3"]);
 });
 
 test("parseLayout accepts v1 (no files key) exactly as before", () => {
@@ -352,7 +352,7 @@ test("serializeLayout drops inactive file tabs from the last group first to stay
   expect(after.files.f1).toEqual(FILE_A); // group A's (tree-first) inactive tab survived
   expect(after.files[groupBActive]).toBeDefined(); // the active tab is never dropped
   const afterGroupB = groups(after).find((g) => g.id === groupB.id) as PaneGroup;
-  expect(afterGroupB.tabs.length).toBeLessThan(groupB.tabs.length); // something was dropped
+  expect(afterGroupB.tabs.length).toBeLessThan(groupB.tabs.length);
 });
 
 test("splitFile's eviction keeps a 64-tab layout parseable; a bad ref never enters files", () => {
@@ -374,8 +374,6 @@ test("splitFile's eviction keeps a 64-tab layout parseable; a bad ref never ente
   expect(openFile(l, { workspaceId: "w1", ref: "/abs.md" }, () => true)).toBeNull();
   expect(Object.keys(l.files)).toEqual(["f1", "f2"]); // untouched by the three refusals above
 });
-
-// -- v3: terminal tabs, kept out of the setting's form ------------------------------------------
 
 const TERM_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const TERM_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -556,8 +554,6 @@ test("still caps a v1 or v2 text at MAX_LAYOUT_CHARS", () => {
   }
 });
 
-// -- goldens: the bytes a thread-free layout wrote before thread tabs existed -------------------
-
 /** g1 [A pinned, B] beside g2 [C], sized 1:2, then a file pane and a terminal tab on top. */
 function goldenLayouts(): { v1: PaneLayout; v2: PaneLayout; v3: PaneLayout } {
   let v1 = openTab(openTab(singlePane(), TAB_A), TAB_B);
@@ -612,8 +608,6 @@ test("the full form drops the same file tabs as the setting's form", () => {
   expect(parsed).toEqual(l);
   expect(serializeLayout(parsed as PaneLayout, { terminals: false })).toBe(setting);
 });
-
-// -- v5: a group may mix tab kinds; a preview is never written -----------------------------------
 
 const THREAD_1 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const THREAD_2 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
@@ -731,7 +725,7 @@ test("the setting's form of a mixed group stays within MAX_LAYOUT_CHARS, droppin
   expect(wire.v).toBe(5);
   expect(setting.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
   expect(Object.keys(wire.files).length).toBeLessThan(9);
-  expect(wire.files.f1).toBeUndefined(); // the first inactive file tab goes first
+  expect(wire.files.f1).toBeUndefined();
   expect(wire.files.f9).toBeDefined(); // the active tab never goes
   expect(wire.threads).toEqual({ b1: THREAD_1, b2: THREAD_2 }); // threads outlast every file tab
   expect(parseLayout(setting)).not.toBeNull();
@@ -794,7 +788,6 @@ test("v5 rejects what v4 rejects apart from mixing", () => {
   expect(parseLayout(JSON.stringify(noThreads))).toBeNull();
   expect(parseLayout(wireText(5, { ...MIXED_ROOT, group: "g0" }, { files: F1 }))).toBeNull();
   expect(parseLayout(wireText(5, { ...MIXED_ROOT, extra: 1 }, { files: F1 }))).toBeNull();
-  // a tab id that is neither a session id nor a file, terminal or thread tab
   expect(
     parseLayout(
       wireText(
@@ -895,8 +888,6 @@ test("literal v1 to v4 texts load as before, with no preview", () => {
   expect(v4.files).toEqual({ f1: FILE_A });
 });
 
-// -- previews are window-local: written in neither form ------------------------------------------
-
 test("withoutTransientTabs returns the layout itself when it has no preview or draft, else closes each", () => {
   const base = mixedLayout();
   expect(withoutTransientTabs(base)).toBe(base);
@@ -906,11 +897,11 @@ test("withoutTransientTabs returns the layout itself when it has no preview or d
   expect(closed.preview).toEqual([]);
   expect(closed.files).toEqual(base.files);
   expect(groups(closed)[0]?.tabs).toEqual([TAB_A, "f1"]);
-  expect(groups(closed)[0]?.active).toBe("f1"); // the neighbour takes over
+  expect(groups(closed)[0]?.active).toBe("f1");
 });
 
 test("a preview tab is absent from both forms and the neighbour is active", () => {
-  let base = openTab(openTab(singlePane(), TAB_B), TAB_A); // [B, A], A active
+  let base = openTab(openTab(singlePane(), TAB_B), TAB_A);
   base = openTab(base, TAB_A);
   const previewed = openFileTab(base, FILE_A, "preview") as PaneLayout;
   expect(previewed.preview).toEqual(["f1"]);
@@ -1025,7 +1016,7 @@ test("a terminal-free layout drops a pinned inactive file tab only after the unp
   for (const text of [serializeLayout(l, { terminals: false }), serializeLayout(l)]) {
     const wire = JSON.parse(text);
     expect(text.length).toBeLessThanOrEqual(MAX_LAYOUT_CHARS);
-    expect(wire.files.f2).toBeUndefined(); // the unpinned one went first
+    expect(wire.files.f2).toBeUndefined();
     expect(wire.files.f1).toBeUndefined(); // then a pinned one, as the last resort
     expect(wire.pinned).not.toContain("f1");
     expect(wire.pinned.every((tab: string) => tab in wire.files)).toBe(true);

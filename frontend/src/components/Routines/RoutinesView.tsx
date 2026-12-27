@@ -35,6 +35,8 @@ export interface RoutinesViewProps {
   sessions: Readonly<Record<string, Pick<SessionView, "cards"> | undefined>>;
   nowMs: number;
   selectedId: string | null;
+  /** Grows each time a sidebar row or a notice opens a routine, the selected one included. */
+  visit?: number;
   onSelect(routineId: string): void;
   onRefresh(): void;
   onBack(): void;
@@ -74,6 +76,7 @@ export function RoutinesView({
   sessions,
   nowMs,
   selectedId,
+  visit = 0,
   onSelect,
   onRefresh,
   onBack,
@@ -89,11 +92,15 @@ export function RoutinesView({
   confirm = (message) => window.confirm(message),
 }: RoutinesViewProps): ReactElement {
   const [pane, setPane] = useState<Pane>({ kind: "detail" });
-  const previousId = useRef(selectedId);
+  const previous = useRef({ id: selectedId, visit });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: leave reads this render's pane.
   useEffect(() => {
-    if (previousId.current !== selectedId && renderBack) setPane({ kind: "detail" });
-    previousId.current = selectedId;
-  }, [selectedId, renderBack]);
+    const { id, visit: last } = previous.current;
+    previous.current = { id: selectedId, visit };
+    if (id !== selectedId) {
+      if (renderBack) setPane({ kind: "detail" });
+    } else if (last !== visit) leave(() => setPane({ kind: "detail" }));
+  }, [selectedId, renderBack, visit]);
   const creates = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -205,7 +212,6 @@ export function RoutinesView({
       )}
       {scheduler?.paused && <p className="routines-note">{t("routines.paused_notice")}</p>}
       <RoutineControls
-        scheduler={scheduler}
         controls={controls}
         onSettings={onSettings}
         onRequestPermission={onRequestPermission}
@@ -281,6 +287,7 @@ export function RoutinesView({
                 onSelect(id);
                 onRefresh();
               }}
+              onChanged={onRefresh}
               onCancel={() => leave(() => setPane({ kind: "detail" }))}
             />
           )}

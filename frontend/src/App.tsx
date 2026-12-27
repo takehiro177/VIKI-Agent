@@ -27,7 +27,12 @@ import type {
   ShellApiError,
   WorkspaceJson,
 } from "./clients/app/shellApi";
-import { openRuns, type RoutineItem, type RoutinesApi } from "./clients/automation/routinesApi";
+import {
+  lastAttempts,
+  openRuns,
+  type RoutineItem,
+  type RoutinesApi,
+} from "./clients/automation/routinesApi";
 import {
   type CardCheckItem,
   type CardLineApi,
@@ -93,7 +98,6 @@ import type { MessagingApi } from "./clients/messaging/messagingApi";
 import type { NativeAssetsApi } from "./clients/profiles/nativeAssetsApi";
 import type { ProfileApi } from "./clients/profiles/profileApi";
 import {
-  botMemoryFolder,
   type PreparedProfilePreview,
   type ProfileLaunchApi,
   ProfileLaunchApiError,
@@ -107,7 +111,6 @@ import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { boundIdentity, createBoundIdentityCache } from "./components/Avatar/boundIdentity";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
 import { botUsesCodex, useBotAgents } from "./components/Bots/BotAgent";
-import { botErrorText } from "./components/Bots/BotChatActivity";
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import { BotFace } from "./components/Bots/BotFace";
 import { BotMemoryDialog } from "./components/Bots/BotMemoryDialog";
@@ -141,6 +144,7 @@ import type { TriageChoice } from "./components/Captures/triage";
 import { AgentContinuation } from "./components/Cards/AgentContinuation";
 import { BlockedCard } from "./components/Cards/BlockedCard";
 import {
+  answerTooLong,
   approvalSaveFailed,
   CAPACITY_FAILED,
   PermissionCard,
@@ -161,6 +165,12 @@ import { commandState, DraftRecovery, excerptRefusal } from "./components/Compos
 import { withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
+import {
+  claudeBlockedReason,
+  codexBlockedReason,
+  handOverAgents,
+  offersHandOver,
+} from "./components/Composer/mention";
 import { useModelChoice } from "./components/Composer/modelChoice";
 import { NewChatAccount } from "./components/Composer/NewChatAccount";
 import { type Held, type PrestartChip, usePrestartChip } from "./components/Composer/prestartChip";
@@ -188,6 +198,7 @@ import { DataView } from "./components/Data/DataView";
 import { DecisionLoopPage } from "./components/DecisionLoop/DecisionLoopPage";
 import { DecisionPage } from "./components/DecisionLoop/DecisionPage";
 import { useDecisionChat } from "./components/DecisionLoop/decisionChat";
+import { startKey } from "./components/DecisionLoop/ItemCard";
 import { LAUNCHER_SIZE, Launcher } from "./components/DecisionLoop/Launcher";
 import { LauncherChat } from "./components/DecisionLoop/LauncherChat";
 import {
@@ -210,7 +221,12 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import { HeaderTrail, type ModeChoice, type ToolsToggle } from "./components/Header/HeaderTrail";
+import {
+  HeaderTrail,
+  type ModeChoice,
+  modeName,
+  type ToolsToggle,
+} from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
@@ -249,10 +265,11 @@ import {
   waitOverThreadMessage,
 } from "./components/Kanban/kanbanMessage";
 import { autoSlugs, type CardCopyFacts } from "./components/Kanban/reviewRoute";
-import type { WakeResult } from "./components/Kanban/useCardAnswer";
+import { holds, type WakeResult } from "./components/Kanban/useCardAnswer";
 import { AgentsSection } from "./components/LeftRail/AgentsSection";
 import { ArchiveBar } from "./components/LeftRail/ArchiveBar";
 import { BotsSection, type ThreadRow } from "./components/LeftRail/BotsSection";
+import { HandedOver } from "./components/LeftRail/HandedOver";
 import { LeftRail, type RailDestination } from "./components/LeftRail/LeftRail";
 import { LiveNow } from "./components/LeftRail/LiveNow";
 import { elsewhereMap, rowState } from "./components/LeftRail/rowState";
@@ -299,7 +316,7 @@ import { StoragePanel, type StorageRowName } from "./components/Projects/Storage
 import { WorktreeChip } from "./components/Projects/WorktreeChip";
 import { baseBranch } from "./components/Projects/WorktreeFacts";
 import { WorktreePage } from "./components/Projects/WorktreePage";
-import { outcomeWords, refusalText } from "./components/Projects/WorktreeTable";
+import { doneRefusalText, outcomeWords, refusalText } from "./components/Projects/WorktreeTable";
 import { RecoveryView } from "./components/Recovery/RecoveryView";
 import { AgentRuns } from "./components/RightRail/AgentRuns";
 import { BetweenChats } from "./components/RightRail/BetweenChats";
@@ -361,15 +378,15 @@ import {
   usePrefersLight,
 } from "./components/Settings/appearance";
 import { BotsPage } from "./components/Settings/BotsPage";
-import { accountPicking, extraAccounts } from "./components/Settings/claudeAccounts";
+import { accountPicking, extraAccounts, offersPick } from "./components/Settings/claudeAccounts";
 import { DiagnosticsPage } from "./components/Settings/DiagnosticsPage";
 import { PersonaPage } from "./components/Settings/PersonaPage";
 import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
-import { vaultAutoOn } from "./components/Settings/VaultAutoSwitch";
 import { VaultPage } from "./components/Settings/VaultPage";
+import { vaultAutoOn } from "./components/Settings/vaultAuto";
 import { AgentChanges } from "./components/Shell/AgentChanges";
 import { ChatOnlyBanner } from "./components/Shell/ChatOnlyBanner";
 import { ReadinessBanner } from "./components/Shell/ReadinessBanner";
@@ -414,18 +431,19 @@ import {
   type ReadOnlyConversationArchive,
   selectedArchive,
 } from "./context/conversationTools";
-import { en } from "./i18n";
 import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
+import type { SessionRow } from "./protocol";
 import type { SessionHandoff } from "./sessionHandoff";
 import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
 import { createAnswerDrafts } from "./state/answerDrafts";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { shellRows } from "./state/backgroundShells";
-import { startTaskThreads } from "./state/botTasks";
+import { startTaskThreads, type TaskThreadDeps } from "./state/botTasks";
 import {
   createBotThreadStore,
   displayThreadTurn,
+  hasUnsent,
   type TeamThread,
   threadDisplayOrder,
   threadMembers,
@@ -446,6 +464,7 @@ import {
   CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
+  type ContinuationPlace,
   codexChoices,
   codexModelOption,
   continuationPlace,
@@ -461,7 +480,7 @@ import {
   switchBlocked,
   useChatSwitch,
 } from "./state/chatSwitch";
-import { getBuffer, useCodeBuffers } from "./state/codeBuffers";
+import { editorOwner, getBuffer, useCodeBuffers } from "./state/codeBuffers";
 import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { useDecisionLauncher } from "./state/decisionLoop";
@@ -490,7 +509,15 @@ import {
 } from "./state/explorerViews";
 import * as forkDrafts from "./state/forkDrafts";
 import { observeGit } from "./state/git";
-import { createHandoversStore, handoverBlocks, useHandoverSync } from "./state/handovers";
+import { askingChats, handedFacts, placeHandedOver, withHandedOver } from "./state/handedOver";
+import {
+  createHandoversStore,
+  handoverBlocks,
+  isOpenEntry,
+  movedRecords,
+  NO_RECORDS,
+  useHandoverSync,
+} from "./state/handovers";
 import {
   createLauncherItems,
   type LauncherItemsStore,
@@ -504,6 +531,7 @@ import {
   type LiveNowLookups,
   type LiveNowPlaces,
   type LiveNowRow,
+  type LiveNowSession,
   type LiveNowState,
   type LiveNowWho,
   liveNowOf,
@@ -526,6 +554,7 @@ import {
   FILE_PANE_MIN,
   focusedGroup,
   focusGroup,
+  freeFileId,
   groupOf,
   isChatTab,
   isTerminalTab,
@@ -559,6 +588,7 @@ import {
 import type { PrimaryAction } from "./state/primaryAction";
 import {
   actionLabel,
+  arrowWords,
   type ChatActivity,
   chatProjectRow,
   createProjectsStore,
@@ -573,13 +603,13 @@ import { pullSummary } from "./state/pullSummary";
 import { createRestStore } from "./state/rest";
 import { browserNotifier, useRoutineNotifications } from "./state/routineNotifications";
 import { createRoutinesStore, type RoutinesSnapshot } from "./state/routines";
+import { rowAgents } from "./state/rowAgents";
 import {
   groupSessions,
   hereNowLabel,
   isNewerCli,
   menuCommands,
   rosterRunning,
-  rowTitle,
   runningAgents,
   timeLabel,
   titleIsPrompt,
@@ -593,6 +623,7 @@ import {
   missingRecords,
   sessionLabel as nativeSessionLabel,
   organizedSessions,
+  taskTitle,
 } from "./state/sessionOrganization";
 import {
   codeFolderOf,
@@ -626,13 +657,14 @@ import {
 } from "./state/terminalTabs";
 import { useTreeRefresh } from "./state/treeRefresh";
 import { turnCues } from "./state/turnCues";
-import { unsavedWork } from "./state/unload";
-import { hasUnsavedWork, useHasUnsavedWork } from "./state/unsavedWork";
+import { terminalAtWork, unsavedWork } from "./state/unload";
+import { confirmLeaveUnsaved, useHasUnsavedWork } from "./state/unsavedWork";
+import { useChatParts } from "./state/useChatParts";
 import { LAYOUT_SETTING, usePanes } from "./state/usePanes";
 import type { VaultApi } from "./state/vaultApi";
 import type { VaultKnowledgeApi } from "./state/vaultKnowledgeApi";
 import type { VaultOpsApi } from "./state/vaultOpsApi";
-import { vaultRows } from "./state/vaultRows";
+import { vaultChangeState, vaultRows } from "./state/vaultRows";
 import {
   type Card,
   presence,
@@ -652,7 +684,7 @@ import { HandsFreeNotice, HandsFreeStrip, VoiceControl } from "./voice/HandsFree
 import { HANDS_FREE_OFF } from "./voice/handsFree";
 import { useHandsFree } from "./voice/useHandsFree";
 import { useReadAloudSettings } from "./voice/useReadAloudSettings";
-import { withoutVoiceTag } from "./voice/voiceRecall";
+import { sentWords } from "./voice/voiceRecall";
 import "./styles/app.css";
 
 /** Caps how many missing-record ids this app ever inspects for a profile draft in one page
@@ -711,7 +743,6 @@ const DATA_PANELS = ["locations", "export", "import", "reset"];
 const NO_ROUTINES: RoutinesSnapshot = { status: "idle", items: [], scheduler: null, error: null };
 const noRoutinesStore = { subscribe: () => () => {}, getSnapshot: () => NO_ROUTINES };
 
-/** What App reads in place of the terminals client when it has none. */
 const NO_TERMINALS: TerminalsSnapshot = {
   ready: false,
   supported: false,
@@ -738,13 +769,13 @@ function fixConflictsDraft(conflicts: number, operation: GitOperation | null): s
   });
 }
 
-/** `done`'s refusal codes for a keep reason, back to the reason the cleanup list words. */
-const DONE_KEEP_CODES: Record<string, DecisionJson["reason"]> = {
-  worktree_in_use: "live",
-  trust_required: "untrusted",
-};
-/** A keep decision with no dates, for wording a kept reason `done` refused with. */
-const KEEP_SHELL = { action: "keep", idle_since: null, eligible_at: null, bytes: null } as const;
+/** The card-line refusals that say the Bot's profile can't start a chat until it is repaired. */
+const CARD_LAUNCH_CODES = [
+  "provider_unavailable",
+  "models_unread",
+  "model_unlisted",
+  "launch_blocked",
+];
 
 /** The card-line refusals an automatic start (and a heal) waits out: they clear by themselves or
  * once the owner frees worktrees, the Bot's profile can't start a chat yet, or a card read failed
@@ -758,17 +789,15 @@ const CARD_START_WAITS = [
   "card_cleaning",
   "limit",
   "folder_busy",
-  "provider_unavailable",
-  "models_unread",
-  "model_unlisted",
-  "launch_blocked",
+  ...CARD_LAUNCH_CODES,
   "vault_unavailable",
 ];
 
 /** What the heal runner reads from a refused or lost retry or Ops delivery:
  * `held` for `auto_held`, `auto_full`, `ops_busy` and `ops_capped`, which every card of that kind
- * would get; `busy` (the session is kept) for `retry_early`, `CARD_START_WAITS` and a lost answer,
- * any error that is not the client's own; `used` for `retry_used` and `ops_given`; `spent` for
+ * would get; `unready` for `CARD_LAUNCH_CODES`, asked again like `busy` but left to the owner
+ * meanwhile; `busy` (the session is kept) for `retry_early`, the other `CARD_START_WAITS` and a
+ * lost answer, any error that is not the client's own; `used` for `retry_used` and `ops_given`; `spent` for
  * `auto_budget`; `unapproved` for a first Start still waiting on the owner;
  * `stopped` for `owner_stopped`; `failed` for `no_thread` (the claim landed but no
  * thread started); `refused` for every other code. */
@@ -777,6 +806,7 @@ function healAnswer(error: unknown): HealLaunchResult {
   const { code } = error;
   if (code === "no_thread") return "failed";
   if (["auto_held", "auto_full", "ops_busy", "ops_capped"].includes(code)) return "held";
+  if (CARD_LAUNCH_CODES.includes(code)) return "unready";
   if (code === "retry_used" || code === "ops_given") return "used";
   if (code === "auto_budget") return "spent";
   if (code === "auto_unapproved") return "unapproved";
@@ -985,8 +1015,8 @@ export interface AppProps {
   messagingApi?: MessagingApi;
   /** Named Bots and their existing profile conversations and routines. */
   botsApi?: BotsApi;
-  /** The Bot usage dashboard (AC-13/AC-14): token/cost summaries and per-session traces. Without
-   * it the Bots page's "Usage" section and nav button are absent. */
+  /** The Bot usage dashboard: token/cost summaries and per-session traces. Without it the Bots
+   * page's "Usage" section and nav button are absent. */
   botUsageApi?: BotUsageApi;
   /** A Bot's reflect and dream runs and the proposals waiting for the owner. Without it the Bot
    * page shows no Learning card. */
@@ -1007,7 +1037,8 @@ export interface AppProps {
 function runningStatus(view: SessionView | undefined): RunningRow["status"] {
   if (view?.openRefused) return "unavailable";
   if (!view?.synced) return "syncing";
-  return presence(view) === "idle" ? "idle" : "busy";
+  if (presence(view) !== "idle") return "busy";
+  return (view.background ?? 0) > 0 ? "working" : "idle";
 }
 
 /** Running work's `since`: the first NON-HISTORY user turn's own timestamp, never a clock App
@@ -1124,6 +1155,8 @@ function dispatchRefusalCopy(code: DispatchRefusalCode): string {
       return "Can't send because the attached image doesn't meet the size or format requirements. Remove the attachment, or replace it with an image that meets them.";
     case "attachment_unavailable":
       return "Can't send because the attached image is no longer on this PC. Remove the attachment, or replace the image.";
+    case "capacity":
+      return t("shell.send_history_full");
   }
 }
 
@@ -1151,7 +1184,7 @@ function lastUserText(view: SessionView): string {
   for (let i = view.turns.length - 1; i >= 0; i--) {
     const turn = view.turns[i];
     if (turn?.history) continue;
-    if (turn?.user) return promptCut(turn) ? "" : withoutVoiceTag(rejoinPrompt(turn.user));
+    if (turn?.user) return promptCut(turn) ? "" : sentWords(rejoinPrompt(turn.user));
   }
   return "";
 }
@@ -1160,7 +1193,7 @@ type NavigationOpenerIdentity = (
   | { attribute: "id" | "data-page" | "data-region"; value: string }
   | { tag: string; role: string | null; name: string }
 ) &
-  ({ scope: "view" | "code-sidebar" } | { scope: "right-rail-panel"; tab: string });
+  ({ scope: "view" } | { scope: "right-rail-panel"; tab: string });
 
 const navigationControls =
   "button,input,textarea,select,a[href],summary,[tabindex],[contenteditable=true]";
@@ -1175,16 +1208,12 @@ function navigationControlName(element: HTMLElement): string | null {
 
 function navigationOpenerIdentity(element: HTMLElement): NavigationOpenerIdentity | null {
   if (!element.matches(navigationControls)) return null;
-  // The Code sidebar sits inside the Work panel and keeps its own scope.
   const panel = element.closest<HTMLElement>(
     '[data-region="right-rail"] [role="tabpanel"][data-tab]',
   );
-  const scope: { scope: "view" | "code-sidebar" } | { scope: "right-rail-panel"; tab: string } =
-    element.closest(".code-sidebar")
-      ? { scope: "code-sidebar" }
-      : panel
-        ? { scope: "right-rail-panel", tab: panel.dataset.tab ?? "" }
-        : { scope: "view" };
+  const scope: { scope: "view" } | { scope: "right-rail-panel"; tab: string } = panel
+    ? { scope: "right-rail-panel", tab: panel.dataset.tab ?? "" }
+    : { scope: "view" };
   for (const attribute of ["id", "data-page", "data-region"] as const) {
     const value = element.getAttribute(attribute);
     if (value) return { attribute, value, ...scope };
@@ -1289,16 +1318,12 @@ function withFileTab(
   zone: Zone,
 ): PaneLayout {
   if (paneGroups(l).flatMap((group) => group.tabs).length >= MAX_TABS) return l;
-  const id = Array.from({ length: MAX_TABS }, (_, n) => `f${n + 1}`).find(
-    (tab) => !fileOf(l.files, tab),
-  );
-  if (id === undefined) return l;
+  const id = freeFileId(l.files);
   const added = { ...l, files: { ...l.files, [id]: file } };
   const next = moveTab(added, id, { group: groupId, zone });
   return next === added ? l : next;
 }
 
-/** A file's name: its ref's last segment. */
 function fileName(ref: string): string {
   return ref.split(/[\\/]/).pop() ?? ref;
 }
@@ -1383,16 +1408,23 @@ function launcherReducedMotion(): boolean {
   );
 }
 
+/** Whether the answer never came: the server goes on with what it was asked. */
+function unheard(error: DecisionLoopApiError): boolean {
+  return error.code === "timeout" || (error.code === "unavailable" && error.status === 0);
+}
+
 /** The panel's line for a refused start (missions.py's MISSION_ERROR_CODES, api.py's
  * _MISSION_CODES): `busy` (429, two of VIKI's chats already running, or this item already has
  * one) and `limit` (409, today's own start limit, a separate cap) each get their own line, since
- * only `limit` is the one the user can simply wait out till tomorrow; anything else keeps the
- * generic line. */
+ * only `limit` is the one the user can simply wait out till tomorrow; a start with no answer
+ * (`unheard`) may still be under way; anything else keeps the generic line. */
 function startRefusal(error: unknown): string {
   if (!(error instanceof DecisionLoopApiError)) return "VIKI couldn't start that chat.";
   if (error.code === "busy")
     return "VIKI can't start that chat yet: two are already running, or this item has one. Try again soon.";
   if (error.code === "limit") return "VIKI can't start another chat today: today's limit is used.";
+  if (unheard(error))
+    return "VIKI may still be starting that chat. It will appear in your session list.";
   return "VIKI couldn't start that chat.";
 }
 
@@ -1418,13 +1450,27 @@ const WORK_BUSY: Record<WorkStart, string> = {
     "VIKI can't ask for those suggestions yet: a suggestion run is already going. Try again soon.",
 };
 
+/** What a start whose answer never came may still lead to, and where it shows. */
+const WORK_TIMEOUT: Record<WorkStart, string> = {
+  start_seat: "VIKI may still be starting that Bot. Its run will appear in Routines.",
+  run_checks:
+    "VIKI may still be starting those checks. They will appear in the Checks tab, with Run in set to This folder.",
+  suggest_inbox:
+    "VIKI may still be asking for those suggestions. They will appear when you triage your inbox.",
+};
+
 function workRefusal(start: WorkStart, error: unknown): string {
   const code = error instanceof DecisionLoopApiError ? error.code : null;
   if (start === "start_seat" && code === "limit")
     return "VIKI can't start another Bot today: today's limit is used.";
   if (code === "busy") return WORK_BUSY[start];
+  if (error instanceof DecisionLoopApiError && unheard(error)) return WORK_TIMEOUT[start];
   return WORK_REFUSALS[start];
 }
+
+/** Why the app could not follow a Decision item's open_* action. */
+const OPEN_UNAVAILABLE = "That page isn't available here.";
+const OPEN_OTHER_VAULT = "That is in another vault. Switch to it to open this.";
 
 /** The launcher button: what the panel takes the focus from and gives it back to. */
 function launcherButton(): HTMLElement | null {
@@ -1434,6 +1480,12 @@ function launcherButton(): HTMLElement | null {
 /** Only the full-window launcher needs a modal origin for VaultBrowser's canLeave. */
 function launcherPanelOrigin(): HTMLElement | undefined {
   return document.querySelector<HTMLElement>('.dloop-panel[aria-modal="true"]') ?? undefined;
+}
+
+/** Ctrl+K's palette closes only after its choice has navigated, so the Vault's canLeave needs it
+ * named. */
+function paletteOrigin(): HTMLElement | undefined {
+  return document.querySelector<HTMLElement>('.palette[aria-modal="true"]') ?? undefined;
 }
 
 interface DecisionLauncherProps {
@@ -1461,12 +1513,16 @@ interface DecisionLauncherProps {
   /** Whether a settings write can run now: the menu and the position write only then. */
   writable: boolean;
   patch: (changes: Record<string, unknown>) => Promise<unknown>;
-  /** Follows an item's open_* action to its place in the app; the panel is already closing. */
-  onNavigate: (action: ItemAction) => void;
+  /** Follows an item's open_* action to its place in the app; answers why it could not. */
+  onNavigate: (action: ItemAction) => string | null;
+  /** Puts a draft action's text in its message box; answers whether it was put there. */
+  onDraft: (action: ItemAction) => boolean;
   onDraftSkill: (action: ItemAction) => Promise<boolean>;
+  /** A start or a stop has settled, so what the Decision page lists may have changed. */
+  onWorkSettled: () => void;
   /** Shows the action's chat and adds its text to that chat's draft; false when nothing was
-   * added. */
-  onDraftChat: (action: ItemAction) => Promise<boolean>;
+   * added, null when the chat was not shown, as when the user stays on the page. */
+  onDraftChat: (action: ItemAction) => Promise<boolean | null>;
   /** Opens Decision on what waits, or on the given row of its settings. */
   onOpenDecision: (row?: string) => void;
   /** The launcher view's `started`, space-joined ("" for none), for the session list. */
@@ -1501,7 +1557,9 @@ function DecisionLauncher({
   writable,
   patch,
   onNavigate,
+  onDraft,
   onDraftSkill,
+  onWorkSettled,
   onDraftChat,
   onOpenDecision,
   onStarted,
@@ -1548,13 +1606,20 @@ function DecisionLauncher({
   }, [onStarted, startedKey]);
   useEffect(() => () => onStarted(""), [onStarted]);
 
-  // Every item the open panel lists once its re-check has settled; the hook drops a key it has
-  // already posted for the view on screen.
-  const shownKeys =
-    open && !checking && view ? view.items.map((item) => item.item_key).join(" ") : "";
+  // Every item the open panel lists once its re-check has settled, each episode of an item once
+  // per opening: a showing makes the item cost more the next time it is weighed.
+  const shownItems = open && !checking ? view?.items : undefined;
+  const shownRef = useRef(new Set<string>());
   useEffect(() => {
-    if (shownKeys !== "") observe("shown", shownKeys.split(" "));
-  }, [observe, shownKeys]);
+    if (!open) shownRef.current.clear();
+    const fresh = (shownItems ?? []).filter((item) => !shownRef.current.has(item.episode_id));
+    if (fresh.length === 0) return;
+    for (const item of fresh) shownRef.current.add(item.episode_id);
+    observe(
+      "shown",
+      fresh.map((item) => item.item_key),
+    );
+  }, [open, observe, shownItems]);
 
   // Whether the panel now open was opened by Alt+V/Alt+T rather than a click
   // (useLauncherShortcuts): read once by the panel at mount to send its very first focus into
@@ -1587,39 +1652,69 @@ function DecisionLauncher({
     onNotice({ text, itemKey: item?.item_key ?? null });
   }
 
-  /** One work start's request. Its promise is handed back through the panel to ItemCard, which
-   * keeps the button disabled until it settles: a second click while the first is in flight
-   * would only be refused `busy`, and read as a failure while the first one runs. */
+  // The starts still on their way. Held here rather than in a card, which goes when the panel
+  // closes, and shared with the Decision page's cards: a second press would only be refused `busy`
+  // and read as a failure.
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+
+  function pressAction(action: ItemAction, item: ItemView): void {
+    const request = handleAction(action, item);
+    if (!request) return;
+    const key = startKey(item, action);
+    setPending((now) => new Set(now).add(key));
+    const settle = () =>
+      setPending((now) => {
+        const next = new Set(now);
+        next.delete(key);
+        return next;
+      });
+    void request.then(settle, settle);
+  }
+
+  function settled(): void {
+    refresh();
+    onWorkSettled();
+  }
+
+  /** One start's request. A refusal reads again too: work that started without an answer in time
+   * shows that way, with no second press. */
   function startWork(
-    start: WorkStart,
     item: ItemView,
-    request: () => Promise<unknown>,
+    request: Promise<unknown>,
+    refusal: (error: unknown) => string,
   ): Promise<void> {
-    return request().then(
-      () => {
-        observe("acted", [item.item_key]);
-        refresh();
-      },
-      (error: unknown) => notify(workRefusal(start, error), item),
-    );
+    return request
+      .then(
+        () => observe("acted", [item.item_key]),
+        (error: unknown) => notify(refusal(error), item),
+      )
+      .then(settled);
+  }
+
+  /** One stop's request. Work that had already ended (`unknown_item`) is stopped. */
+  function stopWork(item: ItemView, request: Promise<unknown>, failure: string): void {
+    void request
+      .catch((error: unknown) => {
+        const heard = error instanceof DecisionLoopApiError && !unheard(error);
+        if (!heard) notify("No answer came. The list shows what is still running.", item);
+        else if (error.code !== "unknown_item") notify(failure, item);
+      })
+      .then(settled);
   }
 
   function handleAction(action: ItemAction, item: ItemView): Promise<void> | undefined {
     onNotice(null);
     if (action.type === "start_prepare" || action.type === "start_run") {
-      return api
-        .startMission(item.item_key, action.type === "start_prepare" ? "prepare" : "run")
-        .then(
-          () => {
-            observe("acted", [item.item_key]);
-            refresh();
-          },
-          (error: unknown) => notify(startRefusal(error), item),
-        );
+      return startWork(
+        item,
+        api.startMission(item.item_key, action.type === "start_prepare" ? "prepare" : "run"),
+        startRefusal,
+      );
     }
     if (action.type === "draft_chat") {
       const skill = item.candidate === "skill_suggest";
       return (skill ? onDraftSkill : onDraftChat)(action).then((inserted) => {
+        if (inserted === null) return;
         if (!inserted) {
           notify(
             skill
@@ -1634,57 +1729,62 @@ function DecisionLauncher({
       });
     }
     // A draft never starts anything by itself: it only fills a composer, so it counts as acted
-    // on, the same as a started chat, not merely opened.
+    // on, the same as a started chat, not merely opened. It places none when the user chooses not
+    // to leave the page; the item then stays as it was.
     if (action.type === "draft_new") {
+      if (!onDraft(action)) return;
       observe("acted", [item.item_key]);
       onClose();
-      onNavigate(action);
       return;
     }
     if (action.type === "start_seat") {
       const routineId = action.routine_id;
       if (!routineId) return;
-      return startWork("start_seat", item, () => api.startSeat(routineId));
+      return startWork(item, api.startSeat(routineId), (error) => workRefusal("start_seat", error));
     }
     if (action.type === "run_checks") {
       const workspaceId = action.workspace_id;
       if (!workspaceId) return;
-      return startWork("run_checks", item, () => api.runChecks(workspaceId));
+      return startWork(item, api.runChecks(workspaceId), (error) =>
+        workRefusal("run_checks", error),
+      );
     }
     // Opening the triage from this item uses what VIKI prepared, so it counts as acted on.
     if (action.type === "open_triage") {
+      const refusal = onNavigate(action);
+      if (refusal) {
+        notify(refusal, item);
+        return;
+      }
       observe("acted", [item.item_key]);
       onClose();
-      onNavigate(action);
       return;
     }
     if (action.type === "suggest_inbox") {
-      return startWork("suggest_inbox", item, () => api.suggestInbox(item.item_key));
+      return startWork(item, api.suggestInbox(item.item_key), (error) =>
+        workRefusal("suggest_inbox", error),
+      );
     }
     observe("opened", [item.item_key]);
     if (action.type === "stop_seat") {
       if (action.routine_id)
-        void api
-          .stopSeat(action.routine_id)
-          .then(refresh, () => notify("VIKI couldn't stop that Bot.", item));
+        stopWork(item, api.stopSeat(action.routine_id), "VIKI couldn't stop that Bot.");
       return;
     }
     if (action.type === "stop_checks") {
       if (action.workspace_id)
-        void api
-          .stopChecks(action.workspace_id)
-          .then(refresh, () => notify("VIKI couldn't stop those checks.", item));
+        stopWork(item, api.stopChecks(action.workspace_id), "VIKI couldn't stop those checks.");
       return;
     }
     if (action.type === "stop_mission") {
       if (action.mission_id)
-        void api
-          .stopMission(action.mission_id)
-          .then(refresh, () => notify("VIKI couldn't stop that chat.", item));
+        stopWork(item, api.stopMission(action.mission_id), "VIKI couldn't stop that chat.");
       return;
     }
-    onClose();
-    onNavigate(action);
+    // The panel closes only on an action that opened something; else its line says why.
+    const refusal = onNavigate(action);
+    if (refusal) notify(refusal, item);
+    else onClose();
   }
 
   function choose(choice: LauncherMenuChoice): void {
@@ -1720,21 +1820,22 @@ function DecisionLauncher({
 
   // The Decision page lists the same items from the same reads (`launcherItems.ts`), and its
   // buttons do what the panel's do, with this render's own handlers.
-  const own = useRef({ launcher, handleAction });
-  own.current = { launcher, handleAction };
+  const own = useRef({ launcher, pressAction });
+  own.current = { launcher, pressAction };
   const listed = view?.items ?? null;
   const { error } = launcher;
   useEffect(() => {
     items.set({
       items: listed,
       error,
-      act: (action, item) => own.current.handleAction(action, item),
+      pending,
+      act: (action, item) => own.current.pressAction(action, item),
       feedback: (item, value, reason) =>
         own.current.launcher.feedback({ item_key: item.item_key }, value, reason, "page"),
       shown: (keys) => own.current.launcher.observe("shown", keys),
       retry: () => own.current.launcher.open(),
     });
-  }, [items, listed, error]);
+  }, [items, listed, error, pending]);
   useEffect(() => () => items.set(null), [items]);
 
   // Alt+V opens or closes the panel from anywhere in the window; Alt+T, while a voice
@@ -1774,7 +1875,8 @@ function DecisionLauncher({
           returnFocus={launcherButton}
           onClose={onClose}
           onEscape={onPanelEscape}
-          onAction={handleAction}
+          onAction={pressAction}
+          pending={pending}
           onFeedback={(item, value, reason) =>
             launcher.feedback({ item_key: item.item_key }, value, reason)
           }
@@ -1799,6 +1901,8 @@ function runReviewIdentities(sessions: Readonly<Record<string, SessionView>>) {
   for (const [sessionId, view] of Object.entries(sessions)) {
     for (const turn of view.turns) {
       for (const block of turn.blocks) {
+        // Its chat may go on in another session.
+        if (block.kind === "handover") identities.set(block.id, block.id);
         if (block.kind !== "routing" || block.status === "running") continue;
         identities.set(
           runKey(sessionId, block.id),
@@ -1827,6 +1931,7 @@ function SessionMediaComposer({
   picks,
   destinationLabel,
   accounts,
+  offersAccount,
   codex,
   ...props
 }: Omit<MediaComposerProps, "destinationLabel"> & {
@@ -1843,8 +1948,10 @@ function SessionMediaComposer({
   actions: Viki["actions"];
   prestarts: RefObject<Map<string, PrestartChip>>;
   picks: Map<string, Held>;
-  /** The extra Claude accounts this launch runs; a new chat offers them only when there is one. */
+  /** The extra Claude accounts this launch runs. */
   accounts: readonly ClaudeAccountView[];
+  /** Whether a new chat here has an account to choose (`offersPick` for its folder). */
+  offersAccount: boolean;
   codex?:
     | {
         model: string;
@@ -1883,12 +1990,15 @@ function SessionMediaComposer({
     allowCurrentModel: info === null,
     model: codex?.model ?? info?.model ?? prestart.chip?.model ?? "",
     effort: codex?.effort ?? info?.effort ?? prestart.chip?.effort ?? "",
+    // Before the first process, the chip itself already shows the saved effort.
+    nextEffort: info && !codex ? sessionView?.nextEffort : undefined,
     error: sessionView?.error ?? null,
     setModel: (id, value) => actions.setModel(id, value).finally(prestart.refresh),
     setEffort: (id, value) => actions.setEffort(id, value).finally(prestart.refresh),
     labelOf: (value) =>
       (codex?.models ?? info?.models ?? prestart.chip?.models)?.find((m) => m.value === value)
         ?.label ?? value,
+    agentsWorking: (sessionView?.background ?? 0) > 0,
   });
   const chip = info ?? prestart.chip;
   const modelReviewRequired = sessionView?.openRefused === "model_review_required";
@@ -1896,7 +2006,7 @@ function SessionMediaComposer({
   // Only a chat that has not started can choose: the server refuses an account for one that has.
   const choosesAccount =
     !codex &&
-    accounts.length > 0 &&
+    offersAccount &&
     prefsApi !== undefined &&
     sessionId === null &&
     newChat &&
@@ -1922,6 +2032,10 @@ function SessionMediaComposer({
           }
         : {})}
       destinationLabel={destinationLabel(connections.labels)}
+      // A chat on a saved model connection sends its work nowhere else.
+      {...(isConnectionModel(info?.model ?? prestart.chip?.model ?? "")
+        ? { handOver: undefined }
+        : {})}
       {...(codex && profile
         ? {}
         : codex
@@ -2073,10 +2187,8 @@ export function App({
     };
   }, [sessionWindowsApi]);
   const [archiveOpen, setArchiveOpen] = useState<ReadOnlyConversationArchive | null>(null);
-  const [historyGap, setHistoryGap] = useState<{
-    session: string;
-    generation: string | null;
-  } | null>(null);
+  /** The chat this window last sent in, for its transcript to go to the message. */
+  const [lastSent, setLastSent] = useState<{ session: string; serial: number } | null>(null);
   const [selectedTurns, setSelectedTurns] = useState<ReadonlySet<string>>(new Set());
   const [turnJump, setTurnJump] = useState<{ turnId: string; request: number; blockId?: string }>();
   // The run list's reviewed results, held here rather than in
@@ -2084,23 +2196,22 @@ export function App({
   const [reviewedResults, setReviewedResults] = useState<
     ReadonlyMap<string, string | RoutingBlock>
   >(new Map());
+  /** `chats.views` of the last render. */
+  const drawnChats = useRef<Readonly<Record<string, SessionView>>>({});
   // Stable, and unchanged when every result is already marked: AgentRuns calls this from an
   // effect that lists it as a dependency.
-  const markReviewed = useCallback(
-    (keys: readonly string[]) => {
-      const current = runReviewIdentities(viki.store.getSnapshot().sessions);
-      const marks = keys.flatMap((key) => {
-        const identity = current.get(key);
-        return identity === undefined ? [] : [[key, identity] as const];
-      });
-      setReviewedResults((prev) =>
-        marks.every(([key, identity]) => prev.get(key) === identity)
-          ? prev
-          : new Map([...prev, ...marks]),
-      );
-    },
-    [viki.store],
-  );
+  const markReviewed = useCallback((keys: readonly string[]) => {
+    const current = runReviewIdentities(drawnChats.current);
+    const marks = keys.flatMap((key) => {
+      const identity = current.get(key);
+      return identity === undefined ? [] : [[key, identity] as const];
+    });
+    setReviewedResults((prev) =>
+      marks.every(([key, identity]) => prev.get(key) === identity)
+        ? prev
+        : new Map([...prev, ...marks]),
+    );
+  }, []);
   const [showArchived, setShowArchived] = useState(false);
   const [restStore] = useState(() => createRestStore(rest, viki.store));
   const [shellStore] = useState(() => createShellStore(shell ?? null, viki.store));
@@ -2157,16 +2268,19 @@ export function App({
   // `quietFiles` close without a word when their first read answers not_found or private_path.
   const uncheckedFiles = useRef(new Map<string, { workspaceId: string; ref: string }>());
   const quietFiles = useRef(new Map<string, { workspaceId: string; ref: string }>());
-  // When each project's pull requests were last asked for on behalf of an automatic publish
-  // (`askCopyPulls`), so an unreadable answer is asked again at most once a minute, with no timer.
+  // When each project's pull requests were last asked for on behalf of an automatic publish, so an unreadable answer is asked again at most once a minute, with no timer.
   const copyPullsAsked = useRef(new Map<string, number>());
   // Each file tab's preview request, kept until its folder's registration (`codeFolderKey`) or
   // the code client changes, so a pane reads its file again only then (`paneRequest`).
   const fileRequests = useRef(new Map<string, CodeOpenRequest>());
-  // A closed file tab's request goes with it, so a tab given its id later starts from its own open.
+  // Draws a new request of an open tab, which changes no layout.
+  const [, setRereads] = useState(0);
+  // How often each note tab was opened again, which reads its note again.
+  const noteRereads = useRef(new Map<string, number>());
+  // What a closed file tab held goes with it, so a tab given its id later starts from its own open.
   useEffect(() => {
-    for (const id of fileRequests.current.keys())
-      if (!fileOf(panes.layout.files, id)) fileRequests.current.delete(id);
+    for (const held of [fileRequests.current, noteRereads.current])
+      for (const id of held.keys()) if (!fileOf(panes.layout.files, id)) held.delete(id);
   }, [panes.layout.files]);
   // The file tab the user just opened (`focusOpenedFile`): its preview takes the keyboard focus
   // as it mounts in the commit that shows it. Every commit clears it, so a later mount of that
@@ -2334,7 +2448,9 @@ export function App({
   // Optional normal-mode clients wait for observed capabilities; an unread mode is unknown.
   // The shell-absent harness keeps its existing startup behavior.
   const normalMode = shell === undefined || shellSnapshot.capabilities?.app.mode === "normal";
-  const metadata = useSessionMetadata(normalMode ? organization : undefined);
+  const chats = useChatParts(viki, restStore, durable);
+  drawnChats.current = chats.views;
+  const metadata = chats.labelled(useSessionMetadata(normalMode ? organization : undefined));
   const archiveMetadataReady =
     !organization || (normalMode && !metadata.loading && metadata.error === null);
   const archivedIds = useMemo(
@@ -2364,6 +2480,7 @@ export function App({
   >(null);
   const noticeInFlight = useRef(false);
   const [selectedRoutine, setSelectedRoutine] = useState<string | null>(null);
+  const [routineVisit, setRoutineVisit] = useState(0);
   const selectedRoutineRef = useRef<string | null>(null);
   // Which profile a chat session is a Bot's, as far as this window has bound it: set at each of
   // the Bot binds below (and by `botsApi.list` itself, just below) and read by `identityFor`/the
@@ -2523,22 +2640,17 @@ export function App({
   const appSnapshot = useSnapshot(viki.store);
   const testWaitOf = useTestWaits(appSnapshot);
   const reviewedRuns = useMemo(() => {
-    const current = runReviewIdentities(appSnapshot.sessions);
+    const current = runReviewIdentities(chats.views);
     return new Set(
       [...reviewedResults]
         .filter(([key, identity]) => current.get(key) === identity)
         .map(([key]) => key),
     );
-  }, [appSnapshot.sessions, reviewedResults]);
+  }, [chats.views, reviewedResults]);
   const requests = useRunRequests(runsApi, appSnapshot.sessions);
   const handovers = useMemo(
     () => (handoversApi ? createHandoversStore(handoversApi) : null),
     [handoversApi],
-  );
-  const handingOf = useHandoverSync(
-    handovers,
-    viki.actions.observeHistorySession,
-    appSnapshot.sessions,
   );
   const runGroups = useMemo(
     () => groupRuns(appSnapshot.sessions, reviewedRuns, requests),
@@ -2568,27 +2680,33 @@ export function App({
     if (!normalMode) return;
     routinesStore?.refresh();
   }, [liveKey, routinesStore, normalMode]);
-  // Native histories remain independently resumable. Keep the same display title while
-  // the first turn is starting, including before the new native transcript has been listed.
-  const chatSwitch = useChatSwitch(viki, editors, durable);
-  const { continuations, nextAgents, switching } = chatSwitch;
-  const nativeSnapshot = useSnapshot(restStore);
-  const restSnapshot = useMemo(() => {
-    if (!continuations.size) return nativeSnapshot;
-    const sessions = nativeSnapshot.sessions.map((row) => {
-      const link = continuations.get(row.session_id);
-      return link ? { ...row, title: link.title } : row;
-    });
-    return { ...nativeSnapshot, sessions };
-  }, [nativeSnapshot, continuations]);
-  const sessionLabel = useCallback<typeof nativeSessionLabel>(
-    (id, rows, labels) => {
-      const title = continuations.get(id)?.title;
-      return title && !labels.some((item) => item.session_id === id && item.title)
-        ? title
-        : nativeSessionLabel(id, rows, labels, appSnapshot.sessions[id]);
-    },
-    [continuations, appSnapshot.sessions],
+  const chatSwitch = useChatSwitch(viki, editors, durable, chats);
+  const { nextAgents, switching, delivered } = chatSwitch;
+  // A chat whose agent changed is one row and has one label, its newest session's.
+  const { listing: restSnapshot, views: chatViews, newestOf } = chats;
+  /** A chat's row stays the same row, in its place, when its agent changes. */
+  const rowKeyOf = (id: string) => chatRowKey(chats.keyOf(id));
+  const readRecords = handovers?.snapshot() ?? NO_RECORDS;
+  const handoverRecords = useMemo(
+    () => movedRecords(readRecords, newestOf),
+    [readRecords, newestOf],
+  );
+  // The work it handed over stays with it too: the server moves it there, and the list says so
+  // at the next read.
+  const askers = useMemo(() => {
+    const found = askingChats(restSnapshot.sessions, handoverRecords);
+    return new Map([...found].map(([id, asker]) => [id, newestOf(asker)]));
+  }, [restSnapshot.sessions, handoverRecords, newestOf]);
+  useHandoverSync(handovers, viki.actions.observeHistorySession, chatViews, askers);
+  const handingOf = (id: string) => handoverRecords.get(id)?.some(isOpenEntry) ?? false;
+  const sessionLabel = useCallback(
+    (
+      id: string,
+      rows: readonly SessionRow[],
+      labels: readonly SessionMetadata[],
+      unnamed?: string,
+    ) => nativeSessionLabel(newestOf(id), rows, labels, chatViews[newestOf(id)], unnamed),
+    [newestOf, chatViews],
   );
   const rails = restSnapshot.rails;
 
@@ -2677,6 +2795,11 @@ export function App({
   // The last Clean up, Remove from list or removal's words above the Projects view, and the
   // worktree whose Remove worktree… card is open.
   const [projectsNote, setProjectsNote] = useState<{ text: string; alert: boolean } | null>(null);
+  // First messages of new worktrees whose chat never opened, above the Projects view until the
+  // user dismisses them: nothing else holds them.
+  const [keptMessage, setKeptMessage] = useState("");
+  // Projects sets it while its New worktree form is open.
+  const newWorktreeOpen = useRef(false);
   const [removing, setRemoving] = useState<WorktreeJson | null>(null);
   const [cleanUp, setCleanUp] = useState<{
     worktreeId: string;
@@ -2769,7 +2892,7 @@ export function App({
   // New-chat keys this window minted and has not yet started: seeded with that initial id,
   // joined by each key restoreText mints, and left by handleSend's new-chat branch once it hands
   // the key to viki.actions.newSession (it has started). The pre-start chip's `enabled` offers
-  // the held-pick path only for a key still in this set, so a drafts-list pick of some OTHER key
+  // the held-pick path only for a key still in this set, so a pick of some OTHER key
   // (a closed chat this window never minted as new) gets no chip instead of a hold whose commit
   // the server can only refuse (its transcript already exists).
   const mintedRef = useRef<Set<string>>(new Set([newEditorId]));
@@ -2789,7 +2912,6 @@ export function App({
   // DecisionInbox mount, so a reopened Approvals waits behind whatever the last close is still
   // sending instead of starting a line of its own.
   const [approvalLine] = useState(decisionLine);
-  // The vault or skill proposal whose inspector is open, or null.
   const [inspecting, setInspecting] = useState<ProposalRow | null>(null);
   // Sessions whose skill hint the user dismissed (Not now) or already acted on (Make this a
   // skill), keyed by session id: SkillTurnActions reads its own session's entry.
@@ -2820,6 +2942,7 @@ export function App({
   );
   const pendingExcerptEditors = useRef(new Set<string>());
   // The failed-or-cancelled turn Retry… is reviewing (Conversation's onRetryTurn); null closes it.
+  // `select` closes it with its chat, since its button fills the box of the chat on screen.
   // `incomplete` is the view's truncated flag when the review opened, so it does not follow a
   // later change to the live view.
   const [retryTurn, setRetryTurn] = useState<{ turn: Turn; incomplete: boolean } | null>(null);
@@ -2834,12 +2957,15 @@ export function App({
   // which the counter gives it through the view's key. Entering the view any other way (the tab,
   // a tile) clears the ref and leaves the counter alone: changing the key there would remount the
   // browser and drop an unsaved note edit without asking.
+  // `vault` is the one it was asked in: after a switch the new vault opens neither note nor draft.
   const [noteRequest, setNoteRequest] = useState<{
     ref: string;
+    vault: string | null;
     mount: number;
     draft?: NoteDraft;
   }>({
     ref: "",
+    vault: null,
     mount: 0,
   });
   const capabilitiesAvailable = Boolean(nativeAssetsApi || inventoryApi || profileApi);
@@ -2863,7 +2989,6 @@ export function App({
           "data",
           ...(vaultApi ? (["vault"] as const) : []),
           ...(profileApi ? (["agents"] as const) : []),
-
           ...(routinesApi ? (["routines"] as const) : []),
           ...(projectsOn ? (["projects"] as const) : []),
           ...(contextApi ? (["context"] as const) : []),
@@ -3060,7 +3185,7 @@ export function App({
   // Editor keys whose task split (BotTaskSplit) is still starting its threads: that composer
   // holds Send, as while it submits, until the chain ends, whatever the window shows meanwhile.
   const [splitting, setSplitting] = useState<ReadonlySet<string>>(new Set());
-  // Set on a refused 4th session; cleared by the toast's own dismiss control or by a later
+  // Set when a new session is refused at the limit; cleared by the toast's own dismiss control or by a later
   // "New session" that succeeds because a slot is free again — never by a row's own Close, which
   // can still be refused and so proves nothing on its own about the count.
   const [toastOpen, setToastOpen] = useState(false);
@@ -3197,7 +3322,21 @@ export function App({
       // A focused terminal keeps every key but the chords its screen lets through (`isAppChord`):
       // Escape, Ctrl+C and Ctrl+\ are the terminal's own.
       if (isTerminalTarget(event.target) && !isAppChord(event, mac)) return;
+      // A keystroke that is still being composed is not a command. `keyCode` 229 has to wait for
+      // the session chords: macOS also gives it to Option+N, a dead key.
+      if (event.isComposing) return;
       const key = event.key.toLowerCase();
+      // A Mac's own text keys: Control+K deletes to the end of the line, Control+F moves on by one
+      // character. The app's chords there are Command's.
+      if (
+        mac &&
+        event.ctrlKey &&
+        !event.metaKey &&
+        (key === "k" || key === "f") &&
+        isTextEntryTarget(event.target) &&
+        !isTerminalTarget(event.target)
+      )
+        return;
       // Shift or CapsLock resolves event.key to "K", not "k" — the modifier held is still
       // Ctrl either way, so the letter is matched case-insensitively.
       if ((event.ctrlKey || (mac && event.metaKey)) && key === "k") {
@@ -3239,11 +3378,11 @@ export function App({
         (event.ctrlKey || (mac && event.metaKey)) && event.shiftKey && !event.altKey && key === "o";
       if (altN || macAltN || ctrlShiftO) {
         event.preventDefault();
-        newSessionRef.current();
+        // A held key is one press, not a new session per repeat.
+        if (!event.repeat) newSessionRef.current();
         return;
       }
-      // A keystroke that is still being composed is not a command.
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.keyCode === 229) return;
       if (isFileFinderKey(event, mac)) {
         if (!event.defaultPrevented && fileFinderRef.current()) event.preventDefault();
         return;
@@ -3268,7 +3407,7 @@ export function App({
       const primary = (event.ctrlKey || (mac && event.metaKey)) && !event.altKey;
       const paneDigit = /^Digit([1-4])$/.exec(event.code);
       let paneKey: "split" | "close" | number | null = null;
-      if (primary && event.key === "\\") paneKey = "split";
+      if (primary && event.key === "\\" && !event.repeat) paneKey = "split";
       else if (primary && !event.shiftKey && paneDigit) paneKey = Number(paneDigit[1]);
       else if (
         event.altKey &&
@@ -3300,6 +3439,7 @@ export function App({
       if (event.key === "Escape") {
         if (
           event.defaultPrevented ||
+          event.repeat ||
           event.ctrlKey ||
           event.altKey ||
           event.metaKey ||
@@ -3322,9 +3462,15 @@ export function App({
   const gitObservation = observeGit(rails?.git, restSnapshot.railsStatus);
   const gitDirty = gitObservation.state === "known" && (gitObservation.dirty ?? 0) > 0;
   const viewUnsaved = useHasUnsavedWork();
+  // `terminals`' own `terminal.list` subscription. Without the client this stays idle.
+  const terminalsSnapshot = useSnapshot(terminals ?? noTerminalsStore);
   const blockUnload =
     viewUnsaved ||
+    keptMessage !== "" ||
     unsavedWork(appSnapshot) ||
+    terminalAtWork(terminalsSnapshot.rows) ||
+    botThreadSnapshot.threads.some(hasUnsent) ||
+    Object.values(excerptsByEditor).some((parts) => parts.length > 0) ||
     Object.values(editorSnapshot.editors).some(
       (entry) =>
         entry.submitting ||
@@ -3377,14 +3523,21 @@ export function App({
     );
   }
 
+  /** What stands in front of the panes, a saved copy or the middle file preview, closes: whatever
+   * the user chose to see is in a pane behind it. */
+  function uncoverPanes(): void {
+    setArchiveOpen(null);
+    selectCodeRequest(null);
+  }
+
   function clearSelection(): void {
     setSelectedTurns(new Set());
     setSelectMode(false);
   }
 
   /** Every deliberate selection goes through here, so the window remembers one thing and one
-   * thing only: what the user last chose to look at. */
-  function select(sessionId: string | null, draftTab?: string): void {
+   * thing only: what the user last chose to look at. With no chat, `editorShown` is the draft it shows. */
+  function select(sessionId: string | null, draftTab?: string, editorShown = newEditorId): void {
     if (sessionId !== null && (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)))
       return;
     if (sessionId !== null) viki.actions.keepSession?.(sessionId);
@@ -3392,6 +3545,8 @@ export function App({
     if (sessionId !== null && panes.restored !== restoredSeen.current)
       restorationVisits.current.add(sessionId);
     restoreRef.current = null;
+    // A deliberate choice records itself below, so the launch target's own recording is done with.
+    handoffRecorded.current = true;
     setHandoffActive(false);
     explicitVisit.current = sessionId
       ? {
@@ -3400,36 +3555,41 @@ export function App({
         }
       : null;
     setVisitSerial((value) => value + 1);
-    setArchiveOpen(null);
+    uncoverPanes();
     if (selectionRef.current !== sessionId) {
       setCardTarget(null);
-      selectCodeRequest(null);
       clearSelection();
       setTurnJump(undefined);
-      setHistoryGap(null);
       setRefusalNote(null);
+      setRetryTurn(null);
     }
     selectionRef.current = sessionId;
     setSelectedIdState(sessionId);
     rememberSelection(sessionId);
     updatePanes((layout) => {
       // The landing editor has no tab. Keep it on the strip when leaving a draft,
-      // including one with only a project, agent, account, mode or model selected.
-      const editor = editors.getSnapshot().editors[newEditorId];
+      // including one with only a project, agent, account, mode or model selected, unless an
+      // empty pane still shows it. `selectedTab` names a draft whose tab was closed just now,
+      // which stays closed.
+      const show = (l: PaneLayout) =>
+        draftTab ? openDraftIn(l, draftTab) : openChatIn(l, sessionId);
       const keepLanding =
         selectedIdState === null &&
-        (sessionId !== null || draftTab !== undefined) &&
-        focusedGroup(layout).active === null &&
+        selectedTab === null &&
+        (sessionId !== null || editorShown !== newEditorId) &&
         mintedRef.current.has(newEditorId) &&
-        (editor?.text ||
-          editor?.attachments.length ||
+        !layout.drafts?.[newEditorId] &&
+        !paneGroups(show(layout)).some(
+          (group) =>
+            group.active === null && emptyPaneEditors.current.get(group.id) === newEditorId,
+        ) &&
+        (hasForkContent(newEditorId) ||
           draftProjects.choices.has(newEditorId) ||
           picks.has(newEditorId) ||
           agentDrafts.choices.has(newEditorId) ||
           agentDrafts.codex.has(newEditorId) ||
           agentDrafts.modes.has(newEditorId));
-      const next = keepLanding ? openDraftIn(layout, newEditorId) : layout;
-      return draftTab ? openDraftIn(next, draftTab) : openChatIn(next, sessionId);
+      return show(keepLanding ? openDraftIn(layout, newEditorId) : layout);
     });
   }
 
@@ -3446,7 +3606,10 @@ export function App({
   // this naturally reads back as null on the very next render — no extra effect needed.
   const selectedId =
     selectedIdState !== null && appSnapshot.sessions[selectedIdState] ? selectedIdState : null;
-  const selectedTab = selectedId ?? (panes.layout.drafts?.[newEditorId] ? newEditorId : null);
+  // A closed chat stays the selection, so the new-chat editor's tab is not the one in front then.
+  const selectedTab =
+    selectedId ??
+    (selectedIdState === null && panes.layout.drafts?.[newEditorId] ? newEditorId : null);
   const selectedView = selectedId ? appSnapshot.sessions[selectedId] : undefined;
   const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   const [mcpTrigger, setMcpTrigger] = useState<HTMLButtonElement | null>(null);
@@ -3475,6 +3638,8 @@ export function App({
             block.kind === "notice" && block.tone === "error" && block.subject === "not_logged_in",
         ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined))
     : undefined;
+  // The `@` menu says whether Codex is signed in, so the account is read while it is up.
+  const [mentioning, setMentioning] = useState(false);
   const codexAccount = useCodexProvider(
     codexEnabled ? codexProviderApi : undefined,
     (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
@@ -3482,6 +3647,7 @@ export function App({
         (nav.view === "bots" && botsSection === "profiles")) &&
         shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
         !!shellSnapshot.settings?.keys["bots.codex"]) ||
+      (nav.view === "chat" && mentioning) ||
       (nav.view === "chat" &&
         (selectedCodex ||
           (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
@@ -3533,7 +3699,8 @@ export function App({
   };
   const chatWho = (id: string): LiveNowWho => {
     const { model, connection, provider } = chatRunsOn(id);
-    return { kind: "chat", model, connection, provider };
+    const before = rowAgents(provider, chats.partsOf(id)).slice(1);
+    return { kind: "chat", model, connection, provider, ...(before.length ? { before } : {}) };
   };
   const [cardTarget, setCardTarget] = useState<{
     sessionId: string;
@@ -3547,6 +3714,45 @@ export function App({
     const open = Object.values(appSnapshot.sessions).flatMap((held) => held.cards.map(requestId));
     answerDrafts.keep(new Set(open));
   }, [answerDrafts, appSnapshot.sessions]);
+  // An answered card disables its buttons and leaves, and the focus would drop to the page. It goes
+  // to the next card itself, never to a button: a held Enter must not answer an unread request.
+  const answeredCard = useRef<{ sessionId: string; request: string; column: Element } | null>(null);
+  function rememberAnswered(card: Card, sessionId: string): void {
+    const column = document.activeElement?.closest(".card-column");
+    answeredCard.current = column ? { sessionId, request: requestId(card), column } : null;
+  }
+  useEffect(() => {
+    const answered = answeredCard.current;
+    if (!answered) return;
+    const open = appSnapshot.sessions[answered.sessionId]?.cards ?? [];
+    if (open.some((card) => requestId(card) === answered.request)) return;
+    answeredCard.current = null;
+    if (document.activeElement !== document.body || selectionRef.current !== answered.sessionId)
+      return;
+    // With the last card the column leaves too, still holding it.
+    const next = answered.column.isConnected
+      ? answered.column.querySelector<HTMLElement>(".card")
+      : null;
+    (next ?? focusedMessageBox())?.focus({ preventScroll: true });
+  }, [appSnapshot.sessions]);
+  // A file dropped where nothing takes it would open in place of the app.
+  useEffect(() => {
+    const refuse = (event: globalThis.DragEvent): void => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+      const { target } = event;
+      if (target instanceof HTMLInputElement && target.type === "file") return;
+      // The note editor takes a dropped file's text itself.
+      if (target instanceof HTMLElement && target.isContentEditable) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
   // The Kanban card a row of what waits leads to, until the user leaves Kanban.
   const [cardFocus, setCardFocus] = useState<{ ref: string; serial: number } | null>(null);
   useEffect(() => {
@@ -3563,14 +3769,6 @@ export function App({
     )
       setCardTarget(null);
   }, [cardTarget, nav.view, selectedId, appSnapshot.sessions]);
-  const botHere =
-    botsApi &&
-    botsAvailable &&
-    selectedId &&
-    botChat?.sessionId === selectedId &&
-    botChat.workspaceGeneration === activeWorkspaceGeneration.current
-      ? botChat
-      : null;
   // The Bot whose MCP switches gate the chat in front, for the Connectors tab. The server gates a
   // session by its saved Bot identity (`bot_memory` on its binding; `BotLearning.fence`), so that
   // names the Bot here: a chat that is only listed under a Bot by profile and vault is not gated,
@@ -3705,16 +3903,20 @@ export function App({
     };
   }, [launchHandoff, viki]);
   useEffect(() => {
-    if (handoffRecorded.current || !handoffActive || launchHandoff.kind !== "target") return;
+    // Not gated on `handoffActive`: a visit to another page ends the hand-over's own screen, while
+    // the target can still be admitted later, by its retry.
+    if (handoffRecorded.current || launchHandoff.kind !== "target") return;
     const target = appSnapshot.sessions[launchHandoff.sessionId];
     if (selectedIdState !== launchHandoff.sessionId || !target?.synced || target.openRefused)
       return;
-    // Record normal navigation only after admission, without opening the target again.
+    // Record normal navigation only after admission, without opening the target again. From here
+    // on the chat is this window's own: a dropped connection or a close reads as anywhere else.
     handoffRecorded.current = true;
+    setHandoffActive(false);
     selectionRef.current = launchHandoff.sessionId;
     rememberSelection(launchHandoff.sessionId);
     updatePanes((l) => openChatIn(l, launchHandoff.sessionId));
-  }, [appSnapshot, selectedIdState, launchHandoff, handoffActive, updatePanes]);
+  }, [appSnapshot, selectedIdState, launchHandoff, updatePanes]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A deliberate visit to the already selected, synced row must also run this check.
   useEffect(() => {
     const visit = explicitVisit.current;
@@ -3911,7 +4113,6 @@ export function App({
     const unchecked = [...uncheckedFiles.current];
     if (unchecked.length === 0) return;
     const listed = Boolean(codeApi && shell);
-    // The open vault's notes are file tabs too (`VaultNoteTab`).
     const notesListed = Boolean(vaultApi && shell);
     if ((listed || notesListed) && shellSnapshot.workspacesStatus !== "ready") return;
     uncheckedFiles.current.clear();
@@ -3961,6 +4162,27 @@ export function App({
       }
     }
   }, [appSnapshot.sessions]);
+  // A chat whose agent changed, here or in another window, or whose tab was saved before that:
+  // the tab stays where it is and shows the chat at its newest part.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `select` reads the newest refs.
+  useLayoutEffect(() => {
+    const { sessions } = viki.store.getSnapshot();
+    for (const group of paneGroups(panes.layout))
+      for (const id of group.tabs) {
+        const newest = newestOf(id);
+        if (newest === id) continue;
+        if (group.active === id && !sessions[newest]) viki.actions.openExistingSession(newest);
+        void chatSwitch.follow(id, newest);
+        updatePanes((l) => (groupOf(l, newest) ? closeTab(l, id) : replaceChatTab(l, id, newest)));
+      }
+    if (restoreRef.current) restoreRef.current = newestOf(restoreRef.current);
+    if (selectedIdState !== null && newestOf(selectedIdState) !== selectedIdState) {
+      if (!sessions[newestOf(selectedIdState)])
+        viki.actions.openExistingSession(newestOf(selectedIdState));
+      select(newestOf(selectedIdState));
+    }
+  }, [newestOf, panes.layout, selectedIdState, viki, updatePanes]);
+
   // A tab drops silently once a complete listing shows its chat is gone: not held here, not
   // listed and not live. A partial or failed listing proves nothing, so nothing drops then.
   // Only a drop touches the layout, so a pane left with no active tab keeps none. Keep drafts,
@@ -4067,22 +4289,22 @@ export function App({
     .filter((row) => !botChatIds.has(row.session_id))
     .map((row) => {
       unlisted.delete(row.session_id);
-      // A continuation keeps its source title, even if it looks like a placeholder.
-      if (continuations.has(row.session_id)) return row;
-      const title = codexTaskTitle(row, appSnapshot.sessions[row.session_id]);
+      // A chat keeps its title when its agent changes, even if it looks like a placeholder.
+      if (row.parts?.length) return row;
+      const title = taskTitle(row, appSnapshot.sessions[row.session_id]);
       return title ? { ...row, title } : row;
     });
   // A sent Codex chat can precede its first catalog row. Keep this display-only row
   // out of the native listing used for restore, presence and transcript operations.
   for (const id of unlisted) {
     const held = appSnapshot.sessions[id];
-    if (!held || held.closed || botChatIds.has(id)) continue;
-    const title = codexTaskTitle(undefined, held);
+    if (!held || held.closed || botChatIds.has(id) || chats.earlier.has(id)) continue;
+    const title = codexTaskTitle(undefined, chatViews[id]);
     if (!title) continue;
     sidebarSessions.push({
       session_id: id,
       provider: "codex",
-      title: continuations.get(id)?.title || title,
+      title: taskTitle(undefined, chatViews[id]),
       first_prompt: title,
       modified: firstUserAt(held),
       entrypoint: "viki-agent",
@@ -4119,6 +4341,13 @@ export function App({
   });
   const liveIds = liveSessionIds(appSnapshot, startedHereRef.current);
   const maxLiveSessions = maxLiveFrom(shellSnapshot.settings, appSnapshot.maxLiveSessions);
+  // The card says no slot is free, so any freed slot takes it away, however the chat ended. A tick
+  // later, so that it stays when the slot is taken again at once.
+  useEffect(() => {
+    if (liveIds.size >= maxLiveSessions) return;
+    const timer = setTimeout(() => setToastOpen(false));
+    return () => clearTimeout(timer);
+  }, [liveIds.size, maxLiveSessions]);
   // Tells a missing record apart from an actually-gone transcript: a record whose session was
   // only ever prepared for a profile launch still answers `inspect` at 200 with `started`
   // false. A started one answers 200 too, but with its transcript gone it can never reopen. A
@@ -4259,17 +4488,21 @@ export function App({
   // they still show sessionLabel's effective title either way.
   const presenceChatTitle =
     sessionMetadata?.title ||
-    (selectedRow && !continuations.has(selectedRow.session_id) && !titleIsPrompt(selectedRow)
+    (selectedRow && !selectedRow.parts?.length && !titleIsPrompt(selectedRow)
       ? selectedRow.title
       : null);
+  const renameRow = metadata.sessions.find((row) => row.session_id === renameSessionId);
   const renameSession = renameSessionId
-    ? (metadata.sessions.find((row) => row.session_id === renameSessionId) ?? {
-        session_id: renameSessionId,
-        revision: 0,
+    ? {
+        ...(renameRow ?? {
+          session_id: renameSessionId,
+          revision: 0,
+          pinned: false,
+          archived: false,
+        }),
+        // A label row can hold no name (pinned only), and the field starts from the one shown.
         title: sessionLabel(renameSessionId, restSnapshot.sessions, metadata.sessions),
-        pinned: false,
-        archived: false,
-      })
+      }
     : null;
   // This window's registered code folders: the only folders a file tab reads through.
   const codeFolders = (shellSnapshot.workspaces?.workspaces ?? []).filter(
@@ -4358,12 +4591,14 @@ export function App({
       const node = botNodeOf(id);
       // A file tab shares this branch (it has no chat); it keeps the plain row it always had.
       if (fileOf(panes.layout.files, id)) {
-        return { ...row, title, ...stateMark(state, chatRowKey(id)) };
+        return { ...row, title, ...stateMark(state, rowKeyOf(id)) };
       }
       const chat = chatRunsOn(id);
+      const asker = askerOf(id);
       return {
         ...row,
         title,
+        ...(asker ? { asker } : {}),
         lead: node ? (
           <BotFace
             profileId={node.bot.profile_id}
@@ -4382,7 +4617,7 @@ export function App({
           />
         ),
         ...(chat.runsOn ? { hint: `${node?.name ?? "VIKI"} · ${chat.runsOn}` } : {}),
-        ...stateMark(state, chatRowKey(id)),
+        ...stateMark(state, rowKeyOf(id)),
       };
     }
     const terminal = terminalRowOf(id);
@@ -4458,6 +4693,7 @@ export function App({
    * `threads` table and never reaches a chat sink. */
   function showThread(tab: string): void {
     if (threadOf(newestPanes.current, tab) === undefined) return;
+    uncoverPanes();
     updatePanes((l) => openTab(l, tab));
   }
   /** Shared thread `threadId`'s tab, shown in the chat: the tab this window already has for it,
@@ -4474,12 +4710,12 @@ export function App({
     return tab;
   }
   /** The keyboard goes to terminal tab `tab`'s screen, which the user just chose: as the screen
-   * mounts or its `autoFocus` turns on when the layout changed since `before`
-   * (`freshTerminalTab`), else at once, since that screen is already on screen. Nothing before
-   * the first list, which draws no terminal tab yet. */
+   * mounts or its `autoFocus` turns on when the layout changed since `before` or a saved copy or
+   * file preview covered the panes (`freshTerminalTab`), else at once, since that screen is
+   * already on screen. Nothing before the first list, which draws no terminal tab yet. */
   function focusTerminalTab(tab: string, before: PaneLayout): void {
     if (!terminalsListed) return;
-    if (newestPanes.current !== before) {
+    if (newestPanes.current !== before || archiveOpen !== null || codeRequest !== null) {
       freshTerminalTab.current = tab;
       return;
     }
@@ -4490,6 +4726,7 @@ export function App({
    * that pane). Work and Overview follow the terminal without changing the selected chat. */
   function showTerminal(tab: string): void {
     if (terminalOf(newestPanes.current, tab) === undefined) return;
+    uncoverPanes();
     updatePanes((l) => openTab(l, tab));
   }
   /** Terminal `terminalId`'s tab, shown: the tab this window already has for it, else a new one in
@@ -4593,6 +4830,7 @@ export function App({
   function showFile(id: string): void {
     const own = groupOf(newestPanes.current, id);
     if (visibleMultiPanes || (own && kindOf(own) === "chat")) {
+      uncoverPanes();
       updatePanes((l) => openTab(l, id));
       return;
     }
@@ -4845,16 +5083,17 @@ export function App({
     else placeChat(own.id, id, zone);
     return true;
   }
-  /** Pinned tabs keep their pane. Close the selected chat's tab last so focus moves once.
-   * The chats keep running. */
+  /** Closes the tabs of pane `groupId`, but pinned ones; their chats keep running. The selected
+   * chat's tab, or else the tab in front, goes last, so the focus leaves the pane once, for the chat
+   * it lands on, and no chat of the pane is opened on the way out. */
   function closePane(groupId: string): void {
     const layout = newestPanes.current;
     const group = paneGroups(layout).find((group) => group.id === groupId);
     if (!group) return;
     const closing = group.tabs.filter((tab) => !layout.pinned.includes(tab));
-    const selected = selectedTab;
-    for (const tab of closing) if (tab !== selected) closeChatTab(tab);
-    if (selected !== null && closing.includes(selected)) closeChatTab(selected);
+    const last = [selectedTab, group.active].find((tab) => tab !== null && closing.includes(tab));
+    for (const tab of closing) if (tab !== last) closeChatTab(tab);
+    if (last) closeChatTab(last);
   }
   /** The tabs among `ids` that "Close the N with nothing new" may close: chats with nothing unsent
    * in their message box or their fork's. Never a draft's, a file's, a terminal's or a thread's
@@ -4960,7 +5199,6 @@ export function App({
     return items;
   }
   paneKeyRef.current = (key) => {
-    // The panes show only in the chat, as the strip does.
     if (!organization || view !== "chat") return false;
     const l = newestPanes.current;
     if (key === "split") {
@@ -4983,6 +5221,7 @@ export function App({
     // would only focus a pane nobody can see.
     const target = paneGroups(l)[key - 1];
     if (!target || (!visibleMultiPanes && kindOf(target) === "file")) return false;
+    uncoverPanes();
     activatePane(target.id);
     const active = focusedGroup(newestPanes.current).active;
     // A pane showing a terminal hands the keyboard to its screen instead.
@@ -5005,12 +5244,12 @@ export function App({
   };
   function quotedTurn(turn: Turn): string {
     const text = [
-      turn.user === null ? undefined : withoutVoiceTag(turn.user.text),
+      turn.user === null ? undefined : sentWords(turn.user.text),
       ...turn.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])),
     ]
       .filter(Boolean)
       .join("\n\n");
-    return quoteTurn({ sessionId: selectedId ?? "", turnId: turn.id }, text).text;
+    return quoteTurn(text);
   }
   function quoteIntoDraft(turn: Turn): void {
     const current = editors.getSnapshot().editors[editorKey];
@@ -5057,7 +5296,8 @@ export function App({
   // neither does not rescan every turn.
   const sourcesEnv = useSourcesEnv();
   const selectedInVault = Boolean(selectedView && sourcesEnv?.inVault(selectedView.sessionId));
-  const selectedViewTurns = selectedView?.turns;
+  const wholeView = selectedId ? chatViews[selectedId] : undefined;
+  const selectedViewTurns = wholeView?.turns;
   const selectedDigest = useMemo(
     () => (selectedViewTurns ? chatDigest(selectedViewTurns, selectedInVault) : null),
     [selectedViewTurns, selectedInVault],
@@ -5067,6 +5307,7 @@ export function App({
     : false;
   const cliVersion = selectedView?.info ? selectedView.info.cli_version : undefined;
   const handoffAgent = selectedId ? nextAgents.get(selectedId)?.agent : undefined;
+  const severalAccounts = extraAccounts(shellSnapshot.capabilities).length > 0;
   const composerCodex = handoffAgent ? handoffAgent === "codex" : selectedCodex;
   const showCodexStatus = normalMode && nav.view === "chat" && composerCodex;
   const notReady = notReadyNotice(shellSnapshot, !showCodexStatus);
@@ -5098,12 +5339,6 @@ export function App({
   const storedName = shellSnapshot.settings?.effective["identity.display_name"];
   const displayName = typeof storedName === "string" ? storedName : "";
 
-  // The app-wide identity every name site reads through IdentityContext: the top bar and the
-  // rails always render with this one. A bound chat's own identity, when the session has one
-  // pinned, is `chatIdentity` below.
-  // This window's one active workspace: the id the inbox stamps on a native decision, the id a
-  // proposal's own `origin.workspace_id` is compared against, and the vault every excerpt is read
-  // from. Its name, never the id, is what a row shows.
   // The team's vault: undefined until the listing and capabilities are read, null unless the
   // active workspace is a persistent vault.
   const teamVaultId =
@@ -5141,13 +5376,6 @@ export function App({
     sessions: appSnapshot.sessions,
     others: appSnapshot.others,
     routines: routinesStore ? routinesSnapshot : null,
-    verifier: !rails
-      ? "unknown"
-      : running.includes("verifier")
-        ? "running"
-        : agents.some((agent) => agent.name === "verifier")
-          ? "listed"
-          : "absent",
     sessionRows: restSnapshot.sessions,
     nowMs: now,
   };
@@ -5160,7 +5388,7 @@ export function App({
     !rememberedArchived &&
     restoreRef.current &&
     appSnapshot.sessions[restoreRef.current];
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one attempt; live refs guard the user's navigation and selection
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one finished attempt; live refs guard the user's navigation and selection
   useEffect(() => {
     const wanted = restoreRef.current;
     if (
@@ -5179,6 +5407,7 @@ export function App({
     )
       return;
     const controller = new AbortController();
+    let ended = false;
     botRestoreAttempted.current = controller.signal;
     const admitted = () =>
       !controller.signal.aborted &&
@@ -5246,10 +5475,15 @@ export function App({
       } catch {
         // Missing/blocked sources stay explicit; this page load does not retry or replace them.
       } finally {
+        ended = true;
         if (trackingLaunch && !controller.signal.aborted) setBotRestoreDone(true);
       }
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      // A dropped connection or a look at another page cut it off: the chat still waits for it.
+      if (!ended) botRestoreAttempted.current = null;
+    };
   }, [
     botsApi,
     botsAvailable,
@@ -5263,8 +5497,9 @@ export function App({
     rememberedArchived,
   ]);
   // The proposals behind Needs you and the Approvals count, read in the background: on
-  // activation, on a workspace change, on a vault git change, and when Approvals closes
-  // (showDecisions). A rails poll that changes nothing keeps the trigger, so it reads nothing.
+  // activation, on a workspace change, on a vault git change, after a proposal from the
+  // Vault view, and when Approvals closes (showDecisions). A rails poll that changes nothing
+  // keeps the trigger, so it reads nothing.
   const attention = useProposalAttention({
     api: decisions,
     workspaceId: activeWorkspaceId,
@@ -5288,11 +5523,8 @@ export function App({
   const routineOfSession = new Map<string, string>();
   for (const item of routinesSnapshot.items) {
     for (const run of openRuns(item)) routineOfSession.set(run.session_id, item.name);
-    for (const run of [item.last_attempt, item.last_run]) {
-      const attempt = run?.attempt;
-      if (attempt && !routineOfSession.has(attempt.session_id))
-        routineOfSession.set(attempt.session_id, item.name);
-    }
+    for (const { session_id } of lastAttempts(item))
+      if (!routineOfSession.has(session_id)) routineOfSession.set(session_id, item.name);
   }
   const threadBotName = new Map<string, string>();
   for (const thread of botThreadSnapshot.threads) {
@@ -5314,22 +5546,31 @@ export function App({
         ? paneGroups(panes.layout)
         : [focusedGroup(panes.layout)]
       : null;
-  const chatOnScreen =
-    nav.view === "chat" &&
-    !shellSnapshot.recovery &&
-    (panesOnScreen === null || panesOnScreen.some((group) => group.active === selectedId))
-      ? selectedId
-      : null;
-  const lastShown = useRef<Map<string, number>>(new Map());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: selectedView is the trigger; every change to the chat on screen restamps it.
+  const onScreen = new Set(
+    nav.view !== "chat" || shellSnapshot.recovery
+      ? []
+      : (panesOnScreen?.map((group) => group.active) ?? [selectedId]),
+  );
+  const chatOnScreen = onScreen.has(selectedId) ? selectedId : null;
+  // A file, terminal or thread tab, a saved copy or the middle file preview is in front of the
+  // selected chat.
+  const chatCovered =
+    archiveOpen !== null ||
+    codeRequest !== null ||
+    (panesOnScreen !== null && !panesOnScreen.some((group) => group.active === selectedId));
+  const lastShown = useRef<Map<string, { at: number; turn: string | null }>>(new Map());
   useEffect(() => {
-    if (chatOnScreen) lastShown.current.set(chatOnScreen, Date.now());
+    if (!chatOnScreen) return;
+    const last = selectedView?.turns.at(-1);
+    const turn = last && last.status !== "running" ? last.id : null;
+    lastShown.current.set(chatOnScreen, { at: Date.now(), turn });
   }, [chatOnScreen, selectedView]);
   // What each chat is doing, for the Projects rows' stages: a card waits, a reply runs, or neither.
   const seenLookups = {
     onScreen: chatOnScreen,
     unreadOf: (id: string) => metadata.sessions.some((row) => row.session_id === id && row.unread),
-    lastShownOf: (id: string) => lastShown.current.get(id) ?? null,
+    lastShownOf: (id: string) => lastShown.current.get(id)?.at ?? null,
+    shownTurnOf: (id: string) => lastShown.current.get(id)?.turn ?? null,
     handingOf,
   };
   const activityEntries: [string, ChatActivity][] = [];
@@ -5347,37 +5588,13 @@ export function App({
     () => new Set([...chatActivity].filter(([, state]) => state === "needs").map(([id]) => id)),
     [chatActivity],
   );
-  // Keep the single conversation in the list while its earlier messages are visible.
-  // A change in another window or a draft makes that earlier session a separate row again.
-  const earlierRows = new Set<string>();
-  let segment = chatOnScreen;
-  while (segment && !earlierRows.has(segment)) {
-    const link = continuations.get(segment);
-    if (!link || !appSnapshot.sessions[segment]?.turns.some((turn) => turn.earlier)) break;
-    const before = appSnapshot.sessions[link.parent];
-    const draft = editorSnapshot.editors[link.parent];
-    if (
-      !before ||
-      before.generation !== link.generation ||
-      before.seq !== link.seq ||
-      before.cards.length ||
-      before.background ||
-      before.error ||
-      before.turns.at(-1)?.status === "running" ||
-      draft?.text ||
-      draft?.attachments.length ||
-      draft?.pendingCommand ||
-      archivedIds.has(link.parent)
-    )
-      break;
-    earlierRows.add(link.parent);
-    segment = link.parent;
-  }
   const sharedSetting = shellSnapshot.settings?.effective["chat.workspace_ids"];
   const sharedWorkspaceIds = useMemo(() => [...new Set(sharedIds(sharedSetting))], [sharedSetting]);
-  const inheritedWork = earlierRows.size
-    ? { sessions: earlierRows, sharedWorkspaceIds }
-    : undefined;
+  const ownParts = chatOnScreen === null ? undefined : chats.partsOf(chatOnScreen);
+  const inheritedWork = ownParts && {
+    sessions: new Set(ownParts.map((part) => part.session_id)),
+    sharedWorkspaceIds,
+  };
   // A turn that ends in a worktree may have changed its git state: the projects it works in read
   // their health again (the store skips one read less than its gap ago).
   const workingChats = useRef<ReadonlySet<string>>(new Set());
@@ -5435,6 +5652,11 @@ export function App({
     const row = projectRowOf(tree?.worktreeId ?? null);
     return row ? `${row.name} · ${stageLabel(row.stage)}` : null;
   };
+  /** The name of the chat that handed this one its work, null when it is not known here. */
+  const askerOf = (id: string): string | null => {
+    const asker = askers.get(id);
+    return (asker && sessionLabel(asker, restSnapshot.sessions, metadata.sessions, "")) || null;
+  };
   const lookups: LiveNowLookups = {
     titleOf: (id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions),
     botOf: (id) => {
@@ -5454,6 +5676,19 @@ export function App({
     // A chat in a worktree is captioned with that worktree and its stage (text, not a link).
     ...(folderOf ? { folderOf: (id: string) => worktreeCaption(id) ?? folderOf(id) } : {}),
     ...seenLookups,
+    askerOf,
+    workOf: (id) =>
+      (handoverRecords.get(id) ?? []).filter(isOpenEntry).map((entry) => {
+        const { agent, sessionId, callId } = entry;
+        const held = chatViews[id];
+        const card = held && handoverBlocks(held).find((block) => block.id === callId);
+        const { state } = handedFacts(entry, appSnapshot.sessions[sessionId], undefined);
+        return {
+          needs: state === "needs",
+          agent,
+          title: sessionLabel(sessionId, restSnapshot.sessions, metadata.sessions, card?.title),
+        };
+      }),
     requests,
   };
   // The left rail's Bots section. Folds live in this window's memory only; a Bot's default
@@ -5517,14 +5752,42 @@ export function App({
     .sort()
     .join(",");
   const railBotRows = railBots.bots;
+  const openBotChat =
+    botsApi &&
+    botsAvailable &&
+    selectedId &&
+    botChat?.sessionId === selectedId &&
+    botChat.workspaceGeneration === activeWorkspaceGeneration.current
+      ? botChat
+      : null;
+  // `botChat` is read once a visit; the Bot's routines and profile change while its chat is open.
+  const openBotRow = openBotChat
+    ? railBotRows?.find((row) => row.bot_id === openBotChat.botId)
+    : undefined;
+  const botHere = useMemo(
+    () => (openBotChat && openBotRow ? { ...openBotChat, bot: openBotRow } : openBotChat),
+    [openBotChat, openBotRow],
+  );
   // The server counts a routine's or Decision's run of a card as its first Start, so the card no
   // longer waits here either: its check, retry and hand-offs can ask again. A thread run gives no
-  // approval, and a task run made by a Start is cleared where the window makes it.
+  // approval. A new task run can be a Start in another window, so it clears the card once. A run
+  // that was there at a vault's first read is no news, and clears nothing.
+  const seenTaskRuns = useRef(new Set<string>());
+  const seenRunVaults = useRef(new Set<string>());
   // biome-ignore lint/correctness/useExhaustiveDependencies: waitForStart only sets state
   useEffect(() => {
+    const seen = seenTaskRuns.current;
+    const now = new Set<string>();
     for (const bot of railBotRows ?? [])
-      for (const run of [...(bot.card_runs ?? []), ...(bot.kanban_runs ?? [])])
-        if (run.kind === "routine") waitForStart(bot.workspace_id, run.ref, false);
+      for (const run of [...(bot.card_runs ?? []), ...(bot.kanban_runs ?? [])]) {
+        const key = `${bot.workspace_id}|${run.ref}|${run.started_at}`;
+        if (run.kind === "task") now.add(key);
+        const started =
+          run.kind === "task" && !seen.has(key) && seenRunVaults.current.has(bot.workspace_id);
+        if (run.kind === "routine" || started) waitForStart(bot.workspace_id, run.ref, false);
+      }
+    seenTaskRuns.current = now;
+    for (const bot of railBotRows ?? []) seenRunVaults.current.add(bot.workspace_id);
   }, [railBotRows]);
   const copies = useMemo(
     () =>
@@ -5547,7 +5810,7 @@ export function App({
   const botTask =
     botHere && !botHere.main && botHere.bot.workspace_id === teamVaultId
       ? taskLabelOf(
-          railBotRows?.find((row) => row.bot_id === botHere.botId) ?? botHere.bot,
+          botHere.bot,
           botHere.sessionId,
           headerTitle === "Untitled session" ? (botHere.threadTitle ?? "") : headerTitle,
         )
@@ -5646,7 +5909,12 @@ export function App({
   }
   // One main-chat request in flight per (client, vault); the effect's cleanup aborts it when
   // either changes and on unmount.
-  const mainChatRequest = useRef<{ botId: string; controller: AbortController } | null>(null);
+  const mainChatRequest = useRef<{
+    botId: string;
+    controller: AbortController;
+    /** Whether its answer still opens the chat: not once the user has gone elsewhere since. */
+    wanted(): boolean;
+  } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new client or vault drops the request
   useEffect(
     () => () => {
@@ -5655,10 +5923,8 @@ export function App({
     },
     [botsApi, teamVaultId],
   );
-  const selectedAtClick = useRef(selectedId);
   const railOpen = useRef({ navigate, openSession, showBot });
   useEffect(() => {
-    selectedAtClick.current = selectedId;
     railOpen.current = { navigate, openSession, showBot };
   });
   function openBotMainChat(bot: BotRow, modalOrigin?: HTMLElement): void {
@@ -5666,7 +5932,7 @@ export function App({
     if (!api) return;
     const pending = mainChatRequest.current;
     if (pending) {
-      if (pending.botId === bot.bot_id) return;
+      if (pending.botId === bot.bot_id && pending.wanted()) return;
       pending.controller.abort();
       mainChatRequest.current = null;
     }
@@ -5680,8 +5946,16 @@ export function App({
       return;
     }
     const controller = new AbortController();
-    mainChatRequest.current = { botId: bot.bot_id, controller };
-    const clickedFrom = selectedId;
+    const clickedFrom = currentNavigation.current;
+    const selection = selectionGeneration.current;
+    // Showing a terminal, thread or file tab changes only the layout.
+    const tabInFront = focusedGroup(newestPanes.current).active;
+    const wanted = () =>
+      !controller.signal.aborted &&
+      currentNavigation.current === clickedFrom &&
+      selectionGeneration.current === selection &&
+      focusedGroup(newestPanes.current).active === tabInFront;
+    mainChatRequest.current = { botId: bot.bot_id, controller, wanted };
     api
       .chat(bot, controller.signal)
       .then(
@@ -5689,7 +5963,7 @@ export function App({
         () => null,
       )
       .then((preview) => {
-        if (controller.signal.aborted || selectedAtClick.current !== clickedFrom) return;
+        if (!wanted()) return;
         const open = railOpen.current;
         // The drawer the click came from may have closed while the chat was prepared, and a modal
         // that is gone is no origin: the Vault refuses one.
@@ -5723,8 +5997,13 @@ export function App({
   const livePlaces = useRef<LiveNowPlaces>(new Map());
   const lastLiveNowIds = useRef<ReadonlySet<string>>(new Set());
   if (chatOnScreen === null) livePin.current = null;
-  else if (livePin.current?.sessionId !== chatOnScreen || !livePin.current.live)
-    livePin.current = { sessionId: chatOnScreen, live: lastLiveNowIds.current.has(chatOnScreen) };
+  else if (livePin.current?.sessionId !== chatOnScreen || !livePin.current.live) {
+    const before = livePin.current;
+    // The same chat with another agent stays where it is.
+    const same = before && chats.keyOf(before.sessionId) === chats.keyOf(chatOnScreen);
+    const live = (same && before.live) || lastLiveNowIds.current.has(chatOnScreen);
+    livePin.current = { sessionId: chatOnScreen, live };
+  }
   const rowContext = { app: appSnapshot, elsewhere: elsewhereMap(appSnapshot) };
   /** The test wait of a chat in Live now that has finished, by the dated list's rule for its rows. */
   const liveTestWait = ({
@@ -5741,48 +6020,37 @@ export function App({
       : undefined;
   // A chat marked as waiting for tests stands in the dated list, which shows the mark.
   const liveNowSessions = liveNowOf(appSnapshot, lookups, livePin.current).filter(
-    (row) => !earlierRows.has(row.sessionId) && !liveTestWait(row)?.marked,
+    (row) => !chats.earlier.has(row.sessionId) && !liveTestWait(row)?.marked,
   );
   const liveNowIds = new Set(liveNowSessions.map((session) => session.sessionId));
   lastLiveNowIds.current = liveNowIds;
   // What SessionList's own colour bar reads (`organization.colorOf`): none without organization.
   const colorOf = (sessionId: string) =>
     metadata.sessions.find((row) => row.session_id === sessionId)?.color ?? null;
+  const chatRow = (session: LiveNowSession): LiveNowRow => ({
+    key: rowKeyOf(session.sessionId),
+    sessionId: session.sessionId,
+    kind: session.kind,
+    state: session.state,
+    title: session.title,
+    caption: session.caption,
+    line: session.line,
+    ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
+    ...(session.since ? { since: session.since } : {}),
+    color: organization ? colorOf(session.sessionId) : null,
+    selected: session.sessionId === selectedId,
+    onOpen: () => openSidebarSession(session.sessionId),
+    ...(session.stoppable ? { onStop: () => void viki.actions.interrupt(session.sessionId) } : {}),
+    onClose: () => requestClose(session.sessionId),
+  });
   // The chats' rows; the terminals' and what else waits join them in `liveNow`.
-  const chatLiveRows = liveNowSessions.map(
-    (session): LiveNowRow => ({
-      key: chatRowKey(session.sessionId),
-      sessionId: session.sessionId,
-      kind: session.kind,
-      state: session.state,
-      title: session.title,
-      caption: session.caption,
-      line: session.line,
-      ...(session.kind === "chat" ? { who: chatWho(session.sessionId) } : {}),
-      ...(session.since ? { since: session.since } : {}),
-      color: organization ? colorOf(session.sessionId) : null,
-      selected: session.sessionId === selectedId,
-      onOpen: () => openSidebarSession(session.sessionId),
-      ...(session.stoppable
-        ? { onStop: () => void viki.actions.interrupt(session.sessionId) }
-        : {}),
-      onClose: () => requestClose(session.sessionId),
-    }),
-  );
+  const chatLiveRows = liveNowSessions.map(chatRow);
   // The landing reads every listed chat; only the list itself leaves out Live now's sessions.
   const grouping = (rows: typeof sidebarSessions) =>
     organization
       ? organizedSessions(rows, metadata.sessions, now, showArchived)
       : groupSessions(rows, now);
   const allGrouped = grouping(sidebarSessions);
-  const listGrouped =
-    liveNowIds.size === 0 && earlierRows.size === 0
-      ? allGrouped
-      : grouping(
-          sidebarSessions.filter(
-            (row) => !liveNowIds.has(row.session_id) && !earlierRows.has(row.session_id),
-          ),
-        );
   // One object identity for as long as both clients live: `VaultBrowser` keys its listing,
   // bookmark and note reads on `api`, so a fresh object per render would re-read on every render.
   const vaultBrowserApi = useMemo(
@@ -5852,31 +6120,6 @@ export function App({
               }
             : {}),
           onOpenUrl: viki.actions.openUrl,
-          ...(!selectedCodex
-            ? {
-                // Appends to this chat's unsent draft; refuses when a send or conflict holds the draft.
-                onDraftReplacement: async (request: string): Promise<boolean> => {
-                  const sessionId = selectedId;
-                  try {
-                    await editors.ensure(sessionId);
-                    if (selectionRef.current !== sessionId) return false;
-                    const draft = editors.getSnapshot().editors[sessionId];
-                    if (
-                      (draft?.status !== "saved" && draft?.status !== "saving") ||
-                      draft.pendingCommand
-                    )
-                      return false;
-                    const text = `${draft.text}${draft.text ? "\n\n" : ""}${request}`;
-                    // The cap holds for the draft the request joins, not the request alone.
-                    if (!draftFits(text)) return false;
-                    editors.edit(sessionId, text);
-                    return true;
-                  } catch {
-                    return false;
-                  }
-                },
-              }
-            : {}),
         }
       : undefined;
   const selectedVaultId = shellSnapshot.workspaces?.selected_id;
@@ -5950,6 +6193,7 @@ export function App({
       vaultApi && vaultOpsApi
         ? {
             list: (signal?: AbortSignal) => vaultApi.recovery(signal),
+            finish: (id: string) => vaultOpsApi.resolve(id, "finish"),
             forget: (id: string) => vaultOpsApi.resolve(id, "forget"),
           }
         : undefined,
@@ -5995,6 +6239,9 @@ export function App({
     openDraft: openNoteDraft,
     handoff: restoreText,
   });
+  // The app-wide identity every name site reads through IdentityContext: the top bar and the
+  // rails always render with this one. A bound chat's own identity, when the session has one
+  // pinned, is `chatIdentity` below.
   const identity = useMemo<Identity>(
     () => ({
       assistantName:
@@ -6019,11 +6266,15 @@ export function App({
       ),
     [routinesSnapshot.items],
   );
+  /** The name of the Bot whose chat `id` is, as far as this window knows it; null otherwise. */
+  const botNameOf = (id: string): string | null =>
+    identityFor(id).profile?.name ?? botNodeOf(id)?.name ?? null;
   useRunNotifications({
     groups: runGroups,
     sessions: appSnapshot.sessions,
     exclude: routineRunSessions,
     assistantName: identity.assistantName,
+    botNameOf,
     enabled: routineControls.notificationsEnabled,
     quietStart: routineControls.quietStart,
     quietEnd: routineControls.quietEnd,
@@ -6034,6 +6285,7 @@ export function App({
     groups: runGroups,
     sessions: appSnapshot.sessions,
     assistantName: identity.assistantName,
+    botNameOf,
     whereOf: (id) =>
       id === selectedId
         ? tf("shell.needs_you.this_chat", {})
@@ -6044,7 +6296,7 @@ export function App({
   );
 
   // The chat column follows chatKey: the live selection; with nothing selected, the new-chat
-  // editor's key (a drafts-list pick may name a closed chat, whose next send reopens it); null
+  // editor's key (which may name a closed chat, whose next send reopens it); null
   // for a closed or not-yet-live selection. An armed fork's editor writes to its own key
   // (`editorKey`) instead; the column still follows the selected source chat.
   const chatKey = selectedId ?? (selectedIdState === null ? newEditorId : null);
@@ -6192,6 +6444,7 @@ export function App({
   function setRefusalNote(note: string | null): void {
     setSendRefusals((current) => ({ ...current, [editorKey]: note }));
   }
+  // A pane/single-mode transition remounts even the same editor's Composer.
   const composerOwner = `${
     visibleMultiPanes ? `pane:${panes.layout.focusedChat ?? panes.layout.focused}` : "single"
   }:${editorKey}`;
@@ -6207,7 +6460,6 @@ export function App({
   }
   // RetryReview's own fill button stays disabled unless this is true.
   const editorEmpty = !editor?.text && !editor?.attachments?.length;
-  // A pane/single-mode transition remounts even the same editor's Composer.
   const dictationApi = useContext(DictationContext);
   const markdownParser = useContext(MarkdownParserContext);
   // Whether VIKI's launcher panel is open. The open panel owns the window's voice (one voice
@@ -6216,6 +6468,14 @@ export function App({
   const [launcherOpen, setLauncherOpen] = useState(false);
   const launcherShown = Boolean(decisionApi) && normalMode && !staleWindow;
   const launcherPanelOpen = launcherOpen && launcherShown;
+  // The pane the `composer` slot renders in, and the tab in front there: a file, terminal or thread
+  // tab takes the Message box off the page while its chat stays selected.
+  const composerPane = visibleMultiPanes
+    ? panesOnScreen?.find(
+        (group) => group.id === (panes.layout.focusedChat ?? panes.layout.focused),
+      )
+    : panesOnScreen?.[0];
+  const composerTab = composerPane?.active ?? null;
   const handsFree = useHandsFree({
     dictationApi,
     view: selectedView,
@@ -6229,9 +6489,11 @@ export function App({
       nav.view === "chat" &&
       !staleWindow &&
       !archiveOpen &&
+      codeRequest === null &&
       !handoffBlocked &&
       !archivingNow.current.has(editorKey) &&
       !selectedView?.openRefused &&
+      (composerTab === null || composerTab === selectedTab || composerTab === editorKey) &&
       !launcherPanelOpen,
   });
   /** What the command record says about the submission the chips rode. `CommandRunner` settles the
@@ -6328,10 +6590,9 @@ export function App({
     for (const requestId of Object.keys(approvalSnapshot.approvals))
       if (!open.has(requestId)) approvals.forget(requestId);
   }, [appSnapshot, approvalSnapshot, approvals]);
-  // The transcript has been resumed once this window has a turn of its own in it: the note's
-  // invitation is spent, while its caveat about the rows above still holds.
 
-  function openSession(sessionId: string, existingOnly = false): void {
+  function openSession(id: string, existingOnly = false): void {
+    const sessionId = newestOf(id);
     if (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)) return;
     setDrawer(null);
     if (!allowEditor(sessionId)) return;
@@ -6350,14 +6611,14 @@ export function App({
     const turn =
       blockId === null
         ? undefined
-        : appSnapshot.sessions[sessionId]?.turns.find((candidate) =>
+        : chatViews[newestOf(sessionId)]?.turns.find((candidate) =>
             candidate.blocks.some((block) => block.kind === "routing" && block.id === blockId),
           );
-    if (sessionId !== selectedId) {
+    if (newestOf(sessionId) !== selectedId) {
       openSession(sessionId);
       // A refused selection (the editor cap) keeps the chat on screen: nothing to jump to there.
-      if (selectionRef.current !== sessionId) return false;
-    }
+      if (selectionRef.current !== newestOf(sessionId)) return false;
+    } else if (chatCovered) select(sessionId);
     // Set after openSession: select() clears turnJump on a selection change, and the later
     // update in this same batch is the one that lands.
     if (turn !== undefined && blockId !== null)
@@ -6365,34 +6626,71 @@ export function App({
     return true;
   }
 
-  /** AgentRuns' `onDecide`: a fresh read of `viki.store` — never this render's `appSnapshot`,
-   * which a concurrent frame may already have passed — finds the chat's own permission card for
-   * `toolUseId`. A missing view or card, an unsynced view, a closed socket, or a card with no
-   * `nativeRequest` can none of them be answered, so each rejects with `Error("not_ready")`
-   * rather than reaching `approvals.decide` — the same guard `renderCard`'s `disabled` computes
-   * for the chat's own cards, applied here to a request named by id instead of one on screen. */
-  function decideRequest(
+  /** Sends one Allow or Deny given away from the request's own card: in Approvals or a run's
+   * Peek. It settles once that choice is the recorded one and throws otherwise, with the
+   * card's own words (Cards.tsx) as `ownerText`, so the places never drift apart. The connection
+   * is checked first, because a dropped one unsyncs every view. */
+  async function answerPermission(
+    card: Extract<Card, { kind: "permission" }>,
+    view: SessionView,
+    allow: boolean,
+  ): Promise<void> {
+    const failed = (ownerText: string) =>
+      Object.assign(new Error("answer_not_recorded"), { ownerText });
+    if (viki.store.getSnapshot().status !== "open")
+      throw failed("The app is not connected, so nothing was sent. Try again once it reconnects.");
+    if (!view.synced)
+      throw failed(
+        "This conversation is not up to date yet, so nothing was sent. Try again in a moment.",
+      );
+    const sid = view.sessionId;
+    const outcome = await approvals.decide(card, sid, view.generation ?? "", {
+      kind: "permission",
+      allow,
+    });
+    // The store keeps what became of the request under the id its card is bound to.
+    const entry = approvals.getSnapshot().approvals[card.nativeRequest?.request_id ?? ""];
+    if (outcome === "applied") {
+      const recorded = entry?.choice;
+      if (recorded?.kind === "permission" && recorded.allow !== allow)
+        throw failed(`This request was already ${recorded.allow ? "allowed" : "denied"}.`);
+      return;
+    }
+    const agent = sessionAgent(sid, view, restSnapshot.sessions);
+    const refused = {
+      over: REQUEST_OVER,
+      save: approvalSaveFailed(agent),
+      capacity: CAPACITY_FAILED,
+      too_large: answerTooLong(agent),
+    };
+    throw failed(
+      outcome === "unknown"
+        ? UNCERTAIN_RESULT
+        : entry?.refusal
+          ? refused[entry.refusal]
+          : "Nothing was recorded. Try again.",
+    );
+  }
+
+  /** Peek's Allow once and Deny, for a request named by its id. It reads `viki.store`
+   * afresh: a frame may already have passed this render's snapshot. */
+  async function decideRequest(
     sessionId: string,
     toolUseId: string,
     allow: boolean,
-  ): Promise<AnswerOutcome> {
-    const snapshot = viki.store.getSnapshot();
-    const view = snapshot.sessions[sessionId];
+  ): Promise<void> {
+    const view = viki.store.getSnapshot().sessions[sessionId];
     const card = view?.cards.find(
       (candidate) => candidate.kind === "permission" && candidate.data.tool_use_id === toolUseId,
     );
     if (
       !view ||
-      !card ||
-      card.kind !== "permission" ||
+      card?.kind !== "permission" ||
       !canAnswerFromSummary(card.data) ||
-      !view.synced ||
-      snapshot.status !== "open" ||
       !card.nativeRequest
-    ) {
-      return Promise.reject(new Error("not_ready"));
-    }
-    return approvals.decide(card, sessionId, view.generation ?? "", { kind: "permission", allow });
+    )
+      throw new Error("not_ready");
+    await answerPermission(card, view, allow);
   }
 
   function handleNewSession(modalOrigin?: HTMLElement): void {
@@ -6439,8 +6737,9 @@ export function App({
    * then the chat opens in Chat. Answers null once the session has started, else the refusal. A
    * cancelled unsaved-work prompt answers null too, with the recorded root left unused. With
    * `onlyIfStill` (the chat New worktree opens) the chat opens only if the user is still where the
-   * start began. A `draft` (an issue's text, or New worktree's first message) goes in the new
-   * chat's message box, unsent, as `restoreText` puts its text in a new editor. */
+   * start began and has not opened New worktree again; when none opens, Projects keeps the `draft`
+   * (`keepFirstMessage`). A `draft` (an issue's text, or New worktree's first message) goes in the
+   * new chat's message box, unsent, as `restoreText` puts its text in a new editor. */
   async function startRecordedSession(
     record: (id: string) => Promise<void>,
     onlyIfStill: boolean,
@@ -6466,14 +6765,16 @@ export function App({
       } catch (error) {
         return error instanceof RootsApiError ? error : new RootsApiError("unavailable");
       }
-      if (
-        !sessionStart.current.mounted ||
-        (onlyIfStill &&
-          (currentNavigation.current !== origin ||
-            (chooseAgent && selectionGeneration.current !== selection)))
-      )
+      if (!sessionStart.current.mounted) return null;
+      const moved =
+        onlyIfStill &&
+        (newWorktreeOpen.current ||
+          currentNavigation.current !== origin ||
+          (chooseAgent && selectionGeneration.current !== selection));
+      if (moved || !navigate({ view: "chat" })) {
+        if (onlyIfStill && draft) keepFirstMessage(draft);
         return null;
-      if (!navigate({ view: "chat" })) return null;
+      }
       setToastOpen(false);
       if (chooseAgent) {
         showAgentDraft(id, draft ?? "", [], defaultAgent);
@@ -6488,6 +6789,10 @@ export function App({
     } finally {
       sessionStart.current.pending = false;
     }
+  }
+
+  function keepFirstMessage(message: string): void {
+    setKeptMessage((kept) => (kept ? `${kept}\n\n${message}` : message));
   }
 
   startRecordedRef.current = startRecordedSession;
@@ -6622,9 +6927,12 @@ export function App({
     selectedView && selectedTurns.size
       ? selectedArchive(selectedView, selectedTurns, headerTitle)
       : undefined;
+  /** The replies that have a box. An earlier part's have none, also where the same session is the
+   * newest part again. */
   function selectAllTurns(): void {
-    const finished = selectedView?.turns.filter((turn) => turn.status !== "running") ?? [];
-    setSelectedTurns(new Set(finished.map((turn) => turn.id)));
+    const turns = selectedId ? (chatViews[selectedId]?.turns ?? []) : [];
+    const own = turns.filter((turn) => !turn.part && turn.status !== "running");
+    setSelectedTurns(new Set(own.map((turn) => turn.id)));
   }
   function exitSelection(): void {
     clearSelection();
@@ -6633,24 +6941,29 @@ export function App({
   useEffect(() => {
     if (view !== "bots") setSeatRequest(null);
     if (view !== "agents") setProfileFocus(null);
-    if (view !== "projects") setProjectsNote(null);
+    if (view !== "projects") {
+      setProjectsNote(null);
+      // A desktop notice can leave Projects while one of its dialogs is open.
+      setCleanUp(null);
+      setRemoving(null);
+      setAddingProject(false);
+    }
   }, [view]);
-  // Terminals: `terminals`' own `terminal.list` subscription, and the one TerminalScreens per
-  // App (never disposed with the view), made once the first reply is in — that reply is also
-  // where `windowsBuild` comes from. Without the client this stays idle.
-  const terminalsSnapshot = useSnapshot(terminals ?? noTerminalsStore);
-  // The same 11-20 whole-number rule codeFontPx (further below) applies to the code preview.
-  const terminalFontPx =
+  // The font size of the terminals and the code preview: the setting when it is a whole number
+  // from 11 to 20, else 13.
+  const codeFontPx =
     typeof codeFontSize === "number" &&
     Number.isInteger(codeFontSize) &&
     codeFontSize >= 11 &&
     codeFontSize <= 20
       ? codeFontSize
       : 13;
+  // The one TerminalScreens per App (never disposed with the view), made once the first
+  // `terminal.list` reply is in: that reply is also where `windowsBuild` comes from.
   const terminalScreensRef = useRef<TerminalScreens | null>(null);
   if (!terminalScreensRef.current && terminals && terminalStreams && terminalsSnapshot.ready) {
     terminalScreensRef.current = new TerminalScreens(terminalStreams, {
-      fontSize: terminalFontPx,
+      fontSize: codeFontPx,
       ...(terminalsSnapshot.windowsBuild !== null
         ? { windowsBuild: terminalsSnapshot.windowsBuild }
         : {}),
@@ -6658,8 +6971,8 @@ export function App({
     });
   }
   useEffect(() => {
-    terminalScreensRef.current?.setFontSize(terminalFontPx);
-  }, [terminalFontPx]);
+    terminalScreensRef.current?.setFontSize(codeFontPx);
+  }, [codeFontPx]);
   // A row leaves the server's list only once that terminal is closed, here or in another window:
   // dispose its screen, whose detach (`terminal.detach`) lets the server release it. A disconnect
   // keeps the last list, and the screens exist only once the first list is in.
@@ -6822,13 +7135,13 @@ export function App({
   };
   /** Terminal `terminalId`'s tab shown in the chat from whatever page is on screen: Ctrl+K, a
    * Live now row and a started terminal come here. Nothing happens when leaving the page is
-   * refused. From another page, or from behind the palette (which holds the keyboard until it
+   * refused. From another page, or from the open `palette` (which holds the keyboard until it
    * closes), the screen takes the keyboard in the commit that draws it. `askedFrom` is the page a
    * start was asked for on: when the user has moved to another page since, the tab joins the layout
    * alone, with no navigation, no question about unsaved work and no keyboard. */
   function openTerminalInChat(
     terminalId: string,
-    behindPalette = false,
+    palette?: HTMLElement,
     askedFrom: View = view,
   ): void {
     if (askedFrom !== view) {
@@ -6836,9 +7149,9 @@ export function App({
       return;
     }
     const away = view !== "chat";
-    if (away && !navigate({ view: "chat" })) return;
+    if (away && !navigate({ view: "chat" }, undefined, palette ?? sidebarModalOrigin())) return;
     const tab = openTerminalTab(terminalId);
-    if (tab !== null && (away || behindPalette)) freshTerminalTab.current = tab;
+    if (tab !== null && (away || palette)) freshTerminalTab.current = tab;
   }
   // A start's reply arrives some renders later, so it opens the tab through the newest render's.
   const openTerminalInChatRef = useRef(openTerminalInChat);
@@ -6847,7 +7160,7 @@ export function App({
   /** Starts `agent` ("shell" or an agent's id) in `place`; the New menu, its shortcut and Open in
    * terminal all start here. A status line names it while it starts. On success the place and
    * program are remembered and its tab opens in the chat; a refusal's words show in a banner above
-   * the chat, and nothing else changes. */
+   * the page, and nothing else changes. */
   async function startTerminal(agent: string, place: RunInPlace): Promise<void> {
     if (!terminals) return;
     const askedFrom = view;
@@ -6875,7 +7188,7 @@ export function App({
       return;
     }
     rememberLast({ ...place, program: agent });
-    openTerminalInChatRef.current(result.terminalId, false, askedFrom);
+    openTerminalInChatRef.current(result.terminalId, undefined, askedFrom);
   }
   const lastTerminal = readLast();
   const launchPlace = focusedTerminal && {
@@ -6900,7 +7213,7 @@ export function App({
         onOpenChange={setNewMenuOpen}
         onStart={(agent, place) => void startTerminal(agent, place)}
         onOpenUrl={viki.actions.openUrl}
-        onOpenSettings={() => openProjectsPage(null)}
+        onOpenSettings={() => openProjectsPage(null, sidebarModalOrigin())}
       />
     ) : null;
   // The selected chat's own code folder (codeFolderOf), the one folder its git chip reports on and
@@ -6974,15 +7287,6 @@ export function App({
   // table's (commands.ts). A later gate added there reaches all three by itself.
   const sessionsBlocked = !commandFor("session.new", shellSnapshot, view).enabled;
   const newChatBlocked = sessionsBlocked && !codexWorkspaceReady;
-
-  /** True once it is fine to drop whatever is unsaved right now: nothing is held, or the user
-   * confirmed losing it. Shared by `navigate` and the Agents tab switch, which unmounts the
-   * previous section exactly as leaving the view does. */
-  function confirmLeaveUnsaved(): boolean {
-    return (
-      !hasUnsavedWork() || window.confirm("Your unsaved changes will be lost. Leave this view?")
-    );
-  }
 
   function vaultSnapshot(): VaultNavigationSnapshot | null {
     const active = shellStore.getSnapshot().workspaces;
@@ -7219,6 +7523,7 @@ export function App({
       setVaultRestore(leaf ?? null);
       setNoteRequest((request) => ({
         ref: leaf ? "" : (context.note?.ref ?? ""),
+        vault: context.note?.workspace_id ?? null,
         mount: request.mount + 1,
       }));
     }
@@ -7252,9 +7557,7 @@ export function App({
         ? document.querySelector<HTMLElement>(
             `[data-region="right-rail"] [role="tabpanel"][data-tab="${CSS.escape(identity.tab)}"]`,
           )
-        : identity?.scope === "code-sidebar"
-          ? document.querySelector<HTMLElement>('[data-region="right-rail"] .code-sidebar')
-          : scope;
+        : scope;
     if (!target && identity && identityScope) {
       const candidates = Array.from(
         identityScope.querySelectorAll<HTMLElement>(navigationControls),
@@ -7331,7 +7634,7 @@ export function App({
 
   /** BotsView calls only after its mounted leaf has admitted leaving or completed a mutation. */
   function leaveBotsAfterAdmission(
-    nextView: "chat" | "agents" | "bots",
+    nextView: "chat" | "bots",
     botId = selectedBotRef.current,
   ): boolean {
     const previous = navigationContext();
@@ -7357,9 +7660,8 @@ export function App({
     return true;
   }
 
-  /** A rail row's or a notification's routine, selected in the Routines view. */
-  function openRoutine(routineId: string): void {
-    navigate({ view: "routines" }, routineId);
+  function openRoutine(routineId: string, origin?: HTMLElement): void {
+    if (navigate({ view: "routines" }, routineId, origin)) setRoutineVisit((value) => value + 1);
   }
   openRoutineRef.current = openRoutine;
 
@@ -7400,25 +7702,18 @@ export function App({
     );
   }
 
-  function openCodeRequest(request: CodeOpenRequest | null): void {
-    if (request && !admittedCodeRequest(request)) return;
-    if (request) {
-      codeOpener.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setRefusalNote(null);
-      if (drawer === "right") setDrawer(null);
-    }
+  function openCodeRequest(request: CodeOpenRequest): void {
+    if (!admittedCodeRequest(request)) return;
+    codeOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setRefusalNote(null);
+    if (drawer === "right") setDrawer(null);
     selectCodeRequest(request);
   }
 
   /** The folder tree's, the project page's and the Git chip's open: a kept file tab
-   * (`openFile`) once `request`'s folder registration admits it; null closes the middle
-   * preview. */
-  function openCodeFile(request: CodeOpenRequest | null): void {
-    if (!request) {
-      openCodeRequest(null);
-      return;
-    }
+   * (`openFile`) once `request`'s folder registration admits it. */
+  function openCodeFile(request: CodeOpenRequest): void {
     if (!admittedCodeRequest(request)) return;
     openFile({ workspaceId: request.folder.workspace_id, ref: request.path }, "keep", {
       withDiff: request.withDiff,
@@ -7460,14 +7755,26 @@ export function App({
       noRoom();
       return;
     }
-    // A new tab starts from this request, its diff included; a tab already open keeps its own.
+    // The double click that keeps the preview its first click opened reads nothing more.
+    const keeping =
+      kept === "keep" && before.preview.includes(tab) && focusedGroup(before).active === tab;
+    if (target.workspaceId === vaultViewId && !keeping) {
+      noteRereads.current.set(tab, (noteRereads.current.get(tab) ?? 0) + 1);
+      setRereads((n) => n + 1);
+    }
+    // A tab already open reads its file again, keeping a diff it had. The one editing it keeps its
+    // request: a new one would end the edit.
     const held = fileRequests.current.get(tab);
-    if (
-      request &&
-      fileApi &&
-      (held?.folder.workspace_id !== target.workspaceId || held.path !== target.ref)
-    )
-      fileRequests.current.set(tab, { ...request, api: fileApi });
+    const same = held?.folder.workspace_id === target.workspaceId && held.path === target.ref;
+    const enough =
+      same &&
+      (editorOwner(target.workspaceId, target.ref) === tab ||
+        (keeping && (held.withDiff || !request?.withDiff)));
+    if (request && fileApi && !enough) {
+      const withDiff = request.withDiff || (same && held.withDiff);
+      fileRequests.current.set(tab, { ...request, api: fileApi, withDiff });
+      setRereads((n) => n + 1);
+    }
     // The pick of a file whose tab already fronts the pane mounts nothing new, so the focus goes
     // to that tab's button, where Keep open sends it, as the Ctrl+P palette does not restore it.
     if (kept === "keep") {
@@ -7567,12 +7874,17 @@ export function App({
   }
 
   function openVault(folder: string, modalOrigin?: HTMLElement): void {
+    const mounted = vaultSnapshot() !== null;
     if (!navigate({ view: "vault" }, undefined, modalOrigin)) return;
     setVaultFolder(folder);
+    // A mounted browser read its first folder already.
+    if (mounted && folder !== "") vaultNavigation.current?.browse(folder);
     // A folder entry opens the browser, not whichever note a decision named last; the mount
     // counter is left alone, so this never remounts a browser holding an unsaved edit.
     setNoteRequest((request) =>
-      request.ref === "" && !request.draft ? request : { ref: "", mount: request.mount },
+      request.ref === "" && !request.draft
+        ? request
+        : { ref: "", vault: null, mount: request.mount },
     );
   }
 
@@ -7583,7 +7895,8 @@ export function App({
       return vaultNavigation.current.open(ref, origin);
     if (view === "vault" && !confirmLeaveUnsaved()) return false;
     if (!navigate({ view: "vault" })) return false;
-    setNoteRequest((request) => ({ ref, mount: request.mount + 1 }));
+    const vault = shellStore.getSnapshot().workspaces?.active_id ?? null;
+    setNoteRequest((request) => ({ ref, vault, mount: request.mount + 1 }));
     return true;
   }
 
@@ -7593,18 +7906,17 @@ export function App({
   function openNoteDraft(draft: NoteDraft): void {
     if (!confirmLeaveUnsaved()) return;
     if (!navigate({ view: "vault" })) return;
-    setNoteRequest((request) => ({ ref: "", mount: request.mount + 1, draft }));
+    const vault = shellStore.getSnapshot().workspaces?.active_id ?? null;
+    setNoteRequest((request) => ({ ref: "", vault, mount: request.mount + 1, draft }));
   }
 
   // `initialDraft` is consumed once at VaultBrowser's own mount (its seededDraft ref), the same
-  // commit where `view` becomes "vault"; App's own copy has then done its job, and clearing it
+  // commit where the draft arrives; App's own copy has then done its job, and clearing it
   // keeps a later remount (a workspace switch, Back) from seeding a stale draft again.
   useEffect(() => {
-    if (view !== "vault") return;
-    setNoteRequest((request) =>
-      request.draft ? { ref: request.ref, mount: request.mount } : request,
-    );
-  }, [view]);
+    if (view !== "vault" || !noteRequest.draft) return;
+    setNoteRequest(({ draft: _draft, ...request }) => request);
+  }, [view, noteRequest.draft]);
 
   /** The inbox tile's other destination, when VIKI can triage captures: refused in a recovery
    * window, closes the native inbox first so only one modal is ever on screen, then opens the
@@ -7628,7 +7940,7 @@ export function App({
    * Not every `CommandId` has a case: the table describes what the app offers and why a row is
    * off, which is a wider list than what anything dispatches. `session.new` is the sidebar button
    * and Alt+N, both straight into `handleNewSession`, which reads the table's own answer through
-   * `sessionsBlocked`; `command.run` has no entry point; `diagnostics.check` is
+   * `sessionsBlocked`; `diagnostics.check` is
    * ProvidersPage calling `store.runCheck` itself; `settings.search` has
    * no key and no row (Ctrl+, dispatches `settings.open`); `workspace.later` is OnboardingView's
    * own PATCH, and one rule wants one implementation. A case here for any of them would be a
@@ -7642,10 +7954,6 @@ export function App({
       case "search.conversations":
         setDrawer(null);
         setPaletteOpen(true);
-        return;
-      case "search.vault":
-        // Stays disabled (the backend serves no `vault_search` feature yet); the row exists so
-        // the user can see the command and read where search already lives, the Vault view.
         return;
       case "workspace.create":
         navigate({ view: "onboarding", onboardingMode: "create" });
@@ -7739,19 +8047,22 @@ export function App({
    * open card's, Running work's own Close in the Agents view, and the session-limit toast's.
    * Closing leaves the chat's files on disk and its transcript in the list, so there is nothing
    * to ask (the uncommitted-changes question confused more than it protected). */
-  function requestClose(sessionId: string): void {
+  function requestClose(sessionId: string): Promise<void> {
     setDrawer(null);
-    void closeChat(sessionId);
+    setSessionActionNote("");
+    return closeChat(sessionId).then((outcome) => {
+      if (outcome === "unknown") setSessionActionNote(t("shell.close_unheard"));
+      else if (outcome !== "applied") setSessionActionNote(t("shell.close_failed"));
+    });
   }
 
   /** Ends chat `sessionId`. Once the server applies the close, its tab leaves this window's
    * panes as its own × would (`closeChatTab`), so no tab stays behind for a chat that has
-   * ended; a close that is not applied leaves the tab where it is. */
-  async function closeChat(sessionId: string): Promise<boolean> {
+   * ended; any other outcome leaves the tab where it is, `unknown` (no answer came) included. */
+  async function closeChat(sessionId: string) {
     const outcome = await viki.actions.closeSession(sessionId);
-    if (outcome !== "applied") return false;
-    currentCloseChatTab.current(sessionId);
-    return true;
+    if (outcome === "applied") currentCloseChatTab.current(sessionId);
+    return outcome;
   }
 
   async function updateSessionMetadata(
@@ -7765,8 +8076,12 @@ export function App({
     setArchivingIds(new Set(archivingNow.current));
     setSessionActionNote("");
     try {
-      if (viki.store.getSnapshot().sessions[sessionId] && !(await closeChat(sessionId))) {
-        setSessionActionNote("This session could not be closed. It has not been archived.");
+      const outcome = viki.store.getSnapshot().sessions[sessionId]
+        ? await closeChat(sessionId)
+        : "applied";
+      if (outcome !== "applied") {
+        const closed = t(outcome === "unknown" ? "shell.close_unheard" : "shell.close_failed");
+        setSessionActionNote(`${closed} It has not been archived.`);
         return null;
       }
       const updated = await metadata.update(sessionId, patch);
@@ -7800,10 +8115,15 @@ export function App({
     }
   }
 
+  /** Nothing starts from a chat that was asked for a check: it only reads. */
+  function canFork(id: string): boolean {
+    return CHAT_CAPABILITIES[chatAgentOf(id)].fork && !handovers?.reads(id);
+  }
+
   /** The row menu's Fork and BlockedCard's onFork both land here: select the source (so the
    * user types the fork's opening message into a conversation they can see) and arm the send. */
   function armFork(sourceId: string): void {
-    if (!CHAT_CAPABILITIES[chatAgentOf(sourceId)].fork) return;
+    if (!canFork(sourceId)) return;
     setDrawer(null);
     const existing = forks.editors.get(sourceId);
     const kept = forkDrafts.prune(forks, (id) => id === existing || hasForkContent(id));
@@ -7834,6 +8154,7 @@ export function App({
     attachments: readonly Attachment[] = [],
     agent: ChatAgent = defaultAgent,
     project?: WorkspaceJson,
+    excerptParts: readonly VaultExcerptPart[] = [],
   ): boolean {
     const key = crypto.randomUUID();
     // Clears any earlier refusal (a cut prompt this action itself may have just named) before
@@ -7841,6 +8162,7 @@ export function App({
     setRefusalNote(null);
     if (!allowEditor(key)) return false;
     if (project) draftProjects.choose(key, project);
+    if (excerptParts.length) setEditorExcerpts(key, excerptParts);
     showAgentDraft(key, text, attachments, agent);
     return true;
   }
@@ -7878,7 +8200,7 @@ export function App({
     if (!tab) emptyPaneEditors.current.set(group, key);
     setNewEditorId(key);
     setForks(forkDrafts.disarm);
-    select(null, tab ? key : undefined);
+    select(null, tab ? key : undefined, key);
   }
 
   function consumeDraft(key: string): void {
@@ -7900,7 +8222,16 @@ export function App({
     setSendRefusals((current) => ({ ...current, [key]: null }));
   }
 
-  function switchPlace(source: SessionView) {
+  /** Another chat handed this one its work. */
+  function wasHanded({ sessionId, codexWorker, turns }: SessionView): boolean {
+    if (codexWorker || askers.has(sessionId)) return true;
+    // A fork of such a chat has its messages too, but is a chat of its own: ask the record first.
+    const asker = handovers?.askedBy(sessionId);
+    return asker === undefined ? turns.some((turn) => turn.user?.fromAgent) : asker !== null;
+  }
+
+  function switchPlace(source: SessionView): ContinuationPlace {
+    if (wasHanded(source)) return { kind: "handed" };
     return continuationPlace(source, roots, Boolean(rootsApi));
   }
 
@@ -7921,8 +8252,8 @@ export function App({
       agentDrafts.forget(previous.key);
       picks.delete(previous.key);
     }
-    const draft = cancel ? null : { agent, key: crypto.randomUUID() };
-    if (draft) agentDrafts.choose(draft.key, agent);
+    const draft = cancel ? null : chatSwitch.draftFor(id, agent);
+    if (draft && !draft.back) agentDrafts.choose(draft.key, agent);
     chatSwitch.choose(id, draft);
     setSendRefusals((current) => ({ ...current, [id]: null }));
     return true;
@@ -7957,7 +8288,9 @@ export function App({
         here: true,
         blocked: sessionsBlocked ? readinessSentence() : undefined,
         limitedUntil: async () =>
-          limitsApi && normalMode ? claudeLimitedUntil(await limitsApi.get(), Date.now()) : null,
+          limitsApi && normalMode
+            ? claudeLimitedUntil(await limitsApi.get(undefined, { sessionId: id }), Date.now())
+            : null,
       },
       codex: {
         here: codexAccount.status !== null && codexAccount.status.state !== "missing",
@@ -8020,7 +8353,8 @@ export function App({
       (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
     )
       return refused(t("chat.agent.wait"));
-    if (modePending.has(id)) return refused(t("codex.access.change_pending"));
+    if (modePending.has(id) || modePending.has(key))
+      return refused(t("codex.access.change_pending"));
     const place = switchPlace(source);
     const blocked = switchBlocked(source, place);
     if (blocked) return refused(blocked);
@@ -8029,9 +8363,14 @@ export function App({
       return false;
     if (existing?.attachments.length || excerptsByEditor[id]?.length || text.startsWith("/"))
       return refused(t("chat.agent.text_only"));
+    const prestart = prestarts.current.get(key);
+    const preview = prestart?.preview(key);
+    const own = draft.back ? viki.store.getSnapshot().sessions[key] : undefined;
+    let model = own?.info?.model ?? preview?.model ?? null;
     if (agent === "codex") {
       const block = codexSendBlocked(key, false);
       if (block) return refused(block);
+      model = own ? (own.info?.model ?? own.codexModel ?? null) : agentDrafts.codexPick(key).model;
     } else if (sessionsBlocked) return refused(readinessSentence());
     if (liveIds.size >= maxLiveSessions) {
       setToastOpen(true);
@@ -8039,13 +8378,13 @@ export function App({
     }
     sendingKeys.current.add(id);
     setSendRefusals((current) => ({ ...current, [id]: null }));
+    outgoing.show(id, outgoingOf(text, 0, source));
     try {
-      const prestart = prestarts.current.get(key);
-      const preview = prestart?.preview(key);
+      if ((await modePicks.wait(key)) === false) return refused(t("chat.agent.mode_failed"));
       const result = await chatSwitch.send({
         source,
-        sourceAgent: chatAgentOf(id),
-        title: sessionLabel(id, restSnapshot.sessions, metadata.sessions),
+        draft,
+        change: { from: chatAgentOf(id), to: agent, model },
         text,
         place,
         rootsApi,
@@ -8058,16 +8397,25 @@ export function App({
           handleUnboundSession(targetId);
           startChat(agent, targetId, key, preview);
         },
+        onSent: (targetId) => {
+          handleUnboundSession(targetId);
+          agentDrafts.forget(key);
+          picks.delete(key);
+          startedHereRef.current.add(targetId);
+          const typing = document.activeElement === focusedMessageBox();
+          updatePanes((layout) => replaceChatTab(layout, id, targetId));
+          if (selectionRef.current === id) select(targetId);
+          if (typing) messageBoxWish.current = newestPanes.current;
+          void metadata.reload();
+          void restStore.refreshSessions();
+        },
       });
-      if ("note" in result) return refused(result.note);
-      agentDrafts.forget(key);
-      picks.delete(key);
-      startedHereRef.current.add(result.targetId);
-      updatePanes((layout) => replaceChatTab(layout, id, result.targetId));
-      if (selectionRef.current === id) select(result.targetId);
-      return result.accepted;
+      if (!("note" in result)) return true;
+      void restStore.refreshSessions(); // another window may have changed the agent
+      return refused(result.note);
     } finally {
       sendingKeys.current.delete(id);
+      outgoing.drop(id);
     }
   }
 
@@ -8174,13 +8522,16 @@ export function App({
       await sessionWindowsApi.open(sessionId, controller.signal);
     } catch (error) {
       if (controller.signal.aborted) return null;
-      const code = error instanceof SessionWindowsError ? error.code : "unavailable";
+      // Only the server's own code says that no window opens.
+      const code = error instanceof SessionWindowsError ? error.code : "timeout";
       message =
         code === "window_limit"
           ? "Too many session windows are open. Close one and try again."
-          : code === "unavailable"
+          : code === "unavailable_target"
             ? "This conversation is unavailable. Refresh sessions and try again."
-            : "The new window could not be opened. Try again.";
+            : code === "timeout"
+              ? "No answer came. The window may still open."
+              : "The new window could not be opened. Try again.";
       setWindowErrors((prior) => new Map(prior).set(sessionId, message as string));
     } finally {
       if (windowCalls.current.get(sessionId) === controller) {
@@ -8205,7 +8556,6 @@ export function App({
     return place?.workspaceId === root.workspace_id ? place : null;
   }
 
-  /** Open in terminal on a chat: a Shell tab in that chat's root. */
   function openSessionTerminal(sessionId: string): void {
     const place = terminalRoot(sessionId);
     if (place) void startTerminal("shell", place);
@@ -8290,7 +8640,7 @@ export function App({
       setSendRefusal(TOO_LONG_NOTE);
       return false;
     }
-    if (selectedIdState && !selectedId && !forkArmedFrom) {
+    if (selectedIdState && !selectedId && forkArmedFrom !== selectedIdState) {
       setSendRefusal(
         "This conversation is closed. Open the draft in a new message box, then send.",
       );
@@ -8376,8 +8726,10 @@ export function App({
               currentNavigation.current !== origin ||
               selectionGeneration.current !== selection ||
               !composerTargetMatches(key, id)
-            )
+            ) {
+              setSendRefusal(t("shell.send_left"));
               return false;
+            }
             // Claude's held account, model and effort remain editable while Git runs.
             if (!codex && picks.get(key) !== picksAtSend) {
               setSendRefusal("Claude Code settings changed. Check your choices and send again.");
@@ -8394,7 +8746,10 @@ export function App({
             setSendRefusal(PREFS_NOT_SAVED);
             return false;
           }
-          if (!composerTargetMatches(key, id)) return false;
+          if (!composerTargetMatches(key, id)) {
+            setSendRefusal(t("shell.send_left"));
+            return false;
+          }
           consumeDraft(key);
           startChat(agent, key, key, preview);
           startedHereRef.current.add(key);
@@ -8449,6 +8804,7 @@ export function App({
       // Acceptance is not yet evidence that the quotation went out, so this submission keeps them
       // until its record settles: settleExcerpts puts them back on an excerpt refusal.
       if (receipt) {
+        setLastSent((last) => ({ session: target.session_id, serial: (last?.serial ?? 0) + 1 }));
         sent = true;
         outgoing.accepted(key, shown, receipt.command_id);
         // Sending to an archived session also resumes it in the session list.
@@ -8464,8 +8820,15 @@ export function App({
       }
       // A dispatch refusal already has its own true sentence in the draft-status region (and,
       // unlike this generic note, there is no send record for the user to go check: the actor
-      // guard runs before acceptance, so none was ever committed). Do not say both.
-      if (!receipt && !editors.getSnapshot().editors[key]?.dispatchRefusal)
+      // guard runs before acceptance, so none was ever committed). A full draft store has one too.
+      // Do not say both.
+      const kept = editors.getSnapshot().editors[key];
+      if (
+        !receipt &&
+        !kept?.dispatchRefusal &&
+        kept?.error !== "capacity" &&
+        kept?.status !== "conflict"
+      )
         setSendRefusal(
           "Can't confirm the send result. Check the draft's status and the send history.",
         );
@@ -8478,17 +8841,15 @@ export function App({
     }
   }
 
-  /** The toast's own rows: the live sessions in tracking order, named from the REST list (a
-   * brand-new session has no row there yet, so SessionLimitToast's own "Untitled session"
-   * fallback carries it) and marked writing from the same presence() the rail rows use. */
+  /** The toast's own rows: the live sessions in tracking order, named as everywhere else, since a
+   * row's Close ends that chat, and marked writing from the same presence() the rail rows use. */
   function liveSummaries(): LiveSessionSummary[] {
     return [...liveIds].map((id) => {
       const view = appSnapshot.sessions[id];
-      const row = restSnapshot.sessions.find((r) => r.session_id === id);
       const p = view ? presence(view) : "idle";
       return {
         sessionId: id,
-        title: row ? rowTitle(row) : "",
+        title: lookups.titleOf(id),
         writing: p === "writing" || p === "thinking",
       };
     });
@@ -8528,6 +8889,7 @@ export function App({
         {...(targeted ? { target: true, targetRequest: cardTarget.request } : {})}
         {...(approval ? { approval } : {})}
         onRespond={(_toolUseId, allow) => {
+          if (inColumn) rememberAnswered(card, sid);
           const answer = approvals.decide(card, sid, generation, { kind: "permission", allow });
           onSend?.(answer);
           return answer.then((outcome) => {
@@ -8548,6 +8910,7 @@ export function App({
         {...(approval ? { approval } : {})}
         draft={answerDrafts.of(requestId(card))}
         onAnswer={(_toolUseId, answers, response) => {
+          if (inColumn) rememberAnswered(card, sid);
           const answer = approvals.decide(card, sid, generation, {
             kind: "question",
             answers,
@@ -8573,7 +8936,11 @@ export function App({
     if (view !== "decision")
       setDecisionTarget((target) => (target.row === null ? target : { ...target, row: null }));
   }, [view]);
-  // What the launcher lists, for the page's second group.
+  // One object per request, so asking for the same row again opens it again.
+  const decisionOpenRow = useMemo(
+    () => (decisionTarget.row === null ? null : { row: decisionTarget.row }),
+    [decisionTarget],
+  );
   const [launcherItems] = useState(createLauncherItems);
 
   // Context & loadout opens on its Decision tab for each new request (the launcher's "See what
@@ -8627,7 +8994,15 @@ export function App({
   // which the session list marks. Whether its panel is open is `launcherOpen`, above.
   const [decisionWindowId] = useState(() => crypto.randomUUID());
   const [launcherNotice, setLauncherNotice] = useState<LauncherNotice | null>(null);
+  // The Decision page shows the line with nothing to dismiss it, so it goes when the user leaves.
+  const onDecisionPage = view === "decision";
+  useEffect(() => {
+    if (!onDecisionPage) return;
+    return () => setLauncherNotice(null);
+  }, [onDecisionPage]);
   const [vikiStarted, setVikiStarted] = useState("");
+  // Grows as the launcher's starts and stops settle, so an open Decision page reads itself again.
+  const [decisionPageReads, setDecisionPageReads] = useState(0);
   const vikiStartedIds = useMemo(() => new Set(vikiStarted.split(" ")), [vikiStarted]);
   // Capabilities identify the active workspace before the listing arrives. Using a temporary
   // key in between would remount Message VIKI and discard a question typed during startup.
@@ -8681,22 +9056,23 @@ export function App({
   }
 
   /** A chat a launcher item names: in the chat view, selected when this
-   * window holds it, else opened existing-only. `origin` is the open panel. */
-  function showLauncherChat(sessionId: string, origin?: HTMLElement): void {
-    if (view !== "chat" && !navigate({ view: "chat" }, undefined, origin)) return;
+   * window holds it, else opened existing-only. `origin` is the open panel. Returns whether that
+   * chat is selected now: the user can cancel leaving the page. */
+  function showLauncherChat(sessionId: string, origin?: HTMLElement): boolean {
+    if (view !== "chat" && !navigate({ view: "chat" }, undefined, origin)) return false;
     if (viki.store.getSnapshot().sessions[sessionId]) {
       select(sessionId);
       restoreFork(sessionId);
     } else openSession(sessionId, true);
+    return selectionRef.current === sessionId;
   }
 
-  /** A draft_chat action: its chat on screen, then its text after that chat's own draft. */
-  async function draftInChat(action: ItemAction): Promise<boolean> {
+  /** A draft_chat action: its chat on screen, then its text after that chat's own draft. Null when
+   * that chat is not shown: the user can keep an unsaved edit instead, and a chat being archived is
+   * not selected. */
+  async function draftInChat(action: ItemAction): Promise<boolean | null> {
     if (!action.session_id || !action.text) return false;
-    showLauncherChat(action.session_id, launcherPanelOrigin());
-    // The user can keep an unsaved edit instead, and a chat being archived is not selected.
-    if (currentNavigation.current.view !== "chat" || selectionRef.current !== action.session_id)
-      return false;
+    if (!showLauncherChat(action.session_id, launcherPanelOrigin())) return null;
     // The text joins the chat's own draft, so an unfinished fork's box must not cover it.
     setForks(forkDrafts.disarm);
     // Keyed by the target chat's own id, not the (still stale this render) editorKey
@@ -8705,8 +9081,9 @@ export function App({
   }
 
   /** An item's open_* action, through App's own openers with the open panel as the modal origin.
-   * A note or the inbox opens only in the vault on screen, where the item's ref belongs. */
-  function openFromLauncher(action: ItemAction): void {
+   * A note or the inbox opens only in the vault on screen, where the item's ref belongs.
+   * Answers why when nothing can open; a page the user chose not to leave is no refusal. */
+  function openFromLauncher(action: ItemAction): string | null {
     const origin = launcherPanelOrigin();
     const vaultOpen =
       Boolean(vaultApi) &&
@@ -8714,61 +9091,73 @@ export function App({
       shellSnapshot.workspaces?.chat_only === false;
     switch (action.type) {
       case "open_chat":
-        if (action.session_id) showLauncherChat(action.session_id, origin);
-        return;
+        if (!action.session_id) return OPEN_UNAVAILABLE;
+        showLauncherChat(action.session_id, origin);
+        return null;
       case "open_note":
-        if (vaultOpen && action.ref && action.workspace_id === shellSnapshot.workspaces?.active_id)
-          openVaultNote(action.ref, origin);
-        return;
+        if (!vaultOpen || !action.ref) return OPEN_UNAVAILABLE;
+        if (action.workspace_id !== shellSnapshot.workspaces?.active_id) return OPEN_OTHER_VAULT;
+        openVaultNote(action.ref, origin);
+        return null;
       case "open_approvals":
         showDecisions(true);
-        return;
+        return null;
       case "open_inbox":
-        if (vaultOpen) openVault("00-inbox", origin);
-        return;
+        if (!vaultOpen) return OPEN_UNAVAILABLE;
+        openVault("00-inbox", origin);
+        return null;
       case "open_vault":
-        if (vaultOpen && action.workspace_id === shellSnapshot.workspaces?.active_id)
-          openVault("", origin);
-        return;
+        if (!vaultOpen) return OPEN_UNAVAILABLE;
+        if (action.workspace_id !== shellSnapshot.workspaces?.active_id) return OPEN_OTHER_VAULT;
+        openVault("", origin);
+        return null;
       case "open_triage":
-        if (vaultOpen && capturesApi) openTriage();
-        return;
+        if (!vaultOpen || !capturesApi) return OPEN_UNAVAILABLE;
+        openTriage();
+        return null;
       case "open_messaging":
-        if (messagingApi) navigate({ view: "messaging" }, undefined, origin);
-        return;
+        if (!messagingApi) return OPEN_UNAVAILABLE;
+        navigate({ view: "messaging" }, undefined, origin);
+        return null;
       case "open_code":
-        if (projectsOn && action.workspace_id)
-          openProjectsPage({ kind: "project", workspaceId: action.workspace_id }, origin);
-        return;
+        if (!projectsOn || !action.workspace_id) return OPEN_UNAVAILABLE;
+        openProjectsPage({ kind: "project", workspaceId: action.workspace_id }, origin);
+        return null;
       case "open_routine":
-        if (routinesStore && action.routine_id)
-          navigate({ view: "routines" }, action.routine_id, origin);
-        return;
+        if (!routinesStore || !action.routine_id) return OPEN_UNAVAILABLE;
+        openRoutine(action.routine_id, origin);
+        return null;
       case "open_runs": {
         const run = firstRun(appSnapshot.sessions, reviewedRuns);
         if (run) {
           if (navigate({ view: "chat" }, undefined, origin)) jumpToRun(run.sessionId, run.blockId);
         } else if (routinesStore) navigate({ view: "routines" }, undefined, origin);
-        return;
+        else return OPEN_UNAVAILABLE;
+        return null;
       }
       case "open_context":
+        if (!contextApi) return OPEN_UNAVAILABLE;
         openDecisionTab(origin, action.call_id);
-        return;
-      case "draft_chat":
-        void draftInChat(action);
-        return;
-      case "draft_new":
-        if (action.text && navigate({ view: "chat" }, undefined, origin)) restoreText(action.text);
-        return;
+        return null;
+      // The drafts, starts and stops the launcher runs itself never open a page.
+      default:
+        return null;
     }
   }
 
-  /** The Decision page on what waits, or on the given row of its settings. */
+  /** The launcher's `onDraft`: a `draft_new` in a new chat. */
+  function placeLauncherDraft(action: ItemAction): boolean {
+    return (
+      Boolean(action.text) &&
+      navigate({ view: "chat" }, undefined, launcherPanelOrigin()) &&
+      restoreText(action.text ?? "")
+    );
+  }
+
   function openDecision(row?: string, origin?: HTMLElement): void {
     if (navigate({ view: "decision" }, undefined, origin))
       setDecisionTarget(({ serial }) => ({ row: row ?? null, serial: serial + 1 }));
   }
-  /** A chat at its open request, for a row of the Decision page. */
   function openChatAtRequest(sessionId: string): void {
     const card = appSnapshot.sessions[sessionId]?.cards[0];
     setCardTarget(null);
@@ -8781,7 +9170,6 @@ export function App({
   }
 
   function openLauncherPanel(): void {
-    setLauncherNotice(null);
     setLauncherOpen(true);
   }
 
@@ -8825,28 +9213,61 @@ export function App({
     );
   }
 
+  /** Drops the page a search hit opened and loads the newest one again. */
+  function returnToLatest(sid: string): void {
+    viki.store.update(sid, (current) => ({
+      ...current,
+      turns: current.turns.filter((turn) => !turn.history),
+      historyCursor: undefined,
+      historyRequestId: null,
+      historyGap: false,
+    }));
+    if (selectionRef.current === sid) {
+      clearSelection();
+      setTurnJump(undefined);
+    }
+    viki.actions.reloadHistory(sid);
+    focusedMessageBox()?.focus();
+  }
+
+  /** A model by the name that an agent's list has for it. */
+  function modelName(model: string): string {
+    const listed = [
+      ...(codexAccount.status?.models ?? []),
+      ...Object.values(appSnapshot.sessions).flatMap((view) => view.info?.models ?? []),
+    ];
+    return (
+      listed.find((item) => item.value === model)?.label ??
+      modelLabel(model, null, connectionLabels.labels, t("profiles.model.connected"))
+    );
+  }
+
   /** `messages`: <StaleWindow/> before anything else once the token is dead (nothing below can
    * work either way); else EmptyState with nothing selected or a selection with no turn, card,
    * or blocked/rate-limit/error state at all; else the transcript, its open cards in arrival
    * order, and any of BlockedCard/RateLimitCard/ErrorCard the view is carrying. HistoryNote
-   * renders in the composer slot instead (below it belongs beside the pill it describes, not in
-   * the scroll box it would otherwise clamp to and scroll away with — see the App docstring).
+   * renders in the composer slot instead: it belongs beside the pill it describes, not in the
+   * scroll box, where it would scroll away.
    *
    * The main column passes the selection; a call for any other chat (another pane's) gets no
-   * main-only state: turn selection and its quote, branch and reuse actions, the search jump, the
-   * history gap and Retry… (it fills the main composer). With tabs, every chat is its tab's
+   * search jump. Its turns show the same actions, so nothing moves when its pane becomes the
+   * active one: a press activates the pane before the click acts on it. With tabs, every chat is its tab's
    * panel and every chat keeps its own saved scroll. */
-  function renderMessagesFor(sid: string | null, view: SessionView | undefined): ReactNode {
+  function renderMessagesFor(sid: string | null, own: SessionView | undefined): ReactNode {
     if (staleWindow) return <StaleWindow />;
     const main = sid === selectedId;
+    const gap = Boolean(own?.historyGap);
+    // The chat's earlier parts too, except above a search result that shows on its own.
+    const chat = sid === null || gap ? undefined : chats.chat(sid);
+    const view = chat?.view ?? own;
     if (
-      main &&
-      (handoffBlocked || (view?.openRefused && view.openRefused !== "model_review_required"))
+      (main && handoffBlocked) ||
+      (view?.openRefused && view.openRefused !== "model_review_required")
     )
       return (
         <div role="status">
           <h2>
-            {handoffActive && launchHandoff.kind === "invalid"
+            {main && handoffActive && launchHandoff.kind === "invalid"
               ? "This conversation link is invalid."
               : view?.openRefused
                 ? "This conversation is unavailable."
@@ -8878,7 +9299,6 @@ export function App({
         </div>
       );
     const codex = sid !== null && chatUsesCodex(sid);
-    const previous = sid && continuations.get(sid)?.parent;
     const root = sid === null ? undefined : roots.roots.get(sid);
     const canDraftMarkdown =
       main &&
@@ -8897,7 +9317,6 @@ export function App({
       view !== undefined &&
       (view.turns.length > 0 ||
         outgoingHere !== undefined ||
-        previous ||
         view.cards.length > 0 ||
         view.blocked !== null ||
         view.rateLimit !== null ||
@@ -8935,39 +9354,26 @@ export function App({
     if (!view || !sid || !hasContent)
       return <EmptyState tabId={organization ? (sid ?? selectedTab) : null} {...landingActions} />;
     const omitted = omittedStepsCopy(view.turns);
+    const oldest = chat?.top ?? sid;
     // The question before a handover is asked on that handover's own card.
     const startCards = new Set(
       handovers && view.cards.length > 0 ? handoverBlocks(view).map((block) => block.id) : [],
     );
-    // A chat that took work over says who gave it, and leads back there.
-    const asker = handovers?.askedBy(sid) ?? null;
-    const handedFrom =
-      view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
-      (asker === null ? null : chatAgentOf(asker));
+    const asker = askers.get(sid) ?? handovers?.askedBy(sid) ?? null;
+    const handedFrom = wasHanded(view)
+      ? (view.turns.find((turn) => turn.user?.fromAgent)?.user?.fromAgent ??
+        (asker === null ? null : chatAgentOf(asker)))
+      : null;
     return (
       <>
-        {/* Keyed by session: the scroll box is Shell's and outlives any one conversation, so
-            without this React reuses one Conversation across a switch and the incoming session
-            inherits the outgoing one's scroll offset and auto-follow state — land mid-transcript
-            with follow off and a streaming reply arrives below the fold. BlockedCard's one-shot
-            latch leaks the same way, leaving its buttons dead on the next session's card. */}
-        {previous && !view.turns.some((turn) => turn.earlier) && (
-          <button
-            type="button"
-            className="earlier-open"
-            onClick={() => openSidebarSession(previous)}
-          >
-            {t("chat.agent.full_history")}
-          </button>
-        )}
         {view.historyError ? (
           <div className="history-note jp" role="status">
-            {historyErrorCopy(view.historyError, chatAgentOf(sid))}
+            {historyErrorCopy(view.historyError, chatAgentOf(oldest))}
             {view.historyError === "busy" ? (
               <button
                 type="button"
                 className="btn txt sm"
-                onClick={() => viki.actions.reloadHistory(sid)}
+                onClick={() => viki.actions.reloadHistory(oldest)}
               >
                 Reload
               </button>
@@ -8976,14 +9382,7 @@ export function App({
               <button
                 type="button"
                 className="btn txt sm"
-                onClick={() => {
-                  // historyCursor is null after this error, and reloadHistory skips a null one.
-                  viki.store.update(sid, (current) => ({
-                    ...current,
-                    historyCursor: current.historyRetryCursor,
-                  }));
-                  viki.actions.reloadHistory(sid);
-                }}
+                onClick={() => viki.actions.reloadHistory(oldest)}
               >
                 Try again
               </button>
@@ -9030,12 +9429,15 @@ export function App({
         ) : null}
         <ReplyContexts
           artifacts={
-            !codex && conversationSearch ? { api: conversationSearch, sessionId: sid } : null
+            (chat || !codex) && conversationSearch
+              ? { api: conversationSearch, sessionId: sid }
+              : null
           }
           handovers={
             handovers
               ? {
                   parentId: sid,
+                  ...(chat ? { chat: view } : {}),
                   services: {
                     store: viki.store,
                     observe: viki.actions.observeHistorySession,
@@ -9061,12 +9463,19 @@ export function App({
         >
           <Conversation
             renderHandovers={renderLiveHandovers}
-            key={view.sessionId}
+            // Keyed by the chat's first session, which stays when its agent changes: the scroll box
+            // is Shell's and outlives any one conversation, so without this React reuses one
+            // Conversation across a switch and the incoming session inherits the outgoing one's
+            // scroll offset and auto-follow state — land mid-transcript with follow off and a
+            // streaming reply arrives below the fold.
+            key={chats.keyOf(sid)}
             view={view}
-            onOpenPrevious={previous ? () => openSidebarSession(previous) : undefined}
-            historyGap={
-              main && historyGap?.session === sid && historyGap.generation === view.generation
-            }
+            chat={chat}
+            changing={switching.get(sid)}
+            asking={chats.asking(sid) || (gap && chats.partsOf(sid) !== undefined)}
+            modelName={modelName}
+            sent={lastSent?.session === sid ? lastSent.serial : undefined}
+            onReturnToLatest={() => returnToLatest(sid)}
             jumpTo={main ? turnJump : undefined}
             tabPanel={Boolean(organization)}
             initialScroll={scrollBySession.current.get(view.sessionId)}
@@ -9077,15 +9486,13 @@ export function App({
             // An empty display name is `undefined` here, so the component's own "You" stands.
             {...(displayName ? { userLabel: displayName } : {})}
             onOpenUrl={viki.actions.openUrl}
-            onLoadOlder={() => viki.actions.loadOlder(sid)}
+            onLoadOlder={() => (gap ? viki.actions : chats).loadOlder(sid)}
             outgoing={outgoingHere}
             {...(canDraftMarkdown ? { onDraftMarkdown: draftMarkdownInVault } : {})}
-            {...(main
-              ? {
-                  onRetryTurn: (turn: Turn) =>
-                    setRetryTurn({ turn, incomplete: selectedView?.truncated ?? false }),
-                }
-              : {})}
+            // A pane that could not become the active one must not write to another chat.
+            onRetryTurn={(turn: Turn) => {
+              if (main) setRetryTurn({ turn, incomplete: view.truncated });
+            }}
             {...(excerpts && activeWorkspaceId
               ? {
                   excerptApi: excerpts,
@@ -9097,18 +9504,22 @@ export function App({
                   },
                 }
               : {})}
-            {...(archives && main
+            {...(archives
               ? {
                   selectedTurns,
-                  selecting,
-                  onSelectTurn: (id: string, selected: boolean) =>
+                  selecting: main && selecting,
+                  onSelectTurn: (id: string, selected: boolean) => {
+                    if (!main) return;
                     setSelectedTurns((current) => {
                       const next = new Set(current);
                       if (selected) next.add(id);
                       else next.delete(id);
                       return next;
-                    }),
-                  onQuoteTurn: quoteIntoDraft,
+                    });
+                  },
+                  onQuoteTurn: (turn: Turn) => {
+                    if (main) quoteIntoDraft(turn);
+                  },
                   onBranchTurn: (turn: Turn) =>
                     restoreText(
                       `${quotedTurn(turn)}\n\n`,
@@ -9120,7 +9531,7 @@ export function App({
                     if (!user) return;
                     if (!promptCut(turn)) {
                       restoreText(
-                        withoutVoiceTag(rejoinPrompt(user)),
+                        sentWords(rejoinPrompt(user)),
                         user.attachments,
                         codex ? "codex" : "claude",
                       );
@@ -9134,8 +9545,7 @@ export function App({
                   },
                 }
               : {})}
-            {...(main &&
-            skillProposals &&
+            {...(skillProposals &&
             decisions &&
             shellSnapshot.capabilities?.workspace.active?.kind === "vault"
               ? {
@@ -9150,7 +9560,7 @@ export function App({
                       onHintsOff={() =>
                         setSkillHintsOff((prev) => (prev.has(sid) ? prev : new Set(prev).add(sid)))
                       }
-                      onDraft={(text) => appendToDraft(text)}
+                      onDraft={(text) => appendToDraft(text, main ? editorKey : sid)}
                       onOpenProposal={(item) => {
                         showDecisions(true);
                         if (item) setInspecting(item);
@@ -9168,7 +9578,7 @@ export function App({
           />
         </ReplyContexts>
         {/* The cards sit inside the reply body, past VIKI's 36px face and
-            its 14px gap — it is something VIKI is asking, not something the column is. The
+            its 12px gap — it is something VIKI is asking, not something the column is. The
             cards cannot live inside <Conversation/> (they can be open with no turn at all), so
             the offset is theirs to carry. BlockedCard below keeps the full width: it sits at
             column level, because it is about the session, not about a reply. */}
@@ -9181,7 +9591,8 @@ export function App({
           <BlockedCard
             key={view.sessionId}
             data={view.blocked}
-            onFork={() => armFork(sid)}
+            forkArmed={forkArmedFrom === sid}
+            {...(canFork(sid) ? { onFork: () => armFork(sid) } : {})}
             onClose={() => requestClose(sid)}
           />
         ) : null}
@@ -9195,7 +9606,8 @@ export function App({
           />
         ) : null}
         {!codex && view.error?.code === "not_logged_in" && signIn ? (
-          <SignInStrip api={signIn} />
+          // Keyed: one chat's "opened" line must not stand under another chat's account.
+          <SignInStrip key={view.sessionId} api={signIn} account={view.error.account} />
         ) : null}
       </>
     );
@@ -9208,8 +9620,8 @@ export function App({
 
   const shellApi = shell ?? null;
 
-  /** The four settings pages this lane does not build; the three document pages are
-   * `SettingsView`'s own and arrive as `null` here. */
+  /** The settings pages App builds; the document pages are `SettingsView`'s own and arrive as
+   * `null` here. */
   function settingsPage(): ReactNode {
     switch (nav.page) {
       case "appearance":
@@ -9442,6 +9854,20 @@ export function App({
     );
   }
 
+  /** What `startTaskThreads` needs of this window: a prepared thread's Bot is known before its
+   * first message. */
+  function taskThreadDeps(launch: ProfileLaunchApi): TaskThreadDeps {
+    return {
+      launch,
+      actions: viki.actions,
+      editors,
+      onPrepared: (preview) => {
+        handleProfileSession(preview.session_id, preview.identity ?? null);
+        markBotSession(preview.session_id, preview.profile_id);
+      },
+    };
+  }
+
   /** Binds a task thread's session to `ref` as a task run (the `card-run` action,
    * `kind: "task"`) before its first message: a failure throws, so `startTaskThreads` sends
    * nothing. */
@@ -9464,7 +9890,7 @@ export function App({
    * `full`. Every Bot first asks the card line's Start for that thread
    * (`claimCodeCard`): a code card's task run is then claimed before the thread starts, under the
    * thread's own id, so it runs in the card's worktree and is never bound late; a card with a Bot
-   * worktree link, or in another status, goes the old way. Never selects or shows the thread. */
+   * worktree link, or in another status, starts without a claim. Never selects or shows the thread. */
   async function wakeBusy(
     bot: BotRow,
     threadText: string | null,
@@ -9482,13 +9908,7 @@ export function App({
     if (claim === "failed") return "failed";
     const result = await startTaskThreads(
       {
-        launch: profileLaunchApi,
-        actions: viki.actions,
-        editors,
-        onPrepared: (preview) => {
-          handleProfileSession(preview.session_id, preview.identity ?? null);
-          markBotSession(preview.session_id, preview.profile_id);
-        },
+        ...taskThreadDeps(profileLaunchApi),
         ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
@@ -9511,10 +9931,10 @@ export function App({
    * line's Start for a fresh session id, which makes or reuses the card's worktree (a plain card
    * has none), and answers that id. A wake never grants first-start approval. A refusal of
    * `unapproved` leaves the saved answer on the card and offers Start in Needs you. Null when the
-   * wake goes the old way: no card-line client, or a Start the server refuses with
-   * `several_projects`, `unknown_project`, `untrusted`, `not_found`,
-   * `card_changed` or `vault_not_ordinary` (it refuses those before any write). `held` while another Bot works the card; `failed` for any other
-   * refusal or a lost request. */
+   * wake starts without a claim: no card-line client, or a Start the server refuses with
+   * `not_code_card`, `several_projects`, `unknown_project`, `untrusted`, `not_found`, `card_changed` or
+   * `vault_not_ordinary` (it refuses those before any write). `held` while another Bot works the
+   * card; `failed` for any other refusal or a lost request. */
   async function claimCodeCard(
     bot: BotRow,
     ref: string,
@@ -9528,6 +9948,7 @@ export function App({
         session_id: sessionId,
         wake: true,
       });
+      waitForStart(bot.workspace_id, ref, false);
       return sessionId;
     } catch (error) {
       const code = error instanceof CardLineApiError ? error.code : "";
@@ -9551,15 +9972,17 @@ export function App({
     }
   }
 
-  /** Kanban's wake (SN §E): one `turn.send` into the seat Bot's own chat, as if the owner typed
-   * it, while that chat is idle. In a vault Kanban saves to, this is the fixed wake, sent once
-   * `useCardAnswer`'s undo window runs out and never for Approve; in any other vault, it is the
-   * answer message the owner read in full and chose **Send message** for, Approve included. A
-   * busy chat falls to `wakeBusy` instead, which may open a fresh task thread there; a
-   * send that fails while the chat turned busy answers `busy` and starts no thread, since the
-   * wake may have reached the chat anyway. Never selects or shows that chat or thread. Never
-   * steers a running reply: idle is checked before and after `prepareTarget`, and the server
-   * also refuses a send mid-turn (SessionActor.send's turn_running). */
+  /** Kanban's wake: one `turn.send` into the seat Bot's own chat, as if the owner typed
+   * it, while that chat is idle: no reply runs and no background agent works. In a vault Kanban
+   * saves to, this is the fixed wake, sent once `useCardAnswer`'s undo window runs out and never
+   * for Approve; in any other vault, it is the answer message the owner read in full and chose
+   * **Send message** for, Approve included. A busy chat falls to `wakeBusy` instead, which may
+   * open a fresh task thread there; a send refused while the chat turned busy answers `busy`. A
+   * send with no receipt may have reached the chat, so it answers `unknown`, busy or not, and
+   * starts no thread. Never selects or shows
+   * that chat or thread. Never steers a running reply: idle is checked before and after
+   * `prepareTarget`, and the server also refuses a send mid-turn (SessionActor.send's
+   * turn_running). */
   async function wakeBot(
     bot: BotRow,
     text: string,
@@ -9572,7 +9995,7 @@ export function App({
     const id = bot.chat_session_id;
     const idle = () => {
       const view = viki.store.getSnapshot().sessions[id];
-      return !view || presence(view) === "idle";
+      return !view || (presence(view) === "idle" && (view.background ?? 0) === 0);
     };
     if (!idle()) return wakeBusy(bot, threadText, ref);
     const tracked = Boolean(viki.store.getSnapshot().sessions[id]);
@@ -9599,7 +10022,9 @@ export function App({
     if (!tracked) viki.actions.openExistingSession(id);
     if ((await viki.actions.prepareTarget(id)) === null || !stillHere()) return "failed";
     if (!idle()) return wakeBusy(bot, threadText, ref);
-    if (await viki.actions.send(id, text)) return "sent";
+    const outcome = await viki.actions.sendTurn(id, text);
+    if (outcome === "applied") return "sent";
+    if (outcome === "unknown") return "unknown";
     return idle() ? "failed" : "busy";
   }
 
@@ -9608,15 +10033,16 @@ export function App({
 
   /** A stopped card's Resume: a fresh task thread of the run's own Bot (never
    * necessarily the card's current wakeTarget — the caller, KanbanView's `resumeItem`, already
-   * resolved that), carrying `resumeThreadMessage(ref)` unread and bound to `ref` the same
+   * resolved that), carrying the resume text unread (`plain` for a card with no project) and bound to `ref` the same
    * way `wakeBusy` binds a busy wake's task thread. Never `sent` or `busy`: with no task-thread
    * room it answers `full`; anything else that stops it short of a started thread answers
    * `failed`. Claims the card first (`claimCodeCard`) as `wakeBusy` does: a claimed run is
    * bound already and gets no late bind; `held` and `failed` answer `failed`, and a claim whose
    * thread never opened is given back. Never selects or shows the thread. */
-  async function resumeCard(bot: BotRow, ref: string): Promise<WakeResult> {
+  async function resumeCard(bot: BotRow, ref: string, plain: boolean): Promise<WakeResult> {
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
-    const text = resumeThreadMessage(ref, checksHere(bot.workspace_id));
+    const seated = checksHere(bot.workspace_id);
+    const text = (plain ? resumePlainThreadMessage : resumeThreadMessage)(ref, seated);
     if (text === null) return "failed";
     const room = botTaskRoom(bot);
     if (room === null) return "failed";
@@ -9626,13 +10052,7 @@ export function App({
     if (claim === "held" || claim === "failed" || claim === "unapproved") return "failed";
     const result = await startTaskThreads(
       {
-        launch: profileLaunchApi,
-        actions: viki.actions,
-        editors,
-        onPrepared: (preview) => {
-          handleProfileSession(preview.session_id, preview.identity ?? null);
-          markBotSession(preview.session_id, preview.profile_id);
-        },
+        ...taskThreadDeps(profileLaunchApi),
         ...(claim === null ? { beforeSend: (id: string) => bindTaskRun(bot, ref, id) } : {}),
       },
       bot,
@@ -9655,8 +10075,8 @@ export function App({
    * server's claim decides before anything starts. Answers `failed` for a Bot outside the active
    * workspace (read live, as `wakeBusy` does), a refused message or no claim client; `busy` while
    * sessions cannot start, with no task-thread room (or `bots.max_tasks` unreadable), or when the
-   * claim fails in any way but a refusal (`card_held`, an aborted or lost request, a timeout, a
-   * server error), since a lost claim that did land is refused on a later try; `refused` only for
+   * claim fails in any way but a refusal (`card_held`, a Bot whose profile can't start a chat, an
+   * aborted or lost request, a timeout, a server error), since a lost claim that did land is refused on a later try; `refused` only for
    * the refusals `checked`, `capped`, `invalid_input`, `not_found` and `main_chat`. An
    * `unapproved` answer waits for Start and lets the same handoff be checked afterwards.
    * A claim answers `started` once the thread is sent, else `failed`. An `ungranted` refusal (a code card whose
@@ -9667,13 +10087,22 @@ export function App({
     action: CheckAction,
     signal: AbortSignal,
   ): Promise<CheckLaunchResult> {
-    const { bot, ref, kind } = action;
+    const { ref, kind } = action;
+    let { bot } = action;
     if (bot.workspace_id !== shellStore.getSnapshot().workspaces?.active_id) return "failed";
     const text = kind === "check" ? checkThreadMessage(ref) : fixThreadMessage(ref);
     if (text === null) return "failed";
     const room = botTaskRoom(bot);
     if (sessionsBlocked || room === null || room === 0) return "busy";
     if (!botsApi?.cardRun || !profileLaunchApi) return "failed";
+    try {
+      // The runner's list can be older than a repair of the profile, whose old revision no
+      // longer opens a chat.
+      const read = await botsApi.get(bot.bot_id, signal);
+      if (read.bot.bot_id === bot.bot_id) bot = read.bot;
+    } catch {
+      return "busy";
+    }
     const sessionId = crypto.randomUUID();
     const noteKey = JSON.stringify([bot.workspace_id, ref]);
     const putCheckNote = (words: string | null) =>
@@ -9708,21 +10137,9 @@ export function App({
     putCheckNote(null);
     waitForStart(bot.workspace_id, ref, false);
     try {
-      const result = await startTaskThreads(
-        {
-          launch: profileLaunchApi,
-          actions: viki.actions,
-          editors,
-          onPrepared: (preview) => {
-            handleProfileSession(preview.session_id, preview.identity ?? null);
-            markBotSession(preview.session_id, preview.profile_id);
-          },
-        },
-        bot,
-        [text],
-        signal,
-        [sessionId],
-      );
+      const result = await startTaskThreads(taskThreadDeps(profileLaunchApi), bot, [text], signal, [
+        sessionId,
+      ]);
       if (result.started.length > 0) return "started";
     } catch {}
     // Give back the claim even when the runner has already cancelled its signal.
@@ -9760,6 +10177,12 @@ export function App({
     };
   }
 
+  /** Card `ref`'s copy as Kanban and Bot Home show it, or null when it has none. */
+  function shownCardCopy(vaultId: string, ref: string): CardCopyFacts | null {
+    const row = cardCopyRow(vaultId, ref);
+    return row === null ? null : copyFacts(row);
+  }
+
   /** The runner's view of card `ref`'s copy in the active vault, for an automatic publish: null
    * while there is no copy or its pull request read is not `ok` (so a closed or open pull request
    * is never judged from an unread state), else the copy's project and what its pull request is. */
@@ -9785,7 +10208,7 @@ export function App({
     projectsStore?.prChanged(workspaceId);
   }
 
-  /** Kanban's Start on a code card, also a stopped code card's Resume: claims the task run on
+  /** Kanban's Start on a card, also a stopped card's Resume when Start takes it: claims the task run on
    * the server for a fresh session id (which makes or reuses the card's worktree), then starts the
    * owner Bot's task thread under exactly that id, as `launchCardCheck` does for a check. The claim
    * is the run's binding, so nothing binds it again. Rejects with the client's refusal for
@@ -9831,7 +10254,7 @@ export function App({
           : auto?.message === "wait_over"
             ? waitOverThreadMessage(card.ref, seated, plain)
             : (plain ? startPlainThreadMessage : startThreadMessage)(card.ref, seated)
-        : resumeThreadMessage(card.ref, seated);
+        : (plain ? resumePlainThreadMessage : resumeThreadMessage)(card.ref, seated);
     const room = botTaskRoom(bot);
     if (text === null || sessionsBlocked || room === null)
       throw new CardLineApiError("unavailable");
@@ -9858,15 +10281,7 @@ export function App({
     }
     waitForStart(vaultId, card.ref, false);
     const result = await startTaskThreads(
-      {
-        launch: profileLaunchApi,
-        actions: viki.actions,
-        editors,
-        onPrepared: (preview) => {
-          handleProfileSession(preview.session_id, preview.identity ?? null);
-          markBotSession(preview.session_id, preview.profile_id);
-        },
-      },
+      taskThreadDeps(profileLaunchApi),
       bot,
       [text],
       auto?.signal ?? new AbortController().signal,
@@ -9988,21 +10403,9 @@ export function App({
         { ref: action.ref, bot_id: bot.bot_id, session_id: sessionId, ops_key: action.key },
         signal,
       );
-      const result = await startTaskThreads(
-        {
-          launch: profileLaunchApi,
-          actions: viki.actions,
-          editors,
-          onPrepared: (preview) => {
-            handleProfileSession(preview.session_id, preview.identity ?? null);
-            markBotSession(preview.session_id, preview.profile_id);
-          },
-        },
-        bot,
-        [text],
-        signal,
-        [sessionId],
-      );
+      const result = await startTaskThreads(taskThreadDeps(profileLaunchApi), bot, [text], signal, [
+        sessionId,
+      ]);
       if (result.started.length === 0) {
         // The thread never opened: the claim goes back at once, with no signal (a cancelled runner
         // still gives it back); a lost call leaves it to end on its own.
@@ -10036,6 +10439,9 @@ export function App({
     const tree = health.worktrees.find((item) => item.worktree_id === worktreeId);
     if (!tree || "error" in tree || tree.branch === null || health.base === null)
       throw new CardLineApiError("unavailable");
+    // The server refuses such a base, so the confirm never opens for it.
+    if (health.base.remote === null || health.base.oid === null)
+      throw new CardLineApiError("no_base");
     return {
       worktree_id: worktreeId,
       policy_revision: folder.policy_revision,
@@ -10135,15 +10541,21 @@ export function App({
       if (read === null) return false;
       const finished = mergedCard(read.source, number, cardDate(Date.now()));
       if (finished === null) return null;
-      const outcome = await vaultApi.saveNote(
-        writeScope.workspaceId,
-        writeScope.policyRevision,
-        writeScope.rootPhysicalId,
-        card.ref,
-        finished,
-        read.sha256,
-      );
-      if (outcome.status !== "saved") return false;
+      try {
+        const outcome = await vaultApi.saveNote(
+          writeScope.workspaceId,
+          writeScope.policyRevision,
+          writeScope.rootPhysicalId,
+          card.ref,
+          finished,
+          read.sha256,
+        );
+        if (outcome.status !== "saved") return false;
+      } catch {
+        // A save whose answer was lost may still have written the card.
+        const written = { api: vaultApi, workspaceId: writeScope.workspaceId };
+        if (!(await holds(written, card.ref, finished))) return false;
+      }
     } catch {
       return false;
     }
@@ -10157,10 +10569,10 @@ export function App({
   }
 
   /** A card copy's Open card: Kanban, where the card's Publish lives. A card of another vault
-   * says so above Projects instead. */
+   * says so instead. */
   function openKanbanCard(card: { vault_id: string; ref: string }): void {
     if (card.vault_id !== activeVault?.workspace_id) {
-      setProjectsNote({ text: t("kanban.open_card.other_vault"), alert: false });
+      noteAboutProject({ text: t("kanban.open_card.other_vault"), alert: false });
       return;
     }
     navigate({ view: "kanban" });
@@ -10192,10 +10604,7 @@ export function App({
       onCheckStarts: async (cards) => api.check(vaultId, cards),
       autoIds,
       autoVault: vaultAutoOn(shellSnapshot, vaultId),
-      cardCopy: (ref) => {
-        const row = cardCopyRow(vaultId, ref);
-        return row === null ? null : copyFacts(row);
-      },
+      cardCopy: (ref) => shownCardCopy(vaultId, ref),
       readPublish: (card) => readCardPublish(vaultId, card),
       onPublishCard: (card, values) => publishCard(vaultId, card, values),
       onPublishRefresh: () => {
@@ -10263,9 +10672,24 @@ export function App({
     };
   }
 
+  /** A worktree's page holds typed text (a commit message, a new check) that goes with it. */
+  function mayLeaveWorktreePage(next: ProjectsSelection | null): boolean {
+    if (projectsSelection?.kind !== "worktree") return true;
+    if (next?.kind === "worktree" && next.worktreeId === projectsSelection.worktreeId) return true;
+    return confirmLeaveUnsaved();
+  }
+
+  /** Going to `selection` in Projects, from elsewhere or from another of its pages. */
+  function mayShowProjects(selection: ProjectsSelection | null, origin?: HTMLElement): boolean {
+    return view === "projects"
+      ? mayLeaveWorktreePage(selection)
+      : navigate({ view: "projects" }, undefined, origin);
+  }
+
   /** Shows a Projects page (null: the tree alone), going to Projects first when elsewhere. */
   function openProjectsPage(selection: ProjectsSelection | null, origin?: HTMLElement): void {
-    if (view !== "projects" && !navigate({ view: "projects" }, undefined, origin)) return;
+    if (!mayShowProjects(selection, origin)) return;
+    setDrawer(null);
     setProjectsNote(null);
     setProjectLanding(null);
     setProjectsSelection(selection);
@@ -10274,7 +10698,7 @@ export function App({
   /** Trust this project (and a gone project's Remove from list): the project's page, on its
    * Settings tab, with focus on the trust button once the panel shows it. */
   function openProjectTrust(workspaceId: string): void {
-    if (view !== "projects" && !navigate({ view: "projects" })) return;
+    if (!mayShowProjects({ kind: "project", workspaceId })) return;
     setProjectsNote(null);
     setProjectsSelection({ kind: "project", workspaceId });
     setProjectLanding((landing) => ({
@@ -10286,7 +10710,7 @@ export function App({
 
   /** A project's page on its Settings tab, without moving focus to the trust button. */
   function openProjectSettings(workspaceId: string): void {
-    if (view !== "projects" && !navigate({ view: "projects" })) return;
+    if (!mayShowProjects({ kind: "project", workspaceId })) return;
     setProjectsNote(null);
     setProjectsSelection({ kind: "project", workspaceId });
     setProjectLanding((landing) => ({
@@ -10308,11 +10732,27 @@ export function App({
       row.facts.chats.runningId ??
       (row.worktreeId ? chatsInWorktreeRef.current(row.worktreeId)[0]?.session_id : undefined);
     if (id) openChatFromProjects(id);
-    else if (row.worktreeId)
-      void startSessionInRef.current({
-        workspace_id: row.workspaceId,
-        worktree_id: row.worktreeId,
-      });
+    else if (row.worktreeId) void startChatInWorktree(row.workspaceId, row.worktreeId);
+  }
+
+  /** Words about a project's row: above Projects while it is open, else under the chat list, since
+   * the Work tab beside a chat presses the same buttons. */
+  function noteAboutProject(note: { text: string; alert: boolean }): void {
+    if (currentNavigation.current.view === "projects") setProjectsNote(note);
+    else setSessionActionNote(note.text);
+  }
+
+  /** New chat and Start chat on a worktree. A refused start says why; a press while a start is
+   * under way is ignored. */
+  async function startChatInWorktree(workspaceId: string, worktreeId: string): Promise<void> {
+    if (sessionStart.current.pending) return;
+    setProjectsNote(null);
+    setSessionActionNote("");
+    const code = await startSessionInRef.current({
+      workspace_id: workspaceId,
+      worktree_id: worktreeId,
+    });
+    if (code !== null) noteAboutProject({ text: refusalText(code), alert: true });
   }
 
   function finishWorktree(worktreeId: string): void {
@@ -10324,11 +10764,28 @@ export function App({
     });
   }
 
+  /** The open page of a worktree that is gone gives way to its project's page. A user who
+   * already moved to another page stays there. */
+  function leaveWorktreePage(worktreeId: string): void {
+    setProjectsSelection((open) =>
+      open?.kind === "worktree" && open.worktreeId === worktreeId
+        ? { kind: "project", workspaceId: open.workspaceId }
+        : open,
+    );
+  }
+
+  /** The outcome of removing a worktree. A user who left Projects meanwhile still hears that the
+   * worktree is not gone; a removal that went as asked needs no words elsewhere. */
+  function noteRemoval(note: { text: string; alert: boolean }): void {
+    if (note.alert || currentNavigation.current.view === "projects") noteAboutProject(note);
+  }
+
   /** Clean up and Remove from list: `done` removes merged work, else archives it; a kept reason
-   * or a refusal is said in words above the view. */
+   * or a refusal is said in words (`noteRemoval`). */
   async function runFinishWorktree(worktreeId: string): Promise<void> {
     if (!rootsApi?.done) return;
     setProjectsNote(null);
+    setSessionActionNote("");
     let note: { text: string; alert: boolean };
     try {
       const decision = await rootsApi.done(worktreeId);
@@ -10336,21 +10793,11 @@ export function App({
         decision.action === "keep"
           ? { text: keptReasonText(decision), alert: true }
           : { text: doneText(decision), alert: false };
+      if (decision.action !== "keep") leaveWorktreePage(worktreeId);
     } catch (error) {
-      const code = error instanceof RootsApiError ? error.code : "";
-      const reason = DONE_KEEP_CODES[code] ?? code;
-      note = {
-        text: Object.hasOwn(en, `worktrees.reason.${reason}`)
-          ? keptReasonText({
-              ...KEEP_SHELL,
-              worktree_id: worktreeId,
-              reason: reason as DecisionJson["reason"],
-            })
-          : t("projects.done.failed"),
-        alert: true,
-      };
+      note = { text: doneRefusalText(error), alert: true };
     }
-    if (currentNavigation.current.view === "projects") setProjectsNote(note);
+    noteRemoval(note);
     void refreshRoots(rootsApi).catch(() => {});
   }
 
@@ -10388,7 +10835,6 @@ export function App({
       case "send_failures":
       case "send_review":
       case "remove_worktree":
-        // The worktree page runs the git and pull request actions and holds their confirms.
         if (row?.worktreeId)
           openProjectsPage({ kind: "worktree", workspaceId, worktreeId: row.worktreeId });
         return;
@@ -10414,6 +10860,7 @@ export function App({
     setRemoving(null);
     const folder = codeFolders.find((row) => row.workspace_id === worktree.workspace_id);
     if (!rootsApi || !folder?.root_physical_id) return;
+    setSessionActionNote("");
     let note: { text: string; alert: boolean };
     let removed = false;
     try {
@@ -10426,18 +10873,19 @@ export function App({
       note = { text: outcomeWords(worktree, removal), alert: !removed };
     } catch (error) {
       note = {
-        text: refusalText(error instanceof RootsApiError ? error.code : "unavailable"),
+        text:
+          error instanceof RootsApiError ? refusalText(error.code) : t("projects.done.no_answer"),
         alert: true,
       };
+      // Without an answer the worktree may be gone already; the list says what is there.
+      if (!(error instanceof RootsApiError)) void refreshRoots(rootsApi).catch(() => {});
     }
-    // The user may have left Projects while the folder was being removed.
-    if (currentNavigation.current.view !== "projects") return;
-    setProjectsNote(note);
-    if (removed) setProjectsSelection({ kind: "project", workspaceId: worktree.workspace_id });
+    noteRemoval(note);
+    if (removed) leaveWorktreePage(worktree.worktree_id);
   }
 
-  /** A worktree New worktree made: its chat opens, or, when the chat cannot start, the note says
-   * so and keeps the first message where the user can copy it. */
+  /** A worktree New worktree made: its chat opens, or, when the chat cannot start, Projects keeps
+   * the first message and, if the user is still there, says why. */
   async function openCreatedWorktree(
     made: WorktreeJson,
     firstMessage: string | undefined,
@@ -10447,15 +10895,14 @@ export function App({
       firstMessage,
       true,
     );
-    if (code === null || currentNavigation.current.view !== "projects") return;
-    const failed = tf("projects.created.chat_failed", {
-      name: made.name || made.branch,
-      reason: refusalText(code),
-    });
+    if (code === null) return;
+    if (firstMessage) keepFirstMessage(firstMessage);
+    if (currentNavigation.current.view !== "projects") return;
     setProjectsNote({
-      text: firstMessage
-        ? `${failed} ${tf("projects.created.draft", { message: firstMessage })}`
-        : failed,
+      text: tf("projects.created.chat_failed", {
+        name: made.name || made.branch,
+        reason: refusalText(code),
+      }),
       alert: true,
     });
   }
@@ -10466,7 +10913,7 @@ export function App({
     const code = await sendPullToChatRef.current(target, draft);
     if (code === null || currentNavigation.current.view !== "projects") return;
     setProjectsNote({
-      text: code === "draft_busy" ? t("pulls.draft_busy") : refusalText(code),
+      text: code === "draft_busy" || code === "too_long" ? t(`pulls.${code}`) : refusalText(code),
       alert: true,
     });
   }
@@ -10513,7 +10960,7 @@ export function App({
         onOpenChat={openRowChat}
         onOpenTrust={(id) => openProjectTrust(id)}
         onRetry={tools.retry}
-        onDismiss={(pendingId) => projectsStore?.dismiss(pendingId)}
+        onDismiss={tools.dismiss}
         onRaiseLimit={() => openLimitSettingRef.current()}
         storage={projectsSnapshot.storage?.data ?? null}
       />
@@ -10586,11 +11033,7 @@ export function App({
         onBack={backToProject}
         onOpenChat={(sessionId) => {
           if (sessionId) openChatFromProjects(sessionId);
-          else
-            void startSessionInRef.current({
-              workspace_id: row.workspaceId,
-              worktree_id: worktreeId,
-            });
+          else void startChatInWorktree(row.workspaceId, worktreeId);
         }}
         onTrust={() => openProjectTrust(row.workspaceId)}
         {...(terminalEntries
@@ -10601,7 +11044,8 @@ export function App({
           : {})}
         {...(worktree ? { onRemove: () => setRemoving(worktree) } : {})}
         onFinished={(decision, sentence) => {
-          backToProject();
+          // The worktree is gone, so nothing written on its page can be kept: no question.
+          leaveWorktreePage(worktreeId);
           setProjectsNote({
             text: sentence ? `${doneText(decision)} ${sentence}` : doneText(decision),
             alert: false,
@@ -10775,147 +11219,6 @@ export function App({
                     onOpenUrl: viki.actions.openUrl,
                   }
                 : {})}
-              {...(botMemoryApi && botsApi
-                ? {
-                    onAskInMainChat: async (bot: BotRow): Promise<void> => {
-                      const navigation = currentNavigation.current;
-                      const workspaceId = bot.workspace_id;
-                      const workspaceGeneration = activeWorkspaceGeneration.current;
-                      const isCurrent = (expectedNavigation: Navigation) => {
-                        const current = shellStore.getSnapshot();
-                        return (
-                          currentNavigation.current === expectedNavigation &&
-                          selectedBotRef.current === bot.bot_id &&
-                          activeWorkspaceGeneration.current === workspaceGeneration &&
-                          current.capabilities?.workspace.active?.id === workspaceId &&
-                          current.workspaces?.active_id === workspaceId &&
-                          current.workspaces.workspaces.some(
-                            (row) =>
-                              row.workspace_id === workspaceId &&
-                              row.kind === "vault" &&
-                              row.policy === bot.workspace?.policy &&
-                              row.persistent &&
-                              row.root_available,
-                          )
-                        );
-                      };
-                      if (
-                        navigation.view !== "bots" ||
-                        !isCurrent(navigation) ||
-                        bot.workspace_id !== activeVault?.workspace_id ||
-                        bot.workspace?.active !== true ||
-                        bot.workspace.policy !== activeVault?.policy
-                      )
-                        return;
-                      let answer: Awaited<ReturnType<BotsApi["chat"]>>;
-                      try {
-                        answer = await botsApi.chat(bot);
-                      } catch (error) {
-                        if (!isCurrent(navigation)) return;
-                        setSendRefusals((current) => ({
-                          ...current,
-                          [bot.chat_session_id]: botErrorText(error),
-                        }));
-                        if (!leaveBotsAfterAdmission("chat", bot.bot_id)) return;
-                        handleProfileSession(bot.chat_session_id, null);
-                        markBotSession(bot.chat_session_id, bot.profile_id);
-                        openSession(bot.chat_session_id, true);
-                        return;
-                      }
-                      if (!isCurrent(navigation)) return;
-                      const preview = answer.preview;
-                      if (
-                        !("session_id" in preview) ||
-                        !preview.launchable ||
-                        answer.bot_id !== bot.bot_id ||
-                        answer.state_revision !== bot.state_revision ||
-                        preview.session_id !== bot.chat_session_id ||
-                        preview.profile_id !== bot.profile_id ||
-                        preview.profile_revision !==
-                          (bot.chat.profile_revision ?? bot.profile?.revision) ||
-                        preview.workspace_id !== workspaceId ||
-                        (preview.bot_memory && preview.bot_memory.bot_id !== bot.bot_id)
-                      ) {
-                        setSendRefusals((current) => ({
-                          ...current,
-                          [bot.chat_session_id]: t("bots.memory.draftError"),
-                        }));
-                        if (!leaveBotsAfterAdmission("chat", bot.bot_id)) return;
-                        handleProfileSession(bot.chat_session_id, null);
-                        markBotSession(bot.chat_session_id, bot.profile_id);
-                        openSession(bot.chat_session_id, true);
-                        return;
-                      }
-                      if (!leaveBotsAfterAdmission("chat", bot.bot_id)) return;
-                      const openedNavigation = currentNavigation.current;
-                      handleProfileSession(preview.session_id, preview.identity ?? null);
-                      markBotSession(preview.session_id, bot.profile_id);
-                      openSession(preview.session_id, true);
-                      const openedSelection = selectionGeneration.current;
-                      if (
-                        selectionRef.current !== preview.session_id ||
-                        !isCurrent(openedNavigation)
-                      )
-                        return;
-                      if (preview.runtime === "codex") {
-                        setSendRefusals((current) => ({
-                          ...current,
-                          [preview.session_id]: t("bots.memory.claudeOnly"),
-                        }));
-                        return;
-                      }
-                      if (!preview.bot_memory || preview.bot_memory.bot_id !== bot.bot_id) {
-                        setSendRefusals((current) => ({
-                          ...current,
-                          [preview.session_id]: t("bots.memory.noBinding"),
-                        }));
-                        return;
-                      }
-                      try {
-                        await editors.ensure(preview.session_id);
-                        if (
-                          selectionGeneration.current !== openedSelection ||
-                          selectionRef.current !== preview.session_id ||
-                          !isCurrent(openedNavigation)
-                        )
-                          return;
-                        const draft = editors.getSnapshot().editors[preview.session_id];
-                        if (
-                          draft?.status !== "saved" ||
-                          draft.pendingCommand ||
-                          draft.revision !== preview.draft.revision ||
-                          draft.text !== preview.draft.text ||
-                          JSON.stringify(draft.attachments) !==
-                            JSON.stringify(preview.draft.attachments)
-                        ) {
-                          setSendRefusals((current) => ({
-                            ...current,
-                            [preview.session_id]: t("bots.memory.draftError"),
-                          }));
-                          return;
-                        }
-                        const request = tf("bots.memory.changeRequest", {
-                          ref: botMemoryFolder(preview.bot_memory),
-                        });
-                        editors.edit(
-                          preview.session_id,
-                          `${draft.text}${draft.text ? "\n\n" : ""}${request}`,
-                        );
-                      } catch {
-                        if (
-                          selectionGeneration.current !== openedSelection ||
-                          selectionRef.current !== preview.session_id ||
-                          !isCurrent(openedNavigation)
-                        )
-                          return;
-                        setSendRefusals((current) => ({
-                          ...current,
-                          [preview.session_id]: t("bots.memory.draftError"),
-                        }));
-                      }
-                    },
-                  }
-                : {})}
               onOpenChat={(preview, bot) => {
                 if (
                   selectedBotRef.current !== bot.bot_id ||
@@ -10929,47 +11232,13 @@ export function App({
                 markBotSession(preview.session_id, bot.profile_id);
                 openSession(preview.session_id, true);
               }}
-              onOpenThread={async (preview, bot, request, placeFirst) => {
-                const stillHere = () =>
-                  selectedBotRef.current === bot.bot_id &&
-                  preview.workspace_id === shellStore.getSnapshot().workspaces?.active_id &&
-                  preview.profile_id === bot.profile_id;
-                if (!stillHere()) return false;
-                if (request && placeFirst) {
-                  // The user's own text lives only in the editor that asked: leaving Bots unmounts
-                  // it, so the draft is checked before leaving and a refusal leaves the text there.
-                  // The edit itself comes last, so a refused leave places nothing to repeat.
-                  const sessionId = preview.session_id;
-                  const workspaceGeneration = activeWorkspaceGeneration.current;
-                  if (!editors.capacityAvailable(sessionId)) return false;
-                  try {
-                    await editors.ensure(sessionId);
-                  } catch {
-                    return false;
-                  }
-                  if (
-                    !stillHere() ||
-                    activeWorkspaceGeneration.current !== workspaceGeneration ||
-                    currentNavigation.current.view !== "bots"
-                  )
-                    return false;
-                  const draft = editors.getSnapshot().editors[sessionId];
-                  const text = `${draft?.text ?? ""}${draft?.text ? "\n\n" : ""}${request}`;
-                  if (
-                    draft?.status !== "saved" ||
-                    draft.pendingCommand ||
-                    draft.revision !== preview.draft.revision ||
-                    draft.text !== preview.draft.text ||
-                    !draftFits(text)
-                  )
-                    return false;
-                  if (!leaveBotsAfterAdmission("chat")) return false;
-                  handleProfileSession(sessionId, preview.identity ?? null);
-                  markBotSession(sessionId, bot.profile_id);
-                  openSession(sessionId, true);
-                  editors.edit(sessionId, text);
-                  return true;
-                }
+              onOpenThread={(preview, bot, request) => {
+                if (
+                  selectedBotRef.current !== bot.bot_id ||
+                  preview.workspace_id !== shellStore.getSnapshot().workspaces?.active_id ||
+                  preview.profile_id !== bot.profile_id
+                )
+                  return false;
                 if (!leaveBotsAfterAdmission("chat")) return false;
                 handleProfileSession(preview.session_id, preview.identity ?? null);
                 markBotSession(preview.session_id, bot.profile_id);
@@ -11057,8 +11326,8 @@ export function App({
               return session?.cards.map((card) => renderCard(card, sessionId, session, { onSend }));
             }}
             messageOf={(sessionId) => {
-              const session = appSnapshot.sessions[sessionId];
-              return session ? lastMessage(session) : "";
+              const chat = chatViews[sessionId];
+              return chat ? lastMessage(chat) : "";
             }}
             onOpenApprovals={() => showDecisions(true)}
             onOpenUrl={viki.actions.openUrl}
@@ -11075,7 +11344,8 @@ export function App({
                 onOpenChat={(sessionId) => {
                   if (navigate({ view: "chat" })) openSession(sessionId, true);
                 }}
-                {...(decisionTarget.row ? { openRow: decisionTarget.row } : {})}
+                {...(decisionOpenRow ? { openRow: decisionOpenRow } : {})}
+                reads={decisionPageReads}
                 chatTitle={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
                 onOpenAction={openFromLauncher}
               />
@@ -11189,6 +11459,7 @@ export function App({
           sessions={appSnapshot.sessions}
           nowMs={now}
           selectedId={selectedRoutine}
+          visit={routineVisit}
           onSelect={selectRoutineAfterLeave}
           onRefresh={routinesStore.refresh}
           onBack={goBackAfterRoutineLeave}
@@ -11217,6 +11488,15 @@ export function App({
               {projectsNote.text}
             </p>
           ) : null}
+          {keptMessage ? (
+            <p className="projects-note" role="status">
+              {t("projects.created.unopened")}{" "}
+              {tf("projects.created.draft", { message: keptMessage })}{" "}
+              <button type="button" className="btn txt sm" onClick={() => setKeptMessage("")}>
+                Dismiss
+              </button>
+            </p>
+          ) : null}
           <ProjectsView
             store={projectsStore}
             folders={codeFolders}
@@ -11224,6 +11504,7 @@ export function App({
             activeWorkspaceId={activeWorkspaceId}
             selection={projectsSelection}
             onSelect={(selection) => {
+              if (!mayLeaveWorktreePage(selection)) return;
               setProjectsNote(null);
               setProjectLanding(null);
               setProjectsSelection(selection);
@@ -11237,8 +11518,11 @@ export function App({
                 }
               : {})}
             onAction={projectAction}
+            onRefreshFolders={() => void shellStore.rereadWorkspaces()}
             onAddProject={() => setAddingProject(true)}
             onCreated={(made, firstMessage) => void openCreatedWorktree(made, firstMessage)}
+            onUnopened={keepFirstMessage}
+            formOpen={newWorktreeOpen}
             startSession={(record, draft) => startRecordedRef.current(record, true, draft)}
           />
           {addingProject ? (
@@ -11297,8 +11581,12 @@ export function App({
           {...(vaultRestore?.workspaceId === active.active_id
             ? { initialNavigation: vaultRestore }
             : {})}
-          {...(noteRequest.ref ? { initialRef: noteRequest.ref } : {})}
-          {...(noteRequest.draft && writeScope ? { initialDraft: noteRequest.draft } : {})}
+          {...(noteRequest.ref && noteRequest.vault === active.active_id
+            ? { initialRef: noteRequest.ref }
+            : {})}
+          {...(noteRequest.draft && noteRequest.vault === active.active_id && writeScope
+            ? { initialDraft: noteRequest.draft }
+            : {})}
           {...(excerpts && !nextAgents.has(editorKey)
             ? {
                 onAttachExcerpt: (part) =>
@@ -11308,6 +11596,7 @@ export function App({
           // A proposal takes no mutation lease and writes no vault, so a protected vault offers it
           // on every platform, unlike Save. `write` wins when a vault admits both.
           {...(decisions && activeVault?.policy === "protected" ? { proposalApi: decisions } : {})}
+          onProposed={attention.refresh}
           {...(writeScope
             ? {
                 write: {
@@ -11377,7 +11666,7 @@ export function App({
           {...(botsApi && profileApi
             ? {
                 onVaultCreated: (created: CreateVaultResult) =>
-                  void fillStarterTeam(botsApi, profileApi, created),
+                  fillStarterTeam(botsApi, profileApi, created),
               }
             : {})}
           onNavigate={navigate}
@@ -11421,15 +11710,18 @@ export function App({
         store={shellStore}
         api={shellApi}
         panel={nav.panel}
+        visit={nav}
         onNavigate={goBack}
-        onReset={(result) => {
+        onReset={(result, retried) => {
           const commands = result.results.commands;
           if (
             commands &&
-            commands.count > 0 &&
+            (commands.count > 0 || retried) &&
             (commands.status === "done" || commands.status === "partial")
           )
             botThreads.invalidate(result.scope_of);
+          // Also with nothing left to remove: a first Reset whose answer was lost took the rows.
+          if (result.results.drafts) editors.rereadStored();
         }}
         knowledgeApi={vaultKnowledgeApi}
         renderPathField={({ id, label, value, onChange, error, onSubmit }) => (
@@ -11463,7 +11755,7 @@ export function App({
     );
   }
 
-  const decisionItems = collectDecisions(appSnapshot.sessions, activeWorkspaceId);
+  const decisionItems = collectDecisions(appSnapshot.sessions, activeWorkspaceId, botNameOf);
   const needs = needsYou({
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
@@ -11510,7 +11802,7 @@ export function App({
             if (navigate({ view: "kanban" }, undefined, sidebarModalOrigin()))
               setCardFocus((last) => ({ ref, serial: (last?.serial ?? 0) + 1 }));
           },
-          routine: (routineId) => navigate({ view: "routines" }, routineId, sidebarModalOrigin()),
+          routine: (routineId) => openRoutine(routineId, sidebarModalOrigin()),
         },
       }),
     ],
@@ -11518,6 +11810,19 @@ export function App({
     Date.now(),
   );
   livePlaces.current = liveNow.places;
+  // Handed-over chats stand under the chat that asked, in either list. The places above stay
+  // those of every live row, so no row moves when one is taken out here or comes back.
+  const handedOver = placeHandedOver({
+    groups: liveNow.groups,
+    rows: sidebarSessions,
+    askers,
+    isPinned: (id) => metadata.sessions.some((row) => row.session_id === id && row.pinned),
+    isArchived: (id) => archivedIds.has(id),
+    archive: Boolean(organization) && showArchived,
+    onScreen: (id) => id === selectedId || onScreen.has(id),
+  });
+  const listGrouped =
+    handedOver.rows.length === sidebarSessions.length ? allGrouped : grouping(handedOver.rows);
   const needing = liveNow.groups.find((entry) => entry.group === "needs")?.rows ?? [];
   // What the launcher's own items would only repeat on the Decision page.
   const covered: Covered = {
@@ -11555,11 +11860,17 @@ export function App({
     return true;
   }
 
-  /** Either inspector's hand-off, which the server has already recorded. Either way the inspector
+  /** Closes the inspector of proposal `id` only: a slow answer can arrive after the owner has
+   * moved on to another one. */
+  function closeInspector(id: string): void {
+    setInspecting((now) => (now?.id === id ? null : now));
+  }
+
+  /** Either inspector's hand-off, which the server has already recorded. Either way that inspector
    * closes, so the line below it — the announcement, or the cap refusal — is the one on screen. */
-  function inspectorHandoff(text: string, agent?: ChatAgent): void {
+  function inspectorHandoff(id: string, text: string, agent?: ChatAgent): void {
     const drafted = openHandoffDraft(text, agent);
-    setInspecting(null);
+    closeInspector(id);
     if (drafted) {
       setDecisionsKey((key) => key + 1);
     } else setInboxNote({ text: t("decisions.editor_full"), kind: "alert" });
@@ -11567,43 +11878,12 @@ export function App({
 
   /** A native row's a or r, once its undo window ends or Approvals closes: the card as the store
    * holds it then, answered through the same durable route as the card's own Allow once and Deny.
-   * Nothing is sent, and nothing said, when that card has gone. Nothing is sent either while the
-   * connection is not open or the card's view is not synced, and the error's `ownerText` says
-   * which; the connection is checked first, because a dropped one unsyncs every view. An answer
-   * that is refused or never heard back about fails too: `decide` reports it as its outcome, never
-   * by rejecting, and the card's own words (Cards.tsx) say why. */
+   * Nothing is sent, and nothing said, when that card has gone. */
   async function decideNative(item: NativeDecision, allow: boolean): Promise<void> {
-    const snapshot = viki.store.getSnapshot();
-    const sid = item.origin.session_id;
-    const view = snapshot.sessions[sid];
+    const view = viki.store.getSnapshot().sessions[item.origin.session_id];
     const card = view?.cards.find((open) => open.nativeRequest?.request_id === item.revision);
     if (!view || card?.kind !== "permission" || !canAnswerFromSummary(card.data)) return;
-    if (snapshot.status !== "open")
-      throw Object.assign(new Error("not_open"), {
-        ownerText: "The app is not connected, so nothing was sent. Try again once it reconnects.",
-      });
-    if (!view.synced)
-      throw Object.assign(new Error("not_synced"), {
-        ownerText:
-          "This conversation is not up to date yet, so nothing was sent. Try again in a moment.",
-      });
-    const outcome = await approvals.decide(card, sid, view.generation ?? "", {
-      kind: "permission",
-      allow,
-    });
-    if (outcome === "applied") return;
-    // The store keeps the refusal under the request the card is bound to. One with no reason
-    // recorded nothing, which the queue's own line ("Nothing was recorded. Try again.") says.
-    const refusal = approvals.getSnapshot().approvals[item.revision]?.refusal;
-    // The card's own words (Cards.tsx) for each way an answer can fail to land, so the two never
-    // drift apart (merge note).
-    const refused = {
-      over: REQUEST_OVER,
-      save: approvalSaveFailed(sessionAgent(sid, view, restSnapshot.sessions)),
-      capacity: CAPACITY_FAILED,
-    };
-    const ownerText = outcome === "unknown" ? UNCERTAIN_RESULT : refusal && refused[refusal];
-    throw Object.assign(new Error(outcome), ownerText ? { ownerText } : {});
+    await answerPermission(card, view, allow);
   }
 
   // A recovery window has exactly one view and offers no navigation drawer or inbox.
@@ -11627,9 +11907,6 @@ export function App({
   const topBar =
     standalone || (view === "chat" && !layout.rightDocked) ? (
       <TopBar
-        navigationInSidebar
-        onNewSession={handleNewSession}
-        view={view}
         appMenu={standalone ? utilityMenu : null}
         rails={
           !recovery
@@ -11762,6 +12039,7 @@ export function App({
   const docVisible = useDocumentVisible();
   // A docked sidebar collapsed from its separator is off screen too: Shell reports it.
   const [rightRailCollapsed, setRightRailCollapsed] = useState(false);
+  const [leftRailCollapsed, setLeftRailCollapsed] = useState(false);
   const workShown =
     (rightRailPanel === "work" || overview) && rightPanelShown && docVisible && !rightRailCollapsed;
   // The Explorer reads under the same terms, for the Files tab (never a second notion of "shown").
@@ -11855,12 +12133,21 @@ export function App({
             !codexAccount.status.login_pending &&
             !codexAccount.busy &&
             !codexAccount.error ? (
-              <CodexLimitMeter key={`${selectedId ?? ""}:${replyLanded}`} api={codexProviderApi} />
+              <CodexLimitMeter
+                api={codexProviderApi}
+                refreshKey={`${selectedId ?? ""}:${replyLanded}`}
+              />
             ) : undefined
-          ) : limitsApi && normalMode ? (
-            // The reading is account-wide, but a reply that landed in another chat may have moved
-            // it, so a chat switch reads again too.
-            <PlanLimitMeter api={limitsApi} refreshKey={`${selectedId ?? ""}:${replyLanded}`} />
+          ) : limitsApi && normalMode && (selectedId !== null || !severalAccounts) ? (
+            // With several accounts each has its own plan, and a chat not started yet can still
+            // choose one, so there is none to show. A chat on another account starts empty.
+            <PlanLimitMeter
+              key={severalAccounts ? selectedId : null}
+              api={limitsApi}
+              sessionId={selectedId}
+              botId={botHere ? botHere.botId : null}
+              refreshKey={replyLanded}
+            />
           ) : undefined
         }
       />
@@ -11870,13 +12157,15 @@ export function App({
   // Files tab's own); anywhere else the key stays the browser's or the terminal's.
   const fileFinderAvailable =
     chatViewShown && frontThreadTab === null && Boolean(codeApi) && chatFilesFolder !== null;
+  // Closed for good once a notice or a tab took the user away, or it would open again by itself.
+  if (fileFinderOpen && !fileFinderAvailable) setFileFinderOpen(false);
   fileFinderRef.current = () => {
     if (!fileFinderAvailable) return false;
     setFileFinderOpen(true);
     return true;
   };
   const fileFinder =
-    fileFinderOpen && fileFinderAvailable && codeApi && chatFilesFolder ? (
+    fileFinderOpen && codeApi && chatFilesFolder ? (
       <FilePalette
         api={codeApi}
         workspaceId={chatFilesFolder.workspace_id}
@@ -11884,7 +12173,6 @@ export function App({
         trusted={chatFilesFolder.policy === "ordinary"}
         onPick={(ref) => openFolderCode(chatFilesFolder, ref, false)}
         onClose={() => setFileFinderOpen(false)}
-        restoreFocusOnPick={false}
       />
     ) : null;
 
@@ -11893,9 +12181,17 @@ export function App({
   const palette = paletteOpen ? (
     <SearchPalette
       open
-      search={(q, id) => rest.search(q, id)}
+      search={async (q, id) =>
+        withHandedOver(
+          await rest.search(q, id),
+          q,
+          sidebarSessions.flatMap(({ session_id }) =>
+            askers.has(session_id) ? { session_id, title: lookups.titleOf(session_id) } : [],
+          ),
+        )
+      }
       onOpen={(sessionId) => {
-        if (navigate({ view: "chat" })) openSession(sessionId);
+        if (navigate({ view: "chat" }, undefined, paletteOrigin())) openSession(sessionId);
       }}
       onClose={() => setPaletteOpen(false)}
       nowMs={now}
@@ -11907,6 +12203,15 @@ export function App({
             : [{ ...row, id: row.sessionId, group }],
         ),
       )}
+      askerOf={askerOf}
+      agentsOf={(id) => {
+        const parts = chats.partsOf(id);
+        const newest = parts?.at(-1);
+        return newest ? rowAgents(newest.provider, parts) : [];
+      }}
+      titleOf={(id, title) =>
+        askers.has(id) ? sessionLabel(id, restSnapshot.sessions, metadata.sessions, title) : title
+      }
       {...(terminalEntries
         ? {
             terminals: terminalsSnapshot.rows.map((row) => ({
@@ -11916,7 +12221,7 @@ export function App({
               agent: row.agent,
               caption: terminalWhere(row),
             })),
-            onOpenTerminal: (terminalId: string) => openTerminalInChat(terminalId, true),
+            onOpenTerminal: (terminalId: string) => openTerminalInChat(terminalId, paletteOrigin()),
           }
         : {})}
     />
@@ -12028,9 +12333,9 @@ export function App({
             item={inspecting}
             workspaceName={workspaceName}
             activeWorkspaceId={activeWorkspaceId}
-            onClose={() => setInspecting(null)}
+            onClose={() => closeInspector(inspecting.id)}
             onChanged={() => setDecisionsKey((key) => key + 1)}
-            onHandoff={inspectorHandoff}
+            onHandoff={(text) => inspectorHandoff(inspecting.id, text)}
             onOpenEditor={(detail, origin) => {
               const now = shellStore.getSnapshot();
               const workspace = now.workspaces;
@@ -12062,9 +12367,9 @@ export function App({
             item={inspecting}
             activeWorkspaceId={activeWorkspaceId}
             sessionLabel={(id) => sessionLabel(id, restSnapshot.sessions, metadata.sessions)}
-            onClose={() => setInspecting(null)}
+            onClose={() => closeInspector(inspecting.id)}
             onChanged={() => setDecisionsKey((key) => key + 1)}
-            onHandoff={inspectorHandoff}
+            onHandoff={(text, agent) => inspectorHandoff(inspecting.id, text, agent)}
             onOpenChat={(sessionId, origin) => {
               if (!editors.capacityAvailable(sessionId)) {
                 setInboxNote({ text: t("decisions.editor_full"), kind: "alert" });
@@ -12099,6 +12404,25 @@ export function App({
       </button>
     </div>
   ) : null;
+  // A terminal can be started from any page, so its refusal shows on each too.
+  const terminalRefusedNotice = terminalRefused ? (
+    <div className="readiness-banner">
+      <span role="alert">{terminalRefused}</span>
+      <button type="button" className="btn alt sm" onClick={() => setTerminalRefused(null)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+  // The left sidebar shows this note; as a closed drawer or folded away it is not in sight.
+  const sessionActionNotice =
+    sessionActionNote && (layout.leftDocked ? leftRailCollapsed : drawer !== "left") ? (
+      <div className="readiness-banner">
+        <span role="alert">{sessionActionNote}</span>
+        <button type="button" className="btn alt sm" onClick={() => setSessionActionNote("")}>
+          Dismiss
+        </button>
+      </div>
+    ) : null;
   // Beside the inbox: the user's filing pass over 00-inbox/, opened by the tile instead of the
   // Vault browser whenever VIKI can triage captures. Vault-only, like the tile itself.
   const captureTriage =
@@ -12108,9 +12432,11 @@ export function App({
         workspaceId={activeWorkspaceId}
         choices={triageChoices}
         onChoices={setTriageChoices}
-        onFile={(text) => navigate({ view: "chat" }) && restoreText(text)}
-        onOpenChat={(sessionId) => {
-          if (navigate({ view: "chat" })) {
+        onFile={(text, origin) =>
+          navigate({ view: "chat" }, undefined, origin) && restoreText(text)
+        }
+        onOpenChat={(sessionId, origin) => {
+          if (navigate({ view: "chat" }, undefined, origin)) {
             openSession(sessionId);
             setTriageOpen(false);
           }
@@ -12140,7 +12466,7 @@ export function App({
       editorEmpty={editorEmpty}
       incomplete={retryTurn.incomplete}
       onFill={(text, attachments) => {
-        editors.edit(editorKey, withoutVoiceTag(text));
+        editors.edit(editorKey, sentWords(text));
         if (attachments.length) editors.attach(editorKey, attachments);
         setRetryTurn(null);
       }}
@@ -12183,7 +12509,7 @@ export function App({
           requireName
           session={{
             session_id: renamingRow.id,
-            revision: 0,
+            revision: renamingRow.revision ?? 0,
             title: renamingRow.title,
             pinned: false,
             archived: false,
@@ -12272,12 +12598,11 @@ export function App({
         ? {}
         : {
             onAsk: (text: string, origin?: HTMLElement) => {
-              if (!restoreText(text)) return false;
-              // The Help dialog is still open and `[aria-modal="true"]` here, so it must be
-              // passed as `modalOrigin`: otherwise the Vault's own `canLeave` refuses this
-              // navigation and the user is left stuck on the Vault view.
-              navigate({ view: "chat" }, undefined, origin);
-              return true;
+              // Leave first: a draft made before a refused leave would be left behind. The Help
+              // dialog is still open and `[aria-modal="true"]` here, so it must be passed as
+              // `modalOrigin`: otherwise the Vault's own `canLeave` refuses this navigation.
+              if (!navigate({ view: "chat" }, undefined, origin)) return null;
+              return restoreText(text);
             },
           })}
     />
@@ -12333,7 +12658,9 @@ export function App({
         writable={decisionWritable}
         patch={(changes) => shellStore.patch(changes)}
         onNavigate={openFromLauncher}
+        onDraft={placeLauncherDraft}
         onDraftSkill={draftSuggestedSkill}
+        onWorkSettled={() => setDecisionPageReads((reads) => reads + 1)}
         onDraftChat={draftInChat}
         onOpenDecision={(row) => openDecision(row, launcherPanelOrigin())}
         items={launcherItems}
@@ -12382,6 +12709,7 @@ export function App({
 
   // What a chat's row can do, the same in the dated list and in Live now.
   const sessionMenu = {
+    canFork,
     onFork: (sessionId: string) => {
       if (view === "chat" || navigate({ view: "chat" }, undefined, sidebarModalOrigin()))
         armFork(sessionId);
@@ -12473,6 +12801,69 @@ export function App({
         },
       }
     : null;
+  const handedRow = (askerId: string, id: string): LiveNowRow => {
+    const { onClose, ...row } = chatRow(
+      liveNowSessions.find((session) => session.sessionId === id) ?? {
+        sessionId: id,
+        kind: "chat",
+        state: "ready",
+        title: lookups.titleOf(id),
+        caption: "",
+        line: "",
+        stoppable: false,
+      },
+    );
+    const { state, ...at } = handedFacts(
+      handoverRecords.get(askerId)?.findLast((entry) => entry.sessionId === id),
+      appSnapshot.sessions[id],
+      sidebarSessions.find((listed) => listed.session_id === id)?.modified,
+    );
+    return {
+      ...row,
+      ...at,
+      caption: tf("handover.by_chat", { chat: lookups.titleOf(askerId) }),
+      ...(onClose && heldIds.has(id) ? { onClose } : {}),
+      handed: { askerId, state, unread: lookups.unreadOf(id) },
+    };
+  };
+  /** A chat's whole ⋯ menu; null in a window that does not organize its chats. */
+  const chatMenu = (row: LiveNowRow): ReactNode => {
+    const { sessionId, kind, onStop, onClose } = row;
+    if (sessionId === undefined || !sessionActions) return null;
+    // Handed-over work says itself when it ends. A mark set while it stood alone can still go.
+    const wait = row.handed ? testWaitOf(sessionId) : liveTestWait(row);
+    const testWait = row.handed && !wait?.marked ? undefined : wait;
+    return (
+      <SessionMenu
+        sessionId={sessionId}
+        {...sessionActions}
+        {...(testWait ? { testWait } : {})}
+        {...(onStop ? { onStop } : {})}
+        {...(onClose ? { onClose } : {})}
+        {...(kind === "chat" && onClose && canFork(sessionId)
+          ? { onFork: () => sessionMenu.onFork(sessionId) }
+          : {})}
+      />
+    );
+  };
+  /** What stands under a chat's row in either list: the chats it handed work to. */
+  const handedOverOf = (askerId: string): ReactNode => {
+    const ids = handedOver.under.get(askerId);
+    if (!ids) return null;
+    const key = `handed:${chats.keyOf(askerId)}`;
+    const open = foldOpen(folds, key, false);
+    return (
+      <HandedOver
+        askerId={askerId}
+        asker={lookups.titleOf(askerId)}
+        rows={ids.map((id) => handedRow(askerId, id))}
+        open={open || ids.some((id) => onScreen.has(id))}
+        nowMs={now}
+        onToggle={() => setFolds((previous) => new Map(previous).set(key, !open))}
+        menu={chatMenu}
+      />
+    );
+  };
   const leftRail = (
     <LeftRail
       utilities={standalone ? null : utilityMenu}
@@ -12509,25 +12900,10 @@ export function App({
             },
             live: (
               <LiveNow
-                groups={liveNow.groups}
+                groups={handedOver.groups}
                 nowMs={now}
-                chatMenu={(row) => {
-                  const { sessionId, kind, onStop, onClose } = row;
-                  if (sessionId === undefined || !sessionActions) return null;
-                  const testWait = liveTestWait(row);
-                  return (
-                    <SessionMenu
-                      sessionId={sessionId}
-                      {...sessionActions}
-                      {...(testWait ? { testWait } : {})}
-                      {...(onStop ? { onStop } : {})}
-                      {...(onClose ? { onClose } : {})}
-                      {...(kind === "chat" && CHAT_CAPABILITIES[chatRunsOn(sessionId).provider].fork
-                        ? { onFork: () => sessionMenu.onFork(sessionId) }
-                        : {})}
-                    />
-                  );
-                }}
+                chatMenu={chatMenu}
+                under={handedOverOf}
               />
             ),
             ...(railBotsOn
@@ -12609,7 +12985,9 @@ export function App({
           />
           {metadata.error ? (
             <p role="status">
-              Session settings could not be loaded or saved.{" "}
+              {metadata.error === "conflict"
+                ? t("shell.sessions.conflict")
+                : "Session settings could not be loaded or saved."}{" "}
               <button type="button" className="btn txt sm" onClick={() => void metadata.reload()}>
                 Reload
               </button>
@@ -12639,11 +13017,15 @@ export function App({
         rowContext={rowContext}
         testWaitOf={testWaitOf}
         menu={sessionMenu}
+        under={handedOverOf}
         {...(sessionActions ?? {})}
       />
       {sessionActionNote ? (
         <p className="rail-status-note" role="status">
-          {sessionActionNote}
+          {sessionActionNote}{" "}
+          <button type="button" className="btn txt sm" onClick={() => setSessionActionNote("")}>
+            Dismiss
+          </button>
         </p>
       ) : null}
       {terminalStarting ? (
@@ -12826,7 +13208,6 @@ export function App({
     ],
   );
 
-  // Project: the chat's registered code folder, with its Projects group.
   const projectFolder = explorerChatId === null || !codeApi ? null : chatFilesFolder;
   const projectGroup = projectFolder
     ? projectGroups.find((group) => group.workspaceId === projectFolder.workspace_id)
@@ -12837,10 +13218,12 @@ export function App({
           projectFolder.workspace_id,
           projectGroup.name,
           projectGroup.trusted,
+          projectGroup.protection !== undefined,
           projectGroup.gone,
           projectFolder.root_available,
           projectGroup.main?.branch ?? null,
           projectGroup.main?.changes ?? null,
+          projectGroup.main?.truncated ?? null,
           wtId,
           projectGroup.rows.map((row) => [row.worktreeId, row.name, row.stage]),
         ])
@@ -12851,10 +13234,15 @@ export function App({
             workspaceId: projectFolder.workspace_id,
             name: projectGroup.name,
             trusted: projectGroup.trusted,
+            guarded: projectGroup.protection !== undefined,
             available: projectFolder.root_available && !projectGroup.gone,
             marks: null,
             main: projectGroup.main
-              ? { branch: projectGroup.main.branch, changes: projectGroup.main.changes }
+              ? {
+                  branch: projectGroup.main.branch,
+                  changes: projectGroup.main.changes,
+                  truncated: projectGroup.main.truncated,
+                }
               : null,
             worktrees: projectGroup.rows.flatMap((row): WorktreeLine[] =>
               row.kind === "worktree" && row.worktreeId !== null
@@ -12883,10 +13271,12 @@ export function App({
 
   // Vault: the open vault's notes, lettered from the one rails read.
   const railsChanges = rails?.changes;
+  const vaultChangeRows = useMemo(() => vaultRows(railsChanges, []), [railsChanges]);
   const vaultLetterMap = useMemo(
-    () => vaultLetters(vaultRows(railsChanges, [])?.rows ?? []),
-    [railsChanges],
+    () => vaultLetters(vaultChangeRows?.rows ?? []),
+    [vaultChangeRows],
   );
+  const vaultChangesNow = vaultChangeState(rails, restSnapshot.railsStatus, vaultChangeRows);
   const openVaultView =
     vaultApi && !recovery && activeVault?.kind === "vault" && activeVault.root_available
       ? activeVault
@@ -12901,10 +13291,11 @@ export function App({
             name: vaultViewName,
             api: vaultApi,
             letters: vaultLetterMap,
+            changes: vaultChangesNow,
             marks: vaultMarks,
           }
         : null,
-    [vaultApi, vaultViewId, vaultViewName, vaultLetterMap, vaultMarks],
+    [vaultApi, vaultViewId, vaultViewName, vaultLetterMap, vaultChangesNow, vaultMarks],
   );
 
   // Bot: the Bot of a chat in the open vault (`writtenFor`'s test, without its files route).
@@ -12930,7 +13321,7 @@ export function App({
         : null,
     [botMemoryApi, botMemoryVaultId, botViewId, botMemoryKept],
   );
-  const heldLines = heldWorktrees(roots.worktrees, botViewName).map(
+  const heldLines = heldWorktrees(roots.worktrees, botViewId).map(
     (wt): WorktreeLine => ({
       workspaceId: wt.workspace_id,
       worktreeId: wt.worktree_id,
@@ -12952,6 +13343,7 @@ export function App({
             memory: botMemory,
             skills: nativeAssetsApi ?? null,
             letters: botMemoryKept === "vault" ? vaultLetterMap : NO_LETTERS,
+            changes: botMemoryKept === "vault" ? vaultChangesNow : ("listed" as const),
             marks: botMemoryKept === "vault" ? vaultMarks : null,
             worktrees: botWorktrees,
           },
@@ -12962,6 +13354,7 @@ export function App({
       nativeAssetsApi,
       botMemoryKept,
       vaultLetterMap,
+      vaultChangesNow,
       vaultMarks,
       botWorktrees,
     ],
@@ -12986,9 +13379,8 @@ export function App({
     : null;
 
   // Renderless and rendered beside `{palette}` in both returns, not in a sidebar slot some views
-  // drop, so a view switch does not restart its read. Its key is prefixed: `cardCheckRunner`, a
-  // sibling there, is keyed by the bare workspace id, and two siblings with one key remount each
-  // other in a loop.
+  // drop, so a view switch does not restart its read. Its key is prefixed, as its siblings' are:
+  // two siblings with one key remount each other in a loop.
   const kanbanCount =
     botsAvailable && vaultApi && homeVault ? (
       <KanbanNeedsCount
@@ -13170,7 +13562,11 @@ export function App({
       !composerTargetMatches(id, id)
     )
       return false;
-    if (chatAgentOf(id) === "claude") return appendToDraft(action.text, id);
+    if (chatAgentOf(id) === "claude") {
+      // The command goes in a box the user can see. The next render has it in front.
+      if (chatCovered) select(id);
+      return appendToDraft(action.text, id);
+    }
     if (!skillTarget || !nativeAssetsApi || !activeWorkspaceId) return false;
     skillLookup.current?.abort();
     const controller = new AbortController();
@@ -13209,17 +13605,7 @@ export function App({
             .find((row) => row.worktree_id === workRow.worktreeId)
             ?.base_oid.slice(0, 12)))
     : undefined;
-  // "↑3 ↓1" after the branch line; an arrow shows only when its count is above zero.
-  const workArrows = [
-    (workRow?.facts.git?.ahead ?? 0) > 0
-      ? tf("projects.line.ahead", { count: workRow?.facts.git?.ahead ?? 0 })
-      : "",
-    (workRow?.facts.git?.behind ?? 0) > 0
-      ? tf("projects.line.behind", { count: workRow?.facts.git?.behind ?? 0 })
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const workArrows = workRow?.facts.git ? arrowWords(workRow.facts.git) : "";
   // The card's reason line reads the worktree's pull request: its number, its failed-check count
   // and its review decision, never GitHub's own text.
   const workPullRow = workRow?.worktreeId
@@ -13523,15 +13909,17 @@ export function App({
                   changes={appSnapshot.kanban?.[homeVault?.workspace_id ?? ""] ?? 0}
                   online={online}
                   heal={homeVault ? healFor(homeVault.workspace_id) : null}
+                  awaitingStart={homeVault ? awaitingStart.get(homeVault.workspace_id) : undefined}
                   refreshKey={botRoutineRefreshKey}
                   write={writeScope && vaultApi ? { api: vaultApi, ...writeScope } : null}
                   autoIds={autoIds}
                   autoVault={vaultAutoOn(shellSnapshot, homeVault?.workspace_id)}
                   onWake={wakeBot}
                   onResume={resumeCard}
-                  copies={cardCopies}
+                  {...(homeVault
+                    ? { cardCopy: (ref: string) => shownCardCopy(homeVault.workspace_id, ref) }
+                    : {})}
                   asking={askingSessions}
-                  awaitingStart={homeVault ? awaitingStart.get(homeVault.workspace_id) : undefined}
                   {...(cardLineApi && homeVault
                     ? {
                         onStartCard: (card: KanbanCard, botId: string, wake?: true) =>
@@ -13559,7 +13947,7 @@ export function App({
                         },
                       }
                     : {})}
-                  {...(limitsApi && normalMode ? { limitsApi } : {})}
+                  {...(limitsApi && normalMode && !composerCodex ? { limitsApi } : {})}
                   {...(botLearningApi ? { learningApi: botLearningApi } : {})}
                   nextRuns={botNextRuns}
                   labelOf={(id) =>
@@ -13569,7 +13957,7 @@ export function App({
                       : null
                   }
                   folds={folds}
-                  onFold={(key, open) => setFolds((previous) => new Map(previous).set(key, open))}
+                  onFold={setFold}
                   {...(routinesStore && botRoutineItems.length > 0
                     ? {
                         routines: (
@@ -13609,11 +13997,12 @@ export function App({
                 </p>
               ) : null
             }
-            {...(plainHome && selectedView
+            {...(plainHome && wholeView
               ? {
                   chat: (
                     <ChatHome
-                      view={selectedView}
+                      view={wholeView}
+                      work={selectedId ? lookups.workOf?.(selectedId) : undefined}
                       runsOn={selectedId ? chatRunsOn(selectedId).runsOn : null}
                       nowMs={now}
                       outlineOpen={foldOpen(folds, OUTLINE_FOLD, true)}
@@ -13622,6 +14011,7 @@ export function App({
                       }
                       onJump={(turnId) => {
                         setDrawer(null);
+                        if (chatCovered && selectedId) select(selectedId);
                         setTurnJump({ turnId, request: Date.now() });
                       }}
                     />
@@ -13654,6 +14044,18 @@ export function App({
                     stops={stops}
                     requests={requests}
                     onDecide={decideRequest}
+                    handedOver={
+                      handovers
+                        ? {
+                            chats: chats.each,
+                            records: handoverRecords,
+                            titleOf: (id, card) =>
+                              sessionLabel(id, restSnapshot.sessions, metadata.sessions, card),
+                            onOpen: openHandover,
+                            onStop: handovers.stop,
+                          }
+                        : undefined
+                    }
                   />
                   <details className="agents-library">
                     <summary className="lbl">
@@ -13687,14 +14089,7 @@ export function App({
                   routines={
                     routinesStore ? (
                       <RoutinesRail
-                        snapshot={{
-                          ...routinesSnapshot,
-                          items: botHere
-                            ? routinesSnapshot.items.filter(
-                                (item) => !botHere.bot.routine_ids.includes(item.routine_id),
-                              )
-                            : routinesSnapshot.items,
-                        }}
+                        snapshot={routinesSnapshot}
                         {...routineRailProps}
                         onShowAll={() => navigate({ view: "routines" })}
                       />
@@ -13869,8 +14264,8 @@ export function App({
                 nativeAssetsApi ? (
                   <>
                     <SkillsSummary
-                      compact
                       api={nativeAssetsApi}
+                      active={rightRailPanel === "connectors"}
                       contextKey={activeWorkspaceId ?? "none"}
                       {...(profileApi && !recovery ? { onOpen: openSkills } : {})}
                       {...(railThreadId === null
@@ -13905,11 +14300,11 @@ export function App({
           <FilesTab
             {...(railThreadId !== null
               ? { thread: true }
-              : selectedView && (contextPercent !== undefined || hasChatFiles)
+              : wholeView && (contextPercent !== undefined || hasChatFiles)
                 ? {
                     sources: (
                       <ChatSources
-                        view={selectedView}
+                        view={wholeView}
                         {...(chatCodeFolder ? { onOpenCode: openChatCode } : {})}
                       />
                     ),
@@ -14246,6 +14641,7 @@ export function App({
           onPaneModeChange={setPaneModeVisible}
           topBar={topBar}
           statusBar={statusBar}
+          onLeftCollapsedChange={setLeftRailCollapsed}
           railWidths={railWidths}
           onRailWidthCommit={commitRailWidth}
           {...(!recovery
@@ -14259,6 +14655,8 @@ export function App({
               {appReadiness}
               {railSaveNotice}
               {lateFailureNotice}
+              {terminalRefusedNotice}
+              {sessionActionNotice}
               {renderView()}
             </>
           }
@@ -14397,22 +14795,39 @@ export function App({
         buttonRef: toolsButton,
       }
     : undefined;
-  /** Keep each pane's controls mounted as it gains focus. */
-  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
-    const binding = id === null ? undefined : bindings.get(id);
-    const trailView = id === null ? undefined : appSnapshot.sessions[id];
+  /** The agent and mode of a chat's next message, or of a new chat's first. `draft`: no session
+   * holds the mode yet. */
+  function nextMode(id: string | null, draftKey: string) {
     const handoff = id === null ? undefined : nextAgents.get(id);
     const key = handoff?.key ?? id ?? draftKey;
+    const modeId = handoff?.back ? key : id;
+    const trailView = modeId === null ? undefined : appSnapshot.sessions[modeId];
     const agent = handoff?.agent ?? (id === null ? agentDrafts.agent(key) : chatAgentOf(id));
     const codex = agent === "codex";
-    const place = chatPlace(id ?? draftKey);
     const draft =
-      !!handoff || (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
+      handoff?.back === false ||
+      (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
     const preference = codex ? agentDrafts.codexMode : effectiveSettings?.["chat.default_mode"];
     const mode = draft
       ? (agentDrafts.modes.get(key)?.[agent] ??
         (typeof preference === "string" ? preference : "default"))
       : (trailView?.mode ?? "");
+    return { key, modeId, trailView, agent, codex, draft, mode };
+  }
+  /** What another agent's name in the message box means for the next message. */
+  function switchNote(source: SessionView, draftKey: string): string {
+    const { agent, codex, mode } = nextMode(source.sessionId, draftKey);
+    const words = { agent: agentLabel(agent), mode: modeName(mode, codex) };
+    const goes = tf(mode ? "chat.agent.next_mode" : "chat.agent.next", words);
+    if (!source.backgroundShells?.length) return goes;
+    const from = agentLabel(chatAgentOf(source.sessionId));
+    return `${goes} ${tf("chat.agent.commands_end", { agent: from })}`;
+  }
+  /** Keep each pane's controls mounted as it gains focus. */
+  function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
+    const binding = id === null ? undefined : bindings.get(id);
+    const { key, modeId, trailView, agent, codex, draft, mode } = nextMode(id, draftKey);
+    const place = chatPlace(id ?? draftKey);
     const offline =
       appSnapshot.status !== "open" || (id !== null && (!trailView?.synced || trailView.closed));
     const running = trailView?.turns.at(-1)?.status === "running";
@@ -14424,23 +14839,27 @@ export function App({
         codex={codex}
         codexBot={!draft && isCodexBot(id)}
         codexWorker={!draft && codex && trailView?.codexWorker === true}
+        readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
-          (!draft && !codex && binding !== undefined && binding !== "unbound") ||
-          (!draft && codex && (offline || running || modePending.has(key))) ||
-          (id !== null && switching.has(id))
+          // The session a chat goes back to may not be there yet, and a choice would be lost.
+          !draft && modeId !== id && offline
+            ? "loading"
+            : (!draft && !codex && binding !== undefined && binding !== "unbound") ||
+              (!draft && codex && (offline || running || modePending.has(key))) ||
+              (id !== null && switching.has(id))
         }
         onMode={(mode) => {
           if (draft) {
             if (sendingKeys.current.has(id ?? key)) return;
             agentDrafts.mode(key, agent, mode);
             setSendRefusals((current) => ({ ...current, [id ?? key]: null }));
-          } else if (id !== null && (codex || firstModes.current.has(id))) {
-            void changeChatPermission(id, mode);
-          } else if (id !== null) {
+          } else if (modeId !== null && (codex || firstModes.current.has(modeId))) {
+            void changeChatPermission(modeId, mode);
+          } else if (modeId !== null) {
             if (trailView?.synced && !trailView.closed)
-              modePicks.start(id, () => confirmMode(viki, id, mode));
-            else void viki.actions.setMode(id, mode);
+              modePicks.start(modeId, () => confirmMode(viki, modeId, mode));
+            else void viki.actions.setMode(modeId, mode);
           }
         }}
         {...(tools ? { tools } : {})}
@@ -14449,7 +14868,7 @@ export function App({
       </HeaderTrail>
     );
   }
-  const headerActions = <>{headerTrail(selectedId, newEditorId, toolsToggle)}</>;
+  const headerActions = headerTrail(selectedId, newEditorId, toolsToggle);
   const chatMessages = (
     <IdentityContext.Provider value={archiveOpen || staleWindow ? identity : chatIdentity}>
       {archiveOpen ? (
@@ -14459,14 +14878,6 @@ export function App({
       )}
     </IdentityContext.Provider>
   );
-  // The code preview's font size: the setting when it is a whole number from 11 to 20, else 13.
-  const codeFontPx =
-    typeof codeFontSize === "number" &&
-    Number.isInteger(codeFontSize) &&
-    codeFontSize >= 11 &&
-    codeFontSize <= 20
-      ? codeFontSize
-      : 13;
   /** File tab `tab`'s preview request through its folder's current registration, kept until that
    * registration (`codeFolderKey`) or the code client changes, so its pane reads the file again
    * only then. Null until the folder listing holds its folder, so the pane reads nothing; a folder
@@ -14513,7 +14924,6 @@ export function App({
     const request = tab === null ? null : paneRequest(tab);
     return request && codeApi ? { ...request, api: codeApi } : null;
   }
-  /** The pane holding file tab `owner`, by its label, for a refused Edit's sentence. */
   function paneLabelOf(owner: string): string {
     const index = paneGroups(panes.layout).findIndex((group) => group.tabs.includes(owner));
     return index < 0 ? "another pane" : `Pane ${index + 1}`;
@@ -14541,6 +14951,7 @@ export function App({
           onOpenUrl={viki.actions.openUrl}
           onOpenNote={(ref) => openFile({ workspaceId: file.workspaceId, ref }, "preview")}
           onEdit={(ref) => openVaultNote(ref)}
+          reread={noteRereads.current.get(tab) ?? 0}
           {...(panes.layout.preview.includes(tab) ? { onKeep: () => keepFileTab(tab) } : {})}
         />
       );
@@ -14812,6 +15223,9 @@ export function App({
     const switchDraft = id && !forkArmed ? nextAgents.get(id) : undefined;
     const switchingTo = switchDraft?.agent;
     const preferenceKey = switchDraft?.key ?? key;
+    // Back to an agent of this chat: the box shows what that agent's own session runs on.
+    const boxId = switchDraft?.back ? switchDraft.key : switchingTo ? null : id;
+    const boxView = boxId === id ? selectedView : boxId ? appSnapshot.sessions[boxId] : undefined;
     const agent = switchingTo ?? (id ? chatAgentOf(id) : agentDrafts.agent(editorKey));
     const codex = agent === "codex";
     // The same bound/unbound/unknown read `headerTrail`'s `modeLocked` uses, and the value
@@ -14835,6 +15249,7 @@ export function App({
     const commands =
       !switchingTo && !codex && selectedView?.info ? menuCommands(selectedView.info.commands) : [];
     const project = !id && !roots.roots.has(key) ? draftProjects.choices.get(key) : undefined;
+    const picking = accountPicking(shellStore, shellSnapshot);
     const skillSource =
       !switchingTo &&
       inventoryApi?.skills &&
@@ -14870,8 +15285,8 @@ export function App({
       efforts: codexEfforts,
       defaultEffort: codexDefaultEffort,
     } = codexChoices(
-      switchingTo ? undefined : selectedView,
-      switchingTo || !id ? agentDrafts.codexPick(preferenceKey) : undefined,
+      boxView,
+      boxId ? undefined : agentDrafts.codexPick(preferenceKey),
       codexAccount.status?.models ?? [],
     );
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
@@ -14881,6 +15296,27 @@ export function App({
       (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
       !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
+    const handOver = offersHandOver({
+      settings: shellSnapshot.settings,
+      fork: forkArmed,
+      switching: Boolean(switchingTo),
+      ordinary: codex ? !codexBot : binding === "unbound",
+      taken: Boolean(
+        id &&
+          (botChatIds.has(id) ||
+            routineOfSession.has(id) ||
+            (selectedView && wasHanded(selectedView))),
+      ),
+    })
+      ? {
+          own: agent,
+          agents: handOverAgents(agent, {
+            claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
+            ...(codexEnabled ? { codex: codexBlockedReason(codexAccount.status?.state) } : {}),
+          }),
+          onMenu: setMentioning,
+        }
+      : undefined;
     const paneRefusal = sendRefusals[key] ?? null;
     const owner = `${region}:${key}`;
     // Shell can mount its new slot before its measured-mode report reaches App.
@@ -14964,13 +15400,15 @@ export function App({
             </button>
           </div>
         ) : null}
-        {focused && selectedIdState && !selectedId && !forkArmedFrom ? (
+        {focused && selectedIdState && !selectedId && forkArmedFrom !== selectedIdState ? (
           <div className="closed-editor jp">
             This conversation is closed.
             <button
               type="button"
               className="btn txt sm"
-              onClick={() => restoreText(editor?.text ?? "", editor?.attachments, agent)}
+              onClick={() =>
+                restoreText(editor?.text ?? "", editor?.attachments, agent, undefined, excerptParts)
+              }
             >
               Open in a new message box
             </button>
@@ -15044,15 +15482,7 @@ export function App({
               const text = editor?.text ?? "";
               setSplitting((keys) => new Set(keys).add(editorKey));
               const result = await startTaskThreads(
-                {
-                  launch: botTaskTarget.launch,
-                  actions: viki.actions,
-                  editors,
-                  onPrepared: (preview) => {
-                    handleProfileSession(preview.session_id, preview.identity ?? null);
-                    markBotSession(preview.session_id, preview.profile_id);
-                  },
-                },
+                taskThreadDeps(botTaskTarget.launch),
                 botTaskTarget.bot,
                 messages,
                 signal,
@@ -15075,15 +15505,15 @@ export function App({
             onOpen={(sessionId) => openSession(sessionId, true)}
           />
         ) : null}
-        {switchingTo && (
+        {switchingTo && selectedView && !switching.has(editorKey) && (
           <div className="agent-switch-note" role="status">
-            {switchBlockedReason ?? tf("chat.agent.next", { agent: agentLabel(switchingTo) })}
+            {switchBlockedReason ?? switchNote(selectedView, editorKey)}
           </div>
         )}
         <SessionMediaComposer
-          sessionId={switchingTo ? null : selectedId}
+          sessionId={boxId}
           preferenceKey={preferenceKey}
-          sessionView={switchingTo ? undefined : selectedView}
+          sessionView={boxView}
           binding={switchingTo ? "unbound" : codexBot ? null : binding}
           newChat={Boolean(switchingTo) || mintedRef.current.has(editorKey)}
           prefsApi={sessionPrefsApi}
@@ -15093,6 +15523,13 @@ export function App({
           prestarts={prestarts}
           picks={picks}
           accounts={extraAccounts(shellSnapshot.capabilities)}
+          offersAccount={
+            picking !== null &&
+            offersPick(
+              picking,
+              `workspace:${project?.folder.workspace_id ?? roots.roots.get(key)?.workspace_id ?? activeWorkspaceId}`,
+            )
+          }
           api={assets}
           textOnly={!CHAT_CAPABILITIES[agent].images || Boolean(switchingTo)}
           {...(switchingTo
@@ -15131,7 +15568,7 @@ export function App({
                   efforts: codexEfforts,
                   defaultEffort: codexDefaultEffort,
                   models: [
-                    ...(id === null || switchingTo || !codexModel
+                    ...(boxId === null || !codexModel
                       ? [{ value: "", label: t("codex.model.default"), description: "" }]
                       : []),
                     ...codexModels,
@@ -15170,6 +15607,7 @@ export function App({
             : {})}
           attachments={editor?.attachments ?? []}
           onAttachments={(attachments) => editors.attach(editorKey, attachments)}
+          onLeftBehind={(note) => setSendRefusals((current) => ({ ...current, [editorKey]: note }))}
           destinationLabel={(connections) => {
             if (switchingTo) return agentLabel(switchingTo);
             return codex
@@ -15221,6 +15659,7 @@ export function App({
           lastPrompt={lastPrompt}
           commands={commands}
           skillSource={skillSource}
+          handOver={handOver}
           {...(excerpts && activeWorkspaceId
             ? {
                 excerpts: excerptParts,
@@ -15239,7 +15678,7 @@ export function App({
                     {...(focused ? { triggerRef: setMcpTrigger } : {})}
                     inventoryApi={inventoryApi}
                     api={mcpServersApi}
-                    sessionId={switchingTo ? null : selectedId}
+                    sessionId={boxId}
                     running={!switchingTo && runningComposer}
                     onChanged={() => setMcpRevision((n) => n + 1)}
                   />
@@ -15270,10 +15709,12 @@ export function App({
         (editor.dispatchRefusal ||
           editor.status === "conflict" ||
           editor.status === "unavailable" ||
-          editor.pendingCommand ||
+          (editor.pendingCommand && !delivered.has(editor.pendingCommand.command_id)) ||
           editor.conflictRevision != null ||
           editor.acceptedUncleared ||
-          editor.lastReceipt?.state === "unknown" ||
+          (editor.lastReceipt?.state === "unknown" &&
+            editor.lastReceipt.reason !== "native_unconfirmed" &&
+            !delivered.has(editor.lastReceipt.command_id)) ||
           editor.lastReceipt?.state === "not_dispatched") ? (
           <div className="draft-status jp" role="status">
             {editor.dispatchRefusal
@@ -15283,7 +15724,9 @@ export function App({
                 : editor.status === "unavailable"
                   ? editor.error === "attachment_unavailable"
                     ? "Attachment unavailable. Remove or replace it."
-                    : "Could not save this message. Your text is still here."
+                    : editor.error === "capacity"
+                      ? t("shell.drafts_full")
+                      : "Could not save this message. Your text is still here."
                   : null}
             {editor?.status === "unavailable" &&
             !editor.pendingCommand &&
@@ -15348,7 +15791,7 @@ export function App({
             <button
               type="button"
               className="btn alt sm"
-              onClick={() => void editors.reconcile(editorKey, "keep-local")}
+              onClick={() => void editors.keepLocal(editorKey)}
             >
               Save what you typed
             </button>
@@ -15360,6 +15803,8 @@ export function App({
                   editor.conflictDraft?.text ?? "",
                   editor.conflictDraft?.attachments,
                   agent,
+                  undefined,
+                  editor.conflictDraft?.parts,
                 );
               }}
             >
@@ -15468,7 +15913,7 @@ export function App({
           {headerTrail(id, key, focused ? toolsToggle : undefined)}
           {focused && botChat?.sessionId === id ? (
             <BotChatBar
-              bot={botChat.bot}
+              bot={botHere?.bot ?? botChat.bot}
               main={botChat.main}
               task={botTask}
               {...(botChat.role ? { role: botChat.role } : {})}
@@ -15490,6 +15935,7 @@ export function App({
         railWidths={railWidths}
         onRailWidthCommit={commitRailWidth}
         onRightCollapsedChange={setRightRailCollapsed}
+        onLeftCollapsedChange={setLeftRailCollapsed}
         rightRailRequest={rightRailRequest}
         rails={{ drawer, onClose: () => setDrawer(null) }}
         topBar={topBar}
@@ -15515,7 +15961,7 @@ export function App({
                 {headerActions}
                 {botChat?.sessionId === selectedId ? (
                   <BotChatBar
-                    bot={botChat.bot}
+                    bot={botHere?.bot ?? botChat.bot}
                     main={botChat.main}
                     task={botTask}
                     {...(botChat.role ? { role: botChat.role } : {})}
@@ -15560,75 +16006,57 @@ export function App({
                   <DraftRecovery
                     key="draft-recovery"
                     api={durable}
-                    onRestore={(text, sourceKey, attachments) =>
+                    onRestore={(text, sourceKey, attachments, excerpts) =>
                       restoreText(
-                        text,
+                        sentWords(text),
                         attachments,
                         mintedRef.current.has(sourceKey)
                           ? agentDrafts.agent(sourceKey)
                           : chatAgentOf(sourceKey),
+                        undefined,
+                        excerpts,
                       )
                     }
                     onCommandState={settleExcerpts}
                   />
                 ) : null}
-                {selectedView && !archiveOpen ? (
-                  <>
-                    {CHAT_CAPABILITIES[chatAgentOf(selectedView.sessionId)].transcriptSearch &&
-                    conversationSearch ? (
-                      <RevisionSearch
-                        key={selectedView.sessionId}
-                        api={conversationSearch}
-                        view={selectedView}
-                        onNativePage={(page, generation) => {
-                          let target: string | null = null;
-                          viki.store.update(selectedView.sessionId, (current) => {
-                            if (current.generation !== generation) return current;
-                            const result = applyHistoryAnchorPage(current, page);
-                            if (!result) return current;
-                            target = result.turnId;
-                            return result.view;
-                          });
-                          if (!target) return false;
-                          clearSelection();
-                          setHistoryGap(
-                            page.newer_after_uuid
-                              ? { session: selectedView.sessionId, generation }
-                              : null,
-                          );
-                          setTurnJump({ turnId: target, request: Date.now() });
-                          return true;
-                        }}
-                        onJump={(turnId) => setTurnJump({ turnId, request: Date.now() })}
-                      />
-                    ) : null}
-                    {historyGap?.session === selectedView.sessionId &&
-                    historyGap.generation === selectedView.generation ? (
-                      <p role="status">
-                        Newer history is omitted from this window.{" "}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            viki.store.update(selectedView.sessionId, (current) => ({
-                              ...current,
-                              turns: current.turns.filter((turn) => !turn.history),
-                              historyCursor: undefined,
-                              historyRequestId: null,
-                            }));
-                            setHistoryGap(null);
-                            clearSelection();
-                            setTurnJump(undefined);
-                            viki.actions.reloadHistory(selectedView.sessionId);
-                          }}
-                        >
-                          Return to latest
-                        </button>
-                      </p>
-                    ) : null}
-                  </>
+                {selectedView &&
+                !archiveOpen &&
+                CHAT_CAPABILITIES[chatAgentOf(selectedView.sessionId)].transcriptSearch &&
+                conversationSearch ? (
+                  <RevisionSearch
+                    key={selectedView.sessionId}
+                    api={conversationSearch}
+                    view={selectedView}
+                    onNativePage={(page, generation) => {
+                      let target: string | null = null;
+                      viki.store.update(selectedView.sessionId, (current) => {
+                        if (current.generation !== generation) return current;
+                        const result = applyHistoryAnchorPage(current, page);
+                        if (!result) return current;
+                        target = result.turnId;
+                        const at = result.view.turns.findIndex((turn) => turn.id === target);
+                        // Another agent's messages come between the match and the newest ones.
+                        const changedAfter =
+                          chats.partsOf(current.sessionId) !== undefined &&
+                          result.view.turns.slice(at + 1).some((turn) => turn.earlier);
+                        return changedAfter ? { ...result.view, historyGap: true } : result.view;
+                      });
+                      if (!target) return false;
+                      if (chatCovered) select(selectedView.sessionId);
+                      clearSelection();
+                      setTurnJump({ turnId: target, request: Date.now() });
+                      return true;
+                    }}
+                    onJump={(turnId) => {
+                      if (chatCovered) select(selectedView.sessionId);
+                      setTurnJump({ turnId, request: Date.now() });
+                    }}
+                  />
                 ) : null}
                 {archives && assets && (
                   <ArchiveTools
+                    assistantName={chatIdentity.assistantName}
                     api={archives}
                     assets={assets}
                     archive={selectionArchive}
@@ -15636,11 +16064,15 @@ export function App({
                     recordMissing={selectedView?.historyError === "transcript_missing"}
                   />
                 )}
+                {archives && selectedId && chats.partsOf(selectedId) ? (
+                  <p>{tf("chat.agent.export", { agent: agentLabel(chatAgentOf(selectedId)) })}</p>
+                ) : null}
               </section>
             ) : null}
             {selectionShown && assets ? (
               <SelectionBar
                 key={selectedView?.sessionId}
+                assistantName={chatIdentity.assistantName}
                 barRef={selectionBar}
                 count={selectedTurns.size}
                 archive={selectionArchive}
@@ -15661,18 +16093,8 @@ export function App({
                 </button>
               </div>
             ) : null}
-            {terminalRefused ? (
-              <div className="readiness-banner">
-                <span role="alert">{terminalRefused}</span>
-                <button
-                  type="button"
-                  className="btn alt sm"
-                  onClick={() => setTerminalRefused(null)}
-                >
-                  Dismiss
-                </button>
-              </div>
-            ) : null}
+            {terminalRefusedNotice}
+            {sessionActionNotice}
             <div className="chat-setup-notices">
               <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
               {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
@@ -15681,8 +16103,8 @@ export function App({
               <AgentChanges
                 api={agentChangesApi}
                 titleOf={(sessionId) => {
-                  const row = restSnapshot.sessions.find((r) => r.session_id === sessionId);
-                  return row ? rowTitle(row) : "";
+                  const title = lookups.titleOf(sessionId);
+                  return title === "Untitled session" ? "" : title; // the cards say "Untitled chat"
                 }}
                 onChanged={() => {
                   void shellStore.refreshSettings();
@@ -15743,21 +16165,12 @@ export function App({
               ) : null}
               <CodePreview
                 api={codeApi}
-                folders={(shellSnapshot.workspaces?.workspaces ?? []).filter(
-                  (folder) => folder.kind === "code",
-                )}
+                folders={codeFolders}
                 activeId={codeActive ? activeWorkspaceId : null}
                 request={codeRequest}
                 onQuote={(quote) => quoteSidebar(quote, codeRequest)}
                 onClose={closeCodePreview}
-                fontSize={
-                  typeof codeFontSize === "number" &&
-                  Number.isInteger(codeFontSize) &&
-                  codeFontSize >= 11 &&
-                  codeFontSize <= 20
-                    ? codeFontSize
-                    : 13
-                }
+                fontSize={codeFontPx}
                 lineWrap={effectiveSettings?.["workbench.line_wrap"] === true}
                 {...(codeRecovery ? { recovery: codeRecovery } : {})}
               />

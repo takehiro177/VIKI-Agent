@@ -95,8 +95,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// ---- the debounced first post and later changes -------------------------------------------
-
 test("posts once, 1 s after mount, with the initial facts", async () => {
   const { api, calls } = fakeApi();
   renderHook(() => usePresence(api, options({ focused: true, launcher: true })));
@@ -164,8 +162,6 @@ test("an unrelated re-render with equal values never restarts the debounce", asy
   expect(calls.length).toBe(1);
 });
 
-// ---- the 15 s heartbeat ----------------------------------------------------------------------
-
 test("posts again on the 15 s heartbeat while visible, even with no change", async () => {
   const { api, calls } = fakeApi();
   renderHook(() => usePresence(api, options()));
@@ -176,8 +172,6 @@ test("posts again on the 15 s heartbeat while visible, even with no change", asy
   await advance(15_000); // total 30_000
   expect(calls.length).toBe(3);
 });
-
-// ---- hidden then visible ---------------------------------------------------------------------
 
 test("hiding reports the latest window as unfocused and idle immediately, then waits for visibility", async () => {
   const { api, calls } = fakeApi();
@@ -202,8 +196,6 @@ test("hiding reports the latest window as unfocused and idle immediately, then w
   await advance(15_000);
   expect(calls).toHaveLength(4);
 });
-
-// ---- the typing window -----------------------------------------------------------------------
 
 test("typing is true within 3 s of an input event, then false again", async () => {
   const { api, calls } = fakeApi();
@@ -259,8 +251,6 @@ test("returns lastInputMs, null before the first input and updated on each one",
   expect(result.current.lastInputMs).toBe(Date.now());
 });
 
-// ---- the in-flight guard ----------------------------------------------------------------------
-
 test("a slow answer delays the next post, and only the latest body stays queued behind it", async () => {
   const { api, calls, resolveOldest } = controlledApi();
   const { rerender } = renderHook((props: UsePresenceOptions) => usePresence(api, props), {
@@ -300,8 +290,6 @@ test("a rejected post is swallowed quietly, and the next cycle still runs", asyn
   expect(calls.length).toBe(2);
   expect(errorSpy).not.toHaveBeenCalled();
 });
-
-// ---- the exact wire body: trimming and the null fallbacks -------------------------------------
 
 describe("the exact wire body", () => {
   test("strips control characters from chat_title without otherwise changing it", async () => {
@@ -479,13 +467,57 @@ describe("the exact wire body", () => {
 
     test("sends the block as null, not refused, when no ref fits", async () => {
       const { api, calls } = fakeApi();
-      const page = pageWith(["a.md"], {
-        skill: { trigger: "long_session", sessions: ["s"], titles: ["x".repeat(4_000)] },
+      // The body without the block is a few bytes under the cap, so only the block goes.
+      const padded = (n: number): Partial<PageFacts> => ({
+        skill: { trigger: "long_session", sessions: ["s"], titles: ["x".repeat(n)] },
       });
+      renderHook(() => usePresence(api, options({ page: { ...basePage, ...padded(0) } })));
+      await advance(1000);
+      const pad = 4_096 - encoded(calls[0] as PresenceBody) - 5;
+      renderHook(() => usePresence(api, options({ page: pageWith(["a.md"], padded(pad)) })));
+      await advance(1000);
+      expect(calls[1]?.page?.second_look).toBeNull();
+      expect(calls[1]?.page?.skill?.titles[0]).toHaveLength(pad);
+    });
+
+    test("drops the skill hint, then the oldest used skills, when they alone pass the cap", async () => {
+      const { api, calls } = fakeApi();
+      const title = "\u3042".repeat(120);
+      const skill: PageFacts["skill"] = {
+        trigger: "long_session",
+        sessions: Array.from({ length: 10 }, () => SESSION),
+        titles: Array.from({ length: 10 }, () => title),
+      };
+      const used = Array.from({ length: 32 }, (_, i) => `${"s".repeat(90)}-${i}`);
+      const suggest = { session: SESSION, title, used };
+      const page = { ...basePage, skill, suggest: { ...suggest, used: used.slice(0, 5) } };
       renderHook(() => usePresence(api, options({ page })));
       await advance(1000);
-      expect(calls[0]?.page?.second_look).toBeNull();
-      expect(calls[0]?.page?.skill?.titles[0]).toHaveLength(4_000);
+      expect(calls[0]?.page).toEqual({ ...page, skill: null });
+
+      const long = { ...pageWith(["a.md"]), skill, suggest };
+      renderHook(() => usePresence(api, options({ page: long, chatTitle: title })));
+      await advance(1000);
+      const kept = calls[1]?.page?.suggest?.used ?? [];
+      expect(kept.length).toBeGreaterThan(0);
+      expect(kept).toEqual(used.slice(-kept.length));
+      expect(encoded(calls[1] as PresenceBody)).toBeLessThanOrEqual(4_096);
+    });
+
+    test("the longest note and titles still fit", async () => {
+      const { api, calls } = fakeApi();
+      const face = "\u{1F600}";
+      const page = pageWith(["a.md"], {
+        suggest: { session: SESSION, title: face.repeat(120), used: [] },
+      });
+      if (page.second_look) page.second_look.title = face.repeat(120);
+      const note = { workspaceId: WINDOW_ID, ref: face.repeat(512) };
+      renderHook(() =>
+        usePresence(api, options({ page, note, chat: SESSION, chatTitle: face.repeat(120) })),
+      );
+      await advance(1000);
+      expect(calls[0]?.note?.ref).toBe(note.ref);
+      expect(encoded(calls[0] as PresenceBody)).toBeLessThanOrEqual(4_096);
     });
 
     test("drops a second look whose chat or turn id is not a canonical UUID", async () => {
@@ -596,8 +628,6 @@ describe("the exact wire body", () => {
     expect(calls[0]?.page).toBeNull();
   });
 });
-
-// ---- unmount cleanup --------------------------------------------------------------------------
 
 test("removes its input and visibilitychange listeners, and its timers, on unmount", async () => {
   const { api, calls } = fakeApi();

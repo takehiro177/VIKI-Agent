@@ -190,3 +190,58 @@ test("a handed-over prompt says who wrote it", () => {
   });
   expect(live([fixture[0]]).turns[0]?.user).not.toHaveProperty("fromAgent");
 });
+
+test("what a message quoted for its agent stands beside its own text, live and from history", () => {
+  const earlier = {
+    messages: [{ agent: "claude", user: "First question", assistant: "First answer" }],
+    left_out: 7,
+  };
+  const items = [
+    { type: "user.message", data: { text: "Go on", command: "", at: "", earlier } },
+    { type: "user.message", data: { text: "Next", command: "", at: "" } },
+  ];
+  const page = { events: items, next_before_uuid: null } as unknown as Parameters<
+    typeof applyHistoryPage
+  >[1];
+  for (const { turns } of [live(items), applyHistoryPage(emptyView("s1"), page)]) {
+    expect(turns.map((turn) => turn.user?.text)).toEqual(["Go on", "Next"]);
+    expect(turns[0]?.earlier).toEqual(earlier);
+    expect(turns[0]?.user).not.toHaveProperty("earlier");
+    expect(turns[1]).not.toHaveProperty("earlier");
+  }
+});
+
+test("a check's call makes a block that says it reads a copy", () => {
+  const started = (id: string, role: string) => ({
+    type: "tool.started",
+    data: {
+      block_id: id,
+      tool: "mcp__viki__hand_over",
+      row: { head: "hand_over", rest: "", tail: "" },
+      parent_id: "",
+      handover: {
+        tool: "hand_over",
+        agent: "codex",
+        title: "x",
+        model: "",
+        follow_up_to: "",
+        role,
+      },
+    },
+  });
+  const view = live([fixture[0], started("c1", "review"), started("c2", "")]);
+  const found = blocks(view);
+  expect(found[0]).toMatchObject({ kind: "handover", review: true });
+  expect(found[1]).not.toHaveProperty("review");
+});
+
+test("a handed-over prompt brings the title of the work, live and from history", () => {
+  const data = { text: "Check it.", command: "", at: "", from_agent: "claude" };
+  const titled = { type: "user.message", data: { ...data, from_title: "Check the parser" } };
+  expect(live([titled]).turns[0]?.user).toMatchObject({ fromTitle: "Check the parser" });
+  expect(live([{ type: "user.message", data }]).turns[0]?.user).not.toHaveProperty("fromTitle");
+  const page = { events: [titled], next_before_uuid: null } as unknown as HistoryPage["data"];
+  expect(applyHistoryPage(emptyView("s1"), page).turns[0]?.user).toMatchObject({
+    fromTitle: "Check the parser",
+  });
+});

@@ -33,9 +33,6 @@ def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     return code, captured.out, captured.err
 
 
-# -- version ------------------------------------------------------------------------------------
-
-
 def versions_repo(root: Path, pyproject: str, desktop: str, frontend: str) -> Path:
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "synthetic"\nversion = "{pyproject}"\n', encoding="utf-8"
@@ -92,9 +89,6 @@ def test_version_fields_of_this_repo_agree(capsys) -> None:
     code, out, _ = run(capsys, "version")
     assert code == 0
     assert re.fullmatch(r"\d+\.\d+\.\d+\n", out)
-
-
-# -- stage --------------------------------------------------------------------------------------
 
 
 def feed(os_name: str, version: str = VERSION) -> str:
@@ -318,9 +312,6 @@ def test_usage_errors_exit_2(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
         release_assets.main(argv)
     assert stopped.value.code == 2
-
-
-# -- the workflow's text ------------------------------------------------------------------------
 
 
 def workflow() -> list[str]:

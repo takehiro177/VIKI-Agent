@@ -77,10 +77,7 @@ function setup(withAudio = true) {
   const devices = new EventTarget();
   const controller = createReadAloud({
     synth: {
-      paused: false,
       cancel: () => log.push("synth cancel"),
-      pause: () => log.push("synth pause"),
-      resume: () => log.push("synth resume"),
     } as unknown as SpeechSynthesis,
     makeUtterance: () => {
       throw new Error("no speech in these tests");
@@ -104,18 +101,15 @@ function setup(withAudio = true) {
     devices,
     controller,
     notified: () => notified,
-    /** Begins for `owner` and plays chunk 1 with the rest from the feed. */
     async start(owner = "a") {
       const ok = controller.playAudio(controller.begin(owner), owner, chunk(1), feed);
       await flush();
       return ok;
     },
-    /** Answers the feed's open request. */
     async give(bytes: ArrayBuffer | null) {
       asks.at(-1)?.resolve(bytes);
       await flush();
     },
-    /** Ends the chunk now sounding. */
     async end() {
       ends.at(-1)?.();
       await flush();
@@ -175,26 +169,6 @@ test("asks for the next chunk only after its bytes arrive", async () => {
   expect(t.log.slice(-3)).toEqual(["next", "decode 2", "start 2"]);
 });
 
-test("pause and resume suspend and resume the audio, a device change pauses it", async () => {
-  const t = setup();
-  await t.start();
-  t.controller.pause();
-  expect(t.controller.statusOf("a")).toBe("paused");
-  t.controller.pause();
-  t.controller.resume();
-  expect(t.controller.statusOf("a")).toBe("speaking");
-  t.controller.resume();
-  t.devices.dispatchEvent(new Event("devicechange"));
-  expect(t.controller.statusOf("a")).toBe("paused");
-  expect(t.log.slice(4)).toEqual(["suspend", "resume", "suspend"]);
-  expect(t.notified()).toBe(5);
-  // A stop while paused leaves the output suspended; the next playback resumes it first.
-  t.controller.stop();
-  expect(t.controller.statusOf("a")).toBe("idle");
-  await t.start("b");
-  expect(t.log.slice(7)).toEqual(["stop 1", "ended 1", "resume", "next", "decode 1", "start 1"]);
-});
-
 const stops: { name: string; act: (t: Setup) => void }[] = [
   { name: "stop", act: (t) => t.controller.stop() },
   {
@@ -207,6 +181,12 @@ const stops: { name: string; act: (t: Setup) => void }[] = [
     name: "pagehide",
     act: (t) => {
       t.target.dispatchEvent(new Event("pagehide"));
+    },
+  },
+  {
+    name: "a device change",
+    act: (t) => {
+      t.devices.dispatchEvent(new Event("devicechange"));
     },
   },
 ];

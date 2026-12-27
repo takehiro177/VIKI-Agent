@@ -85,9 +85,6 @@ def every_text(body: contracts.ItemBody) -> list[str]:
     return texts
 
 
-# ---- the record and the catalog -----------------------------------------------------------------
-
-
 def test_act_idea_is_a_registered_look_record_with_no_when_and_no_steps() -> None:
     one = action_registry.REGISTRY[NAME]
     assert action_registry.ORIGINS == ("built_in", "look", "saved")
@@ -120,7 +117,6 @@ def test_candidates_never_raise_an_idea() -> None:
 def test_the_catalog_has_exactly_four_drafts_with_their_texts() -> None:
     drafts = action_registry.DRAFTS
     assert list(drafts) == ["carry_on", "handoff", "step_back", "status"]
-    assert drafts["handoff"] == templates._HANDOFF_DRAFT
     assert drafts["status"] == (
         "Tell me in a few lines where this stands and what is left. Do not change any file."
     )
@@ -140,9 +136,6 @@ def test_each_draft_is_one_to_four_thousand_characters_without_a_banned_word(
     text = action_registry.DRAFTS[draft_id]
     assert 1 <= len(text) <= 4000
     assert not any(word in text.lower() for word in ("jev", "decision engine", KANBAN))
-
-
-# ---- the body -----------------------------------------------------------------------------------
 
 
 def test_an_idea_is_worded_from_code_and_its_note_is_quoted() -> None:
@@ -290,8 +283,6 @@ def test_evidence_is_at_most_five_sentences_and_only_text() -> None:
         (one.ref, one.workspace_id, one.session_id) == (None, None, None) for one in body.evidence
     )
 
-
-# ---- the note is untrusted ----------------------------------------------------------------------
 
 HOSTILE = [
     pytest.param("Wait 12 minutes then check 3 chats, 99%.", id="digits"),

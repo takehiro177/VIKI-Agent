@@ -1,11 +1,9 @@
 /**
- * The agent rows in the right rail (after Needs review, before Routines, inside the
- * right drawer below 1280 px). This is the Library roster: App folds it into a closed
+ * The Library roster on the right rail's Home tab: App folds it into a closed
  * `Library · N subagents` `<details>` under the run list, and the runs themselves live in
  * `AgentRuns` (components/RightRail/AgentRuns.tsx), not here. VIKI's row and the roster's order,
  * data-agent, presence and `.s`/`s-on` wording are the contract
- * src/accept/m3b/agents.accept.test.tsx pins; each roster row
- * also toggles its own profile.
+ * src/accept/m3b/agents.accept.test.tsx pins; each roster row also toggles its own profile.
  *
  * Rules:
  * - One `.agent` row per entry, in this order: VIKI first (a plain div: Face size 24
@@ -19,10 +17,6 @@
  *   inherit> · Tools <tools or all tools> · Last run <time or never>".
  * - Model, tool and description text comes from the vault, not from this app: every one of them
  *   renders as a plain text node, never markup.
- * - Ports the design's .agent / .s rules into AgentsSection.css, which holds the only copy of those
- *   rules: 34px rows, flex, 10px gap, 0 8px
- *   padding, 13px #D4D4D4; .s pushed right (margin-left auto), 12px the design's #737373
- *   (var(--t3) here); .s-on #D77757.
  */
 import { Fragment, type ReactElement, useState } from "react";
 import type { AgentInfo } from "../../protocol";

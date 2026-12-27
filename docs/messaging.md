@@ -81,6 +81,8 @@ How tokens and network access are handled:
 
 - **Tokens:** bot and app tokens are sealed in the local app database and are never shown again,
   only a placeholder.
+- **One computer per bot:** use a separate bot for each computer that runs VIKI Agent. With one
+  bot's token on two computers, both can answer the same message.
 - **Status and settings card:** Messaging status contains no tokens, account IDs, server URLs or
   message text. The settings card can show the saved non-secret values (such as a member or user
   ID), but never a token.
@@ -116,7 +118,8 @@ In the Slack card in **Messaging**:
 
 Send new top-level text there.
 
-- **Refused:** Slack thread replies, edited messages, files and attachments.
+- **Refused:** Slack thread replies, edited messages, files and attachments other than Slack's own
+  link previews. A refused message gets no answer.
 - **Replies:** replies from VIKI Agent stay top-level and use Slack mrkdwn for readable paragraphs,
   headings, emphasis and code.
 - **Links:** URL-like text is kept inert; Slack link and media unfurls are disabled.
@@ -156,7 +159,8 @@ The **Client URL** is included only in the required HTTP header,
 Send plain new top-level text.
 
 - **Refused:** guild messages, group DMs, webhooks and self-bot authentication. Edited messages,
-  references/replies, forwarded messages, files, embeds, components and polls are refused too.
+  references/replies, forwarded messages, files, components and polls are refused too. A
+  refused message gets no answer.
 - **Replies:** replies are top-level posts with readable paragraphs, lists, emphasis and code.
 - **Inert text and size:** URL-like text stays inert, mentions are suppressed, and posts are capped
   at 2000 UTF-16 units each.

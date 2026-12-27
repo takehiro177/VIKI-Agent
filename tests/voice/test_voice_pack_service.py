@@ -136,9 +136,6 @@ def make(tmp_path: Path) -> tuple[VoicePack, FakeInstaller, FakeServer]:
     return VoicePack(tmp_path, installer, server), installer, server
 
 
-# --- status ---------------------------------------------------------------------------------
-
-
 async def test_status_key_set_is_exact(tmp_path: Path) -> None:
     pack, _, _ = make(tmp_path)
     assert set(await pack.status()) == _STATUS_KEYS
@@ -190,9 +187,19 @@ async def test_status_byte_constants_and_free_bytes(
     status = await pack.status()
     assert status["download_bytes"] == voice_pack.DOWNLOAD_BYTES
     assert status["disk_bytes"] == voice_pack.DISK_BYTES
-    assert status["need_bytes"] == voice_pack.NEED_BYTES
+    assert status["need_bytes"] == voice_pack.need_bytes(tmp_path)
     # A fixed free count, since the real one moves while other processes write.
     assert status["free_bytes"] == voice_pack.free_bytes(tmp_path)
+
+
+@pytest.mark.parametrize("kept", [f"dl/{voice_pack.ARCHIVES[0].name}.part", "s.tmp/_internal/x"])
+async def test_status_asks_only_for_the_space_still_missing(tmp_path: Path, kept: str) -> None:
+    path = voice_pack.pack_dir(tmp_path) / kept
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\0" * 1_000_000)
+    pack, _, _ = make(tmp_path)
+
+    assert (await pack.status())["need_bytes"] == 12_447_864_763 - 1_000_000
 
 
 async def test_status_never_spawns_anything(tmp_path: Path) -> None:
@@ -202,9 +209,6 @@ async def test_status_never_spawns_anything(tmp_path: Path) -> None:
         await pack.status()
     assert installer.order == []
     assert server.order == []
-
-
-# --- actions ------------------------------------------------------------------------------------
 
 
 async def test_check_calls_installer_check_again(tmp_path: Path) -> None:
@@ -217,7 +221,7 @@ async def test_install_calls_install_then_resets_the_server(tmp_path: Path) -> N
     pack, installer, _ = make(tmp_path)
     status = await pack.install()
     assert installer.order == ["installer.install(repair=False)", "server.reset"]
-    assert status["state"] == "installing"  # the server was reset back to stopped meanwhile
+    assert status["state"] == "installing"
 
 
 async def test_repair_stops_resets_then_installs_with_repair(tmp_path: Path) -> None:
@@ -250,7 +254,7 @@ async def test_install_refusal_propagates_and_releases_the_lock(tmp_path: Path) 
     with pytest.raises(PackRefused) as caught:
         await pack.install()
     assert caught.value.code == "pack_busy"
-    assert installer.order == ["installer.install(repair=False)"]  # no server.reset after a refusal
+    assert installer.order == ["installer.install(repair=False)"]
     await pack.cancel()  # the lock was released despite the exception
     assert installer.order[-1] == "installer.cancel"
 
@@ -264,9 +268,6 @@ async def test_two_concurrent_installs_spawn_once(tmp_path: Path) -> None:
     assert installer.spawns == 1
     assert len(refused) == 1 and refused[0].code == "pack_busy"
     assert len(ok) == 1
-
-
-# --- speech, outside the action lock -------------------------------------------------------------
 
 
 async def test_speech_keeps_working_while_adding_a_voice(tmp_path: Path) -> None:
@@ -319,7 +320,7 @@ async def test_address_is_pack_missing_while_installing(tmp_path: Path) -> None:
     with pytest.raises(VoiceboxError) as caught:
         await pack.address()
     assert caught.value.code == "voicebox_pack_missing"
-    assert server.order == []  # the server was never asked
+    assert server.order == []
 
 
 async def test_address_returns_the_server_address_when_installed(tmp_path: Path) -> None:
@@ -342,7 +343,18 @@ async def test_profile_is_pack_missing_while_not_installed(tmp_path: Path) -> No
     with pytest.raises(VoiceboxError) as caught:
         await pack.profile("ja", "Ono_Anna")
     assert caught.value.code == "voicebox_pack_missing"
-    assert server.order == []  # the server was never asked
+    assert server.order == []
+
+
+@pytest.mark.parametrize("on_disk", [True, False])
+async def test_status_says_whether_a_failed_install_left_a_working_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_disk: bool
+) -> None:
+    pack, installer, _ = make(tmp_path)
+    installer.state, installer.error = "install_failed", "cancelled"
+    monkeypatch.setattr(voice_pack, "installed", lambda data_dir: on_disk)
+    status = await pack.status()
+    assert (status["state"], status["installed"]) == ("install_failed", on_disk)
 
 
 async def test_address_still_works_after_a_failed_add_over_an_installed_pack(
@@ -379,7 +391,7 @@ async def test_address_is_pack_missing_while_held(tmp_path: Path, action: str) -
     with pytest.raises(VoiceboxError) as caught:
         await pack.address()
     assert caught.value.code == "voicebox_pack_missing"
-    assert server.order == ["server.stop"]  # held: no address() reached the server
+    assert server.order == ["server.stop"]
 
     server.stop_hold.set()
     await task
@@ -397,7 +409,7 @@ async def test_profile_is_pack_missing_while_held(tmp_path: Path, action: str) -
     with pytest.raises(VoiceboxError) as caught:
         await pack.profile("ja", "Ono_Anna")
     assert caught.value.code == "voicebox_pack_missing"
-    assert server.order == ["server.stop"]  # held: profile() never reached the server either
+    assert server.order == ["server.stop"]
 
     server.stop_hold.set()
     await task
@@ -434,7 +446,7 @@ async def test_profile_is_pack_missing_when_held_during_the_kokoro_readiness_awa
     with pytest.raises(VoiceboxError) as caught:
         await asyncio.wait_for(profiling, HANG_GUARD_S)
     assert caught.value.code == "voicebox_pack_missing"
-    assert server.order == ["server.stop"]  # profile() never reached the server
+    assert server.order == ["server.stop"]
 
     server.stop_hold.set()
     await task
@@ -522,13 +534,10 @@ async def test_close_still_closes_the_installer_when_server_close_fails(
     assert installer.closed
 
 
-# --- kokoro readiness, speed and fallbacks -------------------------------------------------
-
-
 async def test_status_kokoro_speed_and_fallbacks_default_empty(tmp_path: Path) -> None:
     pack, _, _ = make(tmp_path)
     status = await pack.status()
-    assert status["kokoro"] is False  # no files on a fresh tmp_path
+    assert status["kokoro"] is False
     assert status["speed"] == {"kokoro": None, "qwen": None}
     assert status["fallbacks"] == []
 
@@ -548,7 +557,7 @@ async def test_a_kokoro_voice_without_files_is_model_missing(tmp_path: Path) -> 
     with pytest.raises(VoiceboxError) as caught:
         await pack.profile("en", "af_bella")
     assert caught.value.code == "voicebox_model_missing"
-    assert server.order == []  # refused before any start
+    assert server.order == []
 
 
 async def test_a_kokoro_voice_with_files_delegates_to_the_server(
@@ -573,10 +582,10 @@ async def test_note_speed_skips_each_runs_first_synthesis(tmp_path: Path) -> Non
 
     server.run_count = 2  # a fresh server run: the next sample for this model drops again
     pack.note_speed("kokoro", 4.0)
-    assert (await pack.status())["speed"]["kokoro"] == 0.03  # unchanged: dropped
+    assert (await pack.status())["speed"]["kokoro"] == 0.03
     pack.note_speed("kokoro", 4.2)
     assert (await pack.status())["speed"]["kokoro"] == 4.2
-    assert (await pack.status())["speed"]["qwen"] is None  # a different model: untouched
+    assert (await pack.status())["speed"]["qwen"] is None
 
 
 async def test_note_fallback_keeps_the_last_three_newest_first(tmp_path: Path) -> None:
@@ -590,9 +599,6 @@ async def test_note_fallback_keeps_the_last_three_newest_first(tmp_path: Path) -
         "voicebox_busy",
     ]
     assert all(item["at"].endswith("Z") and "T" in item["at"] for item in status["fallbacks"])
-
-
-# --- create ---------------------------------------------------------------------------------
 
 
 async def test_create_wires_the_real_installer_and_server(tmp_path: Path) -> None:

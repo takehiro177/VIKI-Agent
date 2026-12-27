@@ -43,7 +43,7 @@ class Store:
     mains: dict[str, str] = field(default_factory=dict)  # bot_id -> main chat id
     unbound_main: str = ""
     chats: set[str] = field(default_factory=set)  # interactive, not shared
-    members: set[str] = field(default_factory=set)  # shared-thread members
+    members: set[str] = field(default_factory=set)
     # routine runs (by origin and by attempt), a memory-only binding, a non-profile session
     runs: set[str] = field(default_factory=set)
     card_task: str = ""  # a task thread of a Kanban card: a chat like any other

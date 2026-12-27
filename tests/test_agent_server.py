@@ -10,6 +10,7 @@ import sysconfig
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,7 +19,10 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+from tests.app.test_agent_api import StubRunner
+from tests.automation.test_routines import _document_raw, _manual_schedule
 from tests.persistence.test_storage import _workspace
+from tests.profiles.test_profile_document import document as profile_document
 from tests.profiles.test_profile_launch_api import (
     HANG_GUARD_S,
     Rig,
@@ -46,6 +50,8 @@ from viki_agent.app.agent_api import agent_routes
 from viki_agent.app.agent_grants import AgentGrant, AgentGrants
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
+from viki_agent.automation.routines import record_tested, stamp
+from viki_agent.automation.tasks import TaskRunner
 from viki_agent.config import Config
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
@@ -66,6 +72,7 @@ class AgentApp:
     workspaces: WorkspaceService
     profiles: ProfileService
     workspace_id: str
+    state: AppState
 
 
 def _agent_app(
@@ -130,7 +137,14 @@ def _agent_app(
         dictation_setup=dictation_setup,
     )
     return AgentApp(
-        app, TestClient(app, base_url=BASE), manager, settings, spaces, profiles, workspace_id
+        app,
+        TestClient(app, base_url=BASE),
+        manager,
+        settings,
+        spaces,
+        profiles,
+        workspace_id,
+        state,
     )
 
 
@@ -159,9 +173,6 @@ def _usageless_agent_app(tmp_path: Path) -> tuple[AgentGrant, TestClient]:
     return grant, TestClient(Starlette(routes=routes), base_url=BASE)
 
 
-# --- create_app's gate: agent_cli and settings together ---------------------------------------
-
-
 def test_without_agent_cli_the_surface_and_apply_routes_are_absent(tmp_path: Path) -> None:
     app = _p1_app(tmp_path)
     paths = [route.path for route in app.routes if isinstance(route, Route)]
@@ -177,9 +188,6 @@ def test_with_agent_cli_the_surface_and_apply_routes_register(tmp_path: Path) ->
     assert "/api/v2/agent-changes/{change_id}" in paths
 
 
-# --- an ordinary chat's spawn carries the flag -------------------------------------------------
-
-
 def test_a_new_session_opened_over_the_ws_asks_for_an_agent_cli_key(tmp_path: Path) -> None:
     """Fails without server.py's change: `_actor_for`'s `manager.create` would leave
     `Launch.agent_cli` at its default `False`."""
@@ -192,9 +200,6 @@ def test_a_new_session_opened_over_the_ws_asks_for_an_agent_cli_key(tmp_path: Pa
     with running(tmp_path, make_driver=make) as app, authed(app.client) as ws:
         _open_v2(ws)
     assert launches and launches[-1].agent_cli is True
-
-
-# --- resuming or reopening an existing transcript carries the flag too ------------------------
 
 
 def test_opening_an_existing_transcript_over_the_ws_asks_for_an_agent_cli_key(
@@ -292,9 +297,6 @@ def test_reopening_a_profile_origin_transcript_over_the_ws_gets_no_agent_cli_key
     assert rig.drivers[-1].launch.agent_cli is False
 
 
-# --- a grant from the bound manager --------------------------------------------------------
-
-
 def test_a_grant_from_the_bound_manager_is_honored(tmp_path: Path) -> None:
     agent = _agent_app(tmp_path)
     with agent.client:
@@ -305,9 +307,6 @@ def test_a_grant_from_the_bound_manager_is_honored(tmp_path: Path) -> None:
         )
     assert response.status_code == 200
     assert response.json()["chat"] == {"session_id": grant.session_id}
-
-
-# --- create_app wires its one DictationSetup into the agent surface too (P10b) ----------------
 
 
 def test_create_app_s_dictation_setup_is_the_one_the_agent_op_calls(tmp_path: Path) -> None:
@@ -328,9 +327,6 @@ def test_create_app_s_dictation_setup_is_the_one_the_agent_op_calls(tmp_path: Pa
         )
     assert response.status_code == 200
     assert response.json() == {"setup": fake.status_view}
-
-
-# --- the usage operations' own target checks, and their 503 without usage (F17) ---------------
 
 
 def test_usage_operations_refuse_an_invalid_target_with_400(tmp_path: Path) -> None:
@@ -370,9 +366,6 @@ def test_usage_operations_answer_503_without_usage_configured(tmp_path: Path) ->
                 "code": "unavailable",
                 "message": "Bot usage isn't available.",
             }
-
-
-# --- a hold cannot outlive its chat's revoked grant ---------------------------------------------
 
 
 def test_revoking_a_grant_expires_its_hold_for_listing_and_apply(tmp_path: Path) -> None:
@@ -415,7 +408,56 @@ def test_revoking_a_grant_expires_its_hold_for_listing_and_apply(tmp_path: Path)
     assert decided.json()["error"]["code"] == "expired"
 
 
-# --- __main__.main's dispatch -----------------------------------------------------------------
+def test_turning_a_routine_on_from_the_routines_page_ends_the_chat_s_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(TaskRunner, "run_now", StubRunner().run_now)
+    agent = _agent_app(tmp_path)
+    window = {"authorization": f"Bearer {TOKEN}", "origin": ORIGIN}
+    profile_id = str(uuid.uuid4())
+    with agent.client:
+        agent.profiles.create(profile_id, str(uuid.uuid4()), profile_document())
+        grant = agent.manager._agent_grants.issue(str(uuid.uuid4()))  # type: ignore[union-attr]
+        assert grant is not None
+        key = {"authorization": f"Bearer {grant.token}"}
+        document = _document_raw(
+            profile_id=profile_id,
+            workspace_id=agent.workspace_id,
+            schedule=_manual_schedule(),
+        )
+        added = agent.client.post(
+            f"/api/agent/{grant.id}/routines",
+            headers=key,
+            json={"command_id": str(uuid.uuid4()), "document": document},
+        )
+        assert added.status_code == 201
+        routine_id = added.json()["routine"]["routine_id"]
+        with agent.state.store._connection(write=True) as connection:
+            record_tested(connection, routine_id, 1, stamp(datetime.now(UTC)))
+
+        def run() -> Any:
+            return agent.client.post(
+                f"/api/agent/{grant.id}/routines/{routine_id}/run",
+                headers=key,
+                json={"command_id": str(uuid.uuid4()), "expected_revision": 1},
+            )
+
+        [notice] = agent.client.get("/api/v2/agent-changes", headers=window).json()["notices"]
+        stopped = agent.client.post(
+            f"/api/v2/agent-changes/{notice['change_id']}",
+            headers=window,
+            json={"decision": "stop"},
+        )
+        assert stopped.status_code == 200
+        assert run().json()["error"]["code"] == "routine_paused"
+
+        enabled = agent.client.post(
+            f"/api/v2/routines/{routine_id}/enable",
+            headers=window,
+            json={"command_id": str(uuid.uuid4()), "expected_state_revision": 2},
+        )
+        assert enabled.status_code == 200
+        assert run().status_code == 202
 
 
 @pytest.mark.parametrize(
@@ -442,9 +484,6 @@ def test_only_the_apps_own_arguments_reach_the_app(
     monkeypatch.setattr(launcher, "_main", lambda argv, later: calls.append(argv) or 0)
     assert launcher.main(args) == 0
     assert calls == [args]
-
-
-# --- compiled.agent_cli() ----------------------------------------------------------------------
 
 
 def test_agent_cli_path_from_a_checkout_or_venv(

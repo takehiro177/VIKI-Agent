@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { plainSummary } from "../../state/plainSummary";
 import type { OverviewNote, VaultEntry } from "../../state/vaultApi";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
-import { NoteCard, plainSummary } from "./NoteCard";
+import { NoteCard } from "./NoteCard";
 
 afterEach(cleanup);
 
@@ -28,6 +29,23 @@ const listing: VaultEntry = {
   bytes: 123,
   modified: Date.parse("2026-10-03T00:00:00Z") / 1000,
 };
+
+it.each([
+  ["just after midnight", 0, 5],
+  ["just before midnight", 23, 55],
+])("names the local day a file changed %s", (_when, hour, minute) => {
+  const modified = new Date(2026, 11, 25, hour, minute).getTime() / 1000;
+  render(
+    <NoteCard
+      noteRef={listing.ref}
+      listing={{ ...listing, modified }}
+      variant="card"
+      kind="row"
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("File changed 2026-12-25")).toBeTruthy();
+});
 
 it("keeps exact ref visible and describes it from title button", () => {
   const onOpen = vi.fn();
@@ -222,38 +240,6 @@ it("renders metadata as text, caps tags, and labels date provenance", () => {
   expect(screen.getByText("A short summary.")).toBeTruthy();
 });
 
-it("toggles exact-ref bookmark and honors disabled", () => {
-  const onToggleMark = vi.fn();
-  const { rerender } = render(
-    <NoteCard
-      noteRef={listing.ref}
-      variant="card"
-      kind="bookmark"
-      marked
-      onToggleMark={onToggleMark}
-      onOpen={() => {}}
-    />,
-  );
-  const mark = screen.getByRole("button", { name: `Remove bookmark ${listing.ref}` });
-  fireEvent.click(mark);
-  expect(onToggleMark).toHaveBeenCalledWith(listing.ref);
-  rerender(
-    <NoteCard
-      noteRef={listing.ref}
-      variant="card"
-      kind="bookmark"
-      marked
-      disabled
-      onToggleMark={onToggleMark}
-      onOpen={() => {}}
-    />,
-  );
-  expect(
-    (screen.getByRole("button", { name: `Remove bookmark ${listing.ref}` }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-});
-
 it("uses a forced-colors focus outline and disables hover lift in both reduced-motion modes", () => {
   const css = readCss(import.meta.url, "./NoteCard.css");
   expect(ruleIn(css, ".note-card-summary")).toMatch(/-webkit-line-clamp:\s*2/);
@@ -370,4 +356,16 @@ it("plainSummary drops inline marks and keeps the words", () => {
     "A b c d e alias M t",
   );
   expect(plainSummary("snake_case_name stays")).toBe("snake_case_name stays");
+});
+
+it("plainSummary keeps the characters inside inline code", () => {
+  expect(plainSummary("Search `60-calendar/*.md` and `50-maps/*.md` first.")).toBe(
+    "Search 60-calendar/*.md and 50-maps/*.md first.",
+  );
+  expect(plainSummary("**The `__init__` hook** and `[[N|alias]]`")).toBe(
+    "The __init__ hook and [[N|alias]]",
+  );
+  expect(plainSummary("[[N `x`|first]] then ``a`b`` and a lone ` stays")).toBe(
+    "first then a`b and a lone ` stays",
+  );
 });

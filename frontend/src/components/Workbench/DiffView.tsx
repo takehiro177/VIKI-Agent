@@ -6,6 +6,7 @@ const REASONS = {
   too_large: "This file is over 1 MiB, so no diff is shown.",
   no_commits: "The repository has no commits yet.",
   no_diff: "No changes against HEAD.",
+  unsupported_encoding: "This file's encoding is not supported, so no diff is shown.",
 };
 
 /** A diff shows at most this many rows; a longer one is cut with words saying so. */

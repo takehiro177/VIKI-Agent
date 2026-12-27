@@ -97,8 +97,6 @@
   color: var(--on-or);
 }
 
-/* list: a faint ring, brighter for 6 s once per glow increase. */
-
 .dloop-launcher-look-list .dloop-launcher-ring {
   border-color: rgb(var(--or-rgb) / 0.3);
 }
@@ -115,12 +113,6 @@
     border-color: rgb(var(--or-rgb) / 0.9);
   }
 }
-
-/* badge, and nudge at rest (see Launcher.tsx's module doc): the item count, no ring motion. */
-
-/* question: a static "?" in the same badge, no ring motion. */
-
-/* nudge: the pulse itself, only while it is actually playing. */
 
 .dloop-launcher-cue-pulse .dloop-launcher-ring {
   animation: dloop-launcher-pulse 700ms var(--motion-ease) 1;
@@ -178,6 +170,26 @@
 
 .dloop-launcher-cue-fade .dloop-launcher-ring {
   border-color: rgb(var(--or-rgb) / 0.85);
+}
+
+/* Forced colours paint a transparent border like the alert's ring and the arc's drawn part. */
+@media (forced-colors: active) {
+  .dloop-launcher-ring,
+  .dloop-launcher-arc {
+    border-color: Canvas;
+  }
+
+  .dloop-launcher-look-list .dloop-launcher-ring {
+    border-color: GrayText;
+  }
+
+  .dloop-launcher-look-alert .dloop-launcher-ring {
+    border-color: Highlight;
+  }
+
+  .dloop-launcher-arc {
+    border-top-color: Highlight;
+  }
 }
 
 /* The small-window panel fills the screen. Give its button a fixed place in the

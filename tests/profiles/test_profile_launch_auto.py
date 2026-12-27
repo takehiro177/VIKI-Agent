@@ -124,9 +124,6 @@ def refusal(bot: Bot, session_id: str) -> str:
     return caught.value.code
 
 
-# --- Prepare (AC-3) ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_card_session_of_an_unpinned_bot_in_a_switched_on_project_is_auto(
     granted: Bot, kind: str
@@ -302,9 +299,6 @@ def test_a_card_copy_that_cannot_be_read_at_prepare_is_not_auto(
     assert mode(granted, granted.prepare(session_id)) == "default"
 
 
-# --- Recheck (AC-4) ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_switching_off_refuses_the_next_start_and_the_review_lists_it(
     granted: Bot, kind: str
@@ -402,7 +396,7 @@ async def test_an_auto_session_whose_copy_settled_former_is_refused_by_bot_code(
     copies.launch.validate_launch(check, state.prefs(check))  # no card project any more
     rows, bindings = copies.rows(), copies.bindings()
     await copies.refused(check, MSG_UNAVAILABLE)
-    assert copies.rows() == rows and copies.bindings() == bindings  # nothing made in its place
+    assert copies.rows() == rows and copies.bindings() == bindings
 
 
 def test_a_settings_read_error_refuses_the_start(

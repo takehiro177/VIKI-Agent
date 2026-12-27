@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createEditor, type EditorHandle, indentUnitFor, languageKind } from "./codemirror";
+import { languageKind } from "./codeLanguage";
+import { createEditor, type EditorHandle, indentUnitFor } from "./codemirror";
 
 test.each([
   ["a.py", "python"],

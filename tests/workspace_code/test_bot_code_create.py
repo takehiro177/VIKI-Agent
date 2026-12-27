@@ -177,7 +177,7 @@ class Copies:
 
     async def make(self, session_id: str, bot_id: str | None = None) -> WorktreeRow | None:
         """A copy of the folder bound to `session_id`, made as a card's Start makes one."""
-        return await self.code._make(_Make(bot_id or self.bot_id, self.folder, session_id, None))
+        return await self.code._make(_Make(bot_id or self.bot_id, self.folder, session_id))
 
     async def seed(self, session_id: str, bot_id: str | None = None) -> CodeCopy:
         """`session_id`'s own copy made before (no send makes one), then its spawn's copy."""
@@ -219,9 +219,6 @@ def copies(rig: Any, tmp_path: Path) -> Copies:
 
 def _head(repo: Path) -> str:
     return _git(repo, "rev-parse", "HEAD").strip()
-
-
-# --- no first send makes a copy -----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -276,9 +273,6 @@ async def test_no_first_send_makes_a_copy(copies: Copies, case: str) -> None:
     assert not copies.area.exists() or not any(copies.area.iterdir())
 
 
-# --- a copy made before ---------------------------------------------------------------------------
-
-
 async def test_a_made_copy_is_hooks_off_and_its_session_resolves_it_at_each_spawn(
     copies: Copies,
 ) -> None:
@@ -302,7 +296,6 @@ async def test_a_made_copy_is_hooks_off_and_its_session_resolves_it_at_each_spaw
             "state": "bound",
         }
         assert _git(Path(copy.path), "rev-parse", "--abbrev-ref", "HEAD").strip() == copy.branch
-    # The repository's hook never ran, and the original folder is untouched.
     assert not copies.marker.exists()
     assert _git(copies.repo, "status", "--porcelain") == status
     # The first copy recorded the folder's baseline: its settings as they were.
@@ -329,7 +322,7 @@ async def test_a_chat_whose_copy_was_released_never_gets_another(
         assert copies.store.finish_release(worktree_id)
     rows = copies.rows()
     await copies.refused(session_id, MSG_UNAVAILABLE)
-    assert copies.rows() == rows  # never rebound to that row nor given a new one
+    assert copies.rows() == rows
 
 
 async def test_an_untrusted_folder_refuses_the_copy_and_reserves_nothing(copies: Copies) -> None:
@@ -352,9 +345,6 @@ async def test_two_starts_for_one_session_make_one_copy(copies: Copies) -> None:
     )
     assert (first is None) != (second is None)
     assert len(copies.rows()) == 1 and len(copies.bindings()) == 1
-
-
-# --- refusals and what they leave ---------------------------------------------------------------
 
 
 @asynccontextmanager

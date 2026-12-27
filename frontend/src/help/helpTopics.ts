@@ -5,7 +5,9 @@
  * page; the getting-started tour's steps; and the draft text for
  * "Ask VIKI".
  */
+import { fenceFor } from "../components/Decisions/handoff";
 import type { HelpTopicId } from "../components/Help/helpStore";
+import { fold } from "../state/conversationSearch";
 import agentsMd from "./topics/agents.md?raw";
 import approvalsMd from "./topics/approvals.md?raw";
 import chatsMd from "./topics/chats.md?raw";
@@ -204,7 +206,17 @@ export interface HelpSearchHit {
 }
 
 const SNIPPET_RADIUS = 60;
-const MAX_HITS = 20;
+
+/** A page's text without its Markdown marks, so a search finds and quotes what the page shows. */
+function plainText(md: string): string {
+  return md
+    .replace(/^\|[\s:|-]+$/gm, "")
+    .replace(/^ *(?:#{1,6}|-|\d+\.) /gm, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|`/g, "")
+    .replace(/[\s|]+/g, " ")
+    .trim();
+}
 
 /** `±60` characters of `source` around `index`, with "…" where the slice was cut. */
 function snippetAround(source: string, index: number, needleLength: number): string {
@@ -216,15 +228,15 @@ function snippetAround(source: string, index: number, needleLength: number): str
 }
 
 /**
- * Searches `HELP_TOPICS` for `q`: trimmed and lowercased, matched against each topic's title
- * first and its body second, at most 20 hits in topic order. Empty (after trim) matches nothing.
+ * Searches `HELP_TOPICS` for `q`: folded as chat search folds (width and case), matched against
+ * each topic's title first and its text second, in topic order. Empty (after trim) matches nothing.
  */
 export function searchHelp(q: string): HelpSearchHit[] {
-  const needle = q.trim().toLowerCase();
+  const needle = fold(q).trim();
   if (!needle) return [];
   const hits: HelpSearchHit[] = [];
   for (const topic of HELP_TOPICS) {
-    const titleIndex = topic.title.toLowerCase().indexOf(needle);
+    const titleIndex = fold(topic.title).indexOf(needle);
     if (titleIndex !== -1) {
       hits.push({
         id: topic.id,
@@ -233,16 +245,18 @@ export function searchHelp(q: string): HelpSearchHit[] {
       });
       continue;
     }
-    const bodyIndex = topic.body.toLowerCase().indexOf(needle);
-    if (bodyIndex !== -1) {
+    // Normalized before it is searched, so the index found is the index quoted.
+    const text = plainText(topic.body).normalize("NFKC").replace(/\s+/g, " ");
+    const textIndex = fold(text).indexOf(needle);
+    if (textIndex !== -1) {
       hits.push({
         id: topic.id,
         title: topic.title,
-        snippet: snippetAround(topic.body, bodyIndex, needle.length),
+        snippet: snippetAround(text, textIndex, needle.length),
       });
     }
   }
-  return hits.slice(0, MAX_HITS);
+  return hits;
 }
 
 export const TOUR_REGIONS = [
@@ -251,13 +265,15 @@ export const TOUR_REGIONS = [
   "composer",
   "conversation",
   "right-rail",
-  "topbar",
+  "utilities",
   "statusbar",
 ] as const;
 
 export interface TourStep {
   title: string;
   body: string;
+  /** The `data-region` the step points at. */
+  region?: string;
 }
 
 /** Splits `md` into its `## ` sections, each a step's title and trimmed body. */
@@ -277,13 +293,6 @@ export function tourSteps(md: string): TourStep[] {
   return steps;
 }
 
-/** A backtick fence longer than any backtick run already in `text`, minimum three. */
-function fenceFor(text: string): string {
-  const runs = text.match(/`+/g);
-  const longest = runs ? Math.max(...runs.map((run) => run.length)) : 0;
-  return "`".repeat(Math.max(3, longest + 1));
-}
-
 /** The prefilled "Ask VIKI" draft text for a help page's excerpt; the caller sends it, not this. */
 export function askText({
   title,
@@ -298,8 +307,7 @@ export function askText({
   const fence = fenceFor(cut);
   return [
     "I have a question about VIKI Agent.",
-    `Help page: ${title}`,
-    `${fence}\n${cut}\n${fence}`,
+    ...(cut ? [`Help page: ${title}`, `${fence}\n${cut}\n${fence}`] : []),
     `My question: ${question}`,
   ].join("\n\n");
 }

@@ -7,6 +7,7 @@ import {
   type CodeChanges,
   type CodeTree,
 } from "../../clients/code/codeApi";
+import { t } from "../../i18n/t";
 import { ChangesList } from "./ChangesList";
 import { FileTree } from "./FileTree";
 import { QuickOpen } from "./QuickOpen";
@@ -326,6 +327,7 @@ test("changes words for each failure and for unknown state", async () => {
     ["trust_required", "Trust this project in Projects to see its Git changes."],
     ["not_repository", "This folder is not a Git repository."],
     ["not_repository_root", "Git features need the repository's top folder."],
+    ["git_settings_changed", t("worktrees.refusal.git_settings_changed")],
     ["git_unavailable", "Git is not available."],
     ["unavailable", "Git is not available."],
   ];

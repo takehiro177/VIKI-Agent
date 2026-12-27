@@ -85,18 +85,32 @@ export const catalog = defineCatalog({
     "projects.why.failed": "The worktree could not be created.",
     "projects.why.merged": "Its work is merged. Clean up to remove it.",
     "projects.why.needs_you": "A card waits in a chat here.",
+    "projects.why.pull_conflict": "The pull request conflicts with its base.",
+    "projects.why.pull_behind": "The pull request is behind its base.",
+    "projects.why.pull_failed": "Checks failed on the pull request.",
+    "projects.why.pull_changes": "Changes were requested on the pull request.",
     "projects.why.working": "A reply is running in a chat here.",
     "projects.why.idle": "Nothing is running here.",
     "projects.why.ready_to_merge": "Checks passed and the pull request is ready to merge.",
+    "projects.why.ready_no_checks": "The pull request is ready to merge.",
     "projects.why.in_review": "The pull request is open and waiting on checks or review.",
     "projects.why.in_review_review": "Checks passed; waiting on review.",
+    "projects.why.in_review_review_only": "Waiting on review.",
     "projects.why.in_review_checks": "Waiting on checks.",
     "projects.why.gh_missing": "Install the GitHub CLI (gh) to open pull requests from here.",
     "projects.why.gh_signed_out":
       "The GitHub CLI (gh) isn't signed in. Run gh auth login in a terminal, or open the pull request on GitHub.",
+    "projects.why.base_unpushed":
+      "VIKI Agent sees no copy of {base} on GitHub. Push {base} first (git push -u) to open a pull request from here.",
     "projects.why.untrusted": "Trust this project to work in it.",
+    "projects.why.protected":
+      "This project is protected: VIKI Agent doesn't work in it, and it can't be trusted.",
+    "projects.why.protected_match":
+      "This project can't be trusted: its CLAUDE.md, AGENTS.md or Git history matches a protected folder on your list, so VIKI Agent protects it as a copy. If it isn't one, remove it from the list, give it its own CLAUDE.md and AGENTS.md, then add it again.",
     "projects.why.conflicts": "A merge stopped with {n} conflicts.",
     "projects.why.conflicts_one": "A merge stopped with 1 conflict.",
+    "projects.why.unmerged": "{n} files have conflicts.",
+    "projects.why.unmerged.one": "1 file has conflicts.",
     "projects.why.rebase": "A rebase is in progress.",
     "projects.why.operation": "A {operation} is in progress.",
     "projects.line.from": "{branch} from {base}",
@@ -105,6 +119,7 @@ export const catalog = defineCatalog({
     "projects.line.clean": "clean",
     "projects.line.ahead": "↑{count}",
     "projects.line.behind": "↓{count}",
+    "projects.line.uncounted": "↑? ↓?",
     "projects.chats": "Chats",
     "projects.chats.new": "New chat",
     "projects.chats.waiting": "waiting",
@@ -114,11 +129,11 @@ export const catalog = defineCatalog({
 
     "projects.page.trusted": "Trusted",
     "projects.page.shared": "Shared with vault chats",
-    "projects.page.main_checkout_on": "main checkout on {branch}",
     "projects.page.worktrees": "Worktrees",
     "projects.page.files": "Files",
     "projects.page.issues": "Issues",
     "projects.page.settings": "Settings",
+    "projects.page.tabs": "Project sections",
     "projects.page.trusted_line": "This project is trusted: chats can work in it.",
 
     "projects.settings.trust": "Trust",
@@ -148,13 +163,14 @@ export const catalog = defineCatalog({
       "New chats in this project run on the account chosen here, unless the chat or its Bot chooses another.",
     "projects.settings.remove_label": "Remove {name}",
     "projects.settings.remove_confirm":
-      "Remove {name} from VIKI Agent? Nothing on disk changes, and you can add the project again later.",
+      "Remove {name} from VIKI Agent? Nothing on disk changes, and you can add the project again later. Its chats can't continue then, and its archived worktrees can't be restored here.",
 
     "projects.also_in": "Also in",
     "projects.also_in.branch": "One branch: {branch}",
     "projects.also_in.none": "No other trusted projects.",
     "projects.also_in.cap": "Up to 8 projects at once.",
 
+    "projects.tab.list": "Worktree sections",
     "projects.tab.changes": "Changes",
     "projects.tab.checks": "Checks",
     "projects.tab.pull_request": "Pull request",
@@ -169,24 +185,32 @@ export const catalog = defineCatalog({
     // Clean up asks first: the card names what goes, ignored files included.
     "projects.cleanup.title": "Clean up {name}?",
     "projects.cleanup.body":
-      "This deletes the worktree's folder, including git-ignored files such as .env and build output. If its work is proven merged, VIKI Agent tries to delete the local branch {branch}. Otherwise, it archives the work and keeps the branch.",
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. Its scratch folder, if it has one, is deleted too and is never archived. If its work is proven merged, VIKI Agent tries to delete the local branch {branch}. Otherwise, it archives the work and keeps the branch.",
     "projects.cleanup.confirm": "Clean up",
-    "projects.done.removed": "The worktree and its ignored files are removed.",
+    "projects.done.removed":
+      "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted too, unless a program still had it open.",
     "projects.done.archived":
-      "Its work is archived and its branch is kept. Ignored files were deleted.",
+      "Its work is archived and its branch is kept. Ignored files were deleted, and so was its scratch folder, if it had one, unless a program still had it open.",
     "projects.done.working": "Cleaning up…",
     "projects.done.failed": "The worktree could not be cleaned up. Try again.",
+    "projects.done.no_answer":
+      "The answer did not arrive. The worktree may already be removed or archived; the list shows what is there now.",
 
     "projects.abort.confirm_label": "Abort merge",
     "projects.abort.confirm":
       "This stops the merge and returns the worktree to how it was before. Nothing from the base is kept.",
     "projects.sync.working": "Working…",
     "projects.sync.merged": "Updated from {source}.",
-    "projects.sync.merged_offline": "Updated from the last fetched {source}. Fetch was offline.",
+    "projects.sync.merged_unfetched":
+      "Updated from the last fetched {source}. The remote could not be read.",
     "projects.sync.up_to_date": "Already up to date.",
+    "projects.sync.up_to_date_unfetched":
+      "Already up to date with the last fetched {source}. The remote could not be read.",
     "projects.sync.conflict": "The merge stopped with {n} conflicts. Fix them in a chat.",
     "projects.sync.conflict_one": "The merge stopped with 1 conflict. Fix it in a chat.",
     "projects.sync.pulled": "Pulled from {source}.",
+    "projects.sync.pulled_unfetched":
+      "Pulled from the last fetched {source}. The remote could not be read.",
     "projects.sync.synced": "Synced with {source}.",
     "projects.sync.pushed": "Pushed {count} commits.",
     "projects.sync.pushed_one": "Pushed 1 commit.",
@@ -194,6 +218,9 @@ export const catalog = defineCatalog({
     "projects.sync.pushed_failed_after_pull":
       "Pulled from {source}. The push did not go through: {reason}",
     "projects.sync.failed": "That did not work. Nothing changed. Try again.",
+    "projects.sync.pulled_then": "Pulled from {source}. {result}",
+    "projects.sync.no_answer":
+      "The answer did not arrive, so it may have finished or still be running. Git status was read again; choose Refresh for the latest.",
     "projects.sync.push_unknown": "The push may not have finished. Status was read again.",
     "projects.fix.draft":
       "A merge into this worktree stopped with {n} conflicts. Resolve them, then commit the merge.",
@@ -206,6 +233,8 @@ export const catalog = defineCatalog({
     "projects.fix.draft_operation":
       "A {operation} in this worktree stopped partway. Check git status, then finish the {operation}.",
 
+    "projects.table.no_answer":
+      "The answer did not arrive. It may have finished; the list shows what is there now.",
     "projects.table.stage": "Stage",
     "projects.table.worktree": "Worktree",
     "projects.table.branch": "Branch → base",
@@ -213,6 +242,7 @@ export const catalog = defineCatalog({
     "projects.table.action": "Action",
     "projects.table.no_root": "This folder can't be changed now.",
     "projects.table.kept": "Kept: removal did not finish",
+    "projects.table.kept_archive": "Kept: its work is in an archive",
     "projects.table.size": "Size",
     "projects.header.storage": "Storage",
 
@@ -250,25 +280,32 @@ export const catalog = defineCatalog({
       "Delete {bytes} of build output and caches in {count} worktrees? Other ignored folders and files, and files named in .worktreeinclude, are kept.",
     "projects.storage.reclaim_delete": "Delete",
     "projects.storage.more": "and {n} more folders",
+    "projects.storage.more.one": "and {n} more folder",
     "projects.storage.reclaim_none": "No build output or caches to reclaim.",
     "projects.storage.reclaim_done.one": "Reclaimed {bytes} in 1 worktree.",
     "projects.storage.reclaim_done.many": "Reclaimed {bytes} in {count} worktrees.",
     "projects.storage.reclaim_skipped": "{skipped} skipped.",
+    "projects.storage.reclaim_all_skipped": "Nothing was reclaimed. These worktrees were skipped:",
     "projects.storage.reclaim_left.one": "1 folder could not be deleted and was left.",
     "projects.storage.reclaim_left.many": "{left} folders could not be deleted and were left.",
     "projects.storage.skipped": "Skipped",
     "projects.storage.skip.include_unreadable": "The .worktreeinclude file could not be read.",
     "projects.storage.skip.not_reached": "Not reached in time.",
+    "projects.storage.skip.unmeasured": "Its build output couldn't be measured.",
     "projects.storage.skip.git_failed": "Git failed.",
     "projects.storage.skip.recent": "Changed recently.",
     "projects.storage.skip.outside_home": "Not in the work home.",
 
     "projects.remove.confirm_label": "Remove",
     "projects.remove.confirm":
-      "This deletes the worktree's folder, including ignored files such as build output. The branch {branch} and its commits stay.",
-    "projects.remove.removed": "Removed the worktree. The branch {branch} stays.",
+      "This deletes the worktree's folder, including ignored files such as build output. Its scratch folder, if it has one, is deleted too. The branch {branch} and its commits stay.",
+    "projects.remove.removed":
+      "Removed the worktree, and its scratch folder, if it had one, unless a program still had it open. The branch {branch} stays.",
+    "projects.remove.dirty.one": "Not removed: 1 changed or new file. Commit or discard it first.",
     "projects.remove.dirty":
       "Not removed: {count} changed or new files. Commit or discard them first.",
+    "projects.remove.has_archive":
+      "VIKI Agent stopped while it restored or cleaned up this worktree. Its earlier work is saved in an archive. Copy out anything newer, delete the folder, then select Remove. After that you can restore the archive.",
     "projects.remove.git_refused":
       "Git did not remove the worktree. Check its folder, then try again.",
     "projects.remove.git_refused_path":
@@ -276,6 +313,8 @@ export const catalog = defineCatalog({
     "projects.remove.kept": "Kept the worktree. {reason}",
     "projects.remove.protected_inside":
       "Kept the worktree: a protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
+    "projects.remove.embedded_repo":
+      "Kept the worktree: the ignored folder {folder} holds another Git repository, and its commits may exist nowhere else. Move or delete that folder, then remove again.",
     "projects.remove.trash_left":
       "Kept the worktree. A folder from an earlier removal is still beside it (.trash-…), and it may hold files that exist nowhere else. Move out anything you need, delete the folder, then remove again.",
 
@@ -294,8 +333,8 @@ export const catalog = defineCatalog({
     "projects.new.project_removed": "This project was removed. Choose another one.",
     "projects.new.choose_project": "Choose a project",
     "projects.new.cancel": "Cancel",
+    "projects.new.discard": "Discard what you wrote for this worktree?",
     "projects.new.create": "Create worktree",
-    "projects.new.creating": "Creating worktree…",
     "projects.new.start_fetched": "{base}, fetched now",
     "projects.new.step.fetch": "Fetch {base}",
     "projects.new.step.create": "Create worktree",
@@ -316,8 +355,12 @@ export const catalog = defineCatalog({
     "projects.refusal.invalid_branch":
       "Branch names can use letters, numbers, and . _ - / (up to 100 characters).",
     "projects.refusal.project_unavailable": "Can't read the project's folder. Check its location.",
-    "projects.refusal.worktree_in_use": "A chat runs there. Close it first.",
+    "projects.refusal.worktree_in_use":
+      "A chat, check, preview or terminal is using it. Close it first.",
+    "projects.refusal.checkout_busy": "A chat is working in this folder. Try again once it stops.",
     "projects.refusal.ref_not_found": "Can't find that branch or commit.",
+    "projects.refusal.invalid_base":
+      "VIKI Agent can't start from a branch with this name. It can use names with letters, numbers, and . _ - / (up to 100 characters).",
     "projects.refusal.invalid_purpose": "Keep the purpose to 200 characters or fewer.",
     "projects.refusal.bot_copy": "A Bot's copy changes only through its Bot.",
     "projects.refusal.reclaim_expired": "This preview has expired. Preview again.",
@@ -337,7 +380,8 @@ export const catalog = defineCatalog({
       "A rebase or cherry-pick is in progress. Finish it in a chat or terminal.",
     "projects.refusal.abort_failed": "The merge could not be aborted.",
     // The push routes' own words (`integration_api.py` `_MESSAGES`).
-    "projects.refusal.push_rejected": "The remote rejected the push.",
+    "projects.refusal.push_rejected":
+      "Git, a hook or the remote refused the push. Run git push in a terminal to see why.",
     "projects.refusal.push_failed": "Couldn't connect to the remote.",
     "projects.refusal.stale_review": "This changed since you reviewed it. Review it again.",
     "projects.refusal.in_progress": "An operation such as a merge is in progress.",
@@ -355,6 +399,7 @@ export const catalog = defineCatalog({
     "projects.created.chat_failed":
       "The worktree {name} was made, but its chat did not start. {reason}",
     "projects.created.draft": "Your first message: {message}",
+    "projects.created.unopened": "No chat has this text yet, so it is kept here.",
 
     // Refusal codes of the worktree and session-root routes that no other row words.
     "projects.refusal.generic": "That did not work. Try again.",
@@ -394,7 +439,7 @@ export const catalog = defineCatalog({
     "projects.refusal.no_base": "This project's base branch isn't on the same GitHub repository.",
     "projects.refusal.pr_changed": "The pull request changed on GitHub. Refresh and try again.",
     "projects.refusal.create_refused":
-      "GitHub didn't accept it. Open the pull request on GitHub to see why.",
+      "The draft pull request wasn't opened. The branch is on GitHub: open the pull request there, or run gh pr create in a terminal to see why.",
     "projects.refusal.ready_refused":
       "GitHub didn't accept it. Open the pull request on GitHub to see why.",
     "projects.refusal.merge_refused":

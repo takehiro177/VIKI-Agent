@@ -39,7 +39,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-// The editable, string-typed fields readServer derives from a parsed record.
 function toEditableFields(server: McpServerV1): Omit<McpServerDraft, "original"> {
   return {
     name: server.name,

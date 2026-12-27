@@ -78,6 +78,12 @@ test("urgent Decide keeps on-or as the winning normal and hover color", () => {
   expect(winningValue("color", true)).toBe("var(--on-or)");
 });
 
+test("the urgent band's focus ring contrasts with the band", () => {
+  expect(css).toMatch(
+    /\.needs-you-band--urgent \.need-open:focus-visible \{\s*outline-color: var\(--on-or\)/,
+  );
+});
+
 test("forced-colors focus keeps Highlight as the winning outline", () => {
   expect(winningValue("outline", false, true)).toBe("2px solid Highlight");
 });

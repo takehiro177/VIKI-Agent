@@ -59,6 +59,14 @@ async def test_known_waits_for_the_first_fit_reading_and_no_longer_than_asked() 
     await asyncio.wait_for(waiting, 5)
     await limits.known(0)
 
+    other = asyncio.create_task(limits.known(30, "work"))  # another account's says nothing of it
+    await asyncio.sleep(0)
+    limits.observe(_reading())
+    await asyncio.sleep(0)
+    assert not other.done()
+    limits.observe(_reading(), "work")
+    await asyncio.wait_for(other, 5)
+
 
 @pytest.mark.parametrize(
     "unfit",
@@ -113,7 +121,7 @@ def test_a_kept_reading_is_a_copy() -> None:
 
     reading["status"] = "rejected"
     reading["windows"]["five_hour"]["utilization"] = 999
-    assert limits.latest() == expected  # untouched by mutating the dict passed to observe()
+    assert limits.latest() == expected
 
     got = limits.latest()
     assert got is not None
@@ -121,7 +129,7 @@ def test_a_kept_reading_is_a_copy() -> None:
     windows = got["windows"]
     assert isinstance(windows, dict)
     windows["five_hour"] = None
-    assert limits.latest() == expected  # untouched by mutating a dict latest() already returned
+    assert limits.latest() == expected
 
 
 def _app(limits: PlanLimits) -> Starlette:
@@ -169,9 +177,43 @@ def test_the_route_gates_and_never_caches() -> None:
         assert first.json() == {"observation": sanitize_reading(_reading())}
         assert first.headers["cache-control"] == "no-store"
 
-        # A second, different reading replaces the first: never a stale or cached answer.
         limits.observe(_reading(status="rejected"))
         second = client.get(PATH, headers=AUTH)
         assert second.json() == {"observation": sanitize_reading(_reading(status="rejected"))}
         assert second.json() != first.json()
         assert second.headers["cache-control"] == "no-store"
+
+
+def test_the_route_answers_for_the_named_chat_or_bot() -> None:
+    chat, bot = "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"
+    asked: list[tuple[str | None, str | None]] = []
+
+    async def reading(session_id: str | None, bot_id: str | None) -> dict[str, object] | None:
+        asked.append((session_id, bot_id))
+        return sanitize_reading(_reading(status="rejected")) if session_id else None
+
+    routes = limits_routes(
+        PlanLimits(), authorized=lambda _request: True, origins=frozenset(), reading=reading
+    )
+    with TestClient(Starlette(routes=routes)) as client:
+        assert client.get(f"{PATH}?session_id={chat}&bot_id={bot}").json() == {
+            "observation": sanitize_reading(_reading(status="rejected"))
+        }
+        assert client.get(f"{PATH}?bot_id={bot}").json() == {"observation": None}
+        assert client.get(PATH).json() == {"observation": None}
+        for query in ("session_id=x", f"chat={chat}", f"bot_id={bot}&bot_id={bot}", "bot_id="):
+            assert client.get(f"{PATH}?{query}").status_code == 400
+    assert asked == [(chat, bot), (None, bot), (None, None)]
+
+
+def test_each_account_keeps_its_own_newest_reading() -> None:
+    limits = PlanLimits()
+    limits.observe(_reading(status="rejected"), "/claude/work")
+    assert limits.latest_of(None) is None  # the work account's report says nothing of this one
+    limits.observe(_reading())
+    assert limits.latest_of("/claude/work") == sanitize_reading(_reading(status="rejected"))
+    assert limits.latest_of(None) == limits.latest() == sanitize_reading(_reading())
+    limits.observe(_reading(status="allowed"), "/claude/work")
+    assert limits.latest_of("/claude/work") == sanitize_reading(_reading(status="allowed"))
+    assert limits.latest() == limits.latest_of("/claude/work")  # the newest of all accounts
+    assert limits.latest_of(None) == sanitize_reading(_reading())

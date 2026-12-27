@@ -116,9 +116,6 @@ def link(path: Path, target: Path) -> None:
         os.symlink(target, path, target_is_directory=True)
 
 
-# --- slugs ------------------------------------------------------------------------------------
-
-
 def test_a_slug_comes_from_the_folder_name_and_stays(rig: Rig) -> None:
     workspace_id = rig.code("My Project!!")
 
@@ -238,9 +235,6 @@ def test_resolve_refuses_everything_else(rig: Rig) -> None:
         assert rig.refused(lambda ref=ref: rig.service.resolve(ref)) == "unknown_workspace", ref
 
 
-# --- the work home: where it is ---------------------------------------------------------------
-
-
 def test_the_default_home_is_viki_work_in_the_user_home_and_is_not_made_by_asking(
     rig: Rig,
 ) -> None:
@@ -250,19 +244,17 @@ def test_the_default_home_is_viki_work_in_the_user_home_and_is_not_made_by_askin
     assert not home.exists()
 
 
-def test_a_configured_home_is_used(rig: Rig) -> None:
-    rig.home_at(rig.tmp / "elsewhere")
+@pytest.mark.parametrize("name", ["elsewhere", "仕事\u3000場所"])
+def test_a_configured_home_is_used(rig: Rig, name: str) -> None:
+    rig.home_at(rig.tmp / name)
 
-    assert rig.service.work_home() == rig.tmp / "elsewhere"
+    assert rig.service.work_home() == rig.tmp / name
 
 
 def test_an_unreadable_setting_is_unusable(rig: Rig) -> None:
     rig.configured["value"] = None
 
     assert rig.refused(rig.service.work_home) == "work_home_unusable"
-
-
-# --- the work home: refusals, one each --------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -447,9 +439,6 @@ def test_a_home_below_a_link_is_unusable(rig: Rig) -> None:
     rig.unusable(rig.tmp / "via" / "a" / "work")
 
 
-# --- place ------------------------------------------------------------------------------------
-
-
 def test_place_makes_the_home_the_project_folder_and_its_scratch_private(rig: Rig) -> None:
     project = rig.project("app")
 
@@ -610,9 +599,6 @@ def test_asking_for_the_home_creates_no_slug_and_no_folder(rig: Rig) -> None:
 
     assert rig.store.list_projects() == []
     assert not (rig.tmp / "home" / "viki-work").exists()
-
-
-# --- shared_folder ----------------------------------------------------------------------------
 
 
 def test_shared_folder_is_the_placed_project_folder(rig: Rig) -> None:
@@ -802,9 +788,6 @@ def test_shared_folder_is_none_when_the_store_fails(
     monkeypatch.setattr(rig.store, "list_projects", broken)
 
     assert rig.service.shared_folder(project.workspace_id) is None
-
-
-# --- free space -------------------------------------------------------------------------------
 
 
 def test_the_floor_is_five_gib() -> None:

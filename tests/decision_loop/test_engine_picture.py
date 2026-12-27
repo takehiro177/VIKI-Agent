@@ -139,7 +139,7 @@ class PictureRig(Rig):
             clock=self.clock,
             attended=lambda: self.attended,
             zone=JST,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
             seats=self.seats,
             chats=self.chats,
             worktrees=self.worktrees,
@@ -176,7 +176,6 @@ def chat(session_id: str, ended: float = 990.0, state: str = "failed") -> ChatFa
     """A chat whose last turn ended at monotonic `ended` in `state`, nothing else known."""
     return ChatFacts(
         session_id=session_id,
-        read_only=False,
         state=state,
         card_kind=None,
         card_since=None,
@@ -558,7 +557,7 @@ async def test_untrusted_text_never_reaches_the_model_or_logs(
         return (ProjectRow(TREE, PullStatus(pull, (), True, None), None),)
 
     sight = Sight(pulls=pulls, cards=CardReads(note_source))
-    rig.keys.save(KEY)  # the cycle asks the model
+    rig.keys.save(KEY)
     rig.values["decision.watch.pulls"] = True
     # a blocked card shows its question (a card in review shows the verifier's verdict instead)
     blocked = replace(CARD, status="blocked")
@@ -567,7 +566,6 @@ async def test_untrusted_text_never_reaches_the_model_or_logs(
 
     with caplog.at_level(logging.DEBUG):
         await rig.engine.recheck()
-        # the card was found due, read and kept within that one pass, for its scope
         assert sources == [(SCOPE, CARD.ref)]
         cards = [(line.flag, line.detail) for line in rig.picture().lines if line.kind == "card"]
         await sight.settle()
@@ -662,7 +660,7 @@ async def test_waking_follows_chats_and_runs_and_is_false_while_off(rig: Picture
     rig.values["decision.enabled"] = False
     passes = len(rig.seen)
     await rig.engine.recheck()
-    assert chats.waking is False and len(rig.seen) == passes  # off: no pass, and no wake
+    assert chats.waking is False and len(rig.seen) == passes
 
     rig.values["decision.enabled"] = True
     await rig.engine.recheck()

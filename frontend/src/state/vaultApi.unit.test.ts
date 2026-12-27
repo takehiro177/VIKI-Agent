@@ -275,6 +275,24 @@ describe("vault API", () => {
       cleanup_pending: true,
     });
 
+    const renamed = (ref: string) =>
+      createVaultApi(
+        "token",
+        vi.fn<typeof fetch>().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              operation_id: "00000000-0000-4000-8000-000000000002",
+              status: "conflict",
+              cleanup_pending: false,
+              renamed_to: ref,
+            }),
+            { status: 409 },
+          ),
+        ),
+      ).saveNote(ID, 3, "12:34", "note.md", "x", "a".repeat(64));
+    await expect(renamed("Note.md")).resolves.toMatchObject({ renamed_to: "Note.md" });
+    await expect(renamed("../Note.md")).rejects.toThrow("invalid_response");
+
     const recovery = createVaultApi(
       "token",
       vi.fn<typeof fetch>().mockResolvedValue(
@@ -398,7 +416,7 @@ describe("vault API", () => {
               ref: "note.md",
               state: "backed_up",
               reason: "recovery_required",
-              resolvable: ["drop_previous"],
+              resolvable: ["finish", "forget"],
             },
           ],
         }),
@@ -1226,6 +1244,13 @@ describe("vault overview", () => {
     await expect(api.overview(ID)).rejects.toThrow("not_found");
   });
 
+  it("accepts a map that links more notes than one note lists", async () => {
+    const body = wire({ notes: [note({ ref: "50-maps/m.md", links: 300 })] });
+    const api = createVaultApi("token", vi.fn<typeof fetch>().mockResolvedValue(ok(body)));
+    if (!api.overview) throw new Error("overview_method_missing");
+    await expect(api.overview(ID)).resolves.toEqual(body);
+  });
+
   it("accepts null fields, a map's link count, and reasons in their canonical order", async () => {
     const body = wire({
       notes: [
@@ -1266,7 +1291,7 @@ describe("vault overview", () => {
       { ...wire(), notes: [{ ...note(), type: "x".repeat(65) }] },
       { ...wire(), notes: [{ ...note(), status: "x".repeat(65) }] },
       { ...wire(), notes: [{ ...note(), confidence: "x".repeat(65) }] },
-      { ...wire(), notes: [{ ...note(), tags: Array.from({ length: 17 }, (_, i) => `t${i}`) }] },
+      { ...wire(), notes: [{ ...note(), tags: Array.from({ length: 65 }, (_, i) => `t${i}`) }] },
       { ...wire(), notes: [{ ...note(), tags: ["same", "same"] }] },
       { ...wire(), notes: [{ ...note(), tags: ["x".repeat(65)] }] },
       { ...wire(), notes: [{ ...note(), created: "2026/08/18" }] },
@@ -1274,7 +1299,6 @@ describe("vault overview", () => {
       { ...wire(), notes: [{ ...note(), summary: "x".repeat(202) }] },
       { ...wire(), notes: [{ ...note(), summary: "bad\u0000char" }] },
       { ...wire(), notes: [{ ...note(), links: -1 }] },
-      { ...wire(), notes: [{ ...note(), links: 257 }] },
       { ...wire(), notes: [{ ...note(), links: 1.5 }] },
       { ...wire(), notes: [{ ...note(), complete: "yes" }] },
       { ...wire(), partial: true, partial_reasons: ["item_limit", "deadline"] },

@@ -200,7 +200,10 @@ in front.
   creates it from its [starter](#seat-starters) the way **Open conversation** does. But it
   prepares no conversation, sends nothing and makes no routine. Opening a seat for the first time
   still prepares its conversation the way **Open conversation** does.
-  - A seat it could not add stays under **Core team** with **Open conversation**.
+  - The vault opens once the Bots are added, after 20 seconds at the latest. If you leave the page
+    before that, select the vault in **Settings › Vault**.
+  - A seat it could not add stays under **Core team** with **Open conversation**, and **Add missing
+    Bots** adds all of them.
   - Adding the Bots happens only when the vault is made, so a removed Bot is not added back at
     startup.
   - In another vault, opening a seat, sending in a shared Bot thread or **Add missing Bots** fills a
@@ -232,11 +235,9 @@ Each row says what the Bot is doing:
 - **Live elsewhere**
 - **In {vault}**, for a Bot in another vault, with that vault's name
 - **Next:** with its next routine
+- **All routines are paused**, in place of **Next:**, while **Pause all** is on
 - **Not started**
 - **Idle**
-
-Verifier, the seat that checks cards, reads **Checking a card** while it works and **Ready** when it is
-listed and idle.
 
 **Checking…** and **Status unavailable** mean the state could not be confirmed yet; they do not
 mean idle.
@@ -426,9 +427,9 @@ instructions and team roster. VIKI skips approved memory recall, Claude accounts
 connections and MCP servers for these chats. If Codex reports any MCP servers for the thread,
 VIKI stops before sending your message.
 
-**Use this role in Codex** copies the saved name, purpose and instructions into a separate
-ordinary Codex chat. Review the draft and its permissions before sending. This leaves the
-Bot's agent unchanged.
+**Use this role in Codex** › **Open Codex chat** copies the saved name, purpose and instructions
+into a separate ordinary Codex chat. Review the draft and its permissions before sending. This
+leaves the Bot's agent unchanged.
 
 ## Profiles and conversations
 
@@ -446,7 +447,7 @@ no Bot chat or routine of its own. Which to use:
 - **Skill:** for a repeatable procedure.
 
 A Bot running Claude Code uses a native Claude model by default. In Bot settings it can instead pin one of your saved
-model connections (see below); a chat started with **Try it in a chat** in Agents › Profiles, and inbox suggestions, use native models.
+model connections (see below). Inbox suggestions use native models.
 
 How each place uses the profile:
 
@@ -526,8 +527,7 @@ follow later changes to the app's default model. A saved model missing from the 
 remains visible and is marked unavailable.
 
 A Bot's Claude Code chats, including task threads and turns in Bot threads, use the pinned connection. Its
-routine runs use the native default model, and the routine preview says so. A profile chat on that profile
-(**Try it in a chat** in Agents › Profiles) is refused; start the chat from its Bot.
+routine runs use the native default model, and the routine preview says so.
 If the saved connection is removed or unreadable, chats using that connection cannot start.
 The endpoint can receive the whole conversation, including prompts,
 attachments and earlier replies, plus the Bot's profile instructions, memory rule and Bot rules,
@@ -548,14 +548,30 @@ explains any blocker. **Clear** removes that group's values; **Clear all**
 restores the defaults for all six groups. These edits also need **Save revision**.
 
 With more than one Claude account set up, Bot settings also shows **Claude account**. A Bot's new Claude Code chats run on
-the account you pick there, and its choice comes before its project's.
+the account you pick there, and its choice comes before its folder's.
 
-In Agents › Profiles, **Try it in a chat** shows the saved model, effort and permission choice. It
-explains blockers such as an unavailable model or provider, an unresolved vault, or a setting
-Claude Code cannot apply. Save the profile first, select an active vault, and resolve the
-listed blockers before starting a chat. When a launch fails, the message names the problem and
-the next step, such as checking Claude Code setup, choosing an available vault, refreshing
-Bots, or starting a new chat if its transcript is missing.
+When a Bot's chat cannot start, the message names the problem and the next step, such as checking
+Claude Code setup, choosing an available vault, refreshing Bots, or starting a new conversation from
+the Bot.
+
+If the profile changed elsewhere while you typed, for example in a second window, the save is
+refused once. The form then holds the newer revision with everything you typed kept, and names each
+part that changed on both sides. Check it and select **Save revision** again.
+
+#### What a profile keeps
+
+Each **Save revision**, and each change of **Model**, **Thinking level** or an MCP server, saves a
+new revision. The limits (`profiles/service.py`):
+
+- **Revisions of a profile:** 256. The next save drops the oldest revision that no chat, task thread
+  or routine run was prepared with. The current revision and the one before it stay, and the others
+  keep their numbers. When there is none to drop, the save is refused. Use **Duplicate as Claude
+  Code** under **Manage profile** and change the copy.
+- **All revisions together:** 32 MiB. At this limit a save drops the oldest revisions of any profile
+  by the same rule. When there are none to drop, the save is refused. Shorten the longest
+  instructions first.
+- **Profiles:** 64 active and 256 archived. Removing a Bot leaves its profile, and no profile can be
+  deleted. To make room, archive the ones you no longer use under **Manage profile**.
 
 ### MCP servers for a Bot
 
@@ -628,12 +644,14 @@ A server is refused when it needs a key, a header, a client secret or an environ
 "This server needs a key. Keys stay in Claude Code: add it there instead." When the paste was a
 `claude mcp add` line, the row offers **Copy the line**. SSE servers are not supported ("SSE
 servers aren't supported. Use an HTTP server."), and text it cannot read is refused. A refusal never
-repeats what you pasted.
+repeats what you pasted. A command copied over several lines loses the `\` that ends each line.
 
 Each add, remove or edit saves one profile revision at once, apart from **Save revision**, and other
-unsaved edits in the form stay (`rebaseOnSaved` in `ProfilesView`). A new or changed server starts
+unsaved edits in the form stay (`rebaseOnSaved` in `ProfilesView`). If the profile changed elsewhere
+first, the change is refused and the group shows the newer list, so you can make it again. A new or changed server starts
 in a new chat. **Remove** asks first. Chats that already use the server stop and need a new chat
-(the `mcp_revoked` next step in `server.py`).
+(the `mcp_revoked` next step in `server.py`). If the saved revision can't be read again, the group
+says the change was saved and offers **Read it again**.
 
 #### Row states
 
@@ -654,14 +672,10 @@ in a new chat. **Remove** asks first. Chats that already use the server stop and
 #### Vaults
 
 A Bot's own servers start in ordinary, read-only and protected vaults, because a Bot's sessions run
-the write fence and the MCP gate. A plain profile chat (**Try it in a chat** in Agents › Profiles, no Bot) still starts
-its own servers in ordinary vaults only (`mcp_policy_blocked` in `profile_launch.py`).
+the write fence and the MCP gate.
 
-The profile form in **Bot settings** shows one read-only **MCP servers** row. When the profile has servers of its
-own, the row names them and offers **Remove all**. The profile form no longer has Transport, Note,
-Clear or **Import MCP JSON**. The chat's MCP dialog keeps Claude Code's
-own switch per folder, uses the same state words, and marks a Bot's own server **Added in Bot
-settings** (`McpServers.tsx`).
+The chat's MCP dialog keeps Claude Code's own switch per folder, uses the same state words, and marks a Bot's
+own server **Added in Bot settings** (`McpServers.tsx`).
 
 ## Shared Bot threads
 
@@ -751,9 +765,11 @@ thread. Bots list what they assumed or did not verify under their questions.
   same reply, so the handoff and the next Bot see its result too.
 - **Next handoff:** starts a fresh profile chat with the request and result packet; earlier
   source chats remain available for review.
-- **Capacity:** VIKI Agent keeps up to 4,096 prepared profile chats across the app. Each fresh
-  handoff uses one; removing a thread does not free that capacity. At the limit,
-  preparation stops before sending.
+- **Capacity:** VIKI Agent keeps up to 4,096 prepared profile chats across the app. Each routine
+  run, card start and fresh handoff uses one; removing a thread does not free that capacity. At
+  the limit, the oldest finished routine runs of the open vault make room once they are 30 days
+  old and Claude Code has deleted their transcripts. A run that took a card and a pinned chat
+  keep their place. When nothing can make room, preparation stops before sending.
 
 A reply that ends with nothing to act on (no Bot addressed, no question for you, and not done)
 gets one fixed message in the same chat asking the Bot to finish with a result. A second reply
@@ -810,16 +826,21 @@ to open the thread's tab.
 
 Threads are saved in VIKI Agent's private app store and reopen paused. They contain membership,
 display titles and references to existing sessions and send records. VIKI Agent saves up to 20
-shared threads per vault, with up to 200 messages each.
+shared threads per vault, with up to 200 messages each. If a new thread is over that limit, it is
+not kept, and its tab says so.
 
 - **Saved with the layout:** a thread tab comes back after a reload and after a restart, with
   the thread paused. If the thread was removed, or the vault is another one, the tab says "This
   thread is not in this vault." with **Close tab**.
-- **Unsent messages:** unsent thread messages clear on refresh.
+- **Unsent messages:** unsent thread text and files are kept only in the window. It asks before
+  you close or refresh it while a thread has some; they clear if you leave.
 - **Reload saved threads:** a button in the thread's tab, shown beside a save or read problem. It
-  reloads thread metadata after a save conflict and discards this window's unsent thread text.
+  reloads thread metadata after a save conflict and keeps the unsent text and files of every
+  thread that is still saved.
   Reloading a thread sends no work. Reload waits for pending thread saves and removals to
   finish.
+- **Unreadable threads:** a saved thread that cannot be read is left out, and thread tabs say how
+  many were. The others load.
 - **Backups:** app-store backups include thread metadata; settings exports do not.
 
 Replies come from the source chat histories; group storage does not copy them.
@@ -843,8 +864,9 @@ affected grouping.
 
 > [!WARNING]
 > After a send-history reset, threads refresh once current work and saves settle. If a thread has
-> unsent text or files, they stay available and **Reload saved threads** is required to
-> continue; reloading clears those unsent messages and attachments.
+> unsent text or files, it stays on screen and **Reload saved threads** is required to
+> continue. Reloading keeps them in threads that are still saved. A thread the reset removed goes
+> with its unsent text and files, so copy them first.
 
 ## Task threads
 
@@ -911,8 +933,8 @@ card in Kanban.", and a stopped card still offers **Resume**.
 An **In progress** card's **Open chat** opens the chat its run works in. A Bot
 with no cards shows one line and **Open Kanban**.
 
-Under the header and above the cards, **Usage** shows how much of the Claude plan's 5-hour limit is
-used (for example "38% of the 5-hour limit"), which every chat on the account shares, or **Paused
+Under the header and above the cards, **Usage** shows how much of the Claude plan's weekly limit is
+used (for example "38% of the weekly limit"), which every chat on the account shares, or **Paused
 until** a time when the plan refuses. The Bot's next routine run follows, and leads the line when
 the plan's use is not known. The block is not drawn when neither is known. Today's use, in tokens,
 is on the Bots page's **Usage**. **Lessons waiting for you** lists the Bot's open Learning
@@ -942,7 +964,8 @@ Bot's name (for Chief, **Written by Chief**) under **Files in this chat**, for a
 vault. It lists the files the Bot wrote with
 Write, Edit, MultiEdit or NotebookEdit in its main chat and its newest 50 threads, newest first,
 at most 100, in groups by day. Routine runs and shared-thread turns are not read, a write the
-Bot was refused is not listed, and files its subagents wrote are not listed. Each row shows the
+Bot was refused is not listed, and files its subagents wrote are not listed. Files written in
+Codex chats are not listed either, and the section says so for a Bot that has such chats. Each row shows the
 file name, its folder, the chat it was written in and the time. A note in the open vault opens in
 the Vault view, and the chat name opens that chat. The section reads while **Files** is selected
 and again once each time the chat in front finishes a reply. One read stops at 2 seconds or
@@ -1040,9 +1063,7 @@ Profile instructions are stored with the profile. In a Claude Code Bot chat, tas
 routine run, they and, after them, VIKI Agent's memory rule, Bot rules and team block go to Claude Code as an
 addition to its system prompt each time the chat starts, resume included, not as a message.
 Compaction summarizes messages, not the system prompt. The chat keeps the profile revision it started with: start a new conversation to
-use edited instructions. A profile chat (**Try it in a chat**) has no Bot: its instructions are first-turn
-text in the message box, which compaction can drop, so restate important requirements when
-continuing a long one.
+use edited instructions.
 
 ### What a Bot reads
 
@@ -1061,9 +1082,9 @@ vault's instructions.
 ### Bot memory
 
 A Bot keeps the facts and lessons you approve and recalls them in later Claude Code chats on this
-computer. You can view existing Bot memory with either agent. Requests to review, replace or forget
-older memory files need a Claude Code chat. If the main chat uses Codex, choose Claude Code
-and start a new conversation before asking the Bot to change those files.
+computer. You can view existing Bot memory with either agent. A request to review older
+memory files needs a Claude Code chat. For a Bot that uses Codex, choose Claude Code and start a
+new conversation before asking.
 
 These memory settings apply to Claude Code. Each Claude Code Bot chat, task thread, Bot-thread turn and
 routine run starts with Claude Code's `autoMemoryEnabled` setting off, so the Bot neither reads
@@ -1077,14 +1098,17 @@ facts about you.
 Each time a Bot chat starts or resumes, VIKI Agent adds records to its system prompt after the
 memory rule, Bot rules and team block in three blocks:
 
-- `<profile>`: facts about you, up to 40: your own records, shared by every Bot in the vault;
-- `<facts>`: facts about the work, up to 40, marked as that Bot's own;
+- `<profile>`: facts about you, up to 40, newest first: your own records, shared by every
+  Bot in the vault;
+- `<facts>`: facts about the work, up to 40, newest first, marked as that Bot's own;
 - `<lessons>`: up to 5 lessons of that Bot's own, each a **Trigger**, an **Action** and up to two
   examples, chosen by how often they helped.
 
-Each block is capped at 6,000 characters. A lesson that has at least five helpful or
-harmful scores with more harmful than helpful, or that has gone unused for 60 days, rests.
-The record stays on disk and the Bot stops recalling it. A dream run may propose retiring it.
+Each block is capped at 6,000 characters, and a fact longer than 1,000 is cut there. A record
+that doesn't fit is passed over for the next one that does; the Learning card marks each of the
+Bot's facts that found no room. A lesson that has at least five helpful or harmful scores with
+more harmful than helpful, or that has gone unused for 60 days, rests. The record stays on disk
+and the Bot stops recalling it. A dream run may propose retiring it.
 Review each Bot's records in [Learning](#learning). A Bot recalls only the exact content you
 approved on this computer. An edited record waits for another review even when the note says
 `status: approved`.
@@ -1173,13 +1197,9 @@ out when no seat is filled, or when the Bots or profiles can't be read. A routin
 it after the rules. Like the rules, it is text the model reads, not a permission.
 
 On the Bot page, its memory card shows the Bot's auto memory notes, if it has any. It names the
-Bot's own folder and offers **Ask to review** and
-**Ask to forget all…**, plus the dynamic Ask [Bot name] to change… action (the Bot's name fills in
-for [Bot name]). The change action opens an unsent draft in the Bot's main chat; review and forget
-open unsent task-thread drafts. For memory kept in the
-data folder the card says "Kept on this computer in VIKI Agent's data folder, outside the vault."
-If the card
-cannot read the folder it offers **Try again**; when the folder is empty it says that the Bot saved
+Bot's own folder and offers **Ask to review**, which opens an unsent draft in a new task thread.
+For memory kept in the data folder the card says "Kept on this computer in VIKI Agent's data
+folder, outside the vault." If the card cannot read the folder it offers **Try again**; when the folder is empty it says that the Bot saved
 no auto memory notes. The card's **View memory** opens the file dialog.
 
 The **Memory** button in the Bot's Home header, in the right sidebar for a main chat or task thread,
@@ -1189,25 +1209,10 @@ Vault** (shown only for memory kept in the vault), **Refresh memory** and **Clos
 list. It shows exact paths and may show partial coverage or
 unreadable file and title details.
 
-**Edit** opens the in-app editor
-for the selected file. Its **Save** does not write the file: it prepares an unsent request asking
-the Bot to replace the file with the edited text, but only if the file's SHA-256 still matches the
-file you were shown. From a Bot chat, the request is appended to that chat's unsent draft and is never sent; from
-the Bots page, it becomes a new task thread's unsent draft. The Bot changes the file only after
-you send the message, under Claude Code's own permission settings.
-
-If **Save** cannot place the draft, the editor keeps your text and shows an error. **Esc** and
-**Close** ask before discarding typed text. For a file with CRLF line endings or a byte order mark,
-the editor shows a note and the request asks the Bot to keep them. A file with a lone CR, or with
-CRLF and LF mixed, can't be edited here: open it in your own editor or ask the Bot. A request over
-1 MiB is refused.
-
-The forget draft asks Claude Code to list the exact files and request your confirmation before
-changing or deleting anything, then delete only the confirmed files within that folder.
-VIKI's note operations do not target the `bot-memory/` folder, and a Bot's write fence refuses
-Claude Code's file-writing tools there, so a change or edit request can't rewrite a note. To
-change one, edit it yourself or import it on the Learning card and apply or reject
-the proposal.
+To change or delete an old note, use your own editor or file manager, or bring it in with
+**Import earlier memory** on the Learning card and apply or reject the proposal. An import leaves
+the file as it is. The window has no edit or delete for these notes, and a Bot can't change them
+for you: its write fence refuses Claude Code's file-writing tools in `bot-memory/`.
 
 **Remove Bot** and **Reset Bots in this vault** leave saved history, memory files and approved
 records in place. Files saved in the app's data folder stay on this computer. A replacement Bot
@@ -1233,10 +1238,15 @@ Each Bot's **Learning** card offers two kinds of review:
 - **Reflect now** reviews the Bot's finished work that no reflect run has seen yet, and proposes
   at most three changes: a new lesson, a new fact, or a score that says whether a recalled lesson
   helped.
-- **Dream now** reviews all of the Bot's records against its recent work, and can also propose a
+- **Dream now** reviews the Bot's records against its recent work, and can also propose a
   correction or retirement. Only an ordinary vault allows new facts about you. A dream run
-  proposes retiring at most a tenth of the Bot's records, or one when it has fewer than ten, and
-  also proposes retiring lessons that rest.
+  proposes correcting or retiring at most a tenth of the Bot's records, or two when it has fewer
+  than 30, and also proposes retiring lessons that rest.
+
+Either run reads up to 128 KB of records: the Bot's own before those about you, newest first. A
+Bot can have 100 proposals waiting. A run that finds more keeps what fits and says so under
+**Recent runs**. Apply or reject some, then run it again: the work it read still counts as
+unread. No automatic run starts while the list is full.
 
 VIKI Agent records each finished turn of a Bot chat, task thread, Bot-thread turn or routine run
 as an episode: when it ran, how it ended and which tools it used, never its text. A run reads the
@@ -1249,25 +1259,32 @@ Code's default model, at low effort for reflect and medium for dream. It asks no
 of you: VIKI Agent denies any it raises. It writes nothing; after ten minutes it is stopped. Its
 reply is checked before anything reaches the card: each proposal must quote the conversation
 exactly, at least eight characters, a fact about you must quote your own words, a correction
-needs newer evidence than the record it replaces, a proposal close to an existing record is
-dropped, and a change can target only that Bot's own records. The card counts what was refused.
+needs newer evidence than the record it replaces, a proposal that repeats an existing record is
+dropped (one with another number, or a "not" more or less, is not a repeat), and a change can
+target only that Bot's own records. The card counts what was refused.
 
 Each proposal shows what it would keep, why, the quoted evidence and, for a correction, the
 record it replaces. **Apply** saves the reviewed record in the location shown on the card.
-**Reject** drops the proposal. A correction, retirement or undo uses the original record's
-location. You can change a vault record only while the vault is ordinary. If the record has
-changed since the review, the proposal becomes **Out of date**. Under
-**Recently decided**, **Undo** retires a record that an applied addition wrote. **What [Bot name]
-knows** lists the Bot's records with how often each was used and judged helpful or harmful.
+**Reject** drops the proposal. Rejecting a retirement also counts as a use: a resting lesson is
+recalled again, and no dream proposes retiring that record for 60 days. A correction, retirement
+or undo uses the original record's location. You can change a vault record only while the vault is
+ordinary. If the record has changed since the review, the proposal becomes **Out of date**. Under
+**Recently decided**, **Undo** retires a record that an applied addition wrote, unless that record was corrected
+or changed later. **What [Bot name] knows** lists the Bot's records with how often each was used and judged helpful or harmful.
 
 **Import earlier memory**, shown while the Bot's earlier notes exist, turns each note into a
-proposed fact, so you review it like any other.
+proposed fact, so you review it like any other. A note of more than 186 lines or 16 KB is too long
+for a record and counts as refused.
 
 Two settings start runs without a click, both off by default: **Reflect on its own after finished
 work** runs a reflect once at least three turns wait, and **Dream on its own once a day when it is
 quiet** runs a dream after at least ten turns and a day since the last one. Either waits until
-the Bot has been quiet for 15 minutes, only for Bots in the active vault, at most six reflect
-runs and one dream run a day per Bot. They are VIKI Agent settings, shared by every Bot.
+the Bot has been quiet for 15 minutes with no turn running, only for Bots in the active vault,
+at most six reflect runs and one dream run a day per Bot. Decision's
+[Claude plan usage pause](decision-engine.md#pause-automatic-starts-at-claude-plan-usage) holds
+both. A run uses the Bot's Claude account. It has no **Stop**: it ends by itself within ten
+minutes, and another Bot's learning waits until then. They are VIKI Agent settings, shared by
+every Bot.
 
 A run is asked to score a recalled lesson only when its trigger applied and the outcome is known. A lesson
 counts one score per turn, the first one given. A lesson used at least ten times, judged helpful
@@ -1280,14 +1297,17 @@ conversations first.
 ### Web and MCP content
 
 A chat that ran `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
-`ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
+`ListMcpResourcesTool`, `ReadMcpResourceTool` or `ReadMcpResourceDirTool` (which also read MCP server text, without the
 `mcp__` prefix) has read content from outside your computer. VIKI Agent marks such a chat, and
 the other chats of a Bot thread it takes part in, and keeps the mark after the turn ends.
 Marked chats stay out of learning. A card run can inherit a mark from another chat in the vault.
 If that is its only mark, its local work can still supply evidence. Its own web or MCP use
 excludes it, even after a restart. In both cases the write restrictions still apply.
-The Learning card lists marked chats under **Sessions with writing restrictions**.
-Use **Clear** only after checking the chat.
+The Learning card lists up to 50 marked chats under **Sessions with writing restrictions**, those
+that read web or MCP content themselves first.
+Use **Clear** only after checking the chat. It lifts the restrictions at once, also in a chat that
+is open. While the chat works, **Clear** is refused: something it is still reading would arrive
+unmarked.
 
 ### The write fence
 
@@ -1384,7 +1404,8 @@ directly in the `kanban/` folder of the routine's own vault. That vault can diff
 the vault the [Kanban](#kanban) shows.
 
 - **A matching note:** a note counts when its frontmatter reads `status: todo` and its tags
-  include `owner/<seat>`.
+  include `owner/<seat>`. A `waits:` line is not checked here: the run reads it, and puts a
+  card that still waits back to `todo`.
 - **First Start:** a scheduled run needs no earlier **Start** on its card. The run counts as
   the card's first **Start**.
 - **Several matching notes:** the scheduler starts one run per matching note, the
@@ -1392,8 +1413,8 @@ the vault the [Kanban](#kanban) shows.
   runs across the app. A note an open run already holds is skipped.
 - **None waiting:** the time is recorded as **Skipped** (No card was waiting on
   Kanban) and no chat starts.
-- **The time runs as usual:** when VIKI Agent cannot list the whole vault or read a Kanban
-  note's frontmatter, or the folder holds more than 128 notes. One run starts with no card named.
+- **The time runs as usual:** when VIKI Agent cannot list the `kanban/` folder or read a
+  Kanban note's frontmatter, or the folder holds more than 128 notes. One run starts with no card named.
 
 Between scheduled times, Decision can also start a routine set to **Only when a card is
 waiting**. Under **Start Bots' work**, **Allowed** needs a `todo` card waiting
@@ -1440,9 +1461,14 @@ tested.
 ### Routine controls
 
 - **Pause:** stops future scheduled runs.
+- **Next runs:** for a routine that isn't enabled, the times hold only if you turn it on. An archived
+  routine lists none. With a start date ahead, the list begins at that date.
 - **Run now:** starts a manual run when offered.
 - **Open session:** opens an individual run's chat.
 - **Stop:** requests a stop of that run.
+- **Needs attention:** when one time, or one start by Decision, starts several runs, one per
+  waiting card, the routine stays marked while any run of the latest such start could not start,
+  stopped for your decision or timed out waiting for you. Each of those runs gives its own desktop notice as it ends or starts to wait.
 - **Scheduling and notifications:** includes scheduler status and controls that apply to all
   routines, including pausing schedules together.
 
@@ -1463,6 +1489,8 @@ Scheduled routines need an awake host and an open VIKI Agent window.
 
 - **Missed due times:** a missed due time can appear as **Missed** at the next launch; it does
   not trigger a catch-up run.
+- **Agents a run starts:** a run waits for the background agents it started, up to its time limit,
+  and its result is the last reply.
 - **Time limit:** a run stops at its time limit.
 - **Pending confirmation:** a pending confirmation is denied at the run's time limit or when the
   last window closes, or at once in a routine set to stop at a draft.
@@ -1605,15 +1633,18 @@ worktree. Without a worktree bound to the card, they need your first **Start** i
 A project tag alone gives them no worktree.
 A stopped card whose retry is still ahead, or that Ops can take, leaves **Needs you**, and the
 heading's count, the tile badge and a Bot's **Home** count the same cards. It returns when the
-retry is used up, Ops couldn't unstick it, Ops has had 6 cards that day, or **Stop all** or the
-pause at Claude plan usage holds the start.
+retry is used up, Ops couldn't unstick it, Ops has had 6 cards that day, **Stop all** or the
+pause at Claude plan usage holds the start, or the Bot's profile can't start a chat. VIKI Agent
+keeps trying that last one, so the card goes on by itself once you repair the profile.
 
 A run you end yourself is final: **Stop** or closing the chat during a turn in the card's chat, or
 **Stop all**. The card stays stopped in **Needs you** with **Resume**, **Review as is** and
 **Cancel card**, with no retry and no Ops delivery, also after VIKI Agent restarts. Closing the
 chat after its turn ended isn't a stop. VIKI Agent tells by how the run's last turn ended, so a
-turn the app itself cuts, such as a routine closed mid-turn, can read as yours and wait for you. A
-**Stop all** while the Bot runs no turn stops nothing.
+turn the app itself cuts, such as a routine closed mid-turn, can read as yours and wait for you.
+When the Bot runs no turn but its agents or commands still work in the background, **Stop all**
+closes the chat to end them. That turn had ended by itself, so the card can still get its retry
+once **Stop all** no longer holds it. With nothing running, **Stop all** stops nothing.
 
 In a vault that accepts saves, answering a question or sending work back saves the
 card at once. If the card changed since Kanban read it, Kanban reads it again and
@@ -1624,6 +1655,12 @@ After that interval the server can start a new task for the assigned Bot in the
 active vault. It reads your answer on the card. For a project this uses the card's
 own worktree.
 An approval, **Review as is** or **Cancel card** wakes nobody.
+
+A reply or send-back note you are typing stays with its card while you look elsewhere, until it is
+saved or sent, or you press **Cancel**. An **Undo** that can't write the text back leaves the answer
+on the card, and Kanban goes on as if the 10 seconds had passed. Closing or reloading the window asks
+first while you have typed an answer, or while an answer's 10 seconds still have a Bot to wake or a
+worktree to free.
 
 In a vault VIKI Agent doesn't save to, such as a protected or read-only vault or one opened rather
 than created, the section says so in its own line, and the same choices send the card's Bot one
@@ -1640,7 +1677,9 @@ card changed since Kanban showed the message, or can't be read, nothing is sent 
 cards again. A message closes, and the card's actions come back, when its card now belongs to
 another Bot, or when its card changes while the message is open, which Kanban also says. A Bot
 Kanban can't reach gets nothing, and the message stays open to send again; a busy Bot follows the
-task thread below too. After a send, the card says so and offers no actions until its text changes
+task thread below too. When the connection drops before the chat confirms the message, Kanban can't
+tell whether the Bot got it: the message closes, and Kanban asks you to open the Bot's chat to
+check. After a send, the card says so and offers no actions until its text changes
 or you leave Kanban. Kanban doesn't build the message when the card's name or the chosen option is
 over 200 characters, or when the message would hold a character it can't show, such as a bidi
 control or a zero-width space.
@@ -1729,7 +1768,7 @@ rules **Start** uses: the vault, the card, the Bot and its profile, the project,
 limit of 2. The check changes nothing. A Bot whose profile can't start a chat reads "Can't start
 chats: see Settings › Bots" in the Bots list. **Settings › Bots** lists those Bots under "Bots that
 can't start a chat" and says why. When the profile pins a model Claude Code doesn't list now,
-**Switch to <model>** saves a new profile revision with the closest listed model, on your click
+**Switch to \<model>** saves a new profile revision with the closest listed model, on your click
 only: it keeps the pinned model without a trailing `[...]` suffix when that is listed, else the
 first `-` part of it that is listed (`claude-opus-4-1-20250805` becomes `opus`), and shows no
 button when none is. The profile changes for every Bot that uses it, in every vault. The app reads
@@ -2101,7 +2140,8 @@ latest starter:
 - **Compare with the latest starter** shows the lines, `-` for yours and `+` for the starter's.
 - **Use the starter text** fills the purpose and instructions only, so a saved Ops or Desk
   profile keeps its effort. To change it for a Claude Code Bot, open **Bot settings**, select
-  the Bot and choose **Medium** for **Thinking level**.
+  the Bot and choose **Medium** for **Thinking level**. It asks first when you typed in either
+  field and haven't saved.
 - Nothing changes until **Save revision**. Existing conversations keep their revision, and
   routines use the new text from their next run.
 
@@ -2114,7 +2154,8 @@ and new names. A custom name stays the same.
 
 **Update all** saves a new revision for each selected Bot. It updates the purpose,
 instructions and any name change shown beside the checkbox. The model, effort and
-other settings stay the same. Earlier revisions remain available. Clear a checkbox
+other settings stay the same. Earlier revisions remain available
+([What a profile keeps](#what-a-profile-keeps)). Clear a checkbox
 to skip that Bot. If a profile changed while you were reading it, VIKI names the Bot
 it skipped and continues with the others.
 
@@ -2131,7 +2172,8 @@ you repeat is a skill instead.
 **Remove Bot** pauses the Bot's enabled routines, disables delivery and forgets the Bot's
 agent choice, conversation link and delivery receipts. **Reset Bots in this vault** does the same for all
 Bots in that vault. Both ask you to confirm first, with **Cancel** focused, and nothing changes
-until you do. Both actions end the affected Bots' live card runs and keep the run history.
+until you do. Both are refused while a chat with an affected Bot is working: wait, or stop its
+current turn. Both actions end the affected Bots' live card runs and keep the run history.
 Other Bots keep any [web or MCP marks](#web-and-mcp-content) they inherited from a removed
 Bot. Their **Learning** lists show **(from a removed Bot)** beside those chats.
 
@@ -2139,10 +2181,13 @@ Bot. Their **Learning** lists show **(from a removed Bot)** beside those chats.
   token usage history stay available: in the usage dashboard, a removed Bot's calls keep showing
   with `(removed)` after its name. The Bot's chats are listed in the ordinary chat list again; a
   window that is already open shows them after it reloads.
+- **What is deleted:** the lessons and facts still waiting for you, the learning run history and
+  how often each lesson was used. The confirmation says how many wait when VIKI Agent can count
+  them. Apply the ones you want to keep first.
 - **The seat:** a removed Bot's seat stays in your team as **Not started**; opening it again
   starts a new conversation with the same profile.
-- **Running attempts:** already running attempts can finish locally. You can read a removed
-  Bot's Codex history, but you cannot send another turn as that Bot.
+- **Codex history:** you can read a removed Bot's Codex history, but you cannot send another
+  turn as that Bot.
 - **Mattermost:** removal does not retract a Mattermost post that has already been sent.
 
 > [!IMPORTANT]

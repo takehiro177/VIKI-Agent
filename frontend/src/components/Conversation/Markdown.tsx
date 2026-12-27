@@ -17,7 +17,7 @@
  * finished tree through react-markdown with a plugin that substitutes it and an empty source, so the
  * main thread never parses; react-markdown's raw-to-text step, urlTransform and the components
  * map below still run here, exactly as for a direct render. Until an answer comes the text
- * shows plain, marked `aria-busy`; while a reply streams, the last tree stays up instead. A parse
+ * shows plain, marked `aria-busy`; a text that extends the last tree keeps it up instead. A parse
  * that fails, overruns its deadline or nests too deep shows plain. An answer that changes what an
  * already committed text shows dispatches a bubbling `markdownformat` event from the block's root,
  * so the conversation column can keep a followed reply pinned. With no parser in context
@@ -39,8 +39,9 @@
  * - Images render as their alt text in brackets, never as an <img>: a reply cannot make the page
  *   fetch anything.
  * - Code: a fenced block's `pre` keeps its text verbatim in `.md-code`; a `code` with no
- *   `language-*` className — inline code, since a fence's info string always gives its `code`
- *   one — gets `.md-inline-code`. No highlighter is loaded, so neither ever gets a child span.
+ *   `language-*` className — inline code, and a fence with no info string — gets
+ *   `.md-inline-code`, which Conversation.css undoes inside `.md-code`. No highlighter is loaded,
+ *   so neither ever gets a child span.
  * - Everything else is default react-markdown output under `.md`, sized by Conversation.css.
  * - `streaming` (default false) appends the blinking caret (`.caret`, base.css) after the
  *   rendered markdown, which is how the design shows a reply still arriving.
@@ -336,8 +337,9 @@ interface Parsed {
 const STALLED: ParseResult = { kind: "plain", reason: "timeout" };
 
 /** What the worker path shows for `text` now, or null while it waits with nothing to keep. An
- * answer is shown only against the text it was asked for or, while streaming, a text that
- * extends it: a streaming text only grows, so that answer is the start of what is on its way. */
+ * answer is shown against the text it was asked for. One whose text the new text extends is the
+ * start of what is on its way: its tree stays up until that arrives, and while streaming so does
+ * a plain answer. */
 function shownResult(
   parser: MarkdownParser,
   text: string,
@@ -349,7 +351,8 @@ function shownResult(
   if (parsed?.text === text) return parsed.result;
   const hit = parser.cached(text);
   if (hit) return hit;
-  if (streaming && parsed && text.startsWith(parsed.text)) return parsed.result;
+  if (parsed && (streaming || parsed.result.kind === "tree") && text.startsWith(parsed.text))
+    return parsed.result;
   return null;
 }
 

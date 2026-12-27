@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from viki_agent.app.diagnostics import redact
 from viki_agent.app.imports import (
     _MAX_EXECUTABLE_DEPTH,
     MAX_UNBOUNDED_ROWS,
@@ -574,6 +575,24 @@ def test_values_are_validated_by_the_settings_rules_themselves() -> None:
     assert patch.calls[0][2] == {"identity.display_name": "Ren\u00e9e"}
 
 
+@pytest.mark.parametrize(
+    ("root", "placeholder"),
+    [("home/taro", "<home>"), ("work", "<workspace-2>"), ("claude", "<claude>")],
+)
+def test_a_work_home_an_export_redacted_is_never_offered(root: str, placeholder: str) -> None:
+    folder = f"{Path.cwd().anchor}{root}/trees"
+    redacted, _count = redact(folder, roots=[(root, placeholder)])
+    assert placeholder in redacted
+    svc = ImportService(settings_specs=KEYS, current_settings=lambda: snapshot(), patch=FakePatch())
+
+    def action(value: str) -> str:
+        (row,) = svc.preview("settings", envelope({"code.work_home": value})).changes
+        return row.action
+
+    assert action(folder) == "apply"
+    assert action(redacted) == "invalid_value"
+
+
 def test_null_is_never_an_importable_value() -> None:
     # `null` means "reset" to the settings service; an export never carries one for a known
     # key, so an import must not turn it into a patch that removes the current value.
@@ -737,6 +756,16 @@ def test_unchanged_import_keeps_settings_cas_and_receipt(tmp_path: Path) -> None
     assert repeated.document == result.document
 
 
+@pytest.mark.parametrize("value", ["", "c2VhbGVk"])
+def test_an_import_never_applies_model_connections(value: str) -> None:
+    svc = ImportService(settings_specs=KEYS, current_settings=lambda: snapshot(), patch=FakePatch())
+    preview = svc.preview("settings", envelope({"chat.llm_connections": value}))
+
+    assert [(row.key, row.action) for row in preview.changes] == [
+        ("chat.llm_connections", "invalid_value")
+    ]
+
+
 def test_preview_refuses_connection_bundles_and_marks_permission_changes() -> None:
     patch = FakePatch()
     svc = ImportService(
@@ -751,10 +780,12 @@ def test_preview_refuses_connection_bundles_and_marks_permission_changes() -> No
                 "chat.llm_connections": "incoming-marker",
                 "privacy.hide_previews": True,
                 "appearance.theme": "dark",
+                "decision.enabled": True,
             }
         ),
     )
     rows = {row.key: row for row in preview.changes}
+    assert rows["decision.enabled"].safety  # its limits and Never send wait for a choice too
     refused = rows["chat.llm_connections"]
     assert (
         refused.action == "invalid_value" and refused.current is None and refused.incoming is None

@@ -182,9 +182,6 @@ def by_level(outcome: Outcome, term: str) -> list[float]:
     return [outcome.terms[f"{term}.{level}"] for level in SHOWN]
 
 
-# ---- the score ------------------------------------------------------------------------------
-
-
 def test_p_of_blends_clipped_logits_of_the_yes_no_answers() -> None:
     assert START_WEIGHTS == {
         "bias": -0.5,
@@ -278,9 +275,6 @@ def test_each_level_scores_p_v_t_less_its_cost_pace_and_work() -> None:
     assert decide(arbiter_input()).terms["muK"] == 0.0
 
 
-# ---- learned numbers ------------------------------------------------------------------------
-
-
 def test_start_numbers_and_the_logit_feature() -> None:
     assert FEATURES == ("goal_link", "news", "actionable", "owner_only", "fits_now")
     assert START_REACH == {"list": 0.3, "badge": 0.6, "nudge": 0.9, "alert": 0.95}
@@ -312,7 +306,6 @@ def test_p_adds_the_learned_offset_of_the_items_topic() -> None:
         ({**START_WEIGHTS, "topic.routine": math.inf}, "routine"),
     ):
         assert p_of(given, weights, topic) == pytest.approx(sigmoid(start)), topic
-    # `decide` passes the item's type.
     for item_type in ("approvals", "inbox"):
         out = decide(arbiter_input(weights=topical, candidate=candidate(type=item_type)))
         assert out.terms["p"] == round(p_of(STRONG, topical, item_type), 4)
@@ -362,9 +355,6 @@ def test_away_scales_the_learned_nudge_and_alert_costs() -> None:
     typing = presence(away=True, typing=True)
     out = decide(arbiter_input(presence=typing, costs=learned))
     assert by_level(out, "C") == pytest.approx([0.0, 0.2, 1.5, 2.7])
-
-
-# ---- gates ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -444,7 +434,7 @@ def due_task(**changes: Any) -> Candidate:
 
 
 def test_an_alert_fires_when_the_rule_holds_with_alerts_on() -> None:
-    for deadline in (NOW + timedelta(hours=2), NOW - timedelta(hours=5)):  # or overdue
+    for deadline in (NOW + timedelta(hours=2), NOW - timedelta(hours=5)):
         out = decide(arbiter_input(candidate=due_task(deadline=deadline)))
         assert (out.level, out.timing, out.defer_until) == ("alert", "now", None)
         assert (out.reason, out.blocked_by) == ("model:alert", ())
@@ -596,7 +586,6 @@ def test_own_question_gate_holds_silent() -> None:
         # The reversed kind question is not asked for an item the gate holds.
         unasked = arbiter_input(candidate=item, answers=held, reversal_agrees=None)
         assert not needs_reversal(decide(unasked), unasked)
-        # With no answers at all, the rules decide.
         out = decide(arbiter_input(candidate=item, answers={}))
         assert (out.level, out.reason) == ("list", "rules:waiting_on_you")
     # A type without own questions ignores own answers.
@@ -647,9 +636,6 @@ def test_change_own_floor() -> None:
         assert (out.level, out.reason) == ("silent", "rules:needs_decision_model")
 
 
-# ---- hysteresis -----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("current", "importance", "showings", "like_muted", "expected"),
     [
@@ -688,9 +674,6 @@ def test_a_closed_gate_moves_the_item_down_at_once() -> None:
     assert decide(arbiter_input(current_level="nudge")).level == "nudge"
     assert decide(arbiter_input(current_level="alert")).level == "nudge"  # no alert rule here
     assert decide(arbiter_input(current_level="loudest")).level == "nudge"  # unknown reads silent
-
-
-# ---- timing ---------------------------------------------------------------------------------
 
 
 def test_quiet_hours_move_to_at() -> None:
@@ -755,9 +738,6 @@ def test_an_item_about_another_chat_or_note_waits_for_it() -> None:
     high = answers(fits_now=NoulAnswer(0.1), importance=ScoreAnswer(1.0, 0.9, {}))
     out = decide(arbiter_input(**(listed | {"answers": high})))
     assert (out.level, out.timing) == ("list", "in_context")
-
-
-# ---- work -----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -831,9 +811,6 @@ def test_a_silent_item_carries_no_work() -> None:
     assert (out.level, out.work) == ("silent", "none")
 
 
-# ---- rules only, the reversal and pacing -----------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("verdict", "expected"),
     [
@@ -898,8 +875,6 @@ def test_lambda_of_reads_a_stored_lambda_within_its_range() -> None:
     for odd in (None, True, "0.5", [1.0], math.nan, math.inf):
         assert lambda_of(odd) == START_LAMBDA, odd
 
-
-# ---- authority ------------------------------------------------------------------------------
 
 # The candidate types `START_DECISIONS` was recorded over: `random_input` draws from these, so the
 # record holds while `CANDIDATES` grows.
@@ -1155,7 +1130,6 @@ def test_authority_invariance(learned: bool) -> None:
             own_gated += decide(replace(inp, answers={**inp.answers, **passing})).level != "silent"
         elif inp.answers and item.type in OWN:
             own_shown += out.level != "silent"
-        # A well-formed, storable and repeatable outcome.
         assert out == decide(inp), seed
         assert out.level in LEVELS and out.timing in TIMINGS, seed
         assert out.kind is None or out.kind in KINDS, seed

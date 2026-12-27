@@ -17,12 +17,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from tests.app.test_workspaces import make_junction
+from tests.app.test_workspaces import make_junction, protected_at
 from tests.workspace_code.test_code_git import _commit, _git
+from tests.workspace_code.test_worktree_removal import WINDOWS_ONLY, _half_made
 from tests.workspace_code.test_worktree_sweep import (
     NOW,
     Rig,
@@ -33,8 +34,10 @@ from tests.workspace_code.test_worktree_sweep import (
 )
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
+from viki_agent import workspaces
 from viki_agent.code import worktrees
 from viki_agent.code.worktree_rules import Decision
 from viki_agent.code.worktrees import MAX_CHAT_WORKTREES, MAX_WORKTREES, Worktree, WorktreeError
@@ -150,9 +153,6 @@ def _insert(rig: Rig, path: Path, name: str, origin: str, *, pinned: bool = Fals
     return worktree_id
 
 
-# --- pinned ---------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_a_pinned_tree_is_kept_by_the_plan_and_the_sweep_until_unpinned(
     tmp_path: Path,
@@ -186,9 +186,6 @@ async def test_a_pinned_tree_is_kept_by_the_plan_and_the_sweep_until_unpinned(
     assert Path(window.path).is_dir()
 
 
-# --- the managed rule -----------------------------------------------------------------------
-
-
 @needs_git
 async def test_only_a_managed_row_is_decided_the_rest_read_unknown(tmp_path: Path) -> None:
     home = _home(tmp_path)
@@ -204,7 +201,7 @@ async def test_only_a_managed_row_is_decided_the_rest_read_unknown(tmp_path: Pat
 
     assert _verdicts(await rig.service.plan()) == {
         ours: ("remove", "missing"),
-        adopted: ("keep", "unknown"),
+        adopted: ("keep", "adopted"),
         renamed: ("keep", "unknown"),
         elsewhere: ("keep", "unknown"),
         linked: ("keep", "unknown"),  # its folder is a link, not a private folder
@@ -220,9 +217,6 @@ async def test_a_row_without_a_slug_is_not_managed(tmp_path: Path) -> None:
     stray = _insert(home.rig, other / "stray", "stray", "cli")  # no project holds `proj-2`
 
     assert _verdicts(await home.rig.service.plan()) == {stray: ("keep", "unknown")}
-
-
-# --- sweep: trash and scratch -----------------------------------------------------------------
 
 
 @needs_git
@@ -335,6 +329,31 @@ async def test_a_scratch_that_is_a_link_is_left_alone(tmp_path: Path) -> None:
 
 
 @needs_git
+@pytest.mark.parametrize("found", [pytest.param(True, marks=WINDOWS_ONLY), False])
+async def test_a_scratch_a_protected_vault_was_moved_into_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, found: bool
+) -> None:
+    """Also where the system cannot say where the vault went."""
+    home = _home(tmp_path)
+    if not found:
+        monkeypatch.setattr(workspaces, "_look_up", lambda _row: ("unknown", None))
+    worktree = await home.make()
+    private = tmp_path / "PrivateSrc"
+    private.mkdir()
+    (private / "note.md").write_text("mine\n", encoding="utf-8")
+    protected_at(home.rig.workspaces, private)
+    private.rename(home.scratch("proof-1") / "Private")
+    _age(Path(worktree.path), OLD)
+
+    decisions = await home.rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "merged")}
+    assert not Path(worktree.path).exists()
+    kept = home.scratch("proof-1") / "Private" / "note.md"
+    assert kept.read_text(encoding="utf-8") == "mine\n"
+
+
+@needs_git
 async def test_remove_from_list_unregisters_a_home_tree_deleted_by_hand_and_deletes_its_scratch(
     tmp_path: Path,
 ) -> None:
@@ -349,9 +368,10 @@ async def test_remove_from_list_unregisters_a_home_tree_deleted_by_hand_and_dele
 
     assert (decision.action, decision.reason) == ("remove", "missing")
     assert home.rig.state(worktree.worktree_id) == "removed"
+    await deleted(home.rig.service)
     assert not note.exists() and not home.scratch("proof-1").exists()
     assert home.names() == [".scratch"]
-    assert "viki/proof-1" in _branches(home.rig)  # a missing tree's branch stays
+    assert "viki/proof-1" in _branches(home.rig)
 
 
 @needs_git
@@ -402,11 +422,9 @@ async def test_the_window_removal_of_a_home_tree_deletes_its_scratch_only_when_i
     )
 
     assert gone.outcome == "removed"
+    await deleted(home.rig.service)
     assert not tree.exists() and not note.exists()
     assert home.names() == [".scratch"] and list(home.scratch_root.iterdir()) == []
-
-
-# --- sweep: the purge ---------------------------------------------------------------------------
 
 
 @needs_git
@@ -436,7 +454,7 @@ async def test_the_purge_deletes_a_home_rows_trash_but_no_link_stray_name_or_run
     assert not os.path.lexists(leftover)
     assert stray.is_dir() and os.path.lexists(link) and busy.is_dir()
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "keep\n"
-    assert Path(fourth.path).is_dir()  # a live row's tree is no trash
+    assert Path(fourth.path).is_dir()
 
 
 @needs_git
@@ -452,9 +470,6 @@ async def test_the_purge_never_looks_in_an_unmanaged_rows_folder(tmp_path: Path)
     assert await home.rig.service.sweep() == []
 
     assert (kept / "keep.txt").is_file()
-
-
-# --- finishing ------------------------------------------------------------------------------
 
 
 @needs_git
@@ -480,7 +495,7 @@ async def test_a_finishing_row_skips_the_idle_window_and_an_archive_keeps_its_br
     )
     assert not tree.exists() and not home.scratch("proof-1").exists()
     assert home.rig.state(worktree.worktree_id) == "removed"
-    assert ("viki/proof-1" in _branches(home.rig)) is dirty  # an archive keeps the branch
+    assert ("viki/proof-1" in _branches(home.rig)) is dirty
 
 
 @needs_git
@@ -496,9 +511,6 @@ async def test_a_finishing_row_that_is_pinned_is_kept(tmp_path: Path) -> None:
 
     assert (decision.action, decision.reason) == ("keep", "pinned")
     assert Path(worktree.path).is_dir() and home.rig.state(worktree.worktree_id) == "ready"
-
-
-# --- restore ----------------------------------------------------------------------------------
 
 
 async def _swept(home: Home, name: str = "proof-1") -> Worktree:
@@ -580,9 +592,11 @@ async def test_a_restore_keeps_a_private_scratch_that_is_already_there(tmp_path:
 
 
 @needs_git
-@pytest.mark.parametrize("moved", ["elsewhere", "none"])
+@pytest.mark.parametrize(
+    ("moved", "code"), [("elsewhere", "home_changed"), ("none", "work_home_unusable")]
+)
 async def test_a_restore_refuses_unless_the_work_home_still_names_the_folder(
-    tmp_path: Path, moved: str
+    tmp_path: Path, moved: str, code: str
 ) -> None:
     home = _home(tmp_path)
     worktree = await _swept(home)
@@ -591,7 +605,7 @@ async def test_a_restore_refuses_unless_the_work_home_still_names_the_folder(
     assert create_private_directory(other / ".scratch")
     home.point_at(other if moved == "elsewhere" else None)
 
-    assert await _refusal(home, worktree) == "unavailable"
+    assert await _refusal(home, worktree) == code
 
     _nothing_came_back(home, worktree)
     assert list(other.iterdir()) == [other / ".scratch"]
@@ -633,9 +647,6 @@ async def test_a_restore_whose_add_fails_leaves_no_scratch_behind(
     _nothing_came_back(home, worktree)
 
 
-# --- launch recovery: a stray scratch ---------------------------------------------------------
-
-
 def _cut_short_create(home: Home, name: str = "proof-1") -> str:
     """A `creating` row of a chat's tree whose scratch was made but whose tree never was: the app
     died between the two steps of `create_named`."""
@@ -654,8 +665,22 @@ async def test_recovery_removes_the_empty_scratch_of_a_creation_cut_short(tmp_pa
 
     assert home.rig.store.get_worktree(worktree_id) is None
     assert list(home.scratch_root.iterdir()) == []
-    made = await home.make()  # the name is free again
+    made = await home.make()
     assert Path(made.path) == home.folder / "proof-1"
+
+
+@needs_git
+async def test_a_create_cut_short_in_its_checkout_leaves_its_name_free(tmp_path: Path) -> None:
+    home = _home(tmp_path)
+    worktree = await home.make()
+    _half_made(cast(Any, home.rig), worktree, "initializing")
+    home.rig.store.update_worktree_state(worktree.worktree_id, "ready", "creating", STAMP)
+
+    await home.rig.service.recover()
+
+    assert home.rig.state(worktree.worktree_id) is None
+    assert not home.scratch("proof-1").exists()
+    assert Path((await home.make()).path).is_dir()
 
 
 @needs_git

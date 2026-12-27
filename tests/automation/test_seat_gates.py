@@ -83,9 +83,6 @@ async def test_a_bot_run_viki_starts_leaves_the_scheduled_slot_free(store: Sessi
     assert _start(runner.store, owners, stamp(clock.wall()), cards=None).kind == "decision"
 
 
-# ---- the user's Stop -------------------------------------------------------------------------
-
-
 def _stopped_seat(rig: Rig, reason: str) -> tuple[str, Attempt]:
     """A tested seat routine whose run VIKI started at minute 0 ended at minute 10 as
     (`cancelled`, `reason`), the way a run ends after its turn was cut off."""
@@ -127,7 +124,7 @@ def test_the_owners_stop_holds_vikis_own_start_of_that_seat(
         facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(kanban), DAY)
         assert facts.complete and facts.newest[routine_id].reason == reason
         settings = replace(DecisionSettings(), grant_team=grant)
-        return seats.plan(kanban, facts, (), settings, policy="ordinary", hold=None, quiet=False)
+        return seats.plan(kanban, facts, (), settings, policy="ordinary", held=(), quiet=False)
 
     allowed = step(moved, waiting)
     assert [start.newest for start in allowed.starts] == ([run.attempt_id] if starts else [])

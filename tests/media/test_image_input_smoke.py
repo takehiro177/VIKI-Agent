@@ -218,7 +218,7 @@ def test_main_prints_the_line_when_the_transcript_is_unreadable(
     code = asyncio.run(p2_image_smoke.main())
 
     line = json.loads(capsys.readouterr().out.strip())
-    assert code == 0
+    assert code == 1  # no evidence, no proof
     assert line["terminal"] == "success"
     assert line["transcript_found"] is False
     assert line["transcript_error"] == "UnicodeDecodeError"
@@ -285,7 +285,7 @@ def test_main_runs_end_to_end_with_a_fake_driver(
 
     scratch = seen_vaults[0]
     assert scratch is not None and scratch != cfg.vault  # the scratch root, not cfg.vault (None)
-    assert driver_vaults[0] == scratch  # the driver's working directory is that same root
+    assert driver_vaults[0] == scratch
 
     copies = list(cfg.captures_dir.glob("*-image-smoke/*.jsonl"))
     assert len(copies) == 1
@@ -326,7 +326,7 @@ def test_main_prints_scratch_root_even_when_the_transcript_is_not_found(
 
     code = asyncio.run(p2_image_smoke.main())
 
-    assert code == 0
+    assert code == 1
     err = capsys.readouterr().err
     assert "scratch root: " in err
 
@@ -357,6 +357,7 @@ def test_main_keeps_the_scan_when_the_copy_fails(
             )
 
         async def send(self, _turn: object) -> None:
+            self._emit(events.TextDone(block_id="b1", text="red, blue"))
             self._emit(events.TurnDone(status="success", usage=events.Usage()))
 
         def respond(self, *_a: object, **_k: object) -> bool:
@@ -379,3 +380,43 @@ def test_main_keeps_the_scan_when_the_copy_fails(
     assert line["transcript_found"] is True
     assert line["transcript_image_inline"] is True
     assert line["transcript_error"] == "OSError"
+
+
+def test_main_fails_when_the_model_did_not_see_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(p2_image_smoke.config, "load", lambda *a, **k: cfg)
+    monkeypatch.setattr(p2_image_smoke.config, "billing_problems", lambda *a, **k: [])
+    monkeypatch.setattr(p2_image_smoke.winproc, "run", _fake_run)
+
+    class _BlindDriver:
+        def __init__(self, launch: Any, *, config: Any, emit: Any, **_k: object) -> None:
+            self._launch = launch
+            self._vault = config.vault
+            self._emit = emit
+
+        async def open(self) -> None:
+            project = catalog.project_dir(cfg.claude_home, self._vault)
+            project.mkdir(parents=True, exist_ok=True)
+            _write(
+                project / f"{self._launch.session_id}.jsonl",
+                [_user_entry([_image_block(PNG)])],
+            )
+
+        async def send(self, _turn: object) -> None:
+            self._emit(events.TextDone(block_id="b1", text="I see no image."))
+            self._emit(events.TurnDone(status="success", usage=events.Usage()))
+
+        def respond(self, *_a: object, **_k: object) -> bool:
+            return True
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(p2_image_smoke, "ClaudeDriver", _BlindDriver)
+
+    assert asyncio.run(p2_image_smoke.main()) == 1
+    line = json.loads(capsys.readouterr().out.strip())
+    assert line["terminal"] == "success"
+    assert line["left_red_right_blue"] is False

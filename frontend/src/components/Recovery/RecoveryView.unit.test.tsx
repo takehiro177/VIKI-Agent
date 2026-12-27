@@ -1,6 +1,3 @@
-/**
- * Tests for `RecoveryView`.
- */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { createShellStore } from "../../state/shell";

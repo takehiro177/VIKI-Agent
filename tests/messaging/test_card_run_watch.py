@@ -185,9 +185,6 @@ def spy_set_live(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     return calls
 
 
-# --- ends, settles and reopens
-
-
 async def test_a_task_run_ends_at_once_when_its_session_is_quiet_after_a_turn(
     store: SessionStore,
 ) -> None:
@@ -341,7 +338,7 @@ async def test_tracking_a_run_held_as_live_again_changes_nothing(store: SessionS
     watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="thread")
     feed(watch, session, "turn.started", "turn.done")
     settle = timer(watch, session)
-    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="thread")  # a replay
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="thread")
     assert notes.calls == [WORKSPACE]
     assert timer(watch, session) is settle and not settle.cancelled()
     await notes.until(2)
@@ -448,9 +445,6 @@ async def test_the_background_count_holds_across_session_started(store: SessionS
     assert row(store, run_id) == ENDED
 
 
-# --- claims
-
-
 async def test_a_claim_that_never_turns_ends(store: SessionStore) -> None:
     run_id, session = seed(store, kind="check")
     watch, notes = make(store, claim_start_s=TINY_S)
@@ -499,9 +493,6 @@ async def test_a_claimed_task_run_whose_session_turns_in_time_ends_with_its_turn
     assert row(store, run_id) == ENDED
 
 
-# --- routine bindings
-
-
 async def test_a_routine_binding_waits_for_its_sessions_first_turn(store: SessionStore) -> None:
     profile_id, workspace_id = add_bot(store)
     session = _id()
@@ -543,12 +534,9 @@ async def test_pending_bindings_keep_the_newest_and_go_with_their_session(
     sessions = [_id() for _ in range(MAX_PENDING + 1)]
     for session in sessions:
         watch.pend(session, WORKSPACE, _id(), REF)
-    assert list(watch._pending) == sessions[1:]  # the oldest made room
+    assert list(watch._pending) == sessions[1:]
     feed(watch, sessions[1], "session.closed")
     assert list(watch._pending) == sessions[2:]
-
-
-# --- sessions the watch had forgotten
 
 
 async def test_a_session_continued_after_its_close_reopens_its_run_and_is_watched(
@@ -557,10 +545,10 @@ async def test_a_session_continued_after_its_close_reopens_its_run_and_is_watche
     run_id, session = seed(store)
     watch, notes = make(store)
     watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
-    feed(watch, session, "turn.started", "session.closed")  # its window went away mid-turn
+    feed(watch, session, "turn.started", "session.closed")
     await drained(watch)
     assert row(store, run_id) == ENDED and session not in watch._sessions
-    feed(watch, session, "turn.started")  # the owner opens that chat again and goes on
+    feed(watch, session, "turn.started")
     await drained(watch)
     assert row(store, run_id) == LIVE and notes.calls == [WORKSPACE] * 3
     feed(watch, session, "turn.done")
@@ -572,10 +560,10 @@ async def test_a_session_continued_after_a_restart_reopens_its_run_and_is_watche
     store: SessionStore,
 ) -> None:
     run_id, session = seed(store, kind="task")
-    watch, notes = make(store)  # the next app start's watch
+    watch, notes = make(store)
     await watch.reconcile()
     assert row(store, run_id) == ENDED and notes.calls == [WORKSPACE]
-    feed(watch, session, "turn.started")  # the owner goes on in that task chat
+    feed(watch, session, "turn.started")
     await drained(watch)
     assert row(store, run_id) == LIVE and notes.calls == [WORKSPACE] * 2
     feed(watch, session, "turn.done")
@@ -610,7 +598,7 @@ async def test_a_continued_session_whose_card_another_run_holds_stays_ended(
     watch, notes = make(store)
     feed(watch, session, "turn.started", "turn.done", "turn.started")
     await drained(watch)
-    assert calls == [True]  # one reopen asked and refused, not one per turn
+    assert calls == [True]
     assert row(store, run_id) == ENDED and row(store, holder) == LIVE and notes.calls == []
 
 
@@ -635,15 +623,12 @@ async def test_an_unbound_session_is_looked_up_once_per_fold(
     assert looked == [session, session] and notes.calls == []
 
 
-# --- bounds, start and shutdown
-
-
 async def test_the_closed_sessions_remembered_keep_the_newest(store: SessionStore) -> None:
     watch, _ = make(store)
     sessions = [_id() for _ in range(MAX_FOLDS + 1)]
     for session in sessions:
         feed(watch, session, "session.closed")
-    assert list(watch._gone) == sessions[1:]  # the oldest made room
+    assert list(watch._gone) == sessions[1:]
     feed(watch, sessions[1], "turn.started")  # that chat runs again, so it is not closed now
     await drained(watch)
     assert list(watch._gone) == sessions[2:]
@@ -790,9 +775,6 @@ async def test_close_lets_a_write_in_its_store_call_finish_without_its_notify(
     assert row(store, run_id) == ENDED and notes.calls == [WORKSPACE]
 
 
-# --- failures are logged, never raised
-
-
 async def test_a_failed_write_is_logged_and_leaves_the_row(
     store: SessionStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -840,8 +822,6 @@ def test_observe_logs_instead_of_raising(
         feed(watch, session, "turn.done")  # its end needs a running event loop; none runs here
     assert caplog.text.count("card run watch failed") == 3
 
-
-# --- one writer: a card session's process closes before its run's end is written (D-1)
 
 CODE = str(uuid.uuid4())
 
@@ -997,6 +977,41 @@ async def test_a_before_end_that_outlasts_its_wait_runs_on_to_its_end(
     await watch.close()
 
 
+async def test_a_run_end_is_handed_on_again_once_a_slow_before_end_is_through(
+    store: SessionStore,
+) -> None:
+    """The server's release of the card is refused while the session still closes, so the run's
+    end is handed on a second time after that close; a close in time hands it on once."""
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id, gated=True)
+    handed: list[tuple[str, bool]] = []
+    again = asyncio.Event()
+
+    async def after_end(ended: str) -> None:
+        handed.append((ended, hook.finished.is_set()))
+        if len(handed) == 2:
+            again.set()
+
+    watch = CardRunWatch(
+        store,
+        notify=Notes(),
+        now=lambda: STAMP,
+        before_end=hook,
+        before_end_s=TINY_S,
+        after_end=after_end,
+    )
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "turn.done")
+    await drained(watch)
+    assert handed == [(run_id, False)]
+    hook.release.set()
+    async with asyncio.timeout(HANG_GUARD_S):
+        await again.wait()
+    assert handed == [(run_id, False), (run_id, True)]
+    await watch.close()
+
+
 async def test_close_gives_a_running_before_end_its_bound_then_cancels_it(
     store: SessionStore,
 ) -> None:
@@ -1078,7 +1093,7 @@ async def test_a_turn_started_during_the_copy_lookup_skips_before_end(
     watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
     feed(watch, session, "turn.started", "turn.done")
     assert await asyncio.to_thread(looking.wait, HANG_GUARD_S)
-    feed(watch, session, "turn.started")  # the owner's next message
+    feed(watch, session, "turn.started")
     go_on.set()
     await drained(watch)
     assert hook.calls == []

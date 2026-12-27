@@ -8,7 +8,7 @@ gone). `history_view` takes one `catalog.history` page.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, Protocol, TypedDict
 
 from viki_agent.events import TextDone, UserMessage
 
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 MAX_READ_MESSAGES = 20
 MAX_READ_CHARS = 4000
+MAX_LAST_REPLY_CHARS = 32_000  # the newest assistant message, a finished worker's whole report
 
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
@@ -40,12 +41,17 @@ class WorkerRow(Protocol):
 
 
 class ActorState(Protocol):
-    """What a live `SessionActor` exposes: `busy` (a turn runs) and `waiting` (a card waits)."""
+    """What a `SessionActor` exposes: `live` (it has a process), `busy` (a turn runs), `waiting`
+    (a card waits) and `agents` (how many work on in the background)."""
 
+    @property
+    def live(self) -> bool: ...
     @property
     def busy(self) -> bool: ...
     @property
     def waiting(self) -> bool: ...
+    @property
+    def agents(self) -> int: ...
 
 
 class RowView(TypedDict):
@@ -61,6 +67,7 @@ class RowView(TypedDict):
 class Message(TypedDict):
     role: Literal["user", "assistant"]
     text: str
+    truncated: NotRequired[bool]  # True on a text that was cut, else left out
 
 
 class HistoryView(TypedDict):
@@ -68,18 +75,27 @@ class HistoryView(TypedDict):
     messages: list[Message]
 
 
-def row_view(row: WorkerRow, actor_state: ActorState | None, tree: WorktreeView | None) -> RowView:
+def row_view(
+    row: WorkerRow,
+    actor_state: ActorState | None,
+    tree: WorktreeView | None,
+    *,
+    sending: bool = False,
+) -> RowView:
     """One row for the agent surface. An ended row is `ended` with its `ended_by`; an open row
-    is `needs_you` (the actor waits on a card), `working` (a turn runs), `idle`, or `closed`
-    when no actor is held."""
+    is `needs_you` (the actor waits on a card), `working` (a message is on its way, which may
+    first start the process, a turn runs, or agents it started still work), `closed` when no
+    process runs, or `idle`. A background command alone is idle: a dev server never ends."""
     state: WorkerState
     if row.ended_at is not None:
         state = "ended"
-    elif actor_state is None:
-        state = "closed"
-    elif actor_state.waiting:
+    elif actor_state is not None and actor_state.waiting:
         state = "needs_you"
-    elif actor_state.busy:
+    elif sending:
+        state = "working"
+    elif actor_state is None or not actor_state.live:
+        state = "closed"
+    elif actor_state.busy or actor_state.agents > 0:
         state = "working"
     else:
         state = "idle"
@@ -94,19 +110,29 @@ def row_view(row: WorkerRow, actor_state: ActorState | None, tree: WorktreeView 
     }
 
 
-def _cut(text: str) -> str:
-    """At most MAX_READ_CHARS characters (a cut counts code points, so a pair or a multibyte
+def _message(role: Literal["user", "assistant"], text: str, limit: int) -> Message:
+    """At most `limit` characters of `text` (a cut counts code points, so a pair or a multibyte
     character is kept whole), with any lone surrogate replaced so the text encodes."""
-    return _LONE_SURROGATE.sub("�", text[:MAX_READ_CHARS])
+    message: Message = {"role": role, "text": _LONE_SURROGATE.sub("�", text[:limit])}
+    if len(text) > limit:
+        message["truncated"] = True
+    return message
 
 
 def history_view(page: HistoryPage) -> HistoryView:
     """The newest MAX_READ_MESSAGES user and assistant texts of `page`, oldest first, with the
-    page's own status."""
-    messages: list[Message] = []
-    for event in page.events:
-        if isinstance(event, UserMessage):
-            messages.append({"role": "user", "text": _cut(event.text)})
-        elif isinstance(event, TextDone):
-            messages.append({"role": "assistant", "text": _cut(event.text)})
-    return {"status": page.status, "messages": messages[-MAX_READ_MESSAGES:]}
+    page's own status. The newest assistant text has the larger limit."""
+    texts = [event for event in page.events if isinstance(event, UserMessage | TextDone)]
+    texts = texts[-MAX_READ_MESSAGES:]
+    last = next((event for event in reversed(texts) if isinstance(event, TextDone)), None)
+    return {
+        "status": page.status,
+        "messages": [
+            _message(
+                "user" if isinstance(event, UserMessage) else "assistant",
+                event.text,
+                MAX_LAST_REPLY_CHARS if event is last else MAX_READ_CHARS,
+            )
+            for event in texts
+        ],
+    }

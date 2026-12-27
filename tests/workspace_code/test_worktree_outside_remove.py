@@ -23,6 +23,7 @@ from tests.workspace_code.test_outside_adopt import EVERY, Case, _case
 from tests.workspace_code.test_worktree_sweep import Prs
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
 from viki_agent import winproc
@@ -47,9 +48,9 @@ async def _remove(
     unlock: bool = False,
 ) -> OutsideRemoval:
     """`ignored_count` is the count the owner's list showed; None, the default, is a list that
-    did not read it."""
+    did not read it. Waits for the removed folder to be deleted too."""
     workspace = case.workspaces.get(case.workspace_id, kind="code")
-    return await case.service.remove_outside(
+    removal = await case.service.remove_outside(
         case.workspace_id,
         workspace.policy_revision,
         workspace.root.physical_id,
@@ -58,6 +59,8 @@ async def _remove(
         ignored_count=ignored_count,
         unlock=unlock,
     )
+    await deleted(case.service)
+    return removal
 
 
 def _head(case: Case, path: Path | str) -> str:
@@ -113,9 +116,6 @@ async def _refused(case: Case, path: Path | str, **kwargs: object) -> str:
     return refused.value.code
 
 
-# --- remove -------------------------------------------------------------------------------------
-
-
 def _commit_here(tree: Path, text: str = "pushed\n") -> str:
     """A commit on the tree's branch that no base holds; answers its id."""
     (tree / "a.txt").write_text(text, encoding="utf-8")
@@ -151,12 +151,12 @@ async def test_a_proven_tree_is_removed_with_a_branch_a_remote_holds(tmp_path: P
     assert removal.as_json() == {"outcome": "removed", "reason": None, "ignored_count": 0}
     assert not tree.exists() and not _listed(case, tree)
     assert _branch(case, "feat/one") == ""  # compare-and-delete, though a remote has the branch
-    assert _remote(case) == tip  # never a remote-tracking ref touched
+    assert _remote(case) == tip
     assert _archives(case) == []
     [row] = case.rows()
     assert (row["state"], row["path"], row["branch"]) == ("removed", str(tree), "feat/one")
     assert case.detail(row["worktree_id"])["origin"] == "adopted"
-    assert not list(case.home.glob(".trash-*"))  # the renamed folder was deleted after the lease
+    assert not list(case.home.glob(".trash-*"))
 
 
 async def test_a_clean_tree_whose_branch_only_names_merged_work_loses_it(tmp_path: Path) -> None:
@@ -304,9 +304,13 @@ async def test_the_pr_index_is_fetched_once_before_the_lease_never_under_it(
     assert held_at_fetch == [0] and leases["taken"] == 1
 
 
-async def test_a_dirty_tree_is_archived_restorably_and_keeps_its_branch(tmp_path: Path) -> None:
+@pytest.mark.parametrize("folder", ["home", "elsewhere"])
+async def test_a_dirty_tree_is_archived_restorably_and_keeps_its_branch(
+    tmp_path: Path, folder: str
+) -> None:
+    """Also outside the home, where a tree can be removed but not adopted."""
     case = _case(tmp_path)
-    tree = case.tree()
+    tree = case.tree(parent=None if folder == "home" else tmp_path / "elsewhere")
     tip = _branch(case, "feat/one")
     (tree / "a.txt").write_text("edited\n", encoding="utf-8")
     (tree / "new.txt").write_text("untracked\n", encoding="utf-8")
@@ -327,6 +331,26 @@ async def test_a_dirty_tree_is_archived_restorably_and_keeps_its_branch(tmp_path
     assert restored.state == "ready" and Path(restored.path) == tree
     assert (tree / "a.txt").read_text(encoding="utf-8") == "edited\n"
     assert (tree / "new.txt").read_text(encoding="utf-8") == "untracked\n"
+
+
+async def test_a_removed_tree_is_not_restored_into_a_folder_registered_since(
+    tmp_path: Path,
+) -> None:
+    case = _case(tmp_path)
+    tree = case.tree(parent=tmp_path / "elsewhere")
+    (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+    assert await _remove(case, tree) == ARCHIVED
+    [row] = case.rows()
+    case.register(tmp_path / "elsewhere", kind="vault")
+    workspace = case.workspaces.get(case.workspace_id, kind="code")
+
+    with pytest.raises(WorktreeError) as refused:
+        await case.service.restore(
+            row["worktree_id"], workspace.policy_revision, workspace.root.physical_id
+        )
+
+    assert refused.value.code == "denied_location"
+    assert not tree.exists() and _archives(case) == [row["worktree_id"]]
 
 
 async def test_commits_only_this_tree_has_are_archived_with_the_branch(tmp_path: Path) -> None:
@@ -378,7 +402,7 @@ async def test_an_archived_tree_counts_the_ignored_entries_its_archive_lacks(
         row["worktree_id"], workspace.policy_revision, workspace.root.physical_id
     )
     assert (tree / "a.txt").read_text(encoding="utf-8") == "edited\n"
-    assert not (tree / "docs" / "work" / "plan.md").exists()  # what the count warned of
+    assert not (tree / "docs" / "work" / "plan.md").exists()
 
 
 async def test_an_ignored_entry_written_after_the_listing_keeps_the_tree_as_changed(
@@ -415,7 +439,7 @@ async def test_a_removal_takes_no_name_an_adopt_would_want(tmp_path: Path) -> No
 
     [row] = case.rows()
     assert case.detail(row["worktree_id"])["name"] == f"outside-{row['worktree_id'][:8]}"
-    assert not case.store.worktree_name_used(case.workspace_id, "login")
+    assert not case.store.worktree_name_used(case.workspace_id, "login", "")
     adopted = await case.adopt(case.tree("t1", "other/login"))
     assert case.detail(adopted.worktree_id)["name"] == "login"
 
@@ -461,9 +485,6 @@ async def test_a_tree_on_another_branch_than_listed_is_kept_as_changed(
     assert tree.is_dir() and case.rows() == []
 
 
-# --- locks --------------------------------------------------------------------------------------
-
-
 async def test_a_locked_tree_is_kept_without_unlock_and_removed_with_it(tmp_path: Path) -> None:
     case = _case(tmp_path)
     tree = case.tree()
@@ -490,9 +511,6 @@ async def test_an_unlocked_tree_that_is_kept_is_locked_again(tmp_path: Path) -> 
     _git(case.root, "worktree", "lock", str(bare))
     assert await _remove(case, bare, unlock=True) == OutsideRemoval("kept", "unknown")
     assert _lock_reason(case, bare) == ""
-
-
-# --- refusals, before anything is written --------------------------------------------------------
 
 
 async def test_holds_base_refuses_before_write(tmp_path: Path) -> None:
@@ -650,9 +668,6 @@ async def test_a_folder_holding_another_repository_at_a_listed_path_is_kept(
     assert _listed(case, tree) and case.rows() == []
 
 
-# --- in use -------------------------------------------------------------------------------------
-
-
 async def test_a_process_inside_keeps_the_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -671,9 +686,6 @@ async def test_an_open_file_inside_keeps_the_tree_on_windows(tmp_path: Path) -> 
         assert await _remove(case, tree) == OutsideRemoval("kept", "in_use")
     assert tree.is_dir() and _listed(case, tree) and case.rows() == []
     assert not list(case.home.glob(".trash-*"))
-
-
-# --- a kept removal is never a chat root ----------------------------------------------------------
 
 
 async def test_kept_removal_leaves_no_chat_root(
@@ -717,7 +729,7 @@ async def test_a_removal_kept_after_its_archive_leaves_an_outside_tree_again(
 
     assert case.rows() == [] and _archives(case) == []
     assert tree.is_dir() and _listed(case, tree) and _lock_reason(case, tree) == "on a stick"
-    assert await _remove(case, tree, unlock=True) == ARCHIVED  # not `already_managed`
+    assert await _remove(case, tree, unlock=True) == ARCHIVED
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses the rename of an open tree")
@@ -757,7 +769,7 @@ async def test_recovery_settles_a_removal_renamed_aside_with_an_archive_and_keep
     """Changed on purpose in 0.3.0: a removal cut short after its archive was saved and its tree
     renamed aside (or gone) has its work in the archive, so the launch unregisters the path and
     settles the row `removed`, its archive listed for restore. An adopted tree still in place
-    stays `kept`."""
+    is `ready` again."""
     case = _case(tmp_path, real=False)
     aside = case.tree("t0", "feat/a")
     gone = case.tree("t2", "feat/c")
@@ -775,12 +787,11 @@ async def test_recovery_settles_a_removal_renamed_aside_with_an_archive_and_keep
         row = case.store.get_worktree(removed)
         assert row is not None and row["state"] == "removed"
     row = case.store.get_worktree(adopted.worktree_id)
-    assert row is not None and row["state"] == "kept"
+    assert row is not None and row["state"] == "ready"
     assert sorted(_archives(case)) == sorted(archived)
     listed = case.service.archives(case.workspace_id)
     assert sorted(found.worktree_id for found in listed) == sorted(archived)
     assert not _listed(case, aside) and not _listed(case, gone)
-    # Recovery deletes no tree: the renamed one is still there, and the adopted one still listed.
     assert (aside.parent / f".trash-{archived[0]}").is_dir()
     assert _listed(case, Path(adopted.path))
 
@@ -792,14 +803,32 @@ async def test_recovery_drops_the_archive_of_a_removal_cut_short_with_its_tree_i
     tree = case.tree("t0", "feat/a")
     (tree / "a.txt").write_text("edited\n", encoding="utf-8")
     worktree_id = _removal_row(case, tree)
-    _git(case.root, "update-ref", worktree_archive.PREFIX + worktree_id, "HEAD")
+    _save(case, tree, worktree_id)
 
     await case.service.recover()
 
     # Cut short after the archive was saved, nothing renamed: as a kept removal leaves it.
     assert case.store.get_worktree(worktree_id) is None and _archives(case) == []
     assert (tree / "a.txt").read_text(encoding="utf-8") == "edited\n" and _listed(case, tree)
-    assert await _remove(case, tree) == ARCHIVED  # an outside tree again, not stuck `kept`
+    assert await _remove(case, tree) == ARCHIVED
+
+
+async def test_recovery_keeps_an_archive_that_holds_work_its_outside_tree_does_not(
+    tmp_path: Path,
+) -> None:
+    """As a Remove cut short leaves the half-restored tree of an earlier outside removal."""
+    case = _case(tmp_path, real=False)
+    tree = case.tree("t0", "feat/a")
+    (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+    worktree_id = _removal_row(case, tree)
+    _save(case, tree, worktree_id)
+    (tree / "a.txt").unlink()
+
+    await case.service.recover()
+
+    row = case.store.get_worktree(worktree_id)
+    assert row is not None and row["state"] == "kept"
+    assert _archives(case) == [worktree_id]
 
 
 async def test_recovery_keeps_an_archive_whose_ref_moved_since_it_was_listed(
@@ -809,7 +838,7 @@ async def test_recovery_keeps_an_archive_whose_ref_moved_since_it_was_listed(
     tree = case.tree("t0", "feat/a")
     worktree_id = _removal_row(case, tree)
     ref = worktree_archive.PREFIX + worktree_id
-    _git(case.root, "update-ref", ref, "HEAD")
+    _save(case, tree, worktree_id)
     real = worktree_archive.list_archives
 
     def then_moved(git: Any, code_root: Path) -> list[worktree_archive.Archive]:
@@ -825,6 +854,12 @@ async def test_recovery_keeps_an_archive_whose_ref_moved_since_it_was_listed(
     row = case.store.get_worktree(worktree_id)
     assert row is not None and row["state"] == "kept"  # compare-and-delete refused: it stays
     assert _archives(case) == [worktree_id]
+
+
+def _save(case: Case, tree: Path, worktree_id: str) -> None:
+    git = case.service._git
+    snap = worktree_archive.snapshot(git, tree)
+    worktree_archive.save(git, case.root, worktree_id, snap, branch=None)
 
 
 def _removal_row(case: Case, tree: Path) -> str:
@@ -889,9 +924,6 @@ def test_insert_removal_takes_only_a_removing_adopted_row(tmp_path: Path) -> Non
         )
     assert held.value.code == "invalid_input"  # the path
     assert [row["state"] for row in case.store.worktrees_in_states(EVERY)] == ["removing"]
-
-
-# --- forget -------------------------------------------------------------------------------------
 
 
 async def test_forget_unregisters_a_gone_folder_and_keeps_its_branch(tmp_path: Path) -> None:
@@ -960,9 +992,6 @@ async def test_forget_keeps_a_record_git_does_not_call_prunable(
 
     assert await _remove(case, tree, head=head) == OutsideRemoval("kept", "changed")
     assert _listed(case, tree)
-
-
-# --- Git in an adopted tree runs pinned ---------------------------------------------------------
 
 
 def _plant_pointer(case: Case, tree: Path) -> Path:
@@ -1050,9 +1079,6 @@ async def test_the_restore_of_an_adopted_tree_runs_git_there_pinned(
     assert restored.state == "ready"
     assert (tree / "a.txt").read_text(encoding="utf-8") == "edited\n"
     assert inside and all(any(a.startswith("--git-dir=") for a in args) for args in inside)
-
-
-# --- one at a time ------------------------------------------------------------------------------
 
 
 async def test_two_removals_of_one_path_admit_one(tmp_path: Path) -> None:

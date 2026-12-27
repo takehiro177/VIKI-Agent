@@ -761,7 +761,7 @@ def _plain_card_app(tmp_path: Path) -> tuple[Built, str]:
 def test_a_chat_created_bots_first_vault_card_waits_for_the_owners_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self, **_: False)
+    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self, *_, **__: False)
     monkeypatch.setattr(ProfileLaunchService, "launch_check", lambda *args, **kwargs: None)
     built, vault_id = _plain_card_app(tmp_path)
     profile_id = str(uuid.uuid4())

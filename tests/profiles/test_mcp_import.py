@@ -236,6 +236,12 @@ def test_a_server_that_needs_a_key_is_refused(text: str) -> None:
         "npx -y @acme/mcp ACCESS_TOKEN=abc",
         "npx -y @acme/mcp CLIENT_SECRET=abc",
         '{"mcpServers":{"acme":{"command":"npx","args":["-y","@acme/mcp","--api-key","abc"]}}}',
+        "BRAVE_API_KEY=abc npx -y @acme/mcp",
+        'BRAVE_API_KEY="abc" npx -y @acme/mcp',
+        "'BRAVE_API_KEY=abc def' npx -y @acme/mcp",
+        "DEBUG=abc LEVEL=2 npx -y @acme/mcp",
+        "claude mcp add brave -- BRAVE_API_KEY=abc npx -y @acme/mcp",
+        '{"mcpServers":{"acme":{"command":"API_KEY=abc","args":["npx"]}}}',
     ],
 )
 def test_a_key_passed_as_a_named_argument_is_refused(text: str) -> None:
@@ -574,3 +580,15 @@ def test_parse_requires_token_and_origin(tmp_path: Path, headers: dict, status: 
         )
         assert response.status_code == status
         assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "C:/tools/a=b/server.exe --stdio",
+        "./run=1 --stdio",
+        "npx -y @acme/mcp https://example.com/a=b",
+    ],
+)
+def test_an_equals_sign_that_is_not_an_assignment_stays(text: str) -> None:
+    parse_source(text, [])

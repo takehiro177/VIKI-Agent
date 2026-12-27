@@ -14,6 +14,7 @@ import ast
 import json
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 TESTS = Path(__file__).parent
@@ -63,27 +64,18 @@ ALLOWED: dict[str, str] = {
 }
 
 
-def network_imports(source: str) -> set[str]:
-    """The `NETWORK_MODULES` entries `source` imports, at any depth.
-
-    Matches `ast.Import` names, level-0 (absolute) `ast.ImportFrom` modules, and the literal
-    first argument of `importlib.import_module`, `import_module` and `__import__` calls, when
-    it equals, or is a dotted submodule of (`m + "."`), one of `NETWORK_MODULES`. A module name
-    built at run time is not seen.
-    """
-    tree = ast.parse(source)
-    found: set[str] = set()
-    for node in ast.walk(tree):
+def _imports(source: str) -> Iterator[str]:
+    """Absolute imports at any depth, including dynamic imports with literal names."""
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                found |= _matching_modules(alias.name)
+                yield alias.name
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            found |= _matching_modules(node.module)
+            yield node.module
         elif isinstance(node, ast.Call) and _is_dynamic_import(node.func) and node.args:
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                found |= _matching_modules(first.value)
-    return found
+                yield first.value
 
 
 def _is_dynamic_import(func: ast.expr) -> bool:
@@ -92,11 +84,31 @@ def _is_dynamic_import(func: ast.expr) -> bool:
     return isinstance(func, ast.Name) and func.id in {"import_module", "__import__"}
 
 
-def _matching_modules(module: str) -> set[str]:
-    return {m for m in NETWORK_MODULES if module == m or module.startswith(m + ".")}
+def network_imports(source: str) -> set[str]:
+    return {
+        m
+        for module in _imports(source)
+        for m in NETWORK_MODULES
+        if module == m or module.startswith(m + ".")
+    }
 
 
-# --- the modules that import a network client are exactly the ALLOWED ones -----------------
+def test_runtime_imports_stay_in_their_modules() -> None:
+    allowed = {
+        "PIL": "viki_agent/media/media_worker.py",
+        "cryptography": "viki_agent/protection.py",
+    }
+    for path in SRC.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if not any(name in source for name in (*allowed, "nuitka")):
+            continue
+        for module in _imports(source):
+            package = module.partition(".")[0]
+            assert package != "nuitka", f"{path}: run Nuitka from scripts/compile.py"
+            if package in allowed:
+                assert path.relative_to(SRC).as_posix() == allowed[package], (
+                    f"{path}: use {package} in {allowed[package]}"
+                )
 
 
 def _src_network_hits() -> dict[str, set[str]]:
@@ -143,8 +155,6 @@ importlib.import_module("json")
 def test_network_imports_detects_a_planted_dynamic_import() -> None:
     assert network_imports(_PLANTED_DYNAMIC_SOURCE) == {"httpx2", "aiohttp", "requests"}
 
-
-# --- hosts reached through the shared HTTPS boundary, and reuse outside its package ---------
 
 # Every module that subclasses or constructs `FixedJsonHttp` (mattermost_http.py's fixed-host
 # HTTPS client), with the host it reaches and the `DATA_FLOWS` label that tells the user. A host
@@ -320,8 +330,6 @@ def test_the_boundary_checks_detect_planted_reuse() -> None:
     )
 
 
-# --- the desktop window has no network module or updater -----------------------------------
-
 # Node's network built-ins, banned with or without the `node:` prefix: Node resolves a bare
 # "http" to the same module as "node:http".
 _DESKTOP_BANNED_BUILTINS = ("http", "https", "http2", "net", "tls", "dgram")
@@ -439,8 +447,6 @@ def test_publish_paths_detects_a_planted_nested_publish() -> None:
     ]
     assert publish_paths({"publish": None}, "build") == ["build.publish"]
 
-
-# --- product text never calls VIKI Agent a "companion" -------------------------------------
 
 _TEXT_SUFFIXES = {".md", ".html", ".ts", ".tsx", ".css", ".py", ".mjs", ".json"}
 _COMPANION = re.compile("companion", re.IGNORECASE)

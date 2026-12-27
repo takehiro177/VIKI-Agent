@@ -69,7 +69,6 @@ const importable: ReadOnlyConversationArchive = {
 const importableJson = exportConversationArchive(importable);
 const dummyAssets: AssetsApi = { upload: vi.fn(), read: vi.fn() };
 
-/** A fake ChatArchivesApi whose `list` answers "ok" or "fail" in the given call order. */
 function fakeArchivesApi(listBehavior: readonly ("ok" | "fail")[]) {
   const saves: string[] = [];
   const gets: string[] = [];
@@ -196,7 +195,7 @@ test("saved copies show local time and keep an unreadable stamp as text", async 
   ];
   render(<ArchiveTools onImport={vi.fn()} api={api} assets={dummyAssets} />);
   fireEvent.click(await screen.findByText("Saved copies (2)"));
-  const local = new Intl.DateTimeFormat(undefined, {
+  const local = new Intl.DateTimeFormat("en-US", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(stamp));
@@ -297,4 +296,12 @@ test("the saved list reads Saved copies and Remove from the app, and holds no ar
 test("ArchivePreview reads Read-only copy · no session is started", () => {
   render(<ArchivePreview archive={archive} onOpenUrl={vi.fn()} />);
   expect(screen.getByText("Read-only copy · no session is started")).toBeTruthy();
+});
+
+test("a selection too long to import again says so before it is exported", () => {
+  const { api } = fakeArchivesApi(["ok"]);
+  const turns = Array.from({ length: 1001 }, () => archive.turns[0]).flatMap((turn) => turn ?? []);
+  const long = { ...archive, turns };
+  render(<ArchiveTools archive={long} onImport={vi.fn()} api={api} assets={dummyAssets} />);
+  screen.getByText(/more than 1,000 messages, so its JSON file cannot be imported here again/);
 });

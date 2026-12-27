@@ -19,8 +19,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// ---- fixtures ----------------------------------------------------------------------------
-
 function identity(name: string): ProfileIdentityV1 {
   return { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" };
 }
@@ -86,7 +84,6 @@ function buildStore(overrides: Partial<BotThreadStore> = {}): BotThreadStore {
   return {
     toggle: vi.fn(),
     create: vi.fn(),
-    select: vi.fn(),
     reload: vi.fn(),
     send: vi.fn(),
     steer: vi.fn(),
@@ -123,7 +120,6 @@ async function renderThread(
     store,
     snapshot: {
       threads: opts.threads ?? [thread],
-      selectedId: thread.id,
       busy: opts.busy ?? false,
       loading: opts.loading ?? false,
       error: opts.error ?? null,
@@ -149,8 +145,6 @@ async function renderThread(
   return { store, props, ...view };
 }
 
-// ---- the composer ------------------------------------------------------------------------
-
 test("the recipient is named To, defaults to the first enabled Bot, sends with it and attached files, and caps the box at 8000", async () => {
   const files = [attachment()];
   const thread = baseThread({
@@ -163,7 +157,29 @@ test("the recipient is named To, defaults to the first enabled Bot, sends with i
   expect(box.value).toBe("hello team");
   expect(box.getAttribute("maxlength")).toBe("8000");
   fireEvent.keyDown(box, { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "hello team", "chief", files);
+  expect(store.send).toHaveBeenCalledWith("thread", "hello team", "chief", files, "hello team");
+});
+
+test("an address typed in the text is for that message alone", async () => {
+  const thread = baseThread({
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
+    draft: "@Verifier review this",
+  });
+  const { store, props, rerender } = await renderThread(thread);
+  const box = () => screen.getByRole("textbox", { name: "Message the thread" });
+  fireEvent.keyDown(box(), { key: "Enter" });
+  expect(store.send).toHaveBeenLastCalledWith(
+    "thread",
+    "review this",
+    "verifier",
+    [],
+    "@Verifier review this",
+  );
+  await act(async () => {}); // the first send is answered
+  const next = { ...thread, draft: "carry on" };
+  rerender(<BotThreadPane {...props} snapshot={{ ...props.snapshot, threads: [next] }} />);
+  fireEvent.keyDown(box(), { key: "Enter" });
+  expect(store.send).toHaveBeenLastCalledWith("thread", "carry on", "chief", [], "carry on");
 });
 
 test.each([
@@ -239,6 +255,20 @@ test("Steer is disabled, with steerWait, when no Bot is steerable", async () => 
   });
   expect(screen.getByText(t("bots.thread.steerWait"))).toBeTruthy();
 });
+
+test.each([true, false])(
+  "a message over 8,000 characters says why it waits (running: %s)",
+  async (running) => {
+    const thread = baseThread({
+      draft: "x".repeat(8001),
+      ...(running ? { phase: "running" as const, activeMember: "chief" } : {}),
+    });
+    await renderThread(thread, { busy: running });
+    const box = screen.getByRole("textbox", { name: "Message the thread" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.getByText(t("bots.thread.tooLong"))).toBeTruthy();
+  },
+);
 
 test("Steer is disabled, with steerFiles, when files are attached", async () => {
   const thread = baseThread({
@@ -410,8 +440,6 @@ test("a thread switch mounts a fresh message box, so nothing in flight carries o
   rerender(<BotThreadPane {...props} threadId="b" />);
   expect(screen.getByRole("textbox", { name: "Message the thread" })).not.toBe(before);
 });
-
-// ---- progress notes and the running status line (P2) ------------------------------------------
 
 test("a finished Bot message posts the trimmed reply and keeps earlier text as a progress note", async () => {
   const doneTurn = turn("t1", {
@@ -629,8 +657,6 @@ test("a failed Bot turn with an error notice still renders through renderTurn", 
   expect(lastCall?.[0].blocks).toEqual([noticeBlock]);
 });
 
-// ---- the thread as a pane body (BotThreadPane) ---------------------------------------------
-
 function userMessage(id: string, text: string): ThreadMessage {
   return {
     id,
@@ -642,15 +668,15 @@ function userMessage(id: string, text: string): ThreadMessage {
   };
 }
 
-/** One thread pane. The store holds `threads`; `selectedId` is deliberately another thread so a
- * pane that read the store's selection instead of its own `threadId` would draw the wrong one. */
+/** One thread pane. The store holds `threads`, by default the pane's own and another. */
 async function renderPane(
   opts: {
     threadId?: string;
     front?: boolean;
     threads?: readonly TeamThread[];
     loadedFor?: string | null;
-    selectedId?: string | null;
+    unreadable?: number;
+    refused?: string;
     workspaceId?: string | null;
     error?: Key | null;
     busy?: boolean;
@@ -679,7 +705,8 @@ async function renderPane(
     store,
     snapshot: {
       threads: opts.threads ?? [mine, other],
-      selectedId: opts.selectedId === undefined ? "other" : opts.selectedId,
+      unreadable: opts.unreadable ?? 0,
+      refused: opts.refused ?? null,
       busy: opts.busy ?? false,
       loading: false,
       error: opts.error ?? null,
@@ -700,13 +727,13 @@ async function renderPane(
   return { store, props, onCloseTab, ...view };
 }
 
-test("the pane draws the log of its own thread, not the store's selected one, without a page heading", async () => {
+test("the pane draws the log of its own thread, not the other one, without a page heading", async () => {
   const { container } = await renderPane();
   const log = screen.getByRole("list", { name: t("bots.thread.log") });
   expect(log.textContent).toContain("text in my log");
   expect(log.textContent).not.toContain("text in the other log");
   expect(container.querySelector("h1, h2, .page-head")).toBeNull();
-  expect(screen.queryByRole("navigation", { name: t("bots.thread.list") })).toBeNull();
+  expect(screen.queryByRole("navigation")).toBeNull();
   expect(screen.queryByRole("complementary")).toBeNull();
 });
 
@@ -862,11 +889,65 @@ test.each(["loading", "unavailable"] as const)(
   },
 );
 
-test("a failed load shows its error instead of Loading thread forever", async () => {
-  await renderPane({ loadedFor: null, error: "bots.thread.loadError" });
+test("a failed load shows its error and Reload saved threads instead of Loading thread forever", async () => {
+  const { store } = await renderPane({
+    threads: [],
+    loadedFor: null,
+    error: "bots.thread.loadError",
+  });
   expect(screen.getByRole("alert").textContent).toBe(t("bots.thread.loadError"));
   expect(screen.queryByText(t("bots.thread.paneLoading"))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.reload") }));
+  expect(store.reload).toHaveBeenCalledTimes(1);
 });
+
+test("a thread that must be reloaded stays on screen with its unsent text and one Reload button", async () => {
+  const { store } = await renderPane({
+    threads: [
+      baseThread({
+        id: "mine",
+        draft: "keep me",
+        messages: [userMessage("m1", "text in my log")],
+        sourceStatus: "loading",
+      }),
+    ],
+    loadedFor: null,
+    error: "bots.thread.resetRequired",
+  });
+  expect(screen.getByRole("alert").textContent).toBe(t("bots.thread.resetRequired"));
+  expect(screen.getByText("text in my log")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: t("bots.thread.prompt") }).value,
+  ).toBe("keep me");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send to team" }).disabled).toBe(
+    true,
+  );
+  // Nothing is being read, so nothing says it is.
+  expect(screen.queryByText(t("bots.thread.loadingSources"))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.reload") }));
+  expect(store.reload).toHaveBeenCalledTimes(1);
+});
+
+test("a thread refused for the limit names the limit of the vault, and its tab can be closed", async () => {
+  const { onCloseTab } = await renderPane({ threadId: "over", refused: "over" });
+  expect(screen.getByText(/20 threads in each vault/)).toBeTruthy();
+  expect(screen.queryByText(t("bots.thread.paneMissing"))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("bots.thread.closeTab") }));
+  expect(onCloseTab).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["a thread", "mine", 2, "2 saved threads could not be read and are left out."],
+  ["a tab whose thread is missing", "gone", 1, "1 saved thread could not be read and is left out."],
+])(
+  "%s says how many saved threads could not be read",
+  async (_name, threadId, unreadable, words) => {
+    const { store } = await renderPane({ threadId, unreadable });
+    expect(screen.getByText(words, { exact: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("bots.thread.reload") }));
+    expect(store.reload).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a missing thread says it is not in this vault, and Close tab closes the tab", async () => {
   const { onCloseTab } = await renderPane({ threadId: "gone" });
@@ -889,17 +970,16 @@ test("a thread of another vault is not drawn", async () => {
   expect(onCloseTab).toHaveBeenCalledTimes(1);
 });
 
-test("the pane never calls show or select: the app decides which thread is shown", async () => {
+test("the pane never calls show: the app decides which thread is shown", async () => {
   const { store, rerender, props } = await renderPane({ front: false });
   rerender(<BotThreadPane {...props} front />);
   rerender(<BotThreadPane {...props} front={false} />);
   rerender(<BotThreadPane {...props} threadId="gone" />);
   fireEvent.click(screen.getByRole("button", { name: t("bots.thread.closeTab") }));
-  for (const name of ["show", "select"] as const)
-    expect(store[name as "select"]).not.toHaveBeenCalled();
+  expect(store.show).not.toHaveBeenCalled();
 });
 
-test("sending from the pane sends for its own thread even when the store selects another", async () => {
+test("sending from the pane sends for its own thread, not the other one", async () => {
   const files = [attachment()];
   const mine = baseThread({
     id: "mine",
@@ -908,13 +988,13 @@ test("sending from the pane sends for its own thread even when the store selects
     members: [member("chief", "Chief"), member("verifier", "Verifier")],
   });
   const other = baseThread({ id: "other", draft: "hello other" });
-  const { store } = await renderPane({ threads: [mine, other], selectedId: "other" });
+  const { store } = await renderPane({ threads: [mine, other] });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: t("bots.thread.prompt") });
   expect(box.value).toBe("hello mine");
   fireEvent.change(box, { target: { value: "edited" } });
   expect(store.edit).toHaveBeenCalledWith("mine", "edited");
   fireEvent.keyDown(box, { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("mine", "hello mine", "chief", files);
+  expect(store.send).toHaveBeenCalledWith("mine", "hello mine", "chief", files, "hello mine");
   for (const mock of [store.send, store.edit]) {
     for (const call of (mock as ReturnType<typeof vi.fn>).mock.calls)
       expect(call[0]).not.toBe("other");
@@ -938,8 +1018,6 @@ test("the pane steers and stops its own thread while it runs", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(store.stop).toHaveBeenCalledTimes(1);
 });
-
-// ---- the log follows the newest message (R1) -----------------------------------------------
 
 /** jsdom lays nothing out, so the log's box is a plain object a test changes by hand; `scrollTop`
  * is a real writable value, as in a browser. */
@@ -1172,8 +1250,6 @@ test("a list drawn anew starts at its latest message, not at the top with Jump t
   }
 });
 
-// ---- a thread with no message (R7)----------------------------------------------------------
-
 test("a front thread with no message says how to start, as plain text and not as a status", async () => {
   await renderPane({ threads: [baseThread({ id: "mine", title: "Mine" })] });
   const line = screen.getByText(t("bots.thread.empty"));
@@ -1232,14 +1308,20 @@ test("@ suggestions keep typing in the editor and route a selection to its membe
     />,
   );
   fireEvent.keyDown(box, { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "Review code", "verifier", []);
+  expect(store.send).toHaveBeenCalledWith("thread", "Review code", "verifier", [], "Review code");
 });
 
 test("a full address to the longer name sends just its message", async () => {
   const members = [member("dev", "Dev"), member("lead", "Dev Lead")];
   const { store } = await renderThread(baseThread({ members, draft: "@Dev Lead review this" }));
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "review this", "lead", []);
+  expect(store.send).toHaveBeenCalledWith(
+    "thread",
+    "review this",
+    "lead",
+    [],
+    "@Dev Lead review this",
+  );
 });
 
 test("picking a recipient clears an ambiguous address and keeps the message", async () => {
@@ -1258,14 +1340,14 @@ test("picking a recipient clears an ambiguous address and keeps the message", as
     />,
   );
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "review this", "two", []);
+  expect(store.send).toHaveBeenCalledWith("thread", "review this", "two", [], "review this");
 });
 
 test("a pasted @ address routes the message without the prefix, and an unknown Bot never falls through", async () => {
   const members = [member("chief", "Chief"), member("verifier", "Verifier")];
   const { store } = await renderThread(baseThread({ members, draft: "@Verifier verify" }));
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "verify", "verifier", []);
+  expect(store.send).toHaveBeenCalledWith("thread", "verify", "verifier", [], "@Verifier verify");
   cleanup();
   const unknown = await renderThread(baseThread({ members, draft: "@Unknown verify" }));
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
@@ -1293,7 +1375,7 @@ test.each(["@Chief needs help", "please ask @Chief"])(
     rerender(<BotThreadPane {...props} front snapshot={snapshot} />);
     expect(screen.getByRole("button", { name: "To @Verifier" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-    expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "verifier", []);
+    expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "verifier", [], draft);
   },
 );
 
@@ -1310,7 +1392,26 @@ test("a chosen short name cannot absorb the first word of the draft after switch
   rerender(<BotThreadPane {...props} front snapshot={snapshot} />);
   expect(screen.getByRole("button", { name: "To @Dev" })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "dev", []);
+  expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "dev", [], draft);
+});
+
+test("the picked Bot is still picked when the thread's tab was left and opened again", async () => {
+  const members = [member("chief", "Chief"), member("verifier", "Verifier")];
+  const thread = baseThread({ members, draft: "Check this" });
+  const { store, props, unmount } = await renderThread(thread);
+  fireEvent.click(screen.getByRole("button", { name: "To @Chief" }));
+  fireEvent.click(screen.getByRole("option", { name: "Verifier" }));
+  unmount();
+  render(<BotThreadPane {...props} />);
+  expect(screen.getByRole("button", { name: "To @Verifier" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(store.send).toHaveBeenCalledExactlyOnceWith(
+    "thread",
+    "Check this",
+    "verifier",
+    [],
+    "Check this",
+  );
 });
 
 test("@ shows available Bots and adds a new participant only on explicit selection", async () => {
@@ -1345,5 +1446,16 @@ test("@ shows available Bots and adds a new participant only on explicit selecti
     />,
   );
   fireEvent.click(send);
-  expect(store.send).toHaveBeenCalledWith("thread", "sketch an outline", "writer", []);
+  expect(store.send).toHaveBeenCalledWith(
+    "thread",
+    "sketch an outline",
+    "writer",
+    [],
+    "sketch an outline",
+  );
+});
+
+test("the thread shows the line about files its message box closed on", async () => {
+  await renderThread(baseThread({ leftNote: "“a.png” was not attached." }));
+  expect(screen.getByText("“a.png” was not attached.")).toBeTruthy();
 });

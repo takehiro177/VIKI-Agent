@@ -30,12 +30,10 @@ import { type Server, startServer } from "../../server";
 import { newSidebarSession } from "../../sidebar-navigation";
 
 const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
-/** The start of the fixture's reply. */
 const REPLY = "Prime directive";
 const LIMIT_TOAST = "Up to 8 sessions can run at once";
 
 let server: Server | undefined;
-/** The running server; a test that reads it before the start fails here. */
 function running(): Server {
   if (!server) throw new Error("the e2e server is not running");
   return server;
@@ -96,7 +94,6 @@ async function openApp(): Promise<Page> {
   return page;
 }
 
-/** Send one message, then wait for its reply to show and the turn to end. */
 async function sendAndAnswered(page: Page): Promise<void> {
   await send(page, "hello");
   await waitForText(page, ".reply .md", REPLY, 20_000);
@@ -112,7 +109,6 @@ function tabIds(page: Page): Promise<string[]> {
   );
 }
 
-/** The session ids of one pane's own strip. */
 function paneTabIds(pane: Locator): Promise<string[]> {
   return pane.evaluate((node) =>
     [...node.querySelectorAll(".session-tabs [role=tab]")].map((tab) =>
@@ -143,7 +139,6 @@ function tab(page: Page, id: string): Locator {
   return page.locator(`.session-tab:has(#session-tab-${id})`);
 }
 
-/** The scroll position of a scroller, from the page. */
 function scrollTopOf(scroller: Locator): Promise<number> {
   return scroller.evaluate((el) => el.scrollTop);
 }

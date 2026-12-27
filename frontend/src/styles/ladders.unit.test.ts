@@ -478,3 +478,25 @@ test("the ratchet flags an off-ladder value and passes an on-ladder one", () => 
   expect(offLadder("components/X/X.css", rule("padding: 5px 5px;"), [entry])).toHaveLength(1);
   expect(offLadder("components/Y/Y.css", rule("padding: 5px;"), [entry])).toHaveLength(1);
 });
+
+test("a size near the whole window is divided by the text size", () => {
+  // `html { zoom }` leaves viewport units as they are, so at 1.5 an 80vh box is 120% of the window.
+  const near = /[\w-]+:[^;{}]*\b(?:[789]\d|100)d?v[wh]\b[^;{}]*;/g;
+  const loose = PATHS.flatMap((file) =>
+    [...(SHEETS[file] ?? "").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(near)]
+      .map((match) => match[0])
+      .filter((rule) => !rule.includes("--font-scale"))
+      .map((rule) => `${file}: ${rule}`),
+  );
+  // The same for a style written in a component, `maxHeight: "90vh"`.
+  const inline = (readdirSync(ROOT, { recursive: true }) as string[])
+    .filter((file) => /(?<!\.test)\.tsx$/.test(file))
+    .flatMap((file) =>
+      (readFileSync(ROOT + file, "utf-8") as string)
+        .split("\n")
+        .filter((line) => /\b(?:[789]\d|100)d?v[wh]\b/.test(line))
+        .filter((line) => !line.includes("--font-scale"))
+        .map((line) => `${file}: ${line.trim()}`),
+    );
+  expect([...loose, ...inline]).toEqual([]);
+});

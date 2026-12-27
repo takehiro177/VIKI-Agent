@@ -183,9 +183,6 @@ def _many_cards(connection: sqlite3.Connection, bot: dict[str, Any], count: int)
         )
 
 
-# --- card_ref ---
-
-
 @pytest.mark.parametrize(
     "ref",
     [
@@ -221,9 +218,6 @@ def test_card_ref_refuses_everything_else(ref: object) -> None:
     with pytest.raises(card_runs.CardRunError) as error:
         card_runs.card_ref(ref)
     assert error.value.code == "invalid_input"
-
-
-# --- bind_run ---
 
 
 def test_bind_run_binds_a_fresh_task_session(store: SessionStore) -> None:
@@ -610,9 +604,6 @@ def test_bind_run_prunes_the_workspace_after_binding(store: SessionStore) -> Non
     assert count == card_runs.MAX_CARD_RUNS  # the new live row plus pruning back to the cap
 
 
-# --- prune ---
-
-
 def _prune_after_other_threads(line: Line) -> None:
     """The vault fills up with newer thread runs on other cards."""
     with line.copies.store._connection(write=True) as connection:
@@ -659,7 +650,6 @@ async def test_prune_counts_a_vault_cards_only_routine_as_a_start(line: Line) ->
             state="ended",
             ended_at=_LATER,
         )
-        # The upgrade approves a card with existing runs.
         connection.execute(
             "INSERT OR IGNORE INTO card_approvals VALUES (?,?,?)",
             (line.copies.wid, line.key, _LATER),
@@ -911,7 +901,7 @@ def test_prune_is_scoped_to_its_workspace(store: SessionStore) -> None:
         }
     assert len(remaining_a) == card_runs.MAX_CARD_RUNS
     assert a_rows[0]["run_id"] not in remaining_a  # the oldest of workspace_a's own rows
-    assert remaining_b == {b_row["run_id"]}  # untouched by pruning a different workspace
+    assert remaining_b == {b_row["run_id"]}
 
 
 def _card_copy(connection: sqlite3.Connection, vault_id: str, key: str, state: str) -> None:
@@ -1067,9 +1057,6 @@ def test_prune_keeps_a_vault_cards_newest_ended_runs_by_kind(
     assert remaining == {row["run_id"] for row in [*ended[1:], live]}
 
 
-# --- bind_routine ---
-
-
 def test_bind_routine_binds_when_a_bot_has_the_profile_and_vault(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -1187,9 +1174,6 @@ def test_bind_routine_refuses_when_another_live_run_holds_the_card(store: Sessio
     assert error.value.code == "card_held"
 
 
-# --- set_live ---
-
-
 def test_set_live_ends_a_live_run(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -1230,7 +1214,32 @@ def test_set_live_ending_an_already_ended_run_is_a_noop_success(store: SessionSt
         applied = card_runs.set_live(connection, run_id, False, _at(2))
         row = _row(connection, run_id)
     assert applied is True
-    assert row["ended_at"] == _LATER  # unchanged by the second, no-op call
+    assert row["ended_at"] == _LATER
+
+
+def test_a_reopened_older_run_is_its_cards_row(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+    runs: list[tuple[str, str]] = []
+    for start in (_STAMP, _LATER):
+        with store._connection(write=True) as connection:
+            session_id = _binding(connection, bot)
+            run_id, _ = card_runs.bind_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=session_id,
+                ref="kanban/card.md",
+                kind="task",
+                thread_id=None,
+                now=start,
+            )
+            runs.append((run_id, session_id))
+            card_runs.set_live(connection, run_id, False, start)
+    first, chat = runs[0]
+    with store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, first, True, _at(2))
+        (row,) = card_runs.rows_for_bot(connection, bot["bot_id"])
+    assert (row["state"], row["session_id"], row["starts"]) == ("live", chat, 2)
 
 
 def test_set_live_reopens_an_ended_run(store: SessionStore) -> None:
@@ -1304,16 +1313,13 @@ def test_set_live_refuses_a_reopen_while_another_live_run_holds_the_card(
         refused = card_runs.set_live(connection, run_id1, True, _at(3))
         row = _row(connection, run_id1)
     assert refused is False
-    assert row["state"] == "ended"  # unchanged
+    assert row["state"] == "ended"
 
 
 def test_set_live_returns_false_for_an_unknown_run_id(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         assert card_runs.set_live(connection, _id(), True, _STAMP) is False
         assert card_runs.set_live(connection, _id(), False, _STAMP) is False
-
-
-# --- end_live ---
 
 
 def test_end_live_ends_every_live_row_and_returns_its_workspaces(store: SessionStore) -> None:
@@ -1357,9 +1363,6 @@ def test_end_live_ends_every_live_row_and_returns_its_workspaces(store: SessionS
 def test_end_live_is_a_noop_without_live_rows(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         assert card_runs.end_live(connection, _STAMP) == []
-
-
-# --- rows_for_bot ---
 
 
 def test_rows_for_bot_returns_the_newest_run_per_card_newest_first(store: SessionStore) -> None:
@@ -1525,7 +1528,32 @@ def test_rows_for_bot_caps_at_max_bot_rows(store: SessionStore) -> None:
             )
         rows = card_runs.rows_for_bot(connection, bot["bot_id"])
     assert len(rows) == card_runs.MAX_BOT_ROWS
-    assert rows[0]["ref"] == f"kanban/c{card_runs.MAX_BOT_ROWS + 2}.md"  # newest first
+    assert rows[0]["ref"] == f"kanban/c{card_runs.MAX_BOT_ROWS + 2}.md"
+
+
+def test_rows_for_bot_keeps_a_card_kanban_shows_past_the_newest(store: SessionStore) -> None:
+    """One Verifier serves the whole vault: a card that waits in review keeps its check however
+    many newer cards that Bot ran on, and an old card that left Kanban still drops out."""
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        for i in range(card_runs.MAX_BOT_ROWS + 2):
+            _seed(
+                connection,
+                bot_id=bot["bot_id"],
+                card_key=f"{i:064x}",
+                ref=f"kanban/c{i}.md",
+                kind="check",
+                review_key=f"{i:064x}",
+                state="ended",
+                started_at=_at(i),
+                ended_at=_at(i + 1),
+            )
+        rows = card_runs.rows_for_bot(
+            connection, bot["bot_id"], kanban=frozenset({"kanban/c0.md", "kanban/c9.md"})
+        )
+    assert [row["ref"] for row in rows[-2:]] == ["kanban/c2.md", "kanban/c0.md"]
+    assert len(rows) == card_runs.MAX_BOT_ROWS + 1
+    assert rows[-1]["review_key"] == "0" * 64
 
 
 def test_rows_for_bot_is_scoped_to_the_bot(store: SessionStore) -> None:
@@ -1747,7 +1775,7 @@ def test_rows_for_bot_counts_each_cards_task_rows_as_starts(store: SessionStore)
         )
         rows = card_runs.rows_for_bot(connection, bot["bot_id"])
     by_ref = {row["ref"]: row for row in rows}
-    assert by_ref["kanban/a.md"]["starts"] == 3  # this Bot's task rows only
+    assert by_ref["kanban/a.md"]["starts"] == 3
     assert by_ref["kanban/b.md"]["starts"] == 1
     assert "starts" not in by_ref["kanban/c.md"]
 
@@ -1793,9 +1821,6 @@ def test_rows_for_bot_fix_count_searches_the_review_index(store: SessionStore) -
     assert not any("SCAN card_runs" in step for step in plan), plan
 
 
-# --- app_card_run ---
-
-
 def test_app_card_run_counts_task_check_fix_and_routine_rows(store: SessionStore) -> None:
     assert card_runs.GUARDED_KINDS == ("task", "check", "fix", "routine")
     thread = _id()
@@ -1815,7 +1840,7 @@ def test_app_card_run_counts_task_check_fix_and_routine_rows(store: SessionStore
             assert card_runs.app_card_run(connection, sessions[kind]), kind
         assert not card_runs.app_card_run(connection, sessions["thread"])
         assert card_runs.app_card_run(connection, ended["session_id"])  # ended still counts
-        assert not card_runs.app_card_run(connection, _id())  # no row at all
+        assert not card_runs.app_card_run(connection, _id())
 
 
 def test_app_card_run_reads_with_one_indexed_lookup(store: SessionStore) -> None:
@@ -1827,9 +1852,6 @@ def test_app_card_run_reads_with_one_indexed_lookup(store: SessionStore) -> None
         assert len(spy.calls) == 1 and "LIMIT 1" in sql
         plan = _plan(connection, sql, params)
     assert not any("SCAN card_runs" in step for step in plan), plan
-
-
-# --- CardRunError ---
 
 
 def test_card_run_error_carries_its_code() -> None:

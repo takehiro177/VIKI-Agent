@@ -73,7 +73,8 @@ key:
 3. Paste the key in and select **Save**.
 4. Select **Test** to confirm it answers.
 
-The key stays sealed on this computer and is never shown again.
+The key stays sealed on this computer and is never shown again. If it can no longer be opened, the
+row says so and offers **Replace** and **Remove**.
 
 Even once it's on, VIKI calls the configured model sparingly: at most 10 requests a minute, inside a
 daily spending cap you set. It never retries a failed call. Without a key saved, VIKI falls back to
@@ -82,7 +83,8 @@ its own rules.
 The **Decision model** row also holds the cost controls:
 
 - **Spending:** **Daily cap** sets the most VIKI may spend in a day. Once today's spend reaches it,
-  VIKI uses simple rules until tomorrow. The row shows today's decisions, model requests (with the
+  VIKI uses simple rules until tomorrow. If your computer's date goes back a day, the spending
+  already counted still counts. The row shows today's decisions, model requests (with the
   share used for comparison) and cost.
 - **Advanced: version and comparison:** **Version** picks **Pinned**, **Latest stable** or
   **Preview**. **Compare with another model version** asks a second version too, for comparison
@@ -124,6 +126,17 @@ JEV returns structured answers to questions VIKI supplies:
 VIKI also asks whether an item concerns a private matter. That answer does not replace
 **Never send**: exclusions are applied before the request.
 
+VIKI reads your settings and the key again just before every request. So a change you save while a
+check runs holds the rest of that check's requests:
+
+- a new **Never send** entry or another level under **What leaves this computer**;
+- **Decisions** off under **What VIKI watches**;
+- **Proactive VIKI** off, or a pause;
+- a lower **Daily cap** that today's spend has reached;
+- a key you saved or removed.
+
+The next check asks about those items under what you saved.
+
 Every request opens with VIKI's guide for answering, and each question points to it. It is the
 same for every item, with one more line when the request carries decisions. The guide asks JEV
 to:
@@ -156,7 +169,7 @@ Bot starts have a separate local check. These determine readiness:
 
 - a `todo` card;
 - its `owner/<seat>`;
-- an eligible tested routine;
+- an enabled, tested routine;
 - **Start Bots' work**.
 
 JEV can influence the attention given to a Bot item, but its answer is not required to start that
@@ -185,12 +198,16 @@ Publish the product pages and setup guide.
 ```
 
 - **Path:** the folder and overview basename must match: `10-projects/<slug>/<slug>.md`.
-- **Limits:** VIKI inspects at most the 16 most recently modified overview candidates and uses up to
-  eight active projects.
+- **Limits:** VIKI inspects at most the 48 most recently modified overview candidates and uses up to
+  24 active projects. When an item's description is very long, only the first eight titles by path
+  are sure to go with it.
+- **Changes:** when your active projects or their titles change, VIKI asks about each open item
+  again. An overview that another program holds open during a check counts as it last read.
 - **Goal context:** the display titles of those active projects supply goal context to Decision,
   subject to **Never send**. The overview body is not included as goal text. Keep the title
   meaningful.
-- **Tasks:** put due tasks in the project's `tasks.md`.
+- **Tasks:** put due tasks in the project's `tasks.md`. VIKI reads the 64 most recently changed
+  ones, and says so when some were not read.
 - **Status:** the starter project template uses `status: seed`. Change it to `active` when the
   project becomes active.
 
@@ -271,9 +288,9 @@ Every item also keeps the same feedback controls:
 - **Not now:** sets it aside.
 - **Useful:** records that it was right.
 - **Not useful:** marks it wrong.
-- **Stop these:** in the item's ⋯ menu, mutes that kind of item until you unmute it, with a reason
-  if you give one: **Out of date**, **Already knew**, **Wrong topic** or **Bad timing**. Unmute it
-  again from **How VIKI may reach you**.
+- **Stop these:** in the item's ⋯ menu, mutes that kind of item until you unmute it. Unmute it
+  again from **How VIKI may reach you**. The same menu has four reasons that mark the item not useful
+  and say why: **Out of date**, **Already knew**, **Wrong topic** or **Bad timing**.
 
 **Useful** closes the item, as **Not useful** does, unless the item still offers a way to start its
 work:
@@ -283,6 +300,15 @@ work:
 
 In that case it stays open so you or VIKI can still start it, and its button then reads
 **Marked useful**.
+
+**Not now** and **Stop these** hold from the moment you press them: a check that is running then
+starts no work of its own for that kind of item.
+
+An answer covers what is there now. Once it is gone, a new approval, uncommitted change or agent run
+shows as a new item, and so does a task with a new due date, a routine's next run, or a Kanban card
+that stopped waiting and then needs you again. An item you answered doesn't come back while nothing
+has changed, and it takes no place from another item of its kind. Only **Stop these** mutes the
+kind.
 
 ### What VIKI watches
 
@@ -466,7 +492,8 @@ While **Kanban** is on in **What VIKI watches** (on by default):
 Each card item shows the card's title and **Open card**, which opens its note in the vault view.
 
 - **How many:** VIKI lists at most six cards that need you and three that stopped moving. A card
-  already listed keeps its place, and a new one waits for a free place.
+  already listed keeps its place, and a new one waits for a free place. Your answer to a card's
+  item frees its place.
 - **Badges and nudges:** a card that needs you stays in the list, with no badge or nudge, until 30
   minutes after its last change. One that already shows a badge or nudge keeps it when the card is
   edited.
@@ -588,8 +615,8 @@ While **Take a second look at my work** is not **Off** and a vault whose policy 
 - **Offer:** when a reply there finishes after a long task, or after you corrected VIKI in that
   chat, and the reply edited notes in the vault, it shows as a **Suggestion**. It offers
   **Open chat** and, while the grant is **Ask first**, **Take a second look**. It closes once VIKI
-  has started the second look, or once that chat gets a new reply, even while another chat is the
-  one you have open.
+  has started the second look, or when you open that chat again and it has a newer reply. It stays
+  while another chat is the one you have open.
 - **Plan waiting:** while a second look's plan waits for you, a **Suggestion** names what it found:
   a possible flaw, a better approach or a missing piece. It offers **Open plan** and closes once you
   answer the plan.
@@ -603,12 +630,14 @@ While **Take a second look at my work** is not **Off** and a vault whose policy 
 While **Plan next steps for my projects** is not **Off** and a vault whose policy is **Ordinary**
 or **Protected** is open, VIKI also watches your active projects. These are the overview notes
 `10-projects/<slug>/<slug>.md` whose front matter reads `type: project` and `status: active`, up to
-the eight whose overview changed most recently.
+the 24 whose overview changed most recently.
 
 - **Stalled project:** a project none of whose notes has changed for two weeks or more shows as a
   **Suggestion**, most recently changed first and at most three.
 - **Overdue tasks:** while **Tasks due** is on in **What VIKI watches**, so does each project's
-  `tasks.md` holding an open task three days or more past its due date, among the tasks VIKI lists.
+  `tasks.md` holding an open task three days or more past its due date, among the three most
+  overdue tasks VIKI finds. A file you answered about, or that VIKI has planned, makes room for
+  the next.
 - **Actions:** each offers **Open note** and, while the grant is **Ask first**, **Plan next steps**
   or **Check these tasks**.
 - **When it closes:** once VIKI has started its chat, or once the project changes or those tasks
@@ -652,7 +681,8 @@ open, VIKI also looks at your trusted projects that have saved checks. It looks 
 each time it checks, and at each project at most every five minutes.
 
 - **When it shows:** a folder has stayed for ten minutes at a commit that a saved check you have run
-  in that folder before has not run on. A **Suggestion** says so, for at most three folders.
+  in that folder before has not run on. A **Suggestion** says so, for at most three folders at a
+  time; a folder whose checks have ended takes none of those places.
 - **Actions:** **Open project** and, while the grant is **Ask first**, **Run checks**.
 - **While the checks run:** the item is **For your information**, with **Stop**.
 - **After you stop them:** once you stop them, or press **Stop all** after VIKI began starting them,
@@ -663,8 +693,8 @@ each time it checks, and at each project at most every five minutes.
   runs it.
 - **When it closes:** once the folder moves to another commit.
 
-The item names the project, not its checks. A worktree's page, under **Checks**, shows each check
-and its output.
+The item names the project, not its checks. A worktree's page, under **Checks** with **Run in** set
+to **This folder**, shows each check and its output.
 
 ### Inbox suggestions
 
@@ -690,7 +720,7 @@ which starts the same run as **Ask VIKI to suggest**.
 **Triage inbox** opens the triage, where you choose each capture's destination and send the filing
 draft. Nothing in your vault changes until you do.
 
-VIKI starts one run for each state of the inbox, whatever its result, while VIKI Agent stays open.
+VIKI starts one run for each state of the inbox, whatever its result.
 A capture added, changed or filed makes a new state, and the item closes.
 
 ## VIKI's chat
@@ -721,7 +751,8 @@ The **What leaves this computer** row shows a sample for each sharing level. Eve
   **Titles and short excerpts (up to 200 characters)** (the default) or
   **Titles and sections (up to 2,000 characters)**.
 - **Never send:** add a folder ending in `/` or a tag starting with `#` (one written inline counts
-  too). VIKI checks the whole inbox note, even beyond the excerpt. In a tasks file, one such
+  too). A tag may hold emoji and other signs; it ends at a space, at another `#` or at closing
+  punctuation. VIKI checks the whole inbox note, even beyond the excerpt. In a tasks file, one such
   tag holds back every task in that file. A tag in a project overview also holds back its goal
   and the offer to plan it. VIKI leaves excluded items out of the request and tells you how
   many of today's requests it held something back from.
@@ -832,7 +863,8 @@ Message drafts are the exception: they wait for you to select them under **Ask f
 The row lists each kind of work on its own line, with its daily limit and today's count beside it.
 The longer explanation of a line sits under **More about this**. The lines come in groups:
 
-- **Running chats:** first, and only while something runs, the chats VIKI started.
+- **Running chats:** first, the chats VIKI started, while they run, and **Stop all**. It also stops
+  cards that started automatically, which have no row here.
 - **Prepared for your review:** nothing changes until you approve. **Prepare drafts**,
   **Look on my behalf**, **Take a second look at my work**, **Plan next steps for my projects**,
   **Suggest destinations for my inbox** and **Vault upkeep proposals** (with
@@ -859,7 +891,7 @@ A line also says when a grant cannot start work, for each case that applies:
 |---|---|---|---|---|
 | **Prepare drafts** | A plan for a due task, in a chat that waits for your approval; [message drafts](#message-drafts) for the chat you have open | **Allowed** | **Daily limit: drafts** (5); **Daily limit: message drafts** (3) | Ordinary or Protected |
 | **Start chats to do work** | A chat that does a due task under your normal permission prompts | **Ask first** | **Daily limit: chats** (3) | Ordinary |
-| **Start Bots' work** | A seat's tested routine set to **Only when a card is waiting** | **Ask first** | **Daily limit: Bot runs VIKI starts** (4) | Ordinary |
+| **Start Bots' work** | A seat's enabled, tested routine set to **Only when a card is waiting** | **Ask first** | **Daily limit: Bot runs VIKI starts** (4) | Ordinary |
 | **Look on my behalf** | A plan-mode chat in a trusted project whose changes have sat for a day | **Allowed** | **Daily limit: looks VIKI starts** (3) | Ordinary or Protected |
 | **Take a second look at my work** | A plan-mode chat after a long or corrected reply that edited notes | **Allowed** | **Daily limit: second looks VIKI starts** (3) | Ordinary or Protected |
 | **Plan next steps for my projects** | A plan-mode chat for a stalled project or overdue tasks | **Allowed** | **Daily limit: project plans VIKI starts** (3) | Ordinary or Protected |
@@ -878,21 +910,29 @@ none of its own while one is open, so one stays free for yours.
 - **Session list:** while its plan waits, the chat shows under **Needs you** in
   [the live list](using-the-app.md#the-live-list) with **Approve the plan** and the plan's title. A
   chat VIKI started shows a **Started by VIKI** chip once it settles back into the dated list.
+- **While one starts:** the button you pressed reads **Starting…** until Claude Code answers, which
+  can take a minute. If the panel says VIKI may still be starting the chat, look for it in your
+  session list before you press again.
 - **Stop and Stop all:** stop one on its own with **Stop**, or all together with **Stop all**.
   **Stop all** also keeps VIKI from starting chats or Bot runs of its own for one check interval
   after you press it, as **How often VIKI checks** sets it.
 - **When it ends:** a chat VIKI started that finishes, fails or reaches its time limit while you
   have answered none of its cards closes, even while you are looking at it. It reopens from its
   transcript when you select it in your session list. One you answered a card in or stopped stays
-  open.
+  open. The time limit is 30 minutes, not counting a sleep of your computer of more than ten.
+- **Background agents:** a chat has not finished while agents it started still work. VIKI waits
+  for them inside the time limit. **Stop** ends them and any background command the chat left
+  running, which closes the chat.
+- **Its report:** stays in the launcher until you close it, after a restart of the app too. **A plan
+  … is ready for you** goes as soon as that plan no longer waits.
 - **Once you stop one:** VIKI does not start work for that item again on its own, even after the
-  item changes.
+  item changes. A task with a new due date is a new item.
 - Before Decision starts a chat, Bot run, saved check or inbox suggestion on its own, it checks
   your settings again. It waits if you turn off or pause **Proactive VIKI** or close the last
   app window.
 
-Under Decision, VIKI starts a Bot only through its own tested routine, under **Start Bots'
-work**. Kanban runs separately on the server. It can run two cards at once, hands each finished
+Under Decision, VIKI starts a Bot only through its own enabled, tested routine, under **Start
+Bots' work**. Kanban runs separately on the server. It can run two cards at once, hands each finished
 result to the Verifier and returns failed proof to the author. See [The card
 starter](security.md#the-card-starter) and [The Verifier launcher](security.md#the-verifier-launcher).
 A vault card waits for your first **Start**, even if a chat or a Bot wrote it. A run from a
@@ -900,7 +940,8 @@ routine you turned on, or from Decision, counts as that Start. In projects with 
 their own** enabled and a proof command saved, VIKI can also
 [push, merge and check the proven commit](bots.md#prove-and-merge).
 
-**Stop all** interrupts cards that started automatically and holds new card starts and landing for
+**Stop all** interrupts cards that started automatically, closes their chats when agents or
+commands still run there in the background, and holds new card starts and landing for
 one check interval. Starts also wait while Claude plan usage is at or above your threshold or
 you've reached your plan limit. After a restart, one eligible card may start first to get Claude
 Code's first plan usage report. Quiet hours leave automatic card starts enabled. The project
@@ -954,7 +995,8 @@ the limit and where to raise it in **What VIKI may do**.
 Choose **Off**, **50%**, **80%** (the default) or **95%**. The pause holds automatic
 Kanban card starts and the chats, Bot runs, inbox suggestions and idea runs that Decision
 starts on its own. After a restart, one Kanban card may still start first to get Claude Code's
-plan usage report.
+plan usage report. It also holds a Bot's automatic learning runs; **Reflect now** and
+**Dream now** still start.
 
 With **Run my saved checks** set to **Allowed**, checks can still run during the pause,
 even before Claude Code first reports usage. These commands can change files and use
@@ -965,6 +1007,9 @@ the network. Choose **Ask first** to have Decision wait for you to select
   falls below that percentage or the affected windows reset.
 - Even with **Off**, starts wait for Claude Code's first plan usage report after each app
   launch. If you reach your plan limit, they wait until it resets.
+- With several Claude accounts, each start follows the plan usage of the account it would run on.
+- Only a Claude plan has this report. If that account signs in with an API key or a cloud provider,
+  these starts stay held, and you start the work yourself.
 
 Look for **Holding** in **What VIKI may do**. The pause message gives the reset time
 when known. Otherwise it says VIKI is waiting for Claude Code to report again.
@@ -979,7 +1024,8 @@ You can still select **Prepare a plan** or **Start a chat to do it**.
 of these hold:
 
 - one of your `todo` cards directly in the vault's `kanban/` folder waits for a seat (its
-  `owner/<seat>` tag);
+  `owner/<seat>` tag). A card with a `waits:` line counts too: the run reads the line and puts a
+  card that still waits back to `todo`;
 - that seat has exactly one enabled routine set to **Only when a card is waiting**, tested at its
   current version.
 
@@ -1276,10 +1322,8 @@ start with **Suggest destinations**.
 - **Holds:** VIKI starts none in your quiet hours, and
   **Pause automatic starts at Claude plan usage** holds these runs too. Neither holds your own
   **Suggest destinations** or **Ask VIKI to suggest**.
-- **Once per inbox:** VIKI does not start the run again for the same inbox, even when it failed.
-  After VIKI Agent restarts, it starts none for an inbox it raised before, whose item then offers
-  **Suggest destinations** under **Allowed** too. **Ask VIKI to suggest** in the triage runs it
-  again as well.
+- **Once per inbox:** VIKI does not start the run again for the same inbox, even when it failed or
+  after VIKI Agent restarts. **Ask VIKI to suggest** in the triage runs it again.
 - **Older file times:** a capture moved or synced into `00-inbox/` with a file time older than the
   last run waits for the next newer change.
 - **Stopping:** a run VIKI starts shows no **Started by VIKI** chip, and **Stop** and **Stop all**
@@ -1442,8 +1486,9 @@ The first five only prepare a draft in a chat, and nothing is sent until you pre
   offers a skill at most once a chat, and never one already used there.
 - **Stop these:** on a skill that fits, mutes only **Skill suggestions**.
 
-A skill offer's reason shows as that item's **Why now** line in the launcher, not under the chat
-reply.
+With **Proactive VIKI** on, not paused, and **Self-improvement** on in **What VIKI watches**, a
+skill offer's reason shows as that item's **Why now** line in the launcher. Otherwise a hint
+shows under the chat reply.
 
 ### Vault-upkeep proposals
 

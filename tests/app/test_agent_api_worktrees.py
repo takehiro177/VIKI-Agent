@@ -203,9 +203,6 @@ def as_chat(rig: Rig, grant: Any, operation: str, body: dict[str, Any] | None = 
     )
 
 
-# --- worktrees (new) --------------------------------------------------------------------------
-
-
 def test_new_makes_a_worktree_in_the_work_home_owned_by_the_calling_chat(tmp_path: Path) -> None:
     rig, fake, workspace_id, work = trusted_rig(tmp_path)
     workspace = rig.workspaces.get(workspace_id, kind="code")
@@ -237,7 +234,6 @@ def test_new_makes_a_worktree_in_the_work_home_owned_by_the_calling_chat(tmp_pat
     assert (body["worktree_id"], body["name"], body["mine"]) == (made.worktree_id, "fix-1", True)
     assert body["purpose"] == "try the fix" and body["branch"] == "viki/x"
     assert "owner_session" not in response.text and SESSION not in response.text
-    # The project folder and its scratch root exist, made private by the service.
     assert (work / "demo-app" / ".scratch").is_dir()
     assert [(entry["operation"], entry["target"]) for entry in rig.journal()] == [
         ("worktrees.new", made.worktree_id)
@@ -352,6 +348,7 @@ def test_new_refuses_a_low_disk_with_the_folders_made_and_no_tree(
         ("invalid_name", 400),
         ("invalid_branch", 400),
         ("invalid_purpose", 400),
+        ("invalid_base", 400),
         ("ref_not_found", 404),
         ("name_taken", 409),
         ("branch_exists", 409),
@@ -396,9 +393,6 @@ def test_new_needs_both_services(tmp_path: Path) -> None:
     ):
         response = post(rig, "worktrees", new_body())
         assert code(response) == (503, "unavailable")
-
-
-# --- worktrees/{id}/set -------------------------------------------------------------------------
 
 
 def set_body(purpose: Any = None, pinned: Any = None) -> dict[str, Any]:
@@ -488,9 +482,6 @@ def test_set_keeps_each_service_refusal_its_status_and_fixed_message(
     assert rig.journal() == []
 
 
-# --- worktrees/{id}/done ------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("verdict", "outcome"), [("remove", "removed"), ("archive", "archived")])
 def test_done_on_the_chats_own_cli_tree_applies_at_once(
     tmp_path: Path, verdict: str, outcome: str
@@ -532,7 +523,6 @@ def test_done_on_another_chats_tree_waits_for_apply_and_applies_the_same_done(
         "branch": "viki/theirs",
         "path": "/work/proj/theirs",
     }
-    # The calling chat sees the hold's tree and name, nothing else of its summary.
     listed = rig.send("GET", "status").json()["changes"]["pending"]
     assert listed == [
         {
@@ -622,6 +612,13 @@ def test_done_on_a_tree_that_is_not_ready_is_refused_not_held(tmp_path: Path, st
     assert fake.calls == [] and rig.held() == [] and rig.journal() == []
 
 
+def test_done_on_an_adopted_tree_is_refused_not_held(tmp_path: Path) -> None:
+    theirs = tree("theirs", ident(), origin="adopted")
+    rig, fake, _workspace_id, _work = trusted_rig(tmp_path, Trees([theirs]))
+    assert code(post(rig, f"worktrees/{theirs.worktree_id}/done")) == (409, "adopted")
+    assert fake.calls == [] and rig.held() == [] and rig.journal() == []
+
+
 def test_a_second_done_of_a_finished_tree_is_refused(tmp_path: Path) -> None:
     mine = tree("mine", ident(), owner=SESSION)
     rig, fake, _workspace_id, _work = trusted_rig(tmp_path, Trees([mine]))
@@ -678,9 +675,6 @@ def test_done_failures_that_are_not_a_keep_stay_server_errors(
     rig, _fake, _workspace_id, _work = trusted_rig(tmp_path, fake)
     assert code(post(rig, f"worktrees/{mine.worktree_id}/done")) == (status, raised)
     assert rig.journal() == []
-
-
-# --- worktrees/{id}/restore ---------------------------------------------------------------------
 
 
 def test_restore_brings_a_removed_tree_back_for_any_non_bot_origin(tmp_path: Path) -> None:
@@ -785,6 +779,7 @@ def test_restore_of_an_unknown_tree_is_a_404(tmp_path: Path) -> None:
     ("raised", "status"),
     [
         ("no_archive", 409),
+        ("home_changed", 409),
         ("branch_moved", 409),
         ("branch_in_use", 409),
         ("worktree_limit", 409),
@@ -807,7 +802,18 @@ def test_restore_keeps_each_service_refusal_its_status_and_fixed_message(
     assert rig.journal() == []
 
 
-# --- the operations as a set --------------------------------------------------------------------
+def test_a_restore_names_the_branch_in_its_way(tmp_path: Path) -> None:
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    gone = tree("gone", workspace_id, owner=SESSION, state="removed")
+    fake.rows = [gone]
+    fake.failing["restore"] = WorktreeError("branch_exists")
+    response = post(rig, f"worktrees/{gone.worktree_id}/restore")
+    assert code(response) == (409, "branch_exists")
+    assert "Rename or delete that branch" in response.json()["error"]["message"]
+
+
+def test_a_kept_tree_with_a_vault_inside_says_to_move_it_out() -> None:
+    assert "Move that folder out" in agent_api._TREE_MESSAGES["protected_inside"]
 
 
 def test_each_change_is_a_post_of_its_own_shape_only(tmp_path: Path) -> None:

@@ -60,7 +60,8 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "worker_unavailable": (503, "Could not check the image. Try again."),
     "decoder_unavailable": (
         503,
-        "The image-checking feature is unavailable. Quit VIKI and run `uv sync`.",
+        "The image-checking feature is unavailable. Quit VIKI Agent, then run its installer "
+        "again, or `uv sync` in a source checkout.",
     ),
     "asset_changed": (409, "The attachment's details changed. Choose it again."),
     "asset_mismatch": (409, "The file you chose doesn't match the image you sent."),

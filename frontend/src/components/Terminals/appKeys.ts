@@ -5,8 +5,7 @@
  * `useLauncherShortcuts` for Alt+V and Alt+T).
  *
  * Each rule mirrors how those listeners match today (`event.key` for some chords, the physical
- * `event.code` for others), so a chord passes through exactly when the app acts on it and no
- * wider. Everything else (Escape, Ctrl+C, Ctrl+\, Ctrl+F, ...) stays with the terminal.
+ * `event.code` for others), so a chord passes through only when the app acts on it. Everything else (Escape, Ctrl+C, Ctrl+\, Ctrl+F, ...) stays with the terminal.
  */
 
 /** Alt+Shift+N is read by physical key: Alt changes the character a layout produces. */

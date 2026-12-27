@@ -60,7 +60,9 @@ export function VoiceboxField({
   const contextApi = useContext(VoiceboxContext);
   const api = apiProp ?? contextApi;
   const packServices = useContext(VoicePackContext);
-  const [outcome, setOutcome] = useState<Outcome>(null);
+  // An answer belongs to the address it was read from.
+  const [answer, setAnswer] = useState<{ url: string; outcome: Outcome } | null>(null);
+  const outcome = answer?.url === url ? answer.outcome : null;
   const autoCheck = useRef(typeof value === "string" && engine === "voicebox").current;
 
   // Runs once: the auto-check is a mount-time decision from the initial api/value/engine, never
@@ -72,10 +74,10 @@ export function VoiceboxField({
     let live = true;
     api.status().then(
       (next) => {
-        if (live) setOutcome(next);
+        if (live) setAnswer({ url, outcome: next });
       },
       () => {
-        if (live) setOutcome("error");
+        if (live) setAnswer({ url, outcome: "error" });
       },
     );
     return () => {
@@ -95,6 +97,7 @@ export function VoiceboxField({
   const stored = typeof value === "string" && value !== "" ? value : null;
   const profiles = outcome !== null && outcome !== "error" ? outcome.profiles : [];
   const missing = stored !== null && !profiles.some((profile) => profile.id === stored);
+  const listed = outcome !== null && outcome !== "error" && outcome.state === "ready";
   const names = new Intl.DisplayNames(["en"], { type: "language" });
 
   function pick(next: string): void {
@@ -105,7 +108,10 @@ export function VoiceboxField({
   // An arrow function expression, not a declaration: TS only carries the `!api` narrowing above
   // into a closure defined at this point, not into a hoisted function declaration.
   const check = (): void => {
-    api.status().then(setOutcome, () => setOutcome("error"));
+    api.status().then(
+      (next) => setAnswer({ url, outcome: next }),
+      () => setAnswer({ url, outcome: "error" }),
+    );
   };
 
   const line = statusLine(outcome, url);
@@ -129,7 +135,7 @@ export function VoiceboxField({
         ))}
         {missing && (
           <option value={stored ?? ""}>
-            {outcome === null ? "Chosen voice" : "Chosen voice (not in Voicebox)"}
+            {listed ? "Chosen voice (not in Voicebox)" : "Chosen voice"}
           </option>
         )}
       </select>

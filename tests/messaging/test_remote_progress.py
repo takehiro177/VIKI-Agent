@@ -202,6 +202,44 @@ async def test_stop_marks_the_prompt_stopped(rig: ProgressRig) -> None:
     assert rig.bot._armed
 
 
+async def show_status(rig: ProgressRig) -> None:
+    """Start a turn and wait for its status reply."""
+    await started(rig)
+    rig.now = 30.0
+    assert rig.bot._progress is not None
+    rig.bot._progress.wake()
+    while (await rig.call())[0] != "create":
+        pass
+
+
+async def test_a_bot_that_stops_during_a_turn_ends_its_status_reply(rig: ProgressRig) -> None:
+    await show_status(rig)
+    rig.bot.disarm("turned_off")
+    await rig.bot.close()
+    assert await rig.call() == ("edit", "u" * 26, chat_text("Stopped · 30s · 0 steps"))
+    assert rig.progress.calls.empty() and rig.progress.closed
+
+
+@pytest.mark.parametrize("failure", ["blocks", "raises"])
+async def test_a_failed_last_edit_changes_nothing_else(
+    rig: ProgressRig, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    monkeypatch.setattr(module, "STOP_NOTICE_DEADLINE_S", 0.05)
+    await show_status(rig)
+
+    async def edit(*_: str) -> None:
+        if failure == "raises":
+            raise ProgressError
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(rig.progress, "edit", edit)
+    rig.bot.disarm("turned_off")
+    async with asyncio.timeout(HANG_GUARD_S):
+        await rig.bot.close()
+    assert "turned off" in (await take(rig.http.sent))[0]
+    assert rig.progress.closed and rig.http.closed and not rig.bot._owned
+
+
 async def test_error_status_warns(rig: ProgressRig) -> None:
     prompt = await started(rig)
     driver = rig.drivers[-1]
@@ -229,7 +267,7 @@ async def test_progress_failure_never_disarms(rig: ProgressRig) -> None:
     assert rig.bot._output_count == 0 and rig.bot._output_bytes == 0
     rig.drivers[-1].finish()
     assert (await take(rig.http.sent))[0] == "Synthetic reply"
-    assert await rig.call() == ("react", post["id"], "white_check_mark")  # Fails too.
+    assert await rig.call() == ("react", post["id"], "white_check_mark")
     rig.post("!viki status")
     assert (await take(rig.http.sent))[0] == READY
     assert rig.bot._armed
@@ -319,7 +357,7 @@ async def test_status_text_is_escaped(rig: ProgressRig) -> None:
     driver.emit(TextDone(block_id="note", text=NOTE))
     rig.now = 20.0
     raw = rig.bot._status.line(rig.now)
-    assert "@channel" in raw and "‮" in raw  # The note reaches the line unescaped.
+    assert "@channel" in raw and "‮" in raw
     assert rig.bot._progress is not None
     rig.bot._progress.wake()
     assert await rig.call() == ("typing", prompt)
@@ -367,7 +405,6 @@ async def test_only_an_accepted_prompt_gets_eyes(
     rig.post(f"!viki deny {second}")
     assert (await take(rig.http.sent))[0] == DENIED
     assert first != second
-    # One waits again: plain text answers it.
     await reply("deny", DENIED)
     assert [await take(driver.answers) for _ in range(2)] == [
         ("second", PermissionAnswer(False)),

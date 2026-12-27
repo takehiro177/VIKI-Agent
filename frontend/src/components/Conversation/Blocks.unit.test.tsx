@@ -336,8 +336,6 @@ test("a failed or stopped row adds no state word, just the counts", () => {
   ).toBe("Find daily note template — 1 tool use");
 });
 
-/* --- a block-level jump's own row -------------------------------------------------------------- */
-
 test("a routing row's target outlines the row, keeps it out of tab order, and expands its own tool rows fully", () => {
   const block = routingBlock({
     status: "completed",
@@ -620,6 +618,13 @@ test("the thought row has an icon that pulses only while thinking", () => {
   rerender(<ThoughtRow block={{ ...block, done: true, durationMs: 1000 }} />);
   expect(container.querySelector('[data-icon="sparkle"]')).not.toBeNull();
   expect(container.querySelector(".thought--running")).toBeNull();
+});
+
+test("a finished thought without words is no button, since it has nothing to open", () => {
+  const block = { kind: "thinking", id: "t", text: "", done: true, durationMs: 6000 } as const;
+  const { container } = render(<ThoughtRow block={block} />);
+  expect(container.textContent).toBe("Thought · 6s");
+  expect(container.querySelector("button")).toBeNull();
 });
 
 test("a thought cut off by a stopped turn does not pulse", () => {

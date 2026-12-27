@@ -41,6 +41,7 @@ from viki_agent.vaults.vault_publication import (
     PublicationJournal,
     PublicationOutcome,
     PublicationRecoveryStatus,
+    RenamedOutcome,
     VaultPublicationService,
 )
 from viki_agent.vaults.vault_write_api import vault_write_routes
@@ -469,8 +470,6 @@ def test_an_unexpected_os_error_logs_its_type_and_number_never_its_path(
     assert "vault-canary" not in caplog.text + "".join(repr(r.__dict__) for r in caplog.records)
 
 
-# --- the real publication service behind the routes ---------------------------------------------
-
 OLD = b"# old\n"
 NEW = "# new\n"
 # A note save and an instruction save, each replacing a file at the vault's root.
@@ -563,7 +562,7 @@ async def test_a_save_behind_a_held_vault_refuses_vault_locked_before_any_write(
             assert coordinator.waits == [None, REQUEST_LEASE_WAIT_S]
             assert refused.status_code == 423, refused.text
             assert refused.json()["error"]["code"] == "vault_locked"
-            assert _files(vault) == {ref: OLD}  # no stage or backup either
+            assert _files(vault) == {ref: OLD}
             assert journal.list_pending() == []
         saved = await client.put(path, headers=MUTATION, json=body)
 
@@ -637,3 +636,21 @@ def test_an_instruction_save_that_would_lock_its_vault_is_refused(harness: accep
     assert saved.status_code == 200, saved.text
     note = harness.note(ordinary, "after.md", "x\n", None)
     assert note.status_code == 200, note.text
+
+
+def test_a_letter_case_rename_answers_a_conflict_with_the_name_on_disk() -> None:
+    class Renamed(_Service):
+        async def save(self, *args: Any, **kwargs: Any) -> PublicationOutcome:
+            return RenamedOutcome(
+                "00000000-0000-4000-8000-000000000002", "conflict", renamed_to="notes/Note.md"
+            )
+
+    with TestClient(_app(Renamed())) as client:
+        response = client.put(_path(), headers=MUTATION, json=_body(expected_sha256="0" * 64))
+    assert response.status_code == 409
+    assert response.json() == {
+        "operation_id": "00000000-0000-4000-8000-000000000002",
+        "status": "conflict",
+        "cleanup_pending": False,
+        "renamed_to": "notes/Note.md",
+    }

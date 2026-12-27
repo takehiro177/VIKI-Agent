@@ -32,7 +32,11 @@
 }
 
 /* Two rows or more: the rest has rows to give up, and keeps a heading and two one-line rows. */
-.live-now-rest:has(.live-now-row ~ .live-now-row, .live-now-group ~ .live-now-group) {
+.live-now-rest:has(
+  .live-now-row ~ .live-now-row,
+  .live-now-row ~ .handed-over,
+  .live-now-group ~ .live-now-group
+) {
   flex: 0 10000 auto;
   min-height: 82px;
 }
@@ -83,7 +87,6 @@
   background: var(--fill-pill);
 }
 
-/* The row on screen looks like the list's selected row: raised, outlined, with the accent bar. */
 .live-now-row[data-selected="true"] {
   background: var(--g3);
   border-color: var(--line);
@@ -139,6 +142,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--t0);
+}
+
+.live-now-row[data-unread] .live-now-title {
+  font-weight: 500;
+}
+
+/* The place of a state mark, for a handed-over chat whose state nothing here knows. */
+.live-now-unknown {
+  flex: none;
+  width: 14px;
 }
 
 .live-now-time {
@@ -214,7 +227,6 @@
   color: var(--t0);
 }
 
-/* A chat's menu says "ID copied" beside its button, over the title. */
 .live-now-actions:has(> .sess-copy-status) {
   border-radius: 6px;
   background: var(--fill-pill);

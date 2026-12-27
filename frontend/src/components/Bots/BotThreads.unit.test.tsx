@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
@@ -6,7 +6,6 @@ import type {
   PreparedProfilePreview,
   ProfileLaunchApi,
 } from "../../clients/profiles/profileLaunchApi";
-import { replacementRequest } from "./BotMemoryReplacement";
 import { BotThreads } from "./BotThreads";
 
 afterEach(cleanup);
@@ -148,7 +147,7 @@ it.each(["protected", "existing_readonly"] as const)(
   },
 );
 
-it("prepares scoped memory requests without sending or deleting anything", async () => {
+it("prepares a scoped review request without sending or deleting anything", async () => {
   const props = setup();
   props.view.rerender(
     <BotThreads
@@ -178,15 +177,10 @@ it("prepares scoped memory requests without sending or deleting anything", async
   );
   await act(async () => {});
   fireEvent.click(screen.getByText("Bot memory"));
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Ask to forget all…" })),
-  );
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Ask to review" })));
   expect(props.onPrepared).toHaveBeenCalledWith(
     expect.objectContaining({ profile_id: "profile" }),
-    expect.stringContaining(
-      "Ask me to confirm the listed files before changing or deleting anything",
-    ),
-    false,
+    expect.stringContaining("Do not change the files."),
   );
   expect(screen.queryByRole("button", { name: /set up memory/i })).toBeNull();
   expect(props.onPrepared.mock.calls[0]?.[1]).toContain("server-selected-ref/");
@@ -262,7 +256,7 @@ const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 const BOT = "22222222-2222-4222-8222-222222222222";
 const MEMORY_REF = `bot-memory/${BOT}/MEMORY.md`;
 
-function editable(runtime = "claude") {
+function withMemoryFile(runtime = "claude") {
   const props = setup();
   const uuidBot = {
     ...bot,
@@ -301,109 +295,47 @@ function editable(runtime = "claude") {
   return { props, memoryApi };
 }
 
-it("saves an edit of a memory file as an unsent exact-replacement request in a new task thread", async () => {
-  const { props } = editable();
+it("does not draft a review request in a Codex thread", async () => {
+  const { props } = withMemoryFile("codex");
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "View memory" }));
-  await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: "- coffee\n" },
-  });
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-
-  expect(props.launch.prepare).toHaveBeenCalledTimes(1);
-  expect(props.onPrepared).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ profile_id: "profile" }),
-    replacementRequest(MEMORY_REF, "c".repeat(64), "- coffee\n"),
-    // The user's own text is placed before the page is left, so a refusal keeps it here.
-    true,
-  );
-  expect(props.onOpen).not.toHaveBeenCalled();
-});
-
-async function saveEdit(props: ReturnType<typeof editable>["props"], text: string) {
-  await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "View memory" }));
-  await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: text },
-  });
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-  return props;
-}
-
-it("keeps a memory edit in the viewer when the prepared thread uses Codex", async () => {
-  const { props } = editable("codex");
-  await saveEdit(props, "- coffee");
-  expect(props.onPrepared).not.toHaveBeenCalled();
-  expect(screen.getByRole("textbox", { name: "New text of this file" })).toHaveProperty(
-    "value",
-    "- coffee",
-  );
-  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
-});
-
-it("does not draft a request to forget memory in a Codex thread", async () => {
-  const { props } = editable("codex");
-  await act(async () => {});
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Ask to forget all…" })),
-  );
-  expect(props.onPrepared).not.toHaveBeenCalled();
-  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
-});
-
-it("claims a prepared draft only when the page placed it", async () => {
-  const { props } = editable();
-  props.onPrepared.mockResolvedValue(true);
-  await saveEdit(props, "- coffee");
-  const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByText(/unsent draft for/)).toBeTruthy();
-  expect(within(dialog).queryByRole("textbox")).toBeNull();
-});
-
-it("keeps the edit and says nothing changed when the page did not place the draft", async () => {
-  const { props } = editable();
-  props.onPrepared.mockResolvedValue(false);
-  await saveEdit(props, "- coffee");
-  const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByText(/Nothing was changed/)).toBeTruthy();
-  expect(within(dialog).queryByText(/unsent draft for/)).toBeNull();
-  expect(
-    (within(dialog).getByRole("textbox", { name: "New text of this file" }) as HTMLTextAreaElement)
-      .value,
-  ).toBe("- coffee");
-
-  // Saving again reuses the same command and session instead of leaving another empty thread.
-  props.onPrepared.mockResolvedValue(true);
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  const review = () =>
+    act(async () => fireEvent.click(screen.getByRole("button", { name: "Ask to review" })));
+  await review();
+  await review();
   const [first, second] = vi.mocked(props.launch.prepare).mock.calls;
-  expect(second?.[1]).toBe(first?.[1]);
-  expect(second?.[2]).toBe(first?.[2]);
-  expect(within(dialog).getByText(/unsent draft for/)).toBeTruthy();
+  expect(second?.slice(1, 3)).toEqual(first?.slice(1, 3));
+  expect(props.onPrepared).not.toHaveBeenCalled();
+  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
 });
 
-it("reports a failed edit preparation in the viewer and keeps the edit", async () => {
-  const { props } = editable();
-  vi.mocked(props.launch.prepare).mockRejectedValue(new Error("offline"));
+it("offers Ask to review and no action the Bot's write fence refuses", async () => {
+  withMemoryFile();
   await act(async () => {});
+  expect(screen.getByRole("button", { name: "Ask to review" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /to change|to forget/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "View memory" }));
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: "- coffee\n" },
-  });
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-  const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByText(/Nothing was changed/)).toBeTruthy();
-  expect(within(dialog).getByRole("textbox")).toBeTruthy();
-  expect(props.onPrepared).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("reuses the prepared thread when the page did not place the review request", async () => {
+  const { props } = withMemoryFile();
+  const review = () =>
+    act(async () => fireEvent.click(screen.getByRole("button", { name: "Ask to review" })));
+  props.onPrepared.mockResolvedValueOnce(false).mockResolvedValue(true);
+  await act(async () => {});
+  await review();
+  await review();
+  await review();
+  const [first, second, third] = vi.mocked(props.launch.prepare).mock.calls;
+  expect(second?.slice(1, 3)).toEqual(first?.slice(1, 3));
+  expect(third?.[1]).not.toBe(first?.[1]);
+  expect(third?.[2]).not.toBe(first?.[2]);
 });
 
 it("keeps the memory dialog in VIKI", async () => {
-  editable();
+  withMemoryFile();
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "View memory" }));
   await act(async () => {});
@@ -425,7 +357,7 @@ it("holds one memory request while preparation is still in flight", async () => 
   );
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "Ask to review" }));
-  fireEvent.click(screen.getByRole("button", { name: "Ask to forget all…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask to review" }));
   expect(props.launch.prepare).toHaveBeenCalledTimes(1);
   const call = vi.mocked(props.launch.prepare).mock.calls[0];
   await act(async () => finish(preview(call?.[2] ?? "late")));
@@ -480,6 +412,34 @@ it("aborts pending memory preparation when memory eligibility disappears", async
   await act(async () => finish(preview(call?.[2] ?? "late")));
   expect(call?.[5]?.aborted).toBe(true);
   expect(props.onPrepared).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["New task thread", false, 1],
+  ["Ask to review", true, 0],
+])("when the memory API changes, a pending %s is aborted: %s", async (name, aborted, opened) => {
+  const props = setup();
+  const memoryApi = () => ({ entries: vi.fn() }) as never;
+  const ordinaryBot = {
+    ...bot,
+    workspace: { name: "Vault", policy: "ordinary" as const, active: true },
+  } satisfies BotRow;
+  // The memory API reaches a Bot's page after its New task thread button does.
+  const before = aborted ? { memoryApi: memoryApi() } : {};
+  props.view.rerender(<BotThreads {...props} bot={ordinaryBot} {...before} />);
+  let finish!: (value: PreparedProfilePreview) => void;
+  vi.mocked(props.launch.prepare).mockImplementation(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(name) }));
+  const call = vi.mocked(props.launch.prepare).mock.calls[0];
+  props.view.rerender(<BotThreads {...props} bot={ordinaryBot} memoryApi={memoryApi()} />);
+  await act(async () => finish(preview(call?.[2] ?? "late")));
+  expect(call?.[5]?.aborted).toBe(aborted);
+  expect(props.onPrepared).toHaveBeenCalledTimes(opened);
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: new RegExp(name) });
+  expect(button.disabled).toBe(false);
 });
 
 it("preserves command and session ids across an explicit retry of uncertain preparation", async () => {
@@ -624,6 +584,8 @@ it("keeps blocked and archived threads from being opened", async () => {
   });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh threads" })));
   expect(screen.queryByRole("button", { name: /Open thread/ })).toBeNull();
+  expect(screen.getByText(/The chats listed for this Bot are archived\./)).toBeTruthy();
+  expect(screen.queryByText(/No other chats with this profile/)).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "Show archived threads" }));
   expect(screen.getByRole<HTMLButtonElement>("button", { name: /Open thread/ }).disabled).toBe(
     true,

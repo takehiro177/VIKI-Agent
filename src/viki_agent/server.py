@@ -104,7 +104,7 @@ from viki_agent.automation.card_runner import (
     seats,
 )
 from viki_agent.automation.folder_changes import notes_changed
-from viki_agent.automation.kanban import KANBAN_FOLDER, card_key, waiting_cards
+from viki_agent.automation.kanban import KANBAN_FOLDER, card_key, shown_cards, waiting_cards
 from viki_agent.automation.routines import RoutineService, stamp
 from viki_agent.automation.routines_api import routine_routes
 from viki_agent.automation.scheduler import Clock, Scheduler, SystemClock
@@ -135,7 +135,7 @@ from viki_agent.code.code_review import CodeReview
 from viki_agent.code.code_save import CodeSaver
 from viki_agent.code.code_update import CodeUpdate
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
-from viki_agent.code.handovers import Handovers
+from viki_agent.code.handovers import Handovers, asking_chats
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.issues import IssueReader
 from viki_agent.code.issues_api import issue_routes
@@ -149,6 +149,7 @@ from viki_agent.code.projects import ProjectError, ProjectService
 from viki_agent.code.proof_command import LandingPolicy
 from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
+from viki_agent.code.review_folders import ReviewFolders
 from viki_agent.code.roots_api import root_routes
 from viki_agent.code.session_roots import RootError, SessionRoots
 from viki_agent.code.storage_api import storage_routes
@@ -175,6 +176,8 @@ from viki_agent.conversations.between_chats import between_chats
 from viki_agent.conversations.between_chats_api import between_chats_routes
 from viki_agent.conversations.chat_archives import ConversationArchiveService
 from viki_agent.conversations.chat_archives_api import conversation_archive_routes
+from viki_agent.conversations.chat_parts import ChatLabels, ChatParts
+from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.command_api import command_routes
 from viki_agent.conversations.command_runtime import CommandRunner, storage_call
@@ -205,6 +208,7 @@ from viki_agent.conversations.session_prefs_api import session_prefs_routes
 from viki_agent.conversations.session_windows_api import session_window_routes
 from viki_agent.conversations.subagents_api import subagent_routes
 from viki_agent.conversations.tool_sources import ToolSources
+from viki_agent.daemon_thread import in_daemon_thread
 from viki_agent.decision_loop import detectors
 from viki_agent.decision_loop.agenda import DecisionAgenda
 from viki_agent.decision_loop.api import decision_loop_routes
@@ -240,9 +244,11 @@ from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
 from viki_agent.drivers.provider import CHAT_AGENTS
+from viki_agent.drivers.roster import provider as provider_record
 from viki_agent.events import (
     ModelOption,
     OtherSession,
+    SearchResult,
     SessionStarted,
     TextDone,
     VaultSessions,
@@ -306,6 +312,7 @@ from viki_agent.session import (
     CodexScope,
     CommandDispatchRejected,
     Envelope,
+    ReaderLaunch,
     SessionActor,
     SessionManager,
     WorkerLaunch,
@@ -392,7 +399,7 @@ KANBAN_POLL_S = 1.0
 # worktree, and an Undo, itself a change, starts the wait again.
 KANBAN_SETTLE_S = 15.0
 ASSET_POLL_S = 3600.0
-WS_MAX_SIZE = 1 << 20  # bytes; given to uvicorn as ws_max_size
+WS_MAX_SIZE = 1 << 20
 PROTOCOL_MISMATCH = 4406
 RESYNC_REQUIRED = 4410
 MAX_SOCKET_CONNECTIONS = MAX_WINDOWS
@@ -417,9 +424,6 @@ SOCKET_WRITE_TIMEOUT_S = 5.0
 VAULT_LEASE_WAIT_S = 10.0
 
 logger = logging.getLogger(__name__)
-
-
-# --- security middleware ---------------------------------------------------------------------
 
 
 class SecurityMiddleware:
@@ -473,8 +477,6 @@ async def _server_error(_request: Request, _exc: Exception) -> Response:
     headers = {**SECURITY_HEADERS, "Cache-Control": "no-store"}
     return PlainTextResponse("Internal Server Error", status_code=500, headers=headers)
 
-
-# --- client message validation ----------------------------------------------------------------
 
 _UUID_FIELDS = frozenset(
     {
@@ -543,7 +545,7 @@ def _valid_field(name: str, value: Any) -> bool:
 def _validate(raw: Any) -> tuple[str, dict[str, Any]] | None:
     """A structurally valid client message: a JSON object whose `type` is a known
     events.CLIENT_MESSAGES key and whose required (and present optional) fields have the right
-    shape. Extra, unlisted keys are ignored."""
+    shape. A message with any other key is refused."""
     if not isinstance(raw, dict):
         return None
     type_ = raw.get("type")
@@ -639,9 +641,6 @@ def _valid_open_url(value: str) -> bool:
     return value.lower().startswith(_URL_SCHEMES)
 
 
-# --- REST auth --------------------------------------------------------------------------------
-
-
 _BEARER_PREFIX = "Bearer "  # case-sensitive scheme, exactly one space; nothing else is accepted
 
 
@@ -666,9 +665,6 @@ def _bad_request(reason: str) -> Response:
     """A refused query parameter. `reason` names the parameter and what is wrong with it; the
     value itself never travels back (or into a log), since it is the user's search text."""
     return Response(_dumps({"error": reason}), status_code=400, media_type="application/json")
-
-
-# --- outbound JSON ---------------------------------------------------------------------------
 
 
 def _dumps(obj: Any) -> str:
@@ -838,9 +834,6 @@ async def _watch_kanban_loop(
         await asyncio.sleep(poll_s)
 
 
-# --- app -----------------------------------------------------------------------------------------
-
-
 def transcripts_in(homes: Callable[[], Sequence[Path]]) -> Callable[[Path], bool]:
     """`WorktreeService`'s `has_transcripts`: whether any Claude account home, in `homes()`, has
     a transcript folder keyed to `path` (`catalog.project_dir`). A folder that cannot be read
@@ -922,6 +915,28 @@ def storage_readiness(
     return StorageReadiness(state="ready", reason=None, private=True)
 
 
+# The handlers among `create_app`'s `vault_workers` that copy or check out a whole folder. The
+# rest are short, and a vault switch waits for them while it closes.
+_FOLDER_MAKERS = frozenset(
+    {
+        "vault_knowledge_routes.<locals>.backup_run",
+        "vault_knowledge_routes.<locals>.restore_apply",
+        "root_routes.<locals>.create_worktree",
+        "root_routes.<locals>.restore_worktree",
+        "card_line_routes.<locals>.start",
+    }
+)
+
+
+def _makes_folder(worker: asyncio.Task[Any]) -> bool:
+    return getattr(worker.get_coro(), "__qualname__", None) in _FOLDER_MAKERS
+
+
+# A profile or Bot chat keeps the revision it was prepared with, so the way on is a new one.
+PROFILE_WAY_ON = (
+    "Check its profile in Bot settings on the Bots page, then start a new conversation from the "
+    "Bot. For a profile without a Bot, choose Use as Bot there first."
+)
 MSG_WORKERS_UNAVAILABLE = (
     "Worker chats aren't available in this launch, so this worker chat can't start. "
     "Restart VIKI Agent, then open it again."
@@ -955,10 +970,13 @@ class DecisionWorkers:
         for row in self._chats.running():
             tree = row.worktree_id
             view = None if tree is None else self._trees.view(tree)
+            place = "the asking chat's folder"
+            if row.role == "review":
+                place = f"a copy of {place}"
             found.append(
                 WorkerChat(
                     row.session_id,
-                    view.name if view is not None else tree or "the asking chat's folder",
+                    view.name if view is not None else tree or place,
                     None if view is None else view.project,
                     row.created_at,
                 )
@@ -1065,6 +1083,7 @@ def create_app(
     # Bot learning (ADR-087, ADR-088): built with the vault services below, when there are any.
     bot_learning: BotLearning | None = None
     auto_learning: AutoLearning | None = None
+    learning_runner: LearningRunner | None = None
     learning_tasks: set[asyncio.Task[Any]] = set()
     opening: set[asyncio.Task[None]] = set()  # every socket's MAX_SOCKET_OPENS tasks, also here
     socket_slots = anyio.CapacityLimiter(MAX_SOCKET_CONNECTIONS)
@@ -1105,6 +1124,7 @@ def create_app(
     profile_launch: ProfileLaunchService | None = None
     publications: VaultPublicationService | None = None
     session_roots: SessionRoots | None = None
+    review_folders: ReviewFolders | None = None
     worktree_service: WorktreeService | None = None
     worktree_ready: WorktreeReady | None = None
     outside_service: OutsideService | None = None
@@ -1133,13 +1153,57 @@ def create_app(
     decision_watch: ChatWatch | None = None
     inbox_host: SuggestionHost | None = None
     idea_runs: IdeaRuns | None = None
-    kanban_watch: tuple[VaultService, str] | None = None  # the reader and the vault it watches
+    kanban_watch: tuple[VaultService, str] | None = None
     scope = draft_scope(vault)
     assets = AssetService(config.data_dir / "assets", manager.app_state.store, scope)
     avatars = AvatarService(config.data_dir / "assets" / "avatars", manager.app_state.store, assets)
     manager.bind_assets(assets.resolve)
     plan_limits = PlanLimits()
     manager.bind_limits(plan_limits.observe)
+
+    def plan_reading(workspace_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
+        """`PlanReading`: the newest reading of the account `resolve_account` below gives a new
+        chat in that project (None: this launch's own folder) or of that Bot. None, which holds
+        VIKI's own starts, while that account is gone or can't be read. Reads the settings."""
+        if accounts is None:
+            return plan_limits.latest_of(None)
+        if workspace_id is None and workspaces is not None:
+            workspace_id = workspaces.resolve_active().workspace.workspace_id
+        try:
+            home = accounts.for_new(None, bot_id, workspace_id)
+        except StartError, SettingsError:
+            return None
+        return plan_limits.latest_of(None if home == accounts.default_home else str(home))
+
+    def plan_actor(session_id: str) -> SessionActor | None:
+        """The open chat, when its agent spends the plan that the readings are about."""
+        actor = manager.get(session_id)
+        return actor if actor is not None and provider_record(actor.provider).plan_pause else None
+
+    def plan_home(session_id: str) -> str | None:
+        """The Claude home (None: the default) that chat runs on, or for a chat of another agent
+        the one a Claude chat in its folder would."""
+        if accounts is None:
+            return None
+        actor = plan_actor(session_id)
+        if actor is not None and actor.live:
+            return actor.account_home
+        home = catalog.transcript_home(session_id)
+        if home is None:
+            root = manager.app_state.store.get_session_root(session_id)
+            workspace_id = None if root is None else root["workspace_id"]
+            if workspace_id is None and workspaces is not None:
+                workspace_id = workspaces.resolve_active().workspace.workspace_id
+            home = accounts.for_new(None, None, workspace_id)
+        return None if home == accounts.default_home else str(home)
+
+    def plan_of(session_id: str) -> Mapping[str, object] | None:
+        """The newest reading of `plan_home`'s account; None while that is gone or unreadable."""
+        try:
+            return plan_limits.latest_of(plan_home(session_id))
+        except StartError, StateError, SettingsError:
+            return None
+
     # Every Claude process's private `CLAUDE_CODE_TMPDIR`; the names an earlier run left are
     # noted here and purged by the lifespan, while new folders never reuse one of them.
     session_temp_root = config.data_dir / "session-tmp"
@@ -1154,12 +1218,33 @@ def create_app(
         actor = manager.get(session_id)
         return (actor.history_source, actor.since) if actor is not None else (session_id, None)
 
+    def with_history(sessions: set[str]) -> set[str]:
+        """Those a chat can go on in, asked in a worker thread: one that had a turn in this launch,
+        or whose history its agent keeps. Without Codex its chats are not listed either."""
+        store = manager.app_state.store
+        found = {sid for sid in sessions if (held := manager.get(sid)) is not None and held.turns}
+        claude: list[str] = []
+        with store.shared_read():
+            for session_id in sessions - found:
+                binding = store.codex_session(session_id)
+                if binding is None:
+                    claude.append(session_id)
+                elif codex_enabled and binding["scope"] == scope and binding["thread_id"]:
+                    found.add(session_id)
+        return found | {sid for sid, path in catalog.paths_for(claude).items() if path.is_file()}
+
+    chat_parts = ChatParts(manager.app_state.store, scope, with_history)
     conversation_search = ConversationSearch(catalog, conversation_source)
     # One owner per launch, shared by both ledgers: "this launch" is one fact, and the reset
     # service is handed the same value so it can tell a live in-flight row from a dead launch's.
     # This launch-local default keeps the reset guard from seeing an unset owner.
     ledger_owner = owner if owner is not None else str(uuid.uuid4())
-    commands = CommandRunner(CommandService(manager.app_state, vault, owner=ledger_owner), manager)
+    commands = CommandRunner(
+        CommandService(manager.app_state, vault, owner=ledger_owner),
+        manager,
+        ChatReader(catalog, codex_history),
+        chat_parts,
+    )
     assets.bind_history_metadata(commands.service.attachment_metadata)
     messaging_runtime: MessagingRuntime
     bridge_workspace_id: str | None = None
@@ -1319,7 +1404,9 @@ def create_app(
         before its first message) ends unless its session starts a turn within `CLAIM_START_S`,
         as a claim does; a thread bind and a replayed bind are not timed. A check or fix claim,
         the window Verifier launcher's automatic start, waits out Stop all and the plan pause
-        (`auto_held` while Decision's `starts_held` holds). Without a bound project copy, it
+        (`auto_held` while Decision's `starts_held` holds). It is refused with the launch check's
+        code while the Bot's profile can't start a chat, as a card's Start is, so nothing is
+        claimed for a chat that cannot open. Without a bound project copy, it
         needs the owner's Start (`auto_unapproved`). A thread bind attaches an existing run."""
         if card_watch is None:
             raise BotError("not_found")
@@ -1333,16 +1420,22 @@ def create_app(
         admitted = engine.stop_alls() if automatic and engine else None
 
         def write() -> tuple[str, bool, str]:
+            stops = 0 if engine is None else engine.stop_alls()  # read before the hold is
             # `starts_held` reads the settings on the calling thread, so in this worker thread.
             if (
                 claimed
                 and engine is not None
                 and (
-                    engine.starts_held(probe=automatic and FIRST_CARD.get())
+                    engine.starts_held(None, bot_id, probe=automatic and FIRST_CARD.get())
                     or (automatic and watch.resolving_stop())
                 )
             ):
                 raise card_runs.CardRunError("auto_held")
+            if claimed and (launches := profile_launch) is not None:
+                refusal = launches.launch_check(bot_id, card=True)
+                # A Bot that is gone is the claim's own refusal.
+                if refusal is not None and refusal["reason"] != "not_found":
+                    raise card_runs.CardRunError(refusal["code"] or "launch_blocked")
             replace_run = (
                 card_claims.unanswered_check(
                     manager.app_state.store, reader, bot_id, raw["ref"], raw["review_key"]
@@ -1422,6 +1515,9 @@ def create_app(
             # the head noted is the one the check starts from. A replay notes nothing again.
             if kind == "check" and not replayed and card_publisher is not None:
                 card_publisher.note_check(row[0], raw["ref"], run_id, raw["session_id"])
+            # `follow_review` below covers an automatic claim.
+            if claimed and not (replayed or automatic) and engine and card_line is not None:
+                card_line.note_claim(row[0], raw["ref"], raw["session_id"], stops)
             return run_id, replayed, row[0]
 
         def watched(result: tuple[str, bool, str]) -> None:
@@ -1503,12 +1599,16 @@ def create_app(
             lambda: capabilities().provider["claude"],
             vault,
             catalog.exists,
+            last_cli_version=catalog.last_cli_version,
             connections=model_connections,
             route_can_start=lambda: (
                 readiness.may_spawn()
                 and not readiness.billing_preflight_blocked
                 and storage_readiness(manager.app_state.store, config.data_dir).state == "ready"
             ),
+        )
+        profile_launch.transcript_gone = lambda session_id: (
+            not catalog.has_transcript_for_cleanup(session_id)
         )
         launch_service = profile_launch
         if bots is not None:  # each Bots-list row says whether its Bot can start a chat now
@@ -1528,11 +1628,7 @@ def create_app(
                     "auto_off": "Bots work on their own is off for this card's project or vault, "
                     "so this auto-mode chat can't continue. Turn it back on in the project's "
                     "Settings, or start the card again.",
-                }.get(
-                    error.code,
-                    "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
-                    "continue from there.",
-                )
+                }.get(error.code, PROFILE_WAY_ON)
                 raise StartError(
                     "bad_request",
                     f"Profile launch refused ({error.code}). {way_on}",
@@ -1548,16 +1644,13 @@ def create_app(
                     raise StartError(
                         "bad_request",
                         f"Profile launch refused ({error.code}). Claude Code did not confirm "
-                        "this profile's settings when it started, so nothing was sent. Edit "
-                        "the Bot in its Bot settings, or the profile in Agents › Profiles, "
-                        "then start again.",
+                        "this profile's settings when it started, so nothing was sent. "
+                        f"{PROFILE_WAY_ON}",
                     ) from None
                 if error.code == "capability_changed":
                     raise StartError(
                         "bad_request",
-                        "Profile launch refused (capability_changed). Open the Bot's Bot "
-                        "settings, or Agents › Profiles for a profile chat, and continue from "
-                        "there.",
+                        f"Profile launch refused (capability_changed). {PROFILE_WAY_ON}",
                     ) from None
                 raise StartError("internal", "The profile launch could not be recorded.") from None
             except ProtectionError:
@@ -1582,8 +1675,14 @@ def create_app(
                 observed_models(started),
             )
 
+        async def unsent_profile(session_id: str) -> None:
+            await storage_call(lambda: launch_service.native_unsent(session_id))
+
         manager.bind_profiles(
-            guard_profile, observe_profile_catalog, initialized=initialized_profile
+            guard_profile,
+            observe_profile_catalog,
+            initialized=initialized_profile,
+            unsent=unsent_profile,
         )
 
     def attach_profile(
@@ -1880,7 +1979,7 @@ def create_app(
 
     def bot_chat_busy(session_id: str) -> bool:
         actor = manager.get(session_id)
-        return actor is not None and (actor.busy or actor.waiting)
+        return actor is not None and (actor.busy or actor.waiting or actor.agents > 0)
 
     # Registers with the profile launch service: a profile session's every spawn writes its
     # pinned app MCP servers' config after the guard; an ordinary chat never calls this.
@@ -1933,11 +2032,7 @@ def create_app(
                         "This chat started with an MCP server that was since removed or "
                         "changed. Start a new chat."
                     ),
-                }.get(
-                    error.code,
-                    "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
-                    "continue from there.",
-                )
+                }.get(error.code, PROFILE_WAY_ON)
                 raise StartError(
                     "bad_request",
                     f"Profile launch refused ({error.code}). {way_on}",
@@ -1961,7 +2056,13 @@ def create_app(
             if source is not None:
                 return catalog.transcript_home(source) or claude_accounts.default_home
             bot_id = None if profile_launch is None else profile_launch.session_bot(session_id)
-            root = manager.app_state.store.get_session_root(session_id)
+            if bot_id is None and learning_runner is not None:
+                bot_id = learning_runner.session_bot(session_id)
+            # A chat that reads a copy has no root: the asking chat's folder has the pick.
+            store = manager.app_state.store
+            row = worker_row(store, session_id)
+            rooted = row.parent_session if row is not None and row.role == "review" else session_id
+            root = store.get_session_root(rooted)
             workspace_id = active_workspace_id if root is None else root["workspace_id"]
             return claude_accounts.for_new(account, bot_id, workspace_id)
 
@@ -1975,7 +2076,7 @@ def create_app(
             # The default home leaves the spawn's environment as it is.
             return None if home == claude_accounts.default_home else str(home)
 
-        manager.bind_accounts(claude_accounts.extra_homes, resolve_account)
+        manager.bind_accounts(claude_accounts.extra, resolve_account)
 
     # Registers with `workspaces`: the read-only native inspector. Its `claude:user` root is
     # resolved once, before serving, from the Claude home the CLI reads (CLAUDE_CONFIG_DIR when
@@ -2035,10 +2136,11 @@ def create_app(
 
     async def sessions(request: Request) -> Response:
         """GET /api/sessions → the SessionsResult as JSON: the rows in the catalog's
-        order plus the listing's own observation — `state`, the `reason` that stopped it and the
-        number of transcripts it could not read — from catalog.list_sessions() run in a thread;
-        401 {"error": "unauthorized"} without the Bearer token. The observation travels with the
-        rows so the browser can say "incomplete" instead of painting an unknown count as zero.
+        order, one for a chat whose agent changed (`chat_parts`), plus the listing's own
+        observation — `state`, the `reason` that stopped it and the number of transcripts it could
+        not read — from catalog.list_sessions() run in a thread; 401 {"error": "unauthorized"}
+        without the Bearer token. The observation travels with the rows so the browser can say
+        "incomplete" instead of painting an unknown count as zero.
         Every JSON body goes through _dumps."""
         if not _bearer_ok(request, token):
             return _unauthorized()
@@ -2068,6 +2170,26 @@ def create_app(
                     listing = dataclasses.replace(
                         listing, state="partial", reason="scan_budget", omitted=1
                     )
+        try:
+            automatic = await run_sync(manager.app_state.store.automatic_sessions)
+        except StateError:
+            if listing.state == "ready":
+                listing = dataclasses.replace(listing, state="error", reason="read_failed")
+        else:
+            listing = dataclasses.replace(
+                listing,
+                sessions=[
+                    dataclasses.replace(row, automatic=row.automatic or row.session_id in automatic)
+                    for row in listing.sessions
+                ],
+            )
+        try:
+            chats = await run_sync(chat_parts.rows, listing.sessions)
+        except StateError:
+            if listing.state == "ready":
+                listing = dataclasses.replace(listing, state="error", reason="read_failed")
+        else:
+            listing = dataclasses.replace(listing, sessions=chats)
         if bots is not None:
             try:
                 owners = await storage_call(bots.session_owners)
@@ -2088,6 +2210,19 @@ def create_app(
                         for owner in [owners.get(row.session_id)]
                     ],
                 )
+        try:
+            askers = await storage_call(functools.partial(asking_chats, manager.app_state.store))
+        except StateError:
+            if listing.state == "ready":
+                listing = dataclasses.replace(listing, state="error", reason="read_failed")
+        else:
+            listing = dataclasses.replace(
+                listing,
+                sessions=[
+                    dataclasses.replace(row, asked_by=askers.get(row.session_id))
+                    for row in listing.sessions
+                ],
+            )
         return Response(
             _dumps(dataclasses.asdict(listing)), status_code=200, media_type="application/json"
         )
@@ -2096,10 +2231,30 @@ def create_app(
     # concurrent disk and CPU work stalling the event loop; a frontend gate would not cover
     # requests from another window.
     search_gate = asyncio.Lock()
+    search_labels = SessionMetadataService(manager.app_state.store, scope)
+
+    def scan(q: str) -> SearchResult:
+        try:
+            names = {row["session_id"]: row["title"] for row in search_labels.list()}
+        except StateError, ProtectionError:
+            names = {}  # search goes on with the chats' own titles
+        return catalog.run_search(q, titles=names, chats=chat_names)
+
+    def chat_names(rows: list[events.SessionRow]) -> dict[str, tuple[str, str]]:
+        try:
+            return chat_parts.names(rows)
+        except StateError:
+            return {}  # each session then stands for itself
+
+    def newest_parts() -> dict[str, str]:
+        try:
+            return chat_parts.newest()
+        except StateError:
+            return {}
 
     async def search(request: Request) -> Response:
         """GET /api/search?q=<text>[&request_id=<canonical uuid>] → the SearchResult as JSON
-        from catalog.run_search(q) run in a thread, q passed through untouched, with
+        from catalog.run_search(q) and the saved chat names, run in a thread, q untouched, with
         `request_id` echoed back so a late answer can be told from the current one ("" when the
         client sent none). 400 {"error": "q is required"} when q is missing or blank,
         {"error": "q is too long"} above QUERY_MAX_CHARS, {"error": "request_id is invalid"}
@@ -2122,7 +2277,7 @@ def create_app(
             # identifier the client sends over the socket.
             return _bad_request("request_id is invalid")
         async with search_gate:
-            result = await asyncio.to_thread(catalog.run_search, q)
+            result = await asyncio.to_thread(scan, q)
         body = dataclasses.asdict(dataclasses.replace(result, request_id=request_id))
         return Response(_dumps(body), status_code=200, media_type="application/json")
 
@@ -2131,7 +2286,8 @@ def create_app(
 
     def read_rails() -> bytes:
         # project_dir resolves symlinks on macOS and Linux, so it runs in the thread too.
-        data = rails.rails_read(vault, project_dir(config.claude_home, vault))
+        homes = (config.claude_home, *(accounts.extra_homes if accounts else ()))
+        data = rails.rails_read(vault, *(project_dir(home, vault) for home in homes))
         payload = dataclasses.asdict(data)
         if data.counts_state == "unknown":
             payload.pop("counts_state")
@@ -2209,6 +2365,7 @@ def create_app(
             or prefs["mode"] not in ("ask", "auto_review")
         ):
             raise SessionTargetUnavailable
+        reader = worker is not None and worker.role == "review"
         if profile and (
             profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
         ):
@@ -2220,6 +2377,10 @@ def create_app(
             return await session_roots.codex_folders(session_id)
 
         async def resolve(session_id: str) -> Path:
+            if reader:
+                if worker_chats is None:
+                    raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
+                return await worker_chats.reading(session_id)
             if not binding["rooted"]:
                 return await asyncio.to_thread(launch_root, workspace_service)
             if session_roots is not None:
@@ -2258,6 +2419,7 @@ def create_app(
                 worker_chats.check_codex(worker, mode)
             places = workspace_service.protected_places()
             pins: list[tuple[object, ...]] = []
+            inside: list[tuple[object, ...]] = []  # the worktrees within a shared folder
             admitted: list[Path] = []
             worktree_ids: list[str] = []
             excluded: list[Path] = []
@@ -2310,7 +2472,7 @@ def create_app(
                     worktree_ids.append(tree_id)
                 if not nested:
                     admitted.append(path)
-                pins.append(
+                (inside if nested else pins).append(
                     (
                         workspace.workspace_id,
                         workspace.root.key,
@@ -2324,7 +2486,14 @@ def create_app(
                     )
                 )
 
-            if row is not None:
+            if reader:
+                # Its own copy and nothing else: no workspace, no share, no protected place.
+                if row is not None:
+                    raise StartError("bad_request", "This Codex chat's roots have changed.")
+                info = cwd.stat()
+                admitted.append(cwd)
+                pins.append((str(cwd), info.st_dev, info.st_ino))
+            elif row is not None:
                 # SessionRoots checks the recorded identities and removal holds for the
                 # whole selection. Check each worktree against the actual launch as well.
                 entries = (row, *row.get("additional_roots", []))
@@ -2349,13 +2518,20 @@ def create_app(
                 # A project shares its registered root and, when admitted by ProjectService,
                 # its work-home folder. Pin ready checkouts inside it without adding any
                 # folder to the launch. A replacement invalidates a pending review.
-                shares = settings is not None and not profile and worker is None
-                selected = settings.workspace_ids() if shares and settings is not None else ()
+                shared = settings is not None and not profile and worker is None
+                selected = settings.workspace_ids() if shared and settings is not None else ()
+                # The launch leaves out a share that is gone or no longer trusted (`folders`).
+                shares = map(session_roots.share, selected) if session_roots is not None else ()
                 homes: list[tuple[Workspace, Path]] = []
-                for workspace_id in selected:
-                    project = workspace_service.get(workspace_id, kind="code")
+                for project in shares:
+                    if project is None:
+                        continue
                     pin(project, Path(project.root.display))
-                    home = project_service.shared_folder(workspace_id) if project_service else None
+                    home = (
+                        project_service.shared_folder(project.workspace_id)
+                        if project_service
+                        else None
+                    )
                     if home is not None:
                         pin(project, home, work_home=True)
                         homes.append((project, home))
@@ -2380,7 +2556,7 @@ def create_app(
                                 except WorkspaceError, StartError:
                                     pass
                             excluded.append(path)
-                            pins.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
+                            inside.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
             if admitted != [cwd, *extra]:
                 raise StartError("bad_request", "This Codex chat's trusted folders have changed.")
             if profile:
@@ -2393,6 +2569,7 @@ def create_app(
             return CodexScope(
                 cwd,
                 extra,
+                hashlib.sha256(_dumps([pins, inside]).encode()).hexdigest(),
                 hashlib.sha256(_dumps(pins).encode()).hexdigest(),
                 tuple(worktree_ids),
                 tuple(excluded),
@@ -2423,6 +2600,7 @@ def create_app(
             resolve_scope=resolve_scope,
             profile=profile,
             worker=worker is not None,
+            reader=reader,
         )
 
     async def _actor_for(
@@ -2547,18 +2725,16 @@ def create_app(
         return actor
 
     async def window_target_available(session_id: str) -> bool:
-        def read() -> tuple[bool, bool]:
+        def read() -> None:
             require_private_store(manager.app_state.store)
             manager.app_state.store.get_settings()  # prove the admitted store still answers
             if workspaces is not None:
                 row = manager.app_state.store.codex_session(session_id)
                 if row is not None:
-                    if row["scope"] == scope:
-                        return row["thread_id"] is not None, False
-                    raise SessionTargetUnavailable
-            return existing_session_source(
-                manager.app_state.store, catalog, profile_launch, session_id
-            )
+                    if row["scope"] != scope:
+                        raise SessionTargetUnavailable
+                    return
+            existing_session_source(manager.app_state.store, catalog, profile_launch, session_id)
 
         try:
             await run_sync(read)
@@ -2705,6 +2881,7 @@ def create_app(
                     return
                 actor = manager.get(sid)
                 if actor is None:
+                    refuse("storage_unavailable")
                     return
                 if msg.get("provider") not in (None, actor.provider):
                     refuse("unavailable")
@@ -2904,6 +3081,12 @@ def create_app(
             def current() -> bool:
                 return manager.get(sid) is actor
 
+            if kind in {"session.set_mode", "session.fork"}:
+                row = await run_sync(worker_row, manager.app_state.store, sid)
+                if row is not None and row.role == "review":
+                    actor.report_reader_only()
+                    reason = "invalid_mode" if kind == "session.set_mode" else "invalid_command"
+                    return receipt(msg, "rejected", reason)
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
             if actor.provider == "codex" and kind == "session.set_mode":
                 reason = await actor.set_codex_mode(msg["mode"], **guard)
@@ -2955,9 +3138,8 @@ def create_app(
                         sid, msg["fork_id"], source_profile=origin == "profile", agent_cli=True
                     )
                 except StateError as exc:
-                    failed = manager.get(msg["fork_id"])
-                    if failed is not None:
-                        failed.report_state_error(exc)
+                    # A refused registration may keep no fork: the source is the chat on screen.
+                    (manager.get(msg["fork_id"]) or actor).report_state_error(exc)
                     raise
                 return receipt(msg, "applied", target=fork)
             if kind == "turn.send":
@@ -2967,6 +3149,8 @@ def create_app(
                 return receipt(msg, "applied" if handed_off else "unknown", "native_unconfirmed")
             if kind == "turn.interrupt":
                 await actor.interrupt(**guard)
+                # A routine run that waits for its agents has no turn to interrupt.
+                seat_host.runner.stop_waiting(sid)
                 return receipt(msg, "unknown", "native_unconfirmed")
             if kind in {"question.answer", "permission.respond"}:
                 # These two messages are a compatibility transport now: the same seam the REST
@@ -3206,13 +3390,16 @@ def create_app(
 
         async def purge_session_temp() -> None:
             try:
-                await asyncio.to_thread(session_temp.purge_leftovers)
+                await in_daemon_thread(session_temp.purge_leftovers)
             except Exception:
                 logger.warning("session temp purge unavailable")
 
         if handovers is not None:
             # No chat outlives its launch: work an earlier one left open ended with it.
             await asyncio.to_thread(handovers.recover)
+            await asyncio.to_thread(chat_parts.recover)
+        if review_folders is not None:
+            review_folders.sweep()
         # Beside the first launches: a new folder never takes a name this purge deletes.
         session_temp_purge = asyncio.create_task(purge_session_temp())
         try:
@@ -3284,10 +3471,19 @@ def create_app(
             # After the card runs are ended: copies of cards done or cancelled whose release the
             # window could not make. Vault reads, so beside the launch, not before serving.
             _track(asyncio.create_task(card_line.release_finished()))
-        try:
+
+        async def recover_routines() -> None:
             if bots is not None:
                 await storage_call(bots.recover_deliveries)
             await tasks.reconcile()
+
+        try:
+            try:
+                await recover_routines()
+            except StateError as exc:
+                if exc.code != "busy":
+                    raise
+                await recover_routines()  # once more: each try waits out SQLite's busy timeout
         except Exception:
             # Without a reconciled ledger a dead launch's open attempt could hold a slot, so
             # nothing is scheduled or run this launch.
@@ -3472,8 +3668,11 @@ def create_app(
                             await codex_login.close()
                     finally:
                         await magpie.close()
+                if review_folders is not None:
+                    await review_folders.close()
                 await tasks.close()
-                await session_temp_purge  # a thread: it finishes rather than cancels
+                session_temp_purge.cancel()  # what it has not deleted is the next launch's
+                await asyncio.gather(session_temp_purge, return_exceptions=True)
                 if draft_workers:
                     await asyncio.gather(*draft_workers, return_exceptions=True)
                 for pending in (
@@ -3568,7 +3767,7 @@ def create_app(
     )
     routes.extend(
         between_chats_routes(
-            lambda: between_chats(catalog),
+            lambda: between_chats(catalog, newest_parts()),
             authorized=authorized,
             origins=origins,
             workers=conversation_workers,
@@ -3589,8 +3788,11 @@ def create_app(
     )
     routes.extend(
         session_metadata_routes(
-            SessionMetadataService(
-                manager.app_state.store, scope, transcript_exists=catalog.has_transcript_for_cleanup
+            ChatLabels(
+                manager.app_state.store,
+                scope,
+                chat_parts,
+                transcript_exists=catalog.has_transcript_for_cleanup,
             ),
             authorized=authorized,
             origins=origins,
@@ -3720,7 +3922,26 @@ def create_app(
     routes.extend(
         context_routes(manager, authorized=authorized, origins=origins, workers=profile_workers)
     )
-    routes.extend(limits_routes(plan_limits, authorized=authorized, origins=origins))
+
+    async def chat_limit(session_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
+        """The newest reading of the Claude account that chat runs on, or for a Codex chat of the
+        one a Claude chat in its folder would; else of a new chat of that Bot. None while
+        that account is gone or cannot be read."""
+        if accounts is None or not accounts.extra:
+            return plan_limits.latest()
+        if session_id is None:
+            return await run_sync(plan_reading, None, bot_id)
+        actor = plan_actor(session_id)
+        if actor is None:
+            return await run_sync(plan_of, session_id)
+        try:
+            return plan_limits.latest_of(await actor.claude_config_dir())
+        except StartError, StateError:
+            return None
+
+    routes.extend(
+        limits_routes(plan_limits, authorized=authorized, origins=origins, reading=chat_limit)
+    )
     routes.extend(
         session_prefs_routes(
             manager.app_state,
@@ -3733,11 +3954,8 @@ def create_app(
             choose_account=manager.choose_account,
         )
     )
-    # Made with the one CodeGit below; a chat's `viki-agent issues` and `viki-agent pull` read
-    # them when they run.
     issue_reader: IssueReader | None = None
     pull_reader: PullReader | None = None
-    # Registers with `workspaces`: the native agent and skill sources and their catalogs.
     if native_inspector is not None:
         routes.extend(
             native_asset_routes(
@@ -3759,6 +3977,12 @@ def create_app(
             inspect_session=inspect_profile_session if profile_launch is not None else None,
         )
     )
+    agent_changes: AgentChanges | None = None  # once the agent routes are built
+
+    def routine_turned_on(routine_id: str) -> None:
+        if agent_changes is not None:
+            agent_changes.resume(routine_id)
+
     routes.extend(
         routine_routes(
             routines,
@@ -3767,6 +3991,7 @@ def create_app(
             authorized=authorized,
             origins=origins,
             workers=routine_workers,
+            turned_on=routine_turned_on,
         )
     )
     bot_files: BotFiles | None = None
@@ -3837,30 +4062,45 @@ def create_app(
         actor = manager.get(session_id)
         return None if accounts is None or actor is None else accounts.id_at(actor.account_home)
 
-    async def claude_facts(fresh: bool) -> AgentFacts:
-        if fresh:
+    async def claude_facts(session_id: str, fresh: bool) -> AgentFacts:
+        actor = plan_actor(session_id)
+        try:
+            if actor is None or actor.live:
+                home = await run_sync(plan_home, session_id)
+            else:  # about to start, on an account of its own choice too
+                home = await actor.claude_config_dir()
+        except StartError, StateError, SettingsError:
+            return AgentFacts()  # its account is gone or cannot be read: no chat starts on it
+        if fresh and actor is not None:
             # A Claude Code chat reports the plan right after its reply that holds this call. No
             # reading yet would hold the start as the plan pause does.
-            await plan_limits.known(PLAN_READING_S)
+            await plan_limits.known(PLAN_READING_S, home)
         models: list[dict[str, str]] = []
         if readiness is not None:
             with contextlib.suppress(Exception):  # an unread catalog only leaves the models out
                 models = (await run_sync(provider_view, "claude", "models"))["models"]
-        until = claude_limit(plan_limits.latest())
+        until = claude_limit(plan_limits.latest_of(home))
+        # As at a chat's start: the environment's billing choices that only the default account
+        # reads do not stop another one.
+        blocked = (
+            readiness is not None
+            and readiness.billing == "blocked"
+            and (home is None or readiness.billing_preflight_blocked)
+        )
         return AgentFacts(
-            ready=readiness is None or (readiness.may_spawn() and readiness.billing != "blocked"),
+            ready=readiness is None or (readiness.may_spawn() and not blocked),
             models=[model["value"] for model in models],
             efforts=("low", "medium", "high", "xhigh", "max"),
             limited=until is not None,
             resets_at=until,
         )
 
-    async def resolve_worker(session_id: str) -> WorkerLaunch | None:
+    async def resolve_worker(session_id: str) -> WorkerLaunch | ReaderLaunch | None:
         # The worker service is looked up at each spawn, so it may be built below; without it
         # a worker row alone refuses, so no worker spawns without its hooks.
         service = worker_chats
         if service is not None:
-            return await asyncio.to_thread(service.spawn_guard, session_id)
+            return await service.launch(session_id)
         await asyncio.to_thread(worker_row_refuses, manager.app_state.store, session_id)
         return None
 
@@ -3889,7 +4129,7 @@ def create_app(
         if agent_cli is not None:
             assert workspaces is not None
             grants = AgentGrants(agent_cli)
-            changes = AgentChanges(grants.live)
+            changes = agent_changes = AgentChanges(grants.live)
             manager.bind_agent_cli(grants)
             routes.extend(
                 agent_routes(
@@ -3920,6 +4160,7 @@ def create_app(
                     storage=storage_answer,
                     chats=lambda: worker_chats,
                     history=worker_history,
+                    chat_busy=bot_chat_busy,
                     revoke_bot=bot_runtime.revoke if bot_runtime is not None else None,
                     copies_released=copies_released,
                 )
@@ -3931,7 +4172,8 @@ def create_app(
     def bind_bot_learning(learning: BotLearning, runner: LearningRunner) -> None:
         """Every Bot session's write fence and episodes, its recall, the learning routes, and
         the automatic runs the two `bots.auto_*` settings turn on."""
-        nonlocal auto_learning
+        nonlocal auto_learning, learning_runner
+        learning_runner = runner
 
         # Without a settings store the owner cannot have switched anything off; without profile
         # launches no session has app servers of its own.
@@ -3960,7 +4202,12 @@ def create_app(
             profile_launch.bind_recall(learning.recall_text)
         routes.extend(
             bot_learning_routes(
-                learning, runner, authorized=authorized, origins=origins, workers=bot_workers
+                learning,
+                runner,
+                busy=bot_chat_busy,
+                authorized=authorized,
+                origins=origins,
+                workers=bot_workers,
             )
         )
 
@@ -3973,13 +4220,22 @@ def create_app(
                 return None
             return None if effective.document.read_only else effective.effective
 
-        auto_learning = AutoLearning(runner, learning, learning_settings)
+        auto_learning = AutoLearning(
+            runner,
+            learning,
+            learning_settings,
+            held=lambda bot_id: (
+                decision_engine is not None and decision_engine.starts_held(None, bot_id)
+            ),
+        )
 
     if workspaces is not None:
         reader = VaultService(workspaces)
         # Bound once, here: the active workspace is resolved once per launch and a session reads
         # the pair when it is created, so without this every turn with excerpt parts is refused.
         manager.bind_excerpts(reader, workspaces.resolve_active().workspace.workspace_id)
+        if bots is not None:
+            bots.bind_kanban(functools.partial(shown_cards, reader))
         # The Kanban watch follows the same once-per-launch active workspace: a registered vault
         # only, since the reader resolves no other.
         watched = workspaces.resolve_active().workspace
@@ -4016,7 +4272,6 @@ def create_app(
 
         decisions = DecisionService(workspaces, proposal_items=proposal_items)
         captures = CaptureService(workspaces, reader)
-        # Both keep their part of each vault's suggestion state in the store across restarts.
         suggestion_memory = SuggestionMemory(manager.app_state.store)
         suggester = CaptureSuggester(manager, captures, tasks=background, memory=suggestion_memory)
         # Decision's cycle and its Suggest destinations route start the user's own suggestion run
@@ -4050,6 +4305,9 @@ def create_app(
                 code_files, code_git, authorized=authorized, origins=origins, workers=vault_workers
             )
         )
+        # The frozen copies that reviewing chats read. No chat outlives its launch, so whatever is
+        # there at the next one is swept.
+        review_folders = ReviewFolders(config.data_dir / "review-runs", code_git)
         # The one ProjectService: a vault chat's spawn asks it for each ticked project's work-home
         # folder, and the worktree and outside services below place and adopt through it. It
         # fences the data folder and the Bot copy area out of the folders it shares.
@@ -4068,6 +4326,7 @@ def create_app(
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,
             shared_folder=project_service.shared_folder,
+            copies=review_folders.folder,
         )
         manager.bind_roots(
             session_roots.resolve, context=session_roots.context, folders=session_roots.folders
@@ -4133,8 +4392,6 @@ def create_app(
                     lambda: (config.claude_home, *(accounts.extra_homes if accounts else ()))
                 ),
             )
-            # The one setup service for a new worktree: the window's create and restore (below)
-            # and a chat's `worktree new` and restore (`agent_routes`' `ready`) share it.
             worktree_ready = WorktreeReady(
                 manager.app_state.store, workspaces, code_git, check_runner
             )
@@ -4254,11 +4511,10 @@ def create_app(
             )
 
             def turn_running(session_id: str) -> bool:
+                """A turn runs, or agents it started still write in the folder after it."""
                 actor = manager.get(session_id)
-                return actor is not None and actor.busy
+                return actor is not None and (actor.busy or actor.agents > 0)
 
-            # The one health and update services: the window's sync routes and a chat's
-            # `viki-agent` health, fetch, update and abort (`agent_routes`) share them.
             code_health = CodeHealth(manager.app_state.store, code_git)
             code_update = CodeUpdate(
                 code_git,
@@ -4303,16 +4559,29 @@ def create_app(
                         session_id
                     )
 
-                async def interrupt_card(session_id: str) -> None:
-                    """Interrupt a card session's running turn, as Decision's missions do; a
-                    missing or idle session is left alone, and a failure is logged."""
+                async def interrupt_card(session_id: str) -> bool:
+                    """Stop a card session's work: interrupt its running turn, then close the chat
+                    when an agent or a background command still runs, which would go on and wake
+                    it. Whether it stopped any: a missing or idle session is left alone, and a
+                    failure is logged."""
                     actor = manager.get(session_id)
-                    if actor is None or not actor.busy:
-                        return
-                    try:
-                        await actor.interrupt()
-                    except Exception as exc:
-                        logger.warning("card auto start interrupt failed: %s", type(exc).__name__)
+                    if actor is None:
+                        return False
+                    stopped = False
+                    if actor.busy:
+                        try:
+                            await actor.interrupt()
+                            stopped = True
+                        except Exception as exc:
+                            logger.warning("card chat interrupt failed: %s", type(exc).__name__)
+                    if actor.background:
+                        try:
+                            await manager.close(session_id)
+                            stopped = True
+                        except Exception as exc:
+                            stopped = False
+                            logger.warning("card chat close failed: %s", type(exc).__name__)
+                    return stopped
 
                 # The owner's Kanban code-card writes, window gates like the pull request writes:
                 # Start and Release of the card's Bot copy, and Publish through the same push and
@@ -4505,7 +4774,7 @@ def create_app(
             detectors.detect,
             clock=loop_clock,
             attended=attended,
-            plan_reading=plan_limits.latest,
+            plan_reading=plan_reading,
             seats=seat_host,
             looks=AppLookReader(
                 manager, commands.service, messaging=lambda: messaging_runtime.status()
@@ -4531,9 +4800,9 @@ def create_app(
 
         card_engine = decision_engine
 
-        def card_held() -> bool:
+        def card_held(workspace_id: str | None, bot_id: str | None) -> bool:
             return bool(card_watch and card_watch.resolving_stop()) or card_engine.starts_held(
-                probe=FIRST_CARD.get()
+                workspace_id, bot_id, probe=FIRST_CARD.get()
             )
 
         if card_line is not None:
@@ -4629,7 +4898,11 @@ def create_app(
                 ):
                     return False
                 bot = await asyncio.to_thread(author)
-                if not bot or bot_chat_busy(bot["chat_session_id"]):
+                if (
+                    not bot
+                    or bot_chat_busy(bot["chat_session_id"])
+                    or await asyncio.to_thread(card_held, None, bot["bot_id"])
+                ):
                     return False
                 session = bot["chat_session_id"]
                 draft = await asyncio.to_thread(card_drafts.get, session)
@@ -4640,7 +4913,7 @@ def create_app(
 
                 def available(accepted: bool = False) -> bool:
                     return (
-                        not card_held()
+                        not card_held(None, bot["bot_id"])
                         and workspaces.resolve_active().workspace.workspace_id == vault_id
                         and publisher.can_finish(
                             vault_id, run, ref, number, accepted=accepted or again
@@ -4702,6 +4975,11 @@ def create_app(
                 await storage_call(lambda: charge(receipt))
                 return True
 
+            def team_held(bot_id: str | None) -> bool:
+                if bot_id is None:
+                    return watch.resolving_stop() or team_engine.landing_held()
+                return card_held(None, bot_id)
+
             team_runner = CardRunner(
                 store=manager.app_state.store,
                 reader=VaultService(workspaces),
@@ -4709,7 +4987,7 @@ def create_app(
                 line=card_line,
                 publisher=card_publisher,
                 active=lambda: workspaces.resolve_active().workspace.workspace_id,
-                held=card_held,
+                held=team_held,
                 unread=lambda: plan_limits.latest() is None,
                 stops=team_engine.stop_alls,
                 now=clock.wall,
@@ -4721,8 +4999,6 @@ def create_app(
                 finish=finish_card,
                 notify=landing_changed,
             )
-        # VIKI's worker chats in the worktrees a chat made: none without the worktree service
-        # or the settings (the agent ops then answer `unavailable`).
         if worktree_service is not None and settings is not None:
             worker_chats = WorkerChats(
                 manager.app_state.store,
@@ -4739,6 +5015,7 @@ def create_app(
                 else None,
                 claude_homes=claude_homes,
                 account_of=account_of,
+                copies=review_folders,
             )
         decision_workers: DecisionWorkers | None = None
         if worker_chats is not None and worktree_service is not None and settings is not None:
@@ -4747,7 +5024,7 @@ def create_app(
             worker_chats.bind_hold(
                 decision_engine.starts_held,
                 decision_engine.stop_alls,
-                lambda: plan_limits.latest() is not None,
+                plan_of,
             )
             worker_settings = settings
             engine = decision_engine
@@ -4769,20 +5046,25 @@ def create_app(
                     mode=actor.mode,
                     send=actor.send,
                     interrupt=actor.interrupt,
+                    tools=actor.has_app_tools,
                 )
 
             returns = HandoverReturns(
                 chat=asking_chat,
                 # The chat's last reply ended well, so a plan never reported is not at its limit.
-                held=lambda plan: (
+                held=lambda session_id, plan: (
                     hand_over_setting() == "off"
-                    or engine.starts_held(plan=plan and plan_limits.latest() is not None)
+                    or engine.starts_held(
+                        plan=plan and plan_of(session_id) is not None,
+                        reading=functools.partial(plan_of, session_id),
+                    )
                 ),
                 stops=engine.stop_alls,
                 attended=attended,
             )
             decision_workers = DecisionWorkers(worker_chats, worktree_service, returns)
             handovers = Handovers(manager.app_state.store, worker_chats, last_message, returns)
+            commands.bind_handovers(handovers)
             agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
             if codex_enabled and codex_login is not None:
                 agents["codex"] = functools.partial(codex_facts, codex_login)
@@ -4815,7 +5097,7 @@ def create_app(
                     decision_presence,
                     read_decision_settings,
                     now=loop_clock.wall,
-                    plan_reading=plan_limits.latest,
+                    plan_reading=plan_reading,
                     seats=seat_host,
                     checks=check_host,
                     inbox=inbox_host,
@@ -4963,9 +5245,12 @@ def create_app(
                 switch_busy=lambda: (
                     windows is None
                     or windows.admitted_count != 1
-                    or any(actor.busy or actor.waiting for actor in manager.live())
+                    or any(
+                        actor.busy or actor.waiting or actor.background for actor in manager.live()
+                    )
                     or bool(background or command_workers or draft_workers or approval_workers)
                     or bool(window_workers or data_workers or settings_workers)
+                    or any(_makes_folder(worker) for worker in vault_workers)
                     or (terminals is not None and terminals.has_live_work())
                     or (previews is not None and previews.has_live_work())
                     or (check_runner is not None and check_runner.has_live_work())
@@ -5084,7 +5369,9 @@ def create_app(
                 # auto lets Claude Code's classifier review actions instead of DM cards; requests
                 # it still makes reach the DM, and where auto is unavailable Claude Code starts in
                 # Manual.
-                await asyncio.to_thread(manager.app_state.remember, session_id, mode="auto")
+                await asyncio.to_thread(
+                    manager.app_state.remember, session_id, new_session=True, mode="auto"
+                )
                 await resolve_bot_root(session_id)
                 return manager.create(session_id, root_resolver=resolve_bot_root)
             except BaseException as error:
@@ -5217,7 +5504,7 @@ def create_app(
         finally:
             if decision_watch is not None:
                 try:
-                    decision_watch.observe(actor.session_id, actor.read_only_tools, envelope)
+                    decision_watch.observe(actor.session_id, actor.own_run, envelope)
                 except Exception:
                     if not decision_watch_failed:  # the code only: no envelope content
                         decision_watch_failed = True
@@ -5230,6 +5517,8 @@ def create_app(
                 card_line.observe(actor.session_id, envelope)
             if handovers is not None:
                 handovers.observe(actor.session_id, envelope, closing=actor.closed)
+            if review_folders is not None and envelope["type"] == "session.closed":
+                review_folders.closed(actor.session_id)
             if schedule_capture is not None and envelope["type"] == "turn.done":
                 schedule_capture(actor.session_id)
 

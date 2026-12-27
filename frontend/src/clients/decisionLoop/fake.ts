@@ -35,6 +35,7 @@ import {
   FEEDBACK_HELD,
   FEEDBACK_SHOWN,
   ITEM_STATES,
+  isActionName,
   type MissionView,
   type ModelState,
   OUTCOMES,
@@ -43,7 +44,6 @@ import {
   type TrialRate,
 } from "./types";
 
-/** The HTTP status of each refusal code. */
 const STATUS: Readonly<Record<string, number>> = {
   invalid_request: 400,
   unknown_item: 404,
@@ -56,18 +56,14 @@ const STATUS: Readonly<Record<string, number>> = {
 };
 /** The levels the launcher's badge counts. */
 const LOUD: readonly DecisionLevel[] = ["badge", "nudge", "alert"];
-/** When the fake stops a mission. */
 const STOPPED_AT = "2026-10-21T14:05:00.000Z";
 /** `preference({name:"reset_learning"})`'s restart stamp: the design's "learn_since" = now. */
 const RESET_LEARNING_SINCE = "2026-10-22T00:00:00.000Z";
 /** `reset_learning`'s λ: the design's start value (`arbiter.py::START_LAMBDA`), what a fresh
  * scope paces from. */
 const RESET_LAMBDA = 0.3;
-/** `createProposal`'s stamp for a freshly opened proposal. */
 const PROPOSAL_CREATED_AT = "2026-10-22T09:00:00.000Z";
-/** `actProposal`'s stamp for an approve or reject. */
 const PROPOSAL_ACTED_AT = "2026-10-22T09:05:00.000Z";
-/** `actChange`'s stamp for an approve or reject. */
 const CHANGE_ACTED_AT = "2026-10-22T09:10:00.000Z";
 /** A fresh proposal's own `tried`: no decision has used it yet. */
 const EMPTY_TRIAL_RATE: TrialRate = { yes_n: 0, yes_rate: null, no_n: 0, no_rate: null };
@@ -135,6 +131,10 @@ export function createFakeDecisionLoopApi(
   function validChoice(value: unknown, choices: readonly string[]): boolean {
     return typeof value === "string" && choices.includes(value);
   }
+  /** The wire's `_known_choice`: a fixed topic or an action's name. */
+  function knownTopic(value: unknown, topics: readonly string[]): boolean {
+    return validChoice(value, topics) || isActionName(value);
+  }
   function normalizeStamp(value: string): string {
     return value.length === 20 ? `${value.slice(0, -1)}.000Z` : value;
   }
@@ -165,8 +165,8 @@ export function createFakeDecisionLoopApi(
     const calls = kind === "calls";
     if (
       (!decision && !suggestion && query.topic !== null) ||
-      (decision && query.topic !== null && !validChoice(query.topic, TOPICS)) ||
-      (suggestion && query.topic !== null && !validChoice(query.topic, CANDIDATES)) ||
+      (decision && query.topic !== null && !knownTopic(query.topic, TOPICS)) ||
+      (suggestion && query.topic !== null && !knownTopic(query.topic, CANDIDATES)) ||
       (!decision && query.shown !== null) ||
       (decision && query.shown !== null && !validChoice(query.shown, DATA_SHOWN)) ||
       (!decision && query.answer !== null) ||

@@ -8,6 +8,7 @@ export const catalog = defineCatalog({
     "bots.memory.source": "Source {ref}/",
     "bots.memory.remaining": "{count} more",
     "bots.memory.omitted": "{count} entries omitted.",
+    "bots.memory.omitted.one": "{count} entry omitted.",
     "bots.memory.how": "How Bot memory works",
     "bots.memory.view": "View memory",
     "bots.memory.allFiles": "All files",
@@ -18,30 +19,19 @@ export const catalog = defineCatalog({
     "bots.memory.own":
       "Notes Claude Code saved for {name} with auto memory. Bot chats don't read them.",
     "bots.memory.retry": "Try again",
-    "bots.memory.edit": "Edit",
-    "bots.memory.edit.label": "New text of this file",
-    "bots.memory.edit.save": "Save",
-    "bots.memory.edit.note":
-      "Editing memory requires Claude Code. Save does not write the file. It prepares an unsent message to {name} asking it to replace the file with this text. {name} changes the file only after you send the message, under Claude Code's own permission settings.",
-    "bots.memory.edit.prepared":
-      "An unsent draft for {name} is ready. The file is unchanged until you send it.",
-    "bots.memory.edit.error": "The message could not be prepared. Nothing was changed.",
-    "bots.memory.edit.tooLarge":
-      "This text is too large to prepare as one message. Shorten it and try again. Nothing was changed.",
-    "bots.memory.edit.endings":
-      "This file uses CRLF line endings or starts with a byte order mark. The message asks {name} to keep the file's line endings.",
-    "bots.memory.edit.mixedEndings":
-      "This file has a lone CR or mixes line ending styles, which this editor would change. Edit it in your own editor, or ask {name} to change it.",
-    "bots.memory.discard.label": "Discard this edit?",
-    "bots.memory.discard.body":
-      "Your edit of this memory file is not saved. Closing the viewer discards it.",
-    "bots.memory.discard.confirm": "Discard edit",
     "bots.memory.removeKept":
       "Memory files stay in the vault under bot-memory/. A Bot added again starts with a new, empty memory folder.",
     "bots.memory.keptApp": "Kept on this computer in VIKI Agent's data folder, outside the vault.",
     "bots.memory.sourceApp": "Source {folder}",
     "bots.memory.removeKeptApp":
       "Memory files and approved records stay on this computer in VIKI Agent's data folder. A Bot added again starts with a new, empty memory folder.",
+    "bots.remove.waiting": "Lessons and facts still waiting for you are deleted.",
+    "bots.remove.waitingCount": "{count} lessons and facts still waiting for you are deleted.",
+    "bots.remove.waitingCount.one": "{count} lesson or fact still waiting for you is deleted.",
+    "bots.changedElsewhere":
+      "This changed elsewhere, so nothing was done. Check what the page shows now, then try again.",
+    "bots.newChat.deliveryOff":
+      "Mattermost delivery is turned off for this Bot until you enable it again.",
     "bots.memory.partial": "This list may be incomplete.",
     "bots.memory.error": "Could not read Bot memory.",
     "bots.memory.fileError": "Could not read this memory file.",
@@ -52,30 +42,19 @@ export const catalog = defineCatalog({
     "bots.memory.metadata.unreadable": "Title metadata could not be read.",
     "bots.memory.metadata.unknown": "Title metadata status is unknown.",
     "bots.memory.metadata.notRead": "Details not read for this file.",
-    "bots.memory.askChange": "Ask {name} to change…",
-    "bots.memory.askChangeHint": "This opens an unsent draft in the Bot’s main chat.",
-    "bots.memory.changeRequest":
-      "Please change the memory files in {ref}/ as follows. Do not change other files.\n\nRequested change: ",
     "bots.memory.review": "Ask to review",
-    "bots.memory.forget": "Ask to forget all…",
     "bots.memory.requests":
-      "These requests open as drafts targeting the folder shown. Review and send them in chat. The forget request asks you to confirm the files before any deletion.",
+      "Ask to review opens a draft in a new task thread. Read it and send it there.",
+    "bots.memory.change":
+      "To change or delete an old note, use your own editor or file manager, or bring it in with Import earlier memory on the Learning card.",
     "bots.memory.openVault": "Open this Bot's vault to view its memory.",
     "bots.memory.unavailable": "Bot memory can't be shown right now.",
     "bots.memory.claudeOnly":
       "These memory requests require Claude Code. Choose Claude Code for this Bot and start a new chat.",
-    "bots.memory.noBinding":
-      "This conversation started before Bot memory, so the request can't be added. Start a new conversation for this Bot, then ask again.",
     "bots.memory.draftError":
       "The memory request could not be added to the draft. Return to the Bot and prepare it again.",
     "bots.memory.reviewRequest":
       "Review every memory file in this Bot's requested folder at {ref}/. List each exact source path and summarize what you find. Do not change the files.",
-    "bots.memory.forgetRequest":
-      "I want to forget the memory files in this Bot's requested folder at {ref}/. First list every exact source path and explain what would be deleted. Ask me to confirm the listed files before changing or deleting anything. Delete only the confirmed files, within this folder. Conversation history is separate and should be kept.",
-    "bots.memory.replaceRequest":
-      "Replace the whole file {ref} with exactly the text in the fenced block below, and change no other file. It must match the file I was shown, whose SHA-256 is {sha256}: first check the file's current SHA-256. If it differs or you cannot check it, change nothing and tell me. Otherwise write exactly the text between the two fence lines, without the line break after the opening fence line or before the closing one, add and remove nothing, then tell me the exact path you wrote.{endings}\n\n{fence}\n{text}\n{fence}",
-    "bots.memory.replaceRequest.endings":
-      "The file uses CRLF line endings or starts with a byte order mark, which the text below does not show: keep the file's line endings and byte order mark when you write it.",
     "bots.thread.objective": "Objective",
     "bots.threads.unarchive": "Unarchive conversation",
     "bots.threads.unarchiveError":
@@ -99,11 +78,10 @@ export const catalog = defineCatalog({
     "bots.thread.noProgress":
       "Paused after two handoffs without new progress. Review the result and choose the next step.",
     "bots.thread.resetRequired":
-      "Saved sends were reset. Reload saved threads to continue. Reloading clears unsent messages and attachments.",
+      "Saved sends were reset. Reload saved threads to continue. Unsent text and files stay only in threads that are still saved, so copy them first.",
     "bots.thread.remove": "Remove thread",
     "bots.thread.removeHelp":
       "Only the thread is removed. The Bots' chats and their transcripts stay.",
-    "bots.thread.list": "Threads",
     "bots.thread.loading": "Loading saved threads…",
     "bots.thread.loadingBots": "Loading Bots…",
     "bots.thread.removeTitle": "Remove “{title}”?",
@@ -111,6 +89,10 @@ export const catalog = defineCatalog({
     "bots.thread.untitled": "New thread",
     "bots.thread.paneLoading": "Loading thread…",
     "bots.thread.paneMissing": "This thread is not in this vault.",
+    "bots.thread.unreadable_one":
+      "1 saved thread could not be read and is left out. Reload saved threads to try again.",
+    "bots.thread.unreadable_other":
+      "{count} saved threads could not be read and are left out. Reload saved threads to try again.",
     "bots.thread.closeTab": "Close tab",
     "bots.thread.renameTab": "Rename thread",
     "bots.thread.renameField": "Thread name",
@@ -121,7 +103,7 @@ export const catalog = defineCatalog({
     "bots.thread.renameFailed": "The name could not be saved. Reload saved threads and try again.",
     "bots.thread.paneUnloaded": "Select this tab to load its history.",
     "bots.thread.empty":
-      "No messages yet. Write to the team below: the Bot under To answers first, and the Bots hand the work on from there.",
+      "No messages yet. Write to the team below: the Bot named after @ answers first, and the Bots hand the work on from there.",
     "bots.thread.emptyBack": "No messages yet. Select this tab to write to the team.",
     "bots.thread.disconnected": "Waiting for VIKI Agent to reconnect before sending.",
     "bots.thread.prompt": "Message the thread",
@@ -154,6 +136,8 @@ export const catalog = defineCatalog({
       "Thread paused because the active vault or app availability changed.",
     "bots.thread.membersChanged": "Thread paused because a participant was turned off.",
     "bots.thread.steerRefused": "The working Bot didn't take your message. It is back in the box.",
+    "bots.thread.steerUnsure":
+      "VIKI Agent can't tell whether the Bot got your message. Open the Bot's chat to check before you send it again.",
     "bots.thread.steerUnread":
       "Your message hasn't reached the Bot. The thread is paused; open the Bot's chat to check.",
     "bots.thread.steerWait": "Wait for the next Bot to start, then steer.",
@@ -164,21 +148,23 @@ export const catalog = defineCatalog({
     "bots.thread.noBots": "No participants selected.",
     "bots.thread.otherRunning": "Another thread is running. Send when it ends.",
     "bots.thread.needsText": "Write a message for the team.",
+    "bots.thread.tooLong": "Shorten the message to 8,000 characters.",
     "bots.thread.handoff": "Requested handoff",
     "bots.thread.capacity":
-      "VIKI Agent can save 20 threads, with 200 messages each. Remove a thread to make room.",
+      "VIKI Agent can save 20 threads in each vault, with 200 messages each. Remove a thread to make room for another.",
     "bots.threads": "Task threads",
     "bots.threads.new": "New task thread",
     "bots.threads.context":
       "A new thread uses the current profile and agent without copying other chats.",
     "bots.threads.empty": "No other chats with this profile in this vault yet.",
+    "bots.threads.allArchived":
+      "The chats listed for this Bot are archived. Turn on Show archived threads to see them.",
     "bots.threads.shared":
       "Includes other interactive chats using this profile in this vault. Routine runs are separate.",
     "bots.threads.loading": "Loading task threads…",
     "bots.threads.refresh": "Refresh threads",
     "bots.threads.error": "Task threads could not be loaded. Refresh to try again.",
     "bots.threads.prepareError": "The thread could not be prepared. Try again or refresh the Bot.",
-    "bots.threads.blocked": "This thread cannot start: {reasons}.",
     "bots.threads.more":
       "Showing the newest 50 threads. Use Search sessions to find older saved chats.",
     "bots.threads.archived": "Archived",
@@ -189,13 +175,14 @@ export const catalog = defineCatalog({
     "bots.tasks.send": "Send as {count} task threads",
     "bots.tasks.full":
       "{name} can take {room} more tasks now ({max} at once). Send fewer, or wait for one to finish.",
+    "bots.tasks.full.one":
+      "{name} can take {room} more task now ({max} at once). Send fewer, or wait for one to finish.",
     "bots.tasks.started": "Started {count} task threads.",
     "bots.tasks.partial": "Started {started} of {count} task threads; the rest did not start.",
     "bots.tasks.open": "Open task {n}",
     "bots.chat": "Bot chat",
     "bots.thread": "Task thread",
     "bots.chat.main": "Main Bot chat",
-    "bots.chat.open": "Open main chat",
     "bots.chat.all": "All Bots",
     "bots.chat.memory": "Memory",
     "bots.activity.routines": "Automations",
@@ -220,7 +207,7 @@ export const catalog = defineCatalog({
     "bots.home.usage.label": "Usage",
     "bots.home.usage.plan": "{percent}% of the weekly limit",
     "bots.home.usage.planTitle":
-      "Your Claude plan's limit, shared by every chat. Reported by Claude Code at {time}.",
+      "Your Claude plan's limit, shared by every chat on its account. Reported by Claude Code at {time}.",
     "bots.home.usage.paused": "Paused until {time}",
     "bots.home.usage.next": "next run {time}",
     "bots.home.usage.nextFirst": "Next run {time}",
@@ -235,6 +222,8 @@ export const catalog = defineCatalog({
     "bots.lessons.eligible": "Only the rows with an Apply button will change ({count}).",
     "bots.lessons.done": "Applied {applied}. Out of date {stale}. Not applied {failed}.",
     "bots.home.chip.open": "Open the worktree page",
+    "bots.lessons.reject_stale": "It was already decided, or is out of date.",
+    "bots.lessons.not_rejected": "Not rejected. It is still open; try again.",
     "bots.home.result.sentOnce": "Sent back once",
     "bots.home.result.sentTwice": "Sent back twice",
     "bots.home.result.sentMany": "Sent back {count} times",
@@ -267,6 +256,7 @@ export const catalog = defineCatalog({
     "bots.team.added": "Added {names}.",
     "bots.team.present": "Already in your team: {names}.",
     "bots.team.failed": "{name} was not added: {reason}",
+    "bots.team.unanswered": "No answer came for {name}. The list shows whether it was added.",
     "bots.team.none": "Every seat already has a Bot.",
     "bots.starter.compare": "Compare with the latest starter",
     "bots.starter.differs":
@@ -285,6 +275,7 @@ export const catalog = defineCatalog({
     "bots.learning.reflect": "Reflect now",
     "bots.learning.dream": "Dream now",
     "bots.learning.import": "Import earlier memory ({count} files)",
+    "bots.learning.import.one": "Import earlier memory ({count} file)",
     "bots.learning.running": "A learning run is going. Proposals appear here when it ends.",
     "bots.learning.autoReflect": "Reflect on its own after finished work",
     "bots.learning.autoDream": "Dream on its own once a day when it is quiet",
@@ -306,12 +297,17 @@ export const catalog = defineCatalog({
     "bots.learning.recordsUnreadable":
       "VIKI Agent couldn't read {name}'s approved records. Check that the vault is reachable, then open this page again.",
     "bots.learning.uses": "Used {uses} times · helpful {helpful} · harmful {harmful}",
+    "bots.learning.uses.one": "Used {uses} time · helpful {helpful} · harmful {harmful}",
+    "bots.learning.noRoom": "Not recalled now: newer facts fill the room.",
     "bots.learning.runs": "Recent runs",
     "bots.learning.tainted": "Sessions with writing restrictions",
+    "bots.learning.taintedCut":
+      "The list shows {count} chats at most, chats that read web or MCP content first.",
     "bots.learning.taintedHelp":
       "These sessions can't change instruction, skill or memory files. Bots can learn from card runs unless the session itself read web or MCP content. Clear a restriction only after checking what the session read.",
     "bots.learning.clear": "Clear",
     "bots.learning.unreflected": "{count} finished turns wait for a reflect run.",
+    "bots.learning.unreflected.one": "{count} finished turn waits for a reflect run.",
     "bots.learning.op.lesson_add": "New lesson",
     "bots.learning.op.fact_add": "New fact",
     "bots.learning.op.profile_add": "New fact about you",
@@ -327,7 +323,27 @@ export const catalog = defineCatalog({
     "bots.learning.run.import": "Import",
     "bots.learning.run.summary": "{mode}: {proposed} proposed, {rejected} refused",
     "bots.learning.run.failed": "{mode}: ended without proposals ({reason})",
+    "bots.learning.reason.no_episodes": "there was nothing to read",
+    "bots.learning.reason.not_sent": "the request could not be sent",
+    "bots.learning.reason.deadline": "it ran out of time",
+    "bots.learning.reason.cancelled": "it was stopped",
+    "bots.learning.reason.error": "Claude Code reported an error",
+    "bots.learning.reason.no_reply": "no usable reply came",
+    "bots.learning.reason.over_limit": "the reply was too long",
+    "bots.learning.reason.app_closed": "VIKI Agent closed",
+    "bots.learning.reason.internal": "something in VIKI Agent failed",
+    "bots.learning.reason.too_many_sessions": "too many chats are running",
+    "bots.learning.reason.cli_missing": "Claude Code was not found",
+    "bots.learning.reason.not_logged_in": "Claude Code is not signed in",
+    "bots.learning.reason.billing": "the Claude account has a billing problem",
+    "bots.learning.reason.crashed": "Claude Code stopped unexpectedly",
+    "bots.learning.reason.other": "another reason",
+    "bots.learning.run.full":
+      "{mode}: {proposed} proposed, {rejected} refused. There was no room for more, because 100 proposals were waiting. Apply or reject some, then run it again.",
     "bots.learning.failed": "That didn't work: {message}",
+    "bots.learning.noAnswer":
+      "VIKI Agent didn't give a clear answer. Check the list before you try again.",
+    "bots.learning.autoFailed": "Couldn't save this setting. Try again.",
     "bots.code_folder.review_existing": "Works in a copy of {name} (branch {branch})",
     "bots.files.title": "Written by {name}",
     "bots.files.loading": "Reading what {name} wrote…",
@@ -339,8 +355,12 @@ export const catalog = defineCatalog({
     "bots.files.mainChat": "Main chat",
     "bots.files.newThread": "New thread",
     "bots.files.partial.time_budget": "Time ran out: from {scanned} of {total} chats.",
+    "bots.files.partial.time_budget.one": "Time ran out: from {scanned} of {total} chat.",
     "bots.files.partial.scan_budget":
       "From {scanned} of {total} chats: the rest are too large to read now.",
+    "bots.files.partial.scan_budget.one":
+      "From {scanned} of {total} chat: the rest is too large to read now.",
+    "bots.files.partial.codex_chats": "Files written in Codex chats are not listed.",
     "bots.files.partial.chat_cap": "From the main chat and the newest 50 threads.",
     "bots.files.partial.file_budget": "Long chats were read from their newest part only.",
     "bots.files.partial.row_cap": "The newest 100 files.",

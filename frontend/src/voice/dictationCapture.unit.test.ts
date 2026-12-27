@@ -43,12 +43,11 @@ test("channels are averaged to mono", () => {
   expect(int16(batch as ArrayBuffer)).toEqual([toInt16(0.5), toInt16(-2 / 3)]);
 });
 
-// -- startCapture, with the browser's audio objects faked on globalThis --
-
 type Log = string[];
 
 class FakeTrack {
   private readonly listeners: (() => void)[] = [];
+  readyState = "live";
   constructor(private readonly log: Log) {}
   addEventListener(type: string, listener: () => void) {
     if (type === "ended") this.listeners.push(listener);
@@ -227,6 +226,17 @@ test("onEnded fires once for any track's ended", async () => {
   world.tracks[0]?.end();
   world.tracks[0]?.end();
   expect(opts.onEnded).toHaveBeenCalledTimes(1);
+});
+
+test("a microphone unplugged while the capture was starting is reported", async () => {
+  const opts = options();
+  install(() => {
+    const track = new FakeTrack(world.log);
+    track.readyState = "ended";
+    return Promise.resolve({ getTracks: () => [track] });
+  });
+  await startCapture(opts);
+  await vi.waitFor(() => expect(opts.onEnded).toHaveBeenCalledTimes(1));
 });
 
 test("stop flushes before the tracks end", async () => {
@@ -408,8 +418,6 @@ test("microphones lists audio inputs only", async () => {
     { deviceId: "b", label: "" },
   ]);
 });
-
-// -- the worklet module, with the AudioWorkletGlobalScope faked --
 
 test("the worklet registers viki-dictation, posts batches and answers flush", async () => {
   class Processor {

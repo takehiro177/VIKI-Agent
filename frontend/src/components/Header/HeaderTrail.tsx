@@ -50,6 +50,23 @@ const CLAUDE_ITEMS: readonly ModeItem[] = [
   { value: "plan", label: "Plan", description: "Plans first; changes nothing until you approve" },
 ];
 
+const itemsOf = (codex: boolean, codexBot = false): readonly ModeItem[] =>
+  codex
+    ? CODEX_MODES.map((value) => ({
+        value,
+        label: t(`settings.value.chat_codex_mode.${value}`),
+        descriptionKey: codexBot
+          ? (`codex.mode.bot.${value}` as const)
+          : (`codex.mode.${value}` as const),
+      }))
+    : CLAUDE_ITEMS;
+
+/** A mode as the chip names it. The CLI sometimes reports "manual" for the same choice
+ * `session.set_mode` sends as "default". */
+export const modeName = (mode: string, codex: boolean): string =>
+  itemsOf(codex).find((item) => item.value === (mode === "manual" ? "default" : mode))?.label ??
+  mode;
+
 const WORKER_MODE_TITLE =
   "Set when another chat started this one. See Hand work to other agents in Settings.";
 
@@ -63,40 +80,37 @@ export function HeaderTrail({
   codex = false,
   codexBot = false,
   codexWorker = false,
+  readOnly = false,
   tools,
   children,
 }: {
   running?: number;
   onShowRuns?: () => void;
   mode?: string;
-  modeLocked?: boolean;
+  /** `"loading"`: the session that holds the mode is still on its way. */
+  modeLocked?: boolean | "loading";
   confirmCurrentMode?: boolean;
   onMode?: (mode: ModeChoice) => void;
   codex?: boolean;
   codexBot?: boolean;
   codexWorker?: boolean;
+  /** The chat reads a copy for another one: there is no mode to choose. */
+  readOnly?: boolean;
   tools?: ToolsToggle;
   children?: ReactNode;
 }): ReactElement {
   const [open, setOpen] = useState(false);
-  // The CLI sometimes reports "manual" for the same choice `session.set_mode` sends as
-  // "default"; folding it in here makes both the checkmark and the label fall out of one lookup.
   const current = mode === "manual" ? "default" : mode;
-  const items: readonly ModeItem[] = codex
-    ? CODEX_MODES.map((value) => ({
-        value,
-        label: t(`settings.value.chat_codex_mode.${value}`),
-        descriptionKey: codexBot
-          ? (`codex.mode.bot.${value}` as const)
-          : (`codex.mode.${value}` as const),
-      }))
-    : CLAUDE_ITEMS;
-  const label = items.find((item) => item.value === current)?.label ?? mode;
-  const modeTitle = modeLocked
-    ? codex
-      ? "Change permissions between turns"
-      : "Set by the bound profile"
-    : "Permission mode for this chat";
+  const items = itemsOf(codex, codexBot);
+  const label = modeName(mode, codex);
+  const modeTitle =
+    modeLocked === "loading"
+      ? t("common.state.loading")
+      : modeLocked
+        ? codex
+          ? "Change permissions between turns"
+          : "Set by the bound profile"
+        : "Permission mode for this chat";
   const findLabel = tools?.historyOnly
     ? "Send history"
     : `Find, select and export (${isMac() ? "⌘F" : "Ctrl+F"})`;
@@ -115,7 +129,17 @@ export function HeaderTrail({
         </button>
       ) : null}
       {codex && codexBot && <span className="bot-mode">Codex</span>}
-      {mode && codexWorker ? (
+      {readOnly ? (
+        <button
+          type="button"
+          className="mode-chip"
+          disabled
+          title={t("handover.read_only.why")}
+          aria-label={`Mode: ${t("handover.read_only")}. ${t("handover.read_only.why")}`}
+        >
+          {t("handover.read_only")}
+        </button>
+      ) : mode && codexWorker ? (
         <button
           type="button"
           className="mode-chip"
@@ -129,7 +153,7 @@ export function HeaderTrail({
         <Dropdown.Root open={open} onOpenChange={setOpen}>
           <Dropdown.Trigger
             className="mode-chip"
-            disabled={modeLocked}
+            disabled={Boolean(modeLocked)}
             title={modeTitle}
             aria-label={`Mode: ${label}. Change mode`}
             onClick={() => {
@@ -151,7 +175,7 @@ export function HeaderTrail({
               {items.map((item) => (
                 <Dropdown.Item
                   key={item.value}
-                  disabled={modeLocked}
+                  disabled={Boolean(modeLocked)}
                   className={`mi${item.value === current ? " on" : ""}`}
                   onSelect={() => {
                     if (confirmCurrentMode || item.value !== current) onMode(item.value);

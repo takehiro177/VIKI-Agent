@@ -78,8 +78,6 @@ html[data-motion="reduce"] .card-target {
   overflow-wrap: anywhere;
 }
 
-/* --- permission card (kind "tool") ---------------------------------------------------------- */
-
 .card-tool {
   margin-top: 12px;
   border: 1px solid var(--line);
@@ -119,8 +117,6 @@ html[data-motion="reduce"] .card-target {
 .card > .decision-notes {
   margin-top: 8px;
 }
-
-/* --- plan card (kind "plan") ----------------------------------------------------------------- */
 
 .card-plan {
   margin-top: 12px;
@@ -191,8 +187,6 @@ html[data-motion="reduce"] .card-target {
   color: var(--t2);
 }
 
-/* --- shared action row ------------------------------------------------------------------------ */
-
 .card-actions {
   margin-top: 12px;
   padding-top: 12px;
@@ -243,8 +237,6 @@ html[data-motion="reduce"] .card-target {
    styles/base.css. A second bare `.btn` in a component stylesheet is exactly the collision
    that single definition exists to prevent. Card-specific button behaviour, if any is ever
    needed, is scoped `.card .btn`. */
-
-/* --- question card (AskUserQuestion) ---------------------------------------------------------- */
 
 /* Only ever seen when a single ask carries more than one question (the tool allows up to four):
    the groups need to read as separate decisions rather than one long list of options. */
@@ -306,6 +298,21 @@ html[data-motion="reduce"] .card-target {
   color: var(--t3);
 }
 
+.card-option-preview {
+  margin: 0 0 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--g2);
+}
+
+.card-option-preview pre {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .card-other-toggle {
   min-height: 40px;
   display: flex;
@@ -328,7 +335,6 @@ html[data-motion="reduce"] .card-target {
 }
 
 .card-other input {
-  flex: 1;
   min-width: 0;
   height: 36px;
   border: 1px solid var(--line);

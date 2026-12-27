@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import _ASKED, _LOST, CodeGit, _asked, chunks
+from viki_agent.code.code_git import _ASKED, _LOST, CodeGit, _asked, chunks, nul_fields
 from viki_agent.code.outside_rules import base_names
 
 MAX_BASES = 8
@@ -233,19 +233,10 @@ def _holds(check: Callable[[Base], bool], base: Base) -> bool:
         return False
 
 
-def _nul_fields(raw: str) -> list[str]:
-    """The fields of NUL-terminated output; an unterminated tail is `ValueError`."""
-    if not raw:
-        return []
-    if not raw.endswith("\0"):
-        raise ValueError("unterminated output")
-    return raw.split("\0")[:-1]
-
-
 def _merge_values(group: list[str], raw: str) -> list[str]:
     """One group's `check-attr -z merge` values: each asked path once, nothing else, else
     `ValueError`."""
-    fields = _nul_fields(raw)
+    fields = nul_fields(raw)
     asked = set(group)
     if (
         len(fields) != 3 * len(asked)
@@ -301,7 +292,7 @@ def _git_proof(
             dict.fromkeys(
                 path
                 for ours, theirs in sides
-                for path in _nul_fields(
+                for path in nul_fields(
                     git.output(
                         code_root,
                         "diff-tree",

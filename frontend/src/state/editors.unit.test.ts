@@ -67,6 +67,7 @@ function fakeApi(overrides: Partial<DurableApi> = {}): DurableApi {
     saveDraft: vi.fn(async (key, revision, text) => draft(key, revision + 1, text)),
     clearDraft: vi.fn(async (key, revision) => draft(key, revision + 1, "")),
     getTarget: vi.fn(),
+    getChatParts: vi.fn(),
     getDraftCommand: vi.fn(async () => null),
     submitCommand: vi.fn(async (input) => receipt(input)),
     getCommand: vi.fn(),
@@ -227,6 +228,85 @@ test("typing in an evicted chat a pane still shows saves at its old revision, wi
   });
 });
 
+test("typing on after a save whose answer was lost is no conflict; another window's text still is", async () => {
+  vi.useFakeTimers();
+  const { api, server, saveDraft } = casApi();
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  const stored = saveDraft.getMockImplementation();
+  saveDraft.mockImplementationOnce(async (...args) => {
+    await stored?.(...args);
+    throw new DurableApiError(0, "timeout");
+  });
+  store.edit(A, "abc");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.getSnapshot().editors[A]?.status).toBe("unavailable");
+  store.edit(A, "abcd");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "saved", conflictRevision: null });
+  expect(server.get(A)).toEqual({ revision: 5, text: "abcd" });
+
+  // The same lost answer, but another window's words are what the service holds.
+  saveDraft.mockRejectedValueOnce(new DurableApiError(0, "timeout"));
+  store.edit(A, "abcde");
+  await vi.advanceTimersByTimeAsync(2_000);
+  server.set(A, { revision: 6, text: "theirs" });
+  store.edit(A, "abcdef");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "conflict", conflictRevision: 6 });
+});
+
+test.each([
+  ["no answer either", new DurableApiError(0, "timeout")],
+  ["a refusal", new DurableApiError(503, "unavailable")],
+])(
+  "typing on after a sent message's clear went unheard, then %s, is no conflict",
+  async (_name, second) => {
+    vi.useFakeTimers();
+    const { api, server } = casApi();
+    const clear = vi.mocked(api.clearDraft);
+    clear.mockImplementationOnce(async (key, revision) => {
+      server.set(key, { revision: revision + 1, text: "" });
+      throw new DurableApiError(0, "timeout");
+    });
+    clear.mockRejectedValueOnce(second);
+    const store = createEditorStore(api, { storage: null });
+    await store.ensure(A);
+    store.edit(A, "sent");
+    await store.submit(A, G);
+    expect(store.getSnapshot().editors[A]?.acceptedUncleared).toBe(true);
+    store.releaseAccepted(A);
+    store.edit(A, "next");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(store.getSnapshot().editors[A]).toMatchObject({
+      status: "saved",
+      conflictRevision: null,
+    });
+    expect(server.get(A)?.text).toBe("next");
+  },
+);
+
+test("text put back after a save whose answer was lost is stored by the next save, with no conflict", async () => {
+  vi.useFakeTimers();
+  const { api, server, saveDraft } = casApi();
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  const stored = saveDraft.getMockImplementation();
+  store.edit(A, "abc");
+  await vi.advanceTimersByTimeAsync(2_000);
+  saveDraft.mockImplementationOnce(async (...args) => {
+    await stored?.(...args);
+    throw new DurableApiError(0, "timeout");
+  });
+  store.edit(A, "abcd");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(server.get(A)?.text).toBe("abcd");
+  store.edit(A, "abc");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(server.get(A)?.text).toBe("abc");
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "saved", conflictRevision: null });
+});
+
 test("an evicted chat another window changed meanwhile still ends in a conflict", async () => {
   vi.useFakeTimers();
   const { api, server, saveDraft } = casApi();
@@ -353,6 +433,60 @@ test("save, command acceptance, and clear stay serial; intervening typing surviv
     revision: 2,
     status: "saved",
   });
+});
+
+test("a key typed before the message is posted is the next draft, not a send to review", async () => {
+  const held = deferred<void>();
+  const api = fakeApi();
+  vi.mocked(api.saveDraft).mockImplementationOnce(async (key, revision, text) => {
+    await held.promise;
+    return draft(key, revision + 1, text);
+  });
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await store.ensure(A);
+  store.edit(A, "first");
+  const sent = store.submit(A, G);
+  await vi.waitFor(() => expect(api.saveDraft).toHaveBeenCalled(), WAIT);
+  store.edit(A, "first and next");
+  held.resolve();
+  expect(await sent).toMatchObject({ state: "accepted" });
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 1, "first and next");
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "first and next",
+    status: "saved",
+    pendingCommand: null,
+    acceptedUncleared: false,
+  });
+});
+
+test("a key typed while the follow-up is being saved is saved too", async () => {
+  vi.useFakeTimers();
+  const posting = deferred<void>();
+  const saving = deferred<void>();
+  const api = fakeApi({
+    saveDraft: vi.fn(async (key, revision, text) => {
+      if (text === "next") await saving.promise;
+      return draft(key, revision + 1, text);
+    }),
+    submitCommand: vi.fn(async (input) => {
+      await posting.promise;
+      return receipt(input);
+    }),
+  });
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  store.edit(A, "first");
+  const sent = store.submit(A, G);
+  await vi.waitFor(() => expect(api.submitCommand).toHaveBeenCalled(), WAIT);
+  store.edit(A, "next");
+  posting.resolve();
+  await vi.waitFor(() => expect(api.saveDraft).toHaveBeenLastCalledWith(A, 1, "next"), WAIT);
+  store.edit(A, "next words");
+  saving.resolve();
+  await sent;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 2, "next words");
+  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "next words", status: "saved" });
 });
 
 test("typing while a sent chat reloads keeps the follow-up over an empty tombstone", async () => {
@@ -597,6 +731,38 @@ test.each([
   },
 );
 
+test("a full send history refuses the send, never the save", async () => {
+  const api = fakeApi();
+  vi.mocked(api.submitCommand).mockRejectedValue(new DurableApiError(429, "capacity"));
+  vi.mocked(api.getCommand).mockRejectedValue(new DurableApiError(404, "not_found"));
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  store.edit(A, "hello");
+  expect(await store.submit(A, G)).toBeNull();
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "hello",
+    status: "saved",
+    dispatchRefusal: "capacity",
+    pendingCommand: null,
+  });
+});
+
+test("a full draft store fails the save and is not a refused send", async () => {
+  const api = fakeApi();
+  vi.mocked(api.saveDraft).mockRejectedValue(new DurableApiError(429, "capacity"));
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  store.edit(A, "hello");
+  expect(await store.submit(A, G)).toBeNull();
+  expect(api.submitCommand).not.toHaveBeenCalled();
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "hello",
+    status: "unavailable",
+    error: "capacity",
+    dispatchRefusal: null,
+  });
+});
+
 test("a keystroke after a refusal stops the stale claim before status even changes", async () => {
   // dispatchRefusal must not outlive the text it was raised for. pendingCommand
   // is null here (a 409 clears it), so this keystroke's own status recompute runs too -- the
@@ -731,14 +897,112 @@ test("409 conflict requires reviewed content and one CAS choice", async () => {
   store.edit(A, "mine");
   await store.flush(A);
   expect(store.getSnapshot().editors[A]).toMatchObject({ text: "mine", status: "conflict" });
-  await store.reconcile(A, "keep-local");
+  await store.keepLocal(A);
   expect(api.saveDraft).toHaveBeenCalledTimes(1);
   const viewed = await store.reviewConflict(A);
   expect(viewed?.text).toBe("other");
-  await store.reconcile(A, "keep-local");
+  await store.keepLocal(A);
   expect(api.saveDraft).toHaveBeenCalledTimes(2);
   expect(api.saveDraft).toHaveBeenLastCalledWith(A, 1, "mine");
   expect(store.getSnapshot().editors[A]).toMatchObject({ text: "mine", status: "conflict" });
+});
+
+test("a send of a draft another window changed ends in the review of that draft", async () => {
+  const api = fakeApi({
+    getDraft: vi.fn(async (key) => draft(key, 1, "hello")),
+    submitCommand: vi.fn(async () => {
+      throw new DurableApiError(409, "draft_conflict");
+    }),
+    getCommand: vi.fn(async () => {
+      throw new DurableApiError(404, "not_found");
+    }),
+  });
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await store.ensure(A);
+  expect(await store.submit(A, G)).toBeNull();
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "hello",
+    status: "conflict",
+    pendingCommand: null,
+  });
+  vi.mocked(api.getDraft).mockResolvedValue(draft(A, 3, "hello from the other window"));
+  await store.reviewConflict(A);
+  await store.keepLocal(A);
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 3, "hello");
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "saved" });
+});
+
+test("emptying the box while a sent message is cleared leaves nothing unsaved", async () => {
+  const clear = deferred<Draft>();
+  const api = fakeApi({ clearDraft: vi.fn(() => clear.promise) });
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await store.ensure(A);
+  store.edit(A, "hello");
+  const sent = store.submit(A, G);
+  await vi.waitFor(() => expect(api.clearDraft).toHaveBeenCalled(), WAIT);
+  store.edit(A, "");
+  clear.resolve(draft(A, 2, ""));
+  await sent;
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "",
+    status: "saved",
+    pendingCommand: null,
+  });
+});
+
+test("ending an accepted send in conflict keeps the conflict, so later words are not lost", async () => {
+  const api = fakeApi();
+  vi.mocked(api.clearDraft).mockRejectedValue(new DurableApiError(409, "conflict", 2));
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await store.ensure(A);
+  store.edit(A, "sent words");
+  await store.submit(A, G);
+  store.releaseAccepted(A);
+  store.edit(A, "next");
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "conflict", text: "next" });
+  vi.mocked(api.getDraft).mockResolvedValue(draft(A, 2, "from the other window"));
+  await store.reviewConflict(A);
+  await store.keepLocal(A);
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 2, "next");
+});
+
+test("words added after the review are saved with the rest", async () => {
+  const api = fakeApi({ getDraft: vi.fn(async (key) => draft(key, 1, "other")) });
+  vi.mocked(api.saveDraft).mockRejectedValueOnce(new DurableApiError(409, "conflict", 2));
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await store.ensure(A);
+  store.edit(A, "mine");
+  await store.flush(A);
+  await store.reviewConflict(A);
+  store.edit(A, "mine, longer");
+  await store.keepLocal(A);
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 1, "mine, longer");
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "mine, longer",
+    status: "saved",
+    conflictDraft: null,
+  });
+});
+
+test("saving over a conflict met while clearing an accepted send also ends that send", async () => {
+  const api = fakeApi();
+  vi.mocked(api.clearDraft).mockRejectedValue(new DurableApiError(409, "conflict", 2));
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await store.ensure(A);
+  store.edit(A, "sent words");
+  expect(await store.submit(A, G)).toMatchObject({ state: "accepted" });
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "conflict" });
+  store.edit(A, "next words");
+  vi.mocked(api.getDraft).mockResolvedValue(draft(A, 2, "from the other window"));
+  await store.reviewConflict(A);
+  await store.keepLocal(A);
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 2, "next words");
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "next words",
+    status: "saved",
+    pendingCommand: null,
+    acceptedUncleared: false,
+  });
 });
 
 test("a 409 with a non-conflict code never claims a revision conflict", async () => {
@@ -788,7 +1052,7 @@ test("failed conflict review keeps the write frozen", async () => {
   });
 });
 
-test("newer text is backed up before a captured older submission overwrites its key", async () => {
+test("newer text is backed up until the chat's own draft holds it again", async () => {
   const saves: Array<{ key: string; text: string }> = [];
   const api = fakeApi({
     saveDraft: vi.fn(async (key, revision, text) => {
@@ -803,7 +1067,7 @@ test("newer text is backed up before a captured older submission overwrites its 
   store.edit(A, "newer");
   await store.flush(A);
   expect((await store.submit(A, G, "old"))?.state).toBe("accepted");
-  const backupKey = store.getSnapshot().editors[A]?.backupKey;
+  const backupKey = saves[2]?.key;
   expect(backupKey).toBeTruthy();
   expect(backupKey).not.toBe(A);
   expect(saves).toEqual([
@@ -813,7 +1077,12 @@ test("newer text is backed up before a captured older submission overwrites its 
     { key: A, text: "old" },
     { key: A, text: "newer" },
   ]);
-  expect(store.getSnapshot().editors[A]?.text).toBe("newer");
+  expect(api.clearDraft).toHaveBeenCalledExactlyOnceWith(backupKey, 1);
+  expect(store.getSnapshot().editors[A]).toMatchObject({
+    text: "newer",
+    status: "saved",
+    backupKey: null,
+  });
 });
 
 test("a revision that was already sent binds that send, and no lookup precedes the submit", async () => {
@@ -898,7 +1167,7 @@ test("ambiguous POST inspects only its ID and blocks a new ID through reload", a
   expect(inputs[1]).toEqual(inputs[0]);
 });
 
-test("an uncertain provider switch retries its original command with the same in-memory context", async () => {
+test("an uncertain provider switch retries its original command for the same chat", async () => {
   const storage = memoryStorage();
   const save = vi.spyOn(storage, "setItem");
   const api = fakeApi({
@@ -912,19 +1181,14 @@ test("an uncertain provider switch retries its original command with the same in
   });
   const store = createEditorStore(api, { storage });
   await store.ensure(A);
-  const continuation = {
-    session_id: B,
-    generation: G,
-    provider: "codex" as const,
-    messages: [{ user: "private question", assistant: "private answer" }],
-  };
+  const continuation = { session_id: B, generation: G };
   expect(await store.submit(A, G, "next", [], [], undefined, { continuation })).toBeNull();
   const input = store.getSnapshot().editors[A]?.pendingCommand;
   expect(input?.continued).toBe(true);
   await store.retryPending(A);
   expect(api.submitCommand).toHaveBeenCalledTimes(2);
   expect(api.submitCommand).toHaveBeenNthCalledWith(2, input, continuation);
-  expect(JSON.stringify(save.mock.calls)).not.toContain("private");
+  expect(JSON.stringify(save.mock.calls)).not.toContain(B);
 });
 
 test("a stale_generation retry after the buffer moved on does not claim the draft is saved", async () => {
@@ -1017,6 +1281,19 @@ test("image-only draft is saved, submitted once and cleared after acceptance", a
   expect(store.getSnapshot().editors[A]?.attachments).toEqual([]);
 });
 
+test("a picture taken out after a save whose answer was lost is taken out of the stored draft", async () => {
+  vi.useFakeTimers();
+  const api = fakeApi();
+  vi.mocked(api.saveDraft).mockRejectedValueOnce(new DurableApiError(0, "timeout"));
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  store.attach(A, [IMAGE]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  store.attach(A, []);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(vi.mocked(api.saveDraft).mock.calls.map((call) => call[3] ?? [])).toEqual([[IMAGE], []]);
+});
+
 test("attachments added during admission survive its delayed clear", async () => {
   vi.useFakeTimers();
   const posting = deferred<CommandReceipt>();
@@ -1038,6 +1315,23 @@ test("attachments added during admission survive its delayed clear", async () =>
   expect(api.saveDraft).toHaveBeenLastCalledWith(A, 1, "first", [next]);
 });
 
+test("text typed after a failed read is saved over an empty stored draft", async () => {
+  vi.useFakeTimers();
+  const api = fakeApi({
+    getDraft: vi
+      .fn()
+      .mockRejectedValueOnce(new DurableApiError(503, "unavailable"))
+      .mockResolvedValue(draft(A, 4, "")),
+    saveDraft: vi.fn(async (key, revision, text) => draft(key, revision + 1, text)),
+  });
+  const store = createEditorStore(api, { storage: null });
+  await store.ensure(A);
+  store.edit(A, "hello");
+  await store.flush(A);
+  expect(api.saveDraft).toHaveBeenCalledWith(A, 4, "hello");
+  expect(store.getSnapshot().editors[A]).toMatchObject({ status: "saved", text: "hello" });
+});
+
 test("attachment-only change racing a load becomes a reviewable conflict", async () => {
   const loading = deferred<Draft>();
   const api = fakeApi({ getDraft: vi.fn(() => loading.promise) });
@@ -1054,7 +1348,7 @@ test("attachment-only change racing a load becomes a reviewable conflict", async
   expect(api.saveDraft).not.toHaveBeenCalled();
 });
 
-test("reload restores media and conflict resolution replaces text and media together", async () => {
+test("reload restores media and resolving a conflict keeps this window's media", async () => {
   const api = fakeApi({
     getDraft: vi.fn(async (key) => ({ ...draft(key, 3, ""), attachments: [IMAGE] })),
   });
@@ -1067,11 +1361,9 @@ test("reload restores media and conflict resolution replaces text and media toge
     attachments: [replacement],
   });
   await store.reviewConflict(A);
-  await store.reconcile(A, "use-server");
-  expect(store.getSnapshot().editors[A]).toMatchObject({
-    text: "newer",
-    attachments: [replacement],
-  });
+  await store.keepLocal(A);
+  expect(api.saveDraft).toHaveBeenLastCalledWith(A, 4, "", [IMAGE]);
+  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "", attachments: [IMAGE] });
 });
 
 const EXCERPT: VaultExcerptPart = {
@@ -1142,14 +1434,15 @@ test("a reloaded draft's stored excerpts are cleared before the same text is sub
   );
 });
 
-test("a reconciled draft's stored excerpts are cleared before the same text is submitted", async () => {
+test("saving over a reviewed draft clears its stored excerpts before the same text is submitted", async () => {
   const api = fakeApi();
   const store = createEditorStore(api, { storage: null });
   await store.ensure(A);
+  store.edit(A, "quoted");
   vi.mocked(api.getDraft).mockResolvedValue({ ...draft(A, 3, "quoted"), parts: [EXCERPT] });
   await store.reviewConflict(A);
-  await store.reconcile(A, "use-server");
-  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "quoted", revision: 3 });
+  await store.keepLocal(A);
+  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "quoted", revision: 4 });
   expect(await store.submit(A, G, "quoted", [], [])).not.toBeNull();
   expect(api.saveDraft).toHaveBeenCalledWith(A, 3, "quoted");
   expect(api.submitCommand).toHaveBeenCalledWith(
@@ -1168,6 +1461,69 @@ test("the draft cap callers check is the one the durable API refuses at", async 
   expect(fetchImpl).not.toHaveBeenCalled();
   await api.saveDraft(A, 0, atCap).catch(() => undefined);
   expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("after the stored drafts are deleted, a saved editor empties and saves again; unsaved text stays", async () => {
+  vi.useFakeTimers();
+  const stored = new Map([
+    [A, draft(A, 3, "kept on disk")],
+    [B, draft(B, 0, "")],
+  ]);
+  const saveDraft = vi.fn(async (key: string, revision: number, text: string) => {
+    const current = stored.get(key) ?? draft(key, 0, "");
+    if (current.revision !== revision) throw new DurableApiError(409, "conflict", current.revision);
+    const next = draft(key, revision + 1, text);
+    stored.set(key, next);
+    return next;
+  });
+  const api = fakeApi({
+    getDraft: vi.fn(async (key) => stored.get(key) ?? draft(key, 0, "")),
+    saveDraft,
+  });
+  const store = createEditorStore(api, { storage: memoryStorage() });
+  await store.ensure(A);
+  await store.ensure(B);
+  store.edit(B, "typed, not saved yet");
+  stored.clear();
+
+  store.rereadStored();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "", revision: 0, status: "saved" });
+  expect(store.getSnapshot().editors[B]?.text).toBe("typed, not saved yet");
+
+  store.edit(A, "new words");
+  await vi.advanceTimersByTimeAsync(400);
+  expect(store.getSnapshot().editors[A]).toMatchObject({ text: "new words", status: "saved" });
+  expect(saveDraft).toHaveBeenCalledWith(A, 0, "new words");
+  expect(store.getSnapshot().editors[B]?.status).toBe("saved");
+});
+
+test("rereading many boxes stays within what the service admits, and a key typed meanwhile brings nothing back", async () => {
+  const stored = new Map<string, Draft>();
+  let reads = 0;
+  const api = fakeApi({
+    getDraft: vi.fn(async (key) => {
+      if (reads >= 4) throw new DurableApiError(429, "overloaded");
+      reads += 1;
+      await Promise.resolve();
+      reads -= 1;
+      return stored.get(key) ?? draft(key, 0, "");
+    }),
+  });
+  for (let n = 1; n <= 6; n += 1) stored.set(chat(n), draft(chat(n), 2, `deleted ${n}`));
+  const store = createEditorStore(api, { saveDelayMs: 100000, storage: null });
+  await openChats(store, 6);
+  stored.clear();
+
+  store.rereadStored();
+  expect(store.getSnapshot().editors[chat(6)]?.text).toBe("");
+  store.edit(chat(5), "k");
+  await vi.waitFor(() => {
+    for (const n of [1, 2, 3, 4, 6])
+      expect(store.getSnapshot().editors[chat(n)]).toMatchObject({ text: "", status: "saved" });
+  }, WAIT);
+  await store.flush(chat(5));
+  expect(api.saveDraft).toHaveBeenCalledExactlyOnceWith(chat(5), 0, "k");
 });
 
 test.each(["receipts", "empty", "uncleared"])(

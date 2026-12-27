@@ -169,7 +169,7 @@ export function LeftRail({
         <div className="rail-sessions">{sessions}</div>
       )}
       {workspace || onWorkspace ? (
-        <div className="rail-footer">
+        <div className="rail-footer" {...(utilities ? { "data-region": "utilities" } : {})}>
           {onWorkspace ? (
             <button
               type="button"

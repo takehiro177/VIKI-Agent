@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import os
 import time
+import unicodedata
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -42,7 +43,7 @@ from viki_agent.decision_loop.vault_watch import (
     read_changes,
 )
 from viki_agent.domain import CanonicalRoot
-from viki_agent.vaults.vault import Note, NoteEntry, VaultError, VaultService
+from viki_agent.vaults.vault import MAX_LINKS, Note, NoteEntry, VaultError, VaultService
 from viki_agent.workspaces import WorkspaceService, root_key
 
 WID = "ws-1"
@@ -105,9 +106,6 @@ def changes(
     return read_changes(reader, WID, reader.scan(WID), today, ticked)
 
 
-# --- the read budgets ------------------------------------------------------------------------
-
-
 def test_the_budgets_are_the_values_the_plan_names() -> None:
     assert (MAX_NOTE_READS, MAX_CHANGED, MAX_LINK_PAIRS, MAX_SUPERSEDED_PAIRS, MIN_TICKED) == (
         8,
@@ -118,16 +116,10 @@ def test_the_budgets_are_the_values_the_plan_names() -> None:
     )
 
 
-# --- an empty vault, and a scan failure -------------------------------------------------------
-
-
 def test_an_empty_vault_gives_empty_unpartial_changes(tmp_path: Path) -> None:
     reader = service(tmp_path)
     result = changes(reader)
     assert result == VaultChanges((), (), (), {}, False)
-
-
-# --- changed: the cutoff, the cap, the shelved folders, protected paths -----------------------
 
 
 def test_skips_protected(tmp_path: Path) -> None:
@@ -190,7 +182,18 @@ def test_changed_keeps_only_the_newest_three(tmp_path: Path) -> None:
     ]
 
 
-def test_changed_reads_title_tags_opening_and_linked_stems(tmp_path: Path) -> None:
+def test_a_note_dated_ahead_takes_no_place_of_the_changed_ones(tmp_path: Path) -> None:
+    for number in range(MAX_CHANGED):
+        ahead = tmp_path / "30-knowledge" / f"Synced with a wrong clock {number}.md"
+        write(ahead, "body\n")
+        touch(ahead, recent() + timedelta(days=30))
+    write(tmp_path / "30-knowledge" / "Edited today.md", "body\n")
+    touch(tmp_path / "30-knowledge" / "Edited today.md", recent())
+    changed = changes(service(tmp_path)).changed
+    assert [fact.ref for fact in changed] == ["30-knowledge/Edited today.md"]
+
+
+def test_changed_reads_tags_and_opening(tmp_path: Path) -> None:
     text = (
         "---\n"
         "title: Formal title\n"
@@ -209,10 +212,6 @@ def test_changed_reads_title_tags_opening_and_linked_stems(tmp_path: Path) -> No
     assert fact.ref == "30-knowledge/Readable facts note.md"
     assert fact.tags == ("alpha", "beta")
     assert fact.opening.startswith("This is the opening body")
-    assert fact.linked_stems == ("some other note",)
-
-
-# --- links ------------------------------------------------------------------------------
 
 
 def test_links_finds_an_unlinked_whole_word_mention(tmp_path: Path) -> None:
@@ -231,6 +230,14 @@ def test_links_finds_an_unlinked_whole_word_mention(tmp_path: Path) -> None:
     assert pair.source.ref == "30-knowledge/Deny rules hold even in bypass mode.md"
     assert pair.target.ref == "30-knowledge/Bypass mode still logs every call.md"
     assert pair.mention == "See also Bypass mode still logs every call for the mechanism."
+
+
+def test_links_skips_a_target_whose_name_another_note_has(tmp_path: Path) -> None:
+    for folder, when in (("alpha", recent()), ("beta", old())):
+        path = tmp_path / "10-projects" / folder / "overview.md"
+        write(path, "# Overview\nThe overview of this project.\n")
+        touch(path, when)
+    assert changes(service(tmp_path)).links == ()
 
 
 def test_links_skips_an_already_linked_mention(tmp_path: Path) -> None:
@@ -257,6 +264,16 @@ def test_links_skips_an_already_linked_mention(tmp_path: Path) -> None:
     assert result.links == ()
 
 
+def test_a_link_past_the_links_a_note_lists_still_counts(tmp_path: Path) -> None:
+    rows = [f"- [[Another note number {number}]]" for number in range(MAX_LINKS)]
+    text = "\n".join([*rows, "- [[Bypass mode still logs every call]]"]) + "\n"
+    write(tmp_path / "50-maps" / "Everything map.md", text)
+    touch(tmp_path / "50-maps" / "Everything map.md", recent())
+    write(tmp_path / "30-knowledge" / "Bypass mode still logs every call.md", "target body\n")
+    touch(tmp_path / "30-knowledge" / "Bypass mode still logs every call.md", old())
+    assert changes(service(tmp_path)).links == ()
+
+
 def test_links_skip_a_note_linked_without_its_own_note_suffix(tmp_path: Path) -> None:
     """A note whose own stem ends in a note suffix (the file `Notes on top of CLAUDE.md.md`)
     linked the usual way, `[[Notes on top of CLAUDE.md]]`, counts as linked: the link's name is
@@ -271,7 +288,6 @@ def test_links_skip_a_note_linked_without_its_own_note_suffix(tmp_path: Path) ->
     result = changes(service(tmp_path))
 
     assert result.links == ()
-    assert result.changed[0].linked_stems == ("notes on top of claude.md", "notes on top of claude")
 
 
 def test_links_skips_a_short_stem(tmp_path: Path) -> None:
@@ -288,7 +304,7 @@ def test_links_skips_a_short_stem(tmp_path: Path) -> None:
     assert result.links == ()
 
 
-@pytest.mark.parametrize("folder", ["00-inbox", "90-archive"])
+@pytest.mark.parametrize("folder", ["00-inbox", "90-archive", "archive"])
 def test_links_skips_inbox_and_archive_targets(tmp_path: Path, folder: str) -> None:
     write(
         tmp_path / "30-knowledge" / "Deny rules hold even in bypass mode.md",
@@ -403,9 +419,6 @@ def test_links_target_facts_carry_tags_and_opening(tmp_path: Path) -> None:
     target = result.links[0].target
     assert target.tags == ("never-send",)
     assert target.opening.startswith("The target note's own opening text.")
-
-
-# --- superseded --------------------------------------------------------------------------
 
 
 def test_superseded_finds_an_older_alike_note_in_the_same_folder(tmp_path: Path) -> None:
@@ -536,9 +549,6 @@ def test_superseded_keeps_one_pair_per_older_note_a_cycle(tmp_path: Path) -> Non
     ]
 
 
-# --- archive ------------------------------------------------------------------------------
-
-
 def test_archive_maps_a_ticked_file_to_a_new_target_when_absent(tmp_path: Path) -> None:
     write(tmp_path / "90-archive" / "placeholder.md", "x\n")
     ticked = (TickedFile("10-projects/alpha/tasks.md", 5, "digest-1", None),)
@@ -593,9 +603,6 @@ def test_archive_skips_when_the_target_is_a_link(
     result = changes(reader, ticked=ticked)
 
     assert result.archive == {}
-
-
-# --- the shared eight-read budget --------------------------------------------
 
 
 def test_links_and_superseded_cost_no_extra_read_for_their_facts(
@@ -720,9 +727,6 @@ def test_read_changes_never_exceeds_eight_reads_with_everything_available(
     assert len(result.changed) <= MAX_CHANGED
     assert len(result.links) <= MAX_LINK_PAIRS
     assert len(result.superseded) <= MAX_SUPERSEDED_PAIRS
-
-
-# --- what the change rows hold back costs no read -----------------------------------------
 
 
 def test_archive_skips_held_files_so_a_third_project_is_read(
@@ -853,9 +857,6 @@ def test_each_skip_holds_improves_own_key(tmp_path: Path, monkeypatch: pytest.Mo
     assert calls == [newer]
 
 
-# --- never raises --------------------------------------------------------------------------------
-
-
 def test_read_changes_propagates_a_partial_scan_and_never_raises(tmp_path: Path) -> None:
     write(tmp_path / "30-knowledge" / "Fresh note today.md", "fresh\n")
     touch(tmp_path / "30-knowledge" / "Fresh note today.md", recent())
@@ -890,8 +891,6 @@ def test_read_changes_drops_a_note_that_fails_to_read_and_marks_partial(
     monkeypatch.setattr(reader, "read", original)
 
 
-# --- NoteFacts.tags carries inline tags too, so never-send still blocks a pair -----------------
-#
 # A candidate's evidence only ever carries a cut excerpt (a mention line of at most 300
 # characters, or an opening of at most 600), while `tags` used to come from frontmatter alone --
 # so a never-send tag written only in a note's body, outside whichever small window became its
@@ -995,8 +994,8 @@ def test_tags_join_frontmatter_then_inline_each_once_with_no_extra_read(
 
     result = changes(reader)
 
-    assert result.changed[0].tags == ("alpha", "private")  # frontmatter first, each tag once
-    assert calls == ["30-knowledge/Readable facts note.md"]  # inline tags cost no extra read
+    assert result.changed[0].tags == ("alpha", "private")
+    assert calls == ["30-knowledge/Readable facts note.md"]
 
 
 def test_tags_stay_none_with_an_inline_tag_when_the_frontmatter_is_unknown(
@@ -1004,7 +1003,7 @@ def test_tags_stay_none_with_an_inline_tag_when_the_frontmatter_is_unknown(
 ) -> None:
     write(
         tmp_path / "30-knowledge" / "Readable facts note.md",
-        "---\ntags: [c++]\n---\n#private inline tag here.\n",
+        "---\ntags: work, home\n---\n#private inline tag here.\n",
     )
     touch(tmp_path / "30-knowledge" / "Readable facts note.md", recent())
 
@@ -1031,3 +1030,92 @@ def test_tags_are_unknown_when_the_frontmatter_opener_has_a_trailing_space(
 
     assert len(result.changed) == 1
     assert result.changed[0].tags is None
+
+
+# --- superseded: a note already marked replaced ----------------------------------------------
+
+_OLDER = "30-knowledge/Topic one standing v1.md"
+_NEWER = "30-knowledge/Topic one standing v2.md"
+_MARK = '---\nsuperseded_by: "[[Topic one standing v2]]"\n---\nolder body\n'
+# A block list, as Obsidian writes one, ends the note's parsed frontmatter.
+_MARK_BELOW_A_LIST = _MARK.replace("---\n", "---\ntags:\n  - ai\n  - pkm\n", 1)
+
+
+@pytest.mark.parametrize("text", [_MARK, _MARK_BELOW_A_LIST], ids=["alone", "below-a-list"])
+@pytest.mark.parametrize(
+    "marked_at", [recent(hour=9), old() - timedelta(days=1)], ids=["now", "old"]
+)
+def test_a_note_marked_replaced_is_neither_side_of_a_pair(
+    tmp_path: Path, marked_at: datetime, text: str
+) -> None:
+    """Marking the older note edits it, so it may be the newest file of the two."""
+    write(tmp_path / _OLDER, text)
+    touch(tmp_path / _OLDER, marked_at)
+    write(tmp_path / _NEWER, "newer body\n")
+    touch(tmp_path / _NEWER, recent(hour=8))
+    assert changes(service(tmp_path)).superseded == ()
+
+
+def test_the_mark_counts_in_the_frontmatter_only(tmp_path: Path) -> None:
+    write(tmp_path / _OLDER, "superseded_by: said in the body\n")
+    touch(tmp_path / _OLDER, old())
+    write(tmp_path / _NEWER, "newer body\n")
+    touch(tmp_path / _NEWER, recent())
+    pairs = changes(service(tmp_path)).superseded
+    assert [(p.older.ref, p.newer.ref) for p in pairs] == [(_OLDER, _NEWER)]
+
+
+def test_a_marked_note_gives_way_to_the_next_alike_older_note(tmp_path: Path) -> None:
+    write(tmp_path / _NEWER, "newer body\n")
+    touch(tmp_path / _NEWER, old())
+    write(tmp_path / _OLDER, _MARK)
+    touch(tmp_path / _OLDER, old() + timedelta(days=1))
+    third = "30-knowledge/Topic one standing v3.md"
+    write(tmp_path / third, "third body\n")
+    touch(tmp_path / third, recent())
+    pairs = changes(service(tmp_path)).superseded
+    assert [(p.older.ref, p.newer.ref) for p in pairs] == [(_NEWER, third)]
+
+
+# --- links: Markdown targets and Japanese text -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[Permission notes](../30-knowledge/Permission%20notes.md)",
+        "[Permission notes](../30-knowledge/Permission%20notes.md#Setup)",
+    ],
+    ids=["escaped", "heading"],
+)
+def test_a_markdown_link_to_the_note_is_not_proposed_again(tmp_path: Path, link: str) -> None:
+    write(tmp_path / "30-knowledge" / "Permission notes.md", "target\n")
+    touch(tmp_path / "30-knowledge" / "Permission notes.md", old())
+    write(tmp_path / "20-areas" / "Daily work.md", f"See {link}. Permission notes explain it.\n")
+    touch(tmp_path / "20-areas" / "Daily work.md", recent())
+    assert changes(service(tmp_path)).links == ()
+
+
+_JAPANESE_TITLE = "知識の整理方法まとめ"
+
+
+@pytest.mark.parametrize(
+    ("title", "line"),
+    [
+        ("Permission notes", "詳しくはPermission notesを見る。"),
+        (_JAPANESE_TITLE, f"これは{_JAPANESE_TITLE}に書いた。"),
+        ("Claude Codeの使い方", "まずclaude codeの使い方を読む。"),
+        (_JAPANESE_TITLE, unicodedata.normalize("NFD", f"これは{_JAPANESE_TITLE}だ")),
+    ],
+    ids=["english", "japanese", "mixed", "decomposed"],
+)
+def test_a_title_named_inside_japanese_text_is_found(tmp_path: Path, title: str, line: str) -> None:
+    write(tmp_path / "30-knowledge" / f"{title}.md", "target\n")
+    touch(tmp_path / "30-knowledge" / f"{title}.md", old())
+    write(tmp_path / "20-areas" / "Daily work.md", "word " * 80 + line + "\n")
+    touch(tmp_path / "20-areas" / "Daily work.md", recent())
+    (pair,) = changes(service(tmp_path)).links
+    assert pair.target.ref == f"30-knowledge/{title}.md"
+    mention = unicodedata.normalize("NFKC", pair.mention).casefold()
+    assert title.casefold() in mention
+    assert len(pair.mention) <= 300

@@ -1,13 +1,26 @@
 /**
- * Unsaved edits in the Vault and Agents views. Leaving either view unmounts its editor
- * and drops the edit, so each view reports whether it holds one, and App asks before any
- * navigation away and blocks `beforeunload` while one is held. A module store read through
+ * Unsaved edits in a view. Leaving the view unmounts its editor and drops the edit, so each
+ * view reports whether it holds one, and App asks before any navigation away and blocks
+ * `beforeunload` while one is held. A module store read through
  * `useSyncExternalStore`, in the pattern of `vaultWriteLocks.ts`: App renders the views, so a
  * callback prop would have to thread through every place App renders them.
  */
 import { useEffect, useSyncExternalStore } from "react";
 
-export type UnsavedWorkOwner = "vault" | "profile" | "routine" | "code" | "instructions" | "memory";
+export type UnsavedWorkOwner =
+  | "vault"
+  | "profile"
+  | "routine"
+  | "code"
+  | "instructions"
+  | "worktree"
+  | "kanban"
+  | "commit"
+  | "check"
+  | "preview"
+  | "skill";
+
+const UNLOAD_ONLY: ReadonlySet<UnsavedWorkOwner> = new Set(["code", "kanban", "skill"]);
 
 const owners = new Set<UnsavedWorkOwner>();
 const listeners = new Set<() => void>();
@@ -27,14 +40,20 @@ function subscribe(listener: () => void): () => void {
 /**
  * Read at the moment of a navigation, so the answer is never a render behind. Code buffers are
  * not counted: they live outside the views and survive a view change, so leaving one asks nothing.
- * Nor is a Bot memory edit: its modal dialog asks before it closes, and its Save leaves the page
- * on purpose once the text is in a draft.
+ * Nor is a skill proposal's: the modal dialog asks before it closes, and its own buttons leave
+ * the page on purpose once the text is in a draft. Kanban's answer drafts and
+ * Undo windows outlive the page too (`components/Kanban/cardDrafts.ts`).
  */
 export function hasUnsavedWork(): boolean {
-  return [...owners].some((owner) => owner !== "code" && owner !== "memory");
+  return [...owners].some((owner) => !UNLOAD_ONLY.has(owner));
 }
 
-/** The unload guard counts every owner, code buffers included: closing the window drops them. */
+/** True once it is fine to drop what is unsaved: nothing is held, or the user agreed. */
+export function confirmLeaveUnsaved(): boolean {
+  return !hasUnsavedWork() || window.confirm("Your unsaved changes will be lost. Leave this view?");
+}
+
+/** The unload guard counts every owner: closing the window drops them all. */
 export function hasAnyUnsavedWork(): boolean {
   return owners.size > 0;
 }

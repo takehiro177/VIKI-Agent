@@ -1,4 +1,4 @@
-"""Vault facts the earlier brief needed: inbox freshness and soon-due project tasks, read once
+"""Vault facts Decision reads: inbox freshness and soon-due project tasks, read once
 through the bounded, read-only `VaultService` and turned into small frozen facts the policy
 layer can reason about without touching the filesystem itself. The same reads also carry the
 oldest inbox captures' own excerpts and tags, each kept task's tags (its tasks.md's own joined
@@ -9,7 +9,8 @@ with no extra read).
 Every read goes through `reader` (a `VaultService`); nothing here opens a file, logs, or raises
 for an ordinary vault problem — a `VaultError` anywhere in reach only narrows what gets reported,
 through `partial`, and never propagates out of `read_vault_facts`. `read_goals` skips a failed or
-non-qualifying read the same way, with nothing of its own to mark partial.
+non-qualifying read the same way, unless the overview is only out of reach for the moment and was
+read before.
 """
 
 from __future__ import annotations
@@ -17,11 +18,13 @@ from __future__ import annotations
 import hashlib
 import heapq
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
+from viki_agent.automation.card_body import fence_after
 from viki_agent.automation.routines import stamp
+from viki_agent.decision_loop.contracts import OVERDUE_CHECK_AFTER, item_key
 from viki_agent.decision_loop.state import inline_tags
 from viki_agent.vaults.vault import Note, NoteEntry, ScanResult, VaultError, VaultService
 
@@ -29,12 +32,19 @@ MAX_INBOX_READS = 20
 MAX_INBOX_NOTE_BYTES = 65536
 MAX_INBOX_ITEMS = 3
 INBOX_EXCERPT_CHARS = 2000
-MAX_TASK_FILES = 32
-MAX_TASK_ITEMS = 3
-MAX_GOAL_READS = 16
-MAX_GOALS = 8
+MAX_TASK_FILES = 64
+# The tasks listed, and the most overdue of them that Decision proposes on.
+MAX_TASK_ITEMS = 5
+MAX_ACTED_TASKS = 3
+# The tasks read past those listed: they take the places of tasks the user answered and left open.
+MAX_MORE_TASKS = 95
+MAX_GOAL_READS = 48
+MAX_GOALS = 24
 SOON_DAYS = 7
 TEXT_MAX = 160
+# The refusals of a note that a chat, an editor or a sync tool holds just now. Any other says that
+# the note itself may not or cannot be read, so nothing read of it before is used.
+_BUSY = frozenset({"target_busy", "changed", "read_failed", "root_unavailable"})
 
 _INBOX_PREFIX = "00-inbox/"
 _TASKS_REF = re.compile(r"^10-projects/[^/]+/tasks\.md$")
@@ -91,6 +101,11 @@ class TaskFacts:
     files_key: str
     partial: bool
     ticked: tuple[TickedFile, ...] = ()
+    # `(ref, overdue_key)` of each file with a task `OVERDUE_CHECK_AFTER` or more past due, made
+    # from all of them, so another file's change never moves it.
+    overdue_keys: tuple[tuple[str, str], ...] = ()
+    # The next `MAX_MORE_TASKS` after `items`, in the same order.
+    more: tuple[TaskItem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -110,9 +125,9 @@ class Goal:
 
 
 def captured_at(value: str | None) -> datetime | None:
-    """A `captured:` frontmatter value as an aware instant, or None when it can't be trusted:
-    unparsable, with no UTC offset, or so close to year 1 or year 9999 that its UTC form (what
-    `stamp()` needs) overflows — fail closed rather than guess the user's local zone."""
+    """A `captured:` frontmatter value as an aware instant. A date or time with no UTC offset is
+    this computer's local time. None when it can't be read, or is so close to year 1 or year 9999
+    that its UTC form (what `stamp()` needs) overflows."""
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -122,13 +137,12 @@ def captured_at(value: str | None) -> datetime | None:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        return None
     try:
-        parsed.astimezone(UTC)
-    except OverflowError:
+        aware = parsed if parsed.tzinfo is not None else parsed.astimezone()
+        aware.astimezone(UTC)
+    except OverflowError, OSError, ValueError:  # Windows refuses a local time before 1970
         return None
-    return parsed
+    return aware
 
 
 def _fenced_lines(lines: list[str]) -> list[bool]:
@@ -137,7 +151,7 @@ def _fenced_lines(lines: list[str]) -> list[bool]:
     `-->` — so a checklist line quoted inside a fenced example, or commented out, is never parsed
     as a real task."""
     fenced = [False] * len(lines)
-    inside = False
+    fence = ""
     in_comment = False
     for i, line in enumerate(lines):
         stripped = line.strip()
@@ -145,15 +159,12 @@ def _fenced_lines(lines: list[str]) -> list[bool]:
             fenced[i] = True
             in_comment = "-->" not in stripped
             continue
-        if not inside and stripped.startswith("<!--") and "-->" not in stripped:
+        if not fence and stripped.startswith("<!--") and "-->" not in stripped:
             fenced[i] = True
             in_comment = True
             continue
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            fenced[i] = True
-            inside = not inside
-        else:
-            fenced[i] = inside
+        was, fence = fence, fence_after(fence, stripped, tildes=True)
+        fenced[i] = bool(was or fence)
     return fenced
 
 
@@ -243,6 +254,13 @@ def parse_ticked(text: str) -> list[str]:
     return ticked
 
 
+def overdue_key(ref: str, late: Iterable[tuple[date, str]]) -> str:
+    """The item key of one tasks file's set of overdue `(due date, text)` tasks."""
+    return item_key(
+        "overdue_tasks", ref, *sorted(f"{due.isoformat()} {text}" for due, text in late)
+    )
+
+
 def _files_key(pairs: Iterable[tuple[str, str]]) -> str:
     joined = "\n".join(f"{ref}\t{sha}" for ref, sha in pairs)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()
@@ -320,10 +338,10 @@ def _task_overview_tags(
 ) -> dict[str, tuple[str, ...] | None]:
     """Each kept item's project overview's tags (`10-projects/<slug>/<slug>.md`): its frontmatter
     tags, then each inline tag of its whole already-read text once -- read once per distinct
-    project among `items`, at most `MAX_TASK_ITEMS` extra reads, since `items` holds no more
-    than that. A project with no overview has no tags, `()`: the read finds no such note and
-    `scan` lists none in another letter case either. Any other failed read, or frontmatter tags
-    that are themselves unknown, leaves that project's tags unknown, `None`."""
+    project among `items`, so at most one extra read for each of the `MAX_TASK_FILES` files. A
+    project with no overview has no tags, `()`: the read finds no such note and `scan` lists none
+    in another letter case either. Any other failed read, or frontmatter tags that are themselves
+    unknown, leaves that project's tags unknown, `None`."""
     tags_by_slug: dict[str, tuple[str, ...] | None] = {}
     for item in items:
         slug = item.ref.split("/")[1]
@@ -378,10 +396,14 @@ def _ticked_tags(
 def _task_facts(
     reader: VaultService, workspace_id: str, scan: ScanResult, today: date
 ) -> TaskFacts:
-    # Same pre-sorted invariant as the inbox entries above.
-    candidates = [e for e in scan.entries if _TASKS_REF.match(e.ref.casefold())][:MAX_TASK_FILES]
+    # The most recently changed files, kept in the scan's own order.
+    found = [e for e in scan.entries if _TASKS_REF.match(e.ref.casefold())]
+    newest = heapq.nlargest(MAX_TASK_FILES, found, key=lambda e: e.modified)
+    kept = {e.ref for e in newest}
+    candidates = [e for e in found if e.ref in kept]
     pairs: list[tuple[str, str]] = []
     ticked: list[TickedFile] = []
+    overdue_keys: list[tuple[str, str]] = []
     read_failed = False
     counts = {"overdue": 0, "today": 0, "soon": 0}
 
@@ -398,17 +420,20 @@ def _task_facts(
             # Never send tag holds every task and ticked line of the file, wherever it sits.
             # Joined with the overview's below, once the best are known.
             own_tags = _with_inline_tags(tags_of(note), note.text)
-            ticked_lines = parse_ticked(note.text)  # same read as above: never a second open
-            ticked_tags = own_tags
+            ticked_lines = parse_ticked(note.text)
             ticked.append(
                 TickedFile(
                     entry.ref,
                     len(ticked_lines),
                     hashlib.sha256("\n".join(ticked_lines).encode("utf-8")).hexdigest(),
-                    ticked_tags,
+                    own_tags,
                 )
             )
-            for line, line_text, due in parse_tasks(note.text, today):
+            parsed = parse_tasks(note.text, today)
+            late = [(due, text) for _, text, due in parsed if today - due >= OVERDUE_CHECK_AFTER]
+            if late:
+                overdue_keys.append((entry.ref, overdue_key(entry.ref, late)))
+            for line, line_text, due in parsed:
                 if due < today:
                     counts["overdue"] += 1
                 elif due == today:
@@ -421,10 +446,10 @@ def _task_facts(
         bucket = 0 if item.due < today else 1 if item.due == today else 2
         return (bucket, item.due, item.ref, item.line)
 
-    # The byte cap bounds the bytes read, not the parsed form: 32 capped files can still parse into
+    # The byte cap bounds the bytes read, not the parsed form: the capped files can still parse into
     # millions of TaskItems. `nsmallest` walks this generator once and keeps only the best
-    # MAX_TASK_ITEMS in memory, instead of materializing every item and sorting three times.
-    best = tuple(heapq.nsmallest(MAX_TASK_ITEMS, parsed_items(), key=bucket_key))
+    # few it needs in memory, instead of materializing every item and sorting three times.
+    best = tuple(heapq.nsmallest(MAX_TASK_ITEMS + MAX_MORE_TASKS, parsed_items(), key=bucket_key))
     tags_by_slug = _task_overview_tags(reader, workspace_id, scan, best)
     best = tuple(
         replace(item, tags=_joined_tags(item.tags, tags_by_slug.get(item.ref.split("/")[1])))
@@ -438,11 +463,13 @@ def _task_facts(
         overdue=counts["overdue"],
         today=counts["today"],
         soon=counts["soon"],
-        items=best,
+        items=best[:MAX_TASK_ITEMS],
         files=len(candidates),
         files_key=_files_key(pairs),
-        partial=scan.partial or read_failed,
+        partial=scan.partial or read_failed or len(found) > len(candidates),
         ticked=ticked_files,
+        overdue_keys=tuple(overdue_keys),
+        more=best[MAX_TASK_ITEMS:],
     )
 
 
@@ -466,11 +493,14 @@ def _instant(stamp: float | None) -> datetime | None:
         return None
 
 
-def read_goals(reader: VaultService, workspace_id: str, scan: ScanResult) -> tuple[Goal, ...]:
+def read_goals(
+    reader: VaultService, workspace_id: str, scan: ScanResult, last: Sequence[Goal] = ()
+) -> tuple[Goal, ...]:
     """Up to `MAX_GOALS` active projects, newest-modified first: project overviews
     (`10-projects/<slug>/<slug>.md`) whose frontmatter reads `type: project` and
     `status: active`, from at most `MAX_GOAL_READS` reads of the given `scan` (never re-scanned
-    here). A failed read, or an overview that isn't an active project, is skipped rather than
+    here). An overview that is busy (`_BUSY`) keeps its goal of `last`, what the check before read;
+    any other failed read, or an overview that isn't an active project, is skipped rather than
     raised; reading stops as soon as `MAX_GOALS` qualify. Each goal's `touched` is the newest
     `modified` of any scanned note under its project folder (nested, any letter case), or None
     when the scan is partial or that stamp is not finite or cannot become a datetime."""
@@ -484,24 +514,28 @@ def read_goals(reader: VaultService, workspace_id: str, scan: ScanResult) -> tup
         key=lambda entry: entry.modified,
         reverse=True,
     )[:MAX_GOAL_READS]
+    known = {goal.ref: goal for goal in last}
     goals: list[Goal] = []
     for entry in candidates:
         if len(goals) >= MAX_GOALS:
             break
+        slug = entry.ref.casefold().split("/")[1]
+        touched = None if scan.partial else _instant(newest.get(slug))
         try:
             note = reader.read(workspace_id, entry.ref)
-        except VaultError:
+        except VaultError as exc:
+            if exc.code in _BUSY and entry.ref in known:
+                goals.append(replace(known[entry.ref], touched=touched))
             continue
         display = note.display_metadata
         if display is None or display.type != "project" or display.status != "active":
             continue
-        slug = note.ref.casefold().split("/")[1]
         goals.append(
             Goal(
                 note.ref,
                 display.display_title,
                 _with_inline_tags(tags_of(note), note.text),
-                None if scan.partial else _instant(newest.get(slug)),
+                touched,
             )
         )
     return tuple(goals)

@@ -17,7 +17,15 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from tests.messaging.test_bots import _STAMP, _bot, _id, _routine, _vault, client_accepts
+from tests.messaging.test_bots import (
+    _STAMP,
+    _bot,
+    _id,
+    _owned_chat,
+    _routine,
+    _vault,
+    client_accepts,
+)
 from tests.messaging.test_bots import service as bot_service
 from tests.profiles.test_profile_document import document
 from viki_agent.automation.kanban import card_key
@@ -26,6 +34,7 @@ from viki_agent.messaging import bots_api
 from viki_agent.messaging.bots import BotError, BotService
 from viki_agent.messaging.card_runs import MAX_BOT_ROWS, MAX_CARD_RUNS, CardRunError
 from viki_agent.profiles.service import ProfileError
+from viki_agent.storage import StateError
 
 ORIGIN = "http://127.0.0.1:8765"
 BEARER = {"Authorization": "Bearer bot-test-token"}
@@ -363,7 +372,7 @@ def test_prepared_and_blocked_chat_wrap_existing_preview_exactly(
     blocked = {
         "launchable": False,
         "fields": [],
-        "blockers": ["capability_unverified"],
+        "blockers": ["capability_changed"],
         "profile_id": rig.bot["profile_id"],
         "profile_revision": 1,
     }
@@ -449,6 +458,8 @@ def test_reset_revokes_selected_workspace_without_disarming_other_bot(rig: Rig) 
         (BotError("profile_archived"), 422, "profile_archived"),
         (BotError("capacity"), 429, "capacity"),
         (BotError("corrupt"), 503, "corrupt"),
+        (BotError("busy"), 409, "busy"),
+        (StateError("busy"), 503, "unavailable"),
         (BotError("synthetic-secret-value"), 503, "unavailable"),
         (RuntimeError("synthetic-secret-value"), 503, "unavailable"),
     ],
@@ -641,9 +652,9 @@ def test_storage_reads_run_outside_request_event_loop(
     read_threads: list[int] = []
     listing = rig.service.list
 
-    def list_off_loop() -> list[dict[str, Any]]:
+    def list_off_loop(*, kanban: bool) -> list[dict[str, Any]]:
         read_threads.append(threading.get_ident())
-        return listing()
+        return listing(kanban=kanban)
 
     monkeypatch.setattr(rig.service, "list", list_off_loop)
     original = rig.delivery_status
@@ -726,6 +737,43 @@ def test_card_run_refusals_keep_their_codes(rig: Rig, code: str, status: int) ->
     assert response.status_code == status and response.json()["error"]["code"] == code
 
 
+def test_only_a_window_that_asks_gets_the_runs_of_every_card_kanban_shows(
+    service: BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older window refuses the whole list over a 17th run, so it never gets one; a list over
+    its size bound falls back to the newest runs instead of failing."""
+    bot = _bot(service, workspace_id=_vault(service, active=True))
+    vault = bot["workspace_id"]
+    rig = Rig(service)  # after the Bot: the first read of the active vault holds for the launch
+    refs = [f"kanban/c{index}.md" for index in range(MAX_BOT_ROWS + 1)]
+    with rig.service.store._connection(write=True) as connection:
+        for index, ref in enumerate(refs):
+            at = f"2026-12-01T00:00:{index:02}.000Z"
+            connection.execute(
+                "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+                "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+                "(?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+                (
+                    _id(), vault, bot["bot_id"], _id(), card_key(vault, ref), ref, "a" * 64, at, at,
+                ),
+            )  # fmt: skip
+    rig.service.bind_kanban(lambda workspace_id: frozenset(refs))
+    ask = {**BEARER, bots_api.KANBAN_HEADER: "kanban"}
+
+    def listed(client: TestClient, headers: dict[str, str]) -> list[str]:
+        response = client.get(BASE, headers=headers)
+        assert response.status_code == 200, response.text
+        [row] = [row for row in response.json()["bots"] if row["bot_id"] == bot["bot_id"]]
+        return [run["ref"] for run in row["card_runs"]]
+
+    with TestClient(rig.app()) as client:
+        assert listed(client, ask) == refs[::-1]
+        assert listed(client, BEARER) == refs[:0:-1]
+        full = len(client.get(BASE, headers=ask).content)
+        monkeypatch.setattr(bots_api, "MAX_LIST_RESPONSE", full - 1)
+        assert listed(client, ask) == refs[:0:-1]
+
+
 def test_roster_fits_64_bots_with_16_card_runs_each_on_200_code_point_four_byte_refs(
     rig: Rig,
 ) -> None:
@@ -780,3 +828,27 @@ def test_roster_fits_64_bots_with_16_card_runs_each_on_200_code_point_four_byte_
     assert all(
         len(row["card_runs"]) == MAX_BOT_ROWS and client_accepts(row["card_runs"]) for row in rows
     )
+
+
+@pytest.mark.parametrize("action", ["delete", "reset"])
+def test_a_bot_is_not_removed_while_one_of_its_chats_works(rig: Rig, action: str) -> None:
+    task = _owned_chat(rig.service, rig.bot)
+    rig.busy_chats.add(task)
+
+    def remove(client: TestClient) -> Any:
+        if action == "reset":
+            body = {"workspace_id": rig.bot["workspace_id"]}
+            return client.post(BASE + "/reset", headers=WRITE, json=body)
+        return client.request(
+            "DELETE",
+            f"{BASE}/{rig.bot['bot_id']}",
+            headers=WRITE,
+            json={"expected_state_revision": 1},
+        )
+
+    with TestClient(rig.app()) as client:
+        refused = remove(client)
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "busy"
+        assert rig.revoked == [] and rig.service.record(rig.bot["bot_id"])
+        rig.busy_chats.clear()
+        assert remove(client).status_code == 200

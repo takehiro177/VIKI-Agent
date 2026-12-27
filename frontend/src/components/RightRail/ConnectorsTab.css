@@ -6,21 +6,24 @@
 
 .rail-mcp-row {
   display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 0;
   font-size: 13px;
+  align-items: baseline;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--b1);
 }
 
 .rail-mcp-name {
   min-width: 0;
   overflow-wrap: anywhere;
+  font-weight: 500;
 }
 
 .rail-mcp-status {
   flex: none;
   color: var(--t2);
+  font-size: 12px;
 }
 
 .rail-mcp-status[data-status="failed"],
@@ -32,17 +35,6 @@
   margin-top: 8px;
 }
 
-.rail-mcp-row {
-  align-items: baseline;
-  padding-block: 8px;
-  border-bottom: 1px solid var(--b1);
-}
-.rail-mcp-name {
-  font-weight: 500;
-}
-.rail-mcp-status {
-  font-size: 12px;
-}
 .rail-connector-refresh {
   margin-block-start: 6px;
 }

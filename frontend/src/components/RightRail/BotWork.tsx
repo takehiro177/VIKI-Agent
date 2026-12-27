@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { BotUsageApi, WorkUsage } from "../../clients/messaging/botUsageApi";
 import type { TeamThread } from "../../state/botThreads";
+import { cutLine } from "../../state/liveNow";
 import { botName } from "../Bots/team";
 import { compactCount, dayLabel, formatCount, timeLabel } from "../Bots/usage/usageFormat";
 import type { BotHomeWork } from "./BotHome";
@@ -28,6 +29,7 @@ interface Props {
   openWorktree(workspaceId: string, worktreeId: string): void;
 }
 
+const RECENT_RUNS = 16;
 const noop = () => {};
 const sum = (counts: readonly number[]) => counts.reduce((a, b) => a + b, 0);
 function runKind(kind: string) {
@@ -78,12 +80,14 @@ export function BotWork({
     };
   }, [usage, workspaceId, cue, refresh]);
 
-  const runs = [...(bot?.card_runs ?? [])].sort(
-    (a, b) =>
-      Number(b.session_id === sessionId) - Number(a.session_id === sessionId) ||
-      Number(b.state === "live") - Number(a.state === "live") ||
-      b.started_at.localeCompare(a.started_at),
-  );
+  const runs = [...(bot?.card_runs ?? [])]
+    .sort(
+      (a, b) =>
+        Number(b.session_id === sessionId) - Number(a.session_id === sessionId) ||
+        Number(b.state === "live") - Number(a.state === "live") ||
+        b.started_at.localeCompare(a.started_at),
+    )
+    .slice(0, RECENT_RUNS);
   const copies = new Map<string, CardWorktree>();
   for (const run of runs) {
     const copy = worktrees.get(run.ref);
@@ -224,7 +228,7 @@ export function BotWork({
                     <li key={message.id}>
                       <strong>{message.memberKey ? (name ?? "Bot") : "You"}</strong>
                       <time dateTime={message.at}>{stamp(message.at)}</time>
-                      {message.memberKey ? null : <p>{message.text.slice(0, 160)}</p>}
+                      {message.memberKey ? null : <p>{cutLine(message.text)}</p>}
                     </li>
                   );
                 })}

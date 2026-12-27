@@ -38,6 +38,7 @@ import {
   settingsFixture,
   workspaceFixture,
 } from "../../testShell";
+import * as HandsFreeModule from "../../voice/useHandsFree";
 import { emptyRootsApi } from "../projects/testProjects";
 
 // Keep CodePreview and CodeEditor real; only the lazy, layout-dependent editor facade is faked.
@@ -414,9 +415,7 @@ const treeFile = (name: string) =>
 const projectFile = (name: string) =>
   within(screen.getByRole("region", { name: "Code sidebar" })).getByRole("button", { name });
 
-/** The chat alone in one pane. */
 const chatAlone = () => openTab(singlePane(), CHAT);
-/** The chat, and beside it a file pane holding `ref` of the code folder (the file pane focused). */
 function chatAndFile(file = { workspaceId: W, ref: "src/a.ts" }): PaneLayout {
   return withFile(chatAlone(), file.ref, file.workspaceId);
 }
@@ -429,7 +428,6 @@ function withFile(layout: PaneLayout, ref: string, workspaceId = W): PaneLayout 
 /** The layout this window mirrors to its session storage, as text. */
 const storedLayout = () => window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
-/** The Projects view on Alpha's page with its Files tab shown, the chat alone in the layout. */
 async function openProjectFiles() {
   const mounted = await mount({ stored: chatAlone(), projects: true });
   await click(
@@ -845,11 +843,19 @@ test("narrower than the panes need, choosing a file tab opens the middle preview
     withFile(openTab(openTab(singlePane(), CHAT2), CHAT), "src/a.ts"),
     "g1",
   );
+  const hands = vi.spyOn(HandsFreeModule, "useHandsFree");
+  // The launcher's own loop has no `sessionKey` of a chat's box.
+  const chatShown = () =>
+    hands.mock.calls.findLast(([options]) => options.sessionKey?.startsWith("single:"))?.[0]
+      .chatShown;
   await mount({ stored, chats: [CHAT, CHAT2] });
   expect(paneSections()).toHaveLength(0);
+  expect(chatShown()).toBe(true);
 
   await click(document.getElementById("session-tab-f1") as HTMLElement);
   expect(centerPane()?.textContent).toContain("first line");
+  expect(chatShown()).toBe(false); // hands-free does not go on listening behind the preview
+  hands.mockRestore();
 
   const before = storedLayout();
   key({ key: "\\", code: "Backslash", ctrlKey: true });
@@ -887,7 +893,6 @@ test("only this window's own file tabs move: any other tab id dropped on a pane 
     await dropTab(pane(0), id, 990, 400);
   expect(storedLayout()).toBe(before);
 
-  // The strip's own drop hands App whatever id the drag carried.
   for (const id of ["constructor", "__proto__", "f9"]) {
     await act(async () => {
       fireEvent.drop(within(pane(1)).getByRole("tablist", { name: "Pane 2 tabs" }), {
@@ -1020,4 +1025,49 @@ test("a file pane focused at a wide width, then the window narrows, then Alt+W c
   expect(document.getElementById(`session-tab-${CHAT}`)).toBeNull();
   expect(document.getElementById(`session-tab-${CHAT2}`)).not.toBeNull();
   expect(document.getElementById("session-tab-f1")).not.toBeNull();
+});
+
+test("choosing an open file again reads it anew, and from the changes shows its diff", async () => {
+  const code = codeApi([], ["a.ts"]);
+  await mount({ stored: chatAlone(), code });
+  const main = document.querySelector("main.conversation") as HTMLElement;
+  main.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 }) as DOMRect;
+  await dropFile(main, { workspace_id: W, ref: "a.ts" });
+  expect(screen.queryByText("+changed line")).toBeNull();
+  expect(code.file).toHaveBeenCalledTimes(1);
+
+  await openTree();
+  await openChange("a.ts");
+
+  expect(code.file).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("+changed line")).toBeTruthy();
+});
+
+test("choosing the file its own tab is editing reads nothing and leaves the editor open", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const { code } = await mount({ stored: chatAlone() });
+  await openTree();
+  await click(treeFile("a.ts"));
+  await press(screen.getByRole("button", { name: "Edit" }));
+  expect(editorOwner(W, "a.ts")).toBe("f1");
+  const reads = vi.mocked(code.file).mock.calls.length;
+
+  await click(treeFile("a.ts"));
+
+  expect(code.file).toHaveBeenCalledTimes(reads);
+  expect(editorOwner(W, "a.ts")).toBe("f1");
+});
+
+test("a file whose first read failed is read again when it is chosen", async () => {
+  const code = codeApi();
+  vi.mocked(code.file).mockRejectedValueOnce(new CodeApiError("unavailable"));
+  await mount({ stored: chatAlone(), code });
+  await openTree();
+  await click(treeFile("a.ts"));
+  expect(screen.getByText("This file could not be opened.")).toBeTruthy();
+
+  await click(treeFile("a.ts"));
+
+  expect(screen.queryByText("This file could not be opened.")).toBeNull();
+  expect(fileTexts(document.body)).toContain("first line");
 });

@@ -14,11 +14,17 @@ from typing import Any, cast
 
 import pytest
 
-from tests.messaging.test_bot_learning import BOT, _learning, _with_app_records
+from tests.messaging.test_bot_learning import (
+    BOT,
+    _learning,
+    _open,
+    _registered,
+    _with_app_records,
+)
 from tests.vaults.test_memory import CREATED, NOON, Harness, _harness
 from viki_agent.automation.routines import stamp
-from viki_agent.messaging import bot_reflect
-from viki_agent.messaging.bot_episodes import Episode, Kind
+from viki_agent.messaging import bot_proposals, bot_reflect, dream_ops
+from viki_agent.messaging.bot_episodes import Episode, Kind, SessionInfo
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_recall import creator_for
 from viki_agent.messaging.bot_reflect import (
@@ -28,6 +34,9 @@ from viki_agent.messaging.bot_reflect import (
     AutoLearning,
     LearningRunner,
 )
+from viki_agent.messaging.dream_ops import Proposal
+from viki_agent.persistence.bot_schemas import LEARNING_TABLES
+from viki_agent.storage import StateError
 from viki_agent.vaults import lesson_body
 from viki_agent.vaults.memory_record import Fields
 from viki_agent.vaults.memory_record import compose as compose_record
@@ -261,7 +270,7 @@ async def test_a_reflect_run_sends_one_read_only_turn_and_seals_what_passes(
         await runner.start(BOT, "reflect")
     await _finish(runner, tasks)
 
-    assert host.created == [(run.session_id, True)]  # read-only tools only
+    assert host.created == [(run.session_id, True)]
     assert host.closed == [run.session_id]
     assert host.app_state.remembered[cast(str, run.session_id)]["effort"] == "low"
     assert session.denied == 1
@@ -359,6 +368,165 @@ async def test_a_reflect_then_a_dream_scoring_one_turn_count_it_once(
     assert learning.proposals.helpful_sessions(harness.wid, BOT) == {memory_id: 1}
 
 
+def _record(harness: Harness, claim: str, created: str = CREATED) -> tuple[str, str]:
+    """An approved record of the Bot's own: its memory id and SHA-256."""
+    memory_id = str(uuid.uuid4())
+    fields = Fields(memory_id, "assistant", "vault", "approved", created, creator=creator_for(BOT))
+    revision = harness.write(f"memory/{memory_id}.md", compose_record(fields, claim).encode())
+    harness.service._review(harness.wid, memory_id, revision)
+    return memory_id, revision
+
+
+@pytest.mark.parametrize("mode", ["reflect", "dream"])
+async def test_a_reply_over_the_limit_stores_nothing(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], mode: Any
+) -> None:
+    harness, learning = rig
+    _episodes(learning, harness, tmp_path, 1)
+    _record(harness, "The lab uses arXiv ids")
+    _record(harness, "Reviews happen on Mondays")
+    resting = lesson_body.Lesson("Citing a paper's number", "Check the newest version", ("v3",))
+    _record(harness, lesson_body.compose(resting), "2023-01-01T00:00:00.000Z")
+    if mode == "dream":
+        ops = [{"op": "record_retire", "target": label, "why": "w"} for label in ("R1", "R2", "L1")]
+    else:
+        evidence = [{"episode": "E1", "quote": QUOTE}]
+        ops = [
+            {"op": "fact_add", "claim": f"Distinct {word}", "evidence": evidence, "why": "w"}
+            for word in ("alpha", "bravo", "charlie", "delta")
+        ]
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, _Host(_Session(_reply(ops))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    await runner.start(BOT, mode)
+    await _finish(runner, tasks)
+    (run,) = learning.proposals.runs(BOT)
+    assert (run.state, run.reason, run.proposed) == ("failed", "over_limit", 0)
+    assert run.rejected == len(ops)
+    assert learning.proposals.listing(BOT) == []
+    unread = learning.episodes.count(BOT, after=None, reflected=False)
+    assert unread == (0 if mode == "reflect" else 1)  # an automatic reflect does not repeat it
+
+
+@pytest.mark.parametrize("mode", ["reflect", "dream"])
+async def test_a_run_that_finds_the_list_full_says_so_and_leaves_its_work_unread(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], monkeypatch: pytest.MonkeyPatch, mode: Any
+) -> None:
+    monkeypatch.setattr(bot_proposals, "MAX_OPEN_PER_BOT", 2)
+    harness, learning = rig
+    learning.bots = cast(Any, _Roster(harness.wid))
+    waiting = _open(learning, harness, Proposal("fact_add", "The lab uses arXiv ids", (), "w"))
+    count = REFLECT_MIN_EPISODES if mode == "reflect" else DREAM_MIN_EPISODES
+    _episodes(learning, harness, tmp_path, count)
+    evidence = [{"episode": "E1", "quote": QUOTE}]
+    ops = [
+        {"op": "fact_add", "claim": f"Distinct {word}", "evidence": evidence, "why": "w"}
+        for word in ("alpha", "bravo")
+    ]
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, _Host(_Session(_reply(ops))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    started = await runner.start(BOT, mode)
+    await _finish(runner, tasks)
+    run = next(r for r in learning.proposals.runs(BOT) if r.run_id == started.run_id)
+    assert (run.state, run.reason) == ("failed", "proposals_full")
+    assert (run.proposed, run.rejected) == (1, 0)
+    assert learning.episodes.count(BOT, after=None, reflected=False) == count
+    assert learning.proposals.last_run(BOT, mode) is None  # so a dream reads the work again
+
+    auto = AutoLearning(runner, learning, lambda: {"bots.auto_reflect": True})
+    assert await auto.pass_once() is None  # no room for what it would find
+    await learning.reject(waiting)
+    assert await auto.pass_once() is not None
+    await _finish(runner, tasks)
+
+
+async def test_a_run_has_its_result_before_its_session_closes(
+    tmp_path: Path, rig: tuple[Harness, BotLearning]
+) -> None:
+    harness, learning = rig
+    _episodes(learning, harness, tmp_path, 1)
+    seen: list[str] = []
+
+    class Closing(_Host):
+        async def close(self, session_id: str) -> None:
+            seen.extend(run.state for run in learning.proposals.runs(BOT))
+            assert runner.running is None
+
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, Closing(_Session(_reply([]))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    await runner.start(BOT, "reflect")
+    await _finish(runner, tasks)
+    assert seen == ["done"]
+
+
+async def test_the_prompt_leaves_out_the_oldest_records_of_a_large_memory(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dream_ops, "MAX_MEMORY_BYTES", 30)
+    harness, learning = rig
+    _episodes(learning, harness, tmp_path, 1)
+    _record(harness, "The lab uses arXiv ids", "2023-01-01T00:00:00.000Z")
+    _record(harness, "Reviews happen on Mondays")
+    session = _Session(_reply([]))
+    tasks: set[asyncio.Task[Any]] = set()
+    runner = LearningRunner(cast(Any, _Host(session)), learning, _paths(tmp_path), tasks=tasks)
+    await runner.start(BOT, "dream")
+    await _finish(runner, tasks)
+    (prompt,) = session.sent
+    assert "Reviews happen on Mondays" in prompt and "The lab uses arXiv ids" not in prompt
+    assert "Records kept but not shown, for lack of room: 1." in prompt
+
+
+async def test_a_dream_does_not_ask_again_to_retire_what_the_owner_kept(
+    tmp_path: Path, rig: tuple[Harness, BotLearning]
+) -> None:
+    harness, learning = rig
+    claim = "The lab uses arXiv ids"
+    memory_id, revision = _record(harness, claim)
+    retire = Proposal("record_retire", "", (), "w", memory_id, revision, claim)
+    await learning.reject(_open(learning, harness, retire))
+    _episodes(learning, harness, tmp_path, 1)
+    ops = [{"op": "record_retire", "target": "R1", "why": "w"}]
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, _Host(_Session(_reply(ops))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    started = await runner.start(BOT, "dream")
+    await _finish(runner, tasks)
+    run = next(r for r in learning.proposals.runs(BOT) if r.run_id == started.run_id)
+    assert (run.reason, run.proposed, run.rejected) == ("nothing_new", 0, 1)
+    assert [p.state for p in learning.proposals.listing(BOT)] == ["rejected"]
+
+
+async def test_a_run_whose_bot_was_removed_meanwhile_writes_nothing(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness, learning = rig
+    _episodes(learning, harness, tmp_path, 1)
+
+    class _Removed(_Session):
+        async def send(self, text: str) -> bool:
+            with harness.store._connection(write=True) as connection:
+                for table in (*LEARNING_TABLES, "bots"):
+                    connection.execute(f"DELETE FROM {table} WHERE bot_id=?", (BOT,))
+            return await super().send(text)
+
+    offers: list[str] = []
+    monkeypatch.setattr(learning, "offer_skills", lambda _, bot_id, __: offers.append(bot_id))
+    evidence = [{"episode": "E1", "quote": QUOTE}]
+    ops = [{"op": "fact_add", "claim": "Version three", "evidence": evidence, "why": "w"}]
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, _Host(_Removed(_reply(ops))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    await runner.start(BOT, "dream")
+    await _finish(runner, tasks)
+    assert offers == []
+    with harness.store._connection() as connection:
+        for table in LEARNING_TABLES:
+            assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,), table
+
+
 async def test_a_run_needs_the_active_vault(
     tmp_path: Path, rig: tuple[Harness, BotLearning]
 ) -> None:
@@ -403,6 +571,57 @@ async def test_automatic_runs_wait_for_their_setting_quiet_and_enough_work(
     assert await auto.pass_once() is None  # one dream a day
 
 
+async def test_an_automatic_run_waits_while_vikis_own_starts_are_held(
+    tmp_path: Path, rig: tuple[Harness, BotLearning]
+) -> None:
+    harness, learning = rig
+    roster = _Roster(harness.wid)
+    learning.bots = cast(Any, roster)
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, _Host(_Session(_reply([]))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    held = {BOT}
+    auto = AutoLearning(
+        runner, learning, lambda: {"bots.auto_reflect": True}, held=held.__contains__
+    )
+    _episodes(learning, harness, tmp_path, REFLECT_MIN_EPISODES)
+    assert await auto.pass_once() is None
+    assert learning.proposals.runs(BOT) == []
+    held.clear()
+    roster.archived = True  # nor while the Bot's profile is archived
+    assert await auto.pass_once() is None
+    roster.archived = False
+    run = await auto.pass_once()
+    assert run is not None and run.session_id is not None
+    # The run's session names its Bot, so it runs on that Bot's Claude account.
+    assert runner.session_bot(run.session_id) == BOT
+    assert runner.session_bot(str(uuid.uuid4())) is None
+    await _finish(runner, tasks)
+    assert runner.session_bot(run.session_id) is None
+
+
+@pytest.mark.parametrize("end", ["turn.done", "session.closed"])
+async def test_an_automatic_run_waits_for_a_long_turn_to_end(
+    tmp_path: Path, rig: tuple[Harness, BotLearning], monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    harness, learning = rig
+    learning.bots = cast(Any, _Roster(harness.wid))
+    tasks: set[asyncio.Task[Any]] = set()
+    host = cast(Any, _Host(_Session(_reply([]))))
+    runner = LearningRunner(host, learning, _paths(tmp_path), tasks=tasks)
+    auto = AutoLearning(runner, learning, lambda: {"bots.auto_reflect": True})
+    _episodes(learning, harness, tmp_path, REFLECT_MIN_EPISODES)  # the last ended two hours ago
+    session_id = str(uuid.uuid4())
+    learning.recorder.watch(session_id, SessionInfo(BOT, harness.wid, "task"), ())
+    learning.observe(session_id, {"type": "turn.started", "data": {}})
+    assert await auto.pass_once() is None
+    # The end alone, without the episode it writes.
+    monkeypatch.setattr(learning.recorder, "observe", lambda *_: None)
+    learning.observe(session_id, {"type": end, "data": {}})
+    assert await auto.pass_once() is not None
+    await _finish(runner, tasks)
+
+
 @pytest.mark.parametrize("missing", [0, REFLECT_MIN_EPISODES, DREAM_MIN_EPISODES])
 async def test_a_bot_without_transcripts_leaves_the_next_bot_its_turn_in_the_same_pass(
     tmp_path: Path, rig: tuple[Harness, BotLearning], missing: int
@@ -410,6 +629,7 @@ async def test_a_bot_without_transcripts_leaves_the_next_bot_its_turn_in_the_sam
     harness, learning = rig
     other = str(uuid.uuid4())
     learning.bots = cast(Any, _Roster(harness.wid, (BOT, other)))
+    _registered(harness.store, other, harness.wid)
     absent = _episodes(learning, harness, tmp_path, missing)
     _episodes(learning, harness, tmp_path, REFLECT_MIN_EPISODES, bot_id=other)
     reads: list[list[str]] = []
@@ -446,9 +666,29 @@ class _Roster:
     def __init__(self, workspace_id: str, bot_ids: tuple[str, ...] = (BOT,)) -> None:
         self.workspace_id = workspace_id
         self.bot_ids = bot_ids
+        self.archived = False
 
     def get(self, bot_id: str) -> dict[str, Any]:
-        return {"bot_id": bot_id, "workspace_id": self.workspace_id, "profile": None}
+        profile = {"archived": self.archived}
+        return {"bot_id": bot_id, "workspace_id": self.workspace_id, "profile": profile}
 
     def list(self) -> list[dict[str, Any]]:
         return [self.get(bot_id) for bot_id in self.bot_ids]
+
+
+async def test_a_run_whose_session_cannot_be_made_does_not_stay_running(tmp_path: Path) -> None:
+    harness = _harness(tmp_path, "ordinary")
+    learning = _learning(harness, tmp_path)
+    _episodes(learning, harness, tmp_path, 1)
+
+    class Busy(_Host):
+        def create(self, session_id: str, *, read_only_tools: bool) -> _Session:
+            raise StateError("busy")
+
+    runner = LearningRunner(Busy(_Session("")), learning, _paths(tmp_path), tasks=set())
+    with pytest.raises(StateError):
+        await runner.start(BOT, "reflect")
+    assert runner.running is None
+    assert [(run.state, run.reason) for run in learning.proposals.runs(BOT)] == [
+        ("failed", "internal")
+    ]

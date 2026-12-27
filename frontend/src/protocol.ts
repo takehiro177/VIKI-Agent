@@ -12,13 +12,13 @@ export const PROTOCOL_VERSION = 2;
 
 export type AgentProvider = "claude" | "codex";
 
-// --- nested shapes ------------------------------------------------------------------------------
-
 export interface Command {
   name: string;
   description: string;
   argument_hint: string;
   skill: boolean;
+  /** Its other names, which Claude Code takes too. */
+  aliases?: readonly string[];
 }
 
 export interface ModelOption {
@@ -36,6 +36,8 @@ export interface CodexModelOption extends ModelOption {
 export interface QuestionOption {
   label: string;
   description: string;
+  /** A mock-up or code sample to compare the options by. */
+  preview?: string;
 }
 
 export interface Question {
@@ -70,7 +72,18 @@ export interface OtherSession {
  * thread included), or a run (a routine run, a shared-thread member). */
 export type BotRole = "main" | "chat" | "run";
 
-/** One transcript in the sessions list (REST). Live state comes from the socket, not here. */
+/** A stretch of a chat that one agent wrote, in a session of its own. The session comes back in a
+ * later part when the chat went back to that agent. `model` is what the agent ran when the part
+ * began, null when the app was not told. */
+export interface ChatPart {
+  session_id: string;
+  provider: AgentProvider;
+  model: string | null;
+}
+
+/** One transcript in the sessions list (REST). Live state comes from the socket, not here. `parts`
+ * holds the parts of a chat whose agent changed, oldest first, and ends with this session; it is
+ * empty for any other chat. */
 export interface SessionRow {
   session_id: string;
   provider?: AgentProvider;
@@ -83,6 +96,11 @@ export interface SessionRow {
   bot?: boolean;
   bot_id?: string | null;
   bot_role?: BotRole | null;
+  /** The user did not type its first message: a routine, VIKI's own work or a fork's source did. */
+  automatic?: boolean;
+  parts?: readonly ChatPart[];
+  /** The chat that handed this work over; null for every other chat. */
+  asked_by?: string | null;
 }
 
 /** One search result (REST). `at` is "" for a title match. */
@@ -101,7 +119,7 @@ export type SessionsReason =
   | "scan_budget"
   | "read_failed"
   | "project_unreadable";
-export type SearchState = "ready" | "partial" | "superseded" | "error";
+export type SearchState = "ready" | "partial" | "error";
 export type SearchReason =
   | ""
   | "time_budget"
@@ -109,6 +127,7 @@ export type SearchReason =
   | "file_budget"
   | "response_budget"
   | "listing_partial"
+  | "hit_limit"
   | "cancelled"
   | "read_failed"
   | "project_unreadable";
@@ -123,9 +142,8 @@ export interface SessionsResult {
   omitted: number;
 }
 
-/** A search as an observation (REST /api/search). `superseded` means a newer query
- * replaced this one before it scanned; `partial` names the budget that stopped it. `request_id`
- * echoes the client's id, or "" when none was sent. */
+/** A search as an observation (REST /api/search). `partial` names the budget or cap that cut it
+ * short. `request_id` echoes the client's id, or "" when none was sent. */
 export interface SearchResult {
   hits: SearchHit[];
   state: SearchState;
@@ -222,8 +240,6 @@ export type ErrorCode =
   | "bad_request"
   | "internal";
 
-// --- event data (one interface per event type) --------------------------------------------------
-
 export interface CodeCopy {
   path: string;
   folder: string;
@@ -250,6 +266,18 @@ export interface SessionBlockedData {
 export interface SessionClosedData {
   reason: "requested" | "browser_gone" | "stalled";
 }
+export interface EarlierMessage {
+  agent: AgentProvider;
+  user: string;
+  assistant: string;
+}
+/** The chat's messages that a message quotes for an agent that had not seen them. */
+export interface EarlierMessages {
+  /** The newest of them, shortened. */
+  messages: readonly EarlierMessage[];
+  /** How many others there are, quoted or not. */
+  left_out: number;
+}
 export interface UserMessageData {
   attachments?: readonly Attachment[];
   unavailable_attachments?: readonly UnavailableAttachment[];
@@ -258,6 +286,9 @@ export interface UserMessageData {
   at: string;
   /** The agent that handed this task over; absent when a person wrote it. */
   from_agent?: string;
+  earlier?: EarlierMessages;
+  /** The title that agent gave the work; absent when it gave none. */
+  from_title?: string;
 }
 /** The app's own message that work handed over has ended; it takes user.message's place. */
 export interface HandoverReturnedData {
@@ -275,6 +306,8 @@ export interface TextDeltaData {
 export interface TextDoneData {
   block_id: string;
   text: string;
+  /** The provider's own words for why the reply failed. */
+  failure?: boolean;
 }
 export interface ThinkingDeltaData {
   block_id: string;
@@ -287,8 +320,8 @@ export interface ThinkingDoneData {
 }
 export interface ArtifactStart {
   artifact_id: string;
-  kind: "file" | "file_change" | "diff" | "test";
-  operation: "read" | "write" | "edit" | "test";
+  kind: "file" | "file_change" | "diff";
+  operation: "read" | "write" | "edit";
   path: string;
   path_state: "workspace_relative" | "unknown";
 }
@@ -313,6 +346,7 @@ export interface HandoverStart {
   title: string;
   model: string;
   follow_up_to: string;
+  role: string;
 }
 export interface HandoverDone {
   handover: string;
@@ -411,13 +445,20 @@ export interface StatusData {
   mode: string;
   model?: string;
   effort?: string;
+  /** Claude Code: the saved effort a later process starts with, "" once none waits. */
+  next_effort?: string;
+}
+/** The running chat's whole / menu, in place of the one `session.started` gave. */
+export interface CommandsChangedData {
+  commands: Command[];
 }
 export interface CompactedData {
   trigger: string;
   pre_tokens: number;
 }
 export interface RateLimitData {
-  /** "allowed_warning" (the turn worked; the window is close) or "rejected" (it was refused).
+  /** "allowed_warning" (the turn worked; the window is close) "rejected" (it was refused) or
+   * "paid" (past the limit, going on with paid extra usage).
    * The CLI also has "allowed", which mapper.py drops rather than sending. */
   status: string;
   kind: string;
@@ -462,6 +503,9 @@ export interface ErrorData {
   code: ErrorCode;
   message: string;
   recoverable: boolean;
+  /** The extra Claude account's id a `not_logged_in` or `billing` refusal is about. Absent for
+   * the default account and every other code. */
+  account?: string;
 }
 
 /** Event type → its data. The keys are the wire `type` strings. */
@@ -493,6 +537,7 @@ export interface EventMap {
   compacted: CompactedData;
   rate_limit: RateLimitData;
   "background.changed": BackgroundChangedData;
+  "commands.changed": CommandsChangedData;
   "vault.sessions": VaultSessionsData;
   "kanban.changed": KanbanChangedData;
   "context.updated": ContextUpdatedData;
@@ -542,6 +587,8 @@ export interface SnapshotState {
   closed: boolean;
   error: ErrorData | null;
   compacting: boolean;
+  /** The last status's `next_effort`; an older server leaves it out. */
+  next_effort?: string;
   context_percent: number | null;
   rate_limit: RateLimitData | null;
   /** The last background.changed count (stream_state.py `StreamState.state`). */
@@ -610,16 +657,12 @@ export interface SessionOpenRefusedData {
   reason: "unavailable" | "storage_unavailable" | "model_review_required";
 }
 
-export type SessionOpenRefused = Extract<Envelope, { type: "session.open.refused" }>;
-
 export type ServerMessage =
   | Envelope
   | SessionSnapshot
   | SessionSynced
   | HistoryPage
   | ControlReceipt;
-
-// --- client to server ---------------------------------------------------------------------------
 
 export type ClientMessage =
   | { type: "auth"; token: string; v: 2 }

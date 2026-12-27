@@ -17,15 +17,7 @@
  * (`status`/`check`), never a Voicebox call — that gate lives in `VoiceboxField` itself.
  */
 
-import {
-  type ReactElement,
-  useCallback,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactElement, useContext, useEffect, useId, useRef, useState } from "react";
 import { platformKind } from "../../platform";
 import {
   type PackAction,
@@ -33,13 +25,13 @@ import {
   type SpeechEngine,
   VOICEBOX_RELEASES_URL,
   VoicePackContext,
-  VoicePackError,
   type VoicePackProgress,
   type VoicePackServices,
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
 import { Loading } from "../Loading/Loading";
 import { RollingNumber } from "../Loading/RollingNumber";
+import { CHANGING_STATES, packErrorCode, usePackStatus } from "./packStatus";
 import "./VoiceEngineField.css";
 
 export interface VoiceEngineFieldProps {
@@ -50,13 +42,6 @@ export interface VoiceEngineFieldProps {
   services?: VoicePackServices | null;
 }
 
-const POLL_STATES: ReadonlySet<PackState> = new Set([
-  "checking",
-  "installing",
-  "removing",
-  "starting",
-]);
-
 const VOICEBOX_LICENSE_URL = "https://github.com/jamiepine/voicebox/blob/v0.5.0/LICENSE";
 const NVIDIA_EULA_URL = "https://docs.nvidia.com/cuda/eula/index.html";
 const QWEN_MODEL_URL = "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice";
@@ -65,10 +50,6 @@ const KOKORO_MODEL_URL = "https://huggingface.co/hexgrad/Kokoro-82M";
 /** Decimal GB (1e9 bytes) to one decimal, the unit every size in this card uses. */
 function gb(bytes: number): string {
   return (bytes / 1e9).toFixed(1);
-}
-
-function errorCode(error: unknown): string {
-  return error instanceof VoicePackError ? error.code : "unavailable";
 }
 
 /** The disk-use line installed states add: "Uses {n} GB on disk" plus the GPU name, when one was
@@ -150,31 +131,16 @@ export function VoiceEngineField({
   const base = useId();
   const readOnly = readOnlyNoticeId !== null;
   const packReasonId = `${base}-pack-reason`;
-  const [status, setStatus] = useState<VoicePackStatus | null>(null);
+  const pack = usePackStatus(services);
+  const { status, adopt, read } = pack;
   const [actionError, setActionError] = useState<string | null>(null);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [probe, setProbe] = useState(0);
   const unsupported = status !== null && status.state === "unsupported";
-
-  // runAction's own actions (install/cancel/resume/repair/remove/check) run outside any effect,
-  // so a rejection's status-reread backstop (below) needs its own liveness flag rather than an
-  // effect's local `live` closure — the same signal, just not scoped to one effect's cleanup.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  // Every fresh status from the server also closes a stale confirm prompt: once the pack has
-  // actually moved (or re-confirmed where it is), whatever the user was about to confirm no
-  // longer applies. A stable identity (empty deps: it only closes over the two setters, which
-  // React guarantees never change) so the effects below can depend on it without re-running
-  // on every render.
-  const applyStatus = useCallback((next: VoicePackStatus) => {
-    setStatus(next);
-    setConfirmRemove(false);
-  }, []);
+  // The Remove question belongs to the state it was asked in: it closes once the pack has moved,
+  // and stays through a read that changed nothing.
+  const [removeAsked, setRemoveAsked] = useState<PackState | null>(null);
+  if (removeAsked !== null && removeAsked !== status?.state) setRemoveAsked(null);
+  const confirmRemove = removeAsked !== null && removeAsked === status?.state;
 
   // installingCard's time-left sample: computed fresh every render (useHeld's own pattern) so a
   // step's first point is available to this same render rather than one render late, and pushed
@@ -183,80 +149,28 @@ export function VoiceEngineField({
   const sample = nextSample(status?.progress ?? null, sampleState, Date.now());
   if (sample !== sampleState) setSampleState(sample);
 
-  // Mount probe: read status once, then check once if nothing has ever run.
+  // Check once if nothing has ever run. Check again after a failed probe runs it anew.
+  const checked = useRef<number | null>(null);
   useEffect(() => {
-    if (!services) return;
-    let live = true;
-    const controller = new AbortController();
-    services.api.status(controller.signal).then(
-      (next) => {
-        if (!live) return;
-        applyStatus(next);
-        if (next.state === "unchecked") {
-          services.api.act("check").then(
-            (after) => {
-              if (live) applyStatus(after);
-            },
-            (error) => {
-              if (live) setActionError(errorCode(error));
-            },
-          );
-        }
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-      controller.abort();
-    };
-  }, [services, applyStatus]);
-
-  // While the pack is mid-transition, re-read status every second; a fresh status restarts the
-  // interval (a no-op when the state is unchanged), and unmount (or leaving the poll states)
-  // aborts whatever call was still in flight.
-  useEffect(() => {
-    if (!services || status === null || !POLL_STATES.has(status.state)) return;
-    let live = true;
-    const controller = new AbortController();
-    const id = setInterval(() => {
-      services.api.status(controller.signal).then(
-        (next) => {
-          if (live) applyStatus(next);
-        },
-        () => {},
-      );
-    }, 1000);
-    return () => {
-      live = false;
-      clearInterval(id);
-      controller.abort();
-    };
-  }, [services, status, applyStatus]);
+    if (!services || status?.state !== "unchecked" || checked.current === probe) return;
+    checked.current = probe;
+    services.api.act("check").then(adopt, (error) => setActionError(packErrorCode(error)));
+  }, [services, status?.state, probe, adopt]);
 
   // Remove can take ~120 s (deleting the install) and check up to 15 s (nvidia-smi); either
   // can outlive act()'s own client budget even though the server is still working. On a rejection
-  // this re-reads status once as a backstop: a poll state (another window's own action, or the
+  // this re-reads status once as a backstop: a changing state (another window's own action, or the
   // server still finishing this one) means work is still running, so the stale error clears and
-  // the poll effect above takes over; any other state, or a re-read that itself fails, leaves the
-  // error line up.
+  // the poll takes over; any other state, or a re-read that itself fails, leaves the error line up.
   function runAction(action: PackAction): void {
     if (!services) return;
     setActionError(null);
-    services.api.act(action).then(
-      (next) => applyStatus(next),
-      (error) => {
-        if (!mounted.current) return;
-        setActionError(errorCode(error));
-        services.api.status().then(
-          (after) => {
-            if (!mounted.current) return;
-            applyStatus(after);
-            if (POLL_STATES.has(after.state)) setActionError(null);
-          },
-          () => {},
-        );
-      },
-    );
+    services.api.act(action).then(adopt, (error) => {
+      setActionError(packErrorCode(error));
+      void read().then((after) => {
+        if (after !== null && CHANGING_STATES.has(after.state)) setActionError(null);
+      });
+    });
   }
 
   function install(): void {
@@ -265,7 +179,9 @@ export function VoiceEngineField({
   }
 
   function removeNow(): void {
-    setConfirmRemove(false);
+    setRemoveAsked(null);
+    // The action answers only once everything is deleted; the poll takes over from here.
+    if (status !== null) adopt({ ...status, state: "removing" });
     runAction("remove");
   }
 
@@ -304,7 +220,11 @@ export function VoiceEngineField({
   }
 
   const removeButton = (
-    <button type="button" className="btn alt sm" onClick={() => setConfirmRemove(true)}>
+    <button
+      type="button"
+      className="btn alt sm"
+      onClick={() => setRemoveAsked(status?.state ?? null)}
+    >
       Remove
     </button>
   );
@@ -475,7 +395,10 @@ export function VoiceEngineField({
           <p role="status" className="voice-pack-status">
             The download stopped because the network failed.
           </p>
-          <div className="voice-pack-actions">{resumeButton}</div>
+          <div className="voice-pack-actions">
+            {resumeButton}
+            {removeButton}
+          </div>
         </>
       );
     if (st.error === "disk_full")
@@ -484,7 +407,10 @@ export function VoiceEngineField({
           <p role="status" className="voice-pack-status">
             The disk is full. Free up space, then resume.
           </p>
-          <div className="voice-pack-actions">{resumeButton}</div>
+          <div className="voice-pack-actions">
+            {resumeButton}
+            {removeButton}
+          </div>
         </>
       );
     if (
@@ -498,7 +424,10 @@ export function VoiceEngineField({
           <p role="status" className="voice-pack-status">
             A downloaded file didn't match VIKI's pinned copy, so it was deleted.
           </p>
-          <div className="voice-pack-actions">{tryAgainButton}</div>
+          <div className="voice-pack-actions">
+            {tryAgainButton}
+            {removeButton}
+          </div>
         </>
       );
     if (st.error === "remove_failed")
@@ -585,9 +514,11 @@ export function VoiceEngineField({
     if (!services)
       return <p className="voice-pack-sub">Natural voices aren't available in this window.</p>;
 
-    const errorLine = actionError !== null && (
+    // A read that failed counts only while there is no status to show.
+    const shownError = actionError ?? pack.error;
+    const errorLine = shownError !== null && (
       <p className="settings-error" role="alert">
-        {actionErrorSentence(actionError)}
+        {actionErrorSentence(shownError)}
       </p>
     );
 
@@ -602,13 +533,32 @@ export function VoiceEngineField({
             <button type="button" className="btn alt sm" onClick={removeNow}>
               Remove
             </button>
-            <button type="button" className="btn txt sm" onClick={() => setConfirmRemove(false)}>
+            <button type="button" className="btn txt sm" onClick={() => setRemoveAsked(null)}>
               Keep
             </button>
           </div>
         </>
       );
 
+    if (shownError !== null && (status === null || status.state === "unchecked"))
+      return (
+        <>
+          {errorLine}
+          <div className="voice-pack-actions">
+            <button
+              type="button"
+              className="btn alt sm"
+              onClick={() => {
+                setActionError(null);
+                setProbe((count) => count + 1);
+                void read();
+              }}
+            >
+              Check again
+            </button>
+          </div>
+        </>
+      );
     if (status === null || status.state === "unchecked" || status.state === "checking")
       return (
         <>
@@ -682,7 +632,6 @@ export function VoiceEngineField({
           {failedCard(status)}
         </>
       );
-    // removing
     return (
       <>
         {errorLine}

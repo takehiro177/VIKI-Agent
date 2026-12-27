@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from viki_agent.code import worker_chats as module
+from viki_agent.code.review_folders import ReviewFolders
 from viki_agent.code.session_roots import RootError
 from viki_agent.code.worker_chats import (
     MAX_LIVE_WORKERS,
@@ -66,13 +67,11 @@ def tree_id(n: int) -> str:
     return uid(100 + n)
 
 
-# ---- fakes -----------------------------------------------------------------------------------
-
-
 class FakeSession:
     """`SessionActor` as the service reaches it: `send` records and answers `send_result` (a
-    truthy answer starts a process and a turn), `interrupt` counts and raises `interrupt_error`
-    when set."""
+    truthy answer starts a turn), `interrupt` counts and raises `interrupt_error` when set. As the
+    real one, it has a process (`live`) only from its first send on; while `gate` is set, that
+    send waits on it before the process is there."""
 
     def __init__(self, session_id: str, send_result: bool | None = True) -> None:
         self.session_id = session_id
@@ -80,13 +79,23 @@ class FakeSession:
         self.live = False
         self.busy = False
         self.waiting = False
-        self.background = False
+        self.agents = 0
+        self.shells = 0
+        self.gate: asyncio.Event | None = None
         self.sent: list[str] = []
         self.interrupts = 0
         self.interrupt_error: Exception | None = None
 
+    @property
+    def background(self) -> bool:
+        return self.agents > 0 or self.shells > 0
+
     async def send(self, text: str) -> bool | None:
         self.sent.append(text)
+        if self.gate is not None:
+            async with asyncio.timeout(HANG_S):
+                await self.gate.wait()
+        self.live = True
         if self.send_result:
             self.live = self.busy = True
         return self.send_result
@@ -105,6 +114,7 @@ class FakeHost:
         self.actors: dict[str, FakeSession] = {}
         self.send_result: bool | None = True
         self.create_error: Exception | None = None
+        self.gate: asyncio.Event | None = None  # every new actor's first send waits on it
         self.close_hangs = False
         self.before_close: Callable[[FakeSession], None] = lambda _actor: None
 
@@ -116,6 +126,7 @@ class FakeHost:
         if self.create_error is not None:
             raise self.create_error
         actor = self.actors[session_id] = FakeSession(session_id, self.send_result)
+        actor.gate = self.gate
         return actor
 
     def open(
@@ -170,9 +181,12 @@ class FakeRoots:
         return None
 
     async def continue_in(self, source_id: str, target_id: str, *, primary: bool = False) -> object:
-        assert primary  # a worker gets one folder
+        assert primary
         self.order.append(("continue_in", source_id, target_id))
         return None
+
+    async def resolve(self, session_id: str) -> Path | None:
+        return None  # every asking chat of these fakes runs in the vault
 
 
 class FakeTrees:
@@ -290,6 +304,8 @@ class Rig:
     """A service over a real store and the fakes above; its hold is bound (not held, no Stop
     all yet) unless `bound=False`. `order` holds every prepare and remember in order."""
 
+    copies: ReviewFolders | None = None
+
     def __init__(self, store: SessionStore, tmp_path: Path, *, bound: bool = True) -> None:
         self.store = store
         self.tmp_path = tmp_path
@@ -301,6 +317,7 @@ class Rig:
         self.vaults = FakeVaults(tmp_path / "vault")
         self.settings = FakeSettings()
         self.missing: set[str] = set()
+        self.held_asked: list[tuple[str | None, str | None]] = []
         self.held = False
         self.plan_held = False
         self.stops = 0
@@ -319,9 +336,21 @@ class Rig:
             exists=lambda session_id: session_id not in self.missing,
             codex=codex,
             account_of="account of {}".format,
+            copies=self.copies,
         )  # fmt: skip
 
-    def hold(self, *, plan: bool = True) -> bool:
+    def hold(
+        self,
+        workspace_id: str | None = None,
+        bot_id: str | None = None,
+        *,
+        plan: bool = True,
+        reading: Callable[[], object] | None = None,
+    ) -> bool:
+        if reading is None:
+            self.held_asked.append((workspace_id, bot_id))
+        else:
+            reading()
         gate, self.gate = self.gate, None
         if gate is not None:
             self.entered.set()
@@ -346,8 +375,8 @@ class Rig:
 def rows(store: SessionStore) -> list[WorkerChatRow]:
     with store._connection() as connection:
         found = connection.execute(
-            "SELECT session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by "
-            "FROM worker_chats ORDER BY created_at,session_id"
+            "SELECT session_id,parent_session,worktree_id,vault_id,created_at,ended_at,ended_by,"
+            "role FROM worker_chats ORDER BY created_at,session_id"
         ).fetchall()
     return [WorkerChatRow(*row) for row in found]
 
@@ -380,9 +409,6 @@ def store(tmp_path: Path) -> SessionStore:
 @pytest.fixture
 def rig(store: SessionStore, tmp_path: Path) -> Rig:
     return Rig(store, tmp_path)
-
-
-# ---- start -------------------------------------------------------------------------------------
 
 
 async def test_start_in_own_tree(rig: Rig) -> None:
@@ -528,7 +554,7 @@ def _unbound(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _hold_raises(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken() -> bool:
+    def broken(*_: object) -> bool:
         raise RuntimeError("settings")
 
     rig.service.bind_hold(broken, lambda: 0)
@@ -538,7 +564,7 @@ def _stops_raise(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
     def broken() -> int:
         raise RuntimeError("engine")
 
-    rig.service.bind_hold(lambda: False, broken)
+    rig.service.bind_hold(lambda *_: False, broken)
 
 
 def _tree(**changes: Any) -> Callable[[Rig, pytest.MonkeyPatch], None]:
@@ -618,7 +644,7 @@ async def test_a_refused_root_passes_its_code_and_deletes_the_row(rig: Rig) -> N
     assert (await rig.refused(rig.start())).code == "not_sent"
     assert rows(rig.store) == [] and rig.created() == []
     rig.roots.error = None
-    await rig.start()  # the tree is free again
+    await rig.start()
 
 
 async def test_a_failed_create_ends_the_row_rather_than_deleting_it(rig: Rig) -> None:
@@ -635,9 +661,6 @@ async def test_a_store_failure_is_unavailable(rig: Rig, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(rig.store, "session_origin", broken)
     assert (await rig.refused(rig.start())).code == "unavailable"
-
-
-# ---- limits ------------------------------------------------------------------------------------
 
 
 async def test_live_cap_race(rig: Rig) -> None:
@@ -687,6 +710,36 @@ async def test_a_closed_worker_takes_no_live_place(rig: Rig) -> None:
     await rig.start(4)
 
 
+async def test_a_worker_whose_process_ended_takes_no_live_place(rig: Rig) -> None:
+    crashed = await _idle(rig, 1)
+    rig.actor(crashed).live = False  # the manager still holds the actor
+    await rig.start(2)
+    await rig.start(3)
+    assert crashed not in [row.session_id for row in rig.service.running()]
+    await rig.start(4)
+    # Its next message starts a process again, so it needs a place like any other.
+    refusal = await rig.refused(rig.service.send(CALLER, crashed, "x"))
+    assert refusal.code == "workers_full"
+
+
+async def test_a_worker_whose_process_is_starting_holds_its_place(rig: Rig) -> None:
+    rig.host.gate = asyncio.Event()
+    starts = [asyncio.ensure_future(rig.start(n)) for n in range(1, 6)]
+    async with asyncio.timeout(HANG_S):
+        while sum(start.done() for start in starts) < 2:
+            await asyncio.sleep(0)
+    # Three have an actor and no process yet: the others are refused all the same.
+    refused = [start for start in starts if start.done()]
+    assert [actor.live for actor in rig.host.actors.values()] == [False] * 3
+    for late in refused:
+        assert (await rig.refused(late)).code == "workers_full"
+    assert len(rig.service.running()) == 3
+    assert all(rig.service.sending(sid) for sid in rig.host.actors)
+    rig.host.gate.set()
+    await asyncio.gather(*(start for start in starts if start not in refused))
+    assert not any(rig.service.sending(sid) for sid in rig.host.actors)
+
+
 async def test_one_worker_per_worktree(rig: Rig) -> None:
     first = await rig.start(1)
     assert (await rig.refused(rig.start(1))).code == "worktree_taken"
@@ -734,9 +787,6 @@ async def test_the_total_is_read_inside_the_insert_transaction(
     assert landed and len(rows(rig.store)) == MAX_WORKERS_PER_CHAT
 
 
-# ---- send --------------------------------------------------------------------------------------
-
-
 async def _idle(rig: Rig, n: int = 1) -> str:
     sid = (await rig.start(n)).session_id
     rig.actor(sid).busy = False  # its first turn ended
@@ -755,6 +805,33 @@ async def test_send_reopens_a_closed_worker_without_a_key(rig: Rig) -> None:
     assert await rig.service.send(CALLER, sid, "Go on.") == "sent"
     assert rig.host.calls[-1] == ("open", sid, False, False)
     assert rig.actor(sid).sent == ["Go on."]
+
+
+async def test_send_starts_a_held_worker_whose_process_ended_again(rig: Rig) -> None:
+    sid = await _idle(rig)
+    actor = rig.actor(sid)
+    actor.live = False
+    assert await rig.service.send(CALLER, sid, "Go on.") == "sent"
+    assert rig.actor(sid) is actor and actor.sent[-1] == "Go on." and _opens(rig) == []
+
+
+async def test_a_second_message_while_one_is_on_its_way_is_refused(rig: Rig) -> None:
+    sid = await _idle(rig)
+    actor = rig.actor(sid)
+    actor.gate = asyncio.Event()
+    first = asyncio.ensure_future(rig.service.send(CALLER, sid, "one"))
+    async with asyncio.timeout(HANG_S):
+        while not rig.service.sending(sid):
+            await asyncio.sleep(0)
+    assert (await rig.refused(rig.service.send(CALLER, sid, "two"))).code == "chat_busy"
+    actor.gate.set()
+    assert await first == "sent" and actor.sent[1:] == ["one"]
+
+
+async def test_a_message_reaches_a_worker_whose_agents_still_work(rig: Rig) -> None:
+    sid = await _idle(rig)
+    rig.actor(sid).agents = 1
+    assert await rig.service.send(CALLER, sid, "Also this.") == "sent"
 
 
 async def test_send_refusals(rig: Rig) -> None:
@@ -778,7 +855,7 @@ async def test_send_refusals(rig: Rig) -> None:
     rig.missing.clear()
     rig.host.send_result = False
     assert (await rig.refused(service.send(CALLER, sid, "x"))).code == "not_sent"
-    assert rows(rig.store)[0].ended_at is None  # a refused send ends nothing
+    assert rows(rig.store)[0].ended_at is None
     assert rig.actor(sid).sent == ["x"]
 
 
@@ -810,11 +887,8 @@ async def test_worker_mode_changed(rig: Rig) -> None:
     assert await rig.service.send(CALLER, sid, "x") == "sent"
     rig.actor(sid).busy = False
     rig.settings.default_mode = "manual"
-    rig.state.modes[sid] = "manual"  # the owner picked a mode for the chat
+    rig.state.modes[sid] = "manual"
     assert await rig.service.send(CALLER, sid, "y") == "sent"
-
-
-# ---- Stop all races (B4) -----------------------------------------------------------------------
 
 
 _gates: list[threading.Event] = []
@@ -864,6 +938,17 @@ async def test_a_stop_all_count_alone_holds_the_send_and_ends_the_worker(rig: Ri
     assert rows(rig.store)[0].ended_by == "owner"
 
 
+async def test_a_held_send_ends_the_agents_the_worker_left_running(rig: Rig) -> None:
+    """The send ends the row before the Stop all reads the open ones, so it would miss them."""
+    sid = await _idle(rig)
+    rig.actor(sid).agents = 1
+    task = await _waiting(rig, rig.service.send(CALLER, sid, "more"))
+    rig.stops += 1
+    _release()
+    assert (await rig.refused(task)).code == "workers_held"
+    assert ("close", sid) in rig.host.calls and sid not in rig.host.actors
+
+
 async def test_an_owner_stop_while_a_send_waits_sends_no_turn(rig: Rig) -> None:
     sid = await _idle(rig)
     task = await _waiting(rig, rig.service.send(CALLER, sid, "more"))
@@ -878,7 +963,7 @@ async def test_an_owner_stop_while_a_send_waits_sends_no_turn(rig: Rig) -> None:
 async def test_stop_all_while_a_start_waits_sends_no_first_turn(rig: Rig) -> None:
     task = await _waiting(rig, rig.start(1))
     rig.stops += 1
-    assert await rig.service.stop_all() == 0  # nothing to stop yet
+    assert await rig.service.stop_all() == 0
     _release()
     assert (await rig.refused(task)).code == "workers_held"
     [row] = rows(rig.store)
@@ -966,9 +1051,6 @@ async def test_a_held_send_closes_the_worker_it_reopened(rig: Rig) -> None:
     assert rows(rig.store)[0].ended_by == "owner"
 
 
-# ---- stops -------------------------------------------------------------------------------------
-
-
 async def test_parent_stop_closes_and_is_idempotent(rig: Rig) -> None:
     sid = (await rig.start()).session_id
     actor = rig.actor(sid)
@@ -1006,6 +1088,42 @@ async def test_stop_owner_keeps_the_chat_open(rig: Rig) -> None:
     await rig.start(4)
 
 
+@pytest.mark.parametrize("left", ["agents", "shells"])
+@pytest.mark.parametrize("busy", [False, True])
+async def test_stop_owner_closes_a_worker_that_left_something_running(
+    rig: Rig, left: str, busy: bool
+) -> None:
+    sid = (await rig.start()).session_id
+    actor = rig.actor(sid)
+    actor.busy = busy
+    setattr(actor, left, 1)
+    assert await rig.service.stop_owner(sid) is True
+    assert actor.interrupts == 1
+    assert ("close", sid) in rig.host.calls and rig.host.get(sid) is None
+    assert rows(rig.store)[0].ended_by == "owner"
+
+
+async def test_stop_all_closes_workers_that_left_something_running_side_by_side(rig: Rig) -> None:
+    ids = [await _idle(rig, n) for n in (1, 2, 3)]
+    rig.actor(ids[0]).agents = 1
+    rig.actor(ids[1]).shells = 1
+    closing: list[str] = []
+    both = asyncio.Event()
+
+    async def close(session_id: str, *, idle_only: bool = False) -> None:
+        closing.append(session_id)
+        if len(closing) == 2:
+            both.set()
+        async with asyncio.timeout(HANG_S):
+            await both.wait()  # neither ends before the other has begun
+        rig.host.actors.pop(session_id)
+
+    rig.host.close = close  # type: ignore[method-assign]
+    assert await rig.service.stop_all() == 3
+    assert sorted(closing) == sorted(ids[:2])
+    assert list(rig.host.actors) == [ids[2]]  # nothing left running: its chat stays open
+
+
 async def test_stop_all_never_raises_for_one_worker(rig: Rig) -> None:
     first = (await rig.start(1)).session_id
     second = (await rig.start(2)).session_id
@@ -1040,9 +1158,6 @@ async def test_owner_stops_never_raise_on_a_store_failure(
     assert await rig.service.stop_owner(sid) is False
 
 
-# ---- reads -------------------------------------------------------------------------------------
-
-
 async def test_reads(rig: Rig) -> None:
     stamps = iter(["2026-12-07T10:00:00.000Z", "2026-12-07T10:05:00.000Z"])
     rig.service = WorkerChats(
@@ -1056,15 +1171,12 @@ async def test_reads(rig: Rig) -> None:
     assert [row.session_id for row in rig.service.rows(CALLER)] == [new, old]
     assert rig.service.rows(uid(999)) == []
     rig.host.actors.pop(old)
-    assert [row.session_id for row in rig.service.running()] == [new]  # live actors only
+    assert [row.session_id for row in rig.service.running()] == [new]
     assert rig.service.started_since(datetime(2026, 12, 7, 10, 0, tzinfo=UTC)) == [new, old]
     assert rig.service.started_since(datetime(2026, 12, 7, 10, 1, tzinfo=UTC)) == [new]
     with pytest.raises(WorkerError) as caught:
         rig.service.row(OTHER, new)
     assert caught.value.code == "unknown_chat"
-
-
-# ---- B3: end-only markers ----------------------------------------------------------------------
 
 
 async def test_a_failed_first_send_ends_the_row_and_stays_guarded(
@@ -1079,9 +1191,6 @@ async def test_a_failed_first_send_ends_the_row_and_stays_guarded(
     assert ("close", row.session_id) in rig.host.calls
     assert isinstance(rig.service.spawn_guard(row.session_id), WorkerLaunch)
     assert (await rig.refused(rig.start())).code == "worktree_taken"
-
-
-# ---- B6: the spawn check -----------------------------------------------------------------------
 
 
 async def test_spawn_guard_answers_none_without_reading_more(rig: Rig) -> None:
@@ -1110,9 +1219,9 @@ async def test_spawn_guard_gives_the_fence_claude_codes_homes(rig: Rig) -> None:
         exists=lambda _session_id: True, claude_homes=homes,
     )  # fmt: skip
     launch = service.spawn_guard(insert(rig.store, 1))
-    assert launch is not None and launch.fence.roots.claude_homes == homes
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.claude_homes == homes
     plain = rig.service.spawn_guard(uid(5001))
-    assert plain is not None and plain.fence.roots.claude_homes == ()
+    assert isinstance(plain, WorkerLaunch) and plain.fence.roots.claude_homes == ()
 
 
 def _busy_for(
@@ -1160,7 +1269,7 @@ async def test_spawn_guard_refuses_an_unreadable_store(
     calls = _busy_for(rig, monkeypatch, 1, "corrupt")
     with pytest.raises(StartError):
         rig.service.spawn_guard(uid(999))
-    assert len(calls) == 1  # only busy is retried
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("broken", ["tree_error", "tree_gone", "vault_gone"])
@@ -1177,7 +1286,7 @@ async def test_spawn_guard_refuses_a_worker_whose_tree_or_vault_cannot_be_read(
     with pytest.raises(StartError) as caught:
         rig.service.spawn_guard(sid)
     assert caught.value.code == "bad_request"
-    assert rig.service.spawn_guard(uid(999)) is None  # other chats are untouched
+    assert rig.service.spawn_guard(uid(999)) is None
 
 
 @pytest.mark.parametrize(
@@ -1206,4 +1315,14 @@ async def test_auto_allowed(
     rig.settings.read_only = read_only
     rig.settings.error = error
     launch = rig.service.spawn_guard(sid)
-    assert launch is not None and launch.auto_allowed is allowed
+    assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
+
+
+async def test_a_worker_starts_on_its_projects_account_and_stays_on_its_own(rig: Rig) -> None:
+    sid = await _idle(rig)
+    assert set(rig.held_asked) == {(PROJECT, None)}
+    rig.held_asked.clear()
+    asked: list[str] = []
+    rig.service.bind_hold(rig.hold, lambda: rig.stops, lambda chat: asked.append(chat))
+    assert await rig.service.send(CALLER, sid, "more") == "sent"
+    assert set(asked) == {sid} and rig.held_asked == []

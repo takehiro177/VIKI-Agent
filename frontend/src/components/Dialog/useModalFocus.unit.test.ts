@@ -225,3 +225,57 @@ test("Escape steps aside while a resize handle inside the dialog is mid-drag, th
   fireEvent.keyDown(window, { key: "Escape" });
   expect(onDismiss).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  ["disabled", (opener: HTMLButtonElement) => opener.setAttribute("disabled", "")],
+  ["gone", (opener: HTMLButtonElement) => opener.remove()],
+])("closing with the opener %s gives the focus to what stands beside it", (_name, change) => {
+  document.body.innerHTML = `
+    <div><button id="opener">Open</button><button id="beside">Other</button></div>
+    <div id="dialog" tabindex="-1"><button id="close">Close</button></div>`;
+  const opener = document.getElementById("opener") as HTMLButtonElement;
+  const dialog = document.getElementById("dialog") as HTMLElement;
+  const close = document.getElementById("close") as HTMLButtonElement;
+  opener.focus();
+  const { unmount } = renderHook(() =>
+    useModalFocus({
+      active: true,
+      dialogRef: { current: dialog },
+      initialFocusRef: { current: close },
+      onDismiss: () => {},
+    }),
+  );
+
+  change(opener);
+  dialog.remove(); // React takes the closed dialog away in the same commit
+  unmount();
+
+  expect(document.activeElement).toBe(document.getElementById("beside"));
+});
+
+test("a dialog opened together with one inside it finds what stood beside the gone opener", () => {
+  document.body.innerHTML = `
+    <div><button id="opener">Open</button><button id="beside">Other</button></div>
+    <div id="outer" tabindex="-1"><button id="outer-close">Close</button>
+      <div id="inner" tabindex="-1"><button id="inner-close">Close</button></div></div>`;
+  const byId = (id: string) => document.getElementById(id) as HTMLElement;
+  const opener = byId("opener");
+  opener.focus();
+  const open = (id: string) => ({
+    active: true,
+    dialogRef: { current: byId(id) },
+    initialFocusRef: { current: byId(`${id}-close`) },
+    onDismiss: () => {},
+  });
+  // React runs the inner dialog's layout effect first.
+  const { unmount } = renderHook(() => {
+    useModalFocus(open("inner"));
+    useModalFocus(open("outer"));
+  });
+
+  opener.remove();
+  byId("outer").remove();
+  unmount();
+
+  expect(document.activeElement).toBe(byId("beside"));
+});

@@ -339,6 +339,24 @@ test("a non-stale-revision rejection does not refresh or retry", async () => {
   expect(calls).toHaveLength(1);
 });
 
+test("undoing a change whose save lost its answer saves the undone layout", async () => {
+  const { save, calls, next } = fakeSave();
+  const before = openTab(singlePane(), TAB_1) as PaneLayout;
+  const { result } = renderHook(() =>
+    usePanes(
+      baseOptions({ save, settings: settingsView({ [LAYOUT_SETTING]: serializeLayout(before) }) }),
+    ),
+  );
+  act(() => result.current.update((l) => openTab(l, TAB_2)));
+  await advance(1000);
+  next().reject(new Error("offline"));
+  await settle();
+  act(() => result.current.update(() => before));
+  await advance(1000);
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toBe(serializeLayout(before, { terminals: false }));
+});
+
 test("with no save function, a change writes to sessionStorage only, never localStorage", async () => {
   const { result } = renderHook(() => usePanes(baseOptions({ save: null })));
   act(() => {
@@ -385,8 +403,6 @@ test("a change written via the storage effect is restored by a fresh mount", () 
   expect(second.result.current.layout).toEqual(written);
   expect(second.result.current.restored).toBe(1);
 });
-
-// -- save only structural changes, save a restored change -------------------------------------
 
 test("a window marked secondary by an earlier handoff stays non-primary on a later non-handoff mount: no adoption, no save", async () => {
   // Mark this storage secondary, exactly as a targeted window's own handoff mount does.
@@ -496,8 +512,6 @@ test.each(STRUCTURAL_CHANGES)(
   },
 );
 
-// -- save only while a change is unsaved, mirrored by a pending marker ------------------------
-
 // Two layouts, different enough in shape that `structureOf` never confuses one for the other:
 // S0 has two groups, S1 has one group holding both tabs.
 const CHURN_S0 = moveTab(openTab(singlePane(), TAB_1), TAB_2, { group: "g1", zone: "right" });
@@ -578,6 +592,23 @@ test("(d) a reload within the debounce, marker set, sends once with the restored
   expect(calls).toEqual([serializeLayout(dirtyLayout)]);
 });
 
+test("a reload before the close of the last tab is saved keeps it closed, and saves that", async () => {
+  const saved = openTab(singlePane(), TAB_1);
+  const settings = settingsView({ [LAYOUT_SETTING]: serializeLayout(saved) });
+  const first = renderHook(() => usePanes(baseOptions({ settings })));
+  act(() => {
+    first.result.current.update((l) => closeTab(l, TAB_1));
+  });
+  const empty = first.result.current.layout;
+  first.unmount();
+
+  const { save, calls } = fakeSave();
+  const second = renderHook(() => usePanes(baseOptions({ settings, save })));
+  await advance(1000);
+  expect(second.result.current.layout).toEqual(empty);
+  expect(calls).toEqual([serializeLayout(empty)]);
+});
+
 test("(e) a window that changed and saved, then sees a churned refresh bring a newer setting, sends nothing more", async () => {
   const { save, calls, next } = fakeSave();
   const { result, rerender } = renderHook((opts: UsePanesOptions) => usePanes(opts), {
@@ -634,7 +665,7 @@ test("(h) a secondary (handoff) window never reads or writes the pending marker"
   });
   await advance(5000);
   expect(save).not.toHaveBeenCalled();
-  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1"); // untouched by this window
+  expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBe("1");
 });
 
 test("a restored layout equal in structure to the setting is not saved", async () => {
@@ -650,21 +681,19 @@ test("a restored layout equal in structure to the setting is not saved", async (
   expect(calls).toHaveLength(0);
 });
 
-// -- a focus or active change alone never marks the layout unsaved -----------------------------
-
 test("a window whose setting has moved to another window's newer shape sends nothing on a focus-only change", async () => {
   const sv0 = settingsView({ [LAYOUT_SETTING]: serializeLayout(CHURN_S0) });
   const { save, calls } = fakeSave();
   const { result, rerender } = renderHook((opts: UsePanesOptions) => usePanes(opts), {
     initialProps: baseOptions({ settings: sv0, save }),
   });
-  expect(result.current.layout).toEqual(CHURN_S0); // adopted, nothing unsaved yet
+  expect(result.current.layout).toEqual(CHURN_S0);
 
   rerender(
     baseOptions({ save, settings: settingsView({ [LAYOUT_SETTING]: serializeLayout(CHURN_S1) }) }),
   );
   await advance(2000);
-  expect(calls).toHaveLength(0); // the refresh alone writes nothing
+  expect(calls).toHaveLength(0);
 
   act(() => {
     result.current.update((l) => focusGroup(l, l.focused === "g1" ? "g2" : "g1"));
@@ -701,13 +730,13 @@ test("a remount after a focus-only change, with the setting still on another win
     initialProps: baseOptions({ settings: sv0 }),
   });
   expect(first.result.current.layout).toEqual(CHURN_S0);
-  first.rerender(baseOptions({ settings: sv1 })); // another window saved a different shape
+  first.rerender(baseOptions({ settings: sv1 }));
 
   act(() => {
     first.result.current.update((l) => focusGroup(l, l.focused === "g1" ? "g2" : "g1"));
   });
   expect(window.sessionStorage.getItem(PANES_PENDING_KEY)).toBeNull(); // never marked dirty
-  first.unmount(); // closes the window with nothing of its own unsaved
+  first.unmount();
 
   const { save, calls } = fakeSave();
   const second = renderHook(() => usePanes(baseOptions({ settings: sv1, save })));
@@ -738,8 +767,6 @@ test("a window whose setting has moved to another window's newer shape still sav
   expect(calls).toEqual([serializeLayout(finalLayout)]);
 });
 
-// -- terminal tabs live in sessionStorage only, never in the setting ---------------------------
-
 const TERM_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const TERM_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const opened = (l: PaneLayout) => openTerminal(l, TERM_1) ?? l;
@@ -760,7 +787,6 @@ test.each(TERMINAL_STEPS)(
   "%s schedules no setting save, but each step updates sessionStorage",
   async (_label, steps) => {
     const { save, calls } = fakeSave();
-    // TAB_1 alone in g1, TAB_2 alone in g2, focused g1.
     const base = focusGroup(CHURN_S0, "g1");
     const settingText = serializeLayout(base);
     const { result } = renderHook(() =>
@@ -886,8 +912,6 @@ test("a v3 layout in sessionStorage is restored with its terminal tabs, and not 
   await advance(5000);
   expect(calls).toHaveLength(0);
 });
-
-// -- previews: window-local, never written, never a reason to save -----------------------------
 
 const PREVIEW_A = { workspaceId: "w1", ref: "notes/a.md" };
 const PREVIEW_B = { workspaceId: "w1", ref: "notes/b.md" };

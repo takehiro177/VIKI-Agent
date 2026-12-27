@@ -30,6 +30,7 @@ from tests.workspace_code.test_worktree_removal import SESSION, WINDOWS_ONLY, Fa
 from tests.workspace_code.test_worktrees import (
     _committed,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
 from viki_agent import winproc
@@ -179,9 +180,6 @@ def _age(tree: Path, moment: datetime) -> None:
         os.utime(git_path, (stamp, stamp))
 
 
-# ---- the gates ahead of any disk probe (no idle simulation needed) ----------------------
-
-
 @needs_git
 async def test_outside_the_area_keeps_unknown(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -206,7 +204,7 @@ async def test_an_untrusted_folder_keeps_untrusted_without_running_git(
     decisions = await rig.service.plan()
 
     assert decisions == [Decision(worktree_id, "keep", "untrusted", None, None, None)]
-    assert calls == []  # an unadmitted folder is never asked anything
+    assert calls == []
 
 
 @needs_git
@@ -242,7 +240,7 @@ async def test_a_gone_folder_removes_missing(tmp_path: Path) -> None:
 
     assert _verdicts(decisions) == {worktree.worktree_id: ("remove", "missing")}
     assert decisions[0].idle_since is not None and decisions[0].eligible_at is not None
-    assert rig.state(worktree.worktree_id) == "ready"  # a dry run: nothing acted on it
+    assert rig.state(worktree.worktree_id) == "ready"
     assert root_key(worktree.path) in rig.listed()
 
 
@@ -264,9 +262,6 @@ async def test_a_folder_moved_by_hand_keeps_its_registration_inside_the_idle_win
     assert root_key(worktree.path) in rig.listed()
     _git(moved, "worktree", "repair")  # reconnects only while Git still has the record
     assert root_key(str(moved)) in rig.listed()
-
-
-# ---- recency, then every reason `inspect` can surface, each isolated -------------------
 
 
 @needs_git
@@ -456,9 +451,6 @@ async def test_an_unreadable_listing_keeps_every_row_in_the_folder_unknown(
     assert decisions == [Decision(worktree.worktree_id, "keep", "unknown", None, None, None)]
 
 
-# ---- scoping, and the no-op guarantee ----------------------------------------------------
-
-
 @needs_git
 async def test_plan_of_an_untrusted_workspace_refuses_trust_required(tmp_path: Path) -> None:
     rig = _rig(tmp_path, trust=False)
@@ -534,6 +526,21 @@ async def test_a_path_that_cannot_be_resolved_keeps_unknown_in_the_plan_and_the_
 
 
 @needs_git
+async def test_a_plan_ends_at_the_next_row_once_its_caller_has_left(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    await rig.create("viki/20261003-aa11")
+    newest = await rig.create("viki/20261003-bb22")
+    left = iter([False, True])
+
+    async def abandoned() -> bool:
+        return next(left)
+
+    decisions = await rig.service.plan(abandoned=abandoned)
+
+    assert [decision.worktree_id for decision in decisions] == [newest.worktree_id]
+
+
+@needs_git
 async def test_the_plan_deadline_keeps_a_row_not_yet_reached_unknown_without_inspecting_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -569,9 +576,6 @@ async def test_the_plan_deadline_keeps_a_row_not_yet_reached_unknown_without_ins
     assert verdicts[unreached.worktree_id] == Decision(
         unreached.worktree_id, "keep", "unknown", None, None, None
     )
-
-
-# ---- the acting sweep ------------------------------------------------------------------
 
 
 def _branches(rig: Rig) -> set[str]:
@@ -620,15 +624,12 @@ async def test_a_sweep_removes_an_idle_merged_tree_and_archives_an_idle_dirty_on
         assert root_key(worktree.path) not in rig.listed()
         assert rig.state(worktree.worktree_id) == "removed"
         assert not rig.roots.blocked(worktree.worktree_id)
-    assert list(rig.area.iterdir()) == []  # the renamed-aside folders are deleted too
+    assert list(rig.area.iterdir()) == []
     archive = _archive(rig, dirty.worktree_id)
     assert _git(rig.repo, "show", f"{archive}:a.txt") == "edited\n"
     assert _git(rig.repo, "show", f"{archive}:new.txt") == "new\n"
     assert _archive(rig, merged.worktree_id) == ""
     assert _branches(rig) == {"main", dirty.branch}  # an archive keeps its branch (AC-11)
-
-
-# ---- the merge proof (AC-7 to AC-11) ---------------------------------------------------
 
 
 class Prs:
@@ -854,7 +855,7 @@ async def test_only_a_merged_pr_with_the_same_head_proves_a_tree_git_cannot(
     assert rig.state(worktree.worktree_id) == "removed"
     assert (BRANCH in _branches(rig)) is not proven
     assert (_archive(rig, worktree.worktree_id) == "") is proven
-    assert _remote_ref(rig, BRANCH).strip() == head  # never a remote-tracking ref written
+    assert _remote_ref(rig, BRANCH).strip() == head
 
 
 @needs_git
@@ -978,7 +979,7 @@ async def test_a_swept_gone_home_tree_keeps_its_scratch_folder(tmp_path: Path) -
     assert home.rig.state(worktree.worktree_id) == "removed"
     assert root_key(worktree.path) not in home.rig.listed()
     assert note.is_file()
-    assert home.names() == [".scratch"]  # no trash beside it either
+    assert home.names() == [".scratch"]
 
 
 @needs_git
@@ -1144,7 +1145,7 @@ async def test_a_gone_folder_on_another_head_keeps_branch_changed_and_its_regist
     (tree / "work.txt").write_text("work\n", encoding="utf-8")
     _commit(tree, "work")
     commit = _git(tree, "rev-parse", "HEAD").strip()
-    shutil.rmtree(tree)  # deleted by hand
+    shutil.rmtree(tree)
     kept = [Decision(worktree.worktree_id, "keep", "branch_changed", None, None, None)]
 
     assert await rig.service.plan() == kept
@@ -1552,9 +1553,11 @@ def _holds_the_work(trash: Path) -> bool:
 
 async def _remove_row(rig: Rig, worktree_id: str) -> worktrees.Removal:
     workspace = rig.workspaces.get(rig.workspace_id, kind="code")
-    return await rig.service.remove(
+    removal = await rig.service.remove(
         worktree_id, workspace.policy_revision, workspace.root.physical_id
     )
+    await deleted(rig.service)
+    return removal
 
 
 @needs_git
@@ -1709,8 +1712,6 @@ async def test_a_reclaim_leftover_beside_a_kept_tree_in_place_is_freed(
     assert not os.path.lexists(trash) and not tree.exists()
     assert rig.state(wid) == "removed"
 
-
-# ---- a protected vault moved inside a tree ---------------------------------------------------
 
 VAULT_FILES = {"secret.md": b"mine\n", "journal.log": b"ignored by the repository\n"}
 
@@ -2038,7 +2039,7 @@ async def test_no_git_runs_in_a_repository_planted_at_a_listed_path(tmp_path: Pa
 async def test_no_folder_for_the_hooks_keeps_git_refused_and_renames_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_hooks_off` cannot make its empty folder (a full disk): an idle merged tree is kept
+    """`hooks_off` cannot make its empty folder (a full disk): an idle merged tree is kept
     before its rename aside, and a gone folder before its `worktree remove`."""
     rig = _rig(tmp_path, now=_past_the_window)
     merged = await rig.create("viki/20261003-aa11")
@@ -2126,6 +2127,9 @@ async def test_the_sweep_purges_trash_with_folders_closed_to_writes_or_search(
     assert not os.path.lexists(leftover)
 
 
+LONG_AGO = "2026-01-01T00:00:00.000Z"  # a row settled past its archive's 30 days
+
+
 def _dated_archive(rig: Rig, worktree_id: str, moment: datetime) -> None:
     """An archive ref whose commit the test's own Git dates at `moment`."""
     tree = _git(rig.repo, "rev-parse", "HEAD^{tree}").strip()
@@ -2154,7 +2158,7 @@ async def test_retention_drops_old_archives_of_removed_or_absent_rows_only(
     removed_old, removed_young, absent, absent_older = (str(uuid.uuid4()) for _ in range(4))
     for worktree_id in (removed_old, removed_young):
         rig.insert_ready(worktree_id, path=rig.area / worktree_id)
-        rig.store.update_worktree_state(worktree_id, "ready", "removed", now_iso())
+        rig.store.update_worktree_state(worktree_id, "ready", "removed", LONG_AGO)
     _dated_archive(rig, removed_old, old)
     _dated_archive(rig, absent, old)
     _dated_archive(rig, absent_older, older)
@@ -2233,8 +2237,6 @@ async def test_run_sweeps_logs_a_failed_round_by_type_and_goes_on(
     assert "worktree: sweep failed (RuntimeError)" in caplog.text
     assert str(tmp_path) not in caplog.text
 
-
-# ---- Bot copies, the Git-settings guard and retention by state ----------------------------
 
 BOT = "00000000-0000-4000-8000-0000000000b0"
 
@@ -2337,7 +2339,7 @@ async def test_retention_reaches_a_folder_whose_rows_are_all_removed(tmp_path: P
     rig = _rig(tmp_path)
     removed = str(uuid.uuid4())
     rig.insert_ready(removed, path=rig.area / removed)
-    rig.store.update_worktree_state(removed, "ready", "removed", now_iso())
+    rig.store.update_worktree_state(removed, "ready", "removed", LONG_AGO)
     _dated_archive(rig, removed, NOW - timedelta(days=ARCHIVE_DAYS, hours=1))
 
     assert await rig.service.sweep() == []
@@ -2394,7 +2396,7 @@ async def test_retention_skips_a_folder_whose_settings_changed_under_its_lease(
     rig = _rig(tmp_path)
     removed = str(uuid.uuid4())
     rig.insert_ready(removed, path=rig.area / removed)
-    rig.store.update_worktree_state(removed, "ready", "removed", now_iso())
+    rig.store.update_worktree_state(removed, "ready", "removed", LONG_AGO)
     _dated_archive(rig, removed, NOW - timedelta(days=ARCHIVE_DAYS, hours=1))
     baseline(rig)
     change_on_resolve(rig, monkeypatch, 2)  # 1: the folder's load, 2: retention's lease

@@ -220,8 +220,6 @@ test("a window dragend clears the zone even without a drop", () => {
   expect(overlay()).toBeNull();
 });
 
-// -- parseDrop --------------------------------------------------------------------------------
-
 function fileTransfer(data: string): DataTransfer {
   return fakeTransfer(FILE_DRAG_TYPE, data);
 }
@@ -309,8 +307,6 @@ test("parseDrop returns null when neither drag type is present", () => {
   expect(parseDrop(fakeTransfer("text/plain", "x"))).toBeNull();
 });
 
-// -- per-kind floors ----------------------------------------------------------------------------
-
 test("edges() is called with the dragged kind: chat for CHAT_DRAG_TYPE, file for FILE_DRAG_TYPE", () => {
   const edges = vi.fn(() => BOTH);
   const { pane } = mount(vi.fn(), edges);
@@ -364,7 +360,7 @@ test("a terminal tab's drop calls onDrop with its tab payload and the hovered zo
   const { pane } = mount(onDrop, edges);
   const transfer = fakeTransfer(CHAT_DRAG_TYPE, "t3");
   fireEvent(pane, drag("dragover", { dataTransfer: transfer, clientX: 90, clientY: 50 }));
-  expect(edges).toHaveBeenLastCalledWith(RECT, "chat"); // a terminal tab is sized like a chat
+  expect(edges).toHaveBeenLastCalledWith(RECT, "chat");
   fireEvent(pane, drag("drop", { dataTransfer: transfer }));
   expect(onDrop).toHaveBeenCalledTimes(1);
   expect(onDrop).toHaveBeenCalledWith({ kind: "terminalTab", id: "t3" }, "right");

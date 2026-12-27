@@ -94,9 +94,6 @@ def _osascript(choose: str) -> list[str]:
     return ["/usr/bin/osascript", *(arg for line in script for arg in ("-e", line)), _TITLE]
 
 
-# --- argv, parsing and availability ------------------------------------------------------------
-
-
 def test_macos_dialog_passes_the_title_as_one_argument_to_a_fixed_script() -> None:
     prompt = "choose folder with prompt (item 1 of argv)"
     assert folder_dialog._dialog_argvs("darwin", _TITLE, False) == [_osascript(prompt)]
@@ -198,9 +195,6 @@ def test_status_table(
         return name if name in programs else None
 
     assert folder_dialog._status_for(platform, which, env) == expected
-
-
-# --- pick on macOS and Linux, over a fake winproc.run ------------------------------------------
 
 
 def test_pick_returns_the_chosen_paths(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -308,9 +302,6 @@ def test_output_that_is_not_a_path_fails(monkeypatch: pytest.MonkeyPatch) -> Non
 @posix_only
 def test_owner_window_is_none_off_windows() -> None:
     assert folder_dialog.owner_window([lambda pid: True]) is None
-
-
-# --- Windows: the COM dialog, never shown ------------------------------------------------------
 
 
 def _on_a_new_thread[T](call: Callable[[], T]) -> T:

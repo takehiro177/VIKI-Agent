@@ -36,7 +36,7 @@ from viki_agent.vaults.vault import NOTE_SUFFIXES, VaultError, VaultService
 MAX_CARD_RUNS = 256
 MAX_FIXES = 2  # fix runs on one card across every review key
 MAX_CARD_STARTS = 8  # task runs one card may have for an automatic keyed start (`auto_budget`)
-MAX_BOT_ROWS = 16  # distinct cards in one Bot's `rows_for_bot`, newest first
+MAX_BOT_ROWS = 16  # newest cards in one Bot's `rows_for_bot`; a card of its `kanban` is extra
 # The project must remain held across restart, history pruning and Bot removal
 # until a potentially irreversible merge and its post-merge proof are reconciled.
 LANDING_HOLDS_SQL = "('merging','queued','postcheck','trunk_red','reverting')"
@@ -646,8 +646,11 @@ def rows_for_bot(
     *,
     auto: frozenset[tuple[str, str]] = frozenset(),
     published: frozenset[tuple[str, str]] = frozenset(),
+    kanban: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
-    """This Bot's newest run per card, newest first, at most `MAX_BOT_ROWS`: `ref`, `kind`,
+    """This Bot's run per card, the live one or else the newest (an older chat can pick its run up
+    again), ordered by each card's newest run: its `MAX_BOT_ROWS` newest cards, and every
+    card whose ref is in `kanban` (the cards Kanban shows) however old its run is: `ref`, `kind`,
     `review_key`, `fixes` (the card's own fix-row count, any Bot), `state`, `started_at`,
     `ended_at`, `session_id` (the run's own chat, never the Bot's main chat, so the window can
     open it), `starts` (this Bot's task rows of the card, at most `MAX_CARD_RUNS`, only when
@@ -673,10 +676,14 @@ def rows_for_bot(
         if key not in newest:
             newest[key] = row
             order.append(key)
+        elif row["state"] == "live":  # at most one per card
+            newest[key] = row
 
     result: list[dict[str, Any]] = []
-    for key in order[:MAX_BOT_ROWS]:
+    for index, key in enumerate(order):
         row = newest[key]
+        if index >= MAX_BOT_ROWS and row["ref"] not in kanban:
+            continue
         # Name the workspace and the partial index's own condition, so this searches
         # the covering index `card_runs_review` instead of scanning the whole table.
         (fixes,) = connection.execute(

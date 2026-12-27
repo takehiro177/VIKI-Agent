@@ -89,6 +89,26 @@ describe("RunHistory", () => {
     );
   });
 
+  test("a run cut off by a restart says whether it was sent", async () => {
+    const ended = (id: string, outcome: string, reason: string) => {
+      const base = run(id);
+      return { ...base, attempt: base.attempt && { ...base.attempt, outcome, reason } };
+    };
+    const runs = vi
+      .fn()
+      .mockResolvedValue([
+        ended("o5", "cancelled", "restarted_unsent"),
+        ended("o6", "unknown", "restarted"),
+      ]);
+    render(
+      <RunHistory api={fakeApi(runs)} routineId="r" refreshKey={0} onOpenSession={() => {}} />,
+    );
+    const unsent = t("routines.reason.restarted_unsent");
+    expect(await screen.findByText(`${t("routines.outcome.cancelled")} (${unsent})`)).toBeTruthy();
+    const sent = t("routines.reason.restarted");
+    expect(screen.getByText(`${t("routines.outcome.unknown")} (${sent})`)).toBeTruthy();
+  });
+
   test("a failed load shows an alert", async () => {
     const api = fakeApi(vi.fn().mockRejectedValue(new Error("x")));
     render(<RunHistory api={api} routineId="r" refreshKey={0} onOpenSession={() => {}} />);
@@ -131,5 +151,36 @@ describe("RunHistory", () => {
     expect(signals[1]?.aborted).toBe(true);
     view.unmount();
     expect(signals[2]?.aborted).toBe(true);
+  });
+});
+
+describe("RunHistory reads again", () => {
+  test("Retry after a failed read", async () => {
+    const runs = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("x"))
+      .mockResolvedValueOnce([run("o1")]);
+    render(<RunHistory api={fakeApi(runs)} routineId="r" onOpenSession={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: t("routines.retry") }));
+    expect(await screen.findByText("Revision 3")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a refresh keeps the older pages and adds the new run", async () => {
+    const first = Array.from({ length: 20 }, (_, i) => run(`o${i}`));
+    const runs = vi
+      .fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce([run("tail")])
+      .mockResolvedValueOnce([run("new"), ...first.slice(0, 19)]);
+    const api = fakeApi(runs);
+    const view = render(
+      <RunHistory api={api} routineId="r" refreshKey={0} onOpenSession={() => {}} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: t("routines.history.more") }));
+    await waitFor(() => expect(screen.getAllByText("Revision 3")).toHaveLength(21));
+    view.rerender(<RunHistory api={api} routineId="r" refreshKey={1} onOpenSession={() => {}} />);
+    await waitFor(() => expect(screen.getAllByText("Revision 3")).toHaveLength(22));
+    expect(screen.queryByRole("button", { name: t("routines.history.more") })).toBeNull();
   });
 });

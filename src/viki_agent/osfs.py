@@ -1,8 +1,9 @@
 """File primitives several modules need: a rename that never replaces its destination, a
 directory-fd-relative twin of it, a directory fsync, the final path of an open descriptor, the
-filesystem type of a path, a type-checked bounded read, the create-exclusive private file, and
-the Windows path-length rules (the extended-length form, and whether a plain-path reader can
-open a path). It starts no process."""
+filesystem type of a path, a type-checked bounded read, the create-exclusive private file, the
+delete of a folder that holds read-only entries or long paths, and the Windows path-length rules
+(the extended-length form, and whether a plain-path reader can open a path). It starts no
+process."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import errno
 import functools
 import os
 import re
+import shutil
 import stat
 import sys
 from collections.abc import Callable
@@ -300,6 +302,24 @@ def open_new_private(path: str | os.PathLike[str]) -> BinaryIO:
         return open(path, "xb")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     return os.fdopen(os.open(path, flags, 0o600), "wb")
+
+
+def writable_again(function: Callable[..., object], path: str, exc: BaseException) -> None:
+    """`shutil.rmtree`'s `onexc`: Windows refuses to delete a read-only entry, so there make it
+    writable, without following a link, and retry that step once; a second failure propagates.
+    Elsewhere, and for a step that deletes nothing (a folder that cannot be read, a link at the
+    top), raise the step's own `exc`."""
+    if sys.platform != "win32" or function not in (os.unlink, os.rmdir):
+        raise exc
+    os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IWRITE, follow_symlinks=False)
+    function(path)
+
+
+def remove_tree(path: str | os.PathLike[str]) -> None:
+    """Delete a folder with its contents, read-only entries (`writable_again`) and, with long
+    paths off, those past MAX_PATH too: by a plain path `rmtree` misses such an entry and then
+    stops at its folder. A link inside goes as a link. The first entry that cannot go stops it."""
+    shutil.rmtree(long_path(path), onexc=writable_again)
 
 
 def _mount_type(mountinfo: str, path: str) -> str:

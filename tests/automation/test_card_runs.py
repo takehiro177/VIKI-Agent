@@ -105,7 +105,7 @@ def test_card_room_gives_the_free_cards_in_order_up_to_the_places(
     assert _room(tasks, routine_id) == ((0, 1, 2), None)
     assert _room(tasks, routine_id, places=2) == ((0, 1), None)
     assert _room(tasks, routine_id, KEYS[2:]) == ((0,), None)
-    assert _rows(tasks, "SELECT * FROM routine_occurrences") == []  # the room only reads
+    assert _rows(tasks, "SELECT * FROM routine_occurrences") == []
 
 
 def test_card_room_skips_a_card_another_open_run_holds(

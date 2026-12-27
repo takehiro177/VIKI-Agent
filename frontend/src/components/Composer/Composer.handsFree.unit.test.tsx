@@ -1,8 +1,8 @@
 /**
  * Frozen acceptance tests for the Composer's hands-free bridge: the loop's `listening` edge
  * starts a toggled capture, and on `done` the Composer sends through its own Send path exactly
- * once, only when the draft is the dictated final, unedited, with Send open and no IME
- * composition. Anything else is reported as `sendRefused` and the draft stays. The api is a
+ * once, only when the draft is the dictated final, unedited and alone in the box, with Send open
+ * and no IME composition. Anything else is reported as `sendRefused` and the draft stays. The api is a
  * scripted fake: no socket, no microphone.
  */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -42,16 +42,23 @@ const READY: VoiceStatus = {
   slow_on_cpu: false,
 };
 
+const SETUP: VoiceStatus = { ...READY, state: "setup_needed", model: null, models: [] };
+
 const settled = () =>
   act(async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
   });
 
-function fakeApi() {
+/** `statuses` answers the first status reads, in order; every later one is ready. */
+function fakeApi(statuses: (VoiceStatus | Error)[]) {
   const log: string[] = [];
   const sockets: VoiceSocketHandlers[] = [];
   const api = {
-    status: vi.fn(async () => READY),
+    status: vi.fn(async () => {
+      const next = statuses.shift() ?? READY;
+      if (next instanceof Error) throw next;
+      return next;
+    }),
     clearFallback: vi.fn(async () => READY),
     socket: vi.fn((handlers: VoiceSocketHandlers) => {
       sockets.push(handlers);
@@ -70,7 +77,6 @@ function fakeApi() {
     microphones: vi.fn(async () => []),
     workletUrl: "/worklet.js",
   } satisfies DictationApi;
-  // The capture id of the latest `begin`.
   const id = () =>
     log
       .filter((line) => line.startsWith("begin "))
@@ -93,16 +99,18 @@ function fakeApi() {
       }),
     final: (text: string) => send({ type: "final", capture_id: id(), segment: 0, text }),
     done: () => send({ type: "done", capture_id: id() }),
+    closed: () => act(() => sockets.at(-1)?.closed(1000)),
   };
 }
 
 interface MountOptions {
   listening?: boolean;
+  statuses?: (VoiceStatus | Error)[];
   props?: Partial<ComposerProps>;
 }
 
-async function mount({ listening = true, props = {} }: MountOptions = {}) {
-  const fake = fakeApi();
+async function mount({ listening = true, statuses = [], props = {} }: MountOptions = {}) {
+  const fake = fakeApi(statuses);
   const onSend = vi.fn(async (_text: string) => true);
   const onStop = vi.fn();
   const dispatch = vi.fn((_event: HandsFreeComposerEvent) => undefined);
@@ -242,8 +250,10 @@ test("the first Escape during a running turn leaves hands-free and does not stop
   fireEvent.keyDown(t.box, { key: "Escape" });
   expect(t.dispatch).toHaveBeenCalledWith({ type: "exit", reason: "esc" });
   expect(t.onStop).not.toHaveBeenCalled();
-  // Once the mode is off, Escape keeps its usual meaning.
+  // Once the mode is off, Escape keeps its usual meaning, for a new press.
   await t.setBridge({ active: false });
+  fireEvent.keyDown(t.box, { key: "Escape", repeat: true });
+  expect(t.onStop).not.toHaveBeenCalled();
   fireEvent.keyDown(t.box, { key: "Escape" });
   expect(t.onStop).toHaveBeenCalledTimes(1);
 });
@@ -260,4 +270,61 @@ test("with the mode off, a final stays in the draft and nothing sends", async ()
   expect(t.onSend).not.toHaveBeenCalled();
   expect(t.dispatch).not.toHaveBeenCalled();
   expect(t.box.value).toBe("buy milk");
+});
+
+test("listening opens the microphone in a box that read its status before dictation was installed", async () => {
+  const t = await mount({ listening: false, statuses: [SETUP] });
+  await t.setBridge({ listening: true });
+  expect(t.api.startCapture).toHaveBeenCalledTimes(1);
+  await t.capturing();
+  await t.final("buy milk");
+  await t.done();
+  await settled();
+  expect(t.onSend).toHaveBeenCalledWith("buy milk");
+});
+
+test.each([
+  ["still not set up", SETUP],
+  ["unreadable", new Error("overloaded")],
+])("listening ends with a notice when dictation is %s", async (_name, second) => {
+  const t = await mount({ listening: false, statuses: [SETUP, second] });
+  await t.setBridge({ listening: true });
+  expect(t.api.startCapture).not.toHaveBeenCalled();
+  expect(t.events()).toEqual(["captureFailed"]);
+  expect(t.container.querySelector(".voice-notice")).not.toBeNull();
+});
+
+test("a blocked microphone is reported as a failed capture, not as nothing heard", async () => {
+  const t = await mount({ listening: false });
+  t.api.startCapture.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+  await t.setBridge({ listening: true });
+  await t.closed();
+  expect(t.events()).toEqual(["captureFailed"]);
+});
+
+test.each(["before", "during"])(
+  "words heard into text typed %s the capture are not sent",
+  async (when) => {
+    const t = await mount({ listening: false });
+    if (when === "before") t.type("ask Bob about");
+    await t.setBridge({ listening: true });
+    await t.capturing();
+    if (when === "during") t.type("ask Bob about");
+    await t.final("yes");
+    await t.done();
+    await settled();
+    expect(t.onSend).not.toHaveBeenCalled();
+    expect(t.dispatch).toHaveBeenLastCalledWith({ type: "sendRefused", draft: true });
+    expect(t.box.value).toBe("ask Bob about yes");
+  },
+);
+
+test("Cancel on the dictation strip leaves hands-free quietly", async () => {
+  const t = await mount();
+  await t.capturing();
+  fireEvent.click(t.container.querySelector(".voice-strip button") as HTMLButtonElement);
+  await t.closed();
+  await settled();
+  expect(t.dispatch.mock.calls).toEqual([[{ type: "exit", reason: "esc" }]]);
+  expect(t.log.some((line) => line.startsWith("cancel "))).toBe(true);
 });

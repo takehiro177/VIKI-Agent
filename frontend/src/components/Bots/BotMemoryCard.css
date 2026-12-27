@@ -46,15 +46,6 @@
   justify-self: start;
 }
 
-/* A long Bot name wraps inside the button instead of overflowing a narrow window. */
-.bot-memory-card > .btn.bot-memory-ask {
-  height: auto;
-  min-height: 44px;
-  padding-block: 8px;
-  text-align: left;
-  white-space: normal;
-}
-
 @media not all and (min-width: 800px) {
   .bot-memory-card {
     padding: 8px;

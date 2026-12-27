@@ -266,9 +266,6 @@ async def _plant(
     return row
 
 
-# --- the create path ---------------------------------------------------------------------------
-
-
 async def test_an_attachment_over_the_note_cap_saves_and_clears_its_row(tmp_path: Path) -> None:
     vault, root, journal, _store = _vault(tmp_path)
     content = _image(MAX_PUBLICATION_BYTES + 1)
@@ -378,9 +375,6 @@ def test_a_note_row_over_the_note_cap_is_still_journal_corrupt(tmp_path: Path) -
         )
     with pytest.raises(PublicationError, match="journal_corrupt"):
         journal.list_pending()
-
-
-# --- recovery ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -582,9 +576,6 @@ async def test_a_replace_row_on_an_attachment_ref_blocks_alone(tmp_path: Path) -
     assert [row.operation_id for row in journal.list_pending()] == [forged.operation_id]
 
 
-# --- listing and resolve -----------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("ref", ["GEMINI.md", "sub/CLAUDE.md", REF])
 async def test_a_published_replace_whose_ref_is_no_longer_admitted_offers_only_forget(
     tmp_path: Path, ref: str
@@ -655,9 +646,6 @@ async def test_an_attachment_row_lists_and_resolves_honestly(
     )
     assert journal.list_pending() == []
     assert _files(vault) == before
-
-
-# --- the opt-in that creates a create's missing parent folders ---------------------------------
 
 
 def _tree(vault: Path) -> list[str]:
@@ -789,9 +777,6 @@ async def test_the_opt_in_is_create_only(tmp_path: Path) -> None:
     assert journal.list_pending() == []
 
 
-# --- the injected workspace gate ---------------------------------------------------------------
-
-
 def _refusing(calls: list[str]) -> WorkspaceGate:
     def gate(workspace_id: str) -> None:
         calls.append(workspace_id)
@@ -863,9 +848,6 @@ async def test_recovery_listing_and_resolve_run_past_a_refusing_gate(tmp_path: P
     assert calls == []
 
 
-# --- the lease deadline `save` takes -----------------------------------------------------------
-
-
 async def _save_waiting(
     service: VaultPublicationService, root: OrdinaryMutationRoot, content: bytes, **kwargs: Any
 ) -> PublicationOutcome:
@@ -892,7 +874,7 @@ async def test_a_held_lease_refuses_vault_locked_once_wait_s_passes(tmp_path: Pa
                 await _save_waiting(service, root, _image(64), wait_s=0.02)
 
     assert refused.value.code == "vault_locked"
-    assert _files(vault) == before == {}  # no stage file either
+    assert _files(vault) == before == {}
     assert journal.list_pending() == []
 
 

@@ -40,6 +40,7 @@ from viki_agent.code.code_review import CodeReview
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.roots_api import MAX_ROOT_REQUESTS, root_routes
 from viki_agent.code.worktrees import WorktreeError
+from viki_agent.workspaces import root_key
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
 HOOKS = ("pre-commit", "post-commit", "post-merge", "pre-push")
@@ -237,9 +238,6 @@ async def _code(awaitable: Any) -> str:
     return refused.value.code
 
 
-# --- hooks off for a Bot copy's Git writes ------------------------------------------------------
-
-
 @needs_git
 @pytest.mark.parametrize("bound", [True, False])
 async def test_commit_in_a_bot_copy_runs_no_hook_and_an_ordinary_one_keeps_them(
@@ -346,7 +344,7 @@ async def test_push_reads_the_mapping_and_the_settings_again_after_the_lease_wai
                     headers=JSON,
                 )
             )
-            await asyncio.wait_for(targeted.wait(), HANG_GUARD_S)  # checked, now waiting
+            await asyncio.wait_for(targeted.wait(), HANG_GUARD_S)
             if change == "bind":
                 bot_copy(rig.store, rig.workspace_id, WORKTREE)
             elif change == "unbind":
@@ -363,9 +361,6 @@ async def test_push_reads_the_mapping_and_the_settings_again_after_the_lease_wai
         assert response.status_code == 200, response.text
         assert _git(rig.short / "b", "rev-parse", BRANCH).strip() == head
     assert _marks(marker) == (["pre-push"] if change == "unbind" else [])
-
-
-# --- live checks --------------------------------------------------------------------------------
 
 
 @needs_git
@@ -408,9 +403,6 @@ async def test_a_bot_thread_member_busy_in_the_copy_blocks_commit_but_not_integr
         WORKTREE, revision, physical_id, "main", head, later
     )
     assert await _code(refused) == "checkout_busy"
-
-
-# --- git_settings_changed survives every catch --------------------------------------------------
 
 
 def _raise_on(monkeypatch: pytest.MonkeyPatch, rig: Rig, method: str, raises: dict[str, Any]):
@@ -503,9 +495,6 @@ async def test_push_keeps_a_settings_change_through_its_error_catches(
     assert _git(rig.short / "b", "for-each-ref").strip() == ""
 
 
-# --- every route family maps the change ---------------------------------------------------------
-
-
 @needs_git
 def test_every_route_family_answers_409_with_the_fixed_message(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -556,9 +545,6 @@ def test_every_route_family_answers_409_with_the_fixed_message(
     assert _head(rig.folder) == head
     for record in caplog.records:
         assert rig.short.name not in record.getMessage() and BRANCH not in record.getMessage()
-
-
-# --- the Git-settings baseline: read and confirm ------------------------------------------------
 
 
 @needs_git
@@ -641,6 +627,30 @@ def test_the_routes_refuse_before_any_git_or_store_change(
     _refused(rig, crossed, 409, "workspace_changed")
     assert not _read_settings(runs)
     assert _saved(rig) == saved
+
+
+@needs_git
+def test_a_renamed_project_with_a_baseline_works_again_after_one_confirm(tmp_path: Path) -> None:
+    """The baseline names files by path, so the move asks for one confirmation, and settings
+    changed along with it are never taken over unseen."""
+    rig, _marker = _guarded(tmp_path)
+    saved = _saved(rig)
+    moved = rig.folder.with_name("renamed")
+    rig.folder.rename(moved)
+    workspace, created = rig.workspaces.register_existing(
+        str(uuid.uuid4()), str(moved), kind="code"
+    )
+    assert (workspace.workspace_id, created) == (rig.workspace_id, False)
+    rig.workspaces.inspect_policy(rig.workspace_id)
+    stored = rig.workspaces.get(rig.workspace_id, kind="code")
+    assert stored.identity.git_common_dir == root_key(moved / ".git")
+
+    changes = f"/api/v2/code/{rig.workspace_id}/changes"
+    with TestClient(_app(rig)) as client:
+        _refused(rig, client.get(changes, headers=AUTH), 409, "git_settings_changed")
+        confirmed = client.post(_settings_url(rig), content=_confirm_body(rig, saved), headers=JSON)
+        assert confirmed.status_code == 200, confirmed.text
+        assert client.get(changes, headers=AUTH).is_success
 
 
 @needs_git

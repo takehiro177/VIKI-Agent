@@ -85,16 +85,17 @@ function fakeKnowledge(over: Record<string, Mock> = {}) {
   return api as typeof api & VaultKnowledgeApi;
 }
 
-async function mount(knowledge: VaultKnowledgeApi): Promise<ShellStore> {
-  const store = createShellStore(
-    fakeShellApi({
-      workspaces: listingFixture([
-        workspaceFixture({ workspace_id: VAULT, name: "My notes" }),
-        workspaceFixture({ workspace_id: PROTECTED, name: "Guarded", policy: "protected" }),
-      ]),
-    }),
-    new AppStore(),
-  );
+function twoVaults() {
+  return fakeShellApi({
+    workspaces: listingFixture([
+      workspaceFixture({ workspace_id: VAULT, name: "My notes" }),
+      workspaceFixture({ workspace_id: PROTECTED, name: "Guarded", policy: "protected" }),
+    ]),
+  });
+}
+
+async function mount(knowledge: VaultKnowledgeApi, shell = twoVaults()): Promise<ShellStore> {
+  const store = createShellStore(shell, new AppStore());
   await store.refreshWorkspaces();
   render(
     <BackupPanel
@@ -138,7 +139,8 @@ test("the preview shows counts, instruction files and skipped files, and says it
   expect(screen.getByText("12")).toBeTruthy();
   expect(screen.getByText("2.0 KB")).toBeTruthy();
   expect(screen.getByText("CLAUDE.md")).toBeTruthy();
-  expect(screen.getByText("notes/odd.md: unreadable")).toBeTruthy();
+  expect(screen.getByText("notes/odd.md: can't be read")).toBeTruthy();
+  expect(screen.getByText(/names start with a dot, such as .agents, are left out/)).toBeTruthy();
   expect(screen.getByText(/A backup is not encrypted/)).toBeTruthy();
   expect(api.backup).not.toHaveBeenCalled();
 });
@@ -182,7 +184,7 @@ test("cancelling the confirm writes nothing", async () => {
 
 test.each([
   ["denied_destination", /cannot go inside a vault/],
-  ["backup_too_large", /too large to back up/],
+  ["backup_too_large", /too large to back up.*2,000 notes/],
   ["invalid_path", /full path of an existing folder/],
   ["something_new", /Could not complete: something_new/],
 ])(
@@ -236,7 +238,7 @@ test("the restore preview names the source, policy, counts and whether the copy 
   await previewRestore();
   expect(api.backupRestorePreview).toHaveBeenCalledWith("D:\\b\\notes");
   expect(screen.getByText("Old notes")).toBeTruthy();
-  expect(screen.getByText("ordinary")).toBeTruthy();
+  expect(screen.getByText("Ordinary")).toBeTruthy();
   expect(screen.getByText("The copy will be registered as protected.")).toBeTruthy();
 });
 
@@ -427,6 +429,20 @@ test("a restore refused with recovery_required shows the unfinished-operation se
   expect(screen.getByRole("alert").textContent).toMatch(/unfinished save or note operation/);
 });
 
+test("a hidden file of a stopped save is explained in words", async () => {
+  const api = fakeKnowledge({
+    backupPreview: vi
+      .fn()
+      .mockResolvedValue(
+        previewOf({ skipped: [{ ref: ".viki-backup-x.tmp", reason: "unfinished_save" }] }),
+      ),
+  });
+  await mount(api);
+  await previewBackup();
+  expect(screen.getByText(/^\.viki-backup-x\.tmp: .*may be only in this file/)).toBeTruthy();
+  expect(screen.queryByText(/unfinished_save/)).toBeNull();
+});
+
 test("backup coverage reports omitted instruction and skipped rows separately, including zero shown", async () => {
   const api = fakeKnowledge({
     backupPreview: vi.fn().mockResolvedValue(
@@ -455,6 +471,29 @@ test("backup coverage reports omitted instruction and skipped rows separately, i
   await click("Confirm backup");
   expect(screen.getByText("Backup written.")).toBeTruthy();
   expect(screen.getByText("Showing 1 of 2001; 2000 omitted.")).toBeTruthy();
+});
+
+test.each([
+  "unreadable",
+  "unsafe_name",
+  "reparse_point",
+  "not_regular",
+  "too_large",
+  "too_long",
+  "changed",
+  "missing",
+  "mismatch",
+])("a note left out as %s says why in words", async (reason) => {
+  const api = fakeKnowledge({
+    backupPreview: vi
+      .fn()
+      .mockResolvedValue(previewOf({ skipped: [{ ref: "one.md", reason }], skipped_total: 1 })),
+  });
+  await mount(api);
+  await previewBackup();
+  const row = screen.getByText(/^one\.md: /).textContent ?? "";
+  expect(row).toMatch(/^one\.md: (is|has|can't|changed|differs) ?/);
+  expect(row).not.toContain("_");
 });
 
 test("omitted restore problems preserve confirmation and the unverified outcome", async () => {
@@ -491,4 +530,171 @@ test("omitted restore problems preserve confirmation and the unverified outcome"
   expect(screen.queryByText("Every file was verified against the backup's manifest.")).toBeNull();
   expect(screen.getByText("Showing 0 of 1999; 1999 omitted.")).toBeTruthy();
   expect(screen.getByText("Restored. The copy opened read-only.")).toBeTruthy();
+});
+
+const disabled = (element: Element | undefined) => element?.matches(":disabled");
+const previewButton = (index: number) => screen.getAllByRole("button", { name: "Preview" })[index];
+
+test("while a backup runs, the choices its answer belongs to cannot change", async () => {
+  await mount(fakeKnowledge({ backup: vi.fn().mockReturnValue(new Promise(() => {})) }));
+  await previewBackup();
+  await click("Back up");
+  await click("Confirm backup");
+  expect(disabled(screen.getByLabelText("Vault"))).toBe(true);
+  expect(disabled(screen.getByLabelText("Backup destination folder"))).toBe(true);
+  expect(disabled(previewButton(0))).toBe(true);
+});
+
+test("while a restore runs, the choices its answer belongs to cannot change", async () => {
+  await mount(fakeKnowledge({ backupRestore: vi.fn().mockReturnValue(new Promise(() => {})) }));
+  await previewRestore();
+  type("Parent folder for the copy", "D:\\restores");
+  type("New folder name", "copy");
+  await click("Restore into a new folder");
+  await click("Confirm restore");
+  for (const label of [
+    "Backup folder to restore",
+    "Parent folder for the copy",
+    "New folder name",
+  ]) {
+    expect(disabled(screen.getByLabelText(label))).toBe(true);
+  }
+  expect(disabled(previewButton(1))).toBe(true);
+});
+
+test("a running backup cannot be cancelled, and Cancel comes back after a refusal", async () => {
+  let refuse: (error: Error) => void = () => {};
+  const pending = new Promise((_resolve, reject) => {
+    refuse = reject;
+  });
+  await mount(fakeKnowledge({ backup: vi.fn().mockReturnValue(pending) }));
+  await previewBackup();
+  await click("Back up");
+  const cancel = () => screen.getByRole("button", { name: "Cancel" });
+  expect(disabled(cancel())).toBe(false);
+  await click("Confirm backup");
+  expect(disabled(cancel())).toBe(true);
+  await settle(() => refuse(new KnowledgeError("vault_locked")));
+  await click("Back up");
+  expect(disabled(cancel())).toBe(false);
+});
+
+test("a running restore cannot be cancelled", async () => {
+  await mount(fakeKnowledge({ backupRestore: vi.fn().mockReturnValue(new Promise(() => {})) }));
+  await previewRestore();
+  await click("Restore into a new folder");
+  const cancel = () => screen.getByRole("button", { name: "Cancel" });
+  expect(disabled(cancel())).toBe(false);
+  await click("Confirm restore");
+  expect(disabled(cancel())).toBe(true);
+});
+
+const timedOut = () => new DOMException("The operation was aborted.", "AbortError");
+
+test("a backup with no answer in time says it may still run, and running it again asks for the same one", async () => {
+  const api = fakeKnowledge();
+  api.backup.mockRejectedValueOnce(timedOut());
+  await mount(api);
+  await previewBackup();
+  await click("Back up");
+  await click("Confirm backup");
+  expect(screen.getByRole("alert").textContent).toMatch(/may still be running/);
+  await click("Back up");
+  await click("Confirm backup");
+  const [first, second] = api.backup.mock.calls.map((call) => call[2]);
+  expect(first).toBe(second);
+  expect(screen.queryByText(/may still be running/)).toBeNull();
+});
+
+test("a restore with no answer in time says it may still run, and running it again asks for the same one", async () => {
+  const api = fakeKnowledge();
+  api.backupRestore.mockRejectedValueOnce(timedOut());
+  await mount(api);
+  await previewRestore();
+  await click("Restore into a new folder");
+  await click("Confirm restore");
+  expect(screen.getByRole("alert").textContent).toMatch(/may still be running/);
+  await click("Restore into a new folder");
+  await click("Confirm restore");
+  const [first, second] = api.backupRestore.mock.calls.map((call) => call[0]);
+  expect(first).toBe(second);
+});
+
+test("a preview with no answer in time does not claim that a backup is running", async () => {
+  await mount(fakeKnowledge({ backupPreview: vi.fn().mockRejectedValue(timedOut()) }));
+  await previewBackup();
+  expect(screen.getByRole("alert").textContent).toBe("The operation could not be completed.");
+});
+
+async function dropFirstVault(store: ShellStore, shell: ReturnType<typeof twoVaults>) {
+  shell.data.workspaces = listingFixture([
+    workspaceFixture({ workspace_id: PROTECTED, name: "Guarded", policy: "protected" }),
+  ]);
+  await act(async () => {
+    await store.refreshWorkspaces();
+  });
+}
+
+test("a preview and its confirm box go when their vault leaves the list", async () => {
+  const shell = twoVaults();
+  const store = await mount(fakeKnowledge(), shell);
+  await previewBackup();
+  await click("Back up");
+  await dropFirstVault(store, shell);
+  expect(screen.queryByRole("button", { name: "Confirm backup" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Back up" })).toBeNull();
+});
+
+test("a late answer for a vault that left the list is not shown under another one", async () => {
+  let refuse: (error: unknown) => void = () => {};
+  const backup = vi.fn().mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+  const shell = twoVaults();
+  const store = await mount(fakeKnowledge({ backup }), shell);
+  await previewBackup();
+  await click("Back up");
+  await click("Confirm backup");
+  await dropFirstVault(store, shell);
+  await settle(() => refuse(new KnowledgeError("conflict")));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test.each([
+  ["conflict", "already there"],
+  ["restore_unfinished", ".partial at the end"],
+  ["vault_locked", "in progress in this vault"],
+  ["unsupported_filesystem", "on this kind of drive"],
+  ["backup_unverified", "the backup was not finished"],
+  ["backup_restore_unverified", "nothing was added"],
+  ["invalid_request", "Fill in every path and name"],
+])("the %s refusal says what to do", async (code, words) => {
+  await mount(
+    fakeKnowledge({ backupRestore: vi.fn().mockRejectedValue(new KnowledgeError(code)) }),
+  );
+  await previewRestore();
+  type("Parent folder for the copy", "D:\\restores");
+  type("New folder name", "copy");
+  await click("Restore into a new folder");
+  await click("Confirm restore");
+  expect(screen.getByRole("alert").textContent).toContain(words);
+});
+
+test("a copy registered as protected is not called read-only", async () => {
+  const api = fakeKnowledge({
+    backupRestore: vi.fn().mockResolvedValue({
+      workspace: { workspace_id: VAULT, name: "Restored", policy: "protected" },
+      files: 7,
+      bytes: 1024,
+      verified: true,
+      problems: [],
+      problems_total: 0,
+      replayed: false,
+    }),
+  });
+  await mount(api);
+  await previewRestore();
+  type("Parent folder for the copy", "D:\\restores");
+  type("New folder name", "copy");
+  await click("Restore into a new folder");
+  await click("Confirm restore");
+  expect(screen.getByText("Restored. The copy is registered as protected.")).toBeTruthy();
 });

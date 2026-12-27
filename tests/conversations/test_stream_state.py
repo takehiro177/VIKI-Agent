@@ -31,6 +31,8 @@ from viki_agent.events import (
     TextDelta,
     TextDone,
     ThinkingDelta,
+    ToolRow,
+    ToolStarted,
     TurnDone,
     TurnStarted,
     Usage,
@@ -155,7 +157,7 @@ def test_snapshot_terminal_identity_survives_eviction_and_distinguishes_resumed_
     _append(state, TextDone(block_id="new", text="new"), 50)
     after_eviction = state.snapshot()
     assert after_eviction["truncated"] is True
-    assert after_eviction["events"][2] == original  # its replay index changed, its identity did not
+    assert after_eviction["events"][2] == original
     assert state.snapshot() == after_eviction
 
     _append(state, started, 60)
@@ -267,7 +269,7 @@ def test_the_background_count_is_session_state_kept_by_a_start_and_reset_by_a_cl
     _append(state, BackgroundChanged(agents=1), 3)
     snapshot = state.snapshot()
     assert snapshot["state"]["background"] == 1
-    assert [item["type"] for item in snapshot["events"]] == ["user.message"]  # no turn record
+    assert [item["type"] for item in snapshot["events"]] == ["user.message"]
     _append(state, SessionClosed(reason="requested"), 4)
     assert state.snapshot()["state"]["background"] == 0
     _append(state, BackgroundChanged(agents=1), 5)
@@ -655,9 +657,6 @@ def test_pending_request_is_a_deep_copy_and_ends_with_the_card() -> None:
     assert state.pending_request("toolu_1") is None
 
 
-# --- steers (a message folded into a running turn) ---------------------------------------------
-
-
 def test_snapshot_lists_turn_records_then_steers_then_cards() -> None:
     state = StreamState()
     _append(state, UserMessage(text="synthetic"), 1)
@@ -832,6 +831,41 @@ def test_eight_full_steers_fit_the_snapshot_budget_with_content_cards_and_state_
     assert len(state.steers) == stream_state.MAX_STEERS
 
     assert encoded_size(state.snapshot()) < stream_state.MAX_SNAPSHOT_BYTES
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_long_agents_calls_never_read_as_the_chats_own(
+    monkeypatch: pytest.MonkeyPatch, ended: bool
+) -> None:
+    """Its calls push its start out of the budget: a running agent is named again in the oldest
+    turn, and an ended one's calls go with its start."""
+    monkeypatch.setattr(stream_state, "MAX_CONTENT_RECORDS", 12)
+    state = StreamState()
+    events: list[Any] = [
+        UserMessage(text="start an agent"),
+        TurnStarted(turn_id=OTHER),
+        SubagentStarted(block_id="agent-1", agent="Explore", model="inherit", description=""),
+        TurnDone(status="success", usage=Usage(), context_percent=None),
+        UserMessage(text="and meanwhile"),
+        TurnStarted(turn_id=SID),
+    ]
+    row = ToolRow(head="Read", rest="a.ts")
+    events += [
+        ToolStarted(block_id=f"b{n}", tool="Read", row=row, parent_id="agent-1") for n in range(20)
+    ]
+    if ended:
+        events.append(SubagentDone(block_id="agent-1", status="completed"))
+    for seq, event in enumerate(events, start=1):
+        _append(state, event, seq)
+
+    items = state.snapshot()["events"]
+    calls = [item for item in items if item["type"] == "tool.started"]
+    started = [i for i, item in enumerate(items) if item["type"] == "subagent.started"]
+    if ended:
+        assert (started, calls) == ([], [])
+    else:
+        assert started == [2] and len(calls) > 5
+        assert [item["type"] for item in items[:2]] == ["user.message", "turn.started"]
 
 
 def test_a_delta_never_measures_the_session_state(monkeypatch: pytest.MonkeyPatch) -> None:

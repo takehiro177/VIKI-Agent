@@ -1,8 +1,7 @@
 /**
  * useDecisionLauncher: mount/visibility-driven reads, the 15 s heartbeat, open()'s re-check
- * racing a plain read, optimistic feedback, observe's "shown" de-dup, and unmount aborts. Every
- * `DecisionLoopApi` method used here is driven one step at a time with deferred promises — the
- * same technique usePanes.unit.test.ts uses for its own async continuations.
+ * racing a plain read, optimistic feedback, observe, and unmount aborts. Every
+ * `DecisionLoopApi` method used here is driven one step at a time with deferred promises.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
@@ -60,7 +59,7 @@ interface PendingCall<Args extends unknown[], T> {
 }
 
 /** A `vi.fn()`-backed stand-in for one `DecisionLoopApi` method: every call is queued, answered
- * one at a time (FIFO) by a test, exactly like usePanes.unit.test.ts's `fakeSave`. */
+ * one at a time (FIFO) by a test. */
 function pendingCalls<Args extends unknown[], T>(): {
   fn: (...args: Args) => Promise<T>;
   next: () => PendingCall<Args, T>;
@@ -145,7 +144,7 @@ function createMockApi(): {
 }
 
 /** Flushes microtasks without advancing fake time (vitest's own idiom for settling an already
- * resolved/rejected promise chain under fake timers; see usePanes.unit.test.ts). */
+ * resolved/rejected promise chain under fake timers). */
 async function settle(): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -374,7 +373,7 @@ test("feedback hides the item at once and applies the call's own view on success
   await settle();
 
   act(() => {
-    result.current.feedback({ item_key: "a" }, "useful");
+    result.current.feedback({ item_key: "a" }, "later");
   });
   expect(result.current.view?.items.map((row) => row.item_key)).toEqual(["b"]);
 
@@ -382,7 +381,7 @@ test("feedback hides the item at once and applies the call's own view on success
   expect(call.args[0]).toEqual({
     item_key: "a",
     episode_id: null,
-    value: "useful",
+    value: "later",
     reason: null,
     source: "launcher",
   });
@@ -471,7 +470,7 @@ test("failed feedback restores the original order even if the request fails imme
   const before = launcherView({ items: [item("a"), item("b")] });
   launcherQ.next().resolve(before);
   await settle();
-  await act(async () => result.current.feedback({ item_key: "b" }, "useful"));
+  await act(async () => void result.current.feedback({ item_key: "b" }, "later"));
   expect(result.current.view).toEqual(before);
   expect(result.current.error).toBe("busy");
 });
@@ -545,7 +544,7 @@ test("feedback's failure does not resurrect an item a fresher view has already s
   expect(result.current.error).toBe("unknown_item");
 });
 
-test('observe de-dupes "shown" per item until the view changes; other events are never de-duped', async () => {
+test("observe posts each event as given; the caller knows which cards were shown", async () => {
   const { api, launcherQ, observeFn } = createMockApi();
   const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
   launcherQ.next().resolve(launcherView({ items: [item("a"), item("b")] }));
@@ -553,37 +552,12 @@ test('observe de-dupes "shown" per item until the view changes; other events are
 
   act(() => {
     result.current.observe("shown", ["a", "b"]);
+    result.current.observe("opened", ["a"]);
   });
-  expect(observeFn).toHaveBeenCalledTimes(1);
-  expect(observeFn).toHaveBeenLastCalledWith("shown", ["a", "b"]);
-
-  act(() => {
-    result.current.observe("shown", ["a", "b"]); // fully repeated: dropped
-  });
-  expect(observeFn).toHaveBeenCalledTimes(1);
-
-  act(() => {
-    result.current.observe("shown", ["a", "c"]); // "a" repeats, "c" is new
-  });
-  expect(observeFn).toHaveBeenCalledTimes(2);
-  expect(observeFn).toHaveBeenLastCalledWith("shown", ["c"]);
-
-  act(() => {
-    result.current.observe("opened", ["a"]); // a different event: never de-duped
-  });
-  expect(observeFn).toHaveBeenCalledTimes(3);
-  expect(observeFn).toHaveBeenLastCalledWith("opened", ["a"]);
-
-  // A fresh view resets the "shown" epoch.
-  await advance(POLL_MS);
-  launcherQ.next().resolve(launcherView({ items: [item("a")] }));
-  await settle();
-
-  act(() => {
-    result.current.observe("shown", ["a"]);
-  });
-  expect(observeFn).toHaveBeenCalledTimes(4);
-  expect(observeFn).toHaveBeenLastCalledWith("shown", ["a"]);
+  expect(observeFn.mock.calls).toEqual([
+    ["shown", ["a", "b"]],
+    ["opened", ["a"]],
+  ]);
 });
 
 test("observe never throws and is never retried on failure", async () => {
@@ -670,3 +644,26 @@ test("unmount aborts every outstanding plain read and open() call; their late an
   await settle();
   expect(result.current.view).toBeNull();
 });
+
+test.each([true, false])(
+  "useful leaves its item in place until the server answers, then says it was saved: %s",
+  async (saved) => {
+    const { api, launcherQ, feedbackQ } = createMockApi();
+    const { result } = renderHook(() => useDecisionLauncher(api, { visible: true }));
+    const view = launcherView({ items: [item("a"), item("b")] });
+    launcherQ.next().resolve(view);
+    await settle();
+
+    let answer: Promise<boolean> = Promise.resolve(!saved);
+    act(() => {
+      answer = result.current.feedback({ item_key: "a" }, "useful");
+    });
+    expect(result.current.view).toEqual(view);
+
+    const call = feedbackQ.next();
+    if (saved) call.resolve(view);
+    else call.reject(new DecisionLoopApiError("busy", 429));
+    await settle();
+    await expect(answer).resolves.toBe(saved);
+  },
+);

@@ -16,7 +16,7 @@ Opening an existing folder makes it read-only for VIKI saves. You can still edit
 Markdown files in your usual editor.
 
 ## Layout
-The tabs under the search box switch between the **Front page**, **Knowledge**, **Sources**, **Maps**, **Everything else** and **All notes**. The number beside a tab counts the listed files in that folder, or in the whole list for **All notes**. In a window 800 pixels wide or more, the list sits on the left and the note you open sits on the right, and each side scrolls on its own. Until you open a note, the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes by status, its most linked maps, and its topics. Drag the divider between the two sides to resize them; **Reset** on the divider restores the default split. In a narrower window the note replaces the list, and **Back to notes** returns to it.
+The tabs under the search box switch between the **Front page**, **Knowledge**, **Sources**, **Maps**, **Everything else** and **All notes**. The number beside a tab counts the listed files in that folder, or in the whole list for **All notes**. In a window 800 pixels wide or more, the list sits on the left and the note you open sits on the right, and each side scrolls on its own. Until you open a note, the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes by status, its most linked maps, and its topics. Drag the divider between the two sides to resize them; **Reset** on the divider restores the default split. In a narrower window the note replaces the list; select a tab or search to see the list again.
 
 ## Front page
 When the vault has notes in `30-knowledge/`, `40-sources/` or `50-maps/`, the **Front page** brings together **Featured**, **Latest**, **Topics**, **This week**, **Rediscover** and your **Bookmarks**. **Latest** groups recently added or updated notes by day. **Rediscover** lists Knowledge files whose modification time is at least 30 days old. A newer note in another folder does not appear in **Latest**.
@@ -28,7 +28,7 @@ A card shows the note's exact relative path, except when the note sits directly 
 **Bookmarks** point to exact paths. If a note is moved or renamed, its bookmark can appear as missing; it does not follow the note to another path. **Related** shows resolved or ambiguous links and backlinks with their exact paths. Missing links remain text and are not matched to another note.
 
 ## Sections, all notes and search
-**Knowledge**, **Sources** and **Maps** browse the notes in those folders. **Everything else** appears when the list has another folder to show. These sections can show a file-name title with **Details not read** when overview details are unavailable. A partial list may not include every folder. **All notes** lists readable notes; filter by folder, change the sort order, or show only your bookmarks. **Search note contents** searches inside notes as well as their titles and paths. Rows show the exact relative path, including in search results, so notes with the same title remain distinct. A row with only file-name details says **Titles from file names; details not read.** A header that could not be read says **Some details in this note's header could not be read.**
+**Knowledge**, **Sources** and **Maps** browse the notes in those folders. **Everything else** appears when the list has another folder to show. These sections can show a file-name title with **Details not read** when overview details are unavailable. A partial list may not include every folder. **All notes** lists readable notes; filter by folder, change the sort order, or show only your bookmarks. **Search note contents** searches the text of the notes, not their file names. Rows show the exact relative path, including in search results, so notes with the same title remain distinct. A header that could not be read says **Some details in this note's header could not be read.**
 
 ## Reading a note
 A note opens with its title and available details, followed by its text without the header block. A link written as `[[Note name]]` opens a matching note. **Related** includes links and backlinks, with exact paths; missing links remain text. **Bookmark** saves the current path, and a moved note stays missing at that bookmark. **History** opens the note's edit history.
@@ -42,12 +42,12 @@ Select **New note**, enter a path and its Markdown content, then select **Create
 Nothing is written until you select **Create note**. Review the path first, since it becomes the note's saved location.
 Open a note and select **Edit note** to change it.
 Or open its **Note actions** menu to attach an excerpt to your message, or for **Rename**, **Move**, **Archive** or **Delete**.
-Archived notes move under `archive/` and can be moved back.
+Archived notes move into the vault's archive folder (`90-archive/` in a vault started with VIKI, `archive/` in others) and can be moved back.
 Deleting a note creates a recovery copy when there's room, restorable for 30 days while that copy lasts.
 Select **Save note** to write your change.
 If the note changed elsewhere first, saving stops, your draft stays, and the version on disk is shown beside it. Choose **Use this version** or **Keep my draft**, then save again.
 A note with invisible control characters can't be saved until you remove them; **Remove them** does it for you.
-The `bot-memory/` folder is read-only here; it holds notes Bots saved with Claude Code's auto memory, which Bots don't use. **Recovery** and **Memory** sit at the end of the page; Recovery opens by itself when a save or note operation did not finish.
+The `bot-memory/` folder is read-only here; it holds notes Bots saved with Claude Code's auto memory, which Bots don't use. **Recovery** and **Memory** sit at the end of the page; Recovery opens by itself when a save or note operation did not finish, and stays open until you close it.
 
 ## A protected vault
 A vault with the **Protected** policy is never written by the app directly.

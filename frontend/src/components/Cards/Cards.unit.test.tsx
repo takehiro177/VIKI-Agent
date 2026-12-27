@@ -232,8 +232,6 @@ test("an empty reason renders no .card-reason at all", () => {
   expect(container.querySelector(".card-reason")).toBeNull();
 });
 
-// --- text the request brought: hidden characters, line breaks, a box that scrolls -------------
-
 const at = (...points: number[]): string => String.fromCodePoint(...points);
 const HIDDEN_NOTE =
   "Hidden or text-reordering characters are in this text. Each is shown as its code, for example <U+202E>.";
@@ -394,6 +392,28 @@ test("a plan with no Details heading renders no disclosure at all", () => {
   expect(container.querySelector(".card-plan > .md")?.textContent).toContain("Just a plan body.");
 });
 
+test("a question card shows the preview an option carries, under that option", () => {
+  const data: QuestionAskedData = {
+    tool_use_id: "toolu_p",
+    questions: [
+      {
+        header: "Layout",
+        question: "Which layout?",
+        options: [
+          { label: "Two columns", description: "", preview: "+----+----+\n| a  | b  |" },
+          { label: "One column", description: "", preview: "" },
+        ],
+        multi_select: false,
+      },
+    ],
+  };
+  render(<QuestionCard data={data} onAnswer={vi.fn()} />);
+  const preview = screen.getByRole("figure", { name: "Preview of Two columns" });
+  expect(preview.textContent).toBe("+----+----+\n| a  | b  |");
+  expect(screen.getAllByRole("figure")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: /^Two columns/ }).textContent).not.toContain("+--");
+});
+
 test("a question card writes hidden characters out in its header, question, labels and descriptions, and still answers with the label as asked", () => {
   const onAnswer = vi.fn();
   const label = `Inbox${at(0x202e)}`;
@@ -424,8 +444,6 @@ test("a question card writes hidden characters out in its header, question, labe
   expect(JSON.stringify(onAnswer.mock.calls)).toContain(JSON.stringify(label));
   expect(JSON.stringify(onAnswer.mock.calls)).not.toContain("<U+202E>");
 });
-
-// --- stacked cards: a click that began on the card above ---------------------------------------
 
 test("the second click of a double-click never answers the card that moved up under the pointer", async () => {
   const respond = vi.fn(async () => "applied" as const);
@@ -1059,6 +1077,21 @@ test("a save failure leaves the card answerable and says nothing was saved", () 
   );
   fireEvent.click(allow);
   expect(respond).toHaveBeenCalledTimes(1);
+});
+
+test("an answer too long to save says so and leaves the card answerable", () => {
+  render(
+    <PermissionCard
+      data={permission()}
+      onRespond={vi.fn(async () => "applied" as const)}
+      onOpenUrl={vi.fn()}
+      approval={view({ phase: "refused", refusal: "too_large", receipt: null, choice: null })}
+    />,
+  );
+  expect((screen.getByText("Allow once") as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByRole("status").textContent).toContain(
+    "The answer is too long to save, so it was not sent to Claude Code. Shorten it, then send it again.",
+  );
 });
 
 test("a capacity refusal offers no working buttons and does not ask for a retry", () => {

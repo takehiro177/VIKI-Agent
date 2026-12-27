@@ -31,7 +31,8 @@ What lives here:
 - protocols `ModelPort`, `MissionHost`, `MissionSession`, `SeatHost`, `LookHost`, `CodeHost`,
   `CheckHost`, `CardStops`, `WorkerStops` and `InboxHost`; errors
   `ModelError` and `DecisionLoopError`;
-- pure helpers `canonical_json`, `sha256_hex`, `item_key`, `parse_settings` and `quiet_until`.
+- pure helpers `canonical_json`, `sha256_hex`, `item_key`, `within_cap`, `parse_settings` and
+  `quiet_until`.
 
 Pure: no I/O and no clock reads. It imports nothing else from the app, so any module, the
 settings registry included, can import it without a cycle.
@@ -43,7 +44,8 @@ import hashlib
 import json
 import unicodedata
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
@@ -54,14 +56,8 @@ from typing import Any, Protocol
 # (A, B) note pair, as opposed to tasks_ticked's single ref.
 CHANGES = ("note_link", "note_superseded", "tasks_ticked")
 PAIRED = ("note_link", "note_superseded")
-# The self-improvement candidate types: offer a new skill, suggest one of the user's own skills
-# for the chat in view, learn a source, call for a retro, tune Decision's own questions, and
-# propose vault upkeep (`CHANGES`).
 IMPROVE = ("skill_offer", "skill_suggest", "learn_source", "retro_due", "question_tune") + CHANGES
-# The Kanban card types: a card that needs the user, and a card that has gone stale.
 CARDS = ("card_needs_you", "card_stale")
-# The routine-seat types: a run waiting on the user, a seat working, a seat ready to start, and
-# a report on a start VIKI held back.
 SEATS = ("seat_waiting", "seat_working", "seat_start", "seat_report")
 # The Look types, things VIKI sees without a chat in view. The vault ones: a save or recovery that
 # has stopped or runs short, a memory whose cited note changed after its review, and the recorded
@@ -79,14 +75,12 @@ LOOK_MISSIONS = ("code_look",)
 # The second looks: VIKI offers to look again, in plan mode, at a chat's finished work. One per
 # trigger: `long_task_look` after a long task, `correction_look` after work the user corrected.
 SECOND_LOOKS = ("long_task_look", "correction_look")
-# The chat skill triggers that offer a second look, and the type each one offers.
 SECOND_LOOK_TYPES: Mapping[str, str] = {
     "correction": "correction_look",
     "long_session": "long_task_look",
 }
 # What a second look may find, in the order the learning view lists them.
 FINDING_KINDS = ("flaw", "approach", "missing")
-# The title a second look uses for a chat without one.
 UNTITLED_CHAT = "This chat"
 # The project plans: VIKI offers to plan in plan mode, for an active project with no recent change
 # (`stalled_project`) or for a project's overdue tasks (`overdue_tasks`).
@@ -128,7 +122,6 @@ CANDIDATES = (
     + INBOX_TRIAGE
     + IMPROVE
 )
-# The only types whose items may start a mission.
 MISSION_TYPES = ("tasks_due",)
 # The items asked about beside the titles of the accepted decisions, at most this many titles a
 # request; an answer about them counts from `DECISION_SURE`.
@@ -255,8 +248,6 @@ UNCERTAIN_SEND_WINDOW = timedelta(days=1)
 MAX_UNCERTAIN_SENDS = 5
 MCP_CONTEXT_SHARE = 0.1
 MAX_MCP_CONTEXT = 3
-# The code look: a folder's changes idle this long are worth a look, the reader looks at one
-# folder this often, and at most `MAX_CODE_LOOKS` folders are listed.
 CODE_LOOK_IDLE = timedelta(days=1)
 CODE_LOOK_EVERY = timedelta(minutes=30)
 MAX_CODE_LOOKS = 3
@@ -279,9 +270,6 @@ SECOND_LOOK_WINDOW = timedelta(days=30)
 SECOND_LOOK_ANSWERED = 10
 SECOND_LOOK_ACCEPT_ONE_IN = 4
 SECOND_LOOK_KIND_REJECTS = 5
-# The project plans: a project is stalled once nothing in it changed for `PROJECT_STALL`, a task
-# is worth checking once its due date passed `OVERDUE_CHECK_AFTER` ago, and at most
-# `MAX_PROJECT_PLANS` stalled projects are listed.
 PROJECT_STALL = timedelta(days=14)
 OVERDUE_CHECK_AFTER = timedelta(days=3)
 MAX_PROJECT_PLANS = 3
@@ -744,10 +732,14 @@ class _State(Protocol):
 
 class MissionSession(Protocol):
     """What a mission reaches of `SessionActor`. It has no way to answer a card, so a mission
-    cannot answer its chat's permission requests."""
+    cannot answer its chat's permission requests. `live` is false once the chat has let go of its
+    process."""
 
     @property
     def busy(self) -> bool: ...
+
+    @property
+    def live(self) -> bool: ...
 
     def subscribe(self, subscriber: Callable[[dict[str, Any]], None]) -> Callable[[], None]: ...
 
@@ -774,8 +766,9 @@ class MissionHost(Protocol):
 class SeatRoutine:
     """A vault routine as the seat planner sees it: `state` its stored state, `revision` its
     current revision, `tested_revision` the revision last tested (None when none was), `seat` the
-    seat name its revision claims (None when it claims none) and `stop_at_draft` whether its
-    revision stops at a draft."""
+    seat name its revision claims (None when it claims none), `stop_at_draft` whether its
+    revision stops at a draft and `bot_id` the Bot its runs belong to (None when no Bot has its
+    profile)."""
 
     routine_id: str
     state: str
@@ -783,6 +776,7 @@ class SeatRoutine:
     tested_revision: int | None
     seat: str | None
     stop_at_draft: bool
+    bot_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -882,9 +876,6 @@ class SeatHost(Protocol):
     async def stop(self, routine_id: str) -> bool: ...
 
     async def stop_all(self) -> int: ...
-
-
-# ---- the Look: what VIKI sees without a chat ---------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -1038,9 +1029,9 @@ class CodeHost(Protocol):
 
 
 class CardStops(Protocol):
-    """What Stop all reaches of the cards that start by themselves: `stop_auto` interrupts every
-    live run of a card the window started without the user's click and answers how many it
-    stopped. It runs on the event loop, and the caller treats a failure as logged, not raised."""
+    """What Stop all reaches of the cards that start by themselves: `stop_auto` stops every live
+    run of a card the window started without the user's click and answers how many it stopped. It
+    runs on the event loop, and the caller treats a failure as logged, not raised."""
 
     async def stop_auto(self) -> int: ...
 
@@ -1266,6 +1257,26 @@ def sha256_hex(text: str) -> str:
 def item_key(*parts: str) -> str:
     """An item's stable key: `sha256_hex` of `parts` joined by the unit separator."""
     return sha256_hex("\x1f".join(parts))
+
+
+def within_cap(
+    candidates: Iterable[Candidate], cap: int, settled: AbstractSet[str]
+) -> list[Candidate]:
+    """The first `cap` of `candidates`, in order, and among them every one whose key is in
+    `settled` (the user answered it, or VIKI's chat for it exists), which takes no place: it never
+    shows again, so it must not keep the next one out. Nor does a key that is already there."""
+    kept: list[Candidate] = []
+    keys: set[str] = set()
+    for candidate in candidates:
+        if candidate.item_key in keys:
+            continue
+        keys.add(candidate.item_key)
+        if candidate.item_key not in settled:
+            if cap <= 0:
+                continue
+            cap -= 1
+        kept.append(candidate)
+    return kept
 
 
 _CADENCES = ("change", "5m", "15m")

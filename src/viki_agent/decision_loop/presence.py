@@ -15,8 +15,11 @@ its own hold. The wider, per-window hold (rather than one global `TYPING_HOLD_S`
 because the client only posts `typing=True` once per keystroke burst and then again on its own
 heartbeat, not on every keystroke. `away` is not window-scoped: a report's `focused` holds off
 `away` for `AWAY_S`, counting from the report itself and surviving every window's drop, since the
-hold is unrelated to how long a quiet window takes to be dropped. `page` is a single latest-known
-value for the same reason: it describes the app, not a particular window. `seen_at` answers when
+hold is unrelated to how long a quiet window takes to be dropped. The chosen chat and note are
+those of the window whose focus, chat or note changed last, so a heartbeat alone moves nothing.
+`page` is that window's too, except its counts of cards and runs: a window counts only the chats it
+has opened, so the largest count of any live window is taken. The last page stays known after every
+window is dropped. `seen_at` answers when
 a focused window last reported a chat, or last reported it before that window's next report
 named another chat or lost focus (the chat was in view until then), on the same `monotonic`
 clock, for at most `MAX_SEEN` chats, the least recently seen dropped first.
@@ -26,13 +29,13 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from viki_agent.decision_loop.contracts import AWAY_S, TYPING_HOLD_S, PageFacts, Presence
 
 WINDOW_TIMEOUT_S = 60  # a window with no report for this long is dropped
 MAX_WINDOWS = 16  # the most windows tracked at once; a new one evicts the stalest over this
-MAX_OPENED = 16  # opened_since() never keeps or answers more than this many entries
+MAX_OPENED = 16
 MAX_SEEN = 64  # seen_at() keeps at most this many chats, the least recently seen dropped first
 PRESENCE_HEARTBEAT_S = 15  # the client's presence heartbeat cadence (usePresence.ts HEARTBEAT_MS)
 TYPING_WINDOW_HOLD_S = PRESENCE_HEARTBEAT_S + TYPING_HOLD_S  # one missed heartbeat plus the hold
@@ -45,6 +48,7 @@ class _Window:
     """One window's last report, plus the bookkeeping `PresenceTracker` needs."""
 
     seq: int
+    moved: int  # the `seq` of the report that last changed its focus, chat or note
     last_seen: float
     focused: bool
     chat_id: str | None
@@ -53,6 +57,7 @@ class _Window:
     launcher_open: bool
     typing_until: float | None  # None once this window reports typing=False; set fresh on each
     # typing=True report to now + TYPING_WINDOW_HOLD_S, never carried over from an older report
+    page: PageFacts | None  # the last one it sent; a report without one keeps it
 
 
 class PresenceTracker:
@@ -85,9 +90,12 @@ class PresenceTracker:
         seq = self._seq
         if presence.focused:
             self._last_focused_at = now
-        if presence.page is not None:
-            self._page = presence.page
         old = self._windows.get(window)
+        still = old is not None and (old.focused, old.chat_id, old.note_ref) == (
+            presence.focused,
+            presence.chat_id,
+            presence.note_ref,
+        )
         if (
             old is not None
             and old.focused
@@ -102,6 +110,7 @@ class PresenceTracker:
             del self._windows[stalest]
         self._windows[window] = _Window(
             seq=seq,
+            moved=old.moved if old is not None and still else seq,
             last_seen=now,
             focused=presence.focused,
             chat_id=presence.chat_id,
@@ -109,9 +118,11 @@ class PresenceTracker:
             note_ref=presence.note_ref,
             launcher_open=presence.launcher_open,
             typing_until=now + TYPING_WINDOW_HOLD_S if presence.typing else None,
+            page=presence.page or (old.page if old is not None else None),
         )
         self._record_opened()
         after = self._merge(now)
+        self._page = after.page
         return (
             before.focused != after.focused
             or before.typing != after.typing
@@ -123,10 +134,11 @@ class PresenceTracker:
 
     def current(self) -> Presence:
         """The merged presence: focused if any window is, that focused window's chat and note
-        (else the most recently reported window's), typing if any live window is within
+        (else those of the window that changed last), typing if any live window is within
         `TYPING_WINDOW_HOLD_S` of its own last `typing=True` report and has not since reported
         `typing=False`, away without a focused report for `AWAY_S` (true before the first
-        report), launcher open if any window has it open, and the latest page facts reported."""
+        report), launcher open if any window has it open, and that window's page facts with the
+        largest counts any window reports."""
         now = self._monotonic()
         self._prune(now)
         return self._merge(now)
@@ -166,7 +178,7 @@ class PresenceTracker:
         pool = focused_windows or windows
         chat_id = chat_title = note_ref = None
         if pool:
-            source = max(pool, key=lambda win: win.seq)
+            source = max(pool, key=lambda win: win.moved)
             chat_id, chat_title, note_ref = source.chat_id, source.chat_title, source.note_ref
         return Presence(
             focused=bool(focused_windows),
@@ -176,7 +188,19 @@ class PresenceTracker:
             chat_title=chat_title,
             note_ref=note_ref,
             launcher_open=any(win.launcher_open for win in windows),
-            page=self._page,
+            page=self._merged_page(windows, pool),
+        )
+
+    def _merged_page(self, windows: list[_Window], pool: list[_Window]) -> PageFacts | None:
+        pages = [win.page for win in windows if win.page is not None]
+        if not pages:
+            return self._page
+        source = max(pool, key=lambda win: win.moved)
+        return replace(
+            source.page or pages[-1],
+            native_waiting=max(page.native_waiting for page in pages),
+            runs_working=max(page.runs_working for page in pages),
+            runs_review=max(page.runs_review for page in pages),
         )
 
     def _record_opened(self) -> None:
@@ -184,7 +208,7 @@ class PresenceTracker:
         tell the engine. Losing focus clears the tracked chat and note (not logged), so focus
         returning to the same one later is logged again."""
         focused = self._focused_windows()
-        source = max(focused, key=lambda win: win.seq) if focused else None
+        source = max(focused, key=lambda win: win.moved) if focused else None
         new_chat = source.chat_id if source else None
         new_note = source.note_ref if source else None
         if new_chat is not None and new_chat != self._focused_chat_id:

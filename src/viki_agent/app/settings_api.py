@@ -18,10 +18,15 @@ from starlette.routing import Route
 from viki_agent.api_json import failure as _failure
 from viki_agent.api_json import json_response as _json
 from viki_agent.api_json import unique_object as _unique
-from viki_agent.app.settings import SettingsConflict, SettingsError, SettingsService, to_view
+from viki_agent.app.settings import (
+    MAX_DOCUMENT_BYTES,
+    SettingsConflict,
+    SettingsError,
+    SettingsService,
+    to_view,
+)
 
 MAX_SETTINGS_REQUESTS = 4
-MAX_SETTINGS_BODY_BYTES = 16 << 10
 SETTINGS_BODY_TIMEOUT_S = 5.0
 
 logger = logging.getLogger(__name__)
@@ -134,13 +139,13 @@ def settings_routes(
         if length is not None:
             if not length.isascii() or not length.isdecimal() or len(length) > 10:
                 return _failure("invalid_body", "The request was malformed.", 400)
-            if int(length) > MAX_SETTINGS_BODY_BYTES:
+            if int(length) > MAX_DOCUMENT_BYTES:
                 return _failure("too_large", "The request is too large.", 413)
         body = bytearray()
         try:
             with anyio.fail_after(SETTINGS_BODY_TIMEOUT_S):
                 async for chunk in request.stream():
-                    if len(chunk) > MAX_SETTINGS_BODY_BYTES - len(body):
+                    if len(chunk) > MAX_DOCUMENT_BYTES - len(body):
                         return _failure("too_large", "The request is too large.", 413)
                     body.extend(chunk)
         except TimeoutError:

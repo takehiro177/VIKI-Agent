@@ -42,12 +42,30 @@ def test_folder_name_and_suggestion_are_bounded(tmp_path: Path) -> None:
     assert folder_name("ábc") == "ábc"  # NFC
     assert folder_name("bad:name/with\\slashes") == "badnamewithslashes"
     assert folder_name("trailing dot.") == "trailing dot"
+    assert folder_name("家計\u3000メモ\t2026") == "家計 メモ 2026"
     for refused in ("", "   ", ".", "\x01\x02", "COM1", "x" * 65, "..."):
         with pytest.raises(WorkspaceError) as failure:
             folder_name(refused)
         assert failure.value.code == "invalid_name", refused
     parent, folder = suggested_destination(tmp_path / "home", "My Vault")
     assert parent == tmp_path / "home" / "VIKI" / "Vaults" and folder == "My Vault"
+
+
+@pytest.mark.parametrize(
+    ("name", "folder", "field"),
+    [
+        ("Notes", "aux", "folder"),
+        ("Notes", "x" * 65, "folder"),
+        ("x" * 65, None, "folder"),
+        ("   ", None, None),
+    ],
+)
+def test_a_refused_folder_name_is_not_blamed_on_the_vault_name(
+    tmp_path: Path, name: str, folder: str | None, field: str | None
+) -> None:
+    with pytest.raises(WorkspaceError) as refused:
+        bootstrap_at(tmp_path).create(COMMAND, name, None, folder, "en", False)
+    assert (refused.value.code, refused.value.extra.get("field")) == ("invalid_name", field)
 
 
 def test_create_writes_only_the_welcome_note_and_manifest(tmp_path: Path) -> None:
@@ -67,7 +85,6 @@ def test_create_writes_only_the_welcome_note_and_manifest(tmp_path: Path) -> Non
         "complete",
     )
     assert workspace.source == "created" and workspace.portable_id is not None
-    # Creation installs no hooks and copies no instruction file.
     assert not (destination / ".claude").exists() and not (destination / "CLAUDE.md").exists()
     assert service.get(workspace.workspace_id).root.physical_id == workspace.root.physical_id
 
@@ -307,7 +324,6 @@ def test_cancel_removes_only_app_created_files(
     assert pending is not None
     destination = Path(pending.root.display)
 
-    # Unchanged, the app's own welcome note goes and the folder stays.
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
     assert list(destination.iterdir()) == []  # the folder stays; only our files went
     assert service_at(tmp_path, store).list() == []
@@ -462,7 +478,7 @@ def test_cancel_leaves_a_manifest_this_bootstrap_never_wrote(
     (destination / ".viki" / "vault.json").write_text('{"schema": 1}', encoding="utf-8")
     before = snapshot(destination)
     bootstrap.cancel(OTHER_COMMAND, pending.workspace_id)
-    assert snapshot(destination) == before  # kept: the reservation goes, the files stay
+    assert snapshot(destination) == before
     assert service.by_command(COMMAND) is None
 
 
@@ -488,7 +504,7 @@ def test_a_link_at_the_destination_leaf_is_refused(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceError) as refused:
         bootstrap.create(COMMAND, "Notes", None, None, "en", True)
     assert refused.value.code == "unsafe_path"
-    assert list(inside.iterdir()) == []  # nothing was written through the link
+    assert list(inside.iterdir()) == []
     assert [row.workspace_id for row in service.list()] == [protected.workspace_id]
     assert service.by_command(COMMAND) is None
 

@@ -3,11 +3,10 @@
  * until an explicit recovery status refresh shows the operation/ref has cleared. A `conflict`
  * leaves no lock: the server discards its stage and journal row, and the client re-reads the
  * note instead of blocking it. The exception is a `conflict` with `cleanup_pending: true` (a
- * collision after `prepared`, step 6): its row stays, so it locks exactly as `recovery_required`
- * does. A `publication_busy` answer also locks the ref, with `operationId: null`,
- * since it names no operation to poll. Held here, in a module-level store keyed by
- * `${workspaceId}\0${ref.toLowerCase()}`, so the lock survives VaultBrowser unmount and remount
- * (switching views) and the ref stays scoped to its workspace.
+ * collision after `prepared`): its row stays, so it locks exactly as `recovery_required`
+ * does. A `publication_busy` answer leaves no lock: the next save may get through. Held here, in a
+ * module-level store keyed by `${workspaceId}\0${ref.toLowerCase()}`, so the lock survives
+ * VaultBrowser unmount and remount (switching views) and the ref stays scoped to its workspace.
  */
 import { useCallback, useSyncExternalStore } from "react";
 
