@@ -33,11 +33,13 @@ from tests.workspace_code.test_storage_server import (
 from viki_agent import server
 from viki_agent.automation.kanban import KANBAN_FOLDER
 from viki_agent.code import card_line_api
+from viki_agent.code.card_landing import OWNER_RELEASES
 from viki_agent.code.card_line import CardLine
 from viki_agent.code.card_publish import Published
 from viki_agent.code.code_files import CodeError
 from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.messaging.card_runs import LANDING_STATES
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionManager
@@ -73,6 +75,7 @@ def _bodies() -> dict[str, dict[str, Any]]:
             "head_oid": OID,
             "title": "Fix login",
         },
+        "let-it-land": {"run_id": str(uuid.uuid4()), "head_oid": OID, "reason": "github"},
         "release": {"ref": REF},
         "check": {"cards": [{"ref": REF, "bot_id": str(uuid.uuid4()), "auto": False}]},
         "unclaim": {"ref": REF, "session_id": str(uuid.uuid4())},
@@ -353,8 +356,16 @@ def test_the_ops_route_claims_with_201_and_refuses_with_fixed_words(
 
     class Recorded(CardLine):
         async def hand_to_ops(
-            self, vault_id: str, ref: str, bot_id: str, session_id: str, ops_key: str
+            self,
+            vault_id: str,
+            ref: str,
+            bot_id: str,
+            session_id: str,
+            ops_key: str,
+            *,
+            chief: bool = False,
         ) -> dict[str, str]:
+            assert not chief
             calls.append((vault_id, ref, bot_id, session_id, ops_key))
             if (code := refusals.get(ops_key[0])) is not None:
                 raise CodeError(code)
@@ -633,6 +644,39 @@ def test_an_automatic_starts_refusals_answer_409_with_fixed_words(code: str, mes
     assert json.loads(bytes(reply.body)) == {"error": {"code": code, "message": message}}
 
 
+def test_let_it_land_takes_every_hold_the_owner_may_release_and_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def release_hold(_self: Any, *args: str) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(server.CardPublish, "release_hold", release_hold)
+    built = _build(_folders(tmp_path))
+    body = _bodies()["let-it-land"]
+    with running(built) as client:
+        vault_id = _vault_id(built)
+
+        def post(reason: object) -> Any:
+            url = _url(vault_id, "let-it-land")
+            return client.post(url, headers=WINDOW, json={**body, "reason": reason})
+
+        released = [post(reason) for reason in OWNER_RELEASES]
+        others = [*(set(LANDING_STATES) - set(OWNER_RELEASES)), "", "GitHub", None, ["github"]]
+        refused = [post(reason) for reason in others]
+    assert {"github", "dependency", "private_text", "merge_refused", "no_checks"} == set(
+        OWNER_RELEASES
+    )
+    for reply in released:
+        assert (reply.status_code, reply.json()) == (200, {"released": True})
+    for reply in refused:
+        _refused(reply, 400, "invalid_body")
+    assert calls == [
+        (vault_id, body["run_id"], body["head_oid"], reason) for reason in OWNER_RELEASES
+    ]
+
+
 def test_publish_takes_auto_only_as_exactly_true(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -643,6 +687,9 @@ def test_publish_takes_auto_only_as_exactly_true(
 
     class Recorded:
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        def stop(self) -> None:
             pass
 
         def published_cards(self) -> frozenset[tuple[str, str]]:
@@ -714,7 +761,7 @@ def _plain_card_app(tmp_path: Path) -> tuple[Built, str]:
 def test_a_chat_created_bots_first_vault_card_waits_for_the_owners_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self, *_: False)
+    monkeypatch.setattr(DecisionLoopEngine, "starts_held", lambda self, *_, **__: False)
     monkeypatch.setattr(ProfileLaunchService, "launch_check", lambda *args, **kwargs: None)
     built, vault_id = _plain_card_app(tmp_path)
     profile_id = str(uuid.uuid4())
@@ -949,6 +996,9 @@ def test_shutdown_waits_for_a_publish_that_is_still_running(
 
     class Blocking:
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        def stop(self) -> None:
             pass
 
         def published_cards(self) -> frozenset[tuple[str, str]]:

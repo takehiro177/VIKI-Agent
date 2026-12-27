@@ -153,7 +153,7 @@ class Copies:
                         "enabled": True,
                     }
                     for ((bot_id, profile_id), session_id), key in zip(
-                        members, ("chief", "checker", "ops"), strict=False
+                        members, ("chief", "verifier", "ops"), strict=False
                     )
                 ],
                 "messages": [],
@@ -242,9 +242,9 @@ async def test_no_first_send_makes_a_copy(copies: Copies, case: str) -> None:
     origin = case if case in {"unknown", "routine"} else "interactive"
     session_id = copies.prepare(copies.chat if case == "main_chat" else None, origin=origin)
     if case == "bot_thread":
-        checker = copies.other_bot(copies.folder)
-        second = copies.prepare(bot=checker)
-        copies.thread([((copies.bot_id, copies.pid), session_id), (checker, second)])
+        verifier = copies.other_bot(copies.folder)
+        second = copies.prepare(bot=verifier)
+        copies.thread([((copies.bot_id, copies.pid), session_id), (verifier, second)])
         assert await copies.resolve(second) is None
     elif case == "never_granted":
         copies.grant(copies.bot_id, None)

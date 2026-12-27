@@ -437,7 +437,11 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
       projects: [{ workspace_id: "11111111-1111-4111-8111-111111111111", slug: "app" }],
       scheduler: { state: "running", attended: true, paused: false },
     })
-    .mockRejectedValueOnce(new Error("boom"));
+    .mockRejectedValueOnce(new Error("boom"))
+    .mockResolvedValue({
+      bots: [],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
   const { result } = setup({ api: { entries, metadata }, botsApi: { list } });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -453,9 +457,16 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
   expect(list).toHaveBeenCalledTimes(2);
   expect(result.current.bots).toEqual([botA]); // kept, not cleared, on the failed read
   expect(result.current.projects).toEqual(projectsMap);
+  expect(result.current.botsRead).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
+  });
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(result.current.botsRead).toBe(true);
+  expect(result.current.bots).toEqual([]);
 });
 
-it("botsRead is false until a Bots list read resolves, true after, and unchanged by a rejection", async () => {
+it("botsRead is false until a Bots list read resolves, true after, and false again after a rejection", async () => {
   const entries = vi.fn<VaultApi["entries"]>().mockResolvedValue(listingOf([]));
   const metadata = vi.fn<NonNullable<VaultApi["metadata"]>>().mockResolvedValue(batchOf([]));
   const first = deferred<Awaited<ReturnType<BotsApi["list"]>>>();
@@ -478,7 +489,7 @@ it("botsRead is false until a Bots list read resolves, true after, and unchanged
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(list).toHaveBeenCalledTimes(2);
-  expect(result.current.botsRead).toBe(true);
+  expect(result.current.botsRead).toBe(false);
 });
 
 it("botsRead stays false after a rejected first read and without a botsApi", async () => {
@@ -599,7 +610,7 @@ it("re-reads a Needs-you card's note every pass even when its listed time is unc
   expect(result.current.state).toMatchObject({ phase: "ready" });
 });
 
-it("drops a card's body once it moves outside the body set (e.g. to done)", async () => {
+it("drops a card's body once it moves outside the body set (e.g. to cancelled)", async () => {
   const ref = "kanban/w.md";
   let status = "working";
   const entries = vi
@@ -616,7 +627,7 @@ it("drops a card's body once it moves outside the body set (e.g. to done)", asyn
   if (result.current.state.phase !== "ready") throw new Error("expected ready");
   expect(result.current.state.bodies.has(ref)).toBe(true);
 
-  status = "done";
+  status = "cancelled";
   act(() => result.current.request());
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -1040,7 +1051,9 @@ it("reads the archived cards a body waits on with one metadata call and holds re
   const done = result.current.state;
   if (done.phase !== "ready") throw new Error("expected ready");
   expect(done.reading).toBe(false);
-  expect([...done.archive]).toEqual([["Old card", { ref: ARCHIVED, status: "done" }]]);
+  expect([...done.archive]).toMatchObject([
+    ["Old card", { ref: ARCHIVED, status: "done", read: { source: expect.any(String) } }],
+  ]);
   const archiveCalls = api.metadata.mock.calls.filter(([, asked]) =>
     asked.some((ref) => ref.startsWith("90-archive/")),
   );
@@ -1082,7 +1095,10 @@ it("matches an archived wait by its trimmed name and reads the original ref", as
   });
   const done = result.current.state;
   if (done.phase !== "ready") throw new Error("expected ready");
-  expect([...done.archive]).toEqual([["Old card", { ref, status: "done" }]]);
+  // A done card's body is read too: its proof or closing line is what ends the wait.
+  expect([...done.archive]).toEqual([
+    ["Old card", { ref, status: "done", read: expect.anything() }],
+  ]);
 });
 
 it.each([true, false])(

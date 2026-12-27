@@ -34,6 +34,7 @@ EXPECTED = frozenset(
         "bots.codex",
         "bots.codex_models",
         "bots.max_tasks",
+        "bots.daily_runs",
         "bots.auto_reflect",
         "bots.auto_dream",
         "bots.auto_projects",

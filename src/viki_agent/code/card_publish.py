@@ -26,50 +26,41 @@ nothing (`push_unknown`). A retry pushes again, which changes nothing once the r
 commit, and creates. The push leaves the remote-tracking branch at the commit, whatever the
 remote's fetch refspec names, so the not-pushed check needs no fetch.
 
-Both kinds run one at a time per card: a second publish of a card while one is past the pins is
-`pr_busy`. A success marks the card's noted check `published`.
+The owner's Publish of a card with a proof record needs that proof, with or without a landing
+policy or a proof command. Its newest check must be the server's completed PROVEN for this exact
+card, copy, criteria and commit (`not_proven`; `proof_moved` for another commit), neither
+published nor merged before (`auto_done`). The card itself must still agree: changed at or after
+the check started, with the same Done when items (`predicate_changed`) and handoffs, and a Check
+section that still ends in the full PROVEN report. This is read before the push, again right
+before it and again right before the draft is made. A card from before the proof records needs
+only the owner's confirm. The record is bound at claim and survives restart. A turn that ends
+well, or a verdict typed on the card, grants nothing.
 
-An automatic publish (`auto`, the window's own after a passed check, with no confirm) is pinned
-further, each a fixed code. After the live-session check: the injected `auto_gate` with the card's
-folder (`auto_off` when unwired, else its own `auto_off` or `auto_held`). Then the check noted
-for the card (`note_check`, in memory: an app restart remembers none) must be of this worktree
-and branch and have run a turn whose `turn.done` status is `success` (`observe`), and the card's
-newest run by row order, a clock-free
-order, must be that check, ended, with no live run of the card. The card must have changed at or
-after the check started and its Check section must end in a PASS (`auto_unchecked`). A check whose
-work was published before, by either kind, is `auto_done`; a commit other than the one noted at
-the check's claim is `auto_moved`. After `stale_review`: the paths `git diff --name-only -z
---no-renames --no-ext-diff --no-textconv <base>...<head>` names, so a file renamed out of
-`.github/` names both sides, must hold none under `.github/` in any letter case and none
-`code_files.is_private` matches, and the diff must answer (`auto_ci`); every
-`.github/workflows/*.yml|*.yaml` entry (names in any letter case) of the head's tree and of the
-base's tree must be a blob, read from Git's objects and never from disk, that
-`workflow_triggers.safe_triggers` says can't fire on a branch push or a pull request (`auto_ci`
-for any other answer, entry or failed read); and no commit new to the base may be on another
-local branch (`git rev-list --count <head> ^<base>` equal with `--not --exclude=<branch>
---branches` added, else `auto_foreign`). Every one of those reads, and the `merge-base` after
-them, runs with `--no-replace-objects`, so a replace ref can't show the decision other objects
-than the ones `git push` sends. Then the remote's base (`ls-remote`) must still be the base read,
-the last fetched copy (`auto_ci` when it moved or is gone; `unavailable` when it can't be asked).
-Before the push, a branch with any pull request, open, closed or merged, is `auto_done`
-(`PullActions.refuse_any_pull`). An automatic success joins `published_cards`.
+One publish or landing runs per card at a time: a second publish is `pr_busy`, and a card the
+server is landing, or has begun to land, is `card_landing`.
+
+The window cannot start an automatic landing. Where the server has a landing policy, the older
+automatic draft route is off (`auto_off`). In a standalone publisher it needs the same proof, under
+the codes `auto_unchecked` and `auto_moved`, which leave the card to the owner's Publish.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import threading
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from viki_agent.automation.card_body import parse_card_body
 from viki_agent.automation.kanban import CodeCard, card_key, code_card
-from viki_agent.automation.routines import parse_stamp
+from viki_agent.automation.routines import stamp
+from viki_agent.code.card_landing import LANDING, CardLanding, ProvenCheck
 from viki_agent.code.code_checkout import admit, checkout
 from viki_agent.code.code_files import CodeError, is_private
 from viki_agent.code.code_git import CodeGit
@@ -77,7 +68,8 @@ from viki_agent.code.code_health import sync_base
 from viki_agent.code.code_integration import CodeIntegration
 from viki_agent.code.code_remote import remote_oid, select_remote
 from viki_agent.code.pr_actions import PullActions, exact_title
-from viki_agent.code.workflow_triggers import safe_triggers
+from viki_agent.code.proof_command import LandingPolicy as LandingPolicy
+from viki_agent.code.workflow_triggers import safe_triggers, starts_elsewhere
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore, StateError, WorktreeRow
 from viki_agent.vaults.vault import VaultError, VaultService
@@ -87,31 +79,9 @@ _LOGGER = logging.getLogger(__name__)
 
 BOT_BRANCH = re.compile(r"viki/bot-\d{8}-[0-9a-f]{6}")
 _OID = re.compile(r"[0-9a-f]{40}")
-MAX_CHECKS_REMEMBERED = 64
 MAX_AUTO_PUBLISHED = 64
 _WORKFLOW_DIRS = (".github", "workflows")
 _WORKFLOW_SUFFIXES = (".yml", ".yaml")
-# The card's newest run by row order, and whether any run of the card is live: one statement,
-# so one snapshot.
-_NEWEST_RUN = (
-    "SELECT run_id, kind, state, EXISTS(SELECT 1 FROM card_runs WHERE workspace_id=?1 AND "
-    "card_key=?2 AND state='live'), ref, started_at FROM card_runs "
-    "WHERE workspace_id=?1 AND card_key=?2 "
-    "ORDER BY rowid DESC LIMIT 1"
-)
-
-
-@dataclass(frozen=True)
-class CheckStart:
-    """A card's check as noted at its claim: the copy's HEAD and branch then."""
-
-    run_id: str
-    session_id: str
-    worktree_id: str
-    branch: str
-    head_oid: str
-    published: bool = False
-    turned: bool = False
 
 
 @dataclass(frozen=True)
@@ -148,6 +118,8 @@ class CardPublish:
         area: Path,
         live: Callable[[str], bool],
         auto_gate: Callable[[str, str], None] | None = None,
+        landing_policy: Callable[[str, str], LandingPolicy] | None = None,
+        now: Callable[[], str] = lambda: stamp(datetime.now(UTC)),
     ) -> None:
         self._store = store
         self._git = git
@@ -158,59 +130,108 @@ class CardPublish:
         self._area = area
         self._live = live
         self._auto_gate = auto_gate
-        # By (vault id, card key), oldest first. Written by `note_check` in the claim's worker
-        # thread, read and marked on the loop: under `_lock`.
-        self._checks: dict[tuple[str, str], CheckStart] = {}
-        self._auto_published: dict[tuple[str, str], None] = {}  # oldest first, under `_lock`
+        self._auto_published: dict[tuple[str, str], None] = {}
         self._lock = threading.Lock()
         self._publishing: set[tuple[str, str]] = set()  # on the loop only
+        self.stopping = threading.Event()  # set once, when the app closes
+        self._landing = CardLanding(self, landing_policy, now)
 
     def note_check(self, vault_id: str, ref: str, run_id: str, session_id: str) -> None:
-        """Note the card's check `run_id` just claimed for `session_id`: its bound copy's HEAD
-        and branch now. It replaces the card's earlier record and drops its published-by-itself
-        mark; any failure drops the record instead. Logs instead of raising."""
-        card: tuple[str, str] | None = None
+        """Bind once, after the live claim and before the Verifier session can start."""
+        card = (vault_id, card_key(vault_id, ref))
         try:
-            card = (vault_id, card_key(vault_id, ref))
-            record = self._check_start(card, run_id, session_id)
+            worktree_id, head, base = self._check_start(*card)
+            with self._store._connection(write=True) as connection:
+                connection.execute(
+                    "UPDATE card_runs SET check_worktree_id=?, head_oid=?, base_oid=?, "
+                    "landing_project=(SELECT workspace_id FROM bot_code_copies "
+                    "WHERE worktree_id=?) "
+                    "WHERE workspace_id=? AND card_key=? AND run_id=? AND session_id=? "
+                    "AND kind='check' AND state='live' AND head_oid IS NULL",
+                    (worktree_id, head, base, worktree_id, *card, run_id, session_id),
+                )
+            with self._lock:
+                self._auto_published.pop(card, None)
         except Exception as exc:
             _LOGGER.warning("card check head not noted: %s", type(exc).__name__)
-            if card is not None:
-                with self._lock:
-                    self._checks.pop(card, None)
-            return
-        with self._lock:
-            self._checks.pop(card, None)
-            self._checks[card] = record
-            while len(self._checks) > MAX_CHECKS_REMEMBERED:
-                del self._checks[next(iter(self._checks))]
-            self._auto_published.pop(card, None)
 
-    def _check_start(self, card: tuple[str, str], run_id: str, session_id: str) -> CheckStart:
-        copy = self._store.card_copy(*card)
+    def check_head(self, vault_id: str, ref: str) -> str | None:
+        """At capture, an unavailable or changed checkout cannot yield a passing verdict."""
+        try:
+            return self._check_start(vault_id, card_key(vault_id, ref))[1]
+        except CodeError, StateError:
+            return None
+
+    def _check_start(self, vault_id: str, key: str) -> tuple[str, str, str | None]:
+        copy = self._store.card_copy(vault_id, key)
         if copy is None or copy["state"] != "bound":
             raise CodeError("not_card_worktree")
         row = self._store.get_worktree(copy["worktree_id"])
-        if row is None or row["state"] != "ready" or row["workspace_id"] != copy["workspace_id"]:
+        if (
+            row is None
+            or row["state"] != "ready"
+            or row["workspace_id"] != copy["workspace_id"]
+            or row["path"] != str(self._area / row["worktree_id"])
+        ):
             raise CodeError("not_card_worktree")
-        work = checkout(self._store, self._git, row["workspace_id"], row["worktree_id"])
-        if work.branch is None:
-            raise CodeError("stale_review")
-        return CheckStart(run_id, session_id, row["worktree_id"], work.branch, work.head_oid)
+        with self._git.original_objects(), self._git.scope():
+            work = checkout(self._store, self._git, row["workspace_id"], row["worktree_id"])
+            if work.branch != row["branch"] or not BOT_BRANCH.fullmatch(row["branch"]):
+                raise CodeError("stale_review")
+            # The Verifier reads this checkout, but GitHub receives only the commit.
+            # Refuse staged, working-tree and new files both before and after review.
+            if self._git.output(
+                work.root, "status", "--porcelain=v1", "-z", "--untracked-files=normal"
+            ):
+                raise CodeError("dirty_worktree")
+            # Sparse or assume-unchanged entries can hide edits. Status deliberately
+            # avoids entering submodules, whose files the parent commit cannot prove.
+            entries = self._git.output(work.root, "ls-files", "-v", "--stage", "-z")
+            if any(
+                entry and (not entry.startswith("H ") or entry.startswith("H 160000 "))
+                for entry in entries.split("\0")
+            ):
+                raise CodeError("dirty_worktree")
+            if self._git.head(work.root) != work.head_oid:
+                raise CodeError("stale_review")
+            base = sync_base(self._git, work.folder)
+        return row["worktree_id"], work.head_oid, base.oid if base is not None else None
 
-    def observe(self, session_id: str, envelope: Mapping[str, Any]) -> None:
-        """The session observer's envelope, on the loop: a noted check's first `turn.done` whose
-        status is `success` marks it `turned` (an `error` or `cancelled` one ran no check)."""
-        if envelope.get("type") != "turn.done":
-            return
-        data = envelope.get("data")
-        if not isinstance(data, Mapping) or data.get("status") != "success":
-            return
-        with self._lock:
-            for card, record in self._checks.items():
-                if record.session_id == session_id and not record.turned:
-                    self._checks[card] = replace(record, turned=True)
-                    return
+    def pending(self, vault_id: str) -> list[str]:
+        return self._landing.pending(vault_id)
+
+    async def land(self, run_id: str) -> str:
+        with self._git.original_objects():
+            return await self._landing.land(run_id)
+
+    def stop(self) -> None:
+        """The app is closing: end a running proof command and admit no further step."""
+        self.stopping.set()
+
+    def merged(self, vault_id: str) -> list[str]:
+        return self._landing.merged(vault_id)
+
+    def closing(self, run_id: str) -> tuple[str, tuple[str, str, int] | None]:
+        return self._landing.closing(run_id)
+
+    def end_closing(self, run_id: str) -> None:
+        self._landing.end_closing(run_id)
+
+    def merged_number(self, run_id: str) -> int | None:
+        return self._landing.merged_number(run_id)
+
+    def to_finish(self, vault_id: str) -> list[tuple[str, str, int]]:
+        return self._landing.to_finish(vault_id)
+
+    def can_finish(
+        self, vault_id: str, run_id: str, ref: str, number: int, *, accepted: bool = False
+    ) -> bool:
+        return (run_id, ref, number) in self._landing.to_finish(
+            vault_id, only=run_id, accepted=accepted
+        )
+
+    def release_hold(self, vault_id: str, run_id: str, head_oid: str, reason: str) -> None:
+        self._landing.release_hold(vault_id, run_id, head_oid, reason)
 
     def published_cards(self) -> frozenset[tuple[str, str]]:
         """The (vault id, card key) of every card remembered as published by itself."""
@@ -242,21 +263,32 @@ class CardPublish:
             raise CodeError("card_busy")
         workspace_id = row["workspace_id"]
         card = (vault_id, card_key(vault_id, ref))
-        noted: CheckStart | None = None
         if auto:
             gate = self._auto_gate
-            if gate is None:
+            if gate is None or self._landing.configured:
                 raise CodeError("auto_off")
             await asyncio.to_thread(gate, workspace_id, bot_id)
-            noted = await asyncio.to_thread(self._checked, card, worktree_id, branch, head_oid)
+
+        def proven() -> ProvenCheck | None:
+            if not auto and not self._recorded(card):
+                return None  # from before the proof records: the owner's confirm decides
+            return self._checked(card, ref, worktree_id, head_oid, auto=auto)
+
+        noted = await asyncio.to_thread(proven)
         remote = await asyncio.to_thread(
             self._tree, row, policy_revision, root_physical_id, branch, base, head_oid, auto=auto
         )
         if card in self._publishing:
-            raise CodeError("pr_busy")
-        if noted is not None:
-            self._still_noted(card, noted)  # a publish that ended meanwhile marked it
+            raise CodeError("card_landing" if card in self._landing.cards else "pr_busy")
         self._publishing.add(card)
+
+        def still_proven() -> None:
+            """Landing and publishing share the hold above, so what changed is the card."""
+            self._require_idle(card)
+            now = proven()
+            if (now and now.run_id) != (noted and noted.run_id):
+                raise CodeError("auto_unchecked" if auto else "not_proven")
+
         try:
             # A push onto a branch with an open pull request would move it unconfirmed; one
             # that ever had a pull request is the owner's to publish again.
@@ -264,6 +296,7 @@ class CardPublish:
                 await self._actions.refuse_any_pull(workspace_id, worktree_id, head_oid)
             else:
                 await self._actions.refuse_open_pull(workspace_id, worktree_id, head_oid)
+            await asyncio.to_thread(still_proven)
             pushed = await self._integration.push(
                 workspace_id, policy_revision, root_physical_id, remote, branch, head_oid
             )
@@ -276,64 +309,72 @@ class CardPublish:
                 head_oid,
                 title,
                 base,
-                before_create=lambda: self._require_idle(card),
+                before_create=still_proven,
             )
-            self._mark_published(card, auto=auto)
+            await asyncio.to_thread(
+                self._mark_published, card, noted, created.number, workspace_id, auto=auto
+            )
         finally:
             self._publishing.discard(card)
         return Published(head_oid, created.number, created.url)
 
-    def _checked(
-        self, card: tuple[str, str], worktree_id: str, branch: str, head_oid: str
-    ) -> CheckStart:
-        """The card's noted check, of this worktree and branch, that ran a turn and is the
-        card's newest run, ended, with none of the card's runs live; not published; at
-        `head_oid`."""
-        with self._lock:
-            noted = self._checks.get(card)
-        if (
-            noted is None
-            or noted.worktree_id != worktree_id
-            or noted.branch != branch
-            or not noted.turned
-        ):
-            raise CodeError("auto_unchecked")
+    def _recorded(self, card: tuple[str, str]) -> bool:
+        """Whether any run of the card carries a proof record."""
         with self._store._connection() as connection:
-            newest = connection.execute(_NEWEST_RUN, card).fetchone()
-        if newest is None or newest[:4] != (noted.run_id, "check", "ended", 0):
-            raise CodeError("auto_unchecked")
-        if noted.published:
-            raise CodeError("auto_done")
-        if noted.head_oid != head_oid:
-            raise CodeError("auto_moved")
-        vault_id, key = card
-        ref, started_at = newest[4:]
-        if card_key(vault_id, ref) != key:
-            raise CodeError("auto_unchecked")
+            found = connection.execute(
+                "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? "
+                "AND (verdict IS NOT NULL OR proof_key IS NOT NULL) LIMIT 1",
+                card,
+            ).fetchone()
+        return found is not None
+
+    def _checked(
+        self, card: tuple[str, str], ref: str, worktree_id: str, head_oid: str, *, auto: bool
+    ) -> ProvenCheck:
+        """The card's newest check, PROVEN for this copy and exactly this commit, with the card
+        still reading as it proved. An automatic publish has codes that leave it to the owner."""
+        unproven = "auto_unchecked" if auto else "not_proven"
         try:
-            started_ms = round(parse_stamp(started_at).timestamp() * 1000)
-            # Read both values from the same file handle, even if the card is being replaced.
-            note, modified = self._reader._read_stamped(self._reader._root(vault_id), ref)
-        except ValueError, VaultError:
-            raise CodeError("auto_unchecked") from None
-        # Match countedVerdict in cardChecks.ts, including its allowance for whole seconds.
-        if modified * 1000 < started_ms - 999 or parse_card_body(note.source).verdict != "PASS":
-            raise CodeError("auto_unchecked")
-        return noted
-
-    def _still_noted(self, card: tuple[str, str], noted: CheckStart) -> None:
-        with self._lock:
-            now = self._checks.get(card)
-        if now is None or now.run_id != noted.run_id:
-            raise CodeError("auto_unchecked")
-        if now.published:
+            checked = self._landing.checked(*card)
+        except CodeError:
+            raise CodeError(unproven) from None
+        if checked.ref != ref or checked.worktree_id != worktree_id:
+            raise CodeError(unproven)
+        if checked.landing in {"published", "merged", "merged_other"}:
             raise CodeError("auto_done")
+        if checked.landing in LANDING:
+            raise CodeError("card_landing")
+        if checked.head != head_oid:
+            raise CodeError("auto_moved" if auto else "proof_moved")
+        try:
+            _source, standing = self._landing.read(checked)
+        except VaultError:
+            raise CodeError(unproven if auto else "vault_unavailable") from None
+        if standing != "proven":
+            changed = standing == "predicate_changed" and not auto
+            raise CodeError("predicate_changed" if changed else unproven)
+        return checked
 
-    def _mark_published(self, card: tuple[str, str], *, auto: bool) -> None:
+    def _mark_published(
+        self,
+        card: tuple[str, str],
+        noted: ProvenCheck | None,
+        number: int | None,
+        project: str,
+        *,
+        auto: bool,
+    ) -> None:
+        if noted is not None:
+            context = None  # which repository has the pull request, when that can be read
+            with contextlib.suppress(Exception):  # the pull request exists either way
+                context = self._landing.bound(project)
+            with self._store._connection(write=True) as connection:
+                connection.execute(
+                    "UPDATE card_runs SET landing='published',landing_pr=?,landing_context=? "
+                    "WHERE run_id=? AND verdict='PROVEN'",
+                    (number, context, noted.run_id),
+                )
         with self._lock:
-            noted = self._checks.get(card)
-            if noted is not None:
-                self._checks[card] = replace(noted, published=True)
             if auto:
                 self._auto_published.pop(card, None)
                 self._auto_published[card] = None
@@ -459,6 +500,9 @@ class CardPublish:
                 raise CodeError("auto_ci")
         if not all(self._workflows_safe(folder, oid) for oid in (head_oid, base_oid)):
             raise CodeError("auto_ci")
+        self._require_own_commits(folder, branch, base_oid, head_oid)
+
+    def _require_own_commits(self, folder: Path, branch: str, base_oid: str, head_oid: str) -> None:
         new = ("rev-list", "--count", head_oid, f"^{base_oid}")
         mine = self._asked(folder, "auto_foreign", *new, "--")
         alone = self._asked(folder, "auto_foreign", *new, "--not", f"--exclude={branch}",
@@ -479,9 +523,10 @@ class CardPublish:
         if found != oid:
             raise CodeError("auto_ci")
 
-    def _workflows_safe(self, folder: Path, commit: str) -> bool:
+    def _workflows_safe(self, folder: Path, commit: str, branch: str | None = None) -> bool:
         """Whether every `.github/workflows/*.yml|*.yaml` entry of `commit`'s tree, any letter
-        case, is a blob whose text can't fire on a branch push or a pull request."""
+        case, is a blob whose text can't fire on a branch push or a pull request. With `branch`,
+        a push to other branches may (`starts_elsewhere`)."""
         trees = [commit]
         for name in _WORKFLOW_DIRS:
             found: list[str] = []
@@ -497,7 +542,7 @@ class CardPublish:
                     return False
                 text = self._asked(folder, "auto_ci", "cat-file", "blob", oid)
                 try:
-                    safe = safe_triggers(text)
+                    safe = safe_triggers(text) if branch is None else starts_elsewhere(text, branch)
                 except Exception as exc:
                     _LOGGER.warning("workflow triggers unread: %s", type(exc).__name__)
                     safe = False

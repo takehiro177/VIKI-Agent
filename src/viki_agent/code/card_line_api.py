@@ -10,8 +10,9 @@ retry of a stopped card, whose `start_key` is the retry key (`CardLine.start(ret
 a retry sent without `auto` and a key, `retry_early`, `retry_used` and `owner_stopped` (the
 card's last run ended after a turn its owner stopped) among its refusals).
 A wake after an answer takes `wake: true` instead of `auto`. A wake cannot grant approval.
-Publish's body takes the same optional `auto`, sent only for the window's automatic publish
-after a passed check, which `CardPublish.publish(auto=True)` pins by its own rules.
+The old Publish body still parses `auto`, which the server refuses when it manages landing.
+POST .../let-it-land releases one displayed hold for the exact run and commit. The route
+does not trigger a push or merge. The server rechecks all pins on its next pass.
 
 The dry run, `POST .../check` (200), takes `{"cards": [{"ref", "bot_id", "auto"}]}`, 1 to
 `MAX_CHECK_CARDS` cards with exactly those keys (`auto` a boolean) and an optional `start_key` (a
@@ -51,6 +52,7 @@ from starlette.routing import Route
 
 from viki_agent.api_json import json_response
 from viki_agent.code import bot_code, pr_actions_api, roots_api
+from viki_agent.code.card_landing import OWNER_RELEASES
 from viki_agent.code.card_line import MSG_CARD_CLEANING, MSG_CARD_WORKTREE_STUCK, CardLine
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.code_api import _canonical
@@ -61,6 +63,7 @@ from viki_agent.storage import StateError
 
 START = "/api/v2/kanban/{vault_id}/start"
 PUBLISH = "/api/v2/kanban/{vault_id}/publish"
+LET_IT_LAND = "/api/v2/kanban/{vault_id}/let-it-land"
 RELEASE = "/api/v2/kanban/{vault_id}/release"
 CHECK = "/api/v2/kanban/{vault_id}/check"
 UNCLAIM = "/api/v2/kanban/{vault_id}/unclaim"
@@ -71,6 +74,7 @@ OWNER_GATES: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/api/v2/kanban/{vault_id}/start"),
         ("POST", "/api/v2/kanban/{vault_id}/publish"),
+        ("POST", "/api/v2/kanban/{vault_id}/let-it-land"),
         ("POST", "/api/v2/kanban/{vault_id}/release"),
         ("POST", "/api/v2/kanban/{vault_id}/check"),
         ("POST", "/api/v2/kanban/{vault_id}/unclaim"),
@@ -97,6 +101,8 @@ STATUS = {
             "several_projects",
             "unknown_project",
             "card_changed",
+            "no_predicate",
+            "predicate_changed",
             "card_cleaning",
             "card_worktree_stuck",
             "card_held",
@@ -125,6 +131,9 @@ STATUS = {
             "ops_capped",
             "ops_given",
             "owner_stopped",
+            "not_proven",
+            "proof_moved",
+            "card_landing",
             "auto_unchecked",
             "auto_moved",
             "auto_done",
@@ -156,6 +165,8 @@ MESSAGES = {
     "not_code_card": "This card names no project, so it has no code to work on.",
     "several_projects": "This card names more than one project. Keep one project tag.",
     "unknown_project": "This card's project isn't one of your projects.",
+    "no_predicate": "Add a Request and a Done when item before this card can start by itself.",
+    "predicate_changed": "The Request or Done when items changed. Refresh Kanban.",
     "card_changed": "This card changed. Refresh Kanban and try again.",
     "card_cleaning": MSG_CARD_CLEANING,
     "card_worktree_stuck": MSG_CARD_WORKTREE_STUCK,
@@ -193,6 +204,9 @@ MESSAGES = {
     "ops_capped": "Ops has had 6 cards in the last day.",
     "ops_given": "Ops already had this card in this state.",
     "owner_stopped": "You stopped this card's run, so it waits for you.",
+    "not_proven": "This card's newest check doesn't prove this work. Check it again, then publish.",
+    "proof_moved": "The branch moved after its check. Check the card again, then publish.",
+    "card_landing": "The app is already landing this card. Refresh Kanban to see where it is.",
     "auto_unchecked": "This card waits for your Publish.",
     "auto_moved": "The card's branch moved after its check. It waits for your Publish.",
     "auto_done": "This check's work was published before.",
@@ -252,6 +266,11 @@ _PUBLISH_BODY: dict[str, Callable[[Any], bool]] = {
     "auto": lambda value: value is True,
 }
 _PUBLISH_OPTIONAL = frozenset({"auto"})
+_LAND_BODY: dict[str, Callable[[Any], bool]] = {
+    "run_id": roots_api._uuid,
+    "head_oid": pr_actions_api._oid,
+    "reason": lambda value: value in OWNER_RELEASES,
+}
 _RELEASE_BODY: dict[str, Callable[[Any], bool]] = {"ref": _text}
 _CARD_KEYS = frozenset({"ref", "bot_id", "auto"})
 
@@ -291,6 +310,7 @@ def card_line_routes(
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
+    changed: Callable[[str], None] = lambda _vault: None,
 ) -> list[Route]:
     capacity = anyio.CapacityLimiter(MAX_CARD_LINE_REQUESTS)
 
@@ -333,6 +353,14 @@ def card_line_routes(
         else:
             published = await publisher.publish(*values)
         return json_response(published.as_json(), 201)
+
+    async def let_it_land(request: Request, vault_id: str) -> Response:
+        body = await _body(request, _LAND_BODY, limit=MAX_BODY_BYTES)
+        await asyncio.to_thread(
+            publisher.release_hold, vault_id, body["run_id"], body["head_oid"], body["reason"]
+        )
+        changed(vault_id)
+        return json_response({"released": True})
 
     async def release(request: Request, vault_id: str) -> Response:
         body = await _body(request, _RELEASE_BODY, limit=MAX_BODY_BYTES)
@@ -415,6 +443,7 @@ def card_line_routes(
     return [
         Route(START, endpoint(start), methods=["POST"]),
         Route(PUBLISH, endpoint(publish), methods=["POST"]),
+        Route(LET_IT_LAND, endpoint(let_it_land), methods=["POST"]),
         Route(RELEASE, endpoint(release), methods=["POST"]),
         Route(CHECK, endpoint(check, anyio.CapacityLimiter(MAX_CHECK_REQUESTS)), methods=["POST"]),
         Route(

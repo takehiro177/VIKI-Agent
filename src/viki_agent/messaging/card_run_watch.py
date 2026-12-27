@@ -3,10 +3,12 @@
 `CardRunWatch.observe` takes every session envelope (the server's session observer) and folds
 each session into a few facts: whether a turn runs, whether one has ended, the last
 `background.changed` count (0 after `session.closed`; a `session.started` leaves it) and the
-steers still waiting. A tracked run (`track`, after its binder's store write, or a routine binding
+steers still waiting. A check also pairs tool starts with successful results in the same
+turn. Its verdict and end share one transaction so a writer cannot claim the card before
+the check is recorded. A tracked run (`track`, after its binder's store write, or a routine binding
 `pend` holds until its session's first `turn.started`) ends once its session is quiet after a
 turn (no turn running, a background count of 0, no waiting steer) or closes, and reopens on a new
-`turn.started` unless another live run holds its card (`card_runs.set_live`). A thread run's end
+`turn.started` unless another run holds its card or a verdict is final. A thread run's end
 is written `settle_s` later, unless a new `turn.started` comes first, so a relay's handoff to the
 next member does not show its card stopped; task, routine, check and fix ends are written at
 once. A claimed run whose session starts no turn within `claim_start_s` ends.
@@ -55,17 +57,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.conversations.stream_state import MAX_STEERS
-from viki_agent.messaging import card_runs
+from viki_agent.messaging import card_proof, card_runs
 from viki_agent.storage import SessionStore
+from viki_agent.vaults.vault import VaultService
 
 log = logging.getLogger(__name__)
 
+STALL_S = 20 * 60
 THREAD_SETTLE_S = 10.0
 CLAIM_START_S = 120.0
 BEFORE_END_S = 15.0  # bounds one card session's close, as `session.CLOSE_TIMEOUT_S` bounds each
@@ -75,6 +80,12 @@ MAX_PENDING = 64
 _FOLDED = frozenset(
     {
         "turn.started",
+        "tool.started",
+        "tool.done",
+        "permission.requested",
+        "question.asked",
+        "request.answered",
+        "request.cancelled",
         "turn.done",
         "background.changed",
         "steer.pending",
@@ -99,10 +110,18 @@ class _Run:
 class _Session:
     running: bool = False
     turned: bool = False  # a turn.done was folded
+    tool_ok: bool = False
+    owner_stopped: bool = False
+    verified_turn: bool = False  # a successful tool in a turn that also succeeded
+    last_event: float = 0.0
+    tools: set[str] = field(default_factory=set)
+    requests: set[str] = field(default_factory=set)
+    shells: bool = False
     background: int = 0
     steers: set[str] = field(default_factory=set)
     closed: bool = False  # kept after session.closed only while its run still waits on something
     binding: bool = False  # its routine binding is being written
+    looking_up: bool = False  # a reopened chat is still being matched to its stored run
     looked_up: bool = False  # a run was attached, or its lookup or routine binding was queued
     run: _Run | None = None
 
@@ -131,6 +150,8 @@ def _quiet(entry: _Session) -> bool:
 def _idle(entry: _Session) -> bool:
     """Holds nothing a later envelope, timer or write still needs."""
     run = entry.run
+    if entry.looking_up and (entry.owner_stopped or entry.turned):
+        return False
     return not entry.binding and (
         run is None or not (run.live or run.queued or run.timer is not None)
     )
@@ -148,8 +169,14 @@ class CardRunWatch:
         before_end: BeforeEnd | None = None,
         before_end_s: float = BEFORE_END_S,
         after_end: Callable[[str], Awaitable[None]] | None = None,
+        reader: VaultService | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        check_head: Callable[[str, str], str | None] | None = None,
     ) -> None:
         self._store = store
+        self._reader = reader
+        self._monotonic = monotonic
+        self._check_head = check_head
         self._before_end = before_end
         self._before_end_s = before_end_s
         self._after_end = after_end
@@ -159,11 +186,53 @@ class CardRunWatch:
         self._claim_start_s = claim_start_s
         self._sessions: dict[str, _Session] = {}
         self._pending: dict[str, _Pending] = {}
-        self._gone: dict[str, None] = {}  # the closed session ids, oldest first
+        self._gone: dict[str, bool] = {}  # closed session ids and owner stops, oldest first
         self._lock = asyncio.Lock()
         self._tasks: set[asyncio.Task[None]] = set()
         self._closings: set[asyncio.Future[None]] = set()  # `before_end` calls still running
         self._closed = False
+        self._unrecorded_stops: set[str] = set()
+
+    def resolving_stop(self) -> bool:
+        """Briefly hold new automatic work while a stopped chat has no live row yet."""
+        return bool(self._unrecorded_stops)
+
+    def _stop(self, session_id: str, entry: _Session) -> None:
+        entry.owner_stopped = True
+        # An existing live row already excludes new claims. A reopened chat can
+        # be stopped before its lookup or queued reopen reaches the store.
+        if entry.looking_up or (entry.run and not entry.run.stored):
+            self._unrecorded_stops.add(session_id)
+
+    def retained(self, session_id: str) -> bool:
+        """The last window may close while this run still needs the session."""
+        entry = self._sessions.get(session_id)
+        run = entry.run if entry else None
+        return bool(run and run.live and run.kind in _CARD_KINDS)
+
+    def draining(self) -> bool:
+        """Cover the time from a claim through the actor closing and the proof write."""
+        return bool(self._tasks) or any(self.retained(sid) for sid in self._sessions)
+
+    def abandon(self, session: str, run_id: str) -> None:
+        """A failed preparation can leave an unused claim-start timer behind."""
+        entry = self._sessions.get(session)
+        if entry and entry.run and entry.run.run_id == run_id and not entry.turned:
+            self._stop_timer(entry.run)
+            entry.run = None
+            self._forget(session, entry)
+
+    def stalled(self) -> list[str]:
+        """A silent, unfinished turn without work or a request awaiting the owner."""
+        now = self._monotonic()
+        return [
+            sid
+            for sid, entry in self._sessions.items()
+            if entry.running
+            and self.retained(sid)
+            and not (entry.background or entry.shells or entry.tools or entry.requests)
+            and now - entry.last_event >= STALL_S
+        ]
 
     def track(
         self,
@@ -235,21 +304,39 @@ class CardRunWatch:
 
     async def close(self) -> None:
         """Stop watching: cancel every timer and forget every session and pending binding. A
-        write or binding still waiting for the lock is dropped (its row stays as the store
-        holds it, for the next start's `reconcile`); one already in its store call finishes,
-        without its notify. A `before_end` call still running gets up to `before_end_s` more
-        to finish, then is cancelled. Later calls of any method do nothing."""
+        queued stop or completed continuation is flushed after in-flight writes. Other queued
+        work is dropped. Its row stays in the store until the next startup. A write inside a
+        store call finishes without its notify. A `before_end` call still running gets up to
+        `before_end_s` more to finish, then is cancelled. Later calls of any method do nothing."""
         self._closed = True
-        for entry in self._sessions.values():
-            if entry.run is not None:
-                self._stop_timer(entry.run)
+        stops = []
+        continued = []
+        for session_id, entry in self._sessions.items():
+            run = entry.run
+            if entry.owner_stopped and (run is None or run.live or run.queued or run.stored):
+                stops.append(session_id)
+            elif (
+                not entry.owner_stopped
+                and entry.turned
+                and not entry.running
+                and (entry.looking_up or (run and run.queued and not run.live))
+            ):
+                continued.append(session_id)
+            if run is not None:
+                self._stop_timer(run)
         self._sessions.clear()
         self._pending.clear()
         self._gone.clear()
+        self._unrecorded_stops.clear()
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # Cancelled waiting tasks never reached the store. In-flight store calls
+        # have finished, so this final write cannot race an earlier reopen.
+        if stops or continued:
+            now = self._now()
+            await storage_call(lambda: self._flush_choices(stops, continued, now))
         closings = list(self._closings)
         if closings:
             _done, left = await asyncio.wait(closings, timeout=self._before_end_s)
@@ -259,15 +346,25 @@ class CardRunWatch:
 
     def _observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         kind = envelope.get("type")
-        if self._closed or kind not in _FOLDED:
+        if self._closed:
             return
+        if kind not in _FOLDED:
+            held = self._sessions.get(session_id)
+            if held is not None:
+                held.last_event = self._monotonic()
+            return
+        data = envelope.get("data") or {}
         if kind == "session.closed":
             self._pending.pop(session_id, None)
-            self._gone.pop(session_id, None)
+            stopped = self._gone.pop(session_id, False)
             if len(self._gone) >= MAX_FOLDS:
                 del self._gone[next(iter(self._gone))]
-            self._gone[session_id] = None
             entry = self._sessions.get(session_id)
+            if entry is not None:
+                if entry.running and data.get("reason") == "requested":
+                    self._stop(session_id, entry)
+                stopped |= entry.owner_stopped
+            self._gone[session_id] = stopped
             if entry is not None:
                 entry.closed, entry.running, entry.background = True, False, 0
                 entry.steers.clear()
@@ -279,18 +376,51 @@ class CardRunWatch:
         entry = self._entry(session_id)
         if entry is None:
             return
-        data = envelope.get("data") or {}
+        entry.last_event = self._monotonic()
         if kind == "turn.started":
             entry.running, entry.closed = True, False
+            entry.owner_stopped = False
+            self._unrecorded_stops.discard(session_id)
+            entry.tool_ok = entry.verified_turn = False
+            entry.tools.clear()
+            entry.requests.clear()
             self._turn_started(session_id, entry)
             return
+        if kind in ("tool.started", "tool.done"):
+            block_id = data.get("block_id")
+            if entry.running and isinstance(block_id, str) and block_id:
+                if kind == "tool.started":
+                    entry.tools.add(block_id)
+                elif block_id in entry.tools:
+                    entry.tools.discard(block_id)
+                    entry.tool_ok |= data.get("is_error") is False
+            return
+        if kind in (
+            "permission.requested",
+            "question.asked",
+            "request.answered",
+            "request.cancelled",
+        ):
+            tool_id = data.get("tool_use_id")
+            if isinstance(tool_id, str):
+                if kind in ("permission.requested", "question.asked"):
+                    entry.requests.add(tool_id)
+                else:
+                    entry.requests.discard(tool_id)
+            return
         if kind == "turn.done":
+            if data.get("status") == "cancelled":
+                self._stop(session_id, entry)
+            entry.verified_turn = (
+                entry.running and entry.tool_ok and data.get("status") == "success"
+            )
             entry.running, entry.turned = False, True
         elif kind == "background.changed":
             agents = data.get("agents")
             if type(agents) is not int or agents < 0:
                 return
             entry.background = agents
+            entry.shells = bool(data.get("shells"))
         elif kind == "steer.pending":
             steer_id = data.get("steer_id")
             # The session itself holds at most MAX_STEERS waiting steers.
@@ -316,7 +446,11 @@ class CardRunWatch:
 
     def _forget(self, session_id: str, entry: _Session) -> None:
         """Drop a closed session's entry once nothing waits on it."""
-        if entry.closed and _idle(entry) and self._sessions.get(session_id) is entry:
+        if self._sessions.get(session_id) is not entry:
+            return
+        if not entry.looking_up and (entry.run is None or entry.run.stored or _idle(entry)):
+            self._unrecorded_stops.discard(session_id)
+        if entry.closed and _idle(entry):
             del self._sessions[session_id]
 
     def _attach(self, session_id: str, entry: _Session, run: _Run, claimed: bool) -> None:
@@ -326,6 +460,7 @@ class CardRunWatch:
         if session_id in self._gone:
             # Its session closed before the run was bound to it: no turn will end the run.
             entry.closed = True
+            entry.owner_stopped |= self._gone[session_id]
             self._end(session_id, run)
             return
         if claimed and not (entry.running or entry.turned):
@@ -348,8 +483,8 @@ class CardRunWatch:
             self._keep(loop.create_task(self._bind(session_id, entry, pending)))
         elif run is None and not entry.looked_up:
             loop = asyncio.get_running_loop()
-            entry.looked_up = True
-            self._keep(loop.create_task(self._look_up(session_id)))
+            entry.looking_up = entry.looked_up = True
+            self._keep(loop.create_task(self._resolve(session_id, entry)))
 
     def _end_if_quiet(self, session_id: str, entry: _Session) -> None:
         """End the session's live run once it is quiet after a turn or closed: a thread run
@@ -411,11 +546,19 @@ class CardRunWatch:
             entry = self._sessions.get(session_id)
             if self._closed or entry is None or entry.run is not run:
                 return
-            if run.live != run.stored:
+            # A continuation can start and finish while this write waits. An
+            # ended row can still need its previous owner stop cleared.
+            if not run.live or not run.stored:
                 live = run.live
+                continued = not live and not run.stored and not entry.owner_stopped
                 try:
                     now = self._now()
-                    applied = await storage_call(lambda: self._set_live(run.run_id, live, now))
+                    verified_turn, stopped = entry.verified_turn, entry.owner_stopped
+                    applied = await storage_call(
+                        lambda: self._set_live(
+                            run.run_id, live, now, run.kind, verified_turn, stopped, continued
+                        )
+                    )
                 except Exception as error:
                     log.warning("card run not written: %s", type(error).__name__)
                 else:
@@ -513,6 +656,13 @@ class CardRunWatch:
             entry.binding = False
             self._forget(session_id, entry)
 
+    async def _resolve(self, session_id: str, entry: _Session) -> None:
+        try:
+            await self._look_up(session_id)
+        finally:
+            entry.looking_up = False
+            self._forget(session_id, entry)
+
     async def _look_up(self, session_id: str) -> None:
         """Watch the run the store holds for a session this watch held none for, reopened when
         it had ended (`_find`), and notify its workspace. The session's entry may be dropped or
@@ -543,9 +693,37 @@ class CardRunWatch:
         except Exception as error:
             log.warning("Kanban not told of a card run: %s", type(error).__name__)
 
-    def _set_live(self, run_id: str, live: bool, now: str) -> bool:
+    def _set_live(
+        self,
+        run_id: str,
+        live: bool,
+        now: str,
+        kind: str,
+        verified_turn: bool,
+        stopped: bool,
+        continued: bool,
+    ) -> bool:
+        reasons = None
+        if not live and kind == "check" and self._reader is not None:
+            reasons = card_proof.inspect_check(
+                self._store, self._reader, self._check_head, run_id, verified_turn
+            )
         with self._store._connection(write=True) as connection:
-            return card_runs.set_live(connection, run_id, live, now)
+            # Apply the same ownership and final-verdict checks as an ordinary
+            # reopen. Nobody else can claim between the two transitions.
+            if continued and not card_runs.set_live(connection, run_id, True, now):
+                return False
+            applied = card_runs.set_live(connection, run_id, live, now)
+            # The learning recorder runs independently and can finish after the next
+            # sweep. Publish the stop and the end as one fact before releasing the card.
+            if applied and not live and stopped:
+                connection.execute(
+                    "UPDATE card_runs SET owner_stopped=1 WHERE run_id=? AND verdict IS NULL",
+                    (run_id,),
+                )
+            if applied and reasons is not None:
+                card_proof.record(connection, run_id, reasons, now)
+            return applied
 
     def _bind_routine(self, session_id: str, pending: _Pending, now: str) -> str | None:
         with self._store._connection(write=True) as connection:
@@ -556,11 +734,46 @@ class CardRunWatch:
                 profile_id=pending.profile_id,
                 ref=pending.ref,
                 now=now,
+                reader=self._reader,
             )
+
+    def _flush_choices(self, stops: list[str], continued: list[str], now: str) -> None:
+        """Retain the last owner choice when quitting while a write or lookup waits."""
+        with self._store._connection(write=True) as db:
+            for session_id in continued:
+                row = db.execute(
+                    "SELECT run_id FROM card_runs WHERE session_id=? AND state='ended' "
+                    "AND owner_stopped=1 AND interrupted IS NULL AND verdict IS NULL",
+                    (session_id,),
+                ).fetchone()
+                if row and card_runs.set_live(db, row[0], True, now):
+                    card_runs.set_live(db, row[0], False, now)
+            for session_id in stops:
+                row = db.execute(
+                    "SELECT run_id,kind FROM card_runs WHERE session_id=? AND interrupted IS NULL "
+                    "AND owner_stopped IS NULL AND verdict IS NULL",
+                    (session_id,),
+                ).fetchone()
+                if row and card_runs.set_live(db, row[0], False, now):
+                    db.execute("UPDATE card_runs SET owner_stopped=1 WHERE run_id=?", (row[0],))
+                    if row[1] == "check":
+                        card_proof.record(db, row[0], ("other",), now)
 
     def _end_live(self, now: str) -> list[str]:
         with self._store._connection(write=True) as connection:
-            return card_runs.end_live(connection, now)
+            # An interrupted automatic run is not a completed attempt. Leave its
+            # session in history, release the handoff key and retry on a fresh chat.
+            connection.execute(
+                "UPDATE card_runs SET interrupted=1 WHERE state='live' AND auto_kind IS NOT NULL"
+            )
+            interrupted = connection.execute(
+                "SELECT run_id FROM card_runs WHERE kind='check' AND state='live' "
+                "AND verdict IS NULL AND interrupted IS NULL"
+            ).fetchall()
+            workspaces = card_runs.end_live(connection, now)
+            for (run_id,) in interrupted:
+                card_proof.record(connection, run_id, ("other",), now)
+            return workspaces
 
     def _find(self, session_id: str, now: str) -> tuple[str, str, str] | None:
         """The session's card run (run id, workspace id, kind), read through the unique

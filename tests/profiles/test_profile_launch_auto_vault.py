@@ -44,9 +44,12 @@ def vault(bot: Bot, on: bool) -> None:
 def claim_plain(bot: Bot, kind: str) -> str:
     """As `test_profile_launch_auto.claim`, for a card with no project: no copy, no link."""
     task = ident()
+    # Keep the Bot under test in its own seat for the requested run.
+    author = other_bot(bot)[0] if kind == "check" else bot.bot_id
+    verifier = other_bot(bot)[0] if kind == "fix" else bot.bot_id
     with bot.service.store._connection(write=True) as connection:
         run, _ = card_claims.claim_task(
-            connection, bot_id=bot.bot_id, session_id=task, ref=REF, now=now_iso()
+            connection, bot_id=author, session_id=task, ref=REF, now=now_iso()
         )
     session_id = task
     for step in ("check", "fix")[: KINDS.index(kind)]:
@@ -55,7 +58,7 @@ def claim_plain(bot: Bot, kind: str) -> str:
             assert card_runs.set_live(connection, run, False, now_iso())
             run, _ = card_claims.claim_run(
                 connection,
-                bot_id=bot.bot_id,
+                bot_id=verifier if step == "check" else author,
                 session_id=session_id,
                 ref=REF,
                 kind=step,  # type: ignore[arg-type]

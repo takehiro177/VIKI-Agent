@@ -314,6 +314,23 @@ test("bots.max_tasks renders on the Chat page in the same card as sessions runni
   expect(tasks.closest(".settings-card")).toBe(sessions.closest(".settings-card"));
 });
 
+test("the automatic run limit uses the server bounds and default on the Chat page", async () => {
+  const doc = withMaxTasksKey(withLimitKey());
+  const { store, api } = await storeWith({
+    ...doc,
+    effective: { ...doc.effective, "bots.daily_runs": 50 },
+    sources: { ...doc.sources, "bots.daily_runs": "default" },
+    keys: { ...doc.keys, "bots.daily_runs": { ...MAX_TASKS_SPEC, default: 50, bounds: [1, 500] } },
+  });
+  show(store, "chat");
+  const daily = screen.getByLabelText("Daily automatic runs per vault") as HTMLInputElement;
+  expect([daily.value, daily.min, daily.max]).toEqual(["50", "1", "500"]);
+  fireEvent.change(daily, { target: { value: "501" } });
+  fireEvent.blur(daily);
+  expect(daily.getAttribute("aria-invalid")).toBe("true");
+  expect(api.calls.some((call) => call.method === "patchSettings")).toBe(false);
+});
+
 test.each(["general", "chat", "privacy"] as const)(
   "a failed first read offers Refresh on %s",
   async (page) => {

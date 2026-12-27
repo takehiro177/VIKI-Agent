@@ -21,8 +21,8 @@ import {
 
 const DATE = "2026-11-19";
 const SEATED =
-  "A Checker Bot is seated here: ask for the check as /kanban says when one is seated.";
-const UNSEATED = "No Checker Bot is seated here: ask for the check as /kanban says when none is.";
+  "A Verifier Bot is seated here: ask for the check as /kanban says when one is seated. Keep Request and Done when intact. Give each item run: command and result, see: path, shot: path or src: URL and quote. Record reversible choices as assumed: in Handoff. Set review with a new Handoff line. Never write the verdict.";
+const UNSEATED = "No Verifier Bot is seated here: ask for the check as /kanban says when none is.";
 
 const option = (over: Partial<CardOption> = {}): CardOption => ({
   letter: "A",
@@ -238,10 +238,17 @@ describe("resumeThreadMessage", () => {
 
 describe("checkThreadMessage", () => {
   it("builds the check-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `A Kanban card is ready for review. The next line names it as a JSON string. Independently check each Done when item within your permissions. Replace only the contents of ## Check. For each item, record what you tested and the result or what prevented verification. Name any decision only the owner can make. End with Verdict: PASS only for a nonempty list you fully verified. Otherwise end with Verdict: FAIL. Never push or open a pull request; VIKI Agent publishes from the card.
-"kanban/b.md"`;
     const text = checkThreadMessage("kanban/b.md");
-    expect(text).toBe(expected);
+    expect(text?.split("\n")[1]).toBe(JSON.stringify("kanban/b.md"));
+    for (const instruction of [
+      "n. PROVEN",
+      "n. NOT PROVEN",
+      "Verdict: PROVEN",
+      "Verdict: NOT PROVEN",
+      "test_weakened",
+      "Never read the builder",
+    ])
+      expect(text).toContain(instruction);
     expect((text ?? "").split("\n")).toHaveLength(2);
   });
 
@@ -271,10 +278,10 @@ describe("checkThreadMessage", () => {
 
 describe("fixThreadMessage", () => {
   it("builds the fix-thread message for kanban/b.md as the one literal text, two lines", () => {
-    const expected = `Kanban: Checker failed a card you set to review. Load /kanban, then fix the card named on the next line, a JSON string, as its ## Check says, and set it to review again. If a failed item is already met, leave the work as it is: put the proof under that item, then block the card with one question for me. Never push or open a pull request; VIKI Agent publishes from the card.
-"kanban/b.md"`;
     const text = fixThreadMessage("kanban/b.md");
-    expect(text).toBe(expected);
+    expect(text?.split("\n")[1]).toBe(JSON.stringify("kanban/b.md"));
+    for (const instruction of ["Fix each unproven item", "new Handoff", "Never push"])
+      expect(text).toContain(instruction);
     expect((text ?? "").split("\n")).toHaveLength(2);
   });
 
@@ -391,7 +398,7 @@ describe("resumePlainThreadMessage", () => {
 });
 
 describe("opsThreadMessage", () => {
-  const TROUBLES: Trouble[] = [
+  const TROUBLES: Exclude<Trouble, "unproven" | "no_predicate" | "question">[] = [
     "stalled",
     "no_bot",
     "waits_dead",
@@ -401,7 +408,7 @@ describe("opsThreadMessage", () => {
     "check_missing",
     "unread",
   ];
-  const TROUBLE_TEXT: Record<Trouble, string> = {
+  const TROUBLE_TEXT: Record<Exclude<Trouble, "unproven" | "no_predicate" | "question">, string> = {
     stalled:
       "Its Bot stopped twice without finishing it or handing it on. Read why in its Handoff lines, then restart it with a note on what to do differently, give it to another seat, or block it with one question for me.",
     no_bot:
@@ -413,9 +420,9 @@ describe("opsThreadMessage", () => {
     seat_locked:
       "Its code stays with the Bot whose worktree it uses, but it was handed to another seat. Give it back to that seat and open a card for the other seat's part, or block it with one question for me.",
     check_capped:
-      "Checker failed it three times. Don't set it to review again: block it with one question for me, or give it to another seat if a different craft should redo it.",
+      "Verifier failed it three times. Don't set it to review again: block it with one question for me, or give it to another seat if a different craft should redo it.",
     check_missing:
-      "Checker ended without a verdict. Set it to review again with a Handoff line, so the Checker runs once more.",
+      "Verifier ended without a verdict. Set it to review again with a Handoff line, so the Verifier runs once more.",
     unread:
       "VIKI Agent cannot read its front matter. Repair the front matter as /kanban describes it, changing no word of the body.",
   };

@@ -1345,17 +1345,15 @@ Select a project's name, then **Settings**. It holds:
   project is not trusted, is missing, is read-only or 3 are already shared. It applies to chats you
   start from now on; open chats keep theirs. A shared project shows **Shared with vault chats** in
   its page header. Untrusting or removing a project stops sharing it.
-- **Bots work on their own:** off by default. When it is on, a todo code card with this project's
-  tag starts by itself while a VIKI Agent window is open on the vault, at most 2 at once. A
-  stopped card tries once more by itself about a minute later, unless you stopped it yourself, then goes to Ops when a Bot holds the Ops seat. A card you stopped, one Ops couldn't unstick, or any once Ops has had 6 cards that day, waits for you. A card whose owner seat no Bot works says so, with **Open Bots**. The Engineer, Checker and fix
-  sessions of this project's code cards run in auto mode, so Claude Code's auto mode decides most
-  of their commands instead of you (see [Kanban](#kanban)). The push guard refuses pushes and
-  GitHub changes in the spellings it recognises; it is a guard rail, so protect important branches
-  on GitHub too. When the Checker passes any code card in this project, including ones you started,
-  VIKI Agent pushes the checked commit and opens a draft pull request without asking you (see
-  [Kanban](#kanban)). It is off, with the reason beside it, when the project is not trusted, is
-  missing or is read-only. It applies from the next card session; when a chat proposes the
-  change, it waits for your **Apply**. **Remove from list…** also drops it.
+- **Bots work on their own** is off by default for code projects. When it is on, the
+  server can start and check eligible cards in the active vault. The switch requires a
+  trusted, available project. Removing the project also removes its permission.
+  Starting a card yourself permits its Verifier check and up to two repairs, even
+  when automatic starts are off.
+- **Prove and merge** lets you supply the program, one argument per line and a time limit.
+  Saving a command with automatic work on permits the server to push and squash merge a
+  proven change. The proof runs with your local permissions. Workflows that run on push or
+  pull request need separate permission. Review the risks in [Kanban](#kanban).
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
   its Bot chooses another.
 - **Remove from list…** asks you to confirm and leaves the files on disk unchanged. A project you
@@ -2016,7 +2014,8 @@ project list` shows them.
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
   cards with recorded runs approved. Version 57 records work a chat hands to another agent, 58
-  the parts of a chat whose agent changed, and 59 which handed-over chats only read a copy. An
+  the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, and 60 card
+  proof. Checks made before version 60 have no recorded proof, so review those cards yourself. An
   upgrade from 57 leaves `app.sqlite3.v57-backup-<id>.sqlite3`. An older VIKI Agent refuses a
   newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
@@ -2363,9 +2362,9 @@ one.
 
 ## Bots
 
-Bots carry out work: Chief routes a request, a specialist does it and Checker tests it. The Bots
+Bots carry out work: Chief routes a request, a specialist does it and Verifier tests it. The Bots
 page (**Manage Bots** under **Add or manage Bots** in the left sidebar) lists your team first:
-Chief, Ops, Research, Writer, Engineer, Desk and Checker. The sidebar's **Bots** section
+Chief, Ops, Research, Writer, Engineer, Desk and Verifier. The sidebar's **Bots** section
 lists each Bot with its chats; selecting a Bot's row there opens its main chat as a tab.
 
 - **A Start with VIKI vault:** already has the seven Bots.
@@ -2408,8 +2407,8 @@ Opening Chief sends nothing. Use Claude Code when you want Chief to write a card
 ### Bot threads
 
 Open a shared thread from the left sidebar's **Bots** section, or start one with its **+** menu's
-**New shared thread**. The thread opens as a tab. Bots hand work to one another until Checker
-reports PASS with evidence or the thread needs you.
+**New shared thread**. The thread opens as a tab. Bots hand work to one another until Verifier
+reports PROVEN with evidence or the thread needs you.
 
 - With the thread's tab in front, the right sidebar's **Home** tab shows its **Participants**; the
   message box has its own Stop control.
@@ -2440,7 +2439,7 @@ A chat that already had its own copy keeps it.
   you remove the folder from the list (**Remove from list…** in Settings). Confirming means you have looked at the
   current settings and accept them as the new baseline.
 
-- **A code card's worktree:** the Engineer and the Checker of a code card share one worktree, a
+- **A code card's worktree:** the Engineer and the Verifier of a code card share one worktree, a
   Bot worktree linked to the card. See [Kanban](#kanban) for Start, Publish and Merge.
 
 See [Bot worktrees](bots.md#bot-worktrees) for the waits, the 32-worktree limit and
@@ -2456,38 +2455,34 @@ On a card a Bot has worked on, choose **Open chat** to open that run in a tab. I
 stops early, the card shows "{Bot} stopped before finishing" with **Resume**
 (see [Kanban](bots.md#kanban)).
 
-With a window open on an ordinary or protected vault, Kanban can start eligible cards
-without a routine. Give the card a request, a list of checkable **Done when** items and
-an `owner/<seat>` tag. The specialist records evidence for each item. A Bot in the Checker
-seat can send failed work back for up to two repairs per card. A seat routine can also pick
-up waiting cards: test and enable it and choose when it can start. See
+With VIKI Agent running, Kanban can start eligible cards in the active vault without a
+routine. Give the card a request, a list of checkable **Done when** items and an `owner/<seat>`
+tag. The specialist records evidence for each item. A Bot in the Verifier seat checks it and can
+send failed work back for up to two repairs per card. A seat routine can also pick up waiting
+cards: test and enable it and choose when it can start. See
 [From a card to automatic work](bots.md#from-a-card-to-automatic-work).
 
 **Code cards.** A todo card with one `project/<slug>` tag of a registered, trusted project, and a Bot
 of the vault that works its owner seat, shows **Start**.
 
-1. Enable **Bots work on their own** in the project's **Settings** for automatic starts, or
-   choose **Start** for this card. The assigned Bot and Checker share one worktree in
-   separate chats. Each process closes when its run ends. Your next message reopens it.
-   If you try to start another session for the card before the first closes, the app
-   refuses the request without queuing it.
-2. **Publish** appears on a review card the Checker passed. It asks first, naming the branch, the
-   base, the title and the commit, then pushes that commit and opens a draft pull request.
-   The push guard refuses a Bot's pushes and GitHub changes in the spellings it recognises, and
-   VIKI Agent publishes from the card on your click. In a project switched to **Bots work on
-   their own**, it publishes by itself once the Checker passes the card (see below), and the card
-   shows "Draft PR opened by itself".
-3. On the card's worktree page, **Open card** takes you back to Kanban. To merge, choose
-   **Mark ready for review** on the draft. Review the change and choose **Merge #n** when
-   you see **Ready to merge**. VIKI Agent confirms "The card is done." after a successful
-   merge. If the merge is queued or you merge on GitHub, wait for "Merged. Approve to finish"
-   and choose **Approve** on Kanban.
-   If the app couldn't write the card, the page says "Approve the card on Kanban to finish."
-4. **Approve** or **Cancel** releases the worktree; the card asks for the release only then. Cleanup
-   then removes it once its work is proven merged, keeps it while its pull request is open, and
-   otherwise archives it with its branch kept. After a release, while the worktree is still on disk
-   (for example kept for its open pull request), a reopened card's **Start** continues on the same
-   worktree and branch.
+1. Turn on **Bots work on their own** in the project's **Settings** for automatic starts, or
+   choose **Start** for this card. The assigned Bot and Verifier share one worktree in separate
+   chats. Each process closes when its run ends. Your next message reopens it. If you try to start
+   another session for the card before the first closes, the app refuses it without queuing it.
+2. Verifier checks the work and records a finding for each item. A missing or failed proof sends
+   it back to the author. A code card stays in review until it lands.
+3. With the switch on and a command saved under **Prove and merge**, VIKI Agent runs your command
+   on the proposed merge, pushes the proven commit, opens or resumes its pull request and requests
+   a squash merge when the repository's checks allow it. Review any hold before choosing **Let it
+   land**. That choice applies to the displayed reason and commit. See
+   [Prove and merge](bots.md#prove-and-merge).
+4. When the server does not land the card (no saved command, or the switch is off), choose
+   **Publish** on the proven card, merge the draft pull request on GitHub, then choose **Approve**
+   to close the card. Once it is merged, the card reads "Merged. Approve to finish". An older card checked before this version keeps **Publish**, **Merge** and
+   **Approve**. An old **PASS** by itself cannot start a push or a merge.
+5. Cleanup removes a released worktree when its work is proven merged. It keeps an open pull
+   request's copy and otherwise archives the worktree with its branch. A reopened card can continue
+   in a copy still on disk.
 
 **Vault cards.** A todo or working card with no `project/<slug>` tag, and a Bot of the vault that
 works its owner seat, shows **Start**. It opens that Bot's task chat in the vault, with no
@@ -2503,29 +2498,31 @@ mode decides whether most commands can run without asking you. What it still ask
 card's auto chat at its next start or resume, with "Bots work on their own is off for this card's
 project or vault, so this auto-mode chat can't continue", unless your default mode is Auto.
 
-With a window open on the vault, Kanban can start eligible `todo` cards within about
-a minute. At most two automatic cards run at once. Your own **Start** clicks don't count.
-A handoff or a resolved dependency can trigger another start once per handoff or change,
-up to eight task runs. A shared Bot thread that names a card does not count as a start.
+With VIKI Agent running, Kanban can start eligible `todo` cards in the active vault within
+about a minute. At most two automatic cards run at once. Your own **Start** clicks don't count.
+A handoff or a resolved dependency can trigger another start once per handoff or change, up to
+eight task runs. A shared Bot thread that names a card does not count as a start.
 
-For a vault card without a project tag, choose **Start** on Kanban the first time, even if
-a chat or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that
-Start. Look in **Needs you** for “This card needs your first Start before a Bot can work on it
-automatically.” VIKI Agent remembers the card's path in this vault on this computer. Editing
-the card at the same path keeps that approval. Ops, Checker and fixes need your approval too
-unless the card already has a project worktree to use. A code card needs exactly one
-`project/<slug>` tag and **Bots work on their own** turned on for that project.
+For a vault card without a project tag, choose **Start** on Kanban the first time, even if a chat
+or a Bot wrote it. A run from a routine you turned on, or from Decision, counts as that Start. Look
+in **Needs you** for “This card needs your first Start before a Bot can work on it automatically.”
+VIKI Agent remembers the card's path in this vault on this computer. Editing the card at the same
+path keeps that approval. Replying to a blocked card never counts as that Start. A review card
+whose check waits for approval says to change its status to To do and choose **Start**. Ops, Verifier and fixes need your approval too unless the card already
+has a project worktree to use. A code card needs exactly one `project/<slug>` tag and **Bots work
+on their own** turned on for that project.
 
-If a run stops early or fails, Kanban can retry once after about a minute, then ask the
-Ops Bot for help. Ops can take six such cards per day. A card you stopped yourself skips
-the retry. If Ops cannot help, the card waits for you.
+If a run stops early or fails, Kanban can retry once after about a minute, then ask the Ops Bot for
+help. Ops can take six such cards per day. A card you stopped yourself skips the retry. If Ops
+cannot help, the card waits for you. After two failed repairs, Chief can change the approach once.
 
-Decision's **Stop all** interrupts cards that started automatically and holds new automatic
-starts for one check interval. New automatic starts also wait while Claude plan usage is
-at or above your threshold. After an app restart, they wait for Claude Code's first plan usage
-report even with the threshold set to **Off**. Turning off or pausing **Proactive VIKI**
-and setting quiet hours leave these starts enabled. A card that started by itself shows
-"Started by itself" until the app restarts.
+Decision's **Stop all** interrupts cards that started automatically and holds new starts and
+merges for one check interval. New starts also wait while Claude plan usage is at or above your
+threshold. After a restart, one eligible card may start first to get Claude Code's plan usage
+report, and the others wait for it. Turning off or pausing **Proactive VIKI** and setting quiet
+hours leave these starts enabled. A card that started by itself shows "Started by itself", also
+after a restart. Card work that is running when you close the last window keeps VIKI Agent going
+for up to 12 hours.
 
 A card that can't start because of its tag
 or its Bot says why on the card, with a button when the fix is in a Bot's settings or in Bots. The
@@ -2540,20 +2537,12 @@ open doesn't count as the card's start. If the Bot's profile was the reason, a c
 qualifies for automatic work can start again once the Bot is fixed. Otherwise press **Start**, or
 reload the window.
 
-With **Bots work on their own** on, VIKI Agent can push the checked commit and open a draft
-pull request without asking you. While a window is open, this can happen within about a minute
-after the Checker passes a card, at most once per check. It applies to every code card in the
-project, including cards you started. A push to a public repository makes the work public.
-Connected services such as preview deploys can run on the pull request.
-
-**Stop all** and the plan usage pause delay automatic publishing. When the pause ends, VIKI Agent
-can retry and push without asking if the card still qualifies. To prevent future automatic pushes,
-turn off **Bots work on their own** in the project's **Settings**.
-
-VIKI Agent refuses to publish automatically if the branch moved after the check or another local
-branch contains a commit this branch adds to the base. It also refuses if the change touches
-`.github/` or a private file, or if a workflow can run on a push or pull request. After a refusal
-or an app restart, use **Publish** unless the card passes a new check.
+The project switch alone does not push anything. Save a command under **Prove and merge** to
+let VIKI Agent push the proven commit and request a squash merge. A public repository makes the
+work public, and connected services may run as soon as the commit is pushed. Repository
+protections still apply. A failed check goes back to the author. If the merged base fails your
+command, VIKI Agent holds the project and tries a verified revert only when it can identify that
+merge and reproduce the prior tree. **Remove proof command** withdraws the permission.
 
 Resetting or deleting the Engineer's chat, or the Engineer Bot, also releases the worktree. A later
 **Start** picks it up again while it is still on disk; once cleanup has removed or archived it,
@@ -2769,8 +2758,7 @@ Decision checks for proactive work only while all of these hold:
 
 Once it's on, the card also holds **Pause for 1 hour**, **Pause until tomorrow** and
 **Focus for 1 hour**. Pause stops Decision's checks and starts. [Kanban](bots.md#kanban)
-runs separately and can still start eligible cards, check results and publish draft pull
-requests. Focus holds nudges and alerts.
+runs separately and can still start eligible cards, check results and land proven code. Focus holds nudges and alerts.
 **How VIKI works** under the card explains the page in steps, and each step opens its settings.
 
 More settings:

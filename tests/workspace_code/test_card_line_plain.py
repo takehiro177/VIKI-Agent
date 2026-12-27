@@ -251,7 +251,9 @@ async def test_a_stopped_plain_card_stays_started_after_its_runs_are_pruned(
         for n in range(card_runs.MAX_CARD_RUNS):
             ref = f"kanban/Other {n}.md"
             connection.execute(
-                "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+                "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+                "(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     str(uuid.uuid4()), copies.wid, bot_id, str(uuid.uuid4()), str(uuid.uuid4()),
                     card_key(copies.wid, ref), ref, "thread", None, "ended", NEWER, NEWER,

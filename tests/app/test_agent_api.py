@@ -911,6 +911,64 @@ def test_a_bot_is_created_and_journaled(rig: Rig) -> None:
     assert notice["summary"] == {**view, "name": "Review helper"}
 
 
+def test_saved_proof_command_keeps_new_bots_in_the_window(rig: Rig) -> None:
+    assert rig.bots is not None
+    folder_id, bot_id = ident(), ident()
+    policy = {"command": ["test-project"], "timeout_s": 30, "workflows": False}
+    rig.settings.patch(ident(), 0, {"bots.proof_commands": json.dumps({folder_id: policy})})
+    body = {
+        "bot_id": bot_id,
+        "profile_id": rig.profile_id,
+        "expected_profile_revision": 1,
+        "workspace_id": rig.workspace_id,
+    }
+    refused = rig.send("POST", "bots", body)
+    assert code(refused) == (403, "bot_creation_in_window")
+    assert "proof command" in refused.json()["error"]["message"]
+    assert folder_id not in refused.text
+    assert rig.bots.list() == []
+    assert rig.journal() == []
+    # The owner can still use New Bot. Replaying the exact pair adds nothing.
+    bot, replayed = rig.bots.create(bot_id, rig.profile_id, 1, rig.workspace_id)
+    assert not replayed and bot["bot_id"] == bot_id
+    assert rig.send("POST", "bots", body).status_code == 200
+    assert rig.journal() == []
+
+
+@pytest.mark.parametrize(("version", "document"), [(2, "{}"), (1, "not json")])
+def test_read_only_settings_need_recovery_before_creating_a_bot(
+    rig: Rig, version: int, document: str
+) -> None:
+    assert rig.bots is not None
+    with rig.state.store._connection(write=True) as db:
+        db.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',?,?,?,?)",
+            (version, 1, document, "2026-01-01T00:00:00.000Z"),
+        )
+    bot_id = ident()
+    refused = rig.send(
+        "POST",
+        "bots",
+        {
+            "bot_id": bot_id,
+            "profile_id": rig.profile_id,
+            "expected_profile_revision": 1,
+            "workspace_id": rig.workspace_id,
+        },
+    )
+    assert code(refused) == (403, "bot_creation_in_window")
+    assert "recovery instructions in Settings first" in refused.json()["error"]["message"]
+    assert rig.bots.list() == []
+    if version == 1:
+        with pytest.raises(BotError) as failed:
+            rig.bots.create(bot_id, rig.profile_id, 1, rig.workspace_id)
+        assert failed.value.code == "settings_unavailable"
+    else:  # the window's own creation changes nothing in a newer version's settings
+        rig.bots.create(bot_id, rig.profile_id, 1, rig.workspace_id)
+    assert rig.journal() == []
+
+
 def test_a_bot_for_a_profile_that_runs_routines_waits_and_nothing_is_made(rig: Rig) -> None:
     """A Bot would turn the profile's routines, the owner's enabled ones too, into Bot runs. A
     routine in another workspace counts: the check is the profile's, not the pair's."""

@@ -118,7 +118,7 @@ describe("BotRoster", () => {
   it("shows the roles and a star on Chief only", () => {
     show();
     expect(within(row("Chief")).getByText("Front door").className).toBe("bots-role");
-    expect(within(row("Checker")).getByText("Quality gate")).toBeTruthy();
+    expect(within(row("Verifier")).getByText("Independent proof")).toBeTruthy();
     expect(within(row("Mine")).queryByText(/Front door|Manager|Specialist/)).toBeNull();
     const stars = document.querySelectorAll(".bot-face-star");
     expect(stars).toHaveLength(1);
@@ -139,7 +139,7 @@ describe("BotRoster", () => {
   it("gives every unfilled seat the fallback", () => {
     show(BOTS, "ready", { seatFallback: CHECKING });
     expect(within(row("Ops")).getByText(CHECKING.text)).toBeTruthy();
-    expect(within(row("Checker")).getByText(CHECKING.text)).toBeTruthy();
+    expect(within(row("Verifier")).getByText(CHECKING.text)).toBeTruthy();
     expect(within(row("Ops")).getByText(/\S/, { selector: ".bots-purpose" })).toBeTruthy();
   });
 
@@ -212,13 +212,13 @@ describe("BotRoster", () => {
     );
   });
 
-  it("calls back for Bots and for unfilled seats and the Checker", () => {
+  it("calls back for Bots and for unfilled seats and the Verifier", () => {
     const { onSelectBot, onSelectSeat } = show();
     fireEvent.click(screen.getByRole("button", { name: "Mine" }));
     expect(onSelectBot).toHaveBeenCalledWith("m");
     fireEvent.click(screen.getByRole("button", { name: "Ops" }));
-    fireEvent.click(screen.getByRole("button", { name: "Checker" }));
-    expect(onSelectSeat.mock.calls).toEqual([["ops"], ["checker"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Verifier" }));
+    expect(onSelectSeat.mock.calls).toEqual([["ops"], ["verifier"]]);
     fireEvent.click(screen.getByRole("button", { name: "Chief" }));
     expect(onSelectBot).toHaveBeenLastCalledWith("c");
   });

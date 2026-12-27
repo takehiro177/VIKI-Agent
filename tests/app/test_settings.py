@@ -2155,7 +2155,7 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
     keys = list(KEYS)
     start = keys.index("voice.speak_while_writing") + 1
     assert keys[start] == "decision.enabled"
-    assert keys[-13:] == [
+    assert keys[-15:] == [
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
@@ -2166,6 +2166,8 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
         "bots.mcp_off",
         "bots.auto_reflect",
         "bots.auto_dream",
+        "bots.proof_commands",
+        "bots.daily_runs",
         "bots.max_tasks",
         "bots.auto_projects",
         "bots.manual_vaults",
@@ -2600,9 +2602,9 @@ def test_bot_icons_stored_bad_value_reads_as_default(tmp_path: Path) -> None:
     assert read_back.sources["bots.icons"] == "default"
 
 
-def test_bots_max_tasks_key_sits_after_auto_dream_with_its_bounds() -> None:
+def test_bots_max_tasks_key_sits_after_daily_runs_with_its_bounds() -> None:
     keys = list(KEYS)
-    assert keys.index("bots.max_tasks") == keys.index("bots.auto_dream") + 1
+    assert keys.index("bots.max_tasks") == keys.index("bots.daily_runs") + 1
     assert keys[-3] == "bots.max_tasks"
     spec = KEYS["bots.max_tasks"]
     assert (spec.kind, spec.allowed, spec.default) == ("number", None, 5)

@@ -248,11 +248,11 @@ test("the started-by-itself words show under working rows only, and only when no
 test("a closed row draws its result when there is one", () => {
   setup([{ id: "closed", cards: [card("kanban/c1.md", "done"), card("kanban/c2.md", "done")] }], {
     folds: new Map([["home:closed", true]]),
-    resultOf: (ref) => (ref === "kanban/c1.md" ? "Checker passed · #41 merged" : ""),
+    resultOf: (ref) => (ref === "kanban/c1.md" ? "Verifier passed · #41 merged" : ""),
   });
   const results = document.querySelectorAll("p.bot-home-result");
   expect(results).toHaveLength(1);
-  expect(results[0]?.textContent).toBe("Checker passed · #41 merged");
+  expect(results[0]?.textContent).toBe("Verifier passed · #41 merged");
 });
 
 test("Show N more tells the parent which group grew", () => {

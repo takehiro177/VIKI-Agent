@@ -212,7 +212,7 @@ function syncApi() {
 }
 
 /** The vault's cards, all tagged for the research Bot: one working (or in review), one done.
- * Their body carries the Checker's verdict. */
+ * Their body carries the Verifier's verdict. */
 function cardVault(review = false) {
   const cards = [
     { ref: LIVE_REF, title: "Fix the login", status: review ? "review" : "working" },
@@ -375,13 +375,13 @@ function shellApi() {
   });
 }
 
-/** A Checker whose ended check passed the card's current Handoff line. */
-const checker: BotRow = {
+/** A Verifier whose ended check passed the card's current Handoff line. */
+const verifier: BotRow = {
   ...bot,
   bot_id: "00000000-0000-4000-8000-0000000000c1",
   profile_id: "00000000-0000-4000-8000-0000000000c2",
   chat_session_id: "00000000-0000-4000-8000-0000000000c3",
-  profile: { revision: 1, archived: false, identity: { ...identity, name: "Checker" } },
+  profile: { revision: 1, archived: false, identity: { ...identity, name: "Verifier" } },
   card_runs: [
     {
       ...liveRun,
@@ -397,14 +397,16 @@ const checker: BotRow = {
 
 function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false, codex = false) {
   const preview = codex ? { ...prepared, runtime: "codex", started: true } : prepared;
-  const worked: BotCardRun = review ? { ...liveRun, state: "ended", ended_at: STAMP } : liveRun;
+  const worked: BotCardRun = review
+    ? { ...liveRun, state: "ended", started_at: "2026-10-13T00:00:00.000Z", ended_at: STAMP }
+    : liveRun;
   const row: BotRow = { ...bot, card_runs: [worked, ...otherRuns] };
   const bots = {
     groups: vi.fn(),
     removeGroup: vi.fn().mockResolvedValue(undefined),
     threads: vi.fn().mockResolvedValue({ bot_id: BOT, threads: [], has_more: false }),
     list: vi.fn().mockResolvedValue({
-      bots: review ? [row, checker] : [row],
+      bots: review ? [row, verifier] : [row],
       scheduler: { state: "running", attended: true, paused: false },
     }),
     get: vi.fn().mockResolvedValue({
@@ -703,7 +705,7 @@ test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply 
   await click(home().getByRole("button", { name: new RegExp(`^${t("bots.home.group.closed")}`) }));
   expect(readOf(DONE_REF)).toBe(1);
   expect(home().getByText(t("kanban.card.reported_pass"))).toBeTruthy();
-  expect(home().queryByText(t("kanban.card.checker_pass"))).toBeNull();
+  expect(home().queryByText(t("kanban.card.verifier_pass"))).toBeNull();
 });
 
 test("the chip opens the worktree's page", async () => {

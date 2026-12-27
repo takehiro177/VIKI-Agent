@@ -38,7 +38,7 @@ from viki_agent.domain import CanonicalRoot, PolicyKind
 from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore
-from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
+from viki_agent.messaging.bot_fence import MSG_CHECK_HELD, MSG_CHECK_NOTE, FenceRoots, WriteFence
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref
 from viki_agent.messaging.bot_proposals import (
     ProposalStore,
@@ -189,9 +189,35 @@ class BotLearning:
             mcp_off=lambda: mcp_off(info.bot_id),
             own=names,
             card_run=lambda: self._card_run(session_id),
+            check_write=lambda path: self._check_write(session_id, path),
         )
         self._fences[session_id] = fence
         return fence
+
+    def _check_write(self, session_id: str, path: Path) -> str | None:
+        """Other Bot sessions include chats running in a different vault. Compare
+        resolved targets, and keep a plain check inside its own note even across links."""
+        with self.store._connection() as connection:
+            checks = connection.execute(
+                "SELECT r.session_id,w.display_root,r.ref,EXISTS("
+                "SELECT 1 FROM worktree_cards l JOIN bot_code_copies c "
+                "ON c.worktree_id=l.worktree_id WHERE l.vault_id=r.workspace_id "
+                "AND l.card_key=r.card_key AND c.state='bound' AND l.linked_at<=r.started_at) "
+                "FROM card_runs r JOIN workspaces w ON w.workspace_id=r.workspace_id "
+                "WHERE r.kind='check' AND (r.state='live' OR r.session_id=?)",
+                (session_id,),
+            ).fetchall()
+        if not checks:
+            return None
+        target = path.resolve()
+        for holder, root, ref, code in checks:
+            note = Path(root).resolve() / ref
+            if holder == session_id:
+                if not code and target != note:
+                    return MSG_CHECK_NOTE
+            elif target == note or (target.exists() and note.exists() and target.samefile(note)):
+                return MSG_CHECK_HELD
+        return None
 
     def _card_run(self, session_id: str) -> bool:
         """Blocks. Whether the session has a card run the app started; a read error propagates,

@@ -4,7 +4,7 @@ VIKI Agent is the Decision Engine for an autonomous software factory. Your organ
 what it knows, what it decided and why in one Markdown vault,
 [shared through Git](using-the-app.md#share-a-vault-through-git). The Decision Engine works out
 what needs to happen next, and can start work you’ve authorized. On Kanban, Chief assigns work to
-specialist Bots and Checker checks the result. [The vision](concepts.md#the-vision) explains why
+specialist Bots and Verifier checks the result. [The vision](concepts.md#the-vision) explains why
 these parts belong together.
 
 1. Start with [Getting started](getting-started.md) to set up Claude Code or Codex.
@@ -48,11 +48,12 @@ workflow questions, see:
 | [Slack and Discord messaging](messaging.md) | Setup, text chat and approvals for Slack or Discord direct messages |
 
 Without a message from you, a Bot starts through a routine (on its schedule, or under Decision's
-**Start Bots' work**), [the Checker launcher](security.md#the-checker-launcher),
+**Start Bots' work**), [the Verifier launcher](security.md#the-verifier-launcher),
 [the card starter](security.md#the-card-starter) or
 [the card healer](security.md#the-card-healer), which can retry a failed run once and ask
-Ops for help if the retry fails. Kanban respects an explicit stop. After a PASS, an
-eligible project can open a draft pull request automatically. You decide when to merge.
+Ops for help if the retry fails. Kanban respects an explicit stop. After **PROVEN**, a project
+with a saved proof command can push and merge by itself
+([Prove and merge](bots.md#prove-and-merge)). Without one, you decide when to merge.
 Apart from the notice of a Bot whose delivery you turned on, VIKI does not send
 to your phone or message other chats or people.
 

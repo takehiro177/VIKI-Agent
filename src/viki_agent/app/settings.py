@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from viki_agent.accounts import folder_key
 from viki_agent.decision_loop.state import is_inline_tag_rule
@@ -505,6 +506,11 @@ KEYS: Mapping[str, SettingSpec] = {
     # Bot learning runs VIKI starts on its own (bot_reflect.AutoLearning): off until turned on.
     "bots.auto_reflect": _spec("bots.auto_reflect", "bool", None, False, "now", False),
     "bots.auto_dream": _spec("bots.auto_dream", "bool", None, False, "now", False),
+    # Only a project explicitly configured by the owner can land code automatically.
+    "bots.proof_commands": _spec(
+        "bots.proof_commands", "string", None, "{}", "now", True, max_len=16384
+    ),
+    "bots.daily_runs": _spec("bots.daily_runs", "number", None, 50, "now", False, bounds=(1, 500)),
     # Read by RoutineService.max_tasks and the Bot chat's list split (App).
     "bots.max_tasks": _spec("bots.max_tasks", "number", None, 5, "now", False, bounds=(1, 10)),
     # Code folder workspace ids whose Bots work on their own; read with `auto_project_ids`.
@@ -547,6 +553,7 @@ SAFETY_KEYS = frozenset(
         "bots.codex",
         "bots.codex_models",
         "bots.max_tasks",
+        "bots.daily_runs",
         "bots.auto_reflect",
         "bots.auto_dream",
         "bots.auto_projects",
@@ -838,6 +845,44 @@ def codex_bot_models(value: object) -> dict[str, dict[str, str | None]] | None:
         return picks
     except ValueError, RecursionError, _FieldError:
         return None
+
+
+def proof_commands(value: object) -> dict[str, dict[str, Any]]:
+    """Validate the entire map. A malformed override must not arm a project."""
+    if not isinstance(value, str) or len(value) > 16384:
+        raise _FieldError("not_allowed")
+    try:
+        policies = json.loads(
+            value, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
+        )
+        if not isinstance(policies, dict) or len(policies) > MAX_AUTO_PROJECTS:
+            raise ValueError
+        for folder, policy in policies.items():
+            if (
+                str(uuid.UUID(folder)) != folder
+                or not isinstance(policy, dict)
+                or set(policy) != {"command", "timeout_s", "workflows"}
+            ):
+                raise ValueError
+            args = policy["command"]
+            if (
+                not isinstance(args, list)
+                or not 1 <= len(args) <= 64
+                or any(
+                    not isinstance(arg, str)
+                    or not arg.strip()
+                    or len(arg) > 1024
+                    or any(ord(c) < 32 for c in arg)
+                    for arg in args
+                )
+                or type(policy["timeout_s"]) is not int
+                or not 1 <= policy["timeout_s"] <= 3600
+                or type(policy["workflows"]) is not bool
+            ):
+                raise ValueError
+        return policies
+    except ValueError, RecursionError:
+        raise _FieldError("not_allowed") from None
 
 
 def auto_project_ids(value: object) -> frozenset[str]:
@@ -1158,6 +1203,13 @@ def _validate_change(key: str, value: object) -> object | None:
             if picks is None:
                 raise _FieldError("not_allowed")
             return json.dumps(picks, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if key == "bots.proof_commands":
+            return json.dumps(
+                proof_commands(normalized),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
         if key == "bots.auto_projects":
             return _workspace_id_list(normalized, MAX_AUTO_PROJECTS)
         if key == "bots.manual_vaults":
@@ -1207,6 +1259,14 @@ def _override(values: Mapping[str, object] | None, key: str) -> object | None:
     if values is None or key not in values:
         return None
     return _stored_value(key, values[key])
+
+
+def landing_configured(connection: sqlite3.Connection) -> bool:
+    """Inside a Bot creation transaction, refuse chat enrollment when code can land."""
+    values, read_only, _reason = _parse_row(SessionStore._get_settings(connection))
+    if read_only:
+        return True
+    return bool(values and values.get("bots.proof_commands", "{}") != "{}")
 
 
 def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:

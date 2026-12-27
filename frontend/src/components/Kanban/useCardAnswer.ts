@@ -47,6 +47,8 @@ export type WakeResult =
   | "full"
   | "unapproved"
   | "failed"
+  /** The server starts the Bot itself. */
+  | "queued"
   /** No receipt: the Bot may have the message. */
   | "unknown";
 
@@ -223,7 +225,8 @@ export function useCardAnswer({
           result = "failed";
         }
       }
-      if (result === "unapproved") return settle({ kind: "saved", title: open.title, undo: false });
+      if (result === "unapproved" || result === "queued")
+        return settle({ kind: "saved", title: open.title, undo: false });
       const kind =
         result === "sent"
           ? "woke"

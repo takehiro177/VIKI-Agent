@@ -31,6 +31,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const SEAT_WORDS: readonly string[] = [
   "chief",
   "ops",
+  "verifier",
   "checker",
   "research",
   "writer",
@@ -69,6 +70,8 @@ export function savedBotThread(value: unknown): value is SavedBotThread {
       typeof member.key !== "string" ||
       (!SEAT_WORDS.includes(member.key) && !uuid(member.key)) ||
       keys.has(member.key) ||
+      (member.key === "checker" && keys.has("verifier")) ||
+      (member.key === "verifier" && keys.has("checker")) ||
       !nullableId(member.bot_id) ||
       !nullableId(member.profile_id) ||
       !nullableId(member.session_id) ||
@@ -95,4 +98,21 @@ export function savedBotThread(value: unknown): value is SavedBotThread {
   return [value.created_at, value.updated_at].every(
     (at) => typeof at === "string" && Number.isFinite(Date.parse(at)),
   );
+}
+
+/** A persisted alias must change together with every reference to that member. */
+export function currentThread(thread: SavedBotThread): SavedBotThread {
+  if (!thread.state.members.some((member) => member.key === "checker")) return thread;
+  return {
+    ...thread,
+    state: {
+      ...thread.state,
+      members: thread.state.members.map((member) =>
+        member.key === "checker" ? { ...member, key: "verifier" } : member,
+      ),
+      messages: thread.state.messages.map((message) =>
+        message.member_key === "checker" ? { ...message, member_key: "verifier" } : message,
+      ),
+    },
+  };
 }

@@ -27,7 +27,7 @@ const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 const signal = new AbortController().signal;
 const seatById = (id: string): TeamSeat => TEAM.find((s) => s.seat === id) as TeamSeat;
 const ops = seatById("ops");
-const checker = seatById("checker");
+const verifier = seatById("verifier");
 const opsId = ops.profileId as string;
 
 function bot(id: string, profileId: string, workspace = WORKSPACE): BotRow {
@@ -272,7 +272,7 @@ test("a Bot conflict with no matching Bot throws that error", async () => {
   expect(f.api.chat).not.toHaveBeenCalled();
 });
 
-test("other errors pass through and Checker can open a conversation", async () => {
+test("other errors pass through and Verifier can open a conversation", async () => {
   const failure = new ProfileApiError(507, "capacity");
   const f = fakes({
     createProfile: async () => {
@@ -286,7 +286,7 @@ test("other errors pass through and Checker can open a conversation", async () =
     openSeat(
       g.api as unknown as BotsApi,
       g.profiles as unknown as ProfileApi,
-      checker,
+      verifier,
       WORKSPACE,
       signal,
     ),
@@ -503,7 +503,7 @@ test("fillTeam rejects on an abort after the first seat and creates nothing more
 
 test("fillTeam rethrows an error thrown after the abort", async () => {
   const controller = new AbortController();
-  const filled = TEAM.filter((s) => s.profileId !== null && s !== checker);
+  const filled = TEAM.filter((s) => s.profileId !== null && s !== verifier);
   const f = fakes({
     bots: [filled.map((s, i) => bot(`b${i}`, s.profileId as string))],
     createBot: async () => {

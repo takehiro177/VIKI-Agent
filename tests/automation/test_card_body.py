@@ -5,6 +5,7 @@ file, so changing one `expect` fails both suites."""
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -12,12 +13,30 @@ from typing import Any
 
 import pytest
 
-from viki_agent.automation.card_body import CardFacts, parse_card_body
+from viki_agent.automation.card_body import CardFacts, check_context, parse_card_body, proof_key
 
 CASES_FILE = (
     Path(__file__).parents[2] / "frontend" / "src" / "components" / "Kanban" / "cardBody.cases.json"
 )
 CASES: list[dict[str, Any]] = json.loads(CASES_FILE.read_text(encoding="utf-8"))["cases"]
+
+
+PROOFS: list[dict[str, Any]] = json.loads(CASES_FILE.read_text(encoding="utf-8"))["proof"]
+
+
+@pytest.mark.parametrize("case", PROOFS, ids=[case["name"] for case in PROOFS])
+def test_shared_proof_fingerprints(case: dict[str, Any]) -> None:
+    def key(value: list[str]) -> str:
+        wire = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+        return hashlib.sha256(wire).hexdigest()
+
+    source, completion = case["source"], case["completion"]
+    assert proof_key(source) == key(case["predicate"])
+    assert check_context(
+        source,
+        completed=completion == "verifier",
+        merged=completion if isinstance(completion, int) else None,
+    ) == key(case["context"])
 
 
 def test_the_shared_file_holds_enough_uniquely_named_cases() -> None:

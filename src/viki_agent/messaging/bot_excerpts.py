@@ -27,6 +27,7 @@ from viki_agent.automation.routines import parse_stamp
 from viki_agent.catalog import _read_entries
 from viki_agent.drivers.claude.mapper import injected_user_text, steered_entry
 from viki_agent.messaging.bot_episodes import Episode
+from viki_agent.messaging.card_prompts import app_written
 
 log = logging.getLogger(__name__)
 
@@ -34,22 +35,9 @@ WINDOW_S = 5
 MAX_LINE_CHARS = 1500
 _LESSON = re.compile(r"\s*(?:\*\*)?Lesson:(?:\*\*)?\s+\S.*")
 MAX_EXCERPT_CHARS = 6000
-# These entries can appear in chat history. Learning also excludes the window's
-# Kanban prompts (kanban.wake.*), including those sent to an existing main chat.
-_NON_OWNER_PREFIXES = (
-    "<bash-input>",
-    "<bash-stdout>",
-    "<bash-stderr>",
-    "Kanban: I answered one of your cards.",
-    "Kanban: I approved one of your cards.",
-    "Kanban: your earlier run stopped before it finished a card.",
-    "Kanban: you start a card.",
-    "Kanban: another seat handed you a card.",
-    "Kanban: the cards your card waited for are ready.",
-    "A Kanban card is ready for review.",
-    "Kanban: Checker failed a card you set to review.",
-    "Kanban: a card is stuck, and VIKI Agent gives it to you as Ops.",
-)
+# These entries can appear in chat history. Learning also excludes the messages the app writes
+# about a card (`card_prompts`), including those sent to an existing main chat.
+_NON_OWNER_PREFIXES = ("<bash-input>", "<bash-stdout>", "<bash-stderr>")
 # What the app adds after the owner's words in the same message: quoted vault passages
 # (`turn_parts.render_excerpt_block`), hands-free's request for a spoken answer
 # (`voice/spokenAnswer.ts`), the earlier messages a change of agent quotes, and a chat's extra
@@ -169,6 +157,7 @@ def lines_for(entries: Sequence[dict[str, Any]], start: datetime, end: datetime)
                 if text.strip()
                 and not injected_user_text(text)
                 and not text.lstrip().startswith(_NON_OWNER_PREFIXES)
+                and not app_written(text)
             )
         elif entry.get("type") == "assistant":
             for text in _texts(content):
