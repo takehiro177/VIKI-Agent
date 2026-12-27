@@ -347,6 +347,7 @@ export interface HandoverStart {
   model: string;
   follow_up_to: string;
   role: string;
+  folder: string;
 }
 export interface HandoverDone {
   handover: string;

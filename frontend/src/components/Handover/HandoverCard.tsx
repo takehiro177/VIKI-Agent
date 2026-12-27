@@ -16,7 +16,7 @@ import { agentLabel } from "../../state/chatAgents";
 import { Icon, type IconName } from "../Icon/Icon";
 import { StateMark } from "../LeftRail/StateMark";
 import { AgentPair } from "./AgentPair";
-import { type HandoverState, handoverTime, STATE_WORD } from "./words";
+import { folderName, type HandoverState, handoverTime, STATE_WORD } from "./words";
 import "./Handover.css";
 
 export interface HandoverCardProps {
@@ -25,6 +25,8 @@ export interface HandoverCardProps {
   title: string;
   /** "" when the agent chose none. */
   model: string;
+  /** The one folder the work was given: named, and whole on hover. */
+  folder?: string;
   state: HandoverState;
   /** The newest step, the first words of the result, or the reason. */
   line: string;
@@ -80,6 +82,7 @@ export function HandoverCard({
   to,
   title,
   model,
+  folder = "",
   state,
   line,
   startedAt,
@@ -145,7 +148,9 @@ export function HandoverCard({
       <span className="handover-title" title={title}>
         {title}
       </span>
-      <span className="handover-who">{model ? `${agent} · ${model}` : agent}</span>
+      <span className="handover-who" title={folder || undefined}>
+        {[agent, model, folderName(folder)].filter(Boolean).join(" · ")}
+      </span>
       {review && !refused ? (
         <span className="handover-copy">{t("handover.reads_copy")}</span>
       ) : null}

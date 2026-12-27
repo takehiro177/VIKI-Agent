@@ -21,6 +21,7 @@ meanwhile, `close_all()`: every live session closes with reason browser_gone.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -29,7 +30,7 @@ import re
 import sys
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -111,7 +112,7 @@ from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
-from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort
+from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort, patiently
 from viki_agent.turn_input import (
     MAX_TEXT_BYTES,
     Attachment,
@@ -255,6 +256,10 @@ class ReaderLaunch:
 
     folder: Path
     mode: str
+
+
+class FolderLost(StartError):
+    """A chat may no longer change the folder it runs in: its process, which still can, ends."""
 
 
 # The worker launch of a session a worker row names, or None for any other session. Asked first
@@ -469,17 +474,6 @@ class CodexScope:
     excluded: tuple[Path, ...]
 
 
-async def _with_store[T](call: Callable[[], T]) -> T:
-    """`call` on the loop, where the store waits only a moment for another writer; when that was
-    too short, once more in a thread, where it waits longer."""
-    try:
-        return call()
-    except StateError as exc:
-        if exc.code != "busy":
-            raise
-    return await asyncio.to_thread(call)
-
-
 class SessionActor:
     def __init__(
         self,
@@ -583,7 +577,11 @@ class SessionActor:
         self._admit = admit
         self._max_live = max_live
         self._holder = holder
+        # Effort picks take no `_lock`, as one can land while a message starts the chat. This
+        # one saves them in the order they were made, and a message waits for them.
+        self._picks = asyncio.Lock()
         self._registration_pending = registration_pending
+        self._stored_mode: str | None = None  # the mode this actor saved last
         self._driver: AgentDriver | None = None
         # Identifies the current driver's events; a replaced driver's late events are dropped.
         self._token: object | None = None
@@ -936,10 +934,17 @@ class SessionActor:
             # A new ordinary window chat must still own this id when it registers.
             changes["new_session"] = True
         if expected_model is MODEL_UNSPECIFIED:
-            self._state.remember(self.session_id, **changes)
+            saved = self._state.remember(self.session_id, **changes)
         else:
-            self._state.remember(self.session_id, expected_model=expected_model, **changes)
+            saved = self._state.remember(self.session_id, expected_model=expected_model, **changes)
+        self._stored_mode = saved.mode
         self._registration_pending = False
+
+    async def register_patiently(self, expected_model: object) -> None:
+        """`register` from the event loop, where a busy store is waited for in a thread. No
+        message starts the chat in the meantime."""
+        async with self._lock:
+            await patiently(self.register, expected_model=expected_model)
 
     async def register_preview(self, expected_model: object) -> None:
         """Check a window's model preview before subscribing to the actor."""
@@ -949,7 +954,7 @@ class SessionActor:
             or self._profile
             or self.provider != "claude"
         ):
-            self.register(expected_model=expected_model)
+            await self.register_patiently(expected_model)
             return
         # Registration has committed. This last comparison is read-only, so give SQLite its
         # worker wait for a concurrent commit. Keep set_model out until the comparison returns.
@@ -991,6 +996,8 @@ class SessionActor:
         except StateError as exc:
             self.report_state_error(exc)
         except StartError as exc:
+            if isinstance(exc, FolderLost):
+                await self._retire(finish_cleanup=True)
             self._start_refused(exc)
         except Exception:
             log.warning("could not check worker chat %s", self.session_id, exc_info=True)
@@ -1053,6 +1060,15 @@ class SessionActor:
             if type(worker) is not self._runs_worker:
                 self._start_refused(StartError("bad_request", MSG_WORKER_CHANGED))
                 return False
+            if isinstance(worker, WorkerLaunch) and self.started is not None:
+                # A process keeps the folders it started with. One that lost a folder since then
+                # ends now, its agents with it; one that only gained a folder waits for them.
+                beside = {str(path) for path in worker.fence.roots.beside}
+                held = set(self.started.additional_folders)
+                if held - beside or (beside != held and not self.agents):
+                    await self._retire(finish_cleanup=True)
+                    if self._closed or self._interrupt_revision != interrupt_revision:
+                        return False
         if self.live:
             # A running process keeps the launch it was checked with: drift is
             # checked before a spawn, and the live session's own menu stays authoritative.
@@ -1064,7 +1080,7 @@ class SessionActor:
         code_copy: CodeCopy | None = None
         configuration = self._configuration_revision
         try:
-            await _with_store(self.register)
+            await patiently(self.register)
             if self._profile and self.provider == "codex":
                 # The profile guard checks the exact stored effort, including its Codex tag.
                 # Claude preference validation would substitute the user's defaults.
@@ -1073,7 +1089,7 @@ class SessionActor:
                     raise StateError("conflict")
                 prefs = Prefs(self.codex_mode, stored["effort"], stored["model"])
             else:
-                prefs = await _with_store(lambda: self._state.launch_prefs(self.session_id))
+                prefs = await patiently(self._state.launch_prefs, self.session_id)
         except StateError as exc:
             self.report_state_error(exc)
             return False
@@ -1115,10 +1131,11 @@ class SessionActor:
             except StartError as exc:
                 self._start_refused(exc)
                 return False
-        if isinstance(worker, WorkerLaunch) and cwd is None:
-            # Handed work by a chat without a root: it runs in the vault, with no other folder.
-            cwd = worker.fence.roots.cwd
         add_dirs: tuple[str, ...] = ()
+        if isinstance(worker, WorkerLaunch):
+            if cwd is None:  # handed work by a chat without a root: it runs in the vault
+                cwd = worker.fence.roots.cwd
+            add_dirs = tuple(str(path) for path in worker.fence.roots.beside)
         if (
             (cwd is None or self.provider == "codex")
             and self._folder_resolver is not None
@@ -1434,6 +1451,8 @@ class SessionActor:
             self._emit(Error(code="bad_request", message=MSG_NOT_SENT, recoverable=True))
             return False
         async with self._lock:
+            async with self._picks:
+                pass  # the effort picked before this message is saved first
             self._guard(expected_generation, current)
             if self._interrupt_revision != interrupt_revision:
                 return False
@@ -1564,6 +1583,8 @@ class SessionActor:
             )
 
         async with self._lock:
+            async with self._picks:
+                pass  # the effort picked before this message is saved first
             if expected_generation != self.generation:
                 raise CommandDispatchRejected("stale_generation")
             if self._closed:
@@ -1943,7 +1964,7 @@ class SessionActor:
             self._guard(expected_generation, current)
             self._guard_profile_controls()
             try:
-                self.register(model=model)
+                await patiently(self.register, model=model)
             except StateError as exc:
                 self.report_state_error(exc)
                 return
@@ -1958,7 +1979,7 @@ class SessionActor:
                 if self._driver is not driver or self._token is not token:
                     raise CommandDispatchRejected("stale_generation")
             try:
-                self._state.remember(self.session_id, model=model)
+                await patiently(self._state.remember, self.session_id, model=model)
             except StateError as exc:
                 self.report_state_error(
                     exc, message=MSG_MODEL_NOT_SAVED if self._driver is not None else None
@@ -1988,7 +2009,8 @@ class SessionActor:
             if not models:
                 return "provider_unavailable"
             try:
-                model, effort = self._state.store.codex_preferences(self.session_id)
+                store = self._state.store
+                model, effort = await patiently(store.codex_preferences, self.session_id)
                 if kind == "model":
                     model = value
                 shown_model = model or (native.model if native is not None else None)
@@ -2001,7 +2023,7 @@ class SessionActor:
                     return "invalid_model"
                 elif effort not in option.reasoning_efforts:
                     effort = None
-                self._state.store.save_codex_preferences(self.session_id, model, effort)
+                await patiently(store.save_codex_preferences, self.session_id, model, effort)
             except StateError as exc:
                 self.report_state_error(exc)
                 return "storage_unavailable"
@@ -2028,7 +2050,7 @@ class SessionActor:
             if mode == self.codex_mode:
                 return None
             try:
-                self._state.store.save_codex_mode(self.session_id, mode)
+                await patiently(self._state.store.save_codex_mode, self.session_id, mode)
             except StateError as exc:
                 self.report_state_error(exc)
                 return "storage_unavailable"
@@ -2039,7 +2061,7 @@ class SessionActor:
             self._emit(Status(mode=mode))
             return None
 
-    def set_effort(
+    async def set_effort(
         self,
         effort: str,
         *,
@@ -2050,17 +2072,18 @@ class SessionActor:
         (`_effort_due`)."""
         self._guard(expected_generation, current)
         self._guard_profile_controls()
-        try:
-            self.register()
-            self._state.remember(self.session_id, effort=effort)
-        except StateError as exc:
-            self.report_state_error(exc)
-            return False
-        self._next_effort = effort if self.live else ""
-        self._configuration_revision += 1
-        # No event: the window that picked knows from its receipt, and one that opens the chat
-        # later reads this state.
-        self._stream.state["next_effort"] = self._waiting_effort(effort)
+        async with self._picks:
+            try:
+                await patiently(self.register)
+                await patiently(self._state.remember, self.session_id, effort=effort)
+            except StateError as exc:
+                self.report_state_error(exc)
+                return False
+            self._next_effort = effort if self.live else ""
+            self._configuration_revision += 1
+            # No event: the window that picked knows from its receipt, and one that opens the
+            # chat later reads this state.
+            self._stream.state["next_effort"] = self._waiting_effort(effort)
         return True
 
     def _waiting_effort(self, effort: str) -> str:
@@ -2081,17 +2104,18 @@ class SessionActor:
             self._guard(expected_generation, current)
             self._guard_profile_controls()
             try:
-                self.register()
+                await patiently(self.register)
             except StateError as exc:
                 self.report_state_error(exc)
                 return
             driver, token = self._driver, self._token
             if driver is None:
                 try:
-                    self._state.remember(self.session_id, mode=mode)
+                    await patiently(self._state.remember, self.session_id, mode=mode)
                 except StateError as exc:
                     self.report_state_error(exc)
                     return
+                self._stored_mode = mode
                 self._emit(Status(mode=mode))
                 return
             if not isinstance(driver, ModeDriver):
@@ -2197,7 +2221,9 @@ class SessionActor:
         context = await self._root_context(self.session_id) if self._root_context else None
         # Native slash commands and skills own their argument bytes, including names the
         # initialize menu did not report. They still pass the per-turn folder check above.
-        if context and not text.startswith("/"):
+        # A worker's launch names its folders, and a task handed to it ends as it was written
+        # (`handovers.split`).
+        if context and not text.startswith("/") and self._runs_worker is None:
             text = joined_text(text, (context,))
         try:
             size = len(text.encode("utf-8"))
@@ -2476,7 +2502,10 @@ class SessionActor:
         if mode not in PERMISSION_MODES:
             log.warning("claude reports a permission mode VIKI cannot spawn in: %r", mode)
             return
+        if mode == self._stored_mode:
+            return  # a start reports the mode it was given; this runs on the event loop
         self._state.remember(self.session_id, mode=mode)
+        self._stored_mode = mode
 
     def _track(self, event: Event) -> None:
         if isinstance(event, ToolStarted) and event.tool in WRITE_TOOLS:
@@ -3031,11 +3060,18 @@ class SessionManager:
         async def check_root(target: str) -> None:
             await root(target)
 
-        def save_thread(thread_id: str) -> None:
-            self._state.store.bind_codex_thread(
-                session_id, thread_id, app_tools=codex_actor.has_app_tools
-            )
+        def save_thread(thread_id: str) -> bool:
+            """False when another commit holds the store: nothing is saved yet."""
+            try:
+                self._state.store.bind_codex_thread(
+                    session_id, thread_id, app_tools=codex_actor.has_app_tools
+                )
+            except StateError as exc:
+                if exc.code == "busy":
+                    return False
+                raise
             codex_actor.codex_history_thread = thread_id
+            return True
 
         codex_actor = SessionActor(
             session_id,
@@ -3115,16 +3151,44 @@ class SessionManager:
         self._chosen_accounts.pop(session_id, None)
         return actor
 
+    async def create_patiently(
+        self,
+        session_id: str,
+        *,
+        expected_model: object = MODEL_UNSPECIFIED,
+        agent_cli: bool = False,
+    ) -> SessionActor:
+        """`create` from the event loop, where a busy store is waited for in a thread. The actor
+        is held before any wait, so another command for this id finds it."""
+        actor = self._actors[session_id] = self._actor(
+            session_id,
+            Launch(session_id),
+            registration_pending=True,
+            agent_cli=agent_cli,
+            account=self._chosen_accounts.get(session_id),
+        )
+        with self._registering(actor, expected_model):
+            await actor.register_patiently(expected_model)
+        self._chosen_accounts.pop(session_id, None)
+        return actor
+
     def _register_new(
         self, actor: SessionActor, *, expected_model: object = MODEL_UNSPECIFIED
     ) -> None:
-        try:
+        with self._registering(actor, expected_model):
             if expected_model is MODEL_UNSPECIFIED:
                 actor.register()
             else:
                 actor.register(expected_model=expected_model)
+
+    @contextlib.contextmanager
+    def _registering(self, actor: SessionActor, expected_model: object) -> Iterator[None]:
+        """Forget a new chat whose registration was refused, unless a window opened it while
+        it was being saved."""
+        try:
+            yield
         except (StateError, ProtectionError) as exc:
-            if expected_model is not MODEL_UNSPECIFIED or (
+            refused = expected_model is not MODEL_UNSPECIFIED or (
                 isinstance(exc, StateError)
                 and exc.code
                 in (
@@ -3133,7 +3197,8 @@ class SessionManager:
                     "model_choice_required",
                     "model_preview_changed",
                 )
-            ):
+            )
+            if refused and not actor._subscribers:
                 self._actors.pop(actor.session_id, None)
             raise
 

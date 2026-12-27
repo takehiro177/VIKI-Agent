@@ -479,11 +479,18 @@ def test_a_worker_launch_carries_hooks_and_adds_no_argv_element(tmp_path: Path) 
     assert Launch(NEW).worker is False
 
 
+def test_a_worker_launch_names_the_folders_it_may_change_besides_its_own(tmp_path: Path) -> None:
+    folders = (str(tmp_path / "project"), str(tmp_path / "trees"))
+    for resume in (False, True):
+        worker = _worker(tmp_path, resume=resume, add_dirs=folders)
+        argv = build_argv(["claude.exe"], worker, mode="auto", effort="low")
+        assert argv[-2:] == [f"--add-dir={folder}" for folder in folders]
+
+
 @pytest.mark.parametrize(
     "companion",
     [
         "bot_memory_settings",
-        "add_dirs",
         "mcp_config",
         "read_only_tools",
         "code_worktree",
@@ -499,7 +506,6 @@ def test_a_worker_launch_refuses_every_forbidden_companion(tmp_path: Path, compa
         "bot_memory_settings": {
             "bot_memory_settings": str(tmp_path / "bot-memory-settings" / f"{'a' * 64}.json")
         },
-        "add_dirs": {"add_dirs": (str(tmp_path / "extra"),)},
         "mcp_config": {"mcp_config": str(tmp_path / "mcp.json")},
         "read_only_tools": {"read_only_tools": True},
         "code_worktree": {

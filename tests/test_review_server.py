@@ -50,6 +50,7 @@ from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.catalog import project_dir
 from viki_agent.code import review_copy
 from viki_agent.code.handovers import Handovers, HandoverView
+from viki_agent.code.worker_chats import Cleared
 from viki_agent.drivers.claude.driver import MSG_READER
 from viki_agent.session import MSG_READER_ONLY
 from viki_agent.turn_input import TurnInput
@@ -93,7 +94,7 @@ def made(monkeypatch: pytest.MonkeyPatch) -> list[Handovers]:
             super().__init__(*args)
             services.append(self)
 
-        async def check(self, caller: str, **named: Any) -> bool:
+        async def check(self, caller: str, **named: Any) -> Cleared:
             return await super().check(caller, **{**named, "role": "review"})
 
         async def start(self, caller: str, call_id: str, **named: Any) -> HandoverView:

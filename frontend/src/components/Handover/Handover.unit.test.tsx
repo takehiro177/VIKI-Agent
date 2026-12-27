@@ -65,6 +65,14 @@ test("an unchosen model leaves the agent's name alone", () => {
   expect(screen.getByText("Codex")).toBeTruthy();
 });
 
+test.each(["C:\\work\\code\\parser", "/home/me/work/parser/"])(
+  "the folder of %s is said by its name, and whole on hover",
+  (folder) => {
+    render(card({ folder }));
+    expect(screen.getByText("Codex · Test model · parser").title).toBe(folder);
+  },
+);
+
 test("Open and Stop are named, work from the keyboard, and Stop goes when the work ends", () => {
   const onOpen = vi.fn();
   const onStop = vi.fn();

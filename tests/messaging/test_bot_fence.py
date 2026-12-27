@@ -1064,6 +1064,27 @@ def test_a_worker_writes_only_in_its_tree_and_the_session_temp_folders(
             assert got is None, path
 
 
+def test_a_worker_also_writes_in_the_folders_of_the_chat_that_handed_it_work(
+    worker_roots: FenceRoots,
+) -> None:
+    base = worker_roots.vault.parent
+    other = base / "other"
+    (other / ".git").mkdir()
+    roots = replace(worker_roots, beside=(other,))
+    for path, reason in {
+        other / "main.py": None,
+        other / "docs" / "guide.md": None,
+        roots.cwd / "src" / "x.py": None,
+        other / ".git" / "config": MSG_WORKER_GIT,
+        other / ".." / "third" / "x.py": MSG_WORKER_WRITE,
+        base / "other2" / "x.py": MSG_WORKER_WRITE,
+        roots.vault / "30-knowledge" / "n.md": MSG_WORKER_WRITE,
+    }.items():
+        for tainted in (False, True):
+            got = fence_reason("Write", _write(path), roots, tainted=tainted, worker=True)
+            assert got == reason, path
+
+
 def test_a_bot_fence_keeps_its_own_rules(worker_roots: FenceRoots) -> None:
     # The worker rule is the worker's alone: a Bot with the same roots writes another project.
     other = worker_roots.vault.parent / "other" / "main.py"

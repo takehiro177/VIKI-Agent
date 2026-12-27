@@ -94,7 +94,7 @@ async def test_a_picked_effort_waits_for_the_agents_and_then_applies(
         assert await actor.start()
         driver, _, _, emit = drivers.made[0]
         emit(BackgroundChanged(agents=1))
-        assert actor.set_effort("max")
+        assert await actor.set_effort("max")
         await message("meanwhile")
         assert len(drivers.made) == 1 and driver.calls[-1] == "send meanwhile"
         assert actor.agents == 1
@@ -143,7 +143,7 @@ async def test_a_drop_with_shells_only_sends_the_clearing_frame(tmp_path: Path, 
         )  # shells only: the count stays 0
         assert actor.recovery(None, 0)[0]["data"]["state"]["shells"] == [SHELL]
         if drop == "respawn":
-            assert actor.set_effort("high")
+            assert await actor.set_effort("high")
             await actor.send("synthetic")
         elif drop == "crash":
             driver.alive = False

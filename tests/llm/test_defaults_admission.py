@@ -105,7 +105,7 @@ async def test_unreadable_defaults_guard_resume_fork_and_explicit_recovery(
         raise StartError("bad_request", "Synthetic admission probe")
 
     monkeypatch.setattr(actor, "_make_driver", capture)
-    assert not actor.set_effort("low")
+    assert not await actor.set_effort("low")
     assert not state.ours(actor.session_id)
     assert not await actor.start()
     assert not attempts
@@ -145,7 +145,7 @@ async def test_endpoint_default_requires_explicit_choice_before_importing_native
     monkeypatch.setattr(actor, "_make_driver", capture)
     assert not await actor.start()
     assert not attempts
-    assert not actor.set_effort("low")
+    assert not await actor.set_effort("low")
     assert not state.ours(actor.session_id)
     with pytest.raises(StateError) as refused:
         manager.fork(actor.session_id, str(uuid.uuid4()))

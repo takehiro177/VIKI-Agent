@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
+import json
 import re
 import sys
 import threading
@@ -1706,7 +1707,6 @@ def _worker(tmp_path: Path, **overrides: object) -> CodexDriver:
     [
         {"mode": "full_access"},
         {"mode": "auto"},
-        {"additional_roots": ("other",)},
         {"bot_prompt": "Review."},
         {"check_roots": None},
         {"model": "viki-llm/connection"},
@@ -1720,12 +1720,22 @@ def test_codex_worker_requires_an_isolated_checked_launch(tmp_path: Path, overri
 
 @pytest.mark.parametrize("resume", [False, True])
 @pytest.mark.parametrize("mode,reviewer", [("ask", "user"), ("auto_review", "auto_review")])
-async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool, mode: str, reviewer: str
+@pytest.mark.parametrize("beside", [(), ("shared",)])
+async def test_codex_worker_uses_only_its_folders_on_start_resume_and_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    resume: bool,
+    mode: str,
+    reviewer: str,
+    beside: tuple[str, ...],
 ) -> None:
+    roots = [str(tmp_path / name) for name in beside]
+    for root in roots:
+        Path(root).mkdir()
+    sandbox = {**WORKSPACE, "writableRoots": roots}
     steps = _setup(tmp_path)
     result = {
-        **_start_result(tmp_path, WORKSPACE),
+        **_start_result(tmp_path, sandbox),
         "approvalPolicy": "on-request",
         "approvalsReviewer": reviewer,
     }
@@ -1747,7 +1757,11 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
     )
     saved: list[str] = []
     driver = _worker(
-        tmp_path, mode=mode, thread_id=THREAD if resume else None, save_thread=saved.append
+        tmp_path,
+        mode=mode,
+        thread_id=THREAD if resume else None,
+        save_thread=saved.append,
+        additional_roots=tuple(roots),
     )
     try:
         assert (await driver.open()).mode == mode
@@ -1759,20 +1773,21 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
     launch, inventory, turn = (frame["params"] for frame in seen[index : index + 3])
     assert inventory["threadId"] == THREAD
     assert launch["sandbox"] == "workspace-write"
-    assert turn["sandboxPolicy"] == WORKSPACE
+    assert turn["sandboxPolicy"] == sandbox
     for request in (launch, turn):
         assert request["cwd"] == str(tmp_path)
         assert request["approvalPolicy"] == "on-request"
         assert request["approvalsReviewer"] == reviewer
     guidance = launch["developerInstructions"]
-    assert "AGENTS.md" in guidance and "Work only in this folder" in guidance
+    assert "AGENTS.md" in guidance and "Work only in the folders you can write" in guidance
     assert "push" in guidance and "publish" in guidance
+    assert (f"as JSON paths: {json.dumps(roots)}" in guidance) == bool(roots)
     config = launch["config"]
     assert config["notify"] == []
     assert "project_doc_max_bytes" not in config
     assert config["projects"][str(tmp_path)] == {"trust_level": "untrusted"}
     assert config["sandbox_workspace_write"] == {
-        "writable_roots": [],
+        "writable_roots": roots,
         "network_access": False,
         "exclude_tmpdir_env_var": True,
         "exclude_slash_tmp": True,
@@ -1785,8 +1800,10 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
 READ_ONLY: Frame = {"type": "readOnly", "networkAccess": False}
 
 
-@pytest.mark.parametrize("override", [{"worker": False}, {"mode": "auto_review"}])
-def test_a_codex_reader_is_a_worker_in_ask(tmp_path: Path, override: Frame) -> None:
+@pytest.mark.parametrize(
+    "override", [{"worker": False}, {"mode": "auto_review"}, {"additional_roots": ("other",)}]
+)
+def test_a_codex_reader_is_a_worker_in_ask_with_one_folder(tmp_path: Path, override: Frame) -> None:
     with pytest.raises(StartError):
         _worker(tmp_path, reader=True, **override)
 
@@ -3747,4 +3764,85 @@ async def test_stop_during_folder_validation_prevents_turn_start_and_allows_next
         assert [e.status for e in events if isinstance(e, TurnDone)] == ["cancelled", "success"]
     finally:
         release.set()
+        await driver.close()
+
+
+@pytest.mark.parametrize("end", ["saved", "stopped", "stopped as it saves", "busy", "moved"])
+async def test_a_first_message_waits_for_a_busy_store_and_binds_nothing_without_a_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end: str
+) -> None:
+    """The thread's id is saved only right before its first turn: Codex can't resume a thread
+    that never had one."""
+    turn = {
+        "saved": [
+            _call(5, "turn/start"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        "stopped as it saves": [
+            _call(5, "turn/start"),
+            _reply(5, {"turn": {"id": TURN}}),
+            _call(6, "turn/interrupt"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+            _reply(6, {}),
+        ],
+    }.get(end, [])
+    script = [*_setup(tmp_path), _call(4, "thread/start"), _reply(4, _start_result(tmp_path))]
+    spawner = _spawn(monkeypatch, [*script, *turn], tmp_path)
+    monkeypatch.setattr(codex_driver, "BIND_RETRY_S", 0)
+    monkeypatch.setattr(codex_driver, "BIND_WAIT_S", 0 if end == "busy" else HANG_GUARD_S)
+    asked = asyncio.Event()
+    tries: list[str] = []
+    stops: list[asyncio.Task[None]] = []
+    events: list[Event] = []
+
+    def save(thread_id: str) -> bool:
+        tries.append(thread_id)
+        asked.set()
+        if end == "stopped as it saves":
+            stops.append(asyncio.create_task(driver.interrupt()))
+            return True
+        return end == "saved" and len(tries) == 3
+
+    async def check_scope() -> tuple[Path, ...]:
+        if end == "moved" and tries:
+            raise StartError("bad_request", "The folder changed during the wait.")
+        return ()
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model="gpt-x",
+        thread_id=None,
+        save_thread=save,
+        emit=events.append,
+        check_roots=check_scope,
+    )
+    refused = {
+        "busy": codex_driver.MSG_NOT_SAVED,
+        "moved": "The folder changed during the wait.",
+    }.get(end)
+    try:
+        await driver.open()
+        sending = asyncio.create_task(driver.send("hello"))
+        await asyncio.wait_for(asked.wait(), HANG_GUARD_S)
+        if end == "stopped":
+            assert driver.busy
+            before = len(tries)
+            await driver.interrupt()
+            await asyncio.wait_for(sending, HANG_GUARD_S)
+            assert len(tries) == before  # not one more try after Stop
+        if refused:
+            with pytest.raises(SendError) as failure:
+                await asyncio.wait_for(sending, HANG_GUARD_S)
+            assert failure.value.unsent and failure.value.message == refused
+            assert events == [] and not driver.busy and tries == [THREAD]
+        else:
+            await asyncio.wait_for(asyncio.gather(sending, *stops), HANG_GUARD_S)
+            [done] = [event for event in events if isinstance(event, TurnDone)]
+            assert done.status == ("success" if end == "saved" else "cancelled")
+        methods = [frame["method"] for frame in spawner.children[0].process.replayer.seen]
+        assert methods.count("turn/start") == bool(turn)
+    finally:
         await driver.close()

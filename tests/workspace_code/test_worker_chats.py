@@ -21,7 +21,7 @@ import pytest
 
 from viki_agent.code import worker_chats as module
 from viki_agent.code.review_folders import ReviewFolders
-from viki_agent.code.session_roots import RootError
+from viki_agent.code.session_roots import NamedFolder, RootError
 from viki_agent.code.worker_chats import (
     MAX_LIVE_WORKERS,
     MAX_WORKERS_PER_CHAT,
@@ -45,7 +45,7 @@ from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.session import WorkerLaunch
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore, StateError
+from viki_agent.storage import SessionRootRow, SessionStore, StateError
 from viki_agent.turn_input import MAX_TEXT_BYTES
 from viki_agent.workspaces import WorkspaceError
 
@@ -121,7 +121,7 @@ class FakeHost:
     def get(self, session_id: str) -> FakeSession | None:
         return self.actors.get(session_id)
 
-    def create(self, session_id: str, *, agent_cli: bool = False) -> FakeSession:
+    async def create_patiently(self, session_id: str, *, agent_cli: bool = False) -> FakeSession:
         self.calls.append(("create", session_id, agent_cli))
         if self.create_error is not None:
             raise self.create_error
@@ -172,6 +172,8 @@ class FakeRoots:
         self.order = order
         self.error: Exception | None = None
         self.delay = 0.0
+        self.others: tuple[Path, ...] = ()  # what every asking chat may change besides the vault
+        self.folders: dict[str, NamedFolder | None] = {}  # those a chat may name for its work
 
     async def prepare(self, session_id: str, workspace_id: str, worktree_id: str | None) -> object:
         await asyncio.sleep(self.delay)
@@ -180,10 +182,22 @@ class FakeRoots:
             raise self.error
         return None
 
-    async def continue_in(self, source_id: str, target_id: str, *, primary: bool = False) -> object:
-        assert primary
+    async def continue_in(self, source_id: str, target_id: str) -> object:
         self.order.append(("continue_in", source_id, target_id))
         return None
+
+    def beside(self, session_id: str) -> tuple[Path, ...]:
+        return self.others
+
+    def named(self, session_id: str, folder: str) -> NamedFolder | None:
+        if folder not in self.folders:
+            raise RootError("unknown_folder")
+        return self.folders[folder]
+
+    def reaches(self, session_id: str, root: SessionRootRow) -> bool:
+        wanted = (root["workspace_id"], root["worktree_id"])
+        known = [folder for folder in self.folders.values() if folder is not None]
+        return wanted in [(folder.workspace_id, folder.worktree_id) for folder in known]
 
     async def resolve(self, session_id: str) -> Path | None:
         return None  # every asking chat of these fakes runs in the vault
@@ -1209,6 +1223,12 @@ async def test_spawn_guard_names_every_worker_row(rig: Rig, ended_by: str | None
     assert roots.app_memory == rig.tmp_path / "data" / "bot-memory"
     assert len(launch.fence.worker_hooks()["PreToolUse"]) == 3
     assert launch.auto_allowed is True
+
+
+async def test_spawn_guard_gives_a_worker_in_its_own_tree_no_other_folder(rig: Rig) -> None:
+    rig.roots.others = (rig.tmp_path / "shared",)
+    launch = rig.service.spawn_guard(insert(rig.store, 1))
+    assert isinstance(launch, WorkerLaunch) and launch.fence.roots.beside == ()
 
 
 async def test_spawn_guard_gives_the_fence_claude_codes_homes(rig: Rig) -> None:

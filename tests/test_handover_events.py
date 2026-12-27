@@ -261,6 +261,8 @@ def test_the_readers_take_both_names_and_no_other_tool() -> None:
     assert handover_start("mcp__other__hand_over", {}) is None
     assert handover_start("Read", {}) is None
     assert handover_done(None, "{}", False) is None
+    placed = handover_start("hand_over", {"agent": "codex", "folder": "C:\\work\\parser"})
+    assert placed is not None and placed.folder == "C:\\work\\parser"
 
 
 def test_the_readers_bound_and_never_raise() -> None:
@@ -330,6 +332,18 @@ def test_only_a_whole_tail_splits() -> None:
         assert UserMessage(text=typed).data() == {"text": typed, "command": "", "at": ""}
     assert UserMessage(text=sent).data()["from_agent"] == "claude"
     assert UserMessage(text=sent).text == "Check the parser."
+
+
+def test_a_message_stored_before_other_folders_were_given_still_splits() -> None:
+    earlier = (
+        "An agent in VIKI Agent handed you the task above; the user did not type it. Work only in "
+        "this folder. Do not push, open pull requests or change anything on GitHub. If something "
+        "is unclear, take the smallest safe reading and say so. Your last message goes back to "
+        "that agent as the result: what you did, what you checked and what is left.\n"
+    )
+    stored = f'Go.{MARKER}{earlier}{{"from":"claude","title":"Docs"}}'
+    assert split(stored) == ("Go.", "claude", "Docs")
+    assert shown_preview(" ".join(stored.split())[:120]) == "Go. "
 
 
 @pytest.mark.parametrize(

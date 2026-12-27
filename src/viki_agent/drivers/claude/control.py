@@ -40,8 +40,9 @@ from viki_agent.turn_input import (
 PERMISSION_MODES = frozenset({"default", "manual", "acceptEdits", "auto", "plan"})
 EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 # Two per shared project (root and work-home folder), at most settings.MAX_CHAT_WORKSPACES = 3
-# projects; this module can't import settings.py (cycle).
-MAX_ADD_DIRS = 6
+# projects, or for a worker the 7 other folders of a task across folders
+# (task_roots.MAX_TASK_FOLDERS); this module can't import either (cycle).
+MAX_ADD_DIRS = 7
 CONTROL_TIMEOUT_S = 5.0
 # An enable or a reconnect replies only once the server has connected or failed to. This bounds
 # both MCP calls, under the SDK's own 60 s, and is read at each call.
@@ -82,9 +83,9 @@ class Launch:
     need Bot memory settings, `worker` or `no_tools`. Kept out of repr and comparison.
     `worker` marks a worker chat VIKI started in a worktree it made: its `hooks` are the
     worker's own (`WriteFence.worker_hooks()`). `build_argv` refuses a worker launch without
-    `hooks` or `cwd`, or with Bot memory settings, `add_dirs`, an `mcp_config`,
-    `read_only_tools`, a `code_worktree`, `fork_of`, an `append_system_prompt` or `agent_cli`;
-    it adds no element of its own.
+    `hooks` or `cwd`, or with Bot memory settings, an `mcp_config`, `read_only_tools`, a
+    `code_worktree`, `fork_of`, an `append_system_prompt` or `agent_cli`; it adds no element of
+    its own. Its `add_dirs` are the folders its fence opens besides `cwd`.
     `reader` marks a handed-over chat that only reads the frozen copy at `cwd`. `read_only_tools`
     gives it its three tools and `ClaudeDriver` refuses every permission request it makes, so
     `build_argv` refuses it without those tools, a `cwd` and `manual`, the mode that asks the app
@@ -148,7 +149,6 @@ def build_argv(
         launch.hooks is None
         or launch.cwd is None
         or launch.bot_memory_settings is not None
-        or launch.add_dirs
         or launch.mcp_config is not None
         or launch.read_only_tools
         or launch.code_worktree is not None

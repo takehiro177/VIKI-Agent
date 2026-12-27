@@ -34,6 +34,11 @@ export function refusedLine(code: string, agent: string): string {
   return tf(key as Key, { agent: name });
 }
 
+/** A folder's own name, from a path of any system. */
+export function folderName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+}
+
 export function isRunning(state: HandoverState): boolean {
   return state === "starting" || state === "working" || state === "needs";
 }
