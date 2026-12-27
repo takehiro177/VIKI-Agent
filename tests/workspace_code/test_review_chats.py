@@ -442,6 +442,35 @@ async def test_a_review_ends_with_the_count_of_what_changed_since(reviews: Revie
     assert reviews.asks() == [("toolu_1", "finished", copy_time(1), 25)]
 
 
+async def test_the_copy_time_is_stored_before_the_call_is_answered(reviews: Reviews) -> None:
+    """The window opens the chat at the answer, and that must not meet a write under way."""
+    child = (await reviews.ask(role="review")).child
+    assert reviews.asks() == [("toolu_1", None, copy_time(1), None)]
+    reviews.turn(child, "One fault.")
+    await reviews.settle()
+    await reviews.follow_up()
+    assert reviews.asks()[-1][2] == copy_time(2)
+
+
+async def test_a_review_that_ends_before_its_call_is_answered_is_counted_too(
+    reviews: Reviews, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = Reviewer.send
+
+    async def quick(actor: Reviewer, text: str) -> bool | None:
+        sent = await send(actor, text)
+        reviews.turn(actor.session_id, "One fault.")
+        await asyncio.sleep(0)  # its end is looked at one loop step later
+        await asyncio.sleep(0)
+        return sent
+
+    monkeypatch.setattr(Reviewer, "send", quick)
+    reviews.copier.changed = ["a.txt"]
+    await reviews.ask(role="review")
+    await reviews.settle()
+    assert reviews.asks() == [("toolu_1", "finished", copy_time(1), 1)]
+
+
 @pytest.mark.parametrize("why", [CopyRefused("git_failed"), RuntimeError("synthetic")], ids=str)
 async def test_what_cannot_be_told_is_not_called_nothing(reviews: Reviews, why: Exception) -> None:
     """Nor does it keep the result from the asking chat."""

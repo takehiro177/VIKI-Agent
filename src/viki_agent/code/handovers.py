@@ -273,7 +273,8 @@ class Handovers:
         chat.children[child.number] = child
         chat.asks.append((child, child.ask))
         chat.asker = child.parent
-        self._copied(child, child.ask)
+        if (stored := self._copied(child, child.ask)) is not None:
+            await stored
 
     async def _abandon(self, started: asyncio.Task[None], child: _Child) -> None:
         """Stop the chat of a start whose call was cancelled."""
@@ -313,15 +314,19 @@ class Handovers:
         chat = self._chats[child.parent]
         chat.asks.append((child, child.ask))
         chat.asker = child.parent
-        self._copied(child, child.ask)
+        if (stored := self._copied(child, child.ask)) is not None:
+            await stored
 
-    def _copied(self, child: _Child, ask: _Ask) -> None:
-        """Keep when the copy that this ask of a review reads was made."""
-        if child.role == "review" and ask.copied_at is None:
-            ask.copied_at = self._workers.copied_at(child.session_id)
-            self._spawn(
-                self._write(self._store_copied, child.session_id, ask.call_id, ask.copied_at)
-            )
+    def _copied(self, child: _Child, ask: _Ask) -> asyncio.Task[None] | None:
+        """Keep when the copy that this ask of a review reads was made, and return that write. A
+        call is answered after it: at the answer the window opens the chat, which reads the store
+        on the event loop, and there a write that a slow disk holds up would refuse it."""
+        if child.role != "review" or ask.copied_at is not None:
+            return None
+        ask.copied_at = self._workers.copied_at(child.session_id)
+        return self._spawn(
+            self._write(self._store_copied, child.session_id, ask.call_id, ask.copied_at)
+        )
 
     async def moved(self, caller: str, number: int) -> list[str] | None:
         """The files that changed since the copy a review read was made, compared now, at most

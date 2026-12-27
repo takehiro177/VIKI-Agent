@@ -457,7 +457,9 @@ async def test_shutdown_observes_inflight_commit_before_finalizing(
     assert not any("send " in call for driver in drivers for call in driver.calls)
 
 
-async def test_status_write_failure_projects_inactive_record_as_unknown(rig, monkeypatch) -> None:
+async def test_status_write_failure_projects_inactive_record_as_unknown(
+    rig, monkeypatch, caplog
+) -> None:
     app, client, _, manager, _, drafts = rig
     _, value = prepare(manager, drafts)
 
@@ -469,6 +471,7 @@ async def test_status_write_failure_projects_inactive_record_as_unknown(rig, mon
     await settle(app.state.commands)
     response = await client.get(PATH + "/" + CID, headers=AUTH)
     assert response.json()["state"] == "unknown" and "PRIVATE" not in response.text
+    assert "message end not stored: OSError" in caplog.text and "PRIVATE" not in caplog.text
     retry = await client.post(PATH, headers=WRITE, json=value)
     assert retry.json()["state"] == "unknown"
 

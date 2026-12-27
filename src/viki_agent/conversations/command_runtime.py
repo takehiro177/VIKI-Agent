@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
@@ -28,6 +29,8 @@ from viki_agent.turn_input import TurnInput
 
 if TYPE_CHECKING:
     from viki_agent.code.handovers import Handovers
+
+log = logging.getLogger(__name__)
 
 MAX_COMMAND_RUNS = 64
 # A slow provider must not keep the HTTP response open for its entire startup.
@@ -303,10 +306,10 @@ class CommandRunner:
                         partial(self.service.finish, value.command_id, status, reason, back),
                         taken_back,
                     )
-                except Exception:
+                except Exception as exc:
                     # The persisted phase is still recoverable. An inactive nonterminal
                     # record is projected as unknown below; it is never put back on a queue.
-                    pass
+                    log.warning("message end not stored: %s", type(exc).__name__)
                 finally:
                     self._owned.discard(value.command_id)
                     if finished is not None:
