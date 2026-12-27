@@ -23,7 +23,7 @@ from viki_agent.drivers.claude.control import PERMISSION_MODES
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex import CODEX_MODES
 from viki_agent.drivers.codex.record import CODEX
-from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, ChatDefaults, Cli, Provider
 from viki_agent.vaults import vault
 
 REPO = Path(__file__).resolve().parents[1]
@@ -75,7 +75,6 @@ HELD = {
     "frontend/src/state/socket.ts": 1,
     "frontend/src/state/store.ts": 2,
     "frontend/src/state/viki.ts": 1,
-    "src/viki_agent/app/cli_updates.py": 4,
     "src/viki_agent/app/codex_login.py": 1,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
@@ -98,6 +97,19 @@ SAMPLE = Provider(
     id="codex",
     name="Sample",
     home=".sample-agent",
+    cli=Cli(
+        program="sample",
+        npm=None,
+        winget=None,
+        installers=("sample-win", "sample-posix"),
+    ),
+    defaults=ChatDefaults(
+        mode="chat.sample_mode",
+        model="chat.sample_model",
+        effort="chat.sample_effort",
+        mode_unset="ask",
+        mode_unread="ask",
+    ),
     worker_modes=None,
     reader_mode=None,
     modes={},

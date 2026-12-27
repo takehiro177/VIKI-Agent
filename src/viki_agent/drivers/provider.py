@@ -18,6 +18,25 @@ CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
 
 
 @dataclass(frozen=True, kw_only=True)
+class Cli:
+    program: str
+    npm: str | None
+    winget: str | None
+    installers: tuple[str, str]  # Windows, then macOS and Linux
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChatDefaults:
+    """Settings keys for new chats. None for the modes means read the provider's settings."""
+
+    mode: str
+    model: str
+    effort: str
+    mode_unset: str | None
+    mode_unread: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
 class Provider:
     id: AgentProvider
     name: str
@@ -25,6 +44,8 @@ class Provider:
     # what notes, the code editor and artifacts may show, and where exports, restores, worktrees
     # and the data folder may not go. Reading chats or skills from it is separate code.
     home: str
+    cli: Cli
+    defaults: ChatDefaults
     # The provider's own permission mode for each choice of **Worker chats**, "ask" and "auto";
     # None when it cannot run a worker chat.
     worker_modes: Mapping[str, str] | None

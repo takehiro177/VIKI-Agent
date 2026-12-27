@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import types
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,9 @@ from viki_agent.app.settings import (
     manual_vault_ids,
     vault_switched_off,
 )
+from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.provider import ChatDefaults
 from viki_agent.state import AppState, Prefs, user_defaults
 from viki_agent.storage import SessionStore, StateError
 from viki_agent.voice import voice_models, voicebox_http
@@ -33,6 +37,25 @@ from viki_agent.voice import voice_models, voicebox_http
 CID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 CID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 CID_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+
+def test_saved_defaults_use_the_records_keys_and_modes() -> None:
+    defaults = ChatDefaults(
+        mode="chat.sample_mode",
+        model="chat.sample_model",
+        effort="chat.sample_effort",
+        mode_unset="review",
+        mode_unread="review",
+    )
+    record = replace(CODEX, defaults=defaults, modes={"review": "ask", "edit": "edits"})
+    specs = settings_module._saved_defaults((record,))
+    assert tuple(specs) == (defaults.mode, defaults.model, defaults.effort)
+    assert specs[defaults.mode].allowed == ("review", "edit")
+    assert specs[defaults.mode].default == "review"
+
+
+def test_codex_unset_mode_matches_driver_default() -> None:
+    assert CODEX.defaults.mode_unset == DEFAULT_CODEX_MODE
 
 
 def ident() -> str:
