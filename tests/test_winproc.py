@@ -483,9 +483,13 @@ def test_nothing_reads_the_sdk_message_stream() -> None:
     """Hard rule 5: the transport gives Query control frames only, so receive_messages() would
     wait forever; every other frame goes to the mapper."""
     offenders = [
-        p.name for p in SRC.rglob("*.py") if ".receive_messages(" in p.read_text(encoding="utf-8")
+        f"{path.relative_to(REPO)}:{node.lineno}"
+        for path in SRC.rglob("*.py")
+        if "receive_messages" in (source := path.read_text(encoding="utf-8"))
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Attribute) and node.attr == "receive_messages"
     ]
-    assert offenders == []
+    assert not offenders, f"Read ClaudeTransport's session queue instead: {offenders}"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="console windows are Windows-only")
