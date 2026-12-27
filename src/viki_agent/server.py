@@ -1161,19 +1161,32 @@ def create_app(
     plan_limits = PlanLimits()
     manager.bind_limits(plan_limits.observe)
 
-    def plan_reading(workspace_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
-        """`PlanReading`: the newest reading of the account `resolve_account` below gives a new
-        chat in that project (None: this launch's own folder) or of that Bot. None, which holds
-        VIKI's own starts, while that account is gone or can't be read. Reads the settings."""
+    def plan_account(workspace_id: str | None, bot_id: str | None) -> str | None:
+        """The account `resolve_account` below gives a new chat in that project (None: this
+        launch's own folder) or of that Bot, "" for the default one. None while that account is
+        gone or can't be read. Reads the settings."""
         if accounts is None:
-            return plan_limits.latest_of(None)
+            return ""
         if workspace_id is None and workspaces is not None:
             workspace_id = workspaces.resolve_active().workspace.workspace_id
         try:
             home = accounts.for_new(None, bot_id, workspace_id)
         except StartError, SettingsError:
             return None
-        return plan_limits.latest_of(None if home == accounts.default_home else str(home))
+        return "" if home == accounts.default_home else str(home)
+
+    def plan_reading(workspace_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
+        """`PlanReading`: the newest reading of that account. None holds VIKI's own starts."""
+        account = plan_account(workspace_id, bot_id)
+        return None if account is None else plan_limits.latest_of(account or None)
+
+    def first_card(workspace_id: str | None, bot_id: str | None) -> bool:
+        """Whether this start is the card runner's one try on an account with no reading yet."""
+        spent = FIRST_CARD.get()
+        if spent is None:
+            return False
+        account = plan_account(workspace_id, bot_id)
+        return account is not None and account not in spent
 
     def plan_actor(session_id: str) -> SessionActor | None:
         """The open chat, when its agent spends the plan that the readings are about."""
@@ -1426,7 +1439,7 @@ def create_app(
                 claimed
                 and engine is not None
                 and (
-                    engine.starts_held(None, bot_id, probe=automatic and FIRST_CARD.get())
+                    engine.starts_held(None, bot_id, probe=automatic and first_card(None, bot_id))
                     or (automatic and watch.resolving_stop())
                 )
             ):
@@ -4802,7 +4815,7 @@ def create_app(
 
         def card_held(workspace_id: str | None, bot_id: str | None) -> bool:
             return bool(card_watch and card_watch.resolving_stop()) or card_engine.starts_held(
-                workspace_id, bot_id, probe=FIRST_CARD.get()
+                workspace_id, bot_id, probe=first_card(workspace_id, bot_id)
             )
 
         if card_line is not None:
@@ -4973,6 +4986,9 @@ def create_app(
                 if not created:
                     release()
                 await storage_call(lambda: charge(receipt))
+                account = await asyncio.to_thread(plan_account, None, bot["bot_id"])
+                if account is not None and team_runner is not None:  # its turn brings the reading
+                    team_runner.probed.add(account)
                 return True
 
             def team_held(bot_id: str | None) -> bool:
@@ -4988,7 +5004,7 @@ def create_app(
                 publisher=card_publisher,
                 active=lambda: workspaces.resolve_active().workspace.workspace_id,
                 held=team_held,
-                unread=lambda: plan_limits.latest() is None,
+                account=lambda bot_id: plan_account(None, bot_id),
                 stops=team_engine.stop_alls,
                 now=clock.wall,
                 claim=lambda bot, raw: card_run(bot, raw, automatic=True),

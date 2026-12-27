@@ -59,9 +59,10 @@ from viki_agent.turn_input import TurnInput
 from viki_agent.vaults.vault import VaultError, VaultService
 
 log = logging.getLogger(__name__)
-# Only the server consumer may try a first card while a new process awaits
-# its first plan reading. The request handlers run in independent contexts.
-FIRST_CARD = ContextVar("first_card", default=False)
+# Only the server consumer may try a first card while a new process awaits an
+# account's first plan reading: in its context this holds the accounts that had
+# theirs. The request handlers run in independent contexts and see None.
+FIRST_CARD: ContextVar[frozenset[str] | None] = ContextVar("first_card", default=None)
 CLOSE_WAIT_S = 10 * 60  # how long a merged card waits for its closing message, then the owner
 SHUTDOWN_S = 4  # what `close` gives a tick or a landing to end by itself
 type Claim = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -163,7 +164,7 @@ class CardRunner:
         publisher: CardPublish,
         active: Callable[[], str],
         held: Callable[[str | None], bool],
-        unread: Callable[[], bool],
+        account: Callable[[str], str | None],
         stops: Callable[[], int],
         now: Callable[[], datetime],
         claim: Claim,
@@ -185,8 +186,8 @@ class CardRunner:
         self.job: asyncio.Task[None] | None = None
         self.landing: asyncio.Task[None] | None = None
         self.cursor = 0
-        self.unread = unread
-        self.probed = False
+        self.account = account  # of a Bot's plan; None while it can't be read
+        self.probed: set[str] = set()
         self.notify = notify
         self.resuming = False
         self.working = False
@@ -542,13 +543,11 @@ class CardRunner:
         closings = await self.closings(vault)
         if self.stops() != before:
             return
-        if self.unread() and not self.probed:
-            # Only a successful claim consumes the probe. A live hold on an
-            # observed plan or Stop all has precedence even inside this scope.
-            with FIRST_CARD.set(True):
-                await self.work(vault, before, closings)
-            return
-        await self.work(vault, before, closings)
+        # Only a successful claim consumes an account's probe. A live hold on an
+        # observed plan or Stop all has precedence even inside this scope.
+        # A snapshot: a send that outlives this pass must still pass its own checks.
+        with FIRST_CARD.set(frozenset(self.probed)):
+            await self.work(vault, before, closings)
 
     async def work(self, vault: str, before: int, closings: list[tuple[str, str, int]]) -> None:
         if await asyncio.to_thread(self.held, None):
@@ -564,7 +563,6 @@ class CardRunner:
                 return
             try:
                 if await self.finish(vault, run, ref, number):
-                    self.probed = True
                     self.wake()
                     return
             except AuthorGone:
@@ -748,6 +746,7 @@ class CardRunner:
             if draft is not None and not (task and task.cancelling()):
                 with contextlib.suppress(DraftError):
                     await asyncio.to_thread(clear_prompt, self.drafts, session, draft.revision)
-        self.probed = True
+        if (account := await asyncio.to_thread(self.account, bot_id)) is not None:
+            self.probed.add(account)
         self.wake()
         return True

@@ -1561,9 +1561,10 @@ before finishing" there in place of **Stopped moving**. A To do card whose newes
 chat that run works in; a card a Bot works in its own main chat has no run, so no button. Once
 Kanban has read a `todo`, `working`, `blocked` or `review` card's own
 text, its tile also shows the Summary's `Now:` line and, when the card has a `## Done when`
-checklist, how many items are checked, as "N of M done"; a Blocked or Being verified tile also
-shows a **Needs you** badge. A Done or Cancelled card keeps only its title, owners and update time,
-since Kanban doesn't read its text there. Select the title to open the note in the vault view.
+checklist, how many items are checked, as "N of M done"; a tile that is also counted in
+**Needs you** shows that badge. A Done tile shows the same lines, says **Proven** or **Done
+without proof**, and offers **Reopen…**. A Cancelled card keeps only its title, owners and update
+time. Select the title to open the note in the vault view.
 There, its Done when, Handoff and Check sections sit folded behind closed headings labelled with
 their state, such as "Done when · 3 of 5 done" or "Check · PROVEN"; its title, Summary and Needs you
 show as before.

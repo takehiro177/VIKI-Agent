@@ -72,13 +72,17 @@ test(
       await page.locator('[data-region="shell"]').waitFor();
       await navigateSidebar(page, "Bots");
       const roster = page.getByRole("group", { name: "Bot roster", exact: true });
-      await roster.getByRole("button", { name: "Chief", exact: true }).click();
       const desk = page.getByRole("region", { name: "Selected Bot", exact: true });
       const open = desk.getByRole("button", { name: "Open conversation", exact: true });
-      await expect.poll(() => open.isEnabled()).toBe(true);
-      await open.click();
       const activity = page.getByRole("region", { name: "Bot activity", exact: true });
-      await activity.waitFor();
+      // A team with no Verifier leaves a review to the owner, so this one has a Verifier.
+      for (const seat of ["Verifier", "Chief"]) {
+        await navigateSidebar(page, "Bots");
+        await roster.getByRole("button", { name: seat, exact: true }).click();
+        await expect.poll(() => open.isEnabled()).toBe(true);
+        await open.click();
+        await activity.waitFor();
+      }
 
       // The rail opens on Home; select it only when another tab is in front.
       const home = page

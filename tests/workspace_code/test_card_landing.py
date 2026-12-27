@@ -1119,7 +1119,7 @@ def _runner(publisher: CardPublish) -> CardRunner:
         publisher=publisher,
         active=lambda: VAULT,
         held=lambda _bot: False,
-        unread=lambda: False,
+        account=lambda _bot: "",
         stops=lambda: 0,
         now=lambda: datetime.now(UTC),
         claim=unused,

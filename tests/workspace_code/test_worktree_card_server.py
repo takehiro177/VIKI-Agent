@@ -435,7 +435,7 @@ async def test_the_hold_is_decisions_and_bound_before_any_route_serves(
     engine: DecisionLoopEngine = stops.__self__  # type: ignore[attr-defined]
     calls.clear()
     assert held(None, None) is True  # an ordinary start has no reading
-    with FIRST_CARD.set(True):
+    with FIRST_CARD.set(frozenset()):
         assert held(None, None) is False  # only the runner can try a first card
         before = stops()
         engine.note_stop_all()
