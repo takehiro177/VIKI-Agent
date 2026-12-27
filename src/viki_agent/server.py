@@ -221,14 +221,13 @@ from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
 from viki_agent.drivers.base import ChatProvider, SessionTargetUnavailable, StartError, StartFacts
 from viki_agent.drivers.claude.chats import ClaudeChats
-from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
+from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.chats import CodexChats
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
 from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.drivers.roster import provider as provider_record
 from viki_agent.events import (
-    ModelOption,
     OtherSession,
     SearchResult,
     SessionStarted,
@@ -526,6 +525,13 @@ def _valid_field(name: str, value: Any) -> bool:
             isinstance(k, str) and isinstance(v, str) for k, v in value.items()
         )
     return isinstance(value, str)
+
+
+_SESSION_CHOICES: dict[str, Literal["mode", "model", "effort"]] = {
+    "session.set_mode": "mode",
+    "session.set_model": "model",
+    "session.set_effort": "effort",
+}
 
 
 def _validate(raw: Any) -> tuple[str, dict[str, Any]] | None:
@@ -1214,6 +1220,7 @@ def create_app(
             codex_history,
             scope,
             home=config.data_dir / "codex",
+            login=codex_login,
             workspaces=workspaces,
             settings=settings,
             launch_root=lambda service: launch_root(service),
@@ -1222,7 +1229,7 @@ def create_app(
             workers=lambda: worker_chats,
             profiles=lambda: profile_launch,
         )
-        if codex_enabled and workspaces is not None
+        if codex_login is not None and workspaces is not None
         else None
     )
 
@@ -2625,7 +2632,7 @@ def create_app(
                                 "provider": "codex",
                                 "model": model,
                             }
-                            if actor.codex_worker:
+                            if actor.opened_as_worker:
                                 synced["data"]["worker"] = True
                             if effort is not None:
                                 synced["data"]["effort"] = effort
@@ -2776,28 +2783,14 @@ def create_app(
                     reason = "invalid_mode" if kind == "session.set_mode" else "invalid_command"
                     return receipt(msg, "rejected", reason)
             guard: dict[str, Any] = {"expected_generation": generation, "current": current}
-            if actor.provider == "codex" and kind == "session.set_mode":
-                reason = await actor.set_codex_mode(msg["mode"], **guard)
-                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
-            if actor.provider == "codex" and kind == "session.fork":
-                return receipt(msg, "rejected", "invalid_command")
-            if actor.provider == "codex" and kind in {"session.set_model", "session.set_effort"}:
-                choice = "model" if kind == "session.set_model" else "effort"
-                value = msg[choice]
-                if choice == "effort" and not valid_reasoning_effort(value):
-                    return receipt(msg, "rejected", "invalid_effort")
-
-                async def read_models() -> list[ModelOption]:
-                    if codex_login is None:
-                        return []
-                    status = await codex_login.status()
-                    return status.models if status.state == "ready" else []
-
-                reason = await actor.set_codex_preference(
-                    choice, value, read_models=read_models, **guard
+            if (choice := _SESSION_CHOICES.get(kind)) is not None:
+                status, reason = await chats_of(actor.provider).choose(
+                    actor, choice, msg[choice], **guard
                 )
-                return receipt(msg, "rejected", reason) if reason else receipt(msg, "applied")
+                return receipt(msg, status, reason)
             if kind == "session.fork":
+                if not provider_record(actor.provider).forks:
+                    return receipt(msg, "rejected", "invalid_command")
                 exists = await asyncio.to_thread(catalog.exists, msg["fork_id"])
                 if workspaces is not None and await run_sync(
                     manager.app_state.store.reserved_session, msg["fork_id"]
@@ -2845,21 +2838,6 @@ def create_app(
                 # route uses records the choice and commits its delivery intent first, so no
                 # transport can hand the driver a user choice that leaves no trace.
                 return await answer_card(msg, kind, generation)
-            if kind == "session.set_model":
-                await actor.set_model(msg["model"], **guard)
-                return receipt(msg, "unknown", "native_unconfirmed")
-            if kind == "session.set_effort":
-                if msg["effort"] not in EFFORTS:
-                    return receipt(msg, "rejected", "invalid_effort")
-                saved = await actor.set_effort(msg["effort"], **guard)
-                return receipt(
-                    msg, "applied" if saved else "unknown", "" if saved else "storage_unavailable"
-                )
-            if kind == "session.set_mode":
-                if msg["mode"] not in PERMISSION_MODES:
-                    return receipt(msg, "rejected", "invalid_mode")
-                await actor.set_mode(msg["mode"], **guard)
-                return receipt(msg, "unknown", "native_unconfirmed")
             if kind == "session.close":
                 await manager.close(sid, expected_turn_id=msg.get("turn_id"), **guard)
                 old = subs.pop(sid, None)
@@ -3547,7 +3525,7 @@ def create_app(
         if agent == "codex" and actor is not None and actor.live:
             # A live thread owns its permission and folder checks. A failed check must
             # not fall through to a separate Codex process.
-            document = await actor.inventory(skills_only=True)
+            document = await actor.skills()
             return document if manager.get(session_id) is actor else None
         try:
             binding = await run_sync(manager.app_state.store.codex_session, session_id)

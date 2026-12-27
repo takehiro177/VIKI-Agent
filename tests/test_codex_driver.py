@@ -1994,7 +1994,7 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
             release.set()
         assert [e["data"]["status"] for e in events if e["type"] == "turn.done"] == ["cancelled"]
         assert "error" not in events.types
-        assert actor.live and not actor.busy and actor.codex_history_thread is None
+        assert actor.live and not actor.busy and actor.native_id is None
         frames = spawner.children[0].process.replayer.seen
         assert all(frame.get("method") != "turn/start" for frame in frames)
         if command:
@@ -2008,10 +2008,10 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
                 "The worktree changed."
             ]
             assert all(frame.get("method") != "turn/start" for frame in frames)
-            assert actor.codex_history_thread is None
+            assert actor.native_id is None
         else:
             assert await actor.send("Second message")
-            assert actor.codex_history_thread == THREAD
+            assert actor.native_id == THREAD
     finally:
         release.set()
         await actor.close()

@@ -546,6 +546,16 @@ def test_bot_chat_id_is_reserved_until_preparation(
             assert result.status_code == 200 and result.json()["preview"]["runtime"] == "codex"
 
 
+def test_codex_refuses_a_fork_without_creating_the_target(tmp_path: Path) -> None:
+    rig, sid, target = Rig(tmp_path), ident(), ident()
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert opened["type"] == "session.synced"
+        fork = _mutate(ws, opened, "session.fork", fork_id=target)
+        assert fork[-1]["data"] == {"status": "rejected", "reason": "invalid_command"}
+        assert rig.state.store.get(target) is None
+
+
 def test_a_fork_cannot_copy_its_project_root_to_a_reserved_bot_chat(tmp_path: Path) -> None:
     rig, bot_id, source_id = Rig(tmp_path), ident(), ident()
     store = rig.state.store

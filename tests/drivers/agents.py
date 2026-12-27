@@ -31,8 +31,10 @@ from viki_agent.drivers.base import (
     PermissionDetailsDriver,
     RunsDriver,
     SendError,
+    SkillsDriver,
     StartFactsDriver,
     SteerDriver,
+    TurnChoiceDriver,
     TurnInputDriver,
 )
 from viki_agent.drivers.claude.control import Launch
@@ -341,7 +343,7 @@ THREAD = "018d1234-7777-7999-8aaa-123456789012"
 class CodexAgent(Agent):
     name = "codex"
     mode = "ask"
-    offers = frozenset({InventoryDriver, SteerDriver})
+    offers = frozenset({InventoryDriver, SkillsDriver, SteerDriver, TurnChoiceDriver})
     gaps = {
         "copy": "the app copies only Claude Code chats",
     }

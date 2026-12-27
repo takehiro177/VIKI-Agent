@@ -8,9 +8,11 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from anyio.to_thread import run_sync
 
+from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import HistoryPage
 from viki_agent.code.projects import ProjectService
@@ -25,6 +27,7 @@ from viki_agent.conversations.codex import CodexConversations
 from viki_agent.domain import Workspace
 from viki_agent.drivers.base import (
     AgentDriver,
+    NextTurn,
     SessionTargetUnavailable,
     StartError,
     WorktreesMoved,
@@ -33,14 +36,16 @@ from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
-from viki_agent.events import Event, SessionsResult
+from viki_agent.drivers.codex.transport import model_option, valid_reasoning_effort
+from viki_agent.events import Event, ModelOption, SessionsResult
+from viki_agent.llm.connections import PREFIX
 from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileError
 from viki_agent.protection import ProtectionError
 from viki_agent.session import FolderResolver, RootResolver, SessionActor, SessionManager, now_iso
 from viki_agent.state import Prefs
-from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort
+from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort, patiently
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_CODEX_BINDINGS = 4096
@@ -69,6 +74,7 @@ class CodexChats:
         scope: str,
         *,
         home: Path,
+        login: CodexLogin,
         workspaces: WorkspaceService,
         settings: SettingsService | None,
         launch_root: Callable[[WorkspaceService], Path],
@@ -79,6 +85,7 @@ class CodexChats:
     ) -> None:
         self._manager, self._history, self._scope = manager, history, scope
         self._store = manager.app_state.store
+        self._login = login
         self._home, self._workspaces, self._settings = home, workspaces, settings
         self._launch_root, self._roots, self._projects = launch_root, roots, projects
         self._workers, self._profiles = workers, profiles
@@ -97,7 +104,7 @@ class CodexChats:
 
     async def page(self, chat: SessionActor, before_uuid: str | None) -> HistoryPage:
         return await self._history.page(
-            chat.codex_history_thread,
+            chat.native_id,
             chat.generation,
             before_uuid=before_uuid,
             until=chat.since or now_iso(),
@@ -114,9 +121,61 @@ class CodexChats:
     async def whole(
         self, chat: SessionActor, enough: Callable[[list[Event]], bool], seconds: float
     ) -> HistoryPage:
-        if chat.codex_history_thread is None:
+        if chat.native_id is None:
             return HistoryPage([], None, "missing")
-        return await self._history.whole_history(chat.codex_history_thread, enough, seconds)
+        return await self._history.whole_history(chat.native_id, enough, seconds)
+
+    async def choose(
+        self,
+        chat: SessionActor,
+        kind: Literal["mode", "model", "effort"],
+        value: str,
+        *,
+        expected_generation: str,
+        current: Callable[[], bool],
+    ) -> tuple[str, str]:
+        if kind == "mode":
+
+            async def save_mode(mode: str) -> None:
+                await patiently(self._store.save_codex_mode, chat.session_id, mode)
+
+            reason = await chat.restart_in_mode(
+                value,
+                save_mode,
+                allowed=() if chat.opened_as_worker else CODEX_MODES,
+                expected_generation=expected_generation,
+                current=current,
+            )
+        else:
+            if kind == "effort" and not valid_reasoning_effort(value):
+                return "rejected", "invalid_effort"
+
+            async def read_models() -> list[ModelOption]:
+                status = await self._login.status()
+                return status.models if status.state == "ready" else []
+
+            async def save(models: list[ModelOption], live_model: str | None) -> NextTurn | str:
+                model, effort = await patiently(self._store.codex_preferences, chat.session_id)
+                if kind == "model":
+                    model = value
+                shown_model = model or live_model
+                option = model_option(models, shown_model)
+                if kind == "effort":
+                    if option is None or value not in option.reasoning_efforts:
+                        return "invalid_effort"
+                    effort = value
+                elif option is None or model is None or model.startswith(PREFIX):
+                    return "invalid_model"
+                elif effort not in option.reasoning_efforts:
+                    effort = None
+                await patiently(self._store.save_codex_preferences, chat.session_id, model, effort)
+                effective = option.effective_effort(effort) if option is not None else None
+                return NextTurn(model, effort, shown_model or "", effective or "")
+
+            reason = await chat.set_next_turn(
+                read_models, save, expected_generation=expected_generation, current=current
+            )
+        return ("rejected", reason) if reason else ("applied", "")
 
     def attach_row(self, binding: CodexSessionRow) -> SessionActor:
         """Hold a stored chat without starting it. Each start and turn asks again for the folders
@@ -400,7 +459,11 @@ def open_codex(
     session_id = binding["session_id"]
     actor = manager.get(session_id)
     if actor is not None:
-        if actor.provider != "codex" or actor._profile != profile or actor.codex_worker != worker:
+        if (
+            actor.provider != "codex"
+            or actor._profile != profile
+            or actor.opened_as_worker != worker
+        ):
             raise StateError("conflict")
         return actor
     app_tools = None if profile or worker else manager.app_tools
@@ -454,8 +517,8 @@ def open_codex(
         if profile:
             if (
                 not launch.append_system_prompt
-                or codex_actor.codex_mode not in CODEX_MODES
-                or prefs.mode != codex_actor.codex_mode
+                or codex_actor.kept_mode not in CODEX_MODES
+                or prefs.mode != codex_actor.kept_mode
             ):
                 raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
             model, effort = prefs.model, decode_codex_effort(prefs.effort)
@@ -505,7 +568,7 @@ def open_codex(
             thread_id=thread_id,
             save_thread=save_thread,
             emit=emit,
-            mode=codex_actor.codex_mode,
+            mode=codex_actor.kept_mode or mode,
             worker=worker,
             reader=reader,
             bot_prompt=launch.append_system_prompt if profile else None,
@@ -528,7 +591,7 @@ def open_codex(
             if exc.code == "busy":
                 return False
             raise
-        codex_actor.codex_history_thread = thread_id
+        codex_actor.native_id = thread_id
         return True
 
     codex_actor = manager.attach(

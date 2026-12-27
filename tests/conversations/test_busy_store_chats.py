@@ -233,9 +233,9 @@ async def test_a_busy_store_keeps_no_thread_id(
         with monkeypatch.context() as patch:
             hold(patch, store, "bind_codex_thread")
             assert save(NATIVE_ID) is False
-        assert actor.codex_history_thread is None and stored() is None
+        assert actor.native_id is None and stored() is None
         assert save(NATIVE_ID) is True
-        assert actor.codex_history_thread == stored() == NATIVE_ID
+        assert actor.native_id == stored() == NATIVE_ID
     finally:
         await actor.close()
 

@@ -91,8 +91,8 @@ HELD = {
     "src/viki_agent/profiles/native_assets_api.py": 1,
     "src/viki_agent/profiles/profile_document.py": 2,
     "src/viki_agent/profiles/profile_launch.py": 14,
-    "src/viki_agent/server.py": 16,
-    "src/viki_agent/session.py": 13,
+    "src/viki_agent/server.py": 13,
+    "src/viki_agent/session.py": 1,
     "src/viki_agent/storage.py": 1,
 }
 
@@ -107,6 +107,9 @@ SAMPLE = Provider(
     app_tools=False,
     plan_pause=False,
     watches_bot_chats=False,
+    pins_folders=False,
+    steers_by_turn=False,
+    forks=False,
 )
 
 
@@ -182,6 +185,11 @@ def test_provider_membership_patterns_and_methods(name: str) -> None:
         f'agent.find("{name}")',
     ):
         assert COMPARISON.search(sample), sample
+
+
+def test_session_does_not_name_codex() -> None:
+    source = (REPO / "src/viki_agent/session.py").read_text(encoding="utf-8")
+    assert "codex" not in source.casefold()
 
 
 def test_the_table_holds_every_provider_once() -> None:

@@ -54,17 +54,21 @@ from viki_agent.drivers.base import (
     McpControlDriver,
     McpControlError,
     ModeDriver,
+    NextTurn,
     PermissionAnswer,
     PermissionDetailsDriver,
     RunsDriver,
     RunStopError,
     SendError,
+    SkillsDriver,
     StartError,
     StartFacts,
     StartFactsDriver,
     SteerDriver,
     SteerRefused,
+    TurnChoiceDriver,
     TurnInputDriver,
+    WorkerSendStopped,
 )
 from viki_agent.drivers.claude.control import PERMISSION_MODES, Launch
 from viki_agent.drivers.claude.driver import (
@@ -74,9 +78,7 @@ from viki_agent.drivers.claude.driver import (
     DriverConfig,
 )
 from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
-from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
-from viki_agent.drivers.codex.driver import CodexDriver, WorkerSendStopped
-from viki_agent.drivers.codex.transport import model_option
+from viki_agent.drivers.roster import provider as provider_record
 from viki_agent.events import (
     AgentProvider,
     BackgroundChanged,
@@ -469,7 +471,7 @@ class SessionActor:
         state: AppState,
         make_driver: DriverFactory,
         admit: Callable[[SessionActor], bool],
-        holder: Callable[[str], Awaitable[OtherSession | None]],
+        holder: Callable[[str], Awaitable[OtherSession | None]] | None,
         max_live: Callable[[], int] = lambda: MAX_LIVE,
         registration_pending: bool = False,
         readiness: Readiness | None = None,
@@ -496,16 +498,15 @@ class SessionActor:
         worker_resolver: WorkerResolver | None = None,
         app_tools: AppToolSource | None = None,
         provider: AgentProvider = "claude",
-        codex_history_thread: str | None = None,
-        codex_mode: str = DEFAULT_CODEX_MODE,
-        codex_worker: bool = False,
+        native_id: str | None = None,
+        kept_mode: str | None = None,
+        opened_as_worker: bool = False,
     ) -> None:
         self.session_id = session_id
         self.provider: AgentProvider = provider
-        self.codex_history_thread = codex_history_thread
-        self._resumed_codex = codex_history_thread is not None
-        self.codex_mode = codex_mode
-        self.codex_worker = codex_worker
+        self.native_id = native_id
+        self.kept_mode = kept_mode
+        self.opened_as_worker = opened_as_worker
         # The Claude account this chat was created with ("default" or an account id), or None;
         # kept here, not in the launch, like `_agent_cli`. Only a new launch reads it: a resume
         # or fork runs on the home holding its transcript (`_account_resolver`).
@@ -549,7 +550,7 @@ class SessionActor:
         self._root_resolver = root_resolver
         self._root_context = root_context
         self._folder_resolver = folder_resolver
-        # Set with each Codex process: whether the folders it started with have changed since.
+        # Set by a process that pins folders to check for changes since launch.
         self.scope_changed: Callable[[], Awaitable[bool]] | None = None
         # The bounded vault reader a dispatch resolves its excerpt parts through, and the window's
         # active vault, bound together by SessionManager.bind_excerpts. Without them a turn
@@ -588,7 +589,7 @@ class SessionActor:
         self._attempted = False  # a text-only send began: Claude Code may have the message
         self._next_effort = ""  # picked while a process lived; the next one starts with it
         # Whether its agent can call the app's own tools, as far as is known: its process got them,
-        # or the Codex thread did as it started.
+        # or the native thread did as it started.
         self.has_app_tools = True
         self._want_app_tools = False  # the next process has to start for them
         # set_effort is intentionally synchronous in v1. Detect its successful writes across
@@ -615,7 +616,7 @@ class SessionActor:
         # the fork with the same uuids and timestamps, and the fork's own file appears late).
         self.history_source = launch.fork_of or session_id
         # Whether the chat is older than this launch.
-        self._had_turns = self.transcript_expected or self._resumed_codex
+        self._had_turns = self.transcript_expected or native_id is not None
 
     @property
     def generation(self) -> str:
@@ -624,8 +625,8 @@ class SessionActor:
 
     def mode_for_sync(self) -> str | None:
         """A resumed chat can supply history before its native process reports its mode."""
-        if self.provider == "codex":
-            return self.codex_mode
+        if self.kept_mode is not None:
+            return self.kept_mode
         if self._profile or self.live or not self._launch.resume:
             return None
         try:
@@ -661,7 +662,7 @@ class SessionActor:
                 used
                 or (
                     not target._sent
-                    and not target._resumed_codex
+                    and not target._had_turns
                     and not target._launch.resume
                     and target._launch.fork_of is None
                 )
@@ -680,8 +681,8 @@ class SessionActor:
 
     def need_app_tools(self) -> None:
         """Without them the next send starts a new process, as it does for a new effort. A saved
-        Codex thread would not get them then either."""
-        if self.live and not self.has_app_tools and self.codex_history_thread is None:
+        native thread would not get them then either."""
+        if self.live and not self.has_app_tools and self.native_id is None:
             self._want_app_tools = True
 
     @property
@@ -700,20 +701,27 @@ class SessionActor:
             return None
         return await self._account_resolver(self.session_id, self._launch, self._account)
 
-    async def inventory(self, *, skills_only: bool = False) -> dict[str, object] | None:
+    @property
+    def tells_skills(self) -> bool:
+        return isinstance(self._driver, SkillsDriver)
+
+    async def skills(self) -> dict[str, object] | None:
+        """Only the process that received the request may answer it."""
+        driver, token = self._driver, self._token
+        if self._closed or not isinstance(driver, SkillsDriver):
+            return None
+        document = await driver.skills()
+        if self._closed or self._driver is not driver or self._token is not token:
+            return None
+        return document
+
+    async def inventory(self) -> dict[str, object] | None:
         """The live driver's inventory document, or None with no live driver that reports one.
         Takes no lock: a running turn never blocks it."""
         driver, token = self._driver, self._token
-        if self._closed or driver is None:
+        if self._closed or not isinstance(driver, InventoryDriver):
             return None
-        if skills_only:
-            if not isinstance(driver, CodexDriver):
-                return None
-            document = await driver.inventory(skills_only=True)
-        elif isinstance(driver, InventoryDriver):
-            document = await driver.inventory()
-        else:
-            return None
+        document = await driver.inventory()
         # A close or permission change can retire this runtime while the provider replies.
         if self._closed or self._driver is not driver or self._token is not token:
             return None
@@ -934,12 +942,7 @@ class SessionActor:
 
     async def register_preview(self, expected_model: object) -> None:
         """Check a window's model preview before subscribing to the actor."""
-        if (
-            self._registration_pending
-            or not self.live
-            or self._profile
-            or self.provider != "claude"
-        ):
+        if self._registration_pending or not self.live or self._profile:
             await self.register_patiently(expected_model)
             return
         # Registration has committed. This last comparison is read-only, so give SQLite its
@@ -1013,7 +1016,7 @@ class SessionActor:
             return False
         if (
             self.live
-            and self.provider == "codex"
+            and provider_record(self.provider).pins_folders
             and explicit_send
             and self._folder_resolver
             and self.started
@@ -1067,20 +1070,20 @@ class SessionActor:
         configuration = self._configuration_revision
         try:
             await patiently(self.register)
-            if self._profile and self.provider == "codex":
-                # The profile guard checks the exact stored effort, including its Codex tag.
+            if self._profile and self.kept_mode is not None:
+                # The profile guard checks the exact stored effort, including its provider tag.
                 # Claude preference validation would substitute the user's defaults.
                 stored = await asyncio.to_thread(self._state.store.get, self.session_id)
                 if stored is None:
                     raise StateError("conflict")
-                prefs = Prefs(self.codex_mode, stored["effort"], stored["model"])
+                prefs = Prefs(self.kept_mode, stored["effort"], stored["model"])
             else:
                 prefs = await patiently(self._state.launch_prefs, self.session_id)
         except StateError as exc:
             self.report_state_error(exc)
             return False
         if (
-            self.provider == "claude"
+            self._holder is not None
             and self._launch.resume
             and (holder := await self._holder(self.session_id))
         ):
@@ -1123,12 +1126,12 @@ class SessionActor:
                 cwd = worker.fence.roots.cwd
             add_dirs = tuple(str(path) for path in worker.fence.roots.beside)
         if (
-            (cwd is None or self.provider == "codex")
+            (cwd is None or provider_record(self.provider).pins_folders)
             and self._folder_resolver is not None
             and not self._profile
             and not self.own_run
         ):
-            # Each Codex launch pins the admitted folders and rechecks them before dispatch.
+            # A launch that pins the admitted folders rechecks them before dispatch.
             try:
                 add_dirs = tuple(str(p) for p in await self._folder_resolver(self.session_id))
             except StateError as exc:
@@ -1157,7 +1160,7 @@ class SessionActor:
                     if self._interrupt_revision != interrupt_revision:
                         return False
                 if (
-                    bot_memory is not None or self.provider == "codex"
+                    bot_memory is not None or self._bot_memory_resolver is None
                 ) and self._bot_prompt_resolver is not None:
                     bot_prompt = await self._bot_prompt_resolver(self.session_id)
                     if self._interrupt_revision != interrupt_revision:
@@ -1507,11 +1510,11 @@ class SessionActor:
                 # WorkerChats sends tasks without a window generation. Its follow-ups can
                 # start with a slash but are not skill choices from the composer.
                 if (
-                    self.codex_worker
+                    self.opened_as_worker
                     and expected_generation is None
-                    and isinstance(driver, CodexDriver)
+                    and isinstance(driver, SkillsDriver)
                 ):
-                    await driver.send(sent, resolve_skills=False)
+                    await driver.send_task(sent)
                 else:
                     await driver.send(sent)
             except WorkerSendStopped:
@@ -1556,7 +1559,8 @@ class SessionActor:
         """
         interrupt_revision = self._interrupt_revision
         # A second window can queue a steer behind one already awaiting acknowledgment.
-        steer_turn = self._turn_id if self.provider == "codex" and self.busy else None
+        steers_by_turn = provider_record(self.provider).steers_by_turn
+        steer_turn = self._turn_id if steers_by_turn and self.busy else None
 
         def same_turn() -> bool:
             return steer_turn is None or (self.busy and self._turn_id == steer_turn)
@@ -1564,7 +1568,7 @@ class SessionActor:
         def may_steer() -> bool:
             return (
                 not self._profile
-                or self.provider == "codex"
+                or steers_by_turn
                 or (self.started is not None and steer_supported(self.started.cli_version))
             )
 
@@ -1974,73 +1978,67 @@ class SessionActor:
             if self._driver is None:
                 self._emit(Status(model=model))  # a live driver reports the switch itself
 
-    async def set_codex_preference(
+    async def set_next_turn(
         self,
-        kind: Literal["model", "effort"],
-        value: str,
-        *,
         read_models: Callable[[], Awaitable[list[ModelOption]]],
+        save: Callable[[list[ModelOption], str | None], Awaitable[NextTurn | str]],
+        *,
         expected_generation: str | None = None,
         current: Callable[[], bool] | None = None,
     ) -> str | None:
-        """Commit the next Codex turn's choices before changing a live driver."""
+        """Commit the next turn's choices before changing a live driver."""
         async with self._lock:
             self._guard(expected_generation, current)
             if self._profile:
                 return "profile_locked"
             driver = self._driver
-            native = driver if isinstance(driver, CodexDriver) and driver.alive else None
+            native = driver if isinstance(driver, TurnChoiceDriver) and driver.alive else None
             models = native.models if native is not None else await read_models()
             self._guard(expected_generation, current)
             if not models:
                 return "provider_unavailable"
             try:
-                store = self._state.store
-                model, effort = await patiently(store.codex_preferences, self.session_id)
-                if kind == "model":
-                    model = value
-                shown_model = model or (native.model if native is not None else None)
-                option = model_option(models, shown_model)
-                if kind == "effort":
-                    if option is None or value not in option.reasoning_efforts:
-                        return "invalid_effort"
-                    effort = value
-                elif option is None or model is None or model.startswith(PREFIX):
-                    return "invalid_model"
-                elif effort not in option.reasoning_efforts:
-                    effort = None
-                await patiently(store.save_codex_preferences, self.session_id, model, effort)
+                choice = await save(models, native.model if native is not None else None)
             except StateError as exc:
                 self.report_state_error(exc)
                 return "storage_unavailable"
-            effective = option.effective_effort(effort) if option is not None else None
+            if isinstance(choice, str):
+                return choice
             if native is not None:
-                native.configure(model, effort)
+                native.configure(choice.model, choice.effort)
             if self.started is not None:
                 self.started = replace(
-                    self.started, model=shown_model or self.started.model, effort=effective or ""
+                    self.started,
+                    model=choice.shown_model or self.started.model,
+                    effort=choice.shown_effort,
                 )
-            self._emit(Status(model=shown_model or "", effort=effective or ""))
+            self._emit(Status(model=choice.shown_model, effort=choice.shown_effort))
             return None
 
-    async def set_codex_mode(
-        self, mode: str, *, expected_generation: str, current: Callable[[], bool]
+    async def restart_in_mode(
+        self,
+        mode: str,
+        save: Callable[[str], Awaitable[None]],
+        *,
+        allowed: tuple[str, ...],
+        expected_generation: str,
+        current: Callable[[], bool],
     ) -> str | None:
         """Rebind the same thread with the selected permissions on its next turn."""
         async with self._lock:
             self._guard(expected_generation, current)
-            if self.codex_worker or mode not in CODEX_MODES:
+            if mode not in allowed:
                 return "invalid_mode"
             if self.busy:
                 return "turn_running"
-            if mode == self.codex_mode:
+            if mode == self.kept_mode:
                 return None
             try:
-                await patiently(self._state.store.save_codex_mode, self.session_id, mode)
+                await save(mode)
             except StateError as exc:
                 self.report_state_error(exc)
                 return "storage_unavailable"
-            self.codex_mode = mode
+            self.kept_mode = mode
             self._configuration_revision += 1
             await self._retire(finish_cleanup=True)
             self.started = None
@@ -2291,7 +2289,6 @@ class SessionActor:
         if (
             self._unsent is None
             or not self._profile
-            or self.provider != "claude"
             or self._sent
             or self._attempted
             or self._launch.resume
@@ -2324,7 +2321,7 @@ class SessionActor:
         steer still waiting ends dropped here, a background count above 0 drops to 0 and a
         compaction ends, since the gone driver's events no longer count."""
         self._driver = self._token = None
-        if self.provider == "codex":
+        if self.kept_mode is not None:
             self.started = None
         pending = list(self._native_requests.items())
         self._native_requests.clear()
@@ -2496,7 +2493,7 @@ class SessionActor:
     def _track(self, event: Event) -> None:
         if isinstance(event, ToolStarted) and event.tool in WRITE_TOOLS:
             self.wrote = True
-        elif isinstance(event, Status) and event.mode and self.provider == "claude":
+        elif isinstance(event, Status) and event.mode and self.kept_mode is None:
             self._remember_mode(event.mode)
         elif isinstance(event, CommandsChanged) and self.started is not None:
             self.started = replace(self.started, commands=event.commands)
@@ -2642,7 +2639,7 @@ class SessionManager:
         return await self._bot_memory_resolver(session_id) if self._bot_memory_resolver else None
 
     def bind_bot_fence(self, resolver: FenceResolver) -> None:
-        """Resolve each Bot process's fence for Claude hooks or Codex approval checks."""
+        """Resolve each Bot process's fence for hooks or approval checks."""
         self._bot_fence_resolver = resolver
 
     async def _resolve_bot_fence(self, session_id: str) -> WriteFence | None:
@@ -2931,16 +2928,16 @@ class SessionManager:
             make_driver=make_driver,
             admit=lambda actor: actor.live or len(self.live()) < self._max_live(),
             max_live=lambda: self._max_live(),
-            holder=self._find_holder,
+            holder=None,
             root_resolver=root,
             folder_resolver=folders,
             root_context=context,
             excerpt_vault=self._excerpt_vault,
             active_vault_id=self._active_vault_id,
             provider=provider,
-            codex_history_thread=native_id,
-            codex_mode=mode,
-            codex_worker=worker,
+            native_id=native_id,
+            kept_mode=mode,
+            opened_as_worker=worker,
             profile=profile,
             launch_guard=self._guard_profile if profile else None,
             initialized=self._initialized_profile if profile else None,

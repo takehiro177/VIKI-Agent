@@ -39,6 +39,7 @@ def CodexChats(store: SessionStore, history: CodexConversations, scope: str) -> 
         history,
         scope,
         home=Path("codex"),
+        login=Mock(),
         workspaces=Mock(),
         settings=None,
         launch_root=Mock(),
@@ -57,7 +58,7 @@ def store(tmp_path: Path) -> SessionStore:
 async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore) -> None:
     catalog = Mock(spec=Catalog)
     history = Mock(spec=CodexConversations)
-    chat = Mock(history_source="parent", since=SINCE, codex_history_thread="thread", generation="g")
+    chat = Mock(history_source="parent", since=SINCE, native_id="thread", generation="g")
     await ClaudeChats(catalog).page(chat, "cursor")
     catalog.history.assert_called_once_with("parent", before_uuid="cursor", until=SINCE)
     await CodexChats(store, history, SCOPE).page(chat, "cursor")
@@ -67,7 +68,7 @@ async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore
 async def test_whole_stops_at_the_cumulative_quote_byte_budget(store: SessionStore) -> None:
     history = Mock(spec=CodexConversations)
     chats = CodexChats(store, history, SCOPE)
-    chat = Mock(provider="codex", codex_history_thread="thread")
+    chat = Mock(provider="codex", native_id="thread")
     await ChatReader(lambda _: chats)._stored(chat, 7.5)
     history.whole_history.assert_awaited_once()
     thread, enough, seconds = history.whole_history.await_args.args
@@ -125,7 +126,7 @@ async def test_rows_report_the_cut_after_4096_bindings(store: SessionStore) -> N
 
 async def test_whole_without_a_thread_never_asks_codex(store: SessionStore) -> None:
     history = Mock(spec=CodexConversations)
-    chat = Mock(codex_history_thread=None)
+    chat = Mock(native_id=None)
     page = await CodexChats(store, history, SCOPE).whole(chat, lambda _: False, 7.5)
     assert page == HistoryPage([], None, "missing")
     history.whole_history.assert_not_awaited()

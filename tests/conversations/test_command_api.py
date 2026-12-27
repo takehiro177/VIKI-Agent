@@ -1141,7 +1141,7 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
     elif case == "profile":
         source._profile = True
     elif case == "resume":
-        target._resumed_codex = True
+        target._had_turns = True
     elif case == "multi":
 
         async def extra(sid):
