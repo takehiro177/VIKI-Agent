@@ -7,11 +7,18 @@ providers; the session layer imports their drivers.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from viki_agent.events import ErrorCode, SessionStarted
+from viki_agent.events import ErrorCode, Event, ModelOption, SessionsResult, SessionStarted
 from viki_agent.turn_input import TurnInput
+
+if TYPE_CHECKING:
+    from viki_agent.catalog import HistoryPage
+    from viki_agent.conversations.inventory_api import SkillQuery
+    from viki_agent.domain import CanonicalRoot
+    from viki_agent.session import SessionActor
 
 
 @dataclass(frozen=True)
@@ -45,8 +52,16 @@ class StartError(Exception):
         self.message = message
 
 
+class SessionTargetUnavailable(Exception):
+    """A window target lacks a current transcript or eligible prepared profile binding."""
+
+
 class WorktreesMoved(StartError):
     """The chat's folders are the same and still trusted, but a worktree inside one came or went."""
+
+
+class WorkerSendStopped(Exception):
+    """Stop cancelled a worker turn before dispatch. Its terminal event was already emitted."""
 
 
 class SteerRefused(Exception):
@@ -121,6 +136,35 @@ class InventoryDriver(Protocol):
     """Explicit live-inventory capability; not every driver reports one."""
 
     async def inventory(self) -> dict[str, object]: ...
+
+
+@runtime_checkable
+class SkillsDriver(Protocol):
+    """Resolve window skills but treat the text of a worker task literally."""
+
+    async def skills(self) -> dict[str, object]: ...
+    async def send_task(self, text: str, /) -> None: ...
+
+
+@runtime_checkable
+class TurnChoiceDriver(Protocol):
+    """A running process that takes the saved model and effort on its next turn."""
+
+    @property
+    def models(self) -> list[ModelOption]: ...
+    @property
+    def model(self) -> str | None: ...
+    def configure(self, model: str | None, effort: str | None) -> None: ...
+
+
+@dataclass(frozen=True)
+class NextTurn:
+    """Saved choices for the driver and their effective values for the window."""
+
+    model: str | None
+    effort: str | None
+    shown_model: str
+    shown_effort: str
 
 
 @runtime_checkable
@@ -211,3 +255,39 @@ class McpControlDriver(Protocol):
 
     async def set_mcp_server(self, name: str, enabled: bool) -> None: ...
     async def reconnect_mcp_server(self, name: str) -> None: ...
+
+
+class ChatProvider(Protocol):
+    """One provider's chats, as the server asks for them; `drivers/<id>/chats.py` answers."""
+
+    async def rows(self) -> SessionsResult: ...
+    async def page(self, chat: SessionActor, before_uuid: str | None) -> HistoryPage: ...
+    async def last_page(self, session_id: str) -> HistoryPage: ...
+    async def whole(
+        self, chat: SessionActor, enough: Callable[[list[Event]], bool], seconds: float
+    ) -> HistoryPage: ...
+    async def choose(
+        self,
+        chat: SessionActor,
+        kind: Literal["mode", "model", "effort"],
+        value: str,
+        *,
+        expected_generation: str,
+        current: Callable[[], bool],
+    ) -> tuple[str, str]: ...
+    def attach(
+        self, session_id: str, *, profile: bool | None = None, exists: bool = True
+    ) -> SessionActor: ...
+    async def create(
+        self, session_id: str, *, model: object, effort: str | None, start: bool
+    ) -> SessionActor: ...
+    def sync_data(self, chat: SessionActor) -> dict[str, Any]: ...
+    async def skills(
+        self,
+        session_id: str,
+        query: SkillQuery,
+        folder: CanonicalRoot,
+        *,
+        rooted: bool,
+        chat: SessionActor | None,
+    ) -> dict[str, object] | None: ...

@@ -34,7 +34,10 @@ COMPARISON = re.compile(
     rf"""(?:[!=]==?|\bin)\s*(?:(?:frozenset|set|tuple)\()?\s*(?:[(\[{{][^)\]}}]*?)?{_NAME}
     |\bcase\s+[(\[]?\s*{_NAME}
     |{_NAME}(?:\s+as\s+const)?\s*[!=]==?
-    |{_NAME}[^\]]{{0,80}}\][^\n.]{{0,30}}\.(?:includes|has|some|indexOf)\(""",
+    |{_NAME}\s+(?:not\s+)?in\b
+    |\bcase\s+[^:\n]*?\|\s*{_NAME}
+    |\.(?:startswith|find|every)\(\s*{_NAME}
+    |{_NAME}[^\]]{{0,80}}\][^\n.]{{0,30}}\.(?:includes|has|some|indexOf|find|every)\(""",
     re.VERBOSE,
 )
 
@@ -72,11 +75,11 @@ HELD = {
     "frontend/src/state/socket.ts": 1,
     "frontend/src/state/store.ts": 2,
     "frontend/src/state/viki.ts": 1,
-    "src/viki_agent/app/codex_login.py": 1,
+    "src/viki_agent/app/codex_login.py": 2,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 3,
-    "src/viki_agent/conversations/inventory_api.py": 2,
+    "src/viki_agent/conversations/inventory_api.py": 1,
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,
@@ -84,8 +87,8 @@ HELD = {
     "src/viki_agent/profiles/native_assets_api.py": 1,
     "src/viki_agent/profiles/profile_document.py": 2,
     "src/viki_agent/profiles/profile_launch.py": 14,
-    "src/viki_agent/server.py": 15,
-    "src/viki_agent/session.py": 14,
+    "src/viki_agent/server.py": 5,
+    "src/viki_agent/session.py": 1,
     "src/viki_agent/storage.py": 1,
 }
 
@@ -113,6 +116,9 @@ SAMPLE = Provider(
     app_tools=False,
     plan_pause=False,
     watches_bot_chats=False,
+    pins_folders=False,
+    steers_by_turn=False,
+    forks=False,
 )
 
 
@@ -175,6 +181,24 @@ def test_the_comparison_pattern_matches_what_it_should() -> None:
         assert COMPARISON.search(text), text
     for text in ('provider="codex"', '"claude": claude', 'for agent in ("a", "b"): start("codex")'):
         assert not COMPARISON.search(text), text
+
+
+@pytest.mark.parametrize("name", ["claude", "codex"])
+def test_provider_membership_patterns_and_methods(name: str) -> None:
+    for sample in (
+        f'"{name}" in x',
+        f'["{name}"].find((id) => id === agent)',
+        f'["{name}"].every((id) => id !== agent)',
+        f'case None | "{name}":',
+        f'agent.startswith("{name}")',
+        f'agent.find("{name}")',
+    ):
+        assert COMPARISON.search(sample), sample
+
+
+def test_session_does_not_name_codex() -> None:
+    source = (REPO / "src/viki_agent/session.py").read_text(encoding="utf-8")
+    assert "codex" not in source.casefold()
 
 
 def test_the_table_holds_every_provider_once() -> None:

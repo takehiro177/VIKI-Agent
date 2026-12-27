@@ -250,6 +250,22 @@ def test_storage_failure_refuses_explicitly_without_actor(
         assert app.manager.get(NEW) is None
 
 
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_new_open_answers_storage_failure_without_actor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    rig = Rig(tmp_path)
+    manager = rig.manager()
+    with TestClient(rig.app(manager), base_url="http://127.0.0.1:8765") as client:
+        read = Mock(side_effect=StateError("busy"))
+        monkeypatch.setattr(rig.state.store, "codex_session", read)
+        with authed_profile(client) as ws:
+            request = opening(ws, provider=provider, existing_only=False)
+            assert_refused(ws, NEW, request, "storage_unavailable")
+        read.assert_any_call(NEW)
+        assert manager.get(NEW) is None
+
+
 def test_rechecks_held_actor_after_source_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

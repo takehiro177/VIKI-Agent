@@ -437,7 +437,7 @@ def test_only_an_ordinary_codex_chat_gets_the_tools_and_none_learns_of_the_app(
     if start is ordinary:
         assert hello["capabilities"] == {"experimentalApi": True}
         named = [tool["name"] for tool in thread["dynamicTools"]]
-        assert named == ["hand_over", "handover_result", "stop_handover"]
+        assert named == ["hand_over", "handover_result", "stop_handover", "message_chat"]
     else:
         assert "capabilities" not in hello and "dynamicTools" not in thread
     assert started == {"argv": ["app-server"], "told": []}

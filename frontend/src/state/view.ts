@@ -117,6 +117,20 @@ export interface HandbackBlock {
   states: readonly { handover: string; state: string }[];
 }
 
+/** A message to another chat: one message_chat call. */
+export interface MessageBlock {
+  kind: "message";
+  id: string; // the tool call's id
+  /** The other chat's; until the answer names it, as the agent wrote it. */
+  title: string;
+  childId: string;
+  status: "asking" | "sent" | "refused";
+  /** It went into a reply that was running. */
+  joined: boolean;
+  /** The app's code for why nothing was sent; "" when the refusal is not the app's. */
+  refusal: string;
+}
+
 export type Block =
   | TextBlock
   | ThinkingBlock
@@ -124,16 +138,29 @@ export type Block =
   | RoutingBlock
   | NoticeBlock
   | HandoverBlock
-  | HandbackBlock;
+  | HandbackBlock
+  | MessageBlock;
+
+/** A call of a tool, whatever stands in for its row. */
+export const isToolBlock = (block: Block): boolean =>
+  block.kind === "tools" ||
+  block.kind === "handover" ||
+  block.kind === "handback" ||
+  block.kind === "message";
 
 export interface Turn {
   earlier?: import("../protocol").EarlierMessages;
   /** turn.started's turn_id; for history turns and before turn.started, a local id. */
   id: string;
   /** `fromAgent`: the agent that handed this task over, when no person wrote it; `fromTitle`: the
-   * title it gave the work. */
+   * title it gave the work. `sentFrom`: the agent and the chat that a message came from when the
+   * user sent it here from another chat. */
   user:
-    | (import("../protocol").UserMessageData & { fromAgent?: AgentProvider; fromTitle?: string })
+    | (import("../protocol").UserMessageData & {
+        fromAgent?: AgentProvider;
+        fromTitle?: string;
+        sentFrom?: { agent: AgentProvider; title: string };
+      })
     | null;
   /** A turn the app opened because handed-over work ended (`user` is null): each handover and
    * how it ended, and when. */

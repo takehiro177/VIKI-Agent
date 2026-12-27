@@ -239,11 +239,12 @@ export function selectedArchive(
     const target = { sessionId: view.sessionId, turnId: turn.id };
     cut ||= promptCut(turn);
     const prompt = turn.user ? sentWords(rejoinPrompt(turn.user)) : "";
+    const author = turn.user?.fromAgent ?? turn.user?.sentFrom?.agent;
     if (turn.user && (prompt || turn.user.attachments?.length))
       turns.push({
         ...target,
         role: "user",
-        ...(turn.user.fromAgent ? { from: turn.user.fromAgent } : {}),
+        ...(author ? { from: author } : {}),
         text: prompt,
         ...(turn.user.at && Number.isFinite(Date.parse(turn.user.at))
           ? { createdAt: new Date(turn.user.at).toISOString() }

@@ -71,7 +71,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Protocol, assert_never, get_args
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, assert_never, get_args
 
 from viki_agent.code.review_copy import CopyRefused
 from viki_agent.code.review_folders import ReviewFolders
@@ -289,6 +289,12 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+MSG_WORKERS_UNAVAILABLE = (
+    "Worker chats aren't available in this launch, so this worker chat can't start. "
+    "Restart VIKI Agent, then open it again."
+)
+
+
 def worker_row(store: SessionStore, session_id: str) -> WorkerChatRow | None:
     """Also used when attaching a chat from the window, including after a stop."""
     with store._connection() as connection:
@@ -296,6 +302,13 @@ def worker_row(store: SessionStore, session_id: str) -> WorkerChatRow | None:
             f"SELECT {_COLUMNS} FROM worker_chats WHERE session_id=?", (session_id,)
         ).fetchone()
     return None if found is None else WorkerChatRow(*found)
+
+
+def worker_sessions(store: SessionStore) -> set[str]:
+    """The session id of every worker chat. Blocks."""
+    with store._connection() as connection:
+        rows = connection.execute("SELECT session_id FROM worker_chats").fetchall()
+    return {session_id for (session_id,) in rows}
 
 
 class WorkerChats:
@@ -1232,7 +1245,9 @@ class WorkerChats:
                 if codex is None:
                     raise WorkerError("codex_unavailable")
             case _:
-                assert_never(agent)
+                if TYPE_CHECKING:
+                    assert_never(agent)
+                raise WorkerError("worker_unsupported")
         modes = provider(agent).worker_modes
         if modes is None:
             raise WorkerError("workers_off")

@@ -290,7 +290,9 @@ test.each([false, true])(
         ? "viki-llm/11111111-1111-4111-8111-111111111111/example/model"
         : null;
       get.mockResolvedValue({ model: "later-default", effort: "high" });
+      const start = vi.spyOn(viki.actions, "newSession");
       typeAndSend(container, "keep this prompt");
+      expect(start.mock.calls).toEqual([[key, expected]]);
       expect(opens(socket, key)[0]).toHaveProperty("expected_model", expected);
       expect(save).not.toHaveBeenCalled();
       expect(durable.submissions).toEqual([]); // no generation/barrier, so no durable first prompt
@@ -390,7 +392,9 @@ test("model_review_required keeps the same draft editable and Reopen never sends
     expect(durable.submissions).toEqual([]);
     fireEvent.change(input, { target: { value: "keep this newer prompt" } });
     get.mockResolvedValue({ model: "current-model", effort: "high" });
+    const reopen = vi.spyOn(viki.actions, "newSession");
     fireEvent.click(screen.getByRole("button", { name: "Reopen chat" }));
+    expect(reopen.mock.calls).toEqual([[key]]);
     expect(opens(socket, key)).toHaveLength(2);
     expect(opens(socket, key)[1]).not.toHaveProperty("expected_model");
     expect(durable.submissions).toEqual([]);

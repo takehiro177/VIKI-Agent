@@ -19,6 +19,7 @@ from viki_agent.accounts import ClaudeAccounts
 from viki_agent.automation.routines import stamp
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.limits_api import PlanLimits
+from viki_agent.drivers.codex import chats
 
 WORK = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SIDE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -150,7 +151,7 @@ async def test_the_plan_reading_is_of_the_account_the_chat_or_bot_runs_on(
     row = integration.rig.state.store.create_codex_session(
         codex, draft_scope(integration.rig.vault), None, stamp(integration.clock.wall())
     )
-    integration.manager.open_codex(row, root=no_root, home=integration.rig.data / "codex")
+    chats.open_codex(integration.manager, row, root=no_root, home=integration.rig.data / "codex")
     for used, home in ((0.1, None), (0.2, str(accounts.side)), (0.3, str(accounts.work))):
         accounts.limits.observe({"status": "allowed", "utilization": used}, home)
 

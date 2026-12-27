@@ -43,7 +43,7 @@
 import { useContext, useEffect, useReducer, useRef, useState } from "react";
 import type { MarkdownParser } from "../components/Conversation/markdownParser";
 import { en } from "../i18n/index";
-import type { SessionView, TextBlock, Turn } from "../state/view";
+import { isToolBlock, type SessionView, type TextBlock, type Turn } from "../state/view";
 import type { DictationApi, HandsFreeReportEvent, VoiceStatus } from "./dictationTypes";
 import {
   HANDS_FREE_OFF,
@@ -213,9 +213,7 @@ function isText(block: Turn["blocks"][number]): block is TextBlock {
 /** The final reply's text: what follows the turn's last tool call (a "let me check" before the
  * tools is not the answer), or all of its text when nothing follows one. */
 function answerBlocks(turn: Turn): TextBlock[] {
-  const lastTools = turn.blocks.findLastIndex(
-    (block) => block.kind === "tools" || block.kind === "handover" || block.kind === "handback",
-  );
+  const lastTools = turn.blocks.findLastIndex(isToolBlock);
   const answer = turn.blocks.slice(lastTools + 1).filter(isText);
   return answer.length > 0 ? answer : turn.blocks.filter(isText);
 }

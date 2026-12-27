@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
-from viki_agent.catalog import Catalog, HistoryPage
-from viki_agent.conversations.codex import CodexConversations
+from viki_agent.catalog import HistoryPage
 from viki_agent.conversations.continuation import (
     MAX_QUOTE_BYTES,
     Entry,
@@ -17,6 +16,8 @@ from viki_agent.conversations.continuation import (
     Gap,
     exchanges,
 )
+from viki_agent.drivers.base import ChatProvider
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.events import (
     Event,
     HandoverReturned,
@@ -69,9 +70,8 @@ def _unstored(items: Iterable[dict[str, Any]], stored: Iterable[Event]) -> list[
 
 
 class ChatReader:
-    def __init__(self, catalog: Catalog, codex: CodexConversations) -> None:
-        self._catalog = catalog
-        self._codex = codex
+    def __init__(self, chats_of: Callable[[AgentProvider], ChatProvider]) -> None:
+        self._chats_of = chats_of
 
     async def messages(self, source: SessionActor, seconds: float) -> list[Entry]:
         """The chat's messages, oldest first, from its stored history. When that cannot be read in
@@ -92,11 +92,6 @@ class ChatReader:
         return found
 
     async def _stored(self, source: SessionActor, seconds: float) -> HistoryPage:
-        thread = source.codex_history_thread
-        if thread is None:
-            async with asyncio.timeout(seconds):
-                # Past the time its thread goes on, and the next try finds what it parsed.
-                return await asyncio.to_thread(self._transcript, source)
         room = MAX_QUOTE_BYTES
 
         def enough(events: list[Event]) -> bool:
@@ -106,10 +101,4 @@ class ChatReader:
                     room -= len((entry.user + entry.assistant).encode("utf-8", "replace"))
             return room < 0
 
-        return await self._codex.whole_history(thread, enough, seconds)
-
-    def _transcript(self, source: SessionActor) -> HistoryPage:
-        if self._catalog.exists(source.session_id):
-            return self._catalog.whole_history(source.session_id)
-        # A fork before its first turn: its source, as far as the window shows it.
-        return self._catalog.whole_history(source.history_source, until=source.since)
+        return await self._chats_of(source.provider).whole(source, enough, seconds)

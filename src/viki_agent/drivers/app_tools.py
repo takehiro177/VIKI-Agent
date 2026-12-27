@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 # Before a tool's name in the events of every provider, as Claude Code itself names these tools.
 PREFIX = "mcp__viki__"
+RESULT_TOOL = "handover_result"
 
 # What the agent reads when a call does not reach the app, or comes back with no answer.
 MSG_NOT_OWN = (
@@ -69,3 +70,8 @@ class AppTools(Protocol):
     @property
     def tools(self) -> tuple[AppTool, ...]: ...
     async def call(self, call: AppToolCall, ask: Ask) -> AppToolAnswer: ...
+
+
+def reads_results(tools: AppTools | None) -> bool:
+    """Whether an agent with these tools can read the result of work it handed over."""
+    return tools is not None and any(tool.name == RESULT_TOOL for tool in tools.tools)

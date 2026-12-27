@@ -61,3 +61,9 @@ class Provider:
     # Whether Bot learning watches its Bot chats from their start, with the Bot's own app servers
     # and the lessons it was given. If not, the recorder reads the chat's events as they come.
     watches_bot_chats: bool
+    # Each process pins the folders it was given and rechecks them before dispatch.
+    pins_folders: bool
+    # A steer belongs to a particular turn, even while another window waits for a reply.
+    steers_by_turn: bool
+    # Whether a window can fork this provider's chat into a new session.
+    forks: bool

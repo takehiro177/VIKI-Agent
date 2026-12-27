@@ -27,8 +27,8 @@ from viki_agent.drivers.base import (
     SteerDriver,
     SteerRefused,
 )
+from viki_agent.drivers.codex import chats, transport
 from viki_agent.drivers.codex import driver as codex_driver
-from viki_agent.drivers.codex import transport
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
     CHUNK,
@@ -1949,7 +1949,7 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
     binding = manager._state.store.create_codex_session(
         SID, draft_scope(tmp_path), None, "2000-01-01", mode="ask"
     )
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(
         monkeypatch,
         [
@@ -1974,8 +1974,8 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
                 raise StartError("bad_request", "The worktree changed.")
         return tmp_path
 
-    actor = manager.open_codex(
-        binding, root=root, home=tmp_path / "data" / "codex", mode="ask", worker=True
+    actor = chats.open_codex(
+        manager, binding, root=root, home=tmp_path / "data" / "codex", mode="ask", worker=True
     )
     events = watch(actor)
     try:
@@ -1994,7 +1994,7 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
             release.set()
         assert [e["data"]["status"] for e in events if e["type"] == "turn.done"] == ["cancelled"]
         assert "error" not in events.types
-        assert actor.live and not actor.busy and actor.codex_history_thread is None
+        assert actor.live and not actor.busy and actor.native_id is None
         frames = spawner.children[0].process.replayer.seen
         assert all(frame.get("method") != "turn/start" for frame in frames)
         if command:
@@ -2008,10 +2008,10 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
                 "The worktree changed."
             ]
             assert all(frame.get("method") != "turn/start" for frame in frames)
-            assert actor.codex_history_thread is None
+            assert actor.native_id is None
         else:
             assert await actor.send("Second message")
-            assert actor.codex_history_thread == THREAD
+            assert actor.native_id == THREAD
     finally:
         release.set()
         await actor.close()

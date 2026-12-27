@@ -30,6 +30,7 @@ from starlette.routing import Route
 from viki_agent.api_json import failure, json_response
 from viki_agent.app.diagnostics import _looks_secret
 from viki_agent.drivers.base import MAX_INVENTORY_ENTRIES, MAX_INVENTORY_SERVERS, MCP_STATUSES
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 
 MAX_INVENTORY_REQUESTS = 2
 MAX_STRING_CHARS = 256  # UTF-16 units, as the browser counts them
@@ -195,7 +196,7 @@ def _canonical_uuid(value: str) -> bool:
 
 @dataclass(frozen=True)
 class SkillQuery:
-    agent: str
+    agent: AgentProvider
     project_id: str | None
     account: str | None
 
@@ -261,7 +262,7 @@ def inventory_routes(
             account = query.get("account")
             if (
                 skills is None
-                or agent not in ("claude", "codex")
+                or agent not in CHAT_AGENTS
                 or len(query.multi_items()) != len(query)
                 or set(query) - {"skills", "project_id", "account"}
                 or (project is not None and not _canonical_uuid(project))

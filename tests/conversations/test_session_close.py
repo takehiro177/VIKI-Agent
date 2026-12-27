@@ -33,6 +33,7 @@ from viki_agent import session
 from viki_agent.conversations import stream_state
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.drivers.claude.control import Launch
+from viki_agent.drivers.codex import chats
 from viki_agent.events import Error, TurnDone, Usage
 from viki_agent.session import CommandDispatchRejected
 
@@ -131,7 +132,7 @@ async def test_close_after_a_failed_codex_stop_still_reports_session_closed(
     binding = manager._state.store.create_codex_session(
         SID, draft_scope(tmp_path), None, "2000-01-01", mode="full_access"
     )
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     script = [
         *_setup(tmp_path),
         _call(4, "thread/start"),
@@ -151,8 +152,8 @@ async def test_close_after_a_failed_codex_stop_still_reports_session_closed(
     async def root(_sid: str) -> Path:
         return tmp_path
 
-    actor = manager.open_codex(
-        binding, root=root, home=tmp_path / "data" / "codex", mode="full_access"
+    actor = chats.open_codex(
+        manager, binding, root=root, home=tmp_path / "data" / "codex", mode="full_access"
     )
     events = watch(actor)
     assert await actor.send("long task")

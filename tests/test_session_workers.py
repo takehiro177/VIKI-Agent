@@ -22,6 +22,7 @@ from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, As
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
+from viki_agent.drivers.codex import chats
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import (
     MSG_WORKER_AUTO_OFF,
@@ -610,14 +611,15 @@ async def test_a_codex_chat_gets_the_apps_own_tools_and_a_codex_worker_none(
     async def root(_session_id: str) -> Path:
         return work.tree
 
-    monkeypatch.setattr(session_module, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session_module, "CodexDriver", Codex)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", Codex)
     ordinary = "22222222-2222-4222-8222-222222222222"
     store = work.manager.app_state.store
     for session_id in (SID, ordinary):
         binding = store.create_codex_session(session_id, "scope", None, "2000-01-01", mode="ask")
         for _ in range(2):  # a new thread, then the same one in the chat's next process
-            actor = work.manager.open_codex(
+            actor = chats.open_codex(
+                work.manager,
                 binding,
                 root=root,
                 home=tmp_path / "codex",

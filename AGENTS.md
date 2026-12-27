@@ -57,7 +57,8 @@ steps in `CONTRIBUTING.md`. The Project Owner can merge by hand.
   React in function components and plain CSS with `frontend/src/styles/tokens.css`.
   Use Python dataclasses for app models, including in modules exempt from Ruff import checks.
 - Design chat features for every provider. Use `drivers/provider.py` and
-  `frontend/src/state/chatAgents.ts` for capabilities. Keep provider-specific decisions
+  `frontend/src/state/chatAgents.ts` for capabilities. The server asks
+  `ChatProvider` in that provider's `chats.py` for the rest. Keep provider-specific decisions
   inside that provider's folder. A control can claim success only for implemented behavior.
 - Test with injected time. Sleep only to poll real OS state in process tests. Guard an expected
   event with at least 30 seconds (`HANG_GUARD_S` or `HANG_GUARD_MS`) and no shorter timeout.
@@ -124,6 +125,8 @@ excerpts only to build the run's prompt.
   project or worktree it names (`SessionRoots.named`), never in more. Only eligible ordinary
   chats get app tools. Deny app tools to subagents. Preserve the once-only, capped return
   and stop, close, launch, window, failure, mode and plan checks in `code/handover_returns.py`.
+- `message_chat` sends another chat a message (`app/message_tools.py`). Always show its card, in
+  every mode and setting. Send exactly the shown text, once, to the shown chat.
 - A check (role `review` in `worker_chats.role`) is a handover that only reads. Run it in a
   frozen copy of the asking folder or the named one, `<data>/review-runs/<session id>`, made
   before each ask (`code/review_copy.py`, `code/review_folders.py`). Write nothing in the copied

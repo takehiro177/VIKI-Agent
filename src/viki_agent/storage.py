@@ -31,6 +31,7 @@ from typing import Any, BinaryIO, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.persistence.bot_schemas import (
     BOT_CARD_RUN_SCHEMA_STEP,
@@ -736,8 +737,9 @@ HANDOVER_INDEXES = {
 # first: a stretch of one agent's own session, which may come back later in the same chat. The
 # first part's session names the chat, and a chat of one part has no row. `command_id` is the
 # message that made the change. Ids, times and models only, and no foreign keys.
-# `codex_sessions.app_tools` says whether a chat's thread started with the app's own tools, which
-# is what it keeps; for a thread of an earlier build that is not known.
+# `codex_sessions.app_tools` says whether a chat's thread started with the tools that read work it
+# handed over (`has_app_tools`), which is what it keeps; for a thread of an earlier build that is
+# not known.
 CHAT_PARTS_SCHEMA_STEP = 58
 CHAT_PARTS_SCHEMAS = {
     "chat_parts": """CREATE TABLE chat_parts (
@@ -1077,7 +1079,7 @@ class CodexSessionRow(TypedDict):
     rooted: bool
     created_at: str
     thread_id: str | None
-    app_tools: bool  # its thread started with the app's own tools
+    app_tools: bool  # its thread started with the tools that read handed-over work
 
 
 DraftRecord = dict[str, Any]
@@ -2907,6 +2909,10 @@ class SessionStore:
                 (session_id,),
             ).fetchone()
             return self._codex_row(row) if row else None
+
+    def provider_of(self, session_id: str) -> AgentProvider | None:
+        """Whose chat this is, when the app holds a binding for it. Claude Code chats have none."""
+        return None if self.codex_session(session_id) is None else "codex"
 
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:

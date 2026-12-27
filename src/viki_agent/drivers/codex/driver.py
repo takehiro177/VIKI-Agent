@@ -23,6 +23,7 @@ from viki_agent.conversations.artifacts import (
     MAX_ARTIFACT_PREVIEW_LINES,
     result_preview,
 )
+from viki_agent.conversations.chat_messages import message_done, message_start
 from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.app_tools import PREFIX, AppToolCall, AppTools
@@ -32,6 +33,7 @@ from viki_agent.drivers.base import (
     SendError,
     StartError,
     SteerRefused,
+    WorkerSendStopped,
     WorktreesMoved,
 )
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
@@ -322,7 +324,7 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         "collabAgentToolCall": "tool",
     }.get(kind, "")
     description = _text(item.get(detail)) if detail else ""
-    head, command, handover = "", None, None
+    head, command, handover, message = "", None, None, None
     if kind == "commandExecution":
         raw = _text(item.get("command"))
         command = command_detail(raw)
@@ -340,12 +342,14 @@ def _tool_start(item: Object, block_id: str) -> ToolStarted | None:
         tool, head = PREFIX + name, f"viki·{name}"
         description = next((value for value in arguments.values() if isinstance(value, str)), "")
         handover = handover_start(name, arguments)
+        message = message_start(name, arguments)
     return ToolStarted(
         block_id=block_id,
         tool=tool,
         row=ToolRow(head=head or tool, rest=compact(" ".join(description.split()))),
         command=command,
         handover=handover,
+        message=message,
     )
 
 
@@ -403,7 +407,7 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
     failed = status in ("failed", "declined", "interrupted", "cancelled", "inProgress") or (
         type(exit_code) is int and exit_code != 0
     )
-    output, handover = _text(item.get("aggregatedOutput")), None
+    output, handover, message = _text(item.get("aggregatedOutput")), None, None
     if kind == "commandExecution":
         # Input belongs to the start, so a long command cannot crowd out its result.
         output = output or command_output
@@ -414,8 +418,9 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
     elif kind == "dynamicToolCall":
         if isinstance(contents := item.get("contentItems"), list):
             output = "\n".join(_text(_object(part).get("text")) for part in contents)
-        start = handover_start(_text(item.get("tool")), item.get("arguments"))
-        handover = handover_done(start, output, failed)
+        name, arguments = _text(item.get("tool")), item.get("arguments")
+        handover = handover_done(handover_start(name, arguments), output, failed)
+        message = message_done(message_start(name, arguments), output, failed)
     return ToolDone(
         block_id=block_id,
         is_error=failed,
@@ -431,6 +436,7 @@ def _tool_finish(item: Object, block_id: str, *, command_output: str) -> ToolDon
         preview=_preview(output),
         tail=f"→ exit {exit_code}" if type(exit_code) is int and abs(exit_code) < 2**31 else "",
         handover=handover,
+        message=message,
     )
 
 
@@ -551,10 +557,6 @@ def _take_unread(turn: _Turn | None) -> bool:
         return False
     turn.unread.clear()
     return True
-
-
-class WorkerSendStopped(Exception):
-    """Stop cancelled a worker turn before dispatch. Its terminal event was already emitted."""
 
 
 class CodexDriver:
@@ -916,6 +918,12 @@ class CodexDriver:
             "excludeSlashTmp": True,
             "networkAccess": False,
         }
+
+    async def skills(self) -> dict[str, object]:
+        return await self.inventory(skills_only=True)
+
+    async def send_task(self, text: str, /) -> None:
+        await self.send(text, resolve_skills=False)
 
     async def inventory(self, *, skills_only: bool = False) -> dict[str, object]:
         # A resumed thread already has an ID during initialization. Wait for the

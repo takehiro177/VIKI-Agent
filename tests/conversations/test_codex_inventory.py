@@ -11,11 +11,11 @@ import pytest
 from tests.conversations.test_codex_sessions import NATIVE_ID, _client, _mutate, _open
 from tests.profiles.test_profile_launch_api import AUTH, HANG_GUARD_S, WRITE, Rig, authed, ident
 from tests.test_codex_driver import _call, _hello, _notify, _reply, _setup, _spawn, _start_result
-from viki_agent import session
 from viki_agent.conversations import codex
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.inventory_api import sanitize
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex import chats
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError
@@ -309,7 +309,7 @@ def test_live_codex_inventory_and_control_routes(
         store = rig.state.store
         store.create_codex_session(sid, draft_scope(rig.vault), None, "2000-01-01")
         store.bind_codex_thread(sid, NATIVE_ID)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     start = 5 if resume else 4
     server = {
         "name": "viki_vault",
@@ -403,3 +403,35 @@ def test_live_codex_inventory_and_control_routes(
     assert calls[-3]["params"]["threadId"] == NATIVE_ID
     assert calls[-2]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
     assert calls[-1]["params"] == {"cwds": [str(rig.vault)], "forceReload": True}
+
+
+def test_failed_live_skills_never_start_a_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(rig.vault)),
+            _call(5, "turn/start"),
+            _reply(5, {"turn": {"id": "active"}}),
+            _notify(
+                "turn/completed", threadId=NATIVE_ID, turn={"id": "active", "status": "completed"}
+            ),
+        ],
+        tmp_path,
+    )
+    live = AsyncMock(return_value=None)
+    preview = AsyncMock(return_value={"skills": ["other"]})
+    monkeypatch.setattr(CodexDriver, "skills", live)
+    monkeypatch.setattr(codex.CodexConversations, "preview_skills", preview)
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        assert _mutate(ws, opened, "turn.send", text="Hello")[-1]["data"]["status"] == "applied"
+        response = client.get(f"/api/v2/sessions/{sid}/inventory?skills=codex", headers=AUTH)
+        live.assert_awaited_once()
+        preview.assert_not_awaited()
+        assert response.status_code == 409 and response.json()["error"]["code"] == "unavailable"

@@ -427,7 +427,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         assert (waiting["call_id"], waiting["done_at"]) == ("toolu_1", None)
         assert app.read(child) == {"handovers": [], "asked_by": ASKING, "role": "work"}
         assert app.actor(child).started is not None
-        assert app.actor(child).codex_mode == "ask"
+        assert app.actor(child).kept_mode == "ask"
         assert "turn.done" not in app.seen[ASKING].types
 
         app.answer(child, allow=True)
@@ -840,12 +840,12 @@ def test_deny_starts_nothing_and_says_who_said_no(stage: Stage) -> None:
         assert len(stage.children) == 1
 
 
-def test_off_gives_the_chat_no_tools_and_refuses_a_running_one(stage: Stage) -> None:
+def test_off_gives_the_chat_no_tool_to_hand_work_over_with(stage: Stage) -> None:
     with stage.launch("off") as app:
-        app.ask([user_in(), out(init_frame()), END])
+        app.ask([*BEGIN, END])
         app.event("turn.done")
-        [(_, child, _, _)] = stage.children
-        assert "sdkMcpServers" not in child.process.replayer.seen[0]["request"]
+        assert [tool["name"] for tool in app.listed_tools()] == ["message_chat"]
+        assert not app.actor(ASKING).has_app_tools  # none that reads a result
 
 
 def test_turning_it_off_reaches_a_chat_that_runs_already(stage: Stage) -> None:
@@ -913,7 +913,7 @@ def test_under_auto_a_chat_in_manual_still_asks(stage: Stage) -> None:
         app.ask(FULL_TURN)
         app.allow_start()
         child = app.until("needs_user")["session_id"]
-        assert app.actor(child).codex_mode == "ask"
+        assert app.actor(child).kept_mode == "ask"
         app.answer(child, allow=True)
         app.event("turn.done")
 
