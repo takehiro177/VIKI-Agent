@@ -37,6 +37,7 @@
  * read.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { type CardCheckItem, MAX_CHECK_CARDS } from "../../clients/code/cardLineApi";
 import type { BotsApi } from "../../clients/messaging/botsApi";
 import {
   attemptId,
@@ -45,6 +46,7 @@ import {
   type StartAction,
   type StartMessage,
   startActions,
+  startChecks,
   stateText,
 } from "./cardStarts";
 import { cardsByName, cardWaits, handOffSeat, handoffKeyText } from "./kanbanBody";
@@ -73,6 +75,10 @@ export interface CardStartRunnerProps {
   autoVault?: boolean;
   /** Vault cards whose last automatic claim or dry run asked for the owner's Start. */
   awaitingStart?: ReadonlySet<string> | undefined;
+  /** Absent while Kanban asks for itself. Where the server's own runner starts the cards, this
+   * runner starts nothing: it only asks, with the read-only dry run, which vault cards still wait
+   * for the owner's first Start, so the badge and Bot home show them without Kanban open. */
+  onCheckStarts?: ((cards: CardCheckItem[]) => Promise<void>) | undefined;
   /** Claims `action`'s run for `sessionId` (with `auto: true`), then starts its task thread under
    * that id; `signal` aborts once this unmounts. `sessionId` is fresh for a card's first try (the
    * keyed session of `action.startKey` when it has one) and the same one again for a retry after
@@ -122,13 +128,26 @@ export function CardStartRunner({
   autoIds,
   autoVault,
   awaitingStart,
+  onCheckStarts,
   launch,
 }: CardStartRunnerProps): null {
-  const { state, bots, projects } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
+  const { state, botsRead, serverRunner, bots, projects } = useKanbanRead({
+    api,
+    workspaceId,
+    botsApi,
+    changes,
+    online,
+  });
   // Bumped when a launch settles, so the next action of the same read can start.
   const [, setSettled] = useState(0);
   const launchRef = useRef(launch);
   launchRef.current = launch;
+  const asks = onCheckStarts !== undefined;
+  const askRef = useRef<{ call: typeof onCheckStarts; cards: CardCheckItem[] }>({
+    call: undefined,
+    cards: [],
+  });
+  const askFlight = useRef({ busy: false, again: false });
   const signalRef = useRef<AbortSignal | null>(null);
   const inFlight = useRef(false);
   // A busy attempt's id, with the listing it was decided from: tried again once a newer read lands.
@@ -151,6 +170,8 @@ export function CardStartRunner({
   }, []);
 
   const ready =
+    botsRead &&
+    (!serverRunner || asks) &&
     state.phase === "ready" &&
     state.workspaceId === workspaceId &&
     !state.reading &&
@@ -192,6 +213,51 @@ export function CardStartRunner({
   // SHA-256 of each state text and waited review text, and the keyed session of each attempt id.
   const { hashes, derived } = useStartKeys(workspaceId, texts, sessionFor);
 
+  askRef.current = {
+    call: onCheckStarts,
+    cards:
+      serverRunner && ready && lanes && autoVault === true
+        ? startChecks({
+            workspaceId,
+            bots,
+            projects,
+            lanes: lanes
+              .filter((lane) => lane.id === "todo")
+              .map((lane) => ({
+                ...lane,
+                cards: lane.cards.filter((card) => card.project === undefined),
+              })),
+            bodies: ready.bodies,
+            hashes,
+            autoIds,
+            autoVault,
+          })
+        : [],
+  };
+  // One ask at a time, as the server answers one; a read that lands meanwhile asks again after it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `hashes` and `autoVault` only trigger the re-ask
+  useEffect(() => {
+    if (!serverRunner || !ready || !asks) return;
+    const flight = askFlight.current;
+    if (flight.busy) {
+      flight.again = true;
+      return;
+    }
+    flight.busy = true;
+    void (async () => {
+      do {
+        flight.again = false;
+        const { cards } = askRef.current;
+        for (let at = 0; at < cards.length && !flight.again; at += MAX_CHECK_CARDS) {
+          const { call } = askRef.current;
+          if (!call || signalRef.current?.aborted) break;
+          await call(cards.slice(at, at + MAX_CHECK_CARDS)).catch(() => {});
+        }
+      } while (flight.again && !signalRef.current?.aborted);
+      flight.busy = false;
+    })();
+  }, [serverRunner, ready, asks, hashes, autoVault]);
+
   // At most one launch in flight; the first attempt not tried yet. Attempts that are dead or busy on
   // this same read are passed over before the cap, so they do not hold one of its slots.
   useEffect(() => {
@@ -204,7 +270,7 @@ export function CardStartRunner({
       retry.current = null;
     }
     const signal = signalRef.current;
-    if (!ready || !lanes || !signal || signal.aborted || inFlight.current) return;
+    if (serverRunner || !ready || !lanes || !signal || signal.aborted || inFlight.current) return;
     const memory = memoryFor(botsApi);
     const { listing } = ready;
     if (held.current === listing) return;

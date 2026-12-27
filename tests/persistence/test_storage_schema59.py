@@ -50,12 +50,13 @@ def test_v58_store_upgrades_with_backup_and_every_worker_worked(tmp_path: Path) 
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (59,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         assert _every_row(connection) == {
             **before,
             "worker_chats": [(*row, "work") for row in before["worker_chats"]],
             "handovers": [(*row, None, None) for row in before["handovers"]],
+            "card_send_backs": [],
         }
 
     (backup,) = tmp_path.glob("app.sqlite3.v58-backup-*.sqlite3")

@@ -52,7 +52,7 @@
  */
 import type { BotRow } from "../../clients/messaging/botsApi";
 import { seatOf, teamRoster } from "../Bots/team";
-import { checkNote, type RunEntry, runsForRef, workerRun } from "./cardChecks";
+import { checkNote, type RunEntry, workerEntries, workerRun } from "./cardChecks";
 import {
   attemptId,
   liveAutoCards,
@@ -61,7 +61,14 @@ import {
   waitContext,
   waitState,
 } from "./cardStarts";
-import { type CardRead, handOffSeat, handoffKeyText, newestHandoff } from "./kanbanBody";
+import {
+  type CardRead,
+  handOffSeat,
+  handoffKeyText,
+  hasReplanned,
+  newestHandoff,
+  predicateText,
+} from "./kanbanBody";
 import {
   type CardRunView,
   cardStopped,
@@ -71,7 +78,7 @@ import {
   type StopRule,
   wakeTarget,
 } from "./kanbanCards";
-import type { Trouble } from "./kanbanMessage";
+import { forChief, type Trouble } from "./kanbanMessage";
 import type { ArchivedCard } from "./useKanbanRead";
 import type { SessionFor } from "./useStartKeys";
 
@@ -82,7 +89,7 @@ export const SEAT_LOCK_S = 120;
 
 const OPS_DAY_MS = 86_400_000;
 
-/** The eight troubles, in the card protocol's order: the first that matches wins. */
+/** The troubles, in the card protocol's order: the first that matches wins. */
 export const TROUBLES: readonly Trouble[] = [
   "unread",
   "no_bot",
@@ -92,9 +99,12 @@ export const TROUBLES: readonly Trouble[] = [
   "stalled",
   "check_capped",
   "check_missing",
+  "question",
+  "unproven",
+  "no_predicate",
 ];
 
-export type HealChip = "ops_live" | "ops_failed" | "retry_soon";
+export type HealChip = "ops_live" | "ops_failed" | "chief_live" | "chief_failed" | "retry_soon";
 
 /** What a heal attempt is: a card's retry, or its delivery to Ops. */
 export type HealKind = "retry" | "ops";
@@ -148,6 +158,7 @@ export function retryText(text: string): string {
 
 /** The text the Ops key hashes for `trouble`. */
 export function opsText(text: string, trouble: Trouble): string {
+  if (forChief(trouble)) return `chief/${trouble}`;
   return `${text}\nops/${trouble}`;
 }
 
@@ -240,6 +251,7 @@ interface CardHeal {
   retrySession: string | null;
   opsKey: string | null;
   opsSession: string | null;
+  recipient: BotRow | null;
   opsId: string | null;
   gates: Gates;
   chip: HealChip | null;
@@ -249,7 +261,6 @@ interface CardHeal {
 interface Analysis {
   cards: CardHeal[];
   byRef: Map<string, CardHeal>;
-  opsBot: BotRow | null;
   /** How many more cards may start by themselves. */
   room: number;
   modified: ReadonlyMap<string, number>;
@@ -313,14 +324,10 @@ function analyse(input: HealInput): Analysis {
   const cached = analyses.get(input);
   if (cached) return cached;
   const { workspaceId, bots, hashes, sessions, memory } = input;
-  const opsBot =
-    teamRoster(bots, workspaceId).seats.find((s) => s.seat.seat === "ops")?.bot ?? null;
+  const roster = teamRoster(bots, workspaceId);
+  const opsBot = roster.seats.find((seat) => seat.seat.seat === "ops")?.bot ?? null;
+  const chief = roster.seats.find((seat) => seat.seat.seat === "chief")?.bot ?? null;
   const opsBotId = opsBot?.bot_id ?? null;
-  const opsRuns = opsBot?.card_runs ?? [];
-  const opsBusy = opsRuns.some((run) => run.kind === "task" && run.state === "live");
-  const opsToday = opsRuns.filter(
-    (run) => run.kind === "task" && Date.parse(run.started_at) >= input.nowMs - OPS_DAY_MS,
-  ).length;
   const room = MAX_AUTO_CARDS - liveAutoCards(bots, workspaceId, undefined);
   const wait = waitContext(input);
   const cards: CardHeal[] = [];
@@ -328,7 +335,7 @@ function analyse(input: HealInput): Analysis {
     const { ref } = card;
     const read = input.bodies.get(ref);
     const modifiedS = input.listing.modified.get(ref);
-    const entries = runsForRef(bots, workspaceId, ref);
+    const entries = workerEntries(bots, workspaceId, ref);
     const w = workerRun(card, entries, opsBotId);
     const text = healText(card, read, modifiedS);
     const sessionOf = (keyText: string): string | null => {
@@ -358,6 +365,7 @@ function analyse(input: HealInput): Analysis {
       stopped &&
       w !== null &&
       (botGone(w.bot) ||
+        w.run.auto_kind === "retry" ||
         (retrySession !== null && w.run.session_id === retrySession) ||
         (retryId !== null &&
           (memory?.used.has(retryId) === true ||
@@ -370,6 +378,14 @@ function analyse(input: HealInput): Analysis {
     if (known && !ownerStopped) {
       if (card.unread?.code === "unsupported" || card.unread?.code === "truncated") {
         trouble = "unread";
+      } else if (
+        card.status === "blocked" &&
+        read &&
+        newestHandoff(read.source)?.seat !== "owner"
+      ) {
+        trouble = "question";
+      } else if (card.status === "todo" && read && predicateText(read.source) === null) {
+        trouble = "no_predicate";
       } else if (card.status === "todo" && card.owners.some(isSeat) && !hasBot(card, input)) {
         trouble = "no_bot";
       } else if (
@@ -390,16 +406,29 @@ function analyse(input: HealInput): Analysis {
       } else if (card.status === "review" && read !== undefined) {
         const key = hashes.get(handoffKeyText(read.source) ?? "") ?? null;
         const note = checkNote({ card, read, modifiedS, key }, bots, workspaceId);
-        trouble = note === "capped" ? "check_capped" : note === "missing" ? "check_missing" : null;
+        if (note === "capped") {
+          trouble = entries.some(({ run }) => run.kind === "check" && run.verdict === "NOT PROVEN")
+            ? "unproven"
+            : "check_capped";
+        } else if (note === "missing") trouble = "check_missing";
       }
     }
 
     const opsKeyText = trouble === null ? null : opsText(text, trouble);
     const opsKey = opsKeyText === null ? null : (hashes.get(opsKeyText) ?? null);
     const opsId = opsKey === null ? null : healAttemptId(workspaceId, ref, "ops", opsKey);
+    const chiefDelivery = trouble !== null && forChief(trouble);
+    const recipient = chiefDelivery ? chief : opsBot;
+    const seat = chiefDelivery ? "chief" : "ops";
+    const recipientRuns = recipient?.kanban_runs ?? recipient?.card_runs ?? [];
+    const busy = recipientRuns.some((run) => run.kind === "task" && run.state === "live");
+    const today = recipientRuns.filter(
+      (run) => run.kind === "task" && Date.parse(run.started_at) >= input.nowMs - OPS_DAY_MS,
+    ).length;
     const lastOps = newest(
       entries.filter(
-        ({ bot, run }) => opsBotId !== null && bot.bot_id === opsBotId && run.kind !== "thread",
+        ({ bot, run }) =>
+          recipient !== null && bot.bot_id === recipient.bot_id && run.kind !== "thread",
       ),
     );
     const opsLive = lastOps?.run.kind === "task" && lastOps.run.state === "live";
@@ -407,12 +436,19 @@ function analyse(input: HealInput): Analysis {
       lastOps !== null &&
       lastOps.run.state === "ended" &&
       lastOps.run.ended_at !== null &&
-      (modifiedS === undefined || Date.parse(lastOps.run.ended_at) >= modifiedS * 1000);
-    const handoffOk = read === undefined || newestHandoff(read.source)?.seat !== "ops";
+      ((chiefDelivery &&
+        lastOps.run.session_id !== undefined &&
+        lastOps.run.session_id === sessionOf(opsKeyText ?? "")) ||
+        modifiedS === undefined ||
+        Date.parse(lastOps.run.ended_at) >= modifiedS * 1000);
+    const handoffOk =
+      read === undefined ||
+      (newestHandoff(read.source)?.seat !== seat &&
+        !(trouble === "unproven" && hasReplanned(read.source)));
     const gates: Gates = {
-      seat: opsBot !== null && !card.owners.includes("ops"),
-      idle: !opsBusy,
-      day: opsToday < MAX_OPS_RUNS_DAY,
+      seat: recipient !== null && !botGone(recipient) && !card.owners.includes(seat),
+      idle: !busy && !entries.some(({ run }) => run.state === "live"),
+      day: today < MAX_OPS_RUNS_DAY,
       handoff: handoffOk,
       fresh: !ranSince,
       room: room > 0,
@@ -435,8 +471,8 @@ function analyse(input: HealInput): Analysis {
       stopped && trouble === null && input.held?.has("retry") !== true && !unready(retryId);
     let chip: HealChip | null = null;
     if (scoped && known && !ownerStopped) {
-      if (opsLive) chip = "ops_live";
-      else if (opsFailed) chip = "ops_failed";
+      if (opsLive) chip = chiefDelivery ? "chief_live" : "ops_live";
+      else if (opsFailed) chip = chiefDelivery ? "chief_failed" : "ops_failed";
       else if (waitsRetry) chip = "retry_soon";
     }
     const away =
@@ -464,6 +500,7 @@ function analyse(input: HealInput): Analysis {
       retryKey,
       retrySession,
       opsKey,
+      recipient,
       opsSession: opsKeyText === null ? null : sessionOf(opsKeyText),
       opsId,
       gates,
@@ -474,7 +511,6 @@ function analyse(input: HealInput): Analysis {
   const analysis: Analysis = {
     cards,
     byRef: new Map(cards.map((h) => [h.card.ref, h])),
-    opsBot,
     room,
     modified: input.listing.modified,
   };
@@ -564,19 +600,18 @@ export function retryActions(input: HealInput): HealActions<RetryAction> {
  * `seat_locked` card next turns troubled. */
 export function opsActions(input: HealInput): HealActions<OpsAction> {
   const a = analyse(input);
-  const { opsBot } = a;
   const found: OpsAction[] = [];
   const wakes: number[] = [];
   for (const h of a.cards) {
     if (h.inScope && h.wakeMs !== null) wakes.push(h.wakeMs);
-    const { trouble, opsKey, opsSession, opsId, gates } = h;
-    if (!h.inScope || opsBot === null || trouble === null) continue;
+    const { trouble, opsKey, opsSession, opsId, gates, recipient } = h;
+    if (!h.inScope || recipient === null || trouble === null) continue;
     if (opsKey === null || opsSession === null || opsId === null) continue;
     if (!Object.values(gates).every(Boolean) || input.skip?.has(opsId) === true) continue;
     found.push({
       ref: h.card.ref,
       card: h.card,
-      bot: opsBot,
+      bot: recipient,
       trouble,
       key: opsKey,
       sessionId: opsSession,

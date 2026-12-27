@@ -761,6 +761,24 @@ def test_bots_create_conflict_names_status_check_not_run_again() -> None:
     )
 
 
+def test_bots_create_with_a_proof_command_points_to_the_window() -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        if method == "GET":
+            return 200, {
+                "profiles": [{"profile_id": "p1", "name": "x", "current_revision": 1}],
+                "workspaces": [
+                    {"workspace_id": "w1", "name": "x", "policy": "ordinary", "active": True}
+                ],
+            }
+        return 403, {"error": {"code": "bot_creation_in_window", "message": "refused"}}
+
+    code, _out, err = _run(["bots", "create", "--profile", "p1"], send)
+    assert code == 1
+    assert "recovery instructions in Settings first" in err
+    assert "Ask the owner to choose New Bot on the Bots page." in err
+    assert "MCP" not in err
+
+
 def test_a_setting_too_long_to_review_gets_its_fix() -> None:
     def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
         if method == "GET":

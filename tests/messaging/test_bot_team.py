@@ -27,10 +27,18 @@ IDS = {seat: profile_id for seat, _name, profile_id in SEATS}
 
 def test_the_seat_table_matches_team_ts() -> None:
     found = re.findall(
-        r'seat\("(\w+)", "([^"]+)", "[^"]*", "([0-9a-f-]{36})"', TEAM_TS.read_text(encoding="utf-8")
+        r'seat\(\s*"(\w+)",\s*"([^"]+)",\s*"[^"]*",\s*"([0-9a-f-]{36})"',
+        TEAM_TS.read_text(encoding="utf-8"),
     )
     assert len(found) == 7
     assert tuple(found) == SEATS
+
+
+def test_legacy_verifier_claim_does_not_duplicate_the_seat() -> None:
+    legacy = ("old", "other", " Checker ")
+    current = ("current", IDS["verifier"], "Custom name")
+    assert roster([legacy]) == {"verifier": legacy}
+    assert roster([legacy, current]) == {"verifier": current}
 
 
 def test_an_id_claim_beats_a_name_claim() -> None:
@@ -77,8 +85,8 @@ def test_name_and_purpose_are_one_line_without_angle_brackets_and_cut() -> None:
     # name limit 60: 59 characters and the cut mark; an empty name falls back to the seat's name
     cut = block([("e", IDS["engineer"], long_name, "x")], "none").split("\n")[2]
     assert cut == "- owner/engineer: " + "N" * 59 + "…. x"
-    assert block([("f", IDS["checker"], "", "x")], "none").split("\n")[2] == (
-        "- owner/checker: Checker. x"
+    assert block([("f", IDS["verifier"], "", "x")], "none").split("\n")[2] == (
+        "- owner/verifier: Verifier. x"
     )
 
 

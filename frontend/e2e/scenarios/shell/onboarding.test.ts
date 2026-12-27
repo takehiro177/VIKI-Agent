@@ -36,7 +36,7 @@ const TEAM_PROFILE_IDS = [
   "61a1448b-613a-4880-92f7-ec0dd6604bf9", // Writer
   "3f1c9a6e-5b2d-4e8f-9a07-c41d2b6e8f53", // Engineer
   "b9f8d2d5-0670-4212-a744-f4180c3a36fe", // Desk
-  "9b0e32bf-2d57-46d8-86ce-799a81ecb248", // Checker
+  "9b0e32bf-2d57-46d8-86ce-799a81ecb248", // Verifier
 ];
 
 let browser: Browser | undefined;

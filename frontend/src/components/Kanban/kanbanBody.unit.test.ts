@@ -4,6 +4,7 @@ import {
   answerWakes,
   type CardAnswer,
   cardDate,
+  cardDecisions,
   cardWaits,
   handOffSeat,
   handoffKeyText,
@@ -14,6 +15,7 @@ import {
   parseCardBody,
   parseDone,
   parseVerdict,
+  predicateText,
   readCard,
   waitsLine,
 } from "./kanbanBody";
@@ -52,7 +54,7 @@ No options when the owner must give an input instead. The answer goes under the 
 <!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · blockers. -->
 
 ## Check
-<!-- The checker's verdict, pasted whole. -->
+<!-- The verifier's verdict, pasted whole. -->
 `;
 
 // A realistic filled-in blocked card: options (recommended + plain + effectless), a nested
@@ -247,7 +249,7 @@ Q?
 Should the change be committed to \`main\`?
 
 Options:
-- **A. Approve: commit all of it as one commit (recommended).** The checker passed.
+- **A. Approve: commit all of it as one commit (recommended).** The verifier passed.
 - B. Approve, but as two commits: the test fix first, then the feature.
 - C. Revise first. These known limits are open:
   1. Limit one.
@@ -259,7 +261,7 @@ The push stays a separate later step.
     const body = parseCardBody(card);
     expect(body.needs?.options).toEqual([]);
     expect(body.needs?.question).toContain(
-      "- **A. Approve: commit all of it as one commit (recommended).** The checker passed.",
+      "- **A. Approve: commit all of it as one commit (recommended).** The verifier passed.",
     );
     expect(body.needs?.question).toContain(
       "- B. Approve, but as two commits: the test fix first, then the feature.",
@@ -1118,7 +1120,7 @@ Do we ship the beta now?
 <!-- Newest first, about 200 characters each time a seat stops: YYYY-MM-DD · seat · status · notes touched · next step · blockers. -->
 
 ## Check
-<!-- The checker's verdict, pasted whole. -->
+<!-- The verifier's verdict, pasted whole. -->
 `;
     const option = { letter: "A", label: "Ship it", recommended: true, effect: "goes live today" };
     const result = answerCard(template, { kind: "decide", option }, "2026-11-18", "engineer");
@@ -1383,7 +1385,7 @@ describe("newestHandoff", () => {
     expect(parseCardBody(after).done).toEqual(parseCardBody(FILLED_CARD).done);
   });
 
-  it("a comment left open in a reply does not hide the checker's verdict", () => {
+  it("a comment left open in a reply does not hide the verifier's verdict", () => {
     const card = `${FILLED_CARD}\n## Check\n<!-- PASS or FAIL. -->\nVerdict: PASS\n`;
     for (const text of ["Remove the <!-- mark", "Look:\n```\n<!-- here\n```"]) {
       const after = answerCard(card, { kind: "reply", text }, "2026-11-19", "engineer");
@@ -1427,9 +1429,9 @@ describe("handOffSeat", () => {
     expect(handOffSeat(entry("writer", "todo"))).toBe("writer");
   });
 
-  it("is null for owner and checker, another status, or no entry", () => {
+  it("is null for owner and verifier, another status, or no entry", () => {
     expect(handOffSeat(entry("owner", "todo"))).toBeNull();
-    expect(handOffSeat(entry("checker", "todo"))).toBeNull();
+    expect(handOffSeat(entry("verifier", "todo"))).toBeNull();
     expect(handOffSeat(entry("writer", "review"))).toBeNull();
     expect(handOffSeat("## Summary\nWhat: x\n")).toBeNull();
   });
@@ -1546,7 +1548,7 @@ describe("cardWaits", () => {
 
 describe("handoffKeyText (the review key's text, A-12, A-13)", () => {
   const REVIEW = "- 2026-11-18 · engineer · review · this card · ready for review · none";
-  const CHECKER_LINE = "- 2026-11-30 · checker · review · this card · note · none";
+  const VERIFIER_LINE = "- 2026-11-30 · verifier · review · this card · note · none";
   const NON_ENTRY = "- Verdict: FAIL";
 
   it("joins every Handoff entry, trimmed and in order, by LF, and nothing from other sections", () => {
@@ -1601,10 +1603,10 @@ describe("handoffKeyText (the review key's text, A-12, A-13)", () => {
     expect(handoffKeyText(toCrlf(FILLED_CARD))).toBe(handoffKeyText(FILLED_CARD));
   });
 
-  it("a Checker entry anywhere in Handoff leaves the key unchanged (R5-6)", () => {
+  it("a Verifier entry anywhere in Handoff leaves the key unchanged (R5-6)", () => {
     const base = handoffKeyText(`## Handoff\n${REVIEW}\n`);
-    expect(handoffKeyText(`## Handoff\n${CHECKER_LINE}\n${REVIEW}\n`)).toBe(base);
-    expect(handoffKeyText(`## Handoff\n${REVIEW}\n${CHECKER_LINE}\n`)).toBe(base);
+    expect(handoffKeyText(`## Handoff\n${VERIFIER_LINE}\n${REVIEW}\n`)).toBe(base);
+    expect(handoffKeyText(`## Handoff\n${REVIEW}\n${VERIFIER_LINE}\n`)).toBe(base);
   });
 
   it("a non-entry bullet anywhere in Handoff leaves the key unchanged (R5-6)", () => {
@@ -1613,17 +1615,60 @@ describe("handoffKeyText (the review key's text, A-12, A-13)", () => {
     expect(handoffKeyText(`## Handoff\n${REVIEW}\n${NON_ENTRY}\n`)).toBe(base);
   });
 
-  it("a repeated worker entry on top still changes the key even beside Checker and non-entry lines (R5-6)", () => {
-    const base = handoffKeyText(`## Handoff\n${CHECKER_LINE}\n${REVIEW}\n`);
-    const repeated = handoffKeyText(`## Handoff\n${REVIEW}\n${CHECKER_LINE}\n${REVIEW}\n`);
+  it("a repeated worker entry on top still changes the key even beside Verifier and non-entry lines (R5-6)", () => {
+    const base = handoffKeyText(`## Handoff\n${VERIFIER_LINE}\n${REVIEW}\n`);
+    const repeated = handoffKeyText(`## Handoff\n${REVIEW}\n${VERIFIER_LINE}\n${REVIEW}\n`);
     expect(repeated).not.toBe(base);
   });
 
-  it("is null when Handoff holds only Checker entries, non-entry lines, or both (R5-6)", () => {
-    expect(handoffKeyText(`## Handoff\n${CHECKER_LINE}\n`)).toBeNull();
+  it("is null when Handoff holds only Verifier entries, non-entry lines, or both (R5-6)", () => {
+    expect(handoffKeyText(`## Handoff\n${VERIFIER_LINE}\n`)).toBeNull();
     expect(handoffKeyText(`## Handoff\n${NON_ENTRY}\n`)).toBeNull();
-    expect(handoffKeyText(`## Handoff\n${CHECKER_LINE}\n${NON_ENTRY}\n`)).toBeNull();
+    expect(handoffKeyText(`## Handoff\n${VERIFIER_LINE}\n${NON_ENTRY}\n`)).toBeNull();
   });
+});
+
+describe("Verifier inputs", () => {
+  it("canonicalizes the predicate, ignoring tick marks, comments and evidence", () => {
+    const request = "## Request\nExport <!--private-->orders\n## Done when\n";
+    const items = "- [x] CSV\n  see: report.csv\n- [ ] No gaps\n";
+    expect(predicateText(toCrlf(request + items))).toBe('["Export orders","CSV","No gaps"]');
+    expect(predicateText(`${request}- [ ]\n`)).toBeNull();
+    expect(predicateText(request)).toBeNull();
+    expect(predicateText(request + "- [ ] Reject imports\n  unless signed\n  run: verify")).toBe(
+      '["Export orders","Reject imports\\nunless signed"]',
+    );
+    expect(predicateText(`## Done when\n${items}`)).toBeNull();
+  });
+
+  it("excludes a saved verifier alias from the review key", () => {
+    const source = "## Handoff\n- 2026-12-12 · checker · review · this card · ready\n";
+    expect(newestHandoff(source)?.seat).toBe("verifier");
+    expect(handoffKeyText(source)).toBeNull();
+  });
+});
+
+it("includes recent assumptions and sourced Chief answers but requires a server merge", () => {
+  const now = new Date(2026, 11, 18, 12).getTime();
+  const rows = [
+    "- 2026-12-18 · engineer · done · this card · merged PR #8 · none",
+    "- 2026-12-17 · chief · todo · this card · answered: [[Rule]] · none",
+    "- 2026-12-12 · writer · review · this card · assumed: local · none",
+    "- 2026-12-11 · writer · todo · this card · assumed: old · none",
+  ];
+  const source = `## Handoff\n${rows.join("\n")}`;
+  expect(cardDecisions(source, now, false)).toEqual(rows.slice(1, 3));
+  expect(cardDecisions(source, now, true)).toEqual(rows.slice(0, 3));
+  expect(cardDecisions(source.replace("merged PR", "PR"), now, true)).toHaveLength(3);
+  expect(
+    cardDecisions("## Handoff", now, true, { number: 34, at: new Date(now).toISOString() }),
+  ).toEqual(["- 2026-12-18 · merged PR #34"]);
+  expect(
+    cardDecisions(source, now, true, {
+      number: 8,
+      at: new Date(now - 8 * 86_400_000).toISOString(),
+    }),
+  ).toEqual(rows.slice(1, 3));
 });
 
 it.each([

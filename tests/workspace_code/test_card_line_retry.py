@@ -179,7 +179,9 @@ async def test_retry_of_a_card_with_a_live_run_is_card_held(
     aged(line)
     other, stamp_now = copies.other_bot(copies.folder)[0], ago(0)
     copies.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,'thread',NULL,'live',?,NULL)",
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,?,?,?,'thread',NULL,'live',?,NULL)",
         ident(), copies.wid, other, ident(), ident(), line.key, REF, stamp_now,
     )  # fmt: skip
     before = line.state()

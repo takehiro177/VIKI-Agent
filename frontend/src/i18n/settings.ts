@@ -73,7 +73,8 @@ export const catalog = defineCatalog({
     "settings.bots.team_text_ready": "New team text is ready for {count} Bots.",
     "settings.bots.team_text_ready.one": "New team text is ready for {count} Bot.",
     "settings.bots.team_text_help":
-      "Update all saves each ticked Bot's purpose and instructions as a new revision. Model, effort and everything else stay, and earlier text stays in the profile's revisions.",
+      "Update all saves each selected Bot's purpose, instructions and any name change shown below. Your model and effort stay the same. Earlier revisions remain available.",
+    "settings.bots.team_text_rename": "Rename {before} to {after} and update its text",
     "settings.bots.team_text_update": "Update all",
     "settings.bots.team_text_compare": "Compare",
     "settings.bots.team_text_changed": "{bot} changed since this page read it. Open it to compare.",
@@ -189,6 +190,9 @@ export const catalog = defineCatalog({
     "settings.key.chat_max_live_sessions.label": "Sessions running at once",
     "settings.key.chat_max_live_sessions.desc":
       "Claude Code and Codex share this limit (1 to 999). Chats, routines and Bots all count. Lowering the limit keeps running sessions open. New ones can start once enough have closed.",
+    "settings.key.bots_daily_runs.label": "Daily automatic runs per vault",
+    "settings.key.bots_daily_runs.desc":
+      "Limit how many card runs the server starts in each vault per day. Resets at midnight UTC.",
     "settings.key.bots_max_tasks.label": "Tasks at once per Bot",
     "settings.key.bots_max_tasks.desc":
       "How many tasks one Bot works on at the same time, from 1 to 10: runs of a routine set to Only when a card is waiting, one per card, and task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy. At most 10 routine runs go at once across the app.",

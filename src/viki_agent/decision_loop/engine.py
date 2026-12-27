@@ -925,21 +925,30 @@ class DecisionLoopEngine:
         knows a Stop all ran since once the count moved, even after `starts_held`'s cadence."""
         return self._stop_alls
 
+    def landing_held(self) -> bool:
+        """Local proof and landing spend no model budget. Stop all still applies."""
+        try:
+            return self._clock.monotonic() - self._stopped_at < self._cadence_s
+        except Exception:
+            return True
+
     def starts_held(
         self,
         workspace_id: str | None = None,
         bot_id: str | None = None,
         *,
+        probe: bool = False,
         plan: bool = True,
         reading: Callable[[], Mapping[str, object] | None] | None = None,
     ) -> bool:
         """Whether VIKI's own starts are held now, for a start that is not a cycle's (a card
         start) and runs in the project `workspace_id` (None: the vault) or as the Bot `bot_id`:
         within a cadence of a Stop all, or while the plan brake holds over the newest plan reading
-        of that start's account and the settings read again (no reading yet holds). `plan=False`
-        leaves the plan out, for an agent the reading says nothing about; `reading` answers it for
-        a start on an account of its own. Synchronous, reads the
-        settings on the calling thread, and never raises: a settings or clock error holds."""
+        of that start's account and the settings read again. No reading yet holds, except for the
+        first card's `probe`. `plan=False` leaves the plan out, for an agent the reading says
+        nothing about; `reading` answers it for a start on an account of its own. Synchronous,
+        reads the settings on the calling thread, and never raises: a settings or clock error
+        holds."""
         try:
             if self._clock.monotonic() - self._stopped_at < self._cadence_s:
                 return True
@@ -947,9 +956,13 @@ class DecisionLoopEngine:
                 return False
             settings = self._read_settings()
             wall = self._clock.wall()
-            if reading is not None:
-                return plan_hold(reading(), settings.plan_brake, wall) is not None
-            return self._braked(settings, wall, workspace_id, bot_id)
+            if reading is None:
+                found = self._plan_reading(workspace_id, bot_id)
+                if found is None and probe:
+                    return False
+            else:
+                found = reading()
+            return plan_hold(found, settings.plan_brake, wall) is not None
         except Exception:
             return True
 

@@ -90,7 +90,9 @@ def seed(
     run_id, session_id = _id(), session_id or _id()
     with store._connection(write=True) as connection:
         connection.execute(
-            "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 workspace_id,
@@ -219,6 +221,63 @@ async def test_a_thread_end_waits_for_settle_and_is_cancelled_by_a_new_turn(
     feed(watch, session, "turn.done")
     await notes.until(2)
     assert row(store, run_id) == ENDED
+
+
+async def test_explicit_continuation_reopens_a_stopped_task_after_restart(
+    store: SessionStore,
+) -> None:
+    run_id, session = seed(store)
+    watch, notes = make(store)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "session.closed")
+    await notes.until(2)
+    await watch.close()
+    with store._connection() as db:
+        assert card_runs.latest_stopped(db, WORKSPACE, card_key(WORKSPACE, REF))
+
+    fresh, again = make(store)
+    feed(fresh, session, "turn.started")
+    await again.until(1)
+    assert row(store, run_id) == LIVE
+    with store._connection() as db:
+        assert not card_runs.latest_stopped(db, WORKSPACE, card_key(WORKSPACE, REF))
+    await fresh.close()
+
+
+@pytest.mark.parametrize("quit_early", [False, True])
+@pytest.mark.parametrize("new_watch", [False, True])
+async def test_a_completed_continuation_clears_the_stop_even_before_the_reopen_writes(
+    store: SessionStore,
+    quit_early: bool,
+    new_watch: bool,
+) -> None:
+    run_id, session = seed(store)
+    watch, _ = make(store)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started")
+    watch.observe(session, envelope("turn.done", status="cancelled"))
+    await drained(watch)
+    key = card_key(WORKSPACE, REF)
+    with store._connection() as db:
+        assert card_runs.latest_stopped(db, WORKSPACE, key)
+    if new_watch:
+        await watch.close()
+        watch, _ = make(store)
+    async with watch._lock:
+        feed(watch, session, "turn.started", "turn.done")
+        if quit_early:
+            feed(watch, session, "session.closed")
+            await watch.close()
+    if not quit_early:
+        await drained(watch)
+        assert not watch.resolving_stop()
+        await watch.close()
+    fresh, _ = make(store)
+    await fresh.reconcile()
+    assert row(store, run_id) == ENDED
+    with store._connection() as db:
+        assert not card_runs.latest_stopped(db, WORKSPACE, key)
+    await fresh.close()
 
 
 async def test_an_ended_run_reopens_on_a_new_turn(store: SessionStore) -> None:
@@ -500,7 +559,7 @@ async def test_a_session_continued_after_its_close_reopens_its_run_and_is_watche
 async def test_a_session_continued_after_a_restart_reopens_its_run_and_is_watched(
     store: SessionStore,
 ) -> None:
-    run_id, session = seed(store, kind="check")
+    run_id, session = seed(store, kind="task")
     watch, notes = make(store)
     await watch.reconcile()
     assert row(store, run_id) == ENDED and notes.calls == [WORKSPACE]
@@ -510,6 +569,24 @@ async def test_a_session_continued_after_a_restart_reopens_its_run_and_is_watche
     feed(watch, session, "turn.done")
     await drained(watch)
     assert row(store, run_id) == ENDED and notes.calls == [WORKSPACE] * 3
+
+
+async def test_continuing_a_verifier_chat_cannot_replace_a_restart_verdict(
+    store: SessionStore,
+) -> None:
+    run_id, session = seed(store, kind="check")
+    watch, notes = make(store)
+    await watch.reconcile()
+    feed(watch, session, "turn.started")
+    await drained(watch)
+    assert row(store, run_id) == ENDED
+    feed(watch, session, "turn.done")
+    await drained(watch)
+    assert row(store, run_id) == ENDED and notes.calls == [WORKSPACE]
+    with store._connection() as db:
+        assert db.execute("SELECT verdict FROM card_runs WHERE run_id=?", (run_id,)).fetchone() == (
+            "NOT PROVEN",
+        )
 
 
 async def test_a_continued_session_whose_card_another_run_holds_stays_ended(
@@ -610,6 +687,68 @@ async def test_close_cancels_timers_drops_waiting_writes_and_stops_watching(
     await drained(watch)
     assert row(store, settling) == LIVE and row(store, ending) == LIVE  # left for reconcile
     assert notes.calls == [WORKSPACE, WORKSPACE]
+
+
+@pytest.mark.parametrize("close", [False, True])
+async def test_quit_flushes_pending_owner_stops_without_waking_recovery(
+    store: SessionStore, close: bool
+) -> None:
+    run_id, session = seed(store, kind="check")
+    with store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET auto_kind='check' WHERE run_id=?", (run_id,))
+    watch, notes = make(store)
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="check")
+    feed(watch, session, "turn.started")
+    async with watch._lock:
+        if close:
+            feed(watch, session, "session.closed")
+        else:
+            watch.observe(session, envelope("turn.done", status="cancelled"))
+        await watch.close()  # the ending task is still waiting for a different write
+    assert notes.calls == [WORKSPACE]
+    fresh, _ = make(store)
+    await fresh.reconcile()
+    with store._connection() as db:
+        assert db.execute(
+            "SELECT state,owner_stopped,interrupted,verdict FROM card_runs WHERE run_id=?",
+            (run_id,),
+        ).fetchone() == ("ended", 1, None, "NOT PROVEN")
+        assert card_runs.latest_stopped(db, WORKSPACE, card_key(WORKSPACE, REF))
+    await fresh.close()
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_quit_during_reopened_session_lookup_respects_the_last_owner_choice(
+    store: SessionStore,
+    resume: bool,
+) -> None:
+    author, session = seed(store, state="ended")
+    check, _ = seed(store, kind="check", state="ended")
+    with store._connection(write=True) as db:
+        db.execute("UPDATE card_runs SET auto_kind='start' WHERE run_id=?", (author,))
+        db.execute(
+            "UPDATE card_runs SET auto_kind='check',verdict='NOT PROVEN' WHERE run_id=?",
+            (check,),
+        )
+    watch, _ = make(store)
+    async with watch._lock:
+        feed(watch, session, "turn.started", "session.closed")
+        assert watch.resolving_stop()
+        if not resume:
+            await watch.close()
+    if resume:
+        await drained(watch)
+        assert not watch.resolving_stop()
+        with store._connection(write=True) as db:
+            key = card_key(WORKSPACE, REF)
+            assert card_runs.latest_stopped(db, WORKSPACE, key)
+            card_runs.resume_card(db, WORKSPACE, key)
+        await watch.close()
+    fresh, _ = make(store)
+    await fresh.reconcile()
+    with store._connection() as db:
+        assert card_runs.latest_stopped(db, WORKSPACE, card_key(WORKSPACE, REF)) == (not resume)
+    await fresh.close()
 
 
 async def test_close_lets_a_write_in_its_store_call_finish_without_its_notify(

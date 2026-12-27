@@ -506,11 +506,11 @@ def _limit_lines(plan: Mapping[str, object] | None, wall: datetime) -> list[Pict
 
 
 def _card_flag(status: str | None, facts: CardFacts | None) -> str:
-    """A card in review shows the checker's verdict (its question was answered, even though the
+    """A card in review shows the verifier's verdict (its question was answered, even though the
     body keeps the question line); any other waiting card shows its question."""
     if status == "review":
-        if facts is not None and facts.verdict in ("PASS", "FAIL"):
-            return "verdict_pass" if facts.verdict == "PASS" else "verdict_fail"
+        if facts is not None and facts.verdict in ("PASS", "FAIL", "PROVEN", "NOT PROVEN"):
+            return "verdict_pass" if facts.verdict in ("PASS", "PROVEN") else "verdict_fail"
         return CARD_FLAG
     return "question" if facts is not None and facts.asks else CARD_FLAG
 

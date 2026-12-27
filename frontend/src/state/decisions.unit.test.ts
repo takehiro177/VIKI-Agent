@@ -91,10 +91,10 @@ test("a card that names no agent is its chat's Bot's, or the assistant's (null)"
     a: view("a", { cards: [toolCard("req-1"), questionCard("req-2")] }),
     b: view("b", { cards: [questionCard("req-3")] }),
   };
-  const botNameOf = (sessionId: string) => (sessionId === "a" ? "Checker" : null);
+  const botNameOf = (sessionId: string) => (sessionId === "a" ? "Verifier" : null);
   expect(collectDecisions(sessions, null, botNameOf).map((item) => item.actor)).toEqual([
-    "Checker",
-    "Checker",
+    "Verifier",
+    "Verifier",
     null,
   ]);
   expect(collectDecisions(sessions, null)[0]?.actor).toBeNull();

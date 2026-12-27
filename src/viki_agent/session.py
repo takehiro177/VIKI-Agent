@@ -15,7 +15,10 @@ Evicted live content is marked omitted rather than silently refilled across that
 its actor, so reopening it reads the transcript afresh. The browser going away is
 `settle(grace_s)` — every open card is denied (nobody is there to choose) and running turns and
 background agents get up to the grace to end on their own — and then, unless a window came back
-meanwhile, `close_all()`: every live session closes with reason browser_gone.
+meanwhile, `close_all()`: every live session closes with reason browser_gone. A chat the
+`bind_retain` predicate retains is left out of settle: its cards stay open and its turn is not
+waited for. While one is live, `close_unretained()` first closes the others and `hold()` keeps the
+app, denying nothing, until a window is back, no live chat is retained or its limit passes.
 """
 
 from __future__ import annotations
@@ -220,7 +223,7 @@ MSG_WORKER_CHANGED = (
 
 Envelope = dict[str, Any]
 Subscriber = Callable[[Envelope], None]
-CloseReason = Literal["requested", "browser_gone"]
+CloseReason = Literal["requested", "browser_gone", "stalled"]
 DriverFactory = Callable[[Launch, Prefs, Callable[[Event], None]], AgentDriver]
 LaunchGuard = Callable[[str, Prefs], Awaitable[None]]
 StartedObserver = Callable[[SessionStarted], Awaitable[None]]
@@ -2584,6 +2587,8 @@ class SessionManager:
         self._excerpt_vault: VaultService | None = None
         self._active_vault_id = ""
         self._settling: Callable[[], None] = lambda: None
+        self._retained: Callable[[str], bool] = lambda _session_id: False
+        self._between: Callable[[], bool] = lambda: False
         self._observer: Callable[[SessionActor, Envelope], None] | None = None
 
     @property
@@ -2697,6 +2702,15 @@ class SessionManager:
                 hook()
 
         self._settling = settling
+
+    def bind_retain(
+        self, pred: Callable[[str], bool], *, between: Callable[[], bool] = lambda: False
+    ) -> None:
+        """Install the predicate, called with a session id at every check, that names the chats
+        the last window leaves running: settle and close_unretained spare them, and hold waits
+        while one is live. Until it is installed, no chat is retained."""
+        self._retained = pred
+        self._between = between
 
     def bind_observer(self, observer: Callable[[SessionActor, Envelope], None]) -> None:
         """Install the observer every envelope of an actor made after this call is reported to,
@@ -3247,6 +3261,7 @@ class SessionManager:
         expected_turn_id: str | None = None,
         current: Callable[[], bool] | None = None,
         idle_only: bool = False,
+        reason: CloseReason = "requested",
     ) -> None:
         """Close a session and forget it: reopening it later reads its transcript afresh (the
         user may have continued it elsewhere in between). With `idle_only`, a session running a
@@ -3266,6 +3281,7 @@ class SessionManager:
         self._closing.add(actor)
         try:
             await actor.close(
+                reason,
                 expected_generation=expected_generation,
                 expected_turn_id=expected_turn_id,
                 current=current,
@@ -3319,11 +3335,19 @@ class SessionManager:
             self._claude_home, self._config.vault, self.own_pids(), self._extra_homes
         )
 
+    def retaining(self) -> bool:
+        """Keep the bounded last-window hold through an authorized handoff between chats."""
+        return self._between() or any(self._retained(actor.session_id) for actor in self.live())
+
+    def _unretained(self) -> list[SessionActor]:
+        return [actor for actor in self.live() if not self._retained(actor.session_id)]
+
     async def settle(self, grace_s: float, until: Callable[[], bool] | None = None) -> None:
         """The browser is gone: deny every open card — and every card raised after, within
         DENY_POLL_S, since nobody is there to choose — while running turns, and the agents a
         turn left working, get up to `grace_s` to end on their own. A background command is not
-        waited for: a dev server never ends.
+        waited for: a dev server never ends. A retained chat (bind_retain), as the predicate
+        answers at each poll, is left alone: its cards stay open and its turn is not waited for.
 
         `until` is what makes "nobody is there" true rather than merely assumed. A second launch
         opens a window into this same process, and the reconnected page replays the running
@@ -3336,7 +3360,7 @@ class SessionManager:
         while True:
             if until is not None and not until():
                 return
-            live = self.live()
+            live = self._unretained()
             for actor in live:
                 actor.deny_pending()
             left = deadline - clock()
@@ -3353,7 +3377,13 @@ class SessionManager:
         """Close every live session as browser_gone, each within CLOSE_TIMEOUT_S. Open cards
         are denied first: a caller that did not go through settle() (the lifespan's own
         shutdown, say) would otherwise leave a turn waiting on an answer nobody can give."""
-        gone = self.live()
+        await self._close_for_window(self.live())
+
+    async def close_unretained(self) -> None:
+        """A retained chat keeps its process and its open cards."""
+        await self._close_for_window(self._unretained())
+
+    async def _close_for_window(self, gone: list[SessionActor]) -> None:
         for actor in gone:
             actor.deny_pending()
 
@@ -3379,6 +3409,18 @@ class SessionManager:
         for result in results:
             if isinstance(result, BaseException):
                 log.warning("session close failed: %s", type(result).__name__)
+
+    async def hold(self, limit_s: float, until: Callable[[], bool], *, poll_s: float = 1.0) -> None:
+        """Wait while a retained chat is live, checking every `poll_s`. Returns once `until()`
+        is False (a window is back), no live chat is retained, or `limit_s` has passed. It
+        denies nothing: a retained chat's cards wait for the user."""
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + limit_s
+        while until() and self.retaining():
+            left = deadline - clock()
+            if left <= 0:
+                return
+            await asyncio.sleep(min(left, poll_s))
 
     def _actor(
         self,

@@ -23,7 +23,7 @@ function identity(name: string): ProfileIdentityV1 {
   return { name, purpose: "", avatar_asset_id: null, accent: "slate", shape: "rounded" };
 }
 
-/** A thread member keyed by seat name ("chief", "checker", …): BotHues assigns seats a fixed,
+/** A thread member keyed by seat name ("chief", "verifier", …): BotHues assigns seats a fixed,
  * deterministic hue (botIconDesign.ts), so these need no BotHuesContext provider in a test. */
 function member(key: string, name: string, overrides: Partial<ThreadMember> = {}): ThreadMember {
   return {
@@ -148,7 +148,7 @@ async function renderThread(
 test("the recipient is named To, defaults to the first enabled Bot, sends with it and attached files, and caps the box at 8000", async () => {
   const files = [attachment()];
   const thread = baseThread({
-    members: [member("chief", "Chief"), member("checker", "Checker")],
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
     attachments: files,
   });
   const { store } = await renderThread(thread);
@@ -162,8 +162,8 @@ test("the recipient is named To, defaults to the first enabled Bot, sends with i
 
 test("an address typed in the text is for that message alone", async () => {
   const thread = baseThread({
-    members: [member("chief", "Chief"), member("checker", "Checker")],
-    draft: "@Checker review this",
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
+    draft: "@Verifier review this",
   });
   const { store, props, rerender } = await renderThread(thread);
   const box = () => screen.getByRole("textbox", { name: "Message the thread" });
@@ -171,9 +171,9 @@ test("an address typed in the text is for that message alone", async () => {
   expect(store.send).toHaveBeenLastCalledWith(
     "thread",
     "review this",
-    "checker",
+    "verifier",
     [],
-    "@Checker review this",
+    "@Verifier review this",
   );
   await act(async () => {}); // the first send is answered
   const next = { ...thread, draft: "carry on" };
@@ -341,8 +341,8 @@ test("a continuation message with no turn yet renders nothing", async () => {
 test("the strip lights only the active member while this thread runs", async () => {
   const thread = baseThread({
     phase: "running",
-    activeMember: "checker",
-    members: [member("chief", "Chief"), member("checker", "Checker")],
+    activeMember: "verifier",
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
   });
   const { container } = await renderThread(thread, { busy: true });
   const faces = [...container.querySelectorAll(".bot-thread-strip-face")];
@@ -352,14 +352,14 @@ test("the strip lights only the active member while this thread runs", async () 
 test("while this thread runs, the box names the working Bot, not the next send's first Bot", async () => {
   const thread = baseThread({
     phase: "running",
-    activeMember: "checker",
-    members: [member("chief", "Chief"), member("checker", "Checker")],
+    activeMember: "verifier",
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
   });
   await renderThread(thread, { busy: true });
   expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe(
-    tf("bots.thread.talkTo", { name: "Checker" }),
+    tf("bots.thread.talkTo", { name: "Verifier" }),
   );
-  const to = screen.getByRole<HTMLButtonElement>("button", { name: "To @Checker" });
+  const to = screen.getByRole<HTMLButtonElement>("button", { name: "To @Verifier" });
   expect(to.disabled).toBe(true);
 });
 
@@ -367,7 +367,7 @@ test("the strip dims every face once this thread is no longer the one running", 
   const thread = baseThread({
     phase: "paused",
     activeMember: null,
-    members: [member("chief", "Chief"), member("checker", "Checker")],
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
   });
   const { container } = await renderThread(thread);
   const faces = [...container.querySelectorAll(".bot-thread-strip-face")];
@@ -376,9 +376,12 @@ test("the strip dims every face once this thread is no longer the one running", 
 
 test("the reply wrapper, pending line, composer and handoff tags all carry the member's hue", async () => {
   const doneTurn = turn("t1", {
-    blocks: [{ kind: "text", id: "b1", text: "done\nVIKI_HANDOFF checker", done: true }],
+    blocks: [{ kind: "text", id: "b1", text: "done\nVIKI_HANDOFF verifier", done: true }],
   });
-  const members = [member("chief", "Chief"), member("checker", "Checker", { sessionId: "sess-2" })];
+  const members = [
+    member("chief", "Chief"),
+    member("verifier", "Verifier", { sessionId: "sess-2" }),
+  ];
   const messages: ThreadMessage[] = [
     {
       id: "m1",
@@ -392,13 +395,13 @@ test("the reply wrapper, pending line, composer and handoff tags all carry the m
     {
       id: "m2",
       at: "2026-01-01T00:00:01.000Z",
-      memberKey: "checker",
+      memberKey: "verifier",
       text: "",
       sessionId: "sess-2",
       prompt: null,
     },
   ];
-  const thread = baseThread({ messages, members, activeMember: "checker" });
+  const thread = baseThread({ messages, members, activeMember: "verifier" });
   const { container } = await renderThread(thread, {
     sessions: { "sess-1": emptyView("sess-1"), "sess-2": emptyView("sess-2") },
   });
@@ -982,7 +985,7 @@ test("sending from the pane sends for its own thread, not the other one", async 
     id: "mine",
     draft: "hello mine",
     attachments: files,
-    members: [member("chief", "Chief"), member("checker", "Checker")],
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
   });
   const other = baseThread({ id: "other", draft: "hello other" });
   const { store } = await renderPane({ threads: [mine, other] });
@@ -1283,18 +1286,21 @@ test("a pane behind the front one with no message does not invite a message it h
 test("@ suggestions keep typing in the editor and route a selection to its member key", async () => {
   const members = [
     member("chief", "Chief"),
-    member("checker", "Checker"),
+    member("verifier", "Verifier"),
     member("off", "Away", { enabled: false }),
   ];
   const thread = baseThread({ draft: "@", members });
   const { store, props, rerender } = await renderThread(thread);
   const box = screen.getByRole("textbox");
-  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(["Chief", "Checker"]);
+  expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
+    "Chief",
+    "Verifier",
+  ]);
   fireEvent.keyDown(box, { key: "ArrowDown" });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(store.send).not.toHaveBeenCalled();
   expect(store.edit).toHaveBeenCalledWith("thread", "");
-  expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "To @Verifier" })).toBeTruthy();
   rerender(
     <BotThreadPane
       {...props}
@@ -1302,7 +1308,7 @@ test("@ suggestions keep typing in the editor and route a selection to its membe
     />,
   );
   fireEvent.keyDown(box, { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "Review code", "checker", [], "Review code");
+  expect(store.send).toHaveBeenCalledWith("thread", "Review code", "verifier", [], "Review code");
 });
 
 test("a full address to the longer name sends just its message", async () => {
@@ -1338,38 +1344,38 @@ test("picking a recipient clears an ambiguous address and keeps the message", as
 });
 
 test("a pasted @ address routes the message without the prefix, and an unknown Bot never falls through", async () => {
-  const members = [member("chief", "Chief"), member("checker", "Checker")];
-  const { store } = await renderThread(baseThread({ members, draft: "@Checker verify" }));
+  const members = [member("chief", "Chief"), member("verifier", "Verifier")];
+  const { store } = await renderThread(baseThread({ members, draft: "@Verifier verify" }));
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(store.send).toHaveBeenCalledWith("thread", "verify", "checker", [], "@Checker verify");
+  expect(store.send).toHaveBeenCalledWith("thread", "verify", "verifier", [], "@Verifier verify");
   cleanup();
   const unknown = await renderThread(baseThread({ members, draft: "@Unknown verify" }));
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   expect(unknown.store.send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "To @Chief" }));
-  fireEvent.click(screen.getByRole("option", { name: "Checker" }));
+  fireEvent.click(screen.getByRole("option", { name: "Verifier" }));
   expect(unknown.store.edit).toHaveBeenCalledWith("thread", "verify");
 });
 
 test.each(["@Chief needs help", "please ask @Chief"])(
   "a chosen recipient keeps the rest of the message intact (%s)",
   async (body) => {
-    const members = [member("chief", "Chief"), member("checker", "Checker")];
+    const members = [member("chief", "Chief"), member("verifier", "Verifier")];
     const thread = baseThread({ members, draft: `@Unknown ${body}` });
     const { store, props, rerender } = await renderThread(thread);
     const chip = screen.getByRole("button", { name: "To @Chief" });
     if (screen.queryByRole("listbox")) fireEvent.click(chip);
     fireEvent.click(chip);
-    fireEvent.click(screen.getByRole("option", { name: "Checker" }));
+    fireEvent.click(screen.getByRole("option", { name: "Verifier" }));
     const draft = vi.mocked(store.edit).mock.calls.at(-1)?.[1] ?? thread.draft;
     const snapshot = { ...props.snapshot, threads: [{ ...thread, draft }] };
     rerender(<BotThreadPane {...props} snapshot={snapshot} />);
-    expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "To @Verifier" })).toBeTruthy();
     rerender(<BotThreadPane {...props} front={false} snapshot={snapshot} />);
     rerender(<BotThreadPane {...props} front snapshot={snapshot} />);
-    expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "To @Verifier" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-    expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "checker", [], draft);
+    expect(store.send).toHaveBeenCalledExactlyOnceWith("thread", body, "verifier", [], draft);
   },
 );
 
@@ -1390,19 +1396,19 @@ test("a chosen short name cannot absorb the first word of the draft after switch
 });
 
 test("the picked Bot is still picked when the thread's tab was left and opened again", async () => {
-  const members = [member("chief", "Chief"), member("checker", "Checker")];
+  const members = [member("chief", "Chief"), member("verifier", "Verifier")];
   const thread = baseThread({ members, draft: "Check this" });
   const { store, props, unmount } = await renderThread(thread);
   fireEvent.click(screen.getByRole("button", { name: "To @Chief" }));
-  fireEvent.click(screen.getByRole("option", { name: "Checker" }));
+  fireEvent.click(screen.getByRole("option", { name: "Verifier" }));
   unmount();
   render(<BotThreadPane {...props} />);
-  expect(screen.getByRole("button", { name: "To @Checker" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "To @Verifier" })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   expect(store.send).toHaveBeenCalledExactlyOnceWith(
     "thread",
     "Check this",
-    "checker",
+    "verifier",
     [],
     "Check this",
   );

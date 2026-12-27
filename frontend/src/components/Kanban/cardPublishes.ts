@@ -1,5 +1,5 @@
 /**
- * Decides, from a Kanban read, which passed review cards the window-side Checker launcher
+ * Decides, from a Kanban read, which passed review cards the window-side Verifier launcher
  * (`CardCheckRunner.tsx`) may publish by itself. Pure and read-only: takes
  * one snapshot of Bots and cards, answers what to publish; the caller asks the server, which
  * decides again and is what binds. This only keeps the window from asking for what it can already

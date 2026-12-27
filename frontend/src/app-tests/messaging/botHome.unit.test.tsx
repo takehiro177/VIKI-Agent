@@ -73,12 +73,12 @@ const bot: BotRow = {
   delivery: { enabled: false, available: false, reason: "not_connected" },
   latest_delivery: null,
 };
-const checker: BotRow = {
+const verifier: BotRow = {
   ...bot,
   bot_id: "00000000-0000-4000-8000-0000000000c1",
   profile_id: "00000000-0000-4000-8000-0000000000c3",
   chat_session_id: "00000000-0000-4000-8000-0000000000c2",
-  profile: { revision: 1, archived: false, identity: { ...identity, name: "Checker" } },
+  profile: { revision: 1, archived: false, identity: { ...identity, name: "Verifier" } },
 };
 const prepared: PreparedProfilePreview = {
   launchable: true,
@@ -605,10 +605,10 @@ test("the Kanban view opened from a Bot's chat reads once and leaves no Home beh
 
 // App draws `KanbanNeedsCount` and `CardCheckRunner` as siblings; once they shared a React key and
 // remounted each other in a loop, re-reading the vault on every turn.
-test("the Kanban count and the Checker launcher, side by side, share no key and read a bounded number of times", async () => {
+test("the Kanban count and the Verifier launcher, side by side, share no key and read a bounded number of times", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const vaultApi = cardVault([{ ref: NEEDS_REF, title: "Check me", status: "review" }]);
-  setup(vaultApi, [], { more: [checker] });
+  setup(vaultApi, [], { more: [verifier] });
   await settled();
   await settled();
   expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
@@ -616,7 +616,7 @@ test("the Kanban count and the Checker launcher, side by side, share no key and 
   expect(reads(vaultApi)).toBeLessThanOrEqual(3);
 });
 
-test("Decision launcher stays mounted alongside the Checker when VIKI has started chats", async () => {
+test("Decision launcher stays mounted alongside the Verifier when VIKI has started chats", async () => {
   const vaultApi = cardVault([]);
   const decisionApi = createFakeDecisionLoopApi();
   decisionApi.data.launcher.started = [LIVE_RUN];
@@ -628,13 +628,13 @@ test("Decision launcher stays mounted alongside the Checker when VIKI has starte
     .mockImplementation(() => new Promise<never>(() => {}));
   const open = vi.spyOn(decisionApi, "openLauncher");
   setup(vaultApi, [], {
-    more: [checker],
+    more: [verifier],
     decisionApi,
     rest: fakeRest({ sessions: [sessionRow({ session_id: LIVE_RUN, title: "Trip plan" })] }),
   });
   await settled();
   expect(read).toHaveBeenCalledTimes(1);
-  expect(reads(vaultApi)).toBe(2); // Kanban count and the online Checker.
+  expect(reads(vaultApi)).toBe(2); // Kanban count and the online Verifier.
   expect(screen.getByText("Started by VIKI")).toBeTruthy();
   const launcher = () => document.querySelectorAll("button.dloop-launcher");
   expect(launcher()).toHaveLength(1);

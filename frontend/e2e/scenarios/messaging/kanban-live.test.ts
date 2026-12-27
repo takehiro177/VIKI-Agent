@@ -1,7 +1,7 @@
 /**
  * A card file written straight into the vault's kanban/ folder, with no click once Kanban is
  * open: the live `kanban.changed` push (the server's 1 s watch on kanban/) is what moves it
- * through To do, Ready for review and Needs you, never a manual refresh.
+ * through To do, Being verified and Needs you, never a manual refresh.
  *
  * Run from frontend/ (binds a free port):
  *   npm run e2e -- e2e/scenarios/messaging/kanban-live.test.ts
@@ -67,7 +67,7 @@ async function writeCard(status: string): Promise<void> {
 }
 
 test(
-  "a card written on disk reaches To do, then Ready for review and Needs you, with no click",
+  "a card written on disk reaches To do, then Being verified and Needs you, with no click",
   async () => {
     if (!browser) throw new Error("Browser did not launch");
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -84,7 +84,7 @@ test(
       await liveCard.waitFor();
 
       await writeCard("review");
-      const reviewHeading = page.getByRole("heading", { name: "Ready for review (1)" });
+      const reviewHeading = page.getByRole("heading", { name: "Being verified (1)" });
       await reviewHeading.waitFor();
       await page.getByRole("region", { name: /^Needs you/ }).waitFor();
     } finally {

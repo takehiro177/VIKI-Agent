@@ -5,7 +5,7 @@ import { type CardCopyState, publishActions } from "./cardPublishes";
 import { type CardBody, type CardRead, readCard } from "./kanbanBody";
 import type { KanbanCard } from "./kanbanCards";
 
-const CHECKER_PROFILE = "9b0e32bf-2d57-46d8-86ce-799a81ecb248";
+const VERIFIER_PROFILE = "9b0e32bf-2d57-46d8-86ce-799a81ecb248";
 const ENGINEER_PROFILE = "3f1c9a6e-5b2d-4e8f-9a07-c41d2b6e8f53";
 
 const WORKSPACE = "11111111-0000-4000-8000-000000000001";
@@ -97,7 +97,7 @@ function bot(profile: string, runs: BotCardRun[], workspace = WORKSPACE): BotRow
 
 const COPY: CardCopyState = { workspaceId: PROJECT, openPr: false, merged: false, closed: false };
 const AUTO = new Set([PROJECT]);
-const PASSED = [bot(CHECKER_PROFILE, [run()])];
+const PASSED = [bot(VERIFIER_PROFILE, [run()])];
 
 function actions(
   over: {
@@ -224,7 +224,7 @@ describe("publishActions", () => {
 
   it("ignores runs of another workspace's Bots", () => {
     const foreign = bot(
-      CHECKER_PROFILE,
+      VERIFIER_PROFILE,
       [run({ started_at: "2026-11-20T12:00:00.000Z", kind: "fix" })],
       OTHER_WORKSPACE,
     );
@@ -234,7 +234,7 @@ describe("publishActions", () => {
   it("offers each passed card once, in the order given", () => {
     const other = "kanban/card-2.md";
     const second = entry({ card: card({ ref: other }) });
-    const bots = [bot(CHECKER_PROFILE, [run(), run({ ref: other })])];
+    const bots = [bot(VERIFIER_PROFILE, [run(), run({ ref: other })])];
     expect(actions({ bots, cards: [entry(), second] }).map((a) => a.ref)).toEqual([REF, other]);
   });
 });

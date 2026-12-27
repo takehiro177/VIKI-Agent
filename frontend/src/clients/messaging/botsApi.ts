@@ -6,7 +6,12 @@ import {
   type ProfilePreview,
   parseProfilePreview,
 } from "../profiles/profileLaunchApi";
-import { type SavedBotThread, type SavedThreadState, savedBotThread } from "./botThreadGroups";
+import {
+  currentThread,
+  type SavedBotThread,
+  type SavedThreadState,
+  savedBotThread,
+} from "./botThreadGroups";
 
 export type BotOutcome = "succeeded" | "failed" | "cancelled" | "expired" | "blocked" | "unknown";
 export type BotAttention = "silent" | "defer" | "notify";
@@ -75,6 +80,21 @@ export interface BotCardRun {
   kind: "thread" | "task" | "routine" | "check" | "fix";
   review_key: string | null;
   fixes: number;
+  run_id?: string;
+  verdict?: "PROVEN" | "NOT PROVEN";
+  reasons?: string[];
+  proof_key?: string;
+  check_context?: string;
+  head_oid?: string;
+  base_oid?: string;
+  landing?: string;
+  landing_at?: string;
+  landing_pr?: number;
+  /** What keeps an unfinished merge from going on, or what a finished one left open: a code. */
+  landing_reason?: string;
+  /** On a merged run: true while the server will still close the card itself. */
+  closing?: boolean;
+  auto_kind?: "start" | "retry" | "check" | "fix" | "chief" | "ops";
   state: "live" | "ended";
   started_at: string;
   ended_at: string | null;
@@ -110,6 +130,13 @@ export interface BotRow {
   /** Absent from an older server's rows; this Bot's newest run per card, newest first: at most 16
    * cards, and in the list also every card that Kanban shows in the active vault. */
   card_runs?: BotCardRun[];
+  /** The Kanban view is independent of the recent activity limit. */
+  kanban_runs?: BotCardRun[];
+  /** Original work preceding an Ops or Chief intervention in Kanban. */
+  kanban_workers?: BotCardRun[];
+  /** Checks of removed Bots that still land or have merged, of any vault. No Bot row is theirs, so
+   * the list's first row carries them for the whole list. */
+  kanban_removed?: { workspace_id: string; run: BotCardRun }[];
   /** Absent from an older server's rows; null when the Bot's profile can start a chat. */
   launch?: BotLaunch | null;
 }
@@ -139,6 +166,9 @@ export interface BotsList {
   scheduler: BotSchedulerStatus;
   /** Absent from an older server's list; the registered projects, sorted by slug. */
   projects?: BotProject[];
+  card_runner?: true;
+  /** Cards the server would work on but for the owner's first Start; absent when none. */
+  kanban_waiting?: { workspace_id: string; ref: string }[];
 }
 export interface BotChatStatus {
   state:
@@ -497,6 +527,9 @@ function reviewKey(value: unknown, kind: unknown): boolean {
     return typeof value === "string" && REVIEW_KEY.test(value);
   return value === null;
 }
+function oid(value: unknown): boolean {
+  return typeof value === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(value);
+}
 function cardRunEntry(value: unknown): value is BotCardRun {
   if (
     !exact(value, [
@@ -513,7 +546,44 @@ function cardRunEntry(value: unknown): value is BotCardRun {
       ...(object(value) && "auto_published" in value ? ["auto_published"] : []),
       ...(object(value) && "starts" in value ? ["starts"] : []),
       ...(object(value) && "stopped" in value ? ["stopped"] : []),
+      ...[
+        "run_id",
+        "verdict",
+        "reasons",
+        "proof_key",
+        "check_context",
+        "head_oid",
+        "base_oid",
+        "landing",
+        "landing_at",
+        "landing_pr",
+        "closing",
+        "landing_reason",
+        "auto_kind",
+      ].filter((key) => object(value) && key in value),
     ]) ||
+    ("run_id" in value && !uuid(value.run_id)) ||
+    ("verdict" in value &&
+      (value.kind !== "check" ||
+        value.state !== "ended" ||
+        !member(value.verdict, ["PROVEN", "NOT PROVEN"]))) ||
+    ("check_context" in value &&
+      (typeof value.check_context !== "string" || !/^[0-9a-f]{64}$/.test(value.check_context))) ||
+    ("proof_key" in value &&
+      (typeof value.proof_key !== "string" || !/^[0-9a-f]{64}$/.test(value.proof_key))) ||
+    ("reasons" in value &&
+      (!Array.isArray(value.reasons) ||
+        !value.reasons.every((reason) => typeof reason === "string"))) ||
+    ("head_oid" in value && !oid(value.head_oid)) ||
+    ("base_oid" in value && !oid(value.base_oid)) ||
+    ("landing" in value && typeof value.landing !== "string") ||
+    ("landing_reason" in value && !text(value.landing_reason, 128)) ||
+    ("closing" in value && typeof value.closing !== "boolean") ||
+    ("landing_at" in value && !stamp(value.landing_at)) ||
+    ("landing_pr" in value &&
+      (!Number.isSafeInteger(value.landing_pr) || (value.landing_pr as number) < 1)) ||
+    ("auto_kind" in value &&
+      !member(value.auto_kind, ["start", "retry", "check", "fix", "chief", "ops"])) ||
     ("stopped" in value && (value.stopped !== true || value.state !== "ended")) ||
     ("session_id" in value && !uuid(value.session_id)) ||
     ("auto" in value && value.auto !== true) ||
@@ -823,7 +893,11 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         new Set(body.threads.map((row) => row.thread_id)).size !== body.threads.length
       )
         return invalid("invalid_response");
-      return body as unknown as { threads: SavedBotThread[]; unreadable?: number };
+      const { unreadable } = body as { unreadable?: number };
+      return {
+        threads: body.threads.map(currentThread),
+        ...(unreadable === undefined ? {} : { unreadable }),
+      };
     },
     async saveGroup(workspaceId, threadId, expectedRevision, state) {
       if (
@@ -848,7 +922,7 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         body.revision !== expectedRevision + 1
       )
         return invalid("invalid_response");
-      return body;
+      return currentThread(body);
     },
     async removeGroup(workspaceId, threadId, expectedRevision) {
       if (!uuid(workspaceId) || !uuid(threadId) || !revision(expectedRevision))
@@ -866,7 +940,11 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
           "bots",
           "scheduler",
           ...(object(body) && "projects" in body ? ["projects"] : []),
+          ...(object(body) && "card_runner" in body ? ["card_runner"] : []),
+          ...(object(body) && "kanban_runs" in body ? ["kanban_runs"] : []),
+          ...(object(body) && "kanban_waiting" in body ? ["kanban_waiting"] : []),
         ]) ||
+        ("card_runner" in body && body.card_runner !== true) ||
         ("projects" in body && !projects(body.projects)) ||
         !Array.isArray(body.bots) ||
         body.bots.length > 64 ||
@@ -878,7 +956,98 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         typeof body.scheduler.paused !== "boolean"
       )
         return invalid("invalid_response");
-      return body as unknown as BotsList;
+      const result = body as unknown as BotsList;
+      if (
+        "kanban_waiting" in body &&
+        (!result.card_runner ||
+          !Array.isArray(body.kanban_waiting) ||
+          body.kanban_waiting.length > 128 ||
+          !body.kanban_waiting.every(
+            (item) =>
+              exact(item, ["workspace_id", "ref"]) &&
+              uuid(item.workspace_id) &&
+              kanbanRef(item.ref),
+          ))
+      )
+        return invalid("invalid_response");
+      if (!("kanban_runs" in body)) return result;
+      if (!result.card_runner || !Array.isArray(body.kanban_runs) || body.kanban_runs.length > 128)
+        return invalid("invalid_response");
+      const byBot = new Map<string, BotCardRun[]>();
+      const workers = new Map<string, BotCardRun[]>();
+      const removed: NonNullable<BotRow["kanban_removed"]> = [];
+      const refs = new Set<string>();
+      let vault: string | undefined;
+      for (const item of body.kanban_runs) {
+        if (
+          !exact(item, [
+            "bot_id",
+            "run",
+            ...(object(item) && "worker" in item ? ["worker"] : []),
+            ...(object(item) && "removed" in item ? ["removed", "workspace_id"] : []),
+          ]) ||
+          !uuid(item.bot_id) ||
+          !cardRunEntry(item.run)
+        )
+          return invalid("invalid_response");
+        if ("removed" in item) {
+          if (
+            item.removed !== true ||
+            "worker" in item ||
+            !uuid(item.workspace_id) ||
+            (vault && vault !== item.workspace_id) ||
+            item.run.kind !== "check" ||
+            refs.has(item.run.ref)
+          )
+            return invalid("invalid_response");
+          vault = item.workspace_id;
+          refs.add(item.run.ref);
+          removed.push({ workspace_id: item.workspace_id, run: item.run });
+          continue;
+        }
+        const bot = result.bots.find((row) => row.bot_id === item.bot_id);
+        if (!bot || (vault && vault !== bot.workspace_id) || refs.has(item.run.ref))
+          return invalid("invalid_response");
+        vault = bot.workspace_id;
+        refs.add(item.run.ref);
+        if ("worker" in item) {
+          const worker = item.worker;
+          if (
+            !exact(worker, ["bot_id", "run"]) ||
+            !uuid(worker.bot_id) ||
+            !cardRunEntry(worker.run) ||
+            !["chief", "ops"].includes(item.run.auto_kind ?? "") ||
+            !["task", "fix"].includes(worker.run.kind) ||
+            worker.run.state !== "ended" ||
+            worker.run.ref !== item.run.ref ||
+            !result.bots.some((row) => row.bot_id === worker.bot_id && row.workspace_id === vault)
+          )
+            return invalid("invalid_response");
+          const prior = workers.get(worker.bot_id) ?? [];
+          prior.push(worker.run);
+          workers.set(worker.bot_id, prior);
+        }
+        const entries = byBot.get(bot.bot_id) ?? [];
+        entries.push(item.run);
+        byBot.set(bot.bot_id, entries);
+      }
+      // Do not let a stale activity entry win after a clock reset or Bot re-seating.
+      const bots = result.bots.map((bot) =>
+        bot.workspace_id === vault
+          ? {
+              ...bot,
+              kanban_workers: workers.get(bot.bot_id) ?? [],
+              kanban_runs: [
+                ...(byBot.get(bot.bot_id) ?? []),
+                ...(bot.card_runs ?? []).filter((run) => !refs.has(run.ref)),
+              ],
+            }
+          : bot,
+      );
+      const [first, ...rest] = bots;
+      if (first && removed.length > 0)
+        return { ...result, bots: [{ ...first, kanban_removed: removed }, ...rest] };
+      return { ...result, bots };
     },
     async get(botId, signal) {
       if (!uuid(botId)) return invalid("invalid_input");
