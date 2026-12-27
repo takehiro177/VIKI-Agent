@@ -995,7 +995,7 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         assert not rig.drivers
         assert _open(ws, sid, provider="claude")["type"] == "session.open.refused"
         assert _open(ws, ident(), provider="claude")["data"] == {}
-        assert rig.drivers  # The two providers coexist in one VIKI window.
+        assert rig.drivers
     assert all(not actor.alive for actor in actors)
 
     with _client(rig) as client:

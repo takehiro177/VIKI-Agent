@@ -475,7 +475,7 @@ def test_main_installs_the_keychain_source_holding_the_lock(
 
     def recorder(data_dir: Path) -> Callable[[], bytes]:
         recorded.append(data_dir)
-        assert winproc.single_instance(launcher.MUTEX_NAME) is None  # this launch holds it
+        assert winproc.single_instance(launcher.MUTEX_NAME) is None
         return sentinel
 
     monkeypatch.setattr(launcher.protection, "keychain_source", recorder)
@@ -588,7 +588,7 @@ def test_a_second_launch_that_only_wakes_never_visits_the_key_source(
     wake = winproc.Signal.create(launcher.OPEN_EVENT)
     try:
         assert launcher.main([]) == 0
-        assert wake.wait(0) is True  # it asked the running one for a window
+        assert wake.wait(0) is True
     finally:
         wake.close()
         running.release()
@@ -802,7 +802,7 @@ def test_an_unregistered_environment_vault_is_denied_as_an_export_destination(
 
     created = calls["create_app"]
     active = created["config"].vault
-    assert active == vault  # the launch really is running in the override, unregistered
+    assert active == vault
     _locations, exports, _imports, _reset = created["data"]
     preview = exports.preview("settings", None)
 
@@ -1030,7 +1030,7 @@ def test_damaged_app_state_serves_the_recovery_shell_and_preserves_its_source(
     assert launcher.main([]) == 0
 
     assert damaged.read_bytes() == original
-    assert "create_app" not in calls  # no manager, no catalog, no socket
+    assert "create_app" not in calls
     recovery = calls["create_recovery_app"]
     assert isinstance(recovery["windows"], WindowManager)
     assert recovery["static_dir"] == launcher.STATIC_DIR
@@ -1129,7 +1129,7 @@ def test_a_frontend_that_was_never_built_says_so_and_names_the_build_command(
     assert "npm" in alerts[0] and "run build" in alerts[0]
     assert "create_app" not in calls and FakeServer.instances == []
     _assert_lock_is_free()
-    assert launcher._port_free(config.HOST, config.PORT) is True  # the port was given back
+    assert launcher._port_free(config.HOST, config.PORT) is True
 
     # A dist directory that exists but holds no index.html is a half-finished build, and
     # StaticFiles is happy to mount it and then serve 404s at the window forever.
@@ -1433,16 +1433,16 @@ def test_a_task_keeps_the_app_after_the_last_window(
                 await asyncio.sleep(0.005)
         await asyncio.sleep(0.05)  # several polls of the hold, the task still retained
         held.extend([uvi.should_exit, list(order)])
-        retained[0] = False  # nothing is retained any more
+        retained[0] = False
         async with asyncio.timeout(5.0):
             while not uvi.should_exit:
                 await asyncio.sleep(0.005)
         await windows.stop()
 
     asyncio.run(close_the_window_then_let_the_task_go())
-    assert held == [False, ["settle", "close_unretained", "hold"]]  # the task kept the app
+    assert held == [False, ["settle", "close_unretained", "hold"]]
     assert order == ["settle", "close_unretained", "hold", "close_all"]
-    assert stopping == [False] and uvi.should_exit is True  # close_all, then should_exit
+    assert stopping == [False] and uvi.should_exit is True
     assert limits == [launcher.TASK_HOLD_S] and launcher.TASK_HOLD_S == 12 * 3600
 
 
@@ -1498,7 +1498,7 @@ def test_a_window_back_during_the_hold_serves_on(
 
     asyncio.run(close_then_reopen_during_the_hold())
     assert reopened == [True, True]
-    assert order == ["close_unretained", "hold", "held"]  # no close_all: it serves on
+    assert order == ["close_unretained", "hold", "held"]
     assert uvi.should_exit is False
 
 
@@ -1528,7 +1528,7 @@ def test_a_second_launch_wakes_the_running_instance_and_exits_0(
     signal = winproc.Signal.create(launcher.OPEN_EVENT)
     try:
         assert launcher.main([]) == 0
-        assert signal.wait(0) is True  # it asked for a window
+        assert signal.wait(0) is True
     finally:
         signal.close()
         running.release()
@@ -1557,7 +1557,7 @@ def test_a_word_the_cli_does_not_know_gets_its_usage_and_asks_for_no_window(
     signal = winproc.Signal.create(launcher.OPEN_EVENT)
     try:
         assert launcher.main(args) == 2
-        assert signal.wait(0) is False  # no window was asked for
+        assert signal.wait(0) is False
     finally:
         signal.close()
         running.release()
@@ -1656,7 +1656,7 @@ def test_the_launcher_binds_the_port_itself_and_hands_the_socket_to_uvicorn(
     (uvi,) = FakeServer.instances
     assert uvi.bound == [(config.HOST, config.PORT)]  # uvicorn served the socket _serve bound
     assert calls["create_app"]  # which happened before any of this was built
-    assert uvi.sockets is not None and uvi.sockets[0].fileno() == -1  # and closed on the way out
+    assert uvi.sockets is not None and uvi.sockets[0].fileno() == -1
     assert launcher._port_free(config.HOST, config.PORT) is True
 
 
@@ -1668,7 +1668,7 @@ def test_listen_holds_the_port_until_it_is_closed() -> None:
     owned = launcher._listen(config.HOST, port)
     assert owned is not None
     try:
-        assert launcher._listen(config.HOST, port) is None  # really exclusive, second bind fails
+        assert launcher._listen(config.HOST, port) is None
         with socket.create_connection((config.HOST, port), timeout=1.0):
             pass  # accepted into the backlog, so nothing is refused before uvicorn takes over
     finally:
@@ -1752,9 +1752,6 @@ def test_a_signal_stop_first_stops_this_launchs_windows_opening(
 
     assert launcher.main([]) == 0
     assert opened == [False]
-
-
-# --- launcher services: readiness probes, startup failures and wiring --------------------------
 
 
 def test_identity_probes_follow_the_git_readiness_after_a_later_check(

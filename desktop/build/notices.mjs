@@ -38,13 +38,10 @@ export const SECTION_TITLES = [
   "Licence texts",
 ];
 
-/** Which lockfile tree feeds which section. */
 const NPM_SECTIONS = [
   { tree: "frontend", section: "npm packages in the user interface" },
   { tree: "desktop", section: "npm packages in the desktop window" },
 ];
-
-// -- component builders ------------------------------------------------------------------------
 
 /**
  * A Python distribution's licence: its PEP 639 `license_expression` when
@@ -74,7 +71,6 @@ function sortedTexts(list) {
   return [...list].sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
 }
 
-/** One "Bundles:" line for a bundled component an embedded CycloneDX SBOM names. */
 function bundleLine(component) {
   const licences = component.licences?.length ? ` (${component.licences.join(", ")})` : "";
   return `Bundles: ${component.name} ${component.version}${licences}`;
@@ -134,7 +130,6 @@ function makeEntry({
   };
 }
 
-/** Section 1: a server-bundled Python distribution from the licence inventory. */
 function buildDistributionEntry(d, row, repo, texts) {
   const ownTexts = sortedTexts(
     Object.entries(d.files ?? {}).map(([path, text]) => ({ title: path, text })),
@@ -298,8 +293,6 @@ function buildExtraEntries(rows, platform, repo, texts) {
   return entries;
 }
 
-// -- unattributed files -------------------------------------------------------------------------
-
 /** Whether `glob` (`*` a run of non-`/` characters) matches `path` in full. */
 function matchesGlob(glob, path) {
   const escapeRe = (segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -307,7 +300,6 @@ function matchesGlob(glob, path) {
   return new RegExp(`^${pattern}$`).test(path);
 }
 
-/** Whether some table row applicable to `platform` has a `files` glob matching `path`. */
 function isCovered(path, rows, platform) {
   for (const row of Object.values(rows)) {
     if (row.platforms && !row.platforms.includes(platform)) continue;
@@ -317,10 +309,6 @@ function isCovered(path, rows, platform) {
   return false;
 }
 
-// -- text rendering -----------------------------------------------------------------------------
-
-/** The file's opening paragraphs: version, platform, what the file is, where Electron's own two
- * notice files live, and where to ask for source. No timestamp. */
 function headerLines({ version, platform, homepage }) {
   return [
     `VIKI Agent ${version} - Third-party notices (${platform})`,
@@ -385,8 +373,6 @@ function renderText(entries, { version, platform, homepage }) {
 
   return `${lines.join("\n")}\n`;
 }
-
-// -- buildNotices ---------------------------------------------------------------------------
 
 /**
  * Composes `THIRD-PARTY-NOTICES.txt` and the fail-closed gaps that should refuse a build before

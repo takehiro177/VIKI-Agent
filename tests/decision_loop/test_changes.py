@@ -240,9 +240,6 @@ def ids_in(store: SessionStore, scope: str = SCOPE) -> set[str]:
     return {row["proposal_id"] for row in rows(store) if row["scope"] == scope}
 
 
-# ---- file -------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("kind", CHANGES)
 def test_file_seals_an_open_change(
     changes: ChangeProposals, store: SessionStore, kind: str
@@ -443,9 +440,6 @@ def test_file_refuses_a_key_held_in_any_state(
     assert filed(changes, OTHER, 1, when=later(6)).state == "open"
 
 
-# ---- the daily cap ----------------------------------------------------------------------
-
-
 def test_cap_counts_the_days_rows_in_every_scope(
     changes: ChangeProposals, store: SessionStore
 ) -> None:
@@ -551,9 +545,6 @@ def test_cap_holds_for_writers_released_together(
     assert changes.today(DAY) == outcomes.count("filed")
 
 
-# ---- room in a scope ---------------------------------------------------------------------------
-
-
 def test_a_full_scope_prunes_its_oldest_closed_rows_approved_first(
     changes: ChangeProposals, store: SessionStore
 ) -> None:
@@ -649,9 +640,6 @@ def test_forget_gone_frees_a_full_scope(changes: ChangeProposals, store: Session
     assert filed(changes).state == "open"
 
 
-# ---- held targets ------------------------------------------------------------------------------
-
-
 def test_held_names_every_key_and_the_open_targets(
     changes: ChangeProposals, store: SessionStore
 ) -> None:
@@ -709,8 +697,6 @@ def test_held_answers_room_on_the_day_as_file_makes_it(
     assert filed(changes, SCOPE, 1002).state == "open"
     assert pid(1) not in ids_in(store)
 
-
-# ---- the inbox item ----------------------------------------------------------------------------
 
 CLIENT_KEYS = {
     "kind",
@@ -813,9 +799,6 @@ def test_titles_cut_each_name_to_60_characters(changes: ChangeProposals) -> None
         f"Mark {'A' * 60} as replaced by Permission notes",
         f"Link {'A' * 60} to {'B' * 60}",
     ]
-
-
-# ---- acts at a revision ----------------------------------------------------------------
 
 
 @pytest.mark.parametrize("kind", CHANGES)
@@ -1042,9 +1025,6 @@ def test_an_approval_landing_after_the_read_refuses_the_stale_rejection(
     assert [item["state"] for item in changes.inbox_items(SCOPE)] == ["approved"]
 
 
-# ---- the drafts and the user's words ---------------------------------------------------
-
-
 def test_draft_texts() -> None:
     """Each draft is its fixed text with refs and note stems filled in, and only those."""
     for kind in CHANGES:
@@ -1132,9 +1112,6 @@ def test_no_note_text(changes: ChangeProposals, store: SessionStore, tmp_path: P
     assert tree() == before
 
 
-# ---- question rows and change rows -----------------------------------------------------
-
-
 def test_coexists_with_questions(changes: ChangeProposals, store: SessionStore) -> None:
     """Question and change proposals share `decision_proposals`, each reading its own names
     only: neither counts, prunes, lists, holds or opens the other's rows."""
@@ -1184,9 +1161,6 @@ def test_coexists_with_questions(changes: ChangeProposals, store: SessionStore) 
     assert [row for row in rows(store) if row["name"] == "goal_link"] == question_rows_now
 
 
-# ---- rows that do not read back ----------------------------------------------------------------
-
-
 def test_rows_that_do_not_read_back_are_left_out_but_count(
     changes: ChangeProposals, store: SessionStore
 ) -> None:
@@ -1222,8 +1196,6 @@ def test_rows_that_do_not_read_back_are_left_out_but_count(
     refused("not_applicable", filed, changes, SCOPE, 1)
     assert rows(store) == before
 
-
-# ---- faults ------------------------------------------------------------------------------------
 
 OPERATIONS: dict[str, Callable[[ChangeProposals, ChangeRecord], object]] = {
     "file": lambda changes, _record: filed(changes, OTHER, 2, when=later(5)),

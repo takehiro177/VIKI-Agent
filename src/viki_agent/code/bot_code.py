@@ -233,8 +233,6 @@ class BotCode:
         # raises, so two sessions of one card never pass the one-writer check together.
         self._spawning: dict[tuple[str, str], str] = {}
 
-    # --- the spawn hook (session.BotCodeResolver) -------------------------------------------
-
     async def resolve(self, session_id: str, settings_file: str) -> CodeCopy | None:
         """The copy this spawn adds, a bound one only (no spawn makes a copy); None for a
         session with no copy. A session of a Kanban card reserves the card on the loop before
@@ -446,8 +444,6 @@ class BotCode:
             raise _refused("missing")
         return folder
 
-    # --- making a Kanban card's copy at its Start ----------------------------------------------
-
     def _target(self, session_id: str) -> tuple[str, str] | None:
         """The card (vault id, card key) of a session that reaches a Kanban card's worktree, in
         any state; None for any other session. No spawn makes a copy: only Start does
@@ -588,8 +584,6 @@ class BotCode:
                 )
         except StateError as exc:
             _LOGGER.warning("bot code copy reservation not undone: %s", exc.code)
-
-    # --- the worktree lists' description (roots_api describe) -------------------------------
 
     def describe(self, worktree_ids: Sequence[str]) -> dict[str, BotCopyDescription]:
         """One batch: each Bot copy among `worktree_ids` by its stored names. A label the store

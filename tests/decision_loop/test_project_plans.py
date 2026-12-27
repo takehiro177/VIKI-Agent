@@ -72,9 +72,6 @@ def _never(*entries: str, invalid: bool = False) -> DecisionSettings:
     return DecisionSettings(never_send=entries, never_send_invalid=invalid)
 
 
-# ---- stalled projects --------------------------------------------------------------------------
-
-
 def test_a_project_is_stalled_at_14_days_and_not_a_minute_sooner() -> None:
     on_time = _goal("a", touched=NOW - timedelta(days=14))
     almost = _goal("b", touched=NOW - timedelta(days=13, hours=23, minutes=59))
@@ -156,9 +153,6 @@ def test_a_project_whose_ref_is_not_admitted_gets_no_offer(ref: str) -> None:
     assert _stalled(_goal(ref=ref)) == []
 
 
-# ---- overdue tasks -----------------------------------------------------------------------------
-
-
 def test_a_task_is_worth_checking_at_3_days_past_due_and_not_at_2() -> None:
     assert len(_overdue(_task(ago=3))) == 1
     assert len(_overdue(_task(ago=10))) == 1
@@ -235,9 +229,6 @@ def test_a_tasks_file_whose_ref_is_not_admitted_gets_no_offer_and_leaves_the_oth
     assert [o.facts["ref"] for o in offers] == ["10-projects/rose/tasks.md"]
 
 
-# ---- never-send --------------------------------------------------------------------------------
-
-
 def test_never_send_keeps_a_project_or_tasks_file_from_a_plan() -> None:
     held_goal = "10-projects/orchid/"
     assert _stalled(_goal(), settings=_never(held_goal)) == []
@@ -300,9 +291,6 @@ def test_a_never_send_folder_inside_a_project_holds_its_plans() -> None:
     assert _stalled(garden, settings=_never("10-PROJECTS/Garden/Journal/")) == []
 
 
-# ---- what the model is sent --------------------------------------------------------------------
-
-
 def test_a_project_plan_sends_only_its_kind_to_the_model() -> None:
     (stalled,) = _stalled(_goal())
     (overdue,) = _overdue(_task())
@@ -331,9 +319,6 @@ def test_a_project_plan_sends_only_its_kind_to_the_model() -> None:
             "found",
         ):
             assert private not in sent, private
-
-
-# ---- finding -----------------------------------------------------------------------------------
 
 
 def _found(look: str = "overdue_tasks", title: str = "Orchid") -> Finding:

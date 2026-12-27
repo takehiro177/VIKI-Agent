@@ -79,7 +79,7 @@ async def ending_after_the_owner_answers(
     assert actor.respond(card["tool_use_id"], answer)
     await host.seen.until("turn.done")
 
-    assert await service.poll(WALL) == []  # no report names a second look
+    assert await service.poll(WALL) == []
     with store._connection() as connection:
         (row,) = connection.execute("SELECT state,reason FROM decision_missions").fetchall()
     await actor.close()

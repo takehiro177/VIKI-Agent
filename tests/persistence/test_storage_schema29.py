@@ -128,7 +128,7 @@ def test_upgrade_from_28_rebuilds_routine_occurrences_behind_one_backup(tmp_path
     (backup,) = tmp_path.glob("app.sqlite3.v28-backup-*.sqlite3")
     assert len(list(tmp_path.glob("*backup*"))) == 1
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        state.store._validate(saved, (28,))  # the store's own check, at the version it names
+        state.store._validate(saved, (28,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _occurrence_ddl(saved) == storage.ROUTINE_SCHEMAS_BEFORE_29["routine_occurrences"]
         assert _every_row(saved) == before

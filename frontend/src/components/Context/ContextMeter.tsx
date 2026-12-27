@@ -74,7 +74,6 @@ function reservedTokens(report: ContextReport): number {
     .reduce((sum, category) => sum + category.tokens, 0);
 }
 
-/** The top three used categories, largest first. */
 function topUsedCategories(report: ContextReport) {
   const used = (report.categories ?? []).filter((category) => category.kind === "used");
   return [...used].sort((a, b) => b.tokens - a.tokens).slice(0, 3);

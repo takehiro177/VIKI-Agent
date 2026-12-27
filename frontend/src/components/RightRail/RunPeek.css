@@ -1,5 +1,3 @@
-/* RunPeek: the right rail's read-only look at one run's own transcript. */
-
 .run-peek {
   display: flex;
   flex-direction: column;

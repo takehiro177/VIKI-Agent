@@ -170,7 +170,7 @@ async def test_a_failing_observer_logs_one_fixed_warning_and_the_pump_goes_on(
     try:
         await driver.open()
         await driver.send("synthetic")
-        await events.until(TurnDone)  # the pump reached the end of the turn despite the raise
+        await events.until(TurnDone)
     finally:
         await driver.close()
     assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
@@ -200,10 +200,10 @@ async def test_the_actor_has_no_context_before_start_after_close_or_without_the_
 ) -> None:
     manager, _ = setup(tmp_path, [])
     actor = manager.create(SID)
-    assert await actor.context() is None  # before start
+    assert await actor.context() is None
     assert await actor.start()
     await manager.close_all()
-    assert await actor.context() is None  # after close
+    assert await actor.context() is None
 
     driver = GatedDriver()
     driver.release.set()

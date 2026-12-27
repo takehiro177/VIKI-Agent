@@ -188,9 +188,6 @@ def _case(
     return Case(tmp_path, root, home, store, workspaces, projects, git, service, workspace_id)
 
 
-# --- what is admitted ---------------------------------------------------------------------------
-
-
 @needs_git
 async def test_adopt_records_a_ready_adopted_row(tmp_path: Path) -> None:
     case = _case(tmp_path)
@@ -333,9 +330,6 @@ def test_purge_trash_leaves_a_folder_reached_through_a_link(tmp_path: Path) -> N
     case.service._purge_trash()  # pyright: ignore[reportPrivateUsage]
 
     assert trash.is_dir()
-
-
-# --- path admission: every refusal is `denied_location` ----------------------------------------
 
 
 @needs_git
@@ -501,9 +495,6 @@ async def test_an_unusable_work_home_refuses_everything(tmp_path: Path) -> None:
     assert await case.denied(case.tree()) == "denied_location"
 
 
-# --- the checks `adopt` makes itself under the lease --------------------------------------------
-
-
 @needs_git
 async def test_the_main_checkout_is_refused_as_main_worktree(tmp_path: Path) -> None:
     case = _case(tmp_path, real=False)
@@ -665,9 +656,6 @@ def test_the_default_admission_refuses_everything(tmp_path: Path) -> None:
     with pytest.raises(ProjectError) as refused:
         bare._admit_adopt(str(case.home), True)  # pyright: ignore[reportPrivateUsage]
     assert refused.value.code == "denied_location"
-
-
-# --- restore of an adopted tree -----------------------------------------------------------------
 
 
 async def _archived(case: Case, tree: Path) -> Worktree:

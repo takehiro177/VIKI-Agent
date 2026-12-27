@@ -97,9 +97,6 @@ def _blob(tmp_path: Path, root: Path, text: str) -> str:
     return _git(root, "hash-object", "-w", str(source)).strip()
 
 
-# --- chunks, nul_fields, name_kind ----------------------------------------------------------
-
-
 def test_chunks_group_paths_by_their_argv_cost() -> None:
     assert list(chunks([])) == []
     assert list(chunks(["ab", "cd", "ef"], 6)) == [["ab", "cd"], ["ef"]]
@@ -128,9 +125,6 @@ def test_name_kind_names_what_the_code_reader_refuses() -> None:
     assert name_kind("aux.c") == "unsupported_name"
     assert name_kind("src/a.py") is None
     assert name_kind("AGENTS.md") is None
-
-
-# --- tree_entries and filters on real Git ---------------------------------------------------
 
 
 @needs_git
@@ -212,8 +206,6 @@ def test_paths_follow_dash_dash_and_revisions_are_never_options(
         integration(git, UNUSED, "HEAD~1")
     assert len(calls) == 1
 
-
-# --- every reader refuses unterminated or unknown output ------------------------------------
 
 TREE = f"100644 blob {A}      12\tf.txt\0"
 
@@ -378,9 +370,6 @@ def test_an_empty_range_has_no_paths_and_asks_for_nothing_more(
     assert len(calls) == 1
 
 
-# --- a commit's filters when Git refuses --source (before 2.40), on scripted output ---------
-
-
 def test_a_refused_source_reads_the_commit_through_one_temporary_index(
     monkeypatch: pytest.MonkeyPatch, git: CodeGit
 ) -> None:
@@ -452,8 +441,6 @@ def test_an_answered_range_runs_no_read_tree(monkeypatch: pytest.MonkeyPatch, gi
     ]
     assert calls[-1][0][1] == f"--source={B}"
 
-
-# --- a commit's filters through a temporary index, on real Git ------------------------------
 
 # Commit H's answers in `_attribute_matrix`: `--source` (Git 2.40 and later) and the temporary
 # index both give exactly these.
@@ -599,9 +586,6 @@ def test_a_temporary_index_runs_no_fsmonitor_hook(tmp_path: Path) -> None:
     assert marker.exists()
 
 
-# --- the kind order, on scripted output -----------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("options", "kind"),
     [
@@ -635,9 +619,6 @@ def test_a_status_letter_gives_the_change(monkeypatch: pytest.MonkeyPatch, git: 
     for status, change in (("A", "added"), ("M", "modified"), ("D", "deleted")):
         found, _ = _range(monkeypatch, git, raw=_raw(status=status))
         assert found == (("f.txt", change, "text"),)
-
-
-# --- each kind from a real commit pair ------------------------------------------------------
 
 
 @needs_git
@@ -759,9 +740,6 @@ def test_a_range_caps_its_paths_at_500(tmp_path: Path) -> None:
     assert (len(found), more) == (500, True)
     assert found[0].path == "f000.txt"
     assert "zz.txt" not in {entry.path for entry in found}
-
-
-# --- integration ----------------------------------------------------------------------------
 
 
 def _folder_with_history(tmp_path: Path) -> tuple[CodeGit, Path, str]:
@@ -1056,9 +1034,6 @@ def test_integration_against_a_base_without_merge_base_lists_paths_from_the_base
     assert (result.target_branch, result.merge_base) == ("origin/main", None)
     assert [c[0][0] for c in calls] == ["merge-base", "rev-list", "log", "diff"]
     assert A in calls[-1][0] and B in calls[-1][0]
-
-
-# --- integration on scripted output ---------------------------------------------------------
 
 
 def _integration_script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> None:

@@ -23,7 +23,6 @@ import { type Server, type StartOptions, startServer } from "../../server";
 import { navigateSidebar, newSidebarSession } from "../../sidebar-navigation";
 
 const NOTES = "tests/fixtures/claude/slow-tool-permission.jsonl";
-/** One entry of what waits; the page's suggestions are entries too. */
 const WAITING = ".dqueue-entry:not([data-idea])";
 const NOTHING = "Nothing needs you right now.";
 

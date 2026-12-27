@@ -105,7 +105,6 @@ function fakeVaultApi(overrides: Partial<VaultApi> = {}): VaultApi {
   };
 }
 
-/** Renders the app over a vault-backed chat and opens its one live session. */
 async function openChat(
   options: {
     shell?: ReturnType<typeof fakeShellApi>;

@@ -73,9 +73,9 @@ test("edit mode starts from text, gates Save changes, and saves the typed value"
   expect(textarea.value).toBe("original");
   expect(textarea.rows).toBe(18);
   expect(textarea.getAttribute("spellcheck")).toBe("false");
-  expect(button("Save changes").disabled).toBe(true); // unchanged
+  expect(button("Save changes").disabled).toBe(true);
   fireEvent.change(textarea, { target: { value: "   " } });
-  expect(button("Save changes").disabled).toBe(true); // blank
+  expect(button("Save changes").disabled).toBe(true);
   fireEvent.change(textarea, { target: { value: "edited text" } });
   expect(button("Save changes").disabled).toBe(false);
   fireEvent.click(button("Save changes"));

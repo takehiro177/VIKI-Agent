@@ -196,7 +196,7 @@ def test_a_source_that_finds_nothing_and_no_record_stores_reads_back_and_records
     monkeypatch.setattr(winproc, "run", keychain)
     caplog.set_level(logging.DEBUG)
     source = protection._keychain_source(tmp_path, platform)
-    assert protection._keyring == "unchecked"  # nothing is read before first use
+    assert protection._keyring == "unchecked"
     assert keychain.calls == []
 
     key = source()
@@ -229,7 +229,7 @@ def test_a_source_reads_an_existing_key_without_storing_and_records_its_id(
     assert protection._keychain_source(tmp_path, platform)() == _KEY
     assert len(keychain.calls) == 1
     assert _record(tmp_path).read_text(encoding="ascii") == _KEY_ID
-    assert protection._keychain_source(tmp_path, platform)() == _KEY  # the record matches
+    assert protection._keychain_source(tmp_path, platform)() == _KEY
 
 
 def test_a_new_record_and_its_directory_are_synced_before_the_key_is_returned(
@@ -286,7 +286,7 @@ def test_a_record_that_is_a_directory_or_a_link_fails_closed(
     with pytest.raises(ProtectionError):
         protection._keychain_source(tmp_path, "linux")()
     assert protection._keyring == "unavailable"
-    assert [argv[1] for argv in keychain.calls] == ["lookup"]  # no store
+    assert [argv[1] for argv in keychain.calls] == ["lookup"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="FIFOs need os.mkfifo")
@@ -374,7 +374,7 @@ def test_a_record_that_cannot_be_statted_fails_closed(
     with pytest.raises(ProtectionError):
         protection._keychain_source(tmp_path, "linux")()
     assert protection._keyring == "unavailable"
-    assert [argv[1] for argv in keychain.calls] == ["lookup"]  # no store
+    assert [argv[1] for argv in keychain.calls] == ["lookup"]
     assert keychain.item == _HEX
 
 
@@ -391,7 +391,7 @@ def test_a_dangling_link_record_with_a_locked_keychain_fails_closed(
 
     with pytest.raises(ProtectionError):
         protection._keychain_source(tmp_path, "linux")()
-    assert [argv[1] for argv in keychain.calls] == ["lookup"]  # no store
+    assert [argv[1] for argv in keychain.calls] == ["lookup"]
 
 
 @pytest.mark.parametrize("record_text", ["0" * 16, _KEY_ID + "\n"], ids=["differs", "longer"])

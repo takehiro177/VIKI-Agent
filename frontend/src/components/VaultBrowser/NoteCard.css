@@ -97,7 +97,6 @@
   -webkit-line-clamp: 2;
 }
 
-/* Status, date and tags share one wrapping line under the summary. */
 .note-card-facts {
   display: flex;
   flex-wrap: wrap;
@@ -187,7 +186,6 @@
   transform: translateY(-1px);
 }
 
-/* A list row highlights instead of lifting. */
 .note-card-compact:hover {
   transform: none;
 }

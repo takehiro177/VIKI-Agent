@@ -48,7 +48,6 @@ function definitionsIn(rel: string, text: string): string[] {
   return [...source.matchAll(pattern)].map((m) => m[1] as string);
 }
 
-/** Names a stylesheet reads through `var(...)`. */
 function usesIn(css: string): string[] {
   return [...stripComments(css).matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1] as string);
 }

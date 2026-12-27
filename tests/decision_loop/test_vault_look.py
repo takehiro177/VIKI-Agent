@@ -252,7 +252,6 @@ def test_the_reader_keeps_one_memory_map_per_workspace(rig: Rig) -> None:
     first["memory-1"] = Seen(1.0, 2, HASH, True, ())
     assert other == {}
 
-    # A new reader starts cold: the map is not stored anywhere else.
     rig.reader().read(WORKSPACE, SCAN, True)
     assert rig.seen_maps[-1] == {}
 
@@ -317,6 +316,6 @@ def test_the_read_writes_nothing(rig: Rig, tmp_path: Path, monkeypatch: pytest.M
 
     looks = [look_reader.read(WORKSPACE, scan, memory) for memory in (False, True)]
 
-    assert (looks[0].drift, looks[1].drift) == (None, (memory_id,))  # the record was read
+    assert (looks[0].drift, looks[1].drift) == (None, (memory_id,))
     assert (digest(), tree(), sorted(p.name for p in rig.data.iterdir())) == before
     assert not rig.recovery.root.exists()

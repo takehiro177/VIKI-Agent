@@ -31,9 +31,6 @@ def test_default_modes_match_vt_power_on_state() -> None:
     assert Modes().alt_since is None
 
 
-# ---- OSC 0/2: title -----------------------------------------------------------------------
-
-
 def test_title_from_osc_0_and_osc_2() -> None:
     scanner = OutputScanner()
     assert scanner.feed(b"\x1b]0;first\x07", 0).title == "first"
@@ -49,10 +46,7 @@ def test_scan_fields_are_scoped_to_this_feed_call_not_cumulative() -> None:
     scanner = OutputScanner()
     assert scanner.feed(b"\x1b]0;first\x07", 0).title == "first"
     second = scanner.feed(b"plain text, no title here", 11)
-    assert second.title is None  # no new title in this call, even though one was set earlier
-
-
-# ---- OSC 7501: status and probe -----------------------------------------------------------
+    assert second.title is None
 
 
 def test_status_bodies_collected_in_order_excluding_probes() -> None:
@@ -72,9 +66,6 @@ def test_the_apps_own_probe_answer_echoed_back_is_neither_a_probe_nor_a_report()
     scan = OutputScanner().feed(PROBE_REPLY, 0)
     assert scan.probe is False
     assert scan.status == ()
-
-
-# ---- OSC 133: shell integration marks ------------------------------------------------------
 
 
 def test_prompt_mark_osc_133_a() -> None:
@@ -110,9 +101,6 @@ def test_command_done_osc_133_d_needs_a_numeric_code() -> None:
     assert scanner.feed(b"\x1b]133;D;0\x07\x1b]133;D;130\x07", 20).command_done == 130
 
 
-# ---- bells ---------------------------------------------------------------------------------
-
-
 def test_bell_inside_osc_or_dcs_is_not_counted() -> None:
     scan = OutputScanner().feed(
         b"\x07"  # ground-state bell: counted
@@ -125,9 +113,6 @@ def test_bell_inside_osc_or_dcs_is_not_counted() -> None:
     assert scan.title == "t"
 
 
-# ---- RIS -------------------------------------------------------------------------------------
-
-
 def test_ris_resets_modes_and_flags_itself() -> None:
     scanner = OutputScanner()
     scanner.feed(b"\x1b[?1004;2004;1049h\x1b=", 0)
@@ -137,9 +122,6 @@ def test_ris_resets_modes_and_flags_itself() -> None:
     scan = scanner.feed(b"\x1bc", 20)
     assert scan.ris is True
     assert scanner.modes() == Modes()
-
-
-# ---- DECSET/DECRST modes ---------------------------------------------------------------------
 
 
 def test_decset_and_decrst_toggle_simple_modes() -> None:
@@ -196,9 +178,6 @@ def test_only_the_first_32_codes_of_one_decset_are_applied() -> None:
     assert scanner.modes() == Modes(mode_1004=True)
 
 
-# ---- numeric fields: a few digits at most ------------------------------------------------------
-
-
 def test_a_numeric_field_of_more_than_nine_digits_is_ignored() -> None:
     scanner = OutputScanner()
     assert scanner.feed(b"\x1b]133;D;123456789\x07", 0).command_done == 123456789
@@ -219,9 +198,6 @@ def test_a_4301_digit_field_neither_raises_nor_changes_state_at_any_split(data: 
     assert (_found(scan), modes) == (_found(Scan()), Modes())
 
 
-# ---- fixup -------------------------------------------------------------------------------------
-
-
 def test_fixup_of_default_modes() -> None:
     assert fixup(Modes()) == (
         b"\x1b[?7;25h\x1b[?1;1000;1002;1003;1004;1006;1015;1016;2004l\x1b>\x1b[?2026l"
@@ -233,9 +209,6 @@ def test_fixup_with_alt_and_keypad_on() -> None:
     assert fixup(modes) == (
         b"\x1b[?7;25;1004;2004h\x1b[?1;1000;1002;1003;1006;1015;1016l\x1b[?1049h\x1b=\x1b[?2026l"
     )
-
-
-# ---- an oversized sequence is ignored, not grown or mis-parsed forever --------------------------
 
 
 def test_an_oversized_osc_is_ignored_but_later_bytes_resume_normally() -> None:
@@ -302,9 +275,6 @@ def test_a_skipped_sequence_whose_st_is_split_ends_at_that_st(intro: bytes) -> N
     assert scanner.modes().alt is True
 
 
-# ---- any ESC but ST ends an OSC or a string ---------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "head",
     [
@@ -318,9 +288,6 @@ def test_a_string_cut_short_by_a_csi_ends_there(head: bytes) -> None:
     data = head + b"\x1b]0;after\x07\x1b]7501;state=working\x07"
     scan, _modes = _split_free(data)
     assert (scan.title, scan.status, scan.bells) == ("after", ("state=working",), 0)
-
-
-# ---- boundary: the end of what has been fully parsed ------------------------------------------
 
 
 def test_boundary_is_the_chunk_end_or_the_start_of_a_held_sequence() -> None:
@@ -350,9 +317,6 @@ def test_boundary_stays_at_a_skipped_sequences_start_until_it_ends() -> None:
     assert scanner.feed(b"\x07z", len(head) + 100).boundary == len(head) + 102
 
 
-# ---- 200 KB of random bytes must never raise ---------------------------------------------------
-
-
 def test_two_hundred_kib_of_random_bytes_never_raises() -> None:
     rng = random.Random(20261128)
     data = bytes(rng.randrange(256) for _ in range(200_000))
@@ -363,9 +327,6 @@ def test_two_hundred_kib_of_random_bytes_never_raises() -> None:
         scanner.feed(data[pos : pos + size], pos)
         pos += size
     scanner.modes()
-
-
-# ---- work: linear in the bytes fed, and one `Modes` per feed at most ----------------------------
 
 
 class _CountingPattern:
@@ -433,7 +394,7 @@ def test_regex_work_stays_linear_in_16_byte_chunks(
     data = _repeat(unit, 1 << 17)
     scanned = _count_scanned(monkeypatch)
     _feed_in_chunks(OutputScanner(), data, 16)
-    assert scanned[0] <= 3 * len(data)  # a held sequence is rescanned once, not on every chunk
+    assert scanned[0] <= 3 * len(data)
 
 
 @pytest.mark.parametrize(
@@ -476,8 +437,6 @@ def test_one_megabyte_of_sgr_colour_codes_is_scanned_once_and_changes_nothing(
     assert scan == Scan(boundary=data.rindex(b"\x1b"))
     assert scanner.modes() == Modes()
 
-
-# ---- every sequence survives being split at any byte boundary ----------------------------------
 
 # One stream exercising every feature at once: a title, a status body, a probe body, a ground
 # bell, a bell swallowed by a DCS string, DECSET/DECRST toggles, a keypad switch, entering the

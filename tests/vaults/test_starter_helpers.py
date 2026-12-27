@@ -15,8 +15,6 @@ import pytest
 
 from viki_agent.vaults import starter
 
-# --- file classification --------------------------------------------------------------------
-
 
 def test_owner_files_are_exactly_section_4s_seven_targets() -> None:
     assert (
@@ -56,9 +54,6 @@ def test_markers_and_filenames_are_the_named_literals() -> None:
     assert starter.PERSONA_CLOSE == "<!-- /viki:persona -->"
 
 
-# --- History ----------------------------------------------------------------------------------
-
-
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -78,12 +73,9 @@ def test_history_shipped_text_at_and_targets() -> None:
     assert history.text_at(1, "AGENTS.md") == a1
     assert history.text_at(2, "AGENTS.md") == a2  # last sha of the version's tuple
     assert history.text_at(1, "CLAUDE.md") == b1
-    assert history.text_at(2, "CLAUDE.md") is None  # version 2 never touched it
-    assert history.text_at(3, "AGENTS.md") is None  # no such version
+    assert history.text_at(2, "CLAUDE.md") is None
+    assert history.text_at(3, "AGENTS.md") is None
     assert history.targets() == {"AGENTS.md", "CLAUDE.md"}
-
-
-# --- load_history: the happy path -------------------------------------------------------------
 
 
 def test_load_history_parses_a_well_formed_file(tmp_path: Path) -> None:
@@ -98,9 +90,6 @@ def test_load_history_parses_a_well_formed_file(tmp_path: Path) -> None:
     history = starter.load_history(path)
     assert history.texts == {_sha(text): text}
     assert history.versions == {1: {"x.md": (_sha(text),)}}
-
-
-# --- load_history: refusals ------------------------------------------------------------------
 
 
 def _write_history(tmp_path: Path, payload: object, name: str = "h.json") -> Path:
@@ -204,9 +193,6 @@ def test_load_history_rejects_other_malformed_shapes(tmp_path: Path, payload: ob
         starter.load_history(path)
 
 
-# --- normal_text --------------------------------------------------------------------------
-
-
 def test_normal_text_decodes_strict_utf8() -> None:
     assert starter.normal_text(b"plain text") == "plain text"
 
@@ -223,9 +209,6 @@ def test_normal_text_returns_none_on_invalid_utf8() -> None:
     assert starter.normal_text(b"\xff\xfe\x00\x01") is None
 
 
-# --- text_sha / fill_vault_id ---------------------------------------------------------------
-
-
 def test_text_sha_is_sha256_hex_of_utf8_bytes() -> None:
     assert starter.text_sha("abc") == hashlib.sha256(b"abc").hexdigest()
 
@@ -235,9 +218,6 @@ def test_fill_vault_id_replaces_only_that_token() -> None:
     assert starter.fill_vault_id(text, "V-1") == (
         "id=V-1 name={{viki.assistant_name}} id again=V-1"
     )
-
-
-# --- persona_split / rules_of / splice -----------------------------------------------------
 
 
 def _persona_text(
@@ -318,9 +298,6 @@ def test_splice_returns_none_without_a_valid_marker_pair_in_the_template() -> No
     assert starter.splice("no markers here", [starter.PERSONA_OPEN, starter.PERSONA_CLOSE]) is None
 
 
-# --- record_version -------------------------------------------------------------------------
-
-
 def test_record_version_reads_the_frontmatter_field() -> None:
     text = "---\nstarter_version: 7\nother: 1\n---\nbody"
     assert starter.record_version(text) == 7
@@ -351,9 +328,9 @@ def test_record_version_none_when_closing_dashes_is_past_40_lines() -> None:
 
 
 def test_record_version_none_on_a_malformed_version_line() -> None:
-    assert starter.record_version("---\nstarter_version:7\n---\n") is None  # missing space
-    assert starter.record_version("---\nstarter_version: 07\n---\n") is None  # leading zero
-    assert starter.record_version("---\nstarter_version: abc\n---\n") is None  # not a number
+    assert starter.record_version("---\nstarter_version:7\n---\n") is None
+    assert starter.record_version("---\nstarter_version: 07\n---\n") is None
+    assert starter.record_version("---\nstarter_version: abc\n---\n") is None
     assert starter.record_version("---\nno version field here\n---\n") is None
 
 

@@ -124,9 +124,6 @@ async def refused(code: str, call: Awaitable[object]) -> None:
     assert caught.value.code == code
 
 
-# ---- the owner's acts ---------------------------------------------------------------------------
-
-
 async def test_turn_on_runs_through_saved_act_and_answers_the_page(
     rig: Rig, acts: list[str], installs: list[tuple[str, ...]]
 ) -> None:
@@ -265,9 +262,6 @@ async def test_a_saved_act_on_a_built_in_name_is_refused(rig: Rig, acts: list[st
     assert acts == []
 
 
-# ---- an act on an offer -------------------------------------------------------------------------
-
-
 def offer(rig: Rig, shape: Shape = PLAN) -> OfferRecord:
     offers_kit.seed(rig.state, *offers_kit.ready(shape))
     found = rig.engine.saved_offers.offer(SCOPE, offers_kit.NOW)
@@ -352,9 +346,6 @@ async def test_delete_all_keeps_saved_actions_and_open_offers(rig: Rig) -> None:
     assert offers_before[0]["id"] == found.proposal_id
 
 
-# ---- the decision inbox -------------------------------------------------------------------------
-
-
 async def test_inbox_lists_the_offers_after_the_change_proposals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -397,9 +388,6 @@ async def test_inbox_lists_the_offers_after_the_change_proposals(
         )
     assert acted.status_code == 200
     assert acted.json()["proposal"]["state"] == "approved"
-
-
-# ---- the page -----------------------------------------------------------------------------------
 
 
 def shadow_episode(n: int, name: str, key: str, minutes: int) -> dict[str, Any]:

@@ -277,7 +277,7 @@ def test_capture_logs_the_fixture_sonnet_totals_of_the_sessions_with_a_transcrip
     assert sessions == [
         (chat, bot["workspace_id"], bot["bot_id"], bot["profile_id"], "main", None, _MTIME_NS)
     ]
-    assert sleeps == []  # one write transaction waits nothing
+    assert sleeps == []
 
 
 def test_unchanged_transcripts_are_not_opened_and_repeats_add_nothing(
@@ -920,8 +920,7 @@ def test_a_capture_past_the_lock_timeout_names_present_sessions_and_counts_all_p
         assert parked.wait(10)
         try:
             assert usage.capture(workspace_id) == Capture(frozenset({chat}), 2, 0)
-            assert opened == [projects / f"{chat}.jsonl"]  # the waiting capture read nothing
-            # Each capture took its paths from one snapshot of the roots.
+            assert opened == [projects / f"{chat}.jsonl"]
             assert (roots.snapshots, roots.alone) == (2, [])
             with service.store._connection() as connection:
                 assert connection.execute(

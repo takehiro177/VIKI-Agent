@@ -70,8 +70,6 @@ function openToggle(percent: number): void {
   fireEvent.click(screen.getByRole("button", { name: `Context window: ${percent}% used` }));
 }
 
-// --- opens and fetches once ---
-
 test("closed by default; opening fetches the report exactly once", () => {
   const { get } = pendingApi();
   render(<ContextMeter percent={42} sessionId={SESSION} api={{ get }} onOpenPage={vi.fn()} />);
@@ -82,7 +80,7 @@ test("closed by default; opening fetches the report exactly once", () => {
 
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  screen.getByRole("dialog"); // throws if absent
+  screen.getByRole("dialog");
   expect(get).toHaveBeenCalledTimes(1);
   expect(get).toHaveBeenCalledWith(SESSION, expect.anything());
 });
@@ -155,8 +153,6 @@ test("a session change while open aborts the old request and fetches the new ses
   expect(get).toHaveBeenCalledTimes(2);
   expect(get).toHaveBeenLastCalledWith(OTHER_SESSION, expect.anything());
 });
-
-// --- content ---
 
 test("shows a reading message before the report resolves", () => {
   const pending = deferred<ContextReport>();
@@ -316,8 +312,6 @@ test("auto-compact: enabled with no threshold reads not reported, not off, and o
   expect(container.querySelector(".context-bar-mark")).toBeNull();
 });
 
-// --- each error ---
-
 test.each([
   [409, "Claude Code is not running for this chat."],
   [404, "This chat is not open."],
@@ -335,8 +329,6 @@ test("a non-ContextApiError rejection also reads as unavailable", async () => {
   openToggle(5);
   await screen.findByText("Could not read the context.");
 });
-
-// --- Escape and focus ---
 
 test("Escape closes the popover and returns focus to the toggle", () => {
   const { get } = pendingApi();
@@ -387,8 +379,6 @@ test("Escape reaches only the popover: a bubble-phase window listener (e.g. App'
   }
 });
 
-// --- outside click ---
-
 test("a pointerdown outside the popover closes it", () => {
   const { get } = pendingApi();
   render(
@@ -420,8 +410,6 @@ test("Tab while focus is inside the popover closes it", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-// --- Open ---
-
 test("Open Context & loadout calls onOpenPage and closes, even while still loading", () => {
   const { get } = pendingApi();
   const onOpenPage = vi.fn();
@@ -431,8 +419,6 @@ test("Open Context & loadout calls onOpenPage and closes, even while still loadi
   expect(onOpenPage).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
-
-// --- the ring ---
 
 test("without an api the ring is a labelled image, not a button, and reads nothing", () => {
   const get = vi.fn();

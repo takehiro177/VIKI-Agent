@@ -60,10 +60,8 @@ import linux_results
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = REPO / "scripts" / "linux"  # the image build context
 OUT = REPO / ".linux-check"
-# run_suite gives a suite 90 minutes, then removes its container and returns None.
 SUITE_LIMIT_S = 90 * 60
 SUITE_LIMIT_MIN = SUITE_LIMIT_S // 60
-# Each suite of scripts/linux/run.sh and the Dockerfile target whose image runs it.
 SUITE_TARGET = {
     "check": "main",
     "e2e": "main",
@@ -417,7 +415,7 @@ def _default_base() -> str:
         try:
             git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
         except RunnerError:
-            continue  # not there
+            continue
         return ref
     raise RunnerError(f"neither {' nor '.join(DEFAULT_BASES)} exists here: pass --base REF")
 

@@ -130,8 +130,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// --- null guards ----------------------------------------------------------------------------
-
 test("renders nothing before a sources env is published", () => {
   const { container } = render(
     <SourcesStrip turn={turn([toolsBlock(readRow("r1", "a.md"))])} sessionId={SID} />,
@@ -169,8 +167,6 @@ test("renders nothing when there is nothing to show", () => {
   const { container } = render(<SourcesStrip turn={turn([textBlock("hello")])} sessionId={SID} />);
   expect(container.firstChild).toBeNull();
 });
-
-// --- chips ------------------------------------------------------------------------------------
 
 test("shows the Read label and a chip for a vault note read", () => {
   publishSourcesEnv(fakeEnv({ inVault: () => true }));
@@ -270,8 +266,6 @@ test("resets the source disclosure when the turn or session changes", () => {
   expect(screen.getAllByRole("button", { name: /^Read note / })).toHaveLength(8);
 });
 
-// --- the vault badge ----------------------------------------------------------------------------
-
 test("shows the No vault sources badge alongside a non-note chip", () => {
   publishSourcesEnv(fakeEnv({ inVault: () => true }));
   render(
@@ -303,8 +297,6 @@ test("shows no badge outside a vault", () => {
   expect(screen.getByRole("button", { name: "Save as note" })).toBeTruthy();
 });
 
-// --- the Save as note button: when it shows -------------------------------------------------
-
 test("shows Save as note when available and the reply has words", () => {
   const { saveAsNote } = saveSpy();
   publishSourcesEnv(fakeEnv({ saveAsNote }));
@@ -324,8 +316,6 @@ test("hides Save as note when the reply has no words", () => {
   render(<SourcesStrip turn={turn([toolsBlock(readRow("r1", "a.md"))])} sessionId={SID} />);
   expect(screen.queryByRole("button", { name: "Save as note" })).toBeNull();
 });
-
-// --- the Save as note button: click flow ----------------------------------------------------
 
 test("click shows Preparing… and aria-busy, then clears on opened", async () => {
   const { saveAsNote, calls, pending } = saveSpy();

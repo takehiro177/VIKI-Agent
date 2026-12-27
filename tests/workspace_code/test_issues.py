@@ -158,9 +158,6 @@ def _refuses(code: str, call: Any, *args: Any) -> None:
     assert caught.value.code == code
 
 
-# --- the reader --------------------------------------------------------------------------------
-
-
 def test_a_list_runs_gh_read_only_in_the_folder_with_its_own_sign_in(tmp_path: Path) -> None:
     setup = _setup(tmp_path, done=Done(stdout=json.dumps([_item(7), _item(3)])))
     found = setup.reader.open_issues(setup.rig.workspace_id, None)
@@ -359,7 +356,7 @@ def test_a_renamed_or_moved_repository_keeps_its_issues(tmp_path: Path) -> None:
     setup = _setup(tmp_path, done=Done(stdout=json.dumps([_item(5, url=f"{moved}/5")])))
     [issue] = setup.reader.open_issues(setup.rig.workspace_id, None)
     assert (issue.number, issue.url) == (5, f"{moved}/5")
-    assert setup.run.calls[0]["argv"][4] == REPO  # asked about the remote's own name
+    assert setup.run.calls[0]["argv"][4] == REPO
     setup.run.done = Done(stdout=json.dumps(_item(5, body="x", url=f"{moved}/5")))
     assert setup.reader.issue(setup.rig.workspace_id, None, 5).url == f"{moved}/5"
 
@@ -404,7 +401,7 @@ def test_without_gh_nothing_runs(tmp_path: Path) -> None:
 def test_exit_4_is_signed_out_and_no_sign_in_is_attempted(tmp_path: Path) -> None:
     setup = _setup(tmp_path, done=Done(returncode=4, stdout="", stderr=STDERR))
     _refuses("gh_signed_out", setup.reader.open_issues, setup.rig.workspace_id, None)
-    assert len(setup.run.calls) == 1  # one run, no retry, no `gh auth`
+    assert len(setup.run.calls) == 1
     assert "auth" not in setup.run.calls[0]["argv"]
 
 
@@ -699,9 +696,6 @@ def test_at_most_two_reads_run_at_once(tmp_path: Path) -> None:
     assert len(setup.run.calls) == MAX_GH_RUNS
     setup.run.gate = None
     assert setup.reader.open_issues(setup.rig.workspace_id, None) == ()
-
-
-# --- the route ---------------------------------------------------------------------------------
 
 
 def _app(reader: IssueReader) -> Starlette:

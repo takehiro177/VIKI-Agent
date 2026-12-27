@@ -131,7 +131,6 @@ function setup(speakWhileWriting = true, languages?: readonly string[]) {
       requests[index]?.answer();
       await settled();
     },
-    /** Ends the sentence now sounding. */
     async end() {
       ends.at(-1)?.();
       await settled();

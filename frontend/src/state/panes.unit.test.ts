@@ -98,9 +98,9 @@ test("clearActive nulls the focused group's active tab and is then idempotent", 
 test("closeTab moves active to the tab now at its index, else the one before", () => {
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
-  l = openTab(l, "c3"); // [c1,c2,c3], active c3
-  l = openTab(l, "c2"); // reactivate the middle tab, order unchanged
-  l = closeTab(l, "c2"); // removes the active middle tab: the one now at its slot (c3) activates
+  l = openTab(l, "c3");
+  l = openTab(l, "c2");
+  l = closeTab(l, "c2");
   let g = groups(l)[0] as PaneGroup;
   expect(g.tabs).toEqual(["c1", "c3"]);
   expect(g.active).toBe("c3");
@@ -115,12 +115,12 @@ test("closeTab removing a focused group's last tab hands focus to the group befo
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
   const g1 = (groups(l)[0] as PaneGroup).id;
-  l = moveTab(l, "c2", { group: g1, zone: "right" }); // left:[c1], right:[c2] (new group last); focus -> right
+  l = moveTab(l, "c2", { group: g1, zone: "right" });
   const [left, right] = groups(l) as [PaneGroup, PaneGroup];
   expect(left.id).toBe(g1);
   expect(l.focused).toBe(right.id);
 
-  l = closeTab(l, "c2"); // empties and removes the focused (second) group
+  l = closeTab(l, "c2");
   expect(groups(l)).toHaveLength(1);
   expect((groups(l)[0] as PaneGroup).id).toBe(g1);
   expect(l.focused).toBe(g1);
@@ -130,12 +130,12 @@ test("closeTab hands focus to the new first group when the vanishing one led the
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
   const g1 = (groups(l)[0] as PaneGroup).id;
-  l = moveTab(l, "c2", { group: g1, zone: "left" }); // new group first, g1 second; focus -> new group
+  l = moveTab(l, "c2", { group: g1, zone: "left" });
   const [first, second] = groups(l) as [PaneGroup, PaneGroup];
   expect(second.id).toBe(g1);
   expect(l.focused).toBe(first.id);
 
-  l = closeTab(l, "c2"); // empties and removes the focused (first) group
+  l = closeTab(l, "c2");
   expect(groups(l)).toHaveLength(1);
   expect(l.focused).toBe(g1);
 });
@@ -158,7 +158,7 @@ test("closeTab on an unknown tab is a no-op", () => {
 test("moveTab center within the same group reorders before the given tab", () => {
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
-  l = openTab(l, "c3"); // [c1,c2,c3]
+  l = openTab(l, "c3");
   const gid = (groups(l)[0] as PaneGroup).id;
   l = moveTab(l, "c3", { group: gid, zone: "center", before: "c1" });
   const g = groups(l)[0] as PaneGroup;
@@ -170,7 +170,7 @@ test("moveTab center within the same group reorders before the given tab", () =>
 test("moveTab center with no before moves to the end of its pin class", () => {
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
-  l = openTab(l, "c3"); // [c1,c2,c3]
+  l = openTab(l, "c3");
   const gid = (groups(l)[0] as PaneGroup).id;
   l = pinTab(l, "c1", true); // pinned: [c1]; tabs stay [c1,c2,c3]
   l = moveTab(l, "c2", { group: gid, zone: "center" }); // unpinned, no before: end of the unpinned class
@@ -181,7 +181,7 @@ test("moveTab center across groups empties and removes the source group, landing
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
   const g1 = (groups(l)[0] as PaneGroup).id;
-  l = moveTab(l, "c2", { group: g1, zone: "right" }); // left:[c1] (g1), right:[c2]
+  l = moveTab(l, "c2", { group: g1, zone: "right" });
   const [, right] = groups(l) as [PaneGroup, PaneGroup];
 
   l = moveTab(l, "c1", { group: right.id, zone: "center" }); // g1's only tab leaves
@@ -235,14 +235,14 @@ test("moveTab edge refuses a split that would exceed MAX_PANES groups", () => {
   let l = singlePane();
   l = openTab(l, "c1");
   l = openTab(l, "c2");
-  l = moveTab(l, "c2", { group: (groups(l)[0] as PaneGroup).id, zone: "right" }); // 2 groups
+  l = moveTab(l, "c2", { group: (groups(l)[0] as PaneGroup).id, zone: "right" });
   l = openTab(l, "c3");
-  l = moveTab(l, "c3", { group: l.focused, zone: "right" }); // 3 groups
+  l = moveTab(l, "c3", { group: l.focused, zone: "right" });
   l = openTab(l, "c4");
   l = moveTab(l, "c4", { group: l.focused, zone: "right" }); // 4 groups == MAX_PANES
   expect(groups(l)).toHaveLength(MAX_PANES);
 
-  l = openTab(l, "c5"); // appended into the focused group, which now holds 2 tabs
+  l = openTab(l, "c5");
   const before = l;
   const refused = moveTab(l, "c5", { group: l.focused, zone: "right" }); // would make a 5th group
   expect(refused).toBe(before);
@@ -311,14 +311,14 @@ test("retainTabs keeps one empty group when nothing survives anywhere", () => {
 test("pinTab pins and unpins a tab, sorting each group's tabs pinned-first (stable)", () => {
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
-  l = openTab(l, "c3"); // [c1,c2,c3]
+  l = openTab(l, "c3");
   l = pinTab(l, "c3", true);
   expect((groups(l)[0] as PaneGroup).tabs).toEqual(["c3", "c1", "c2"]);
   expect(l.pinned).toEqual(["c3"]);
 
   l = pinTab(l, "c3", false);
   expect(l.pinned).toEqual([]);
-  expect((groups(l)[0] as PaneGroup).tabs).toEqual(["c3", "c1", "c2"]); // order sticks, now unpinned
+  expect((groups(l)[0] as PaneGroup).tabs).toEqual(["c3", "c1", "c2"]);
 
   l = pinTab(l, "c1", true);
   expect(l.pinned).toEqual(["c1"]);
@@ -335,10 +335,10 @@ test("resize updates a split's sizes; wrong length, non-finite or non-positive n
   const resized = resize(l, splitId, [0.3, 0.7]);
   expect((resized.root as PaneSplit).sizes).toEqual([0.3, 0.7]);
 
-  expect(resize(l, splitId, [0.3])).toBe(l); // wrong length
-  expect(resize(l, splitId, [0.3, Number.NaN])).toBe(l); // non-finite
-  expect(resize(l, splitId, [0.3, 0])).toBe(l); // non-positive
-  expect(resize(l, "unknown", [0.5, 0.5])).toBe(l); // unknown split id
+  expect(resize(l, splitId, [0.3])).toBe(l);
+  expect(resize(l, splitId, [0.3, Number.NaN])).toBe(l);
+  expect(resize(l, splitId, [0.3, 0])).toBe(l);
+  expect(resize(l, "unknown", [0.5, 0.5])).toBe(l);
 });
 
 test("minSize: a group is PANE_MIN; a row sums width and maxes height; a column the reverse", () => {
@@ -369,7 +369,7 @@ test("openTab over MAX_TABS evicts the first tab that is neither pinned nor any 
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
   const a = (groups(l)[0] as PaneGroup).id;
-  l = moveTab(l, "c2", { group: a, zone: "right" }); // A:[c1] active c1, B:[c2] active c2, focus -> B
+  l = moveTab(l, "c2", { group: a, zone: "right" });
   for (let i = 3; i <= MAX_TABS; i += 1) l = openTab(l, `c${i}`); // B grows to [c2..c64]
   l = pinTab(l, "c3", true);
   expect(groups(l).flatMap((g) => g.tabs)).toHaveLength(MAX_TABS); // exactly at the cap: no eviction yet
@@ -390,7 +390,7 @@ test("kindOf: file only for a non-empty group whose every tab is a file tab, els
   expect(kindOf(g(["f64"]))).toBe("file");
   expect(kindOf(g(["f1", "f2", "f64"]))).toBe("file");
   expect(kindOf(g(["f65"]))).toBe("chat"); // out of range: not a file tab id
-  expect(kindOf(g(["f1", "c1"]))).toBe("chat"); // a mixed group is a chat group
+  expect(kindOf(g(["f1", "c1"]))).toBe("chat");
   expect(kindOf(g(["c1", "f1"]))).toBe("chat");
   expect(kindOf(g(["f1", "t1"]))).toBe("chat");
   expect(kindOf(g(["f1", "b1"]))).toBe("chat");
@@ -489,9 +489,9 @@ test("openFile respects MAX_PANES: refuses a split that would exceed it", () => 
   let l = singlePane();
   l = openTab(l, "c1");
   l = openTab(l, "c2");
-  l = moveTab(l, "c2", { group: (groups(l)[0] as PaneGroup).id, zone: "right" }); // 2
+  l = moveTab(l, "c2", { group: (groups(l)[0] as PaneGroup).id, zone: "right" });
   l = openTab(l, "c3");
-  l = moveTab(l, "c3", { group: l.focused, zone: "right" }); // 3
+  l = moveTab(l, "c3", { group: l.focused, zone: "right" });
   l = openTab(l, "c4");
   l = moveTab(l, "c4", { group: l.focused, zone: "right" }); // 4 == MAX_PANES
   expect(groups(l)).toHaveLength(MAX_PANES);
@@ -508,7 +508,7 @@ test("moveTab center onto an empty group is not redirected; the group adopts the
   expect(groups(l)).toHaveLength(2); // the vacated file group survives, empty: the chat anchor
   const adopted = groups(l).find((g) => g.id === g1) as PaneGroup;
   expect(adopted.tabs).toEqual(["f1"]);
-  expect(kindOf(adopted)).toBe("file"); // g1 adopted file kind from its first tab
+  expect(kindOf(adopted)).toBe("file");
   const anchor = groups(l).find((g) => g.id === fileGroupId) as PaneGroup;
   expect(anchor.tabs).toEqual([]);
   expect(l.focusedChat).toBe(fileGroupId);
@@ -516,8 +516,8 @@ test("moveTab center onto an empty group is not redirected; the group adopts the
 
 test("moveTab center of a chat tab onto a file group joins it: the group becomes a mixed chat group", () => {
   let l = openTab(singlePane(), "c1");
-  l = openTab(l, "c2"); // g1 chat: [c1, c2]
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // g1:[c1,c2], file group:[f1] (focused)
+  l = openTab(l, "c2");
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   const fileGroupId = (groups(l).find((g) => kindOf(g) === "file") as PaneGroup).id;
 
   l = moveTab(l, "c2", { group: fileGroupId, zone: "center" });
@@ -531,9 +531,9 @@ test("moveTab center of a chat tab onto a file group joins it: the group becomes
 
 test("moveTab center of a file tab onto a chat group joins it", () => {
   let l = openTab(singlePane(), "c1");
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // g1:[c1], file group:[f1]
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   l = moveTab(l, "f1", { group: "g1", zone: "center" });
-  expect(groups(l).map((g) => g.tabs)).toEqual([["c1", "f1"]]); // the emptied file group is dropped
+  expect(groups(l).map((g) => g.tabs)).toEqual([["c1", "f1"]]);
   expect(l.files.f1).toEqual(FILE_A);
 });
 
@@ -564,9 +564,9 @@ test("splitFile respects MAX_PANES: refuses a split that would exceed it", () =>
   let l = singlePane();
   l = openTab(l, "c1");
   l = openTab(l, "c2");
-  l = moveTab(l, "c2", { group: (groups(l)[0] as PaneGroup).id, zone: "right" }); // 2
+  l = moveTab(l, "c2", { group: (groups(l)[0] as PaneGroup).id, zone: "right" });
   l = openTab(l, "c3");
-  l = moveTab(l, "c3", { group: l.focused, zone: "right" }); // 3
+  l = moveTab(l, "c3", { group: l.focused, zone: "right" });
   l = openFile(l, FILE_A, () => true) as PaneLayout; // 4 == MAX_PANES
   expect(groups(l)).toHaveLength(MAX_PANES);
   const before = l;
@@ -579,20 +579,20 @@ test("closing a file tab prunes its files entry", () => {
   expect(l.files.f1).toEqual(FILE_A);
   l = closeTab(l, "f1");
   expect(l.files.f1).toBeUndefined();
-  expect(groups(l)).toHaveLength(1); // the emptied file group was pruned
+  expect(groups(l)).toHaveLength(1);
 });
 
 test("focusedChat tracks focus across chat groups, surviving a focus move into a file group", () => {
   let l = openTab(singlePane(), "c1");
   const g1 = l.focused;
   l = openTab(l, "c2");
-  l = moveTab(l, "c2", { group: g1, zone: "right" }); // g1:[c1], g2:[c2] (focused)
-  expect(l.focusedChat).toBe(l.focused); // g2
+  l = moveTab(l, "c2", { group: g1, zone: "right" });
+  expect(l.focusedChat).toBe(l.focused);
 
   l = focusGroup(l, g1);
   expect(l.focusedChat).toBe(g1);
 
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // splits off focusedChat (g1)
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   expect(l.focusedChat).toBe(g1); // kept, even though focus moved to the new file group
   expect(kindOf(focusedGroup(l))).toBe("file");
 });
@@ -600,7 +600,7 @@ test("focusedChat tracks focus across chat groups, surviving a focus move into a
 test("closing the only chat tab with one file pane left keeps the chat group, empty", () => {
   let l = openTab(singlePane(), "c1");
   const chatId = l.focused;
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // chat:[c1], file:[f1] (file focused)
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   expect(l.focusedChat).toBe(chatId);
 
   l = closeTab(l, "c1");
@@ -615,7 +615,7 @@ test("closing the only chat tab with one file pane left keeps the chat group, em
 test("closing the only chat tab with two file panes left keeps the chat group, empty", () => {
   let l = openTab(singlePane(), "c1");
   const chatId = l.focused;
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // chat:[c1], fileA:[f1] (focused)
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   l = splitFile(l, "f1", "bottom"); // + fileB: a second view of f1's file
   expect(groups(l)).toHaveLength(3);
 
@@ -631,10 +631,10 @@ test("retainTabs dropping every chat tab while file panes remain keeps exactly o
   let l = openTab(singlePane(), "c1");
   const chat1 = l.focused;
   l = openTab(l, "c2");
-  l = moveTab(l, "c2", { group: chat1, zone: "right" }); // chat1:[c1], chat2:[c2] (focused)
+  l = moveTab(l, "c2", { group: chat1, zone: "right" });
   const chat2 = l.focused;
   expect(l.focusedChat).toBe(chat2);
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // splits a file group off chat2
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   expect(groups(l)).toHaveLength(3);
 
   l = retainTabs(l, ["f1"]); // drops every chat tab; only the file tab survives
@@ -648,7 +648,7 @@ test("retainTabs dropping every chat tab while file panes remain keeps exactly o
 test("moving a lone chat tab out by an edge split leaves no extra empty group behind", () => {
   let l = openTab(singlePane(), "c1");
   const chat1 = l.focused;
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // chat1:[c1], fileGroup:[f1]
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   const fileGroupId = (groups(l).find((g) => kindOf(g) === "file") as PaneGroup).id;
 
   l = moveTab(l, "c1", { group: fileGroupId, zone: "right" }); // chat1 empties; c1 lands in a fresh group
@@ -687,7 +687,7 @@ test("openFile refuses a workspace id or ref that paneFormat's wire format would
   expect(openFile(l, { workspaceId: "w1", ref: "a\u0000b" }, () => true)).toBeNull();
   expect(openFile(l, { workspaceId: "w1", ref: "x".repeat(1025) }, () => true)).toBeNull();
   expect(openFile(l, { workspaceId: "w".repeat(65), ref: "a.md" }, () => true)).toBeNull();
-  expect(openFile(l, { workspaceId: "w1", ref: "a.md" }, () => true)).not.toBeNull(); // valid: sanity check
+  expect(openFile(l, { workspaceId: "w1", ref: "a.md" }, () => true)).not.toBeNull();
 });
 
 test("splitFile refuses a file tab whose stored file fails paneFormat's bounds", () => {
@@ -822,8 +822,6 @@ test("opening the first file at the chat cap evicts the first eligible inactive 
   expect(parseLayout(serializeLayout(next))).toEqual(next);
 });
 
-// -- terminal tabs ------------------------------------------------------------------------------
-
 function terminalId(n: number): string {
   return `11111111-1111-4111-8111-${n.toString(16).padStart(12, "0")}`;
 }
@@ -865,10 +863,10 @@ test("openTerminal reuses the freed tN after its tab closes", () => {
 
 test("openTerminal on a known terminal opens no second tab: it activates the tab and focuses its group", () => {
   let l = openTab(singlePane(), "c1");
-  l = openTerminal(l, terminalId(1)) as PaneLayout; // g1: [c1, t1]
+  l = openTerminal(l, terminalId(1)) as PaneLayout;
   l = openTab(l, "c2"); // t1 is no longer active
   const g1 = l.focused;
-  l = moveTab(l, "c2", { group: g1, zone: "right" }); // c2 in its own group, focused
+  l = moveTab(l, "c2", { group: g1, zone: "right" });
   expect(l.focused).not.toBe(g1);
   const next = openTerminal(l, terminalId(1)) as PaneLayout;
   expect(next.focused).toBe(g1);
@@ -893,7 +891,7 @@ test.each([
 
 test("openTerminal goes to the chat group while a file group has focus", () => {
   let l = openTab(singlePane(), "c1");
-  l = openFile(l, FILE_A, () => true) as PaneLayout; // chat g1, file group focused
+  l = openFile(l, FILE_A, () => true) as PaneLayout;
   const chatGroup = (groups(l).find((g) => kindOf(g) === "chat") as PaneGroup).id;
   expect(kindOf(focusedGroup(l))).toBe("file");
   const next = openTerminal(l, terminalId(1)) as PaneLayout;
@@ -929,9 +927,9 @@ test("terminalOf reads only a layout's own keys, and terminalTabOf finds the tab
 
 test("a terminal tab moved into a chat group stays there, with its terminal", () => {
   let l = openTab(singlePane(), "c1");
-  l = openTerminal(l, terminalId(1)) as PaneLayout; // g1: [c1, t1]
+  l = openTerminal(l, terminalId(1)) as PaneLayout;
   const g1 = l.focused;
-  l = moveTab(l, "c1", { group: g1, zone: "right" }); // g1: [t1], new group: [c1]
+  l = moveTab(l, "c1", { group: g1, zone: "right" });
   const other = groupOf(l, "c1") as PaneGroup;
   l = moveTab(l, "t1", { group: other.id, zone: "center" });
   expect(groupOf(l, "t1")?.id).toBe(other.id);
@@ -997,8 +995,8 @@ test("closing a terminal tab prunes its map entry", () => {
 test("rebindTerminal keeps the tab id and its place, and the layout counts as changed", () => {
   let l = openTab(singlePane(), "c1");
   l = openTerminal(l, terminalId(1)) as PaneLayout;
-  l = openTerminal(l, terminalId(2)) as PaneLayout; // g1: [c1, t1, t2]
-  l = moveTab(l, "t1", { group: l.focused, zone: "right" }); // t1 in its own group
+  l = openTerminal(l, terminalId(2)) as PaneLayout;
+  l = moveTab(l, "t1", { group: l.focused, zone: "right" });
   const before = groupOf(l, "t1") as PaneGroup;
   const next = rebindTerminal(l, "t1", terminalId(3));
   expect(next).not.toBe(l);
@@ -1016,8 +1014,6 @@ test("rebindTerminal is a no-op for an unknown tab, an invalid id, an id held by
   expect(rebindTerminal(l, "t1", terminalId(1))).toBe(l);
 });
 
-// -- mixed groups, file tabs and preview tabs ---------------------------------------------------
-
 const FILE_C = { workspaceId: "w1", ref: "notes/c.md" };
 
 function openAs(
@@ -1032,7 +1028,7 @@ function openAs(
 
 test("openFileTab keep joins the chat group while a file-only group is focused", () => {
   const l = openFile(openTab(singlePane(), "c1"), FILE_A, () => true) as PaneLayout;
-  expect(l.focused).toBe("g2"); // g1:[c1], g2:[f1] focused
+  expect(l.focused).toBe("g2");
   const next = openAs(l, FILE_B, "keep");
   expect(groups(next).map((g) => g.tabs)).toEqual([["c1", "f2"], ["f1"]]);
   expect(groupOf(next, "f2")?.active).toBe("f2");
@@ -1044,14 +1040,14 @@ test("openFileTab keep joins the chat group while a file-only group is focused",
 test("openFileTab finds the file in the target group, then in any other group, and opens no second tab", () => {
   const first = openAs(openTab(singlePane(), "c1"), FILE_A, "keep");
   expect(openAs(first, FILE_A, "keep")).toBe(first); // already active and focused: nothing changes
-  const second = openAs(first, FILE_B, "keep"); // g1:[c1,f1,f2], f2 active
+  const second = openAs(first, FILE_B, "keep");
   const back = openAs(second, FILE_A, "keep");
   expect(groupOf(back, "f1")?.active).toBe("f1");
   expect(Object.keys(back.files)).toEqual(["f1", "f2"]);
 
-  const split = moveTab(back, "f2", { group: "g1", zone: "right" }); // f2 alone in g2, focused
+  const split = moveTab(back, "f2", { group: "g1", zone: "right" });
   const into = openAs(focusGroup(split, "g1"), FILE_B, "keep");
-  expect(into.focused).toBe("g2"); // the tab lives in g2: that group takes focus
+  expect(into.focused).toBe("g2");
   expect(groupOf(into, "f2")?.active).toBe("f2");
   expect(Object.keys(into.files)).toEqual(["f1", "f2"]);
   expect(groups(into).flatMap((g) => g.tabs)).toEqual(["c1", "f1", "f2"]);
@@ -1066,12 +1062,12 @@ test("openFileTab preview appends a preview tab to the chat group", () => {
 });
 
 test("openFileTab preview replaces the group's preview in place, under a new tab id", () => {
-  let l = openAs(openTab(singlePane(), "c1"), FILE_A, "preview"); // [c1, f1*]
-  l = openTab(l, "c2"); // [c1, f1*, c2]
+  let l = openAs(openTab(singlePane(), "c1"), FILE_A, "preview");
+  l = openTab(l, "c2");
   const next = openAs(l, FILE_B, "preview");
-  expect(groups(next)[0]?.tabs).toEqual(["c1", "f2", "c2"]); // f2 takes f1's index
+  expect(groups(next)[0]?.tabs).toEqual(["c1", "f2", "c2"]);
   expect(groups(next)[0]?.active).toBe("f2");
-  expect(next.files).toEqual({ f2: FILE_B }); // f1's entry goes with its tab
+  expect(next.files).toEqual({ f2: FILE_B });
   expect(next.preview).toEqual(["f2"]);
 });
 
@@ -1094,16 +1090,16 @@ test("openFileTab keep of an open preview tab keeps it open: it leaves preview, 
 test("openFileTab keeps one preview per group: two groups hold two", () => {
   let l = openTab(singlePane(), "c1");
   l = openTab(l, "c2");
-  l = moveTab(l, "c2", { group: "g1", zone: "right" }); // g1:[c1], g2:[c2] focused
-  l = openAs(l, FILE_A, "preview"); // g2:[c2, f1*]
-  l = openAs(focusGroup(l, "g1"), FILE_B, "preview"); // g1:[c1, f2*]
+  l = moveTab(l, "c2", { group: "g1", zone: "right" });
+  l = openAs(l, FILE_A, "preview");
+  l = openAs(focusGroup(l, "g1"), FILE_B, "preview");
   expect(groups(l).map((g) => g.tabs)).toEqual([
     ["c1", "f2"],
     ["c2", "f1"],
   ]);
-  expect(l.preview).toEqual(["f2", "f1"]); // tree order
+  expect(l.preview).toEqual(["f2", "f1"]);
 
-  const replaced = openAs(l, FILE_C, "preview"); // g1 is focused: its preview goes
+  const replaced = openAs(l, FILE_C, "preview");
   expect(groups(replaced).map((g) => g.tabs)).toEqual([
     ["c1", "f3"],
     ["c2", "f1"],
@@ -1182,14 +1178,14 @@ test("splitFile's copy is kept, the original stays a preview", () => {
 
 test("canonicalize keeps one eligible preview per group: the first, never a pinned or unknown tab", () => {
   let l = openAs(openTab(singlePane(), "c1"), FILE_A, "keep");
-  l = openAs(l, FILE_B, "keep"); // g1:[c1, f1, f2]
+  l = openAs(l, FILE_B, "keep");
   expect(normalize({ ...l, preview: ["f2", "f1"] }).preview).toEqual(["f1"]);
   expect(normalize({ ...l, preview: ["f2", "f1"], pinned: ["f1"] }).preview).toEqual(["f2"]);
   expect(normalize({ ...l, preview: ["c1", "f9", "constructor"] }).preview).toEqual([]);
 });
 
 test("the last chat tab closed out of a mixed group leaves a file-only group that takes chats and terminals", () => {
-  let l = openAs(openTab(singlePane(), "c1"), FILE_A, "keep"); // g1:[c1, f1]
+  let l = openAs(openTab(singlePane(), "c1"), FILE_A, "keep");
   expect(kindOf(groups(l)[0] as PaneGroup)).toBe("chat");
   l = closeTab(l, "c1");
   expect(groups(l).map((g) => g.tabs)).toEqual([["f1"]]);
@@ -1205,7 +1201,7 @@ test("the last chat tab closed out of a mixed group leaves a file-only group tha
 
 // A group at the cap whose first tab is its preview f1, so the next reservation evicts it.
 function cappedWithPreviewFirst(): PaneLayout {
-  let l = openAs(openTab(singlePane(), chatId(1)), FILE_A, "preview"); // [c1, f1*]
+  let l = openAs(openTab(singlePane(), chatId(1)), FILE_A, "preview");
   for (let n = 2; n <= MAX_TABS - 1; n += 1) l = openTab(l, chatId(n));
   l = closeTab(l, chatId(1)); // f1 is now first in tree order and not active
   l = openTab(l, chatId(MAX_TABS));
@@ -1223,8 +1219,8 @@ test("a keep open at the cap that evicts the preview does not inherit its id as 
 });
 
 test("splitFile's copy at the cap that evicts the preview is not a preview", () => {
-  let l = openAs(openTab(singlePane(), chatId(1)), FILE_A, "preview"); // f1 preview
-  l = openAs(l, FILE_B, "keep"); // f2 kept
+  let l = openAs(openTab(singlePane(), chatId(1)), FILE_A, "preview");
+  l = openAs(l, FILE_B, "keep");
   for (let n = 2; groups(l).flatMap((g) => g.tabs).length < MAX_TABS; n += 1)
     l = openTab(l, chatId(n));
   l = closeTab(l, chatId(1));

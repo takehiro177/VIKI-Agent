@@ -164,7 +164,7 @@ def test_a_listener_in_the_job_is_held(tmp_path: Path) -> None:
 def test_a_pid_that_cannot_be_opened_is_not_held() -> None:
     job = winproc.Job()
     try:
-        assert not job.holds(0xFFFFFFFC)  # no such process
+        assert not job.holds(0xFFFFFFFC)
     finally:
         job.close()
 

@@ -379,7 +379,6 @@ describe("shown again", () => {
     rerender(view(api, false, 1));
     rerender(view(api, true, 1));
     await settle();
-    // The pending read is replaced by a fresh one, which lands whatever the user does.
     expect(reviewCalls(api)).toHaveLength(3);
     tick("a.txt");
     backRead.resolve(review({ head_oid: NEXT, entries: [text("a.txt"), text("b.txt", D2)] }));

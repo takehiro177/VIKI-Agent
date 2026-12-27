@@ -105,8 +105,6 @@ from viki_agent.decision_loop.plan_brake import Hold
 from viki_agent.decision_loop.saved_actions import SavedRow, Shape, record_of, shape_hash
 from viki_agent.profiles.native_assets import SKILL_NAME
 
-# ---- vocabularies and limits -------------------------------------------------------------------
-
 # The wire's own vocabularies, named as types.ts names them.
 LAUNCHER_STATES = ("off", "paused", "on")
 LAUNCHER_LEVELS = ("idle", "list", "badge", "question", "nudge", "alert")
@@ -208,7 +206,7 @@ _KEY_KEYS = frozenset({"key"})
 # A stamp in ASCII digits, milliseconds optional: Python's `\d` also matches other scripts' digits.
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{3})?Z")
 _ITEM_KEY = re.compile(r"[0-9a-f]{64}")
-_REVISION = re.compile(r"[0-9a-f]{64}")  # a question proposal's revision
+_REVISION = re.compile(r"[0-9a-f]{64}")
 _QUESTION_NAME = re.compile(r"[a-z_]{1,32}")  # as decision_proposals' own name column
 _KEY = re.compile(r"[\x21-\x7e]{1,4096}")  # printable ASCII without the space
 _VERSION = re.compile(r"\d+(?:\.\d+){1,3}", re.ASCII)
@@ -266,9 +264,6 @@ class FeedbackRequest:
     value: str
     reason: str | None
     source: str
-
-
-# ---- views -------------------------------------------------------------------------------------
 
 
 def display_version(model: str | None) -> str:
@@ -590,8 +585,6 @@ def _recent_row(row: Mapping[str, object]) -> dict[str, Any]:
     return built
 
 
-# ---- learning ----------------------------------------------------------------------------------
-
 _LEARN_PLACES = 3
 _REACH_LEVELS = tuple(arbiter.START_REACH)  # "list", "badge", "nudge", "alert"
 _COST_LEVELS = tuple(arbiter.START_COSTS)  # "badge", "nudge", "alert"
@@ -847,7 +840,6 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
 MAX_SHADOW_COUNT = 10_000  # a saved action's shadow-week count, parse.ts's own cap
 MAX_SHADOW_EXAMPLES = 5
 SAVED_ACTION_STATES = ("shadow", "ready", "on", "retired")  # a page's saved action, types.ts's
-# The order the page lists saved actions in: the one to turn on first, the retired last.
 _SAVED_ORDER = {"ready": 0, "shadow": 1, "on": 2, "retired": 3}
 
 
@@ -1200,9 +1192,6 @@ def test_view(result: ModelReply | ModelError) -> dict[str, Any]:
     }
 
 
-# ---- question proposals ------------------------------------------------------------------------
-
-
 def _wording_text(wording: Mapping[str, object]) -> str:
     """A question's wording as its inspector shows it: JSON with sorted keys and a two-space
     indent, text outside ASCII kept as written, cut to `MAX_PROPOSAL_TEXT` keeping its newlines
@@ -1248,9 +1237,6 @@ def question_proposal_view(
     }
 
 
-# ---- change proposals ---------------------------------------------------------------------------
-
-
 def change_act_view(item: Mapping[str, object], draft: str | None) -> dict[str, Any]:
     """POST changes/{proposal_id}'s result: `item` is the acted change's Approvals inbox item,
     the shape the client's `isChangeProposalItem` takes (`changes.ChangeProposals.item`'s own
@@ -1264,9 +1250,6 @@ def change_act_view(item: Mapping[str, object], draft: str | None) -> dict[str, 
         if draft is None
         else _client_safe(draft, MAX_DRAFT_TEXT, allow_newline_tab=True),
     }
-
-
-# ---- parsers -----------------------------------------------------------------------------------
 
 
 def _refuse() -> NoReturn:
@@ -1691,8 +1674,6 @@ def parse_key(raw: object) -> str:
         _refuse()
     return key
 
-
-# ---- the shared examples -----------------------------------------------------------------------
 
 _EXAMPLE_SCOPE = "315d31aa-25ed-45a7-a4b8-5c582ce841fb"
 _EXAMPLE_KEY = "287012d26416912533449255733ff6202b794dcc9c0d7c5d825fba2494a8e906"

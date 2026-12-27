@@ -158,9 +158,6 @@ def _vitest_report(*files: tuple[str, list[tuple[str, str]]]) -> dict[str, objec
     return {"testResults": test_results}
 
 
-# -- generic steps: no sub-breakdown, the step itself is the id ----------------------------------
-
-
 def test_generic_step_failure_is_its_own_id_in_first_and_still(tmp_path: Path) -> None:
     out = tmp_path / "out"
     _write_suite(out, "desktop", _step("setup", 0), _step("lint", 1))
@@ -180,9 +177,6 @@ def test_rerun_step_exit_code_is_ignored(tmp_path: Path) -> None:
     _write_suite(out, "check", _step("setup", 0), _step("python-rerun", 1))
     result = suite_failures("check", out)
     assert result == Failures(first=frozenset(), still=frozenset())
-
-
-# -- steps.jsonl itself missing or unreadable: always a hard error -------------------------------
 
 
 def test_missing_steps_jsonl_raises(tmp_path: Path) -> None:
@@ -216,9 +210,6 @@ def test_steps_jsonl_with_an_undecodable_byte_raises(tmp_path: Path) -> None:
     (out / "steps.jsonl").write_bytes(b'{"step": "lint", "exit": 1}\n\xff\xfe\n')
     with pytest.raises(ResultsError):
         suite_failures("check", out)
-
-
-# -- the "python" step: check.py's own FAILED line, expanded for its pytest label ----------------
 
 
 def test_python_step_non_pytest_label(tmp_path: Path) -> None:
@@ -362,9 +353,6 @@ def test_python_step_mixes_pytest_and_plain_labels(tmp_path: Path) -> None:
     assert result == Failures(first=expected, still=expected)
 
 
-# -- a non-"check" suite's "python" step (the "oldgit" suite) gets its own prefix, not "check" ---
-
-
 def test_python_step_pytest_label_uses_the_suites_own_prefix(tmp_path: Path) -> None:
     out = tmp_path / "out"
     _write_suite(out, "oldgit", _step("python", 1))
@@ -383,9 +371,6 @@ def test_python_log_missing_uses_the_suites_own_prefix(tmp_path: Path) -> None:
     result = suite_failures("oldgit", out)
     marker = frozenset({"oldgit python: no result line"})
     assert result == Failures(first=marker, still=marker)
-
-
-# -- vitest-backed steps: check's "unit", e2e's "e2e" ---------------------------------------------
 
 
 def test_unit_step_assertion_ids_relative_to_tmp_work(tmp_path: Path) -> None:
@@ -540,9 +525,6 @@ def test_rerun_only_failure_the_base_also_rerun_fails_is_known_not_new(tmp_path:
     assert y_id not in verdict.new
 
 
-# -- compare: the verdict rule, with and without a base -------------------------------------------
-
-
 def test_compare_with_no_base_is_new_and_flaky_from_head_alone() -> None:
     head = Failures(first=frozenset({"a", "b"}), still=frozenset({"a"}))
     verdict = compare(head, None)
@@ -585,9 +567,6 @@ def test_compare_known_includes_an_id_the_base_only_fails_on_rerun() -> None:
     assert verdict == Verdict(new=frozenset(), known=frozenset({"x"}), flaky=frozenset())
 
 
-# -- an id failing on only one of the head's two runs is never new, only known or flaky -----
-
-
 def test_head_rerun_only_failure_with_no_base_is_flaky_not_new() -> None:
     """Y failed only on the head's rerun (absent from `first`): with no base to share it, it is
     flaky, never new."""
@@ -612,9 +591,6 @@ def test_head_rerun_only_failure_the_base_does_not_share_is_flaky_not_new() -> N
 def test_confirmed_is_first_and_still() -> None:
     failures = Failures(first=frozenset({"a", "b"}), still=frozenset({"b", "c"}))
     assert failures.confirmed == frozenset({"b"})
-
-
-# -- timeout markers: always new while still failing, never known or flaky ------------------
 
 
 def test_timeout_id_has_the_c1_wording() -> None:
@@ -692,9 +668,6 @@ def test_compare_counts_a_setup_failure_shared_by_both_sides_as_new_not_known(su
     base = Failures(first=frozenset({setup_id}), still=frozenset({setup_id}))
     verdict = compare(head, base)
     assert verdict == Verdict(new=frozenset({setup_id}), known=frozenset(), flaky=frozenset())
-
-
-# -- a step that failed without naming a test: new like a failed setup, never known ---------
 
 
 def _no_result_line(out: Path, suite: str) -> None:
@@ -782,8 +755,6 @@ def test_compare_no_test_marker_mixed_with_a_real_failure_still_compares_the_rea
         new=frozenset({marker}), known=frozenset({"check nodeX"}), flaky=frozenset()
     )
 
-
-# -- Vitest's unhandled-errors banner and files that never finished -------------------------------
 
 FRONTEND = "/tmp/work/frontend"
 UNIT_ID = "check frontend/src/a.unit.test.ts > a test"
@@ -1058,9 +1029,6 @@ def test_an_empty_unfinished_list_adds_nothing(tmp_path: Path) -> None:
     assert suite_failures("e2e", out).first == frozenset({A_ID})
 
 
-# -- a step that lists no test fails the head even when main fails it too -------------------------
-
-
 def test_a_new_desktop_test_failure_is_new_when_main_already_fails_that_step(
     tmp_path: Path,
 ) -> None:
@@ -1131,8 +1099,6 @@ def test_a_named_test_both_sides_fail_is_still_known() -> None:
     assert verdict == Verdict(new=frozenset(), known=ids, flaky=frozenset())
 
 
-# -- a run that passed, passes ------------------------------------------------------------------
-
 # The steps.jsonl of a real green check run (every step exit 0).
 _REAL_GREEN_STEPS = """\
 {"step": "setup", "exit": 0, "seconds": 9}
@@ -1162,9 +1128,6 @@ def test_a_green_run_reports_nothing_new_known_or_flaky(tmp_path: Path) -> None:
     base = Failures(first=frozenset({"check lint"}), still=frozenset({"check lint"}))
     for against in (None, base):
         assert compare(failures, against) == Verdict(frozenset(), frozenset(), frozenset())
-
-
-# -- to_json / from_json ---------------------------------------------------------------------------
 
 
 def test_to_json_sorts_and_versions() -> None:

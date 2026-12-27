@@ -152,7 +152,6 @@
   color: var(--t3);
 }
 
-/* Mark, title and time on one line; the line says what the chat is doing under the title. */
 .hit-chat {
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;

@@ -910,7 +910,7 @@ def test_kept_entries_link_past_the_dropped_ones() -> None:
 def test_scrub_replaces_paths_names_and_mail(monkeypatch: pytest.MonkeyPatch) -> None:
     home = Path.home()
     vault = home / "src" / "Workspace" / "VIKI"
-    sep = "\\" if sys.platform == "win32" else "/"  # the platform's own path separator
+    sep = "\\" if sys.platform == "win32" else "/"
     # A synthetic, non-generic name: the real account can be a CI runner's generic one
     # (GENERIC_ACCOUNTS), which must not make this prove the account-name rule by accident.
     monkeypatch.setattr(scrub_fixture, "OWNER", "someone")
@@ -1119,7 +1119,7 @@ async def _ask(tool: str, tool_input: dict[str, Any]) -> capture.Ask:
 async def test_expect_exact_allows_only_the_command_the_scenario_asked_for() -> None:
     asked: list[str] = []
     answer = capture.expect_exact("PowerShell", "Start-Sleep 30", asked)
-    for command in ("Start-Sleep 30", "  Start-Sleep 30\n"):  # only surrounding space forgiven
+    for command in ("Start-Sleep 30", "  Start-Sleep 30\n"):
         assert isinstance(answer(await _ask("PowerShell", {"command": command})), Allow)
     assert asked == ["PowerShell", "PowerShell"]
 
@@ -1141,7 +1141,7 @@ async def test_expect_exact_denies_everything_else(tool: str, tool_input: dict[s
     asked: list[str] = []
     answer = capture.expect_exact("PowerShell", "Start-Sleep 30", asked)
     assert isinstance(answer(await _ask(tool, tool_input)), Deny)
-    assert asked == [tool]  # denied, but still recorded: the summary shows what was tried
+    assert asked == [tool]
 
 
 async def test_capture_open_passes_a_subscription_login(
@@ -1276,8 +1276,6 @@ async def test_run_refuses_a_set_claude_config_dir(
     assert fake_claude["spawns"] == [] and preflight == []
     assert not cfg.captures_dir.exists()
 
-
-# --- capture.py over the real ClaudeTransport and ClaudeControl, fed by the replay engine -------
 
 # The whole in-process session finishes in milliseconds; this only stops a hang from stalling
 # the suite for a scenario's four-minute turn timeout.

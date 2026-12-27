@@ -345,7 +345,6 @@ test("a paused noResult thread's Needs you row opens its tab in the chat view, s
     await settled();
     expect(tab()).toBeNull();
   };
-  // Close the tab: the waiting row in the left list is what opens it again.
   await closeTab();
   const row = globalThis.document.querySelector(
     '[data-group="needs"] .live-now-row[data-kind="thread"] button',

@@ -208,9 +208,6 @@ SCAN_FAILURES = pytest.mark.parametrize(
 )
 
 
-# ---- create --------------------------------------------------------------------------------
-
-
 def test_create_seals_and_lists(harness: Harness) -> None:
     item = harness.unchanged(harness.create)
 
@@ -597,7 +594,6 @@ def test_an_applied_proposal_makes_way_for_its_next_version(
     harness.mark(applied, approved_at=STAMP)
     base = harness.install(written, name=folder)
     assert harness.states() == {NAME: ("applied", False)}
-    # The applied text itself is still no change.
     assert _refusal(harness.create) == ("no_change", {})
 
     item = harness.unchanged(harness.create, NEXT)
@@ -708,9 +704,6 @@ def test_an_edit_landing_after_the_read_keeps_its_text(
         harness.service.create(harness.wid, NEXT, "button", [applied["sessions"][0]])
     assert raised.value.code == "proposal_conflict"
     assert [row["proposed_sha256"] for row in real(harness.wid)] == [edited_sha]
-
-
-# ---- inbox_items and the derived states ------------------------------------------------------
 
 
 def test_inbox_items_are_empty_without_an_active_vault_or_a_row(
@@ -931,9 +924,6 @@ def test_state_reads_the_file_only_when_its_digest_matches_neither_hash(
     assert len(scans) == 1
 
 
-# ---- detail --------------------------------------------------------------------------------
-
-
 def test_detail_of_a_new_skill_adds_its_text_and_frontmatter(harness: Harness) -> None:
     item = harness.create()
 
@@ -1098,9 +1088,6 @@ def test_detail_refuses_a_text_it_cannot_unseal(
         skill_proposals, "parse_skill_text", _raises(NativeAssetError("malformed_metadata"))
     )
     assert _refusal(harness.service.detail, kept["id"]) == ("unavailable", {})
-
-
-# ---- what no method does -------------------------------------------------------------------
 
 
 def test_the_trees_are_byte_identical_after_every_method(harness: Harness) -> None:

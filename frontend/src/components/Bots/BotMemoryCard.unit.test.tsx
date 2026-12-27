@@ -213,14 +213,14 @@ it("names the Bot's own folder in every state", async () => {
     expect(screen.getByText(OWN)).toBeTruthy();
     expect(screen.getByText(SOURCE)).toBeTruthy();
   };
-  shown(); // loading
+  shown();
   await act(async () => finish({ entries: [], partial: false, partial_reasons: [], omitted: 0 }));
-  expect(screen.getByText(EMPTY)).toBeTruthy(); // empty
+  expect(screen.getByText(EMPTY)).toBeTruthy();
   shown();
   view.rerender(<BotMemoryCard {...props} />); // vault not open
   expect(screen.getByText("Open this Bot's vault to view its memory.")).toBeTruthy();
   shown();
-  view.rerender(<BotMemoryCard {...props} api={rejecting()} />); // read failed
+  view.rerender(<BotMemoryCard {...props} api={rejecting()} />);
   await act(async () => {});
   expect(screen.getByRole("alert").textContent).toBe("Could not read Bot memory.");
   shown();

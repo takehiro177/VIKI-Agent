@@ -143,7 +143,6 @@ test("the context page updates when a reply lands and the hidden plan meter stay
   ) as { generation: string; request_id: string } | undefined;
   if (!more) throw new Error("the chat asked for no history");
 
-  // A finished live turn gives the composer its ring; its button opens the page.
   act(() => app.socket.receive(frame(2, "turn.started", { turn_id: "t0" })));
   act(() => app.socket.receive(turnDone(3)));
   await settled();

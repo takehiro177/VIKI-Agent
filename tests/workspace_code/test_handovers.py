@@ -50,7 +50,7 @@ class Chats(Rig):
         self.asked: list[str] = []  # whose transcript was read
         self.bindings: list[CodexSessionRow] = []
         self.calls = 0
-        self.asking: dict[str, AskingChat] = {}  # the asking chats that are open
+        self.asking: dict[str, AskingChat] = {}
         self.attended = True
         self.plan_known = True
         self.mode("auto")
@@ -178,9 +178,6 @@ def chats(tmp_path: Path) -> Chats:
     return Chats(AppState(tmp_path / "state.json", Prefs()).store, tmp_path)
 
 
-# ---- start and result --------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("agent", "mode"), [("claude", "auto"), ("codex", "auto_review")])
 async def test_a_task_starts_in_the_other_agent_and_its_last_message_comes_back(
     chats: Chats, agent: AgentProvider, mode: str
@@ -269,9 +266,6 @@ async def test_a_long_result_is_held_only_as_far_as_it_can_be_given(chats: Chats
     assert len(text) == MAX_HELD_CHARS
 
 
-# ---- when it is done ---------------------------------------------------------------------------
-
-
 async def test_a_background_agent_keeps_the_ask_open_past_its_turn(chats: Chats) -> None:
     child = (await chats.ask()).child
     waiting = await chats.waiting()
@@ -342,9 +336,6 @@ async def test_a_request_to_the_owner_is_a_state_and_not_the_end(chats: Chats) -
     assert await waiting == [(1, "finished", "Done.")]
 
 
-# ---- the asking chat ---------------------------------------------------------------------------
-
-
 async def test_the_wait_ends_when_the_owner_writes_in_the_asking_chat(chats: Chats) -> None:
     child = (await chats.ask()).child
     waiting = await chats.waiting()
@@ -408,7 +399,7 @@ async def test_the_agents_stop_ends_one_handover(chats: Chats) -> None:
     chats.turn(second.child, "Done.")
     assert await chats.wait(2) == [(2, "finished", "Done.")]
     assert (await chats.handovers.stop(CALLER, 2)).state == "finished"
-    assert chats.host.get(second.child) is not None  # it can still be followed up
+    assert chats.host.get(second.child) is not None
     assert await chats.refusal(chats.handovers.stop(CALLER, 3)) == "unknown_handover"
 
 
@@ -424,9 +415,6 @@ async def test_a_start_whose_call_is_cancelled_sends_nothing(chats: Chats) -> No
         gate.set()
     await chats.settle()
     assert not chats.host.actors and chats.handovers.views(CALLER) == [] and chats.stored() == []
-
-
-# ---- admission ---------------------------------------------------------------------------------
 
 
 async def test_three_at_once_and_a_finished_one_makes_room(chats: Chats) -> None:
@@ -518,7 +506,7 @@ async def test_a_follow_up_to_a_chat_with_a_process_needs_a_place_too(chats: Cha
     chats.turn(first, "Yes.")
     await chats.settle()
     check = chats.handovers.check(CALLER, agent="claude", task="Look.")
-    assert await chats.refusal(check) == "full"  # before the owner is asked
+    assert await chats.refusal(check) == "full"
     assert await chats.refusal(chats.follow_up(1)) == "full"
 
 
@@ -700,9 +688,6 @@ async def test_a_task_that_makes_no_turn_is_refused(chats: Chats) -> None:
     assert await chats.refusal(attempt) == "too_long"
 
 
-# ---- follow-up ---------------------------------------------------------------------------------
-
-
 async def test_a_follow_up_goes_to_the_same_chat_and_gives_its_own_result(chats: Chats) -> None:
     child = (await chats.ask()).child
     assert await chats.refusal(chats.follow_up()) == "busy"
@@ -720,7 +705,7 @@ async def test_a_follow_up_goes_to_the_same_chat_and_gives_its_own_result(chats:
         ("toolu_1", 1, "finished"),
         (again.call_id, 1, "finished"),
     ]
-    assert len(rows(chats.store)) == 1  # it counts once
+    assert len(rows(chats.store)) == 1
     assert await chats.refusal(chats.follow_up(2)) == "unknown_handover"
     assert await chats.refusal(chats.follow_up(1, OTHER)) == "unknown_handover"
 
@@ -752,7 +737,7 @@ async def test_every_call_keeps_its_own_state_after_a_follow_up(chats: Chats) ->
     kept = [first, (second.call_id, 2, "interrupted", None, None)]
     assert calls() == [*kept, (again.call_id, 1, "interrupted", None, None)]
     chats.transcripts = {child: "Half of it.", second.child: ""}
-    assert await chats.wait(1) == [(1, "interrupted", "Half of it.")]  # the newest ask's
+    assert await chats.wait(1) == [(1, "interrupted", "Half of it.")]
     assert calls()[0] == first and calls()[2][4] == STAMP
 
 
@@ -765,7 +750,7 @@ async def test_a_follow_up_reopens_a_closed_chat(chats: Chats) -> None:
     await chats.follow_up()
     assert chats.host.calls[-1] == ("open", child, False, False)
     chats.turn(child, "", "error")
-    assert await chats.wait() == [(1, "failed", "")]  # never the first ask's text
+    assert await chats.wait() == [(1, "failed", "")]
     assert chats.asked == []
 
 
@@ -866,9 +851,6 @@ async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -
     assert rows(chats.store) == [] and not chats.host.actors
 
 
-# ---- restart -----------------------------------------------------------------------------------
-
-
 async def test_after_a_restart_open_work_is_interrupted_and_can_be_followed_up(
     chats: Chats,
 ) -> None:
@@ -915,9 +897,6 @@ async def test_events_read_no_store(chats: Chats, monkeypatch: pytest.MonkeyPatc
     chats.emit(uid(900), "turn.done", status="cancelled")
     chats.emit(CALLER, "turn.done", status="success")
     assert chats.view().state == "working" and not chats.handovers._tasks
-
-
-# ---- mode and guard ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

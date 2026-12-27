@@ -93,7 +93,6 @@ SIMILAR = 5
 VOLATILE_FACTS: frozenset[str] = frozenset({"wait"})
 # The budget's first excerpt cut, in characters.
 CUT_EXCERPT = 100
-# The longest title `cut_title` leaves.
 TITLE_CHARS = 120
 
 PARTS = ("guide", "candidate", "owner", "now", "history", "outside")

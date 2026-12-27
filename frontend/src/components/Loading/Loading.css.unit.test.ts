@@ -40,8 +40,6 @@ function tokenValue(name: string): string {
   return (m[1] as string).trim();
 }
 
-// --- tokens.css: the loading kit's own motion tokens, pinned to the design's constants ---
-
 test("the motion tokens hold the design record's values", () => {
   const expected: Record<string, string> = {
     "--loading-delay": "300ms",
@@ -67,8 +65,6 @@ test("--loading-delay equals SHOW_DELAY_MS, and the hold window is SHOW_DELAY_MS
   expect(SHOW_DELAY_MS + MIN_VISIBLE_MS).toBe(700);
 });
 
-// --- Loading.tsx imports its own stylesheet ---
-
 test("Loading.tsx imports ./Loading.css", () => {
   // `here` must be a variable, not `import.meta.url` written inline in `new URL(...)`: see the
   // doc comment on ../../testing/css.ts's `readCss` for why the inline form breaks under Vite.
@@ -77,13 +73,9 @@ test("Loading.tsx imports ./Loading.css", () => {
   expect(tsx).toMatch(/import\s+["']\.\/Loading\.css["']/);
 });
 
-// --- the check mark: no bare ".check" (collides with Workbench/Checks.css's own ".check") ---
-
 test("no selector in Loading.css is the bare .check class", () => {
   expect(css).not.toMatch(/\.check(?!-)/);
 });
-
-// --- the spinner: a growing arc, laps on --spinner-lap, eased by --motion-ease ---
 
 test("the spinner turns and its arc dashes over --spinner-lap, eased by --motion-ease", () => {
   const svgRule = norm(block(css, ".spinner svg {"));
@@ -108,8 +100,6 @@ test("the spinner never turns off under reduced motion in either trigger, only s
   expect(media).not.toMatch(/\.spinner svg \{[^}]*animation:\s*none/);
   expect(attr).not.toMatch(/animation:\s*none/);
 });
-
-// --- the skeleton: a 2 s Primer mask sweep, static (no mask) under reduced motion ---
 
 test("the skeleton is an A2 mask sweep over --skeleton-sweep (2 s)", () => {
   expect(tokenValue("--skeleton-sweep")).toBe("2s");
@@ -138,8 +128,6 @@ test("the skeleton stays visible under forced colours, outlined in CanvasText", 
   const forced = norm(block(css, "@media (forced-colors: active) {"));
   expect(forced).toContain("outline: 1px solid CanvasText;");
 });
-
-// --- the delayed reveal: .loading / .reveal-late / .spinner-late share one fade ---
 
 test("the three reveal classes fade in together over --motion-fast, after --loading-delay, filling both ends", () => {
   const group = norm(block(css, ".loading,", css.indexOf(".loading,")));

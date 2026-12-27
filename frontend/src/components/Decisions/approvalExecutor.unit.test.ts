@@ -247,8 +247,6 @@ function harness(
   };
 }
 
-// ---- Vault: approve ----
-
 test("vault approve reads the detail, records the hand-off, then opens the draft", async () => {
   const row = vaultRow();
   const detail = detailFor(row);
@@ -290,8 +288,6 @@ test("a failed vault hand-off call propagates without opening the draft", async 
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
-// ---- Vault: reject ----
-
 test("vault reject withdraws, then opens the reject draft", async () => {
   const row = vaultRow();
   const h = harness();
@@ -309,8 +305,6 @@ test("vault reject throws editor_full after the withdrawal when the draft has no
   } satisfies Partial<ApprovalActionError>);
   expect(h.order).toEqual(["proposalAct:withdraw", "openDraft", "changed"]);
 });
-
-// ---- Vault: guards ----
 
 test("vault actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = vaultRow({ origin: { workspace_id: "ws-2", session_id: null } });
@@ -333,8 +327,6 @@ test("vault edit and later throw not_supported without any call", async () => {
     expect(h.order).toEqual(["changed"]);
   }
 });
-
-// ---- Skill: approve ----
 
 test("skill approve reads the detail, then acts with the detail's revision, then opens the draft", async () => {
   const row = skillRow();
@@ -384,8 +376,6 @@ test("a refused skill approve surfaces skillRefusal's line instead of the raw se
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
-// ---- Skill: reject ----
-
 test("skill reject with a note calls act with the note and opens no draft", async () => {
   const row = skillRow();
   const h = harness();
@@ -411,8 +401,6 @@ test("a refused skill reject surfaces skillRefusal's line instead of the raw ser
     ownerText: "The skill file already matches this proposal.",
   } satisfies Partial<ApprovalActionError>);
 });
-
-// ---- Skill: guards ----
 
 test("skill actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = skillRow({ origin: { workspace_id: "ws-2", session_id: null } });
@@ -445,8 +433,6 @@ test("no skills api gives not_supported for a skill row, before any call", async
   expect(h.order).toEqual(["changed"]);
 });
 
-// ---- Question: approve ----
-
 test("question approve calls actProposal with the row's revision, opens no draft", async () => {
   const row = questionRow({ state: "open", revision: HASH_A });
   const h = harness();
@@ -464,8 +450,6 @@ test("a failed question approve call propagates without opening the draft", asyn
   expect(h.order).toEqual(["actProposal", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
-
-// ---- Question: reject / undo ----
 
 test("question reject with a note calls actProposal with the note, opens no draft", async () => {
   const row = questionRow({ state: "open" });
@@ -492,8 +476,6 @@ test("a failed question reject call propagates without opening the draft", async
   expect(h.order).toEqual(["actProposal", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
-
-// ---- Question: guards ----
 
 test("question actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = questionRow({ origin: { workspace_id: "ws-2", session_id: null } });
@@ -525,8 +507,6 @@ test("no questions api gives not_supported for a question row, before any call",
   } satisfies Partial<ApprovalActionError>);
   expect(h.order).toEqual(["changed"]);
 });
-
-// ---- Change: approve ----
 
 test("approve opens the change draft", async () => {
   const row = changeRow({ state: "open", revision: HASH_A });
@@ -567,8 +547,6 @@ test("a failed change approve call propagates without opening the draft", async 
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
-// ---- Change: reject ----
-
 test("change reject with a reason calls actChange with it, opens no draft", async () => {
   const row = changeRow({ state: "open" });
   const h = harness();
@@ -594,8 +572,6 @@ test("a failed change reject call propagates without opening the draft", async (
   expect(h.order).toEqual(["actChange", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
-
-// ---- Change: guards ----
 
 test("change actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = changeRow({ origin: { workspace_id: "ws-2", session_id: null } });
@@ -634,8 +610,6 @@ test("ApprovalActionError carries its code and owner text", () => {
   expect(error.code).toBe("other_vault");
   expect(error.ownerText).toBe("This proposal is for another vault.");
 });
-
-// ---- Action offer ----
 
 function actionRow(over: Partial<ActionProposalItem> = {}): ActionProposalItem {
   return {

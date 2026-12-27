@@ -89,9 +89,6 @@ async def started_and_facts(driver: ClaudeDriver) -> tuple[SessionStarted, Start
         await driver.close()
 
 
-# --- start facts ---------------------------------------------------------------------------
-
-
 async def test_start_facts_report_the_recorded_initialize_reply(tmp_path: Path) -> None:
     driver, spawner = driver_for(load_script(FIXTURE), tmp_path)
     assert isinstance(driver, StartFactsDriver)
@@ -158,9 +155,6 @@ async def test_a_plan_launch_over_a_reply_with_no_reported_mode_reads_none(
     driver, _ = driver_for(initialize(), tmp_path, app_servers=False, mode="plan")
     _, facts = await started_and_facts(driver)
     assert facts.mode is None
-
-
-# --- the reported version ------------------------------------------------------------------
 
 
 async def test_a_reported_version_names_the_session_and_is_observed_once(tmp_path: Path) -> None:

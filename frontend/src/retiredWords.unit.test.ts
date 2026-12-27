@@ -82,7 +82,6 @@ function countNewlines(text: string, end: number): number {
   return count;
 }
 
-/** The lines the hit sits on, collapsed to one line and cut to about 160 characters. */
 function lineText(text: string, start: number, end: number): string {
   const first = text.lastIndexOf("\n", start - 1) + 1;
   const last = text.indexOf("\n", end);
@@ -137,8 +136,6 @@ function failWithHits(what: string, hits: string[]): void {
   );
 }
 
-// ---- catalogs: the merged English table every module feeds ----
-
 const CATALOG_SOURCES = import.meta.glob<string>(["./i18n/*.ts", "!./i18n/*.test.ts"], {
   query: "?raw",
   import: "default",
@@ -166,8 +163,6 @@ function catalogHits(entries: Record<string, string>, locations: Map<string, [st
   }
   return hits;
 }
-
-// ---- help topics: Markdown prose ----
 
 const HELP_SOURCES = import.meta.glob<string>("./help/**/*.md", {
   query: "?raw",
@@ -200,8 +195,6 @@ function helpHits(): string[] {
   }
   return hits;
 }
-
-// ---- sources: string literals and JSX text, the walk englishOnly.unit.test.ts uses ----
 
 const SOURCES = import.meta.glob<string>(
   [

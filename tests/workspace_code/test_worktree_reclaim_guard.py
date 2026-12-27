@@ -102,9 +102,6 @@ def _untouched(home: Home, act: Act, worktree_id: str) -> None:
     assert worktree_id not in home.rig.service._removing  # pyright: ignore[reportPrivateUsage]
 
 
-# --- idle_trees -------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_idle_trees_offers_only_idle_unpinned_managed_work_home_trees(
     tmp_path: Path,
@@ -136,7 +133,7 @@ async def test_idle_trees_offers_only_idle_unpinned_managed_work_home_trees(
     trees, skips = await rig.service.idle_trees()
 
     code_root = rig.root().path
-    assert trees == [  # newest first
+    assert trees == [
         IdleTree(rows[dirty.worktree_id], code_root),
         IdleTree(rows[clean.worktree_id], code_root),
     ]
@@ -178,7 +175,7 @@ async def test_idle_trees_past_its_deadline_skips_the_rest_unlooked_as_not_reach
 
     trees, skips = await home.rig.service.idle_trees(deadline=5)
 
-    assert len(inspected) == 1  # the rest were never looked at
+    assert len(inspected) == 1
     assert [str(found.row["path"]) for found in trees] == [str(inspected[0])]
     assert [reason for _id, reason in skips] == ["not_reached", "not_reached"]
     assert {worktree_id for worktree_id, _reason in skips}.isdisjoint(
@@ -220,9 +217,6 @@ async def test_idle_trees_skips_rows_it_cannot_place_as_unknown(
     assert trees == [] and skips == [(clean.worktree_id, "unknown")]
 
 
-# --- reclaim_in -------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_reclaim_in_acts_in_a_thread_under_the_spawn_block_and_bumps_updated_at(
     tmp_path: Path,
@@ -234,10 +228,9 @@ async def test_reclaim_in_acts_in_a_thread_under_the_spawn_block_and_bumps_updat
     answer = await home.rig.service.reclaim_in(worktree.worktree_id, act)
 
     assert answer is act.answer
-    # The spawn block held during the act, which ran off the loop.
     assert act.calls == [(Path(worktree.path), home.rig.root().path, True, False)]
     assert home.rig.state(worktree.worktree_id) == "ready"
-    assert _updated_at(home, worktree.worktree_id) > STAMP  # setup runs again
+    assert _updated_at(home, worktree.worktree_id) > STAMP
     assert not home.rig.roots.blocked(worktree.worktree_id)
     assert worktree.worktree_id not in home.rig.service._removing  # pyright: ignore[reportPrivateUsage]
     assert watch.indexes == 0

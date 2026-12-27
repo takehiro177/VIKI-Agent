@@ -448,8 +448,6 @@ it("every parser refuses a value that is not the right kind of object", () => {
   }
 });
 
-// ---- a deterministic, programmatic one-field-mutation sweep over every example ----
-
 /** Longer than every string bound this file enforces (the biggest is 20,000), and the wrong
  * shape for every stamp, uuid, item key, display version and enum: wrong for any string field,
  * whatever that field's own rule is. */
@@ -457,7 +455,6 @@ const JUNK = "z".repeat(20_001);
 
 type Path = (string | number)[];
 
-/** A deep clone of `root` with the single value at `path` replaced by `value`. */
 function withAt(root: unknown, path: Path, value: unknown): unknown {
   if (path.length === 0) return value;
   const next = structuredClone(root) as Record<string, unknown>;
@@ -590,8 +587,6 @@ describe("one-field mutations are all rejected", () => {
   sweep("data_deleted", parseDataDeleted, EXAMPLES.data_deleted);
 });
 
-// ---- named array bounds: one element past the ceiling is refused ----
-
 describe("named array bounds are enforced", () => {
   it("launcher.items stops at 50", () => {
     const items = Array.from({ length: 51 }, () => structuredClone(EXAMPLES.launcher.items[0]));
@@ -705,8 +700,6 @@ describe("stored topics from another release", () => {
     }
   });
 });
-
-// ---- action names: a registered action's name is a candidate and a topic of its own ----
 
 describe("action names", () => {
   const NAME = "act_chat_left_unopened";
@@ -1055,7 +1048,6 @@ describe("ItemAction keeps exactly its own type's members", () => {
     }
   });
 
-  // ---- draft_chat / draft_new: a draft action's own `text` ----
   const sessionId = some(EXAMPLES.launcher.started[0]);
 
   it("draft actions carry their text", () => {
@@ -1157,9 +1149,6 @@ describe("ItemEvidence keeps exactly a note pair, a chat id, or neither", () => 
     expect(parseLauncher(withEvidence({ ...noteEvidence, session_id: chatSessionId }))).toBeNull();
   });
 });
-
-// ---- a question proposal's view: its two wordings are
-// pretty JSON shown in a `<pre>`, and its inbox item is held to this file's own exact rule ----
 
 describe("a question proposal's view", () => {
   const view = EXAMPLES.question_proposal;

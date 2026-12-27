@@ -1137,7 +1137,6 @@ test("from the drawer over the Vault view, the Bots section's controls still lea
       expect(drawer()).toBeNull();
     };
 
-    // "Manage Bots" in the "+" menu.
     await toVault();
     await openDrawer();
     await menu("Manage Bots");
@@ -1145,7 +1144,6 @@ test("from the drawer over the Vault view, the Bots section's controls still lea
     expect(vault()).toBeNull();
     expect(drawer()).toBeNull();
 
-    // A chat row.
     await toVault();
     await openDrawer();
     await unfold("Planner");

@@ -117,9 +117,6 @@ def _write(name: str) -> ItemWrite:
     )
 
 
-# ---- store -------------------------------------------------------------------------------------
-
-
 @pytest.mark.usefixtures("swapped")
 @pytest.mark.parametrize(
     "name", [ACTION, THROWAWAY, RETIRED], ids=["built_in", "swapped", "retired"]
@@ -161,9 +158,6 @@ def test_the_store_filter_still_takes_the_report_topic(episodes: DecisionLoopSto
     assert episodes.decision_records(SCOPE, topic="unwatched", limit=10)["rows"] == []
 
 
-# ---- agenda ------------------------------------------------------------------------------------
-
-
 @pytest.mark.usefixtures("swapped")
 @pytest.mark.parametrize(
     "name", [ACTION, THROWAWAY, RETIRED], ids=["built_in", "swapped", "retired"]
@@ -175,7 +169,7 @@ def test_the_agenda_keeps_a_registered_action_item(agenda: DecisionAgenda, name:
 
     found = agenda.item_records(SCOPE, topic=name, limit=10)
     assert [row["topic"] for row in found["rows"]] == [name]
-    assert agenda.delete_items(SCOPE, topic=name, until=LATER) == (0, 1)  # open items are kept
+    assert agenda.delete_items(SCOPE, topic=name, until=LATER) == (0, 1)
 
 
 def test_the_agenda_refuses_an_action_name_nobody_registered(agenda: DecisionAgenda) -> None:
@@ -184,9 +178,6 @@ def test_the_agenda_refuses_an_action_name_nobody_registered(agenda: DecisionAge
     assert (
         _code(lambda: agenda.delete_items(SCOPE, topic=UNKNOWN, until=LATER)) == "invalid_request"
     )
-
-
-# ---- improve -----------------------------------------------------------------------------------
 
 
 def _wrong(index: int, name: str) -> LearningRow:
@@ -223,4 +214,4 @@ def test_an_action_topic_ties_after_the_built_in_types() -> None:
         )
         for index in range(5)
     ]
-    assert improve._worst_topic_feature(rows) == "goal_link"  # tasks_due wins the tie
+    assert improve._worst_topic_feature(rows) == "goal_link"

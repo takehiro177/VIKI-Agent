@@ -50,7 +50,6 @@ export function SkillProposalInspector({
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  // Whether SkillProposalActions is mid-edit with a draft that differs from detail.text.
   const [dirty, setDirty] = useState(false);
   // Whether Escape has already stepped the actions view back to idle for the dirty draft held
   // now; cleared once the draft is clean again, so a later edit gets its own first free step.

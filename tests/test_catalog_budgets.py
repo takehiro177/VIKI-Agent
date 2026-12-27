@@ -81,9 +81,6 @@ def _stopped() -> Callable[[], float]:
     return lambda: 0.0
 
 
-# --- single flight: one cold parse per file ------------------------------------------------------
-
-
 class _WatchedPermit:
     """The parse permit, announcing when a call is about to block on it. Only a caller that lost
     the permit passes a timeout, so `waiting` is set exactly when someone is queued behind a
@@ -165,7 +162,7 @@ def test_concurrent_reads_of_one_file_share_one_parse(
     leader.join(0.05)
     follower.join(0.05)
 
-    assert parse.paths == [written.path]  # one parse, not two
+    assert parse.paths == [written.path]
     assert first and second
     assert _prompts(first[0].events) == _prompts(second[0].events) != []
     assert (first[0].status, second[0].status) == ("complete", "complete")
@@ -190,7 +187,7 @@ def test_reads_of_different_files_serialize_under_the_permit(
         follower = _in_thread(lambda: reader.history(other.session_id), follower_pages)
         assert parse.waiting.wait(0.05), "the second file never queued behind the first"
         assert reader._parse_waiters == 1  # noqa: SLF001
-        assert parse.paths == [first.path]  # the second file has not been touched yet
+        assert parse.paths == [first.path]
     finally:
         parse.resume.set()
     leader.join(0.05)
@@ -234,10 +231,7 @@ def test_history_reports_busy_instead_of_waiting_forever(
     assert thread is not None
     thread.join(0.05)
 
-    assert queued and queued[0].status == "complete"  # the queued caller was served, not refused
-
-
-# --- over-budget transcripts: the newest window only ---------------------------------------------
+    assert queued and queued[0].status == "complete"
 
 
 def _window_of(path: Path, tail_bytes: int) -> bytes:
@@ -372,13 +366,10 @@ def test_an_oversized_transcript_still_lists_from_its_head_and_tail(
 
     assert (result.state, result.omitted) == ("ready", 0)
     (row,) = result.sessions
-    assert row.first_prompt == written.prompts[0]  # the head
-    assert (row.title, row.cli_version) == (written.title, "2.1.266")  # the tail
+    assert row.first_prompt == written.prompts[0]
+    assert (row.title, row.cli_version) == (written.title, "2.1.266")
     assert (row.entrypoint, row.other) == ("cli", False)
     assert row.modified.startswith("2025-")  # a timestamp from the tail, not the mtime fallback
-
-
-# --- typed outcomes for one transcript -----------------------------------------------------------
 
 
 def test_missing_and_unreadable_transcripts_are_typed(
@@ -426,9 +417,6 @@ def test_missing_and_unreadable_transcripts_are_typed(
     raced = Catalog(home, VAULT).history(SID)
     assert (raced.status, raced.reason) == ("missing", "")
     assert (raced.events, raced.next_before_uuid) == ([], None)
-
-
-# --- the listing as an observation ----------------------------------------------------------------
 
 
 def test_a_slow_listing_stops_at_its_deadline_and_finishes_next_time(
@@ -591,9 +579,6 @@ def test_a_listing_is_partial_exactly_when_it_omitted_something(
         assert result.omitted >= 0
 
 
-# --- search: cancellation, deadlines and byte budgets ---------------------------------------------
-
-
 def _corpus(folder: Path, count: int, *, kib: int = 2) -> None:
     for i in range(count):
         _small(folder, session_id(i), seed=i, kib=kib)
@@ -648,7 +633,7 @@ def test_search_budgets_yield_partial_with_the_stopping_reason(
     slow = reader.run_search(NEEDLE, clock=_ticking(0.02))
     assert (slow.state, slow.reason) == ("partial", "time_budget")
     assert (slow.scanned, slow.total) == (1, 3)
-    assert slow.hits  # what it did read still reaches them
+    assert slow.hits
     monkeypatch.undo()
 
     biggest = max(p.stat().st_size for p in folder.glob("*.jsonl"))
@@ -671,7 +656,7 @@ def test_search_budgets_yield_partial_with_the_stopping_reason(
     trimmed = reader.run_search(NEEDLE)
     assert (trimmed.state, trimmed.reason) == ("partial", "response_budget")
     assert 0 < len(trimmed.hits) < len(whole.hits)
-    assert trimmed.hits == whole.hits[: len(trimmed.hits)]  # trailing hits go first
+    assert trimmed.hits == whole.hits[: len(trimmed.hits)]
     assert len(json.dumps(asdict(trimmed), separators=(",", ":"))) <= half
 
 
@@ -725,7 +710,7 @@ def test_a_transcript_that_goes_away_mid_search_keeps_its_title_hit_and_is_not_c
     written = [_small(folder, session_id(i), seed=i, kib=2) for i in range(2)]
     reader = Catalog(home, VAULT)
     rows = reader.sessions()
-    assert len({row.title for row in rows}) == 2  # each session answers for itself
+    assert len({row.title for row in rows}) == 2
     query, query_id = written[0].title, written[0].session_id
     before = reader.run_search(query)
     assert [hit.role for hit in before.hits] == ["title"]

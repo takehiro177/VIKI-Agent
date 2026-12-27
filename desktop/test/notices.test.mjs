@@ -12,8 +12,6 @@ const DESKTOP_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO_ROOT = dirname(DESKTOP_ROOT);
 const BUILD_DIR = join(DESKTOP_ROOT, "build");
 
-// -- fixture helpers ------------------------------------------------------------------------
-
 function makeRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), "notices-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -72,8 +70,6 @@ function baseFixture(repo) {
   };
 }
 
-// -- SECTION_TITLES ---------------------------------------------------------------------------
-
 test("SECTION_TITLES lists the sections in the notice file's order", () => {
   assert.deepEqual(SECTION_TITLES, [
     "Python packages in the local server",
@@ -85,8 +81,6 @@ test("SECTION_TITLES lists the sections in the notice file's order", () => {
     "Licence texts",
   ]);
 });
-
-// -- buildNotices: the golden fixture ----------------------------------------------------------
 
 test("buildNotices composes the exact golden text for a small fixture, with zero problems", (t) => {
   const repo = makeRepo(t);
@@ -243,8 +237,6 @@ test("buildNotices composes the exact golden text for a small fixture, with zero
   assert.equal(text, expected);
 });
 
-// -- buildNotices: free-text licences ------------------------------------------------------------
-
 test("buildNotices prints a row's free-text licence verbatim, never SPDX-parsed", (t) => {
   const repo = makeRepo(t);
   const fixture = baseFixture(repo);
@@ -255,8 +247,6 @@ test("buildNotices prints a row's free-text licence verbatim, never SPDX-parsed"
     /^==== nuitka 4\.2\.2 - AGPL-3\.0 with the Nuitka Runtime Library Exception 1\.0$/m,
   );
 });
-
-// -- buildNotices: unattributed native files ------------------------------------------------------
 
 test("buildNotices flags an unattributed native file with no covering row, and clears it once a row's files glob covers it", (t) => {
   const repo = makeRepo(t);
@@ -275,12 +265,9 @@ test("buildNotices flags an unattributed native file with no covering row, and c
   assert.deepEqual(buildNotices(fixture).problems, []);
 });
 
-// -- buildNotices: missing node_modules folder ----------------------------------------------------
-
 test("buildNotices reports a missing node_modules package folder as a problem naming npm ci in that tree", (t) => {
   const repo = makeRepo(t);
   const fixture = baseFixture(repo);
-  // Overwrite frontend's lockfile to list a package whose node_modules folder is never created.
   writeLockfile(repo, "frontend", {
     "": {},
     "node_modules/gamma": { version: "1.0.0", license: "MIT" },
@@ -292,8 +279,6 @@ test("buildNotices reports a missing node_modules package folder as a problem na
     "npm:gamma@1.0.0: no node_modules folder under frontend, run npm ci",
   ]);
 });
-
-// -- buildNotices: shared-text dedup -------------------------------------------------------------
 
 test("buildNotices renders a shared licence text once under Licence texts, not once per component (dedup test: fails if a shared text renders inline)", (t) => {
   const repo = makeRepo(t);
@@ -314,8 +299,6 @@ test("buildNotices renders a shared licence text once under Licence texts, not o
   assert.match(text, /==== two 1\.0\.0 - MIT\nLicence text: shared/);
 });
 
-// -- buildNotices: a note-only extra component has no licence ------------------------------
-
 test("buildNotices renders a note-only extra component as ==== <name> with no licence suffix, never UNKNOWN", (t) => {
   const repo = makeRepo(t);
   const fixture = baseFixture(repo);
@@ -328,8 +311,6 @@ test("buildNotices renders a note-only extra component as ==== <name> with no li
   assert.match(text, /^==== messaging-logos$/m);
   assert.ok(!text.includes("UNKNOWN"), "a licence-less entry must never print UNKNOWN");
 });
-
-// -- buildNotices: an embedded SBOM the inventory could not summarise ---------------------------
 
 test("buildNotices reports an embedded SBOM the inventory recorded as components: null", (t) => {
   const repo = makeRepo(t);
@@ -355,8 +336,6 @@ test("buildNotices reports an embedded SBOM the inventory recorded as components
     "pypi:mystery@1.0.0: embedded SBOM mystery-1.0.0.dist-info/sboms/mystery.cdx.json unreadable",
   ]);
 });
-
-// -- buildNotices: an installed npm package's package.json disagrees with the lock --------------
 
 test("buildNotices reports an installed npm package whose package.json version differs from the lock, naming npm ci", (t) => {
   const repo = makeRepo(t);
@@ -404,8 +383,6 @@ test("buildNotices reports an unreadable or version-less installed package.json 
   }
 });
 
-// -- buildNotices: the inventory's platform must match the build's -------------------------------
-
 test("buildNotices reports a problem when the inventory's platform differs from the build platform", (t) => {
   const repo = makeRepo(t);
   const fixture = baseFixture(repo);
@@ -415,8 +392,6 @@ test("buildNotices reports a problem when the inventory's platform differs from 
     "inventory platform darwin differs from build platform linux",
   ]);
 });
-
-// -- buildNotices: a row's per-platform texts and note ----------------------------------------
 
 test("buildNotices renders a row's by_platform texts and note on that platform, and the row's own elsewhere", (t) => {
   const rendered = {};
@@ -452,8 +427,6 @@ test("buildNotices renders a row's by_platform texts and note on that platform, 
   assert.ok(rendered.darwin.includes("---- b ----\nText B\n"));
   assert.ok(!rendered.darwin.includes("Text A") && !rendered.darwin.includes("Linux build."));
 });
-
-// -- buildNotices over the real table: CPython 3.14.7 on win32 and darwin ---------------------
 
 /** The win32-only `python:cpython@3.14.7` row as it stood before darwin joined it. */
 const WIN32_CPYTHON_ROW_BEFORE_DARWIN = {

@@ -203,9 +203,6 @@ def as_chat(rig: Rig, grant: Any, operation: str, body: dict[str, Any] | None = 
     )
 
 
-# --- worktrees (new) --------------------------------------------------------------------------
-
-
 def test_new_makes_a_worktree_in_the_work_home_owned_by_the_calling_chat(tmp_path: Path) -> None:
     rig, fake, workspace_id, work = trusted_rig(tmp_path)
     workspace = rig.workspaces.get(workspace_id, kind="code")
@@ -237,7 +234,6 @@ def test_new_makes_a_worktree_in_the_work_home_owned_by_the_calling_chat(tmp_pat
     assert (body["worktree_id"], body["name"], body["mine"]) == (made.worktree_id, "fix-1", True)
     assert body["purpose"] == "try the fix" and body["branch"] == "viki/x"
     assert "owner_session" not in response.text and SESSION not in response.text
-    # The project folder and its scratch root exist, made private by the service.
     assert (work / "demo-app" / ".scratch").is_dir()
     assert [(entry["operation"], entry["target"]) for entry in rig.journal()] == [
         ("worktrees.new", made.worktree_id)
@@ -398,9 +394,6 @@ def test_new_needs_both_services(tmp_path: Path) -> None:
         assert code(response) == (503, "unavailable")
 
 
-# --- worktrees/{id}/set -------------------------------------------------------------------------
-
-
 def set_body(purpose: Any = None, pinned: Any = None) -> dict[str, Any]:
     return {"purpose": purpose, "pinned": pinned}
 
@@ -488,9 +481,6 @@ def test_set_keeps_each_service_refusal_its_status_and_fixed_message(
     assert rig.journal() == []
 
 
-# --- worktrees/{id}/done ------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("verdict", "outcome"), [("remove", "removed"), ("archive", "archived")])
 def test_done_on_the_chats_own_cli_tree_applies_at_once(
     tmp_path: Path, verdict: str, outcome: str
@@ -532,7 +522,6 @@ def test_done_on_another_chats_tree_waits_for_apply_and_applies_the_same_done(
         "branch": "viki/theirs",
         "path": "/work/proj/theirs",
     }
-    # The calling chat sees the hold's tree and name, nothing else of its summary.
     listed = rig.send("GET", "status").json()["changes"]["pending"]
     assert listed == [
         {
@@ -680,9 +669,6 @@ def test_done_failures_that_are_not_a_keep_stay_server_errors(
     assert rig.journal() == []
 
 
-# --- worktrees/{id}/restore ---------------------------------------------------------------------
-
-
 def test_restore_brings_a_removed_tree_back_for_any_non_bot_origin(tmp_path: Path) -> None:
     rig, fake, workspace_id, _work = trusted_rig(tmp_path)
     workspace = rig.workspaces.get(workspace_id, kind="code")
@@ -805,9 +791,6 @@ def test_restore_keeps_each_service_refusal_its_status_and_fixed_message(
     assert code(response) == (status, raised)
     assert response.json()["error"]["message"] == agent_api._TREE_MESSAGES[raised]
     assert rig.journal() == []
-
-
-# --- the operations as a set --------------------------------------------------------------------
 
 
 def test_each_change_is_a_post_of_its_own_shape_only(tmp_path: Path) -> None:

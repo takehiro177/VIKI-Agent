@@ -147,7 +147,6 @@ def test_capability_is_supported_on_the_proven_version(name: str) -> None:
 
 
 def test_image_input_stays_unverified_on_a_newer_2x_version() -> None:
-    # The start check confirms no image input.
     for version in ("2.1.282", "2.1.309"):
         assert _by_id(version, models_observed=True)["image_input"] == {
             "id": "image_input",

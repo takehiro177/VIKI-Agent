@@ -274,8 +274,6 @@ class CliUpdates:
     def _set(self, agent: str, **changes: Any) -> None:
         self._rows[agent] = replace(self._rows[agent], **changes)
 
-    # --- what is installed ----------------------------------------------------------------------
-
     def _find(self, agent: str) -> _Install:
         """The install as it is now; blocking. No Claude Code while readiness refuses spawns."""
         if agent == "codex":
@@ -332,8 +330,6 @@ class CliUpdates:
         if await asyncio.to_thread(self._check_latest) is not True:
             return {}
         return dict(await asyncio.gather(*(look_up(agent) for agent in agents)))
-
-    # --- the run --------------------------------------------------------------------------------
 
     async def _update_all(self, installs: dict[str, _Install]) -> None:
         if self._probe is not None and not self._probe.done():

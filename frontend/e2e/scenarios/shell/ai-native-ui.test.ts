@@ -643,7 +643,6 @@ async function beamPaint(page: Page) {
 test("composer activity persists with the actual libraries and respects motion preferences", async () => {
   const { page, update, disconnect, settings } = await open();
   try {
-    // The running label names the open tool; TOOLS has an open Read row (275bf06b).
     await waitForText(page, '.composer-activity[role="status"]', "Using Read");
     const orb = page.locator(".composer-wrap .activity-orb");
     expect(await orb.count()).toBe(1);
@@ -730,12 +729,10 @@ test("composer activity persists with the actual libraries and respects motion p
     await expectMotion(page, false);
 
     update([...START, events.subagentStarted("agent", "researcher", "sonnet")]);
-    // A running routing block reads "Working with an agent" (275bf06b).
     await waitForText(page, ".composer-activity", "Working with an agent");
     expect(await orb.count()).toBe(1);
     await expectMotion(page, true);
     update(TOOLS);
-    // Back to TOOLS's own open Read row (275bf06b).
     await waitForText(page, ".composer-activity", "Using Read");
 
     await applyAppearance(page, { theme: "light", reduce_motion: "reduce" });

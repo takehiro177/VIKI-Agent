@@ -214,9 +214,6 @@ def _grouped(hits: list[str]) -> str:
     return "\n".join(f"{rel} ({len(rows)})\n" + "\n".join(rows) for rel, rows in groups.items())
 
 
-# ---- the scanners work, on inline text ----
-
-
 def test_finds_each_word_in_any_case_and_plural() -> None:
     sample = (
         "Add a workspace. Your Workspaces. Pick a Code folder; the code folders. "
@@ -324,9 +321,6 @@ def test_allow_map_covers_third_party_and_the_flag_name_only() -> None:
 def test_hit_lines_say_file_line_and_text() -> None:
     (line,) = prose_hits("docs/x.md", "one\ntwo workspace three")
     assert line == 'docs/x.md:2: "two workspace three"  [workspace]'
-
-
-# ---- the repository ----
 
 
 def test_scans_the_cli_the_server_the_docs_and_the_readme() -> None:

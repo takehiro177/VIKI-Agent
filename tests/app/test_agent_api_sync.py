@@ -169,9 +169,6 @@ def refusal(code_name: str) -> tuple[int, str]:
     return integration_api._STATUS[code_name], integration_api._MESSAGES[code_name]
 
 
-# --- health -----------------------------------------------------------------------------------
-
-
 def test_project_health_reads_the_whole_project_without_a_bot_copy(tmp_path: Path) -> None:
     views: dict[str, WorktreeView] = {}
 
@@ -228,9 +225,6 @@ def test_a_health_refusal_is_the_window_routes_own(tmp_path: Path) -> None:
     assert response.json()["error"]["message"] == refusal("trust_required")[1]
 
 
-# --- fetch ------------------------------------------------------------------------------------
-
-
 def test_project_fetch_fetches_the_base_at_the_registration_and_is_journaled(
     tmp_path: Path,
 ) -> None:
@@ -254,9 +248,6 @@ def test_each_fetch_refusal_is_the_window_routes_own(tmp_path: Path, code_name: 
     assert code(response) == (status, code_name)
     assert response.json()["error"]["message"] == message
     assert rig.journal() == []
-
-
-# --- update and abort: own tree at once, any other held ---------------------------------------
 
 
 def test_update_on_the_chats_own_cli_tree_merges_at_once(tmp_path: Path) -> None:

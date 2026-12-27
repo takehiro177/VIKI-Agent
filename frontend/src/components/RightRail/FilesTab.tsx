@@ -1,5 +1,3 @@
-/** Files tab layout: the Explorer, then the chat's sources, or a one-line empty state; then a Bot's
- * "Written by" section. */
 import type { ReactElement, ReactNode } from "react";
 
 export interface FilesTabProps {

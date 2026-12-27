@@ -210,7 +210,7 @@ async def test_a_third_read_waits_until_a_stream_finishes() -> None:
     await asyncio.gather(*(event.wait() for event in started))
     third = read()
     done, _pending = await asyncio.wait({third}, timeout=0.05)
-    assert not done and fake.download_calls == 2  # the read slots are both held
+    assert not done and fake.download_calls == 2
     gates[0].set()
     status = next(
         message["status"] for message in await third if message["type"] == "http.response.start"

@@ -46,10 +46,8 @@ if TYPE_CHECKING:
 
 # A tree's git health is read again after this long while a chat tied to it is open.
 HEALTH_TTL_S = 1800.0
-# A folder's pull requests are listed again after this long while the switch is on.
 PULL_TTL_S = 600.0
 
-# The code kept for a health answer with no usable row for the tree.
 _INVALID_ROW = "invalid_row"
 
 

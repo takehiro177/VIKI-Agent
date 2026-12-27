@@ -336,7 +336,7 @@ class CardRunWatch:
     def _turn_started(self, session_id: str, entry: _Session) -> None:
         run = entry.run
         if run is not None:
-            self._stop_timer(run)  # its settle or claim-start timer
+            self._stop_timer(run)
             if not run.live:
                 self._queue(session_id, run)
                 run.live = True
@@ -529,8 +529,6 @@ class CardRunWatch:
             self._notify(workspace_id)
         except Exception as error:
             log.warning("Kanban not told of a card run: %s", type(error).__name__)
-
-    # --- store calls, each in a worker thread
 
     def _set_live(self, run_id: str, live: bool, now: str) -> bool:
         with self._store._connection(write=True) as connection:

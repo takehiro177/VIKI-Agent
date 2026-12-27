@@ -136,9 +136,6 @@ def _env(tmp_path: Path, *, trust: bool = True, stub: StubPublications | None = 
     )
 
 
-# --- encode_text ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("newline", "expected"),
     [("lf", "a\nb\nc\n"), ("crlf", "a\r\nb\r\nc\r\n"), ("cr", "a\rb\rc\r"), ("none", "a\nb\nc\n")],
@@ -175,9 +172,6 @@ def test_an_encoding_or_newline_outside_the_sets_is_invalid_body(
     with pytest.raises(CodeError) as refused:
         encode_text("x", encoding=cast(Any, encoding), newline=cast(Any, newline))
     assert refused.value.code == "invalid_body"
-
-
-# --- refusals before a write (every platform, a stub behind the saver) ------------------------
 
 
 @pytest.mark.parametrize(
@@ -311,9 +305,6 @@ def test_the_stub_receives_the_encoded_bytes_and_the_caller_hash(tmp_path: Path)
     assert result == SaveResult("operation", "saved", _sha(content), True)
 
 
-# --- the real write path ------------------------------------------------------------
-
-
 def _file_text(newline: Newline) -> str:
     if newline == "none":
         return "alpha"
@@ -417,7 +408,7 @@ def test_a_changed_file_is_a_conflict_and_stays_as_it_is(tmp_path: Path) -> None
     assert (result.status, result.sha256) == ("conflict", None)
     assert (env.root / "a.txt").read_bytes() == b"changed on disk\n"
     assert env.journal.list_pending() == []
-    assert _files(env.root) == {"a.txt"}  # no .viki-stage-* or .viki-backup-* entry
+    assert _files(env.root) == {"a.txt"}
 
 
 def test_no_hash_creates_an_absent_name_and_conflicts_on_an_existing_one(tmp_path: Path) -> None:

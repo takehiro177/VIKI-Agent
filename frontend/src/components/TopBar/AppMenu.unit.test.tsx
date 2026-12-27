@@ -48,7 +48,7 @@ describe("AppMenu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     open();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    screen.getByRole("menu"); // throws if absent
+    screen.getByRole("menu");
   });
 
   it("renders every row in the documented order, and no provider.setup row when the provider can start", () => {
@@ -143,7 +143,7 @@ describe("AppMenu", () => {
     render(<AppMenu snapshot={snapshotWith()} view="chat" onCommand={vi.fn()} />);
     open();
     fireEvent.keyDown(window, { key: "Escape", isComposing: true });
-    screen.getByRole("menu"); // throws if absent
+    screen.getByRole("menu");
   });
 
   it("clicking outside the menu closes it", () => {

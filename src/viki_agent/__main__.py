@@ -147,7 +147,7 @@ def _msg_browser_left_open(platform: str) -> str:
     )
 
 
-MSG_BROWSER_LEFT_OPEN = _msg_browser_left_open(sys.platform)  # macOS and Linux only
+MSG_BROWSER_LEFT_OPEN = _msg_browser_left_open(sys.platform)
 # There is no message box for a missing vault, a missing CLI, a signed-out CLI or a billing
 # problem: none of them stops a launch. They are readiness facts the shell
 # shows, and a session start refuses with its own error code.
@@ -690,7 +690,7 @@ def _serve(
         return _give_up(MSG_PORT_TAKEN.format(port=config.PORT), 4, later)
     run_dir = cfg.data_dir / "run"
     if sys.platform != "win32":
-        _clear_redirects(run_dir)  # pages a crashed launch left behind
+        _clear_redirects(run_dir)
         found = {signum: signal.getsignal(signum) for signum in _STOP_SIGNALS}
     wake = winproc.Signal.create(OPEN_EVENT)
     try:
@@ -882,7 +882,7 @@ def _serve_on(
         # after they appeared, silently, for the rest of the grace.
         await manager.settle(WINDOW_GRACE_S, until=lambda: windows.admitted_count == 0)
         if windows.admitted_count:
-            return  # a second launch opened a window during the grace: serve on
+            return
         try:
             if manager.retaining():
                 # A chat the manager retains keeps its process, its cards and the app: the
@@ -891,7 +891,7 @@ def _serve_on(
                 await manager.close_unretained()
                 await manager.hold(TASK_HOLD_S, until=lambda: windows.admitted_count == 0)
                 if windows.admitted_count:
-                    return  # a second launch opened a window during the hold: serve on
+                    return
             await manager.close_all()
         finally:
             # Checked again after the close, not only after the settle: closing every session
@@ -970,7 +970,7 @@ def _serve_on(
             return
         try:
             magpie.stop()
-        except Exception as exc:  # the shutdown goes on whatever Magpie's stop does
+        except Exception as exc:
             logging.warning("magpie stop failed (%s)", type(exc).__name__)
 
     def before_exit() -> None:
@@ -997,7 +997,6 @@ def _serve_on(
             stop_magpie()
             _kill_windows(windows)
     if windows.first_failed:
-        # The window never opened, so the app served nothing and has just shut itself down.
         return _give_up(MSG_NO_WINDOW, 6, later)
     return VAULT_SWITCH_EXIT if switching else 0
 
@@ -1204,8 +1203,6 @@ def build_services(
     )
 
 
-# --- the adapters the services are built from ------------------------------------------------
-#
 # Each service module is written without importing its peers, so the callables that join them
 # up live here, where every service is in scope, and in none of those modules.
 

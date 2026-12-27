@@ -74,9 +74,6 @@ async def _set_refusal(home: Home, worktree_id: str, **kwargs: Any) -> str:
     return refused.value.code
 
 
-# --- set_detail -----------------------------------------------------------------------------
-
-
 @needs_git
 async def test_set_detail_sets_the_purpose_and_the_pin_and_answers_the_view(
     tmp_path: Path,
@@ -156,7 +153,7 @@ async def test_set_detail_refuses_an_invalid_purpose_before_any_write(
     )
 
     view = _view(home, worktree.worktree_id)
-    assert (view.purpose, view.pinned) == ("kept", False)  # the pin did not land either
+    assert (view.purpose, view.pinned) == ("kept", False)
     assert (await _set(home, worktree.worktree_id, purpose="x" * MAX_PURPOSE)).purpose == (
         "x" * MAX_PURPOSE
     )
@@ -245,9 +242,6 @@ async def test_set_detail_names_an_unreadable_store_unavailable(
     assert await _set_refusal(home, worktree.worktree_id, pinned=True) == "unavailable"
 
 
-# --- done: what it does ---------------------------------------------------------------------
-
-
 @needs_git
 async def test_done_removes_a_clean_tree_at_once_with_cleanup_off_and_its_scratch_and_branch(
     tmp_path: Path,
@@ -293,7 +287,7 @@ async def test_done_archives_a_tree_with_work_in_it_and_keeps_its_branch(
     assert archive != ""
     assert _git(home.rig.repo, "show", f"{archive}:a.txt") == "committed\n"
     assert "note.txt" not in _git(home.rig.repo, "ls-tree", "-r", "--name-only", archive)
-    assert "viki/proof-1" in _branches(home.rig)  # the branch stays with its commits
+    assert "viki/proof-1" in _branches(home.rig)
     if change == "unpushed":
         assert _git(home.rig.repo, "show", "viki/proof-1:a.txt") == "committed\n"
     assert not tree.exists() and not note.exists()
@@ -350,7 +344,7 @@ async def test_done_unregisters_a_tree_whose_folder_was_deleted_by_hand(tmp_path
 
     assert (decision.action, decision.reason) == ("remove", "missing")
     assert home.rig.state(worktree.worktree_id) == "removed"
-    assert "viki/proof-1" in _branches(home.rig)  # a gone folder's branch stays
+    assert "viki/proof-1" in _branches(home.rig)
 
 
 @needs_git
@@ -371,9 +365,6 @@ async def test_two_done_calls_at_once_finish_the_tree_once(tmp_path: Path) -> No
     assert (finished[0].action, finished[0].reason) == ("remove", "merged")
     assert not Path(worktree.path).exists()
     assert home.rig.state(worktree.worktree_id) == "removed"
-
-
-# --- done: refusals -------------------------------------------------------------------------
 
 
 @needs_git
@@ -500,7 +491,7 @@ async def test_done_refuses_while_the_folder_is_leased_elsewhere(
         assert await _refusal(home, worktree.worktree_id) == "worktree_busy"
 
     _unchanged(home, worktree)
-    assert (await _done(home, worktree.worktree_id)).action == "remove"  # and then it goes
+    assert (await _done(home, worktree.worktree_id)).action == "remove"
 
 
 @needs_git
@@ -532,9 +523,6 @@ async def test_done_keeps_a_tree_of_an_untrusted_folder(tmp_path: Path) -> None:
     assert await _refusal(home, worktree.worktree_id) == "trust_required"
 
     assert Path(worktree.path).is_dir() and home.rig.state(worktree.worktree_id) == "ready"
-
-
-# --- what an earlier act left beside the tree -----------------------------------------------
 
 
 def _reclaim_leftover(tree: Path, worktree_id: str) -> Path:
@@ -659,9 +647,6 @@ async def test_done_keeps_a_tree_whose_trash_name_is_taken_and_renames_nothing(
 
     _unchanged(home, worktree)
     assert taken.read_text(encoding="utf-8") == "not a folder\n"
-
-
-# --- the merge proof (AC-9, AC-10) ----------------------------------------------------------
 
 
 @needs_git

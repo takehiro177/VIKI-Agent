@@ -138,8 +138,6 @@ def _read_text_or_none(path: Path) -> str | None:
     return text.removeprefix("﻿")
 
 
-# --- bounded walks ---------------------------------------------------------------------------
-#
 # The rail's reads run in the server's shared thread pool, beside the chat list, search and
 # history reads, and a thread cannot be cancelled. So every walk ends by itself: it never
 # descends a folder link, and it stops at an entry cap and a deadline whatever the folder
@@ -465,7 +463,6 @@ def counts(vault: Path) -> VaultCounts:
     budget = _Budget(_COUNTS_ENTRIES, _COUNTS_SECONDS)
 
     def count_files(folder: Path) -> int:
-        # A missing folder, and one that is itself a link or a junction, counts 0.
         if not _is_real_folder_path(folder):
             return 0
         return sum(1 for _ in _walk_files(folder, budget, hidden=False))

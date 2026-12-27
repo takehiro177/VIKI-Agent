@@ -684,7 +684,7 @@ def test_ordinary_workspace_launches_and_the_preview_names_the_written_file(
     prepared = service.prepare(pid, ident(), sid, 2, wid)
     assert prepared["launchable"] and mcp_row(prepared)["status"] == "supported"
     preview = prepared["mcp_config"]
-    assert not service.mcp_directory.exists()  # the preview writes nothing
+    assert not service.mcp_directory.exists()
     service.validate_launch(sid, state.prefs(sid))
     path = service.mcp_config_path(sid)
     assert path is not None and Path(path).is_absolute()
@@ -908,7 +908,6 @@ def test_another_blocker_never_hides_a_revoked_server(mcp_setup: Any) -> None:
 def test_a_code_two_checks_raise_is_listed_once(
     setup: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The client refuses a review whose blockers repeat a code.
     service, _state, _vault, pid, wid = setup
     sid = ident()
     service.prepare(pid, ident(), sid, 1, wid)
@@ -1088,7 +1087,6 @@ def test_a_start_that_confirms_the_profile_marks_it_started(newer_setup: Any) ->
     service.native_initialized(sid, facts(version="2.1.312"))
     with pytest.raises(ProfileError) as caught:
         service.native_initialized(sid, facts(mode="default"))
-    # A refused respawn leaves the session started.
     assert caught.value.code == "plan_mode_unconfirmed" and native_started(state, sid) == 1
 
 

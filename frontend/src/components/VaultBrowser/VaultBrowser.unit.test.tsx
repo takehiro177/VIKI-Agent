@@ -3591,7 +3591,6 @@ describe("VaultBrowser note operations", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "One" })));
     const notes = screen.getByRole("navigation", { name: "Notes" });
     const inspector = screen.getByRole("article", { name: "Selected note" });
-    // The reader sits beside the list's pane (filters, list, pager).
     expect(notes.closest(".vault-browse")?.nextElementSibling).toBe(inspector);
     for (const name of ["Recovery", "Memory"]) {
       const support = screen.getByRole("region", { name, hidden: true });

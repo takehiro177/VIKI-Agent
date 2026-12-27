@@ -207,7 +207,6 @@ async def test_a_tampered_manifest_widens_nothing(
     outside = snapshot(h.tmp / "vaults"), snapshot(h.backup)
 
     if tamper in (_dot_dot, _dot_git):
-        # A path outside the rule refuses the whole manifest before anything is created.
         assert await h.refused() == "invalid_backup"
         assert list(h.restores.iterdir()) == [] and not (h.tmp / "escape.md").exists()
         assert len(h.workspaces.list()) == registrations
@@ -360,7 +359,7 @@ async def test_every_manifest_a_backup_writes_passes_the_restore_preview(tmp_pat
     )
     result = await h.apply()
     assert (result.verified, result.files) == (True, len(document["files"]))
-    assert "aux.md" in {row["path"] for row in document["skipped"]}  # a refused name was present
+    assert "aux.md" in {row["path"] for row in document["skipped"]}
     kept = {row["path"] for row in document["files"]}
     assert {"Strasse.md", "Straße.md", "Kapi.md", "Kapı.md"} <= kept  # NTFS: four names
 
@@ -577,7 +576,7 @@ async def test_an_entry_whose_restored_path_would_pass_the_limit_is_a_problem_to
     leaf = 260 - osfs.path_units(parent / "Restored.partial") - 1
     ref = "n" * (leaf - 3) + ".md"
     h = await harness(tmp_path, extra={ref: "long\n"})
-    assert ref in {row["path"] for row in h.manifest()["files"]}  # the backup holds it
+    assert ref in {row["path"] for row in h.manifest()["files"]}
     parent.mkdir()
 
     result = await h.apply(parent=parent)

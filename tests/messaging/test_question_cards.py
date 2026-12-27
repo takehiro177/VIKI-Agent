@@ -58,9 +58,6 @@ def _part_body(part: str) -> str:
     return _unfence(part)
 
 
-# --- question_post ----------------------------------------------------------------------------
-
-
 def test_question_post_title_desktop_vs_own() -> None:
     item = _item([_question(question="Q1")])
     own = _unfence(question_cards.question_post(item, desktop=False)).splitlines()[0]
@@ -252,9 +249,6 @@ def test_pick_answers_none_for_malformed_items(item: object) -> None:
     assert question_cards.pick_answers(item, "1") is None
 
 
-# --- pickable ------------------------------------------------------------------------------------
-
-
 def test_pickable_true_for_a_normal_item() -> None:
     assert question_cards.pickable(_two_question_item()) is True
 
@@ -270,9 +264,6 @@ def test_pickable_false_when_a_question_has_no_options() -> None:
 def test_pickable_false_when_question_texts_repeat() -> None:
     item = _item([_question(question="Same"), _question(question="Same")])
     assert question_cards.pickable(item) is False
-
-
-# --- pick_answers --------------------------------------------------------------------------------
 
 
 def test_pick_answers_single_question() -> None:

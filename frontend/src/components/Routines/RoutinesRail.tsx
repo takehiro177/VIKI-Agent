@@ -71,7 +71,6 @@ function ordered(items: readonly RoutineItem[], sessions: Sessions): RoutineItem
     .map((entry) => entry.item);
 }
 
-/** Whether the rail offers a hand-run for this item: enabled or paused, nothing running yet. */
 function canRunNow(item: RoutineItem): boolean {
   return (item.state === "enabled" || item.state === "paused") && !item.active_run;
 }

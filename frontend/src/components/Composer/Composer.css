@@ -351,7 +351,6 @@
   margin-left: 2px; /* the key-cap's gap after the word */
 }
 
-/* S (below 800px). Hide the decorative plus and mic and the Esc hint on the Stop pill. */
 @media not all and (min-width: 800px) {
   .composer-icon,
   .composer-mic {

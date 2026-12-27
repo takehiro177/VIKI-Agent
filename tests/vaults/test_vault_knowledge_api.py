@@ -449,7 +449,6 @@ def test_a_protected_vault_is_refused_only_where_a_service_refuses_it() -> None:
         proposed = client.post(MEMORIES, headers=MUTATION, json=_create())
         # Re-approving an approved record only records its hash, in any vault.
         reviewed = client.patch(MEMORY, headers=MUTATION, json=_patch())
-        # A backup of a protected vault runs.
         backup = client.post(
             BACKUP, headers=MUTATION, json={"command_id": COMMAND_ID, "destination": f"{ABS}B"}
         )

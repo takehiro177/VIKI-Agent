@@ -64,9 +64,6 @@ def _more(root: Path, text: str) -> str:
     return _head(root)
 
 
-# --- select_remote -----------------------------------------------------------------------------
-
-
 @needs_git
 def test_select_remote_defaults_to_origin(tmp_path: Path) -> None:
     root, bare, git = _committed(tmp_path)
@@ -235,9 +232,6 @@ def test_select_remote_refuses_an_unnameable_branch() -> None:
     assert caught.value.code == "unsupported_branch"
 
 
-# --- tracking_oid ------------------------------------------------------------------------------
-
-
 @needs_git
 def test_tracking_oid_before_and_after_a_push(tmp_path: Path) -> None:
     root, _, git = _committed(tmp_path)
@@ -267,9 +261,6 @@ def test_tracking_oid_refuses_an_unnameable_remote_or_branch() -> None:
         with pytest.raises(CodeError) as caught:
             tracking_oid(None, Path("."), remote, branch)  # type: ignore[arg-type]
         assert caught.value.code == code
-
-
-# --- remote_oid --------------------------------------------------------------------------------
 
 
 @needs_git
@@ -379,8 +370,6 @@ def test_remote_oid_refuses_an_unnameable_remote_or_branch() -> None:
             remote_oid(None, Path("."), remote, branch)  # type: ignore[arg-type]
         assert caught.value.code == code
 
-
-# --- compare_url -------------------------------------------------------------------------------
 
 GITHUB = "https://github.com/octo/repo/compare/main...feature/x?quick_pull=1"
 GITLAB = (
@@ -506,9 +495,6 @@ def test_compare_url_percent_encodes_the_gitlab_branch_only() -> None:
     assert compare_url("https://github.com/o/r", "feature/a", "release/1") == (
         "https://github.com/o/r/compare/release/1...feature/a?quick_pull=1"
     )
-
-
-# --- github_repo -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

@@ -68,7 +68,7 @@ class Observation:
 
     native_version: str | None = None
     open_cards: set[str] = field(default_factory=set)
-    questions: set[str] = field(default_factory=set)  # the open cards that are questions
+    questions: set[str] = field(default_factory=set)
     rate_limited: bool = False
     turn_started: bool = False
     turn: str | None = None
@@ -1102,7 +1102,7 @@ class TaskRunner:
             prepared = True
             try:
                 if self.prepare is None:
-                    raise ProfileError("provider_unavailable")  # as prepare_profile answers
+                    raise ProfileError("provider_unavailable")
                 profile = await asyncio.to_thread(self.profiles.get, profile_id)
                 if self.clock.monotonic() >= deadline_at:
                     return "expired", "deadline"

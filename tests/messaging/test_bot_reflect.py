@@ -259,7 +259,7 @@ async def test_a_reflect_run_sends_one_read_only_turn_and_seals_what_passes(
         await runner.start(BOT, "reflect")
     await _finish(runner, tasks)
 
-    assert host.created == [(run.session_id, True)]  # read-only tools only
+    assert host.created == [(run.session_id, True)]
     assert host.closed == [run.session_id]
     assert host.app_state.remembered[cast(str, run.session_id)]["effort"] == "low"
     assert session.denied == 1

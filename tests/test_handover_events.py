@@ -419,8 +419,8 @@ async def test_the_session_sends_it_whole_and_emits_no_user_message(tmp_path: Pa
     assert event["at"]
     replayer = spawner.children[0].process.replayer
     first, second = [f["message"]["content"] for f in replayer.seen if f["type"] == "user"]
-    assert first.endswith("synthetic")  # the folder context still goes with a person's message
-    assert second == RETURN  # and the app's own message stays one that reads back
+    assert first.endswith("synthetic")
+    assert second == RETURN
     await manager.close_all()
 
 

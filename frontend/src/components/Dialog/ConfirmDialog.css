@@ -16,7 +16,6 @@
   scroll-margin-block: 64px 24px;
 }
 
-/* For a host that mounts the card directly under the row of buttons that opened it. */
 .confirm-dialog-under-opener {
   margin-top: 12px;
 }

@@ -154,9 +154,6 @@ def _console_argv(exe: str) -> list[str]:
     return control.login_argv([str(Path(exe).absolute())])
 
 
-# --- the argv and the console ------------------------------------------------------------------
-
-
 def test_login_argv_is_the_subscription_login_only() -> None:
     argv = control.login_argv(["claude.exe"])
     assert argv == ["claude.exe", "auth", "login", "--claudeai"]
@@ -180,7 +177,7 @@ def test_open_console_runs_the_argv_in_powershell_outside_any_job(
             "creationflags": winproc.CREATE_NEW_CONSOLE,
         }
     ]
-    assert calls[0]["env"] is not env  # a copy
+    assert calls[0]["env"] is not env
 
 
 @pytest.mark.parametrize(
@@ -292,7 +289,7 @@ def test_open_console_on_macos_writes_a_private_command_file(
             "start_new_session": True,
         }
     ]
-    assert started[0]["env"] is not env  # a copy
+    assert started[0]["env"] is not env
     assert script.name.startswith("viki-sign-in-") and script.suffix == ".command"
     assert stat.S_IMODE(script.stat().st_mode) == 0o700
     lines = [
@@ -355,7 +352,7 @@ def test_terminal_runs_the_command_file(tmp_path: Path, monkeypatch: pytest.Monk
     while not marker.exists() and time.monotonic() < deadline:
         time.sleep(0.05)  # Terminal runs the file on its own time: poll the real file
     assert marker.exists()
-    assert not list(tmp_path.glob("*.command"))  # it removed itself before the argv ran
+    assert not list(tmp_path.glob("*.command"))
 
 
 def test_open_console_runs_the_argv_in_the_linux_terminal(
@@ -377,7 +374,7 @@ def test_open_console_runs_the_argv_in_the_linux_terminal(
         {"argv": [str(xdg), *shell], "cwd": tmp_path, "env": env, "creationflags": 0},
         {"argv": [str(emulator), "-e", *shell], "cwd": tmp_path, "env": env, "creationflags": 0},
     ]
-    assert all(call["env"] is not env for call in calls)  # copies
+    assert all(call["env"] is not env for call in calls)
 
 
 def test_open_console_without_a_terminal_starts_nothing(
@@ -399,9 +396,6 @@ def test_open_console_without_a_terminal_starts_nothing(
     with TestClient(_app(lambda: Path(EXE)), base_url=BASE) as client:
         assert _refused(client.post(PATH, headers=CLICK)) == "start_failed"
     assert calls == []
-
-
-# --- the route ---------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("updates", [None, "0"], ids=["unset", "zero"])

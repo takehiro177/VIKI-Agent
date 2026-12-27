@@ -30,9 +30,7 @@ function sourceCode(): string {
   const files = entries
     .map((rel) => rel.replace(/\\/g, "/"))
     .filter((rel) => {
-      // Exclude help directory
       if (rel.startsWith("help/")) return false;
-      // Include only .ts/.tsx but exclude test files
       if (/\.tsx?$/.test(rel)) return !rel.includes(".test.");
       return false;
     });
@@ -49,7 +47,6 @@ function sourceCode(): string {
   return concatenated;
 }
 
-/** Extract all bold labels (**label**) from markdown text. */
 function extractBoldLabels(markdown: string): string[] {
   const labels: string[] = [];
   const regex = /\*\*([^*]+)\*\*/g;
@@ -111,7 +108,6 @@ test("the scan flags planted labels that do not exist", () => {
   const source = sourceCode();
   const planted = "Definitely Not A Label 42";
 
-  // This test verifies that the check catches missing labels
   expect(source.includes(planted)).toBe(false);
 });
 

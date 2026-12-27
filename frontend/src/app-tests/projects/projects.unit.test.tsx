@@ -227,7 +227,6 @@ const profileLaunchApi: ProfileLaunchApi = {
   },
 };
 
-/** One Kanban card in To do, the one the worktree names. */
 function vaultApi(): VaultApi {
   return {
     entries: vi.fn().mockResolvedValue({
@@ -492,7 +491,6 @@ test("AC-7: a worktree chat's Work tab shows its name, stage, main button and br
   // The card is about the worktree; the branch tree below it has its own main-checkout line.
   expect(slot.textContent).not.toContain("main checkout");
 
-  // The name opens the worktree's page in Projects.
   await click(within(slot).getByRole("button", { name: "fix-login" }));
   expect(screen.getByRole("region", { name: "fix-login" }).querySelector("h2")?.textContent).toBe(
     "fix-login",
@@ -581,7 +579,6 @@ test("New worktree opens a chat in the new tree with the first message unsent", 
   );
 });
 
-/** The worktree page of fix-login, opened from the tree. */
 async function openWorktreePage(): Promise<void> {
   await click(icons().getByRole("button", { name: "Projects" }));
   await click(
@@ -740,7 +737,6 @@ test("a removal answered after the user left Projects leaves no note behind", as
   expect(screen.queryByText("Removed the worktree. The branch viki/fix-login stays.")).toBeNull();
 });
 
-/** The project page of "app", opened from the tree. */
 async function openProjectPage(): Promise<HTMLElement> {
   await click(icons().getByRole("button", { name: "Projects" }));
   await click(
@@ -751,7 +747,6 @@ async function openProjectPage(): Promise<HTMLElement> {
   return screen.getByRole("region", { name: "app" });
 }
 
-/** Starts `id` with the session facts a chat's header reads (`code_copy`, `additional_folders`). */
 function startWith(
   socket: FakeSocket,
   id: string,
@@ -788,7 +783,6 @@ function startWith(
   );
 }
 
-/** The chat header's place chip, by its visible words. */
 const placeChip = (text: string | RegExp) =>
   screen
     .getAllByRole("button")
@@ -1628,7 +1622,6 @@ test("Also in's Retry after a chat slot was freed starts the task once", async (
   expect(startTask).toHaveBeenCalledTimes(1);
 });
 
-/** The ⋯ More menu's items on fix-login's worktree page. */
 async function moreItems(): Promise<string[]> {
   await openWorktreePage();
   focusSkipsInert();
@@ -2047,7 +2040,6 @@ test("AC-13: main.tsx makes the pull request writes client once and hands it to 
 
 const CLEAN_REMOTE = { name: "origin", state: "ready", ahead: 0, behind: 0 } as const;
 
-/** App with git health, a pulls client answering `pull` and a scripted writes client. */
 function mountWithPull(pull: PullJson | null, row: HealthWorktreeJson = healthRow()) {
   const sync = syncApi(row);
   const pulls = fakePullsApi(WORKTREE_ID, pull);

@@ -321,7 +321,7 @@ async def test_turn_is_stopped_while_the_stop_line_is_in_flight(
         assert await take(rig.http.sent) == (chat_text(STOP_LINES["turned_off"]), "")
         async with asyncio.timeout(HANG_GUARD_S):
             await driver.interrupting.wait()
-        assert not rig.http.closed  # The line is still in flight.
+        assert not rig.http.closed
         rig.http.gate.set()
         assert rig.run is not None
         await rig.run

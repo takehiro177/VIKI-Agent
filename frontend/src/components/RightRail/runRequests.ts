@@ -59,7 +59,6 @@ export function useRunRequests(
       }
     }
 
-    // A chat that lost its cards, or whose session is gone, loses its read and its entry.
     for (const [sessionId, read] of reads) {
       if (cardIds.has(sessionId)) continue;
       read.controller.abort();

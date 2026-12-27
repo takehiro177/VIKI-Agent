@@ -127,9 +127,6 @@ def build(
     return Starlette(routes=routes)
 
 
-# --- GET /api/v2/voice/pack ---------------------------------------------------------------------
-
-
 def test_pack_status_has_its_shape_and_is_not_cached() -> None:
     pack = FakePack()
     with TestClient(build(pack=pack)) as client:
@@ -184,9 +181,6 @@ def test_fallback_reports_reach_pack_status() -> None:
     assert status["fallbacks"] == [{"code": "voicebox_timeout"}]
 
 
-# --- the Bearer and Origin checks every route shares ---------------------------------------------
-
-
 def test_pack_routes_need_the_bearer() -> None:
     with TestClient(build(pack=FakePack())) as client:
         for headers in ({}, {"authorization": "Bearer other"}):
@@ -212,9 +206,6 @@ def test_post_needs_origin() -> None:
             foreign = {**BEARER, "origin": "https://evil.example"}
             assert client.post(path, json={}, headers=foreign).status_code == 403
             assert client.post(path, json={}, headers=POST_HEADERS).status_code == 200
-
-
-# --- the six installer actions --------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", _ACTIONS)
@@ -254,9 +245,6 @@ def test_pack_action_refusals_map_to_fixed_status_and_message(code: str) -> None
         status,
         {"code": code, "message": message},
     )
-
-
-# --- warm ---------------------------------------------------------------------------------------
 
 
 def test_warm_skips_other_engines() -> None:
@@ -355,9 +343,6 @@ async def test_a_failed_warm_logs_its_code(caplog: pytest.LogCaptureFixture) -> 
                 while workers:
                     await asyncio.sleep(0)
     assert "voice pack warm failed: voicebox_pack_failed" in caplog.text
-
-
-# --- POST /api/v2/voice/speech-settings -----------------------------------------------------------
 
 
 def test_speech_settings_not_registered_without_opener() -> None:

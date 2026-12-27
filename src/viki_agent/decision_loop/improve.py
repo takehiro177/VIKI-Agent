@@ -79,9 +79,6 @@ _HIRAGANA_PAIR = re.compile(r"[\u3040-\u309f]{2}")
 _SKILL_SUGGEST_TITLE = "A skill for this chat"
 
 
-# ---- per-request: the client's own page --------------------------------------------------------
-
-
 def learn_source(obs: Observation) -> contracts.Candidate | None:
     """One aggregate candidate over the vault's oldest kept inbox captures (already at most
     `brief.MAX_INBOX_ITEMS`, oldest first) whose excerpt holds a link -- one suggestion per batch
@@ -262,9 +259,6 @@ def skill_suggest(obs: Observation) -> contracts.Candidate | None:
     )
 
 
-# ---- per-request: vault changes (`vault_watch.read_changes`) ----------------------------------
-
-
 def note_link(obs: Observation) -> list[contracts.Candidate]:
     """One candidate per `obs.changes.links` pair: evidence is (A's
     mention line, A's tags) then (B's opening, B's tags), built only from the `NoteFacts`
@@ -369,9 +363,6 @@ def tasks_ticked(obs: Observation) -> list[contracts.Candidate]:
             )
         )
     return candidates
-
-
-# ---- beat-cached: a window of past rows --------------------------------------------------------
 
 
 def _reset_stamp(rows: Sequence[LearningRow], candidate_type: str) -> datetime | None:

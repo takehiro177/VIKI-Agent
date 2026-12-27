@@ -49,7 +49,7 @@ function nextHeld(pending: boolean, prev: HeldState | null, now: number): HeldSt
     return { startedAt: prev?.held ? prev.startedAt : now, held: true };
   }
   if (!prev) return { startedAt: now, held: false }; // the very first render only
-  if (!prev.held) return prev; // idle: nothing to recompute
+  if (!prev.held) return prev;
   const elapsed = now - prev.startedAt;
   const stillHolding = elapsed >= SHOW_DELAY_MS && elapsed < RELEASE_MS;
   return { startedAt: prev.startedAt, held: stillHolding };

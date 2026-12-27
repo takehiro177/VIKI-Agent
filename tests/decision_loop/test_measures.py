@@ -74,9 +74,6 @@ def test_cost_bounds_are_half_to_double_the_start() -> None:
         assert COST_BOUNDS[level] == pytest.approx(bounds)
 
 
-# ---- reach --------------------------------------------------------------------------------
-
-
 def test_reach_with_no_rows_returns_the_start_values_exactly() -> None:
     values, support = reach([], NOW)
     assert values == dict(START_REACH)
@@ -140,9 +137,6 @@ def test_reach_none_seen_clamps_to_the_lower_bound(level: str) -> None:
     values, support = reach(rows, NOW)
     assert support[level] == _SAMPLE
     assert values[level] == REACH_BOUNDS[level][0]
-
-
-# ---- costs ------------------------------------------------------------------------------
 
 
 def test_costs_with_no_rows_returns_the_start_values_exactly() -> None:

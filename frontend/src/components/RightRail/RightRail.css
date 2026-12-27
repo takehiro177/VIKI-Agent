@@ -118,7 +118,6 @@
   margin-top: 4px;
 }
 
-/* RoutinesRail rows. */
 .rt {
   height: 28px;
   display: flex;
@@ -136,7 +135,6 @@
   white-space: nowrap;
 }
 
-/* VaultTiles. */
 .tiles {
   display: flex;
   gap: 8px;

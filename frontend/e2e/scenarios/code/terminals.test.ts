@@ -38,12 +38,10 @@ import { type Server, startServer } from "../../server";
 import { navigateSidebar } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** The scratch folder of the server this test starts, set right after the start. */
 let SCRATCH = "";
 let CODE = "";
 
 const FIXTURE = "tests/fixtures/claude/text-two-turns.jsonl";
-/** The start of the fixture's reply. */
 const REPLY = "Prime directive";
 /** A pane body's screen host and the text its rows hold once the echo has run. */
 const HOST = ".terminal-pane-host";
@@ -52,7 +50,6 @@ const PRINTED = "viki-e2e-41";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
-/** The running server; a test that reads it before the start fails here. */
 function running(): Server {
   if (!server) throw new Error("the e2e server is not running");
   return server;

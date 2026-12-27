@@ -178,7 +178,6 @@ function must(l: PaneLayout | null): PaneLayout {
   return l;
 }
 
-/** The chat alone, or with `extra` applied (a file, terminal or thread tab opened in front). */
 const chatPane = (extra: (l: PaneLayout) => PaneLayout = (l) => l) =>
   extra(openTab(singlePane(), CHAT));
 
@@ -251,7 +250,6 @@ const palette = () => screen.queryByRole("dialog", { name: "Find a file in Alpha
 const aboutLine = () => document.querySelector(".file-tab-about");
 const storedLayout = () => parseLayout(window.sessionStorage.getItem(PANES_STORAGE_KEY));
 
-/** Types `query` in the palette's field and runs its debounce on injected timers. */
 async function search(query: string): Promise<void> {
   vi.useFakeTimers();
   const field = within(palette() as HTMLElement).getByRole("searchbox", { name: "Find a file" });
@@ -448,7 +446,6 @@ test("a focused terminal keeps Ctrl+P", async () => {
 
 test("outside the chat view the key is left alone", async () => {
   await mount({ stored: chatPane() });
-  // Ctrl+, is App's own way out of the chat view.
   act(() => {
     fireEvent.keyDown(document.body, { key: ",", ctrlKey: true });
   });

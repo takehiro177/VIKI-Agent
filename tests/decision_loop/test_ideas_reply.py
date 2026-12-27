@@ -162,8 +162,6 @@ def test_the_note_is_put_on_one_line_without_control_or_bidi_characters() -> Non
     assert [idea.note for idea in kept] == ["First second third evil end"]
 
 
-# ---- AC-2: the hostile fixture suite -------------------------------------------------------------
-
 HOSTILE = [
     # whole replies
     pytest.param("x" * 3 + " " * ideas.MAX_REPLY, "reply_too_long", id="reply-over-16000"),
@@ -279,9 +277,6 @@ def test_a_target_outside_the_unserved_lines_is_unknown() -> None:
     kept, dropped = ideas.parse_reply(VALID, served)
     assert kept == ()
     assert dropped == Counter({"unknown_target": 1})
-
-
-# ---- the candidates an idea makes --------------------------------------------------------------
 
 
 def outcome() -> Outcome:

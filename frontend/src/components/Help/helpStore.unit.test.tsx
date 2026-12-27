@@ -45,7 +45,7 @@ describe("the help store", () => {
     expect(available.current).toBe(true);
     a.unmount(); // one host remains
     expect(available.current).toBe(true);
-    b.unmount(); // none left
+    b.unmount();
     expect(available.current).toBe(false);
   });
 

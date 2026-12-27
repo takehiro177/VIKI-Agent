@@ -153,9 +153,6 @@ def _insert(home: Home, name: str, *, origin: str = "cli", state: str = "ready")
     return worktree_id
 
 
-# --- the names and purposes -------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("name", BAD_NAMES)
 def test_valid_name_refuses_each_bad_name(name: str) -> None:
     assert not valid_name(name)
@@ -193,9 +190,6 @@ def test_the_project_folder_reader_defaults_to_none_and_is_accepted(tmp_path: Pa
         project_folder=lambda _id: (tmp_path, tmp_path),
     )
     assert other._project_folder("x") == (tmp_path, tmp_path)  # pyright: ignore[reportPrivateUsage]
-
-
-# --- create_named -------------------------------------------------------------------------------
 
 
 @needs_git
@@ -561,9 +555,6 @@ async def test_two_creations_racing_for_one_name_admit_one(tmp_path: Path) -> No
     assert home.rows() == [made[0].worktree_id]
     assert (home.scratch_root / "race").is_dir()
     assert _git(home.root, "worktree", "list", "--porcelain").count("worktree ") == 2
-
-
-# --- view and views ------------------------------------------------------------------------------
 
 
 @needs_git

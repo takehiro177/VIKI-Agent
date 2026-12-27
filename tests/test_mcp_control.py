@@ -264,7 +264,7 @@ async def test_the_checks_before_any_frame_run_in_order(tmp_path: Path) -> None:
     await driver.open()
     plain = driver._launch
     try:
-        await driver.send("synthetic")  # a turn runs from here on
+        await driver.send("synthetic")
         driver._launch, driver.alive = replace(plain, read_only_tools=True), False
         assert [await code_of(call(driver, s, "viki_echo")) for s in SENT] == ["not_running"] * 3
         driver.alive = True
@@ -384,7 +384,7 @@ async def test_a_call_cancelled_during_its_status_read_stays_cancelled(
 
     async def held_status() -> dict[str, Any]:
         reading.set()
-        await asyncio.Event().wait()  # no reply comes
+        await asyncio.Event().wait()
         return {}
 
     monkeypatch.setattr(driver._control, "mcp_status", held_status)

@@ -59,7 +59,7 @@ from viki_agent.storage import SessionStore, StateError
 
 COUNT_WINDOW_DAYS = 30  # the page's `counts`
 MAX_RECENT = 20
-MAX_DRAFT_ROWS = 400  # the item rows `draft_rows` reads
+MAX_DRAFT_ROWS = 400
 _SHOWN_LEVELS = ("list", "badge", "nudge", "alert")  # the user could see these; silent cannot
 _FEEDBACK_VALUES = (*FEEDBACK_SHOWN, *FEEDBACK_HELD)
 _COLUMNS = "episode_id,entry,created_at,day,candidate,item_key,policy,level,timing,reason,feedback"

@@ -167,9 +167,6 @@ def _refusal(response: Any, status: int, code: str) -> str:
     return error["message"]
 
 
-# --- the gate, over stubs ------------------------------------------------------------------------
-
-
 def test_the_routes_answer_through_the_stubs_with_the_window_shapes() -> None:
     health, update = Health(), Update()
     with TestClient(_stub_app(health, update)) as client:
@@ -225,7 +222,6 @@ def test_authentication_origin_and_path_ids_refuse_before_any_service_call() -> 
         assert _refusal(
             client.get("/api/v2/code/not-a-uuid/health", headers=BEARER), 404, "unknown_workspace"
         )
-        # A UUID in another spelling than the canonical one.
         plain = WS.replace("-", "")
         assert _refusal(
             client.get(f"/api/v2/code/{plain}/health", headers=BEARER), 404, "unknown_workspace"
@@ -366,9 +362,6 @@ def test_without_sync_services_the_routes_do_not_exist() -> None:
         assert client.get(HEALTH, headers=BEARER).status_code == 404
         for route in POSTS:
             assert _post(client, route).status_code == 404
-
-
-# --- through the app ------------------------------------------------------------------------------
 
 
 def _head(cwd: Path) -> str:

@@ -128,9 +128,6 @@ def test_the_service_takes_an_optional_workers_port() -> None:
     assert parameter.kind is inspect.Parameter.KEYWORD_ONLY and parameter.default is None
 
 
-# ---- Stop all ------------------------------------------------------------------------------------
-
-
 async def test_stop_all_ends_the_workers_after_the_engine_counted_it(tmp_path: Path) -> None:
     """B4: a worker's send admitted before Stop all rechecks the count before it sends, so the
     count must move before any worker is ended."""
@@ -166,9 +163,6 @@ async def test_stop_all_without_a_workers_port_stops_what_it_always_did(tmp_path
         await asyncio.wait_for(rig.engine.stop(), HANG_GUARD_S)
 
 
-# ---- the user's Stop of one worker -------------------------------------------------------------
-
-
 async def test_stopping_one_worker_answers_the_missions_block_without_it(tmp_path: Path) -> None:
     async with working(tmp_path, FIRST, SECOND) as (rig, workers):
         block = await rig.service.stop_worker(FIRST.session_id)
@@ -196,9 +190,6 @@ async def test_stopping_a_worker_without_the_port_is_unavailable(tmp_path: Path)
         await asyncio.wait_for(rig.engine.stop(), HANG_GUARD_S)
 
 
-# ---- the views list the running workers ----------------------------------------------------------
-
-
 async def test_the_missions_block_and_the_page_list_the_running_workers(tmp_path: Path) -> None:
     async with working(tmp_path, FIRST, SECOND) as (rig, _workers):
         assert (await rig.service.missions())["workers"] == listed(FIRST, SECOND)
@@ -214,7 +205,7 @@ async def test_a_failing_worker_read_lists_none_and_logs_one_line(
             block = await rig.service.missions()
             page = await rig.service.page()
         assert block["workers"] == [] and page["missions"]["workers"] == []
-        assert block["running"] == [] and page["enabled"] is True  # the rest still answers
+        assert block["running"] == [] and page["enabled"] is True
         lines = [r.getMessage() for r in caplog.records if r.name == service.__name__]
         assert len(lines) == 2 and all(SECRET not in line for line in lines)
 
@@ -237,9 +228,6 @@ def test_the_view_caps_the_workers_and_fits_their_names_to_the_client() -> None:
     shown = block["workers"][0]
     assert len(shown["worktree"]) == wire.MAX_TEXT and shown["worktree"].endswith("…")
     assert "\x07" not in shown["project"] and len(shown["project"]) == wire.MAX_TEXT
-
-
-# ---- the launcher's `started` --------------------------------------------------------------------
 
 
 def ids(count: int) -> list[str]:
@@ -292,9 +280,6 @@ async def test_a_failing_started_read_leaves_the_workers_off_the_launcher(
         assert len(lines) == 1 and SECRET not in lines[0]
 
 
-# ---- the route ---------------------------------------------------------------------------------
-
-
 async def test_the_worker_stop_route_has_the_post_routes_admission(tmp_path: Path) -> None:
     async with working(tmp_path, FIRST, SECOND) as (rig, workers), opened(rig.service) as client:
         path = f"workers/{FIRST.session_id}/stop"
@@ -306,8 +291,8 @@ async def test_the_worker_stop_route_has_the_post_routes_admission(tmp_path: Pat
         refused_with(await call(client, "POST", upper), 404, refusal("unknown_item"))
         refused_with(await call(client, "POST", f"{path}?x=1"), 400, refusal("invalid_request"))
         refused_with(await call(client, "POST", path, {}), 415, refusal("invalid_representation"))
-        assert (await call(client, "GET", path)).status_code == 405  # a POST route only
-        assert workers.calls == []  # nothing refused reached the port
+        assert (await call(client, "GET", path)).status_code == 405
+        assert workers.calls == []
 
         block = answered(await call(client, "POST", path))
         assert block["workers"] == listed(SECOND)

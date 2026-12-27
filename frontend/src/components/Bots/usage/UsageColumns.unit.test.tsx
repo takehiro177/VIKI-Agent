@@ -181,7 +181,6 @@ describe("DailyTable", () => {
       />,
     );
 
-    // F13: the table sits in its own focusable, named scroll region.
     const region = screen.getByRole("region", { name: "Daily tokens" });
     expect(region.tabIndex).toBe(0);
     expect(region.querySelector("table")).toBeTruthy();

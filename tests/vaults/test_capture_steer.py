@@ -167,8 +167,6 @@ def test_scenario_35_tail_timeout_yields_empty_tail(
     assert obs["steered_before_first_result"] is False
 
 
-# --- scenario 38 (profile-chat steer): a fold probe and a Stop probe, each its own session ------
-
 CANARY_REPLY = object()  # in `after`: _FakeControl38.send() swaps this for an echo of `turn`
 # (the real canary, unknown ahead of time), so a test can place the canary-bearing frame
 # anywhere in its own `after` list instead of always right after the lifecycle frames.

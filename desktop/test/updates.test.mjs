@@ -29,7 +29,6 @@ function baseArgs(overrides = {}) {
   };
 }
 
-/** A `load` that fails the test if it is ever called, for branches that must never load. */
 function loadMustNotRun() {
   return () => {
     throw new Error("load must not be called here");
@@ -92,7 +91,6 @@ function recordingAsk(response) {
   return ask;
 }
 
-/** An `ask` that fails the test if it is ever called, for branches that must show no box. */
 function askMustNotRun() {
   return async () => {
     throw new Error("ask must not be called here");
@@ -123,14 +121,10 @@ function captureWarnings(t) {
   return warnings;
 }
 
-// -- UPDATE_PLATFORMS -----------------------------------------------------------------------
-
 test("UPDATE_PLATFORMS is frozen and exactly win32, darwin and linux", () => {
   assert.deepEqual(UPDATE_PLATFORMS, ["win32", "darwin", "linux"]);
   assert.ok(Object.isFrozen(UPDATE_PLATFORMS));
 });
-
-// -- releasesUrl ------------------------------------------------------------------------------
 
 test("releasesUrl accepts a GitHub repository homepage", () => {
   assert.equal(releasesUrl(HOMEPAGE), RELEASES);
@@ -160,8 +154,6 @@ test("releasesUrl rejects anything that is not exactly https://github.com/<owner
   }
 });
 
-// -- unavailable: ineligible before any load --------------------------------------------------
-
 const INELIGIBLE = [
   ["not packaged", { packaged: false }],
   ["an uncovered platform", { platform: "freebsd" }],
@@ -189,8 +181,6 @@ test("unavailable when checkForUpdates itself resolves null, though eligible", a
   assert.equal(updater.calls, 1);
 });
 
-// -- current ------------------------------------------------------------------------------------
-
 test("current: manual names the installed version; auto shows nothing", async () => {
   const updater = fakeUpdater(async () => ({
     isUpdateAvailable: false,
@@ -208,8 +198,6 @@ test("current: manual names the installed version; auto shows nothing", async ()
   assert.deepEqual(ask.calls, [{ message: "VIKI Agent 0.2.0 is up to date.", buttons: ["OK"] }]);
   assert.equal(updater.calls, 2);
 });
-
-// -- ready --------------------------------------------------------------------------------------
 
 test("ready shows automatically too, and Download opens the releases URL", async () => {
   const updater = fakeUpdater(async () => ({
@@ -248,8 +236,6 @@ test("ready: Later opens nothing", async () => {
   assert.equal(await checker.check({ manual: true, ask: recordingAsk(1) }), "ready");
   assert.deepEqual(opened, []);
 });
-
-// -- announce-once -------------------------------------------------------------------------------
 
 test("announce-once: an automatic check shows ready only the first time for a version", async () => {
   const updater = fakeUpdater(async () => ({
@@ -291,8 +277,6 @@ test("announce-once tracks per version: a later version announces again automati
   assert.equal(ask.calls[1].message, "VIKI Agent 0.4.0 is ready");
 });
 
-// -- join-in-flight: one display per flight, even when several calls join it -------------------
-
 test("join-in-flight: three manual Check now clicks show exactly one box and run one check", async () => {
   const gate = deferred();
   const updater = fakeUpdater(() => gate.promise);
@@ -300,9 +284,9 @@ test("join-in-flight: three manual Check now clicks show exactly one box and run
   const starterAsk = recordingAsk(0); // Download, if asked
 
   const calls = [
-    checker.check({ manual: true, ask: starterAsk }), // starts the flight
-    checker.check({ manual: true, ask: askMustNotRun() }), // joins; must show nothing itself
-    checker.check({ manual: true, ask: askMustNotRun() }), // joins; must show nothing itself
+    checker.check({ manual: true, ask: starterAsk }),
+    checker.check({ manual: true, ask: askMustNotRun() }),
+    checker.check({ manual: true, ask: askMustNotRun() }),
   ];
   gate.resolve({ isUpdateAvailable: true, updateInfo: { version: "0.3.0" } });
   const states = await Promise.all(calls);
@@ -316,10 +300,10 @@ test("join-in-flight: a manual join upgrades the flight, so the starter's own bo
   const gate = deferred();
   const updater = fakeUpdater(() => gate.promise);
   const checker = createUpdateChecker({ ...baseArgs(), load: loadReturning(updater) });
-  const starterAsk = recordingAsk(0); // the automatic starter's own ask; it is the only one used
+  const starterAsk = recordingAsk(0);
 
-  const auto = checker.check({ manual: false, ask: starterAsk }); // starts the flight
-  const manual = checker.check({ manual: true, ask: askMustNotRun() }); // joins; shows nothing itself
+  const auto = checker.check({ manual: false, ask: starterAsk });
+  const manual = checker.check({ manual: true, ask: askMustNotRun() });
 
   gate.resolve({ isUpdateAvailable: false, updateInfo: { version: "0.2.0" } });
   const [autoState, manualState] = await Promise.all([auto, manual]);
@@ -346,8 +330,6 @@ test("join-in-flight: once settled, a later call starts a fresh check and shows 
   assert.equal(updater.calls, 2);
   assert.equal(ask.calls.length, 2, "each settled flight shows its own box, not a joined one");
 });
-
-// -- bad version: untrusted feed text never reaches a box --------------------------------------
 
 test("bad version (not x.y.z) fails the check; an automatic call shows no box and warns nothing", async (t) => {
   const warnings = captureWarnings(t);
@@ -406,8 +388,6 @@ for (const bad of BAD_VERSION_ANCHORS) {
   });
 }
 
-// -- failed: network/feed errors, fixed warning text, manual box -------------------------------
-
 test("a rejecting checkForUpdates fails the check and warns only the fixed text", async (t) => {
   const warnings = captureWarnings(t);
   const updater = fakeUpdater(async () => {
@@ -441,9 +421,6 @@ test("a throwing load fails the check and warns only the fixed text", async (t) 
   assert.deepEqual(warnings, [["update check failed"]]);
 });
 
-// -- pre-release versions: a bounded suffix is trusted, anything else is refused ---------------
-
-/** A checker whose feed answers `updateInfo.version = version` for an app at `appVersion`. */
 function feedChecker(version, isUpdateAvailable, appVersion = "0.3.0-rc.1") {
   const updater = fakeUpdater(async () => ({ isUpdateAvailable, updateInfo: { version } }));
   return createUpdateChecker({
@@ -493,8 +470,6 @@ for (const version of [
   });
 }
 
-// -- load runs at most once; the update flags are reset before every real check ----------------
-
 test("load runs at most once across repeated checks, including a manual one", async () => {
   let loads = 0;
   const updater = fakeUpdater(async () => ({
@@ -535,8 +510,6 @@ test("autoDownload, autoInstallOnAppQuit and logger are reset before every check
   ]);
 });
 
-// -- no install id: stagingUserIdPromise is replaced before every real check -------------------
-
 test("stagingUserIdPromise resolves to the nil UUID at the moment checkForUpdates is called, on the first and a second check", async () => {
   const updater = fakeUpdater(async () => ({
     isUpdateAvailable: false,
@@ -549,8 +522,6 @@ test("stagingUserIdPromise resolves to the nil UUID at the moment checkForUpdate
 
   assert.deepEqual(updater.stagingIdAtCall, [NIL_UUID, NIL_UUID]);
 });
-
-// -- static scans: no banned names, and the flags are set before the call, textually -----------
 
 test("updates.mjs never names checkForUpdatesAndNotify, downloadUpdate or quitAndInstall", () => {
   for (const banned of ["checkForUpdatesAndNotify", "downloadUpdate", "quitAndInstall"]) {
@@ -582,8 +553,6 @@ test("stagingUserIdPromise is set to the nil UUID before the checkForUpdates() c
     "stagingUserIdPromise must be replaced before checkForUpdates() runs",
   );
 });
-
-// -- the module itself: no real update library at the top level --------------------------------
 
 test("updates.mjs's only static import is node:fs", () => {
   const importLines = UPDATES_SOURCE.split("\n").filter((line) => /^\s*import\b/.test(line));

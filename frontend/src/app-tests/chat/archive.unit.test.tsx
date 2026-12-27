@@ -105,7 +105,6 @@ test("ArchiveBar replaces the old toggle, counts only listed sessions, and swaps
 
   const chip = await waitFor(() => archiveChip(container));
   expect(chip.textContent).toBe("Archived (1)");
-  // The old plain-button toggle and its ternary copy are gone.
   expect(screen.queryByText("Archived sessions")).toBeNull();
   expect(screen.queryByText("Back to sessions")).toBeNull();
   expect(screen.getByText("Active chat")).not.toBeNull();
@@ -274,7 +273,7 @@ test("the row's archive icon un-archives it when the row is already archived", a
   act(() => socket.open());
 
   const chip = await waitFor(() => archiveChip(container));
-  fireEvent.click(chip); // show archived rows
+  fireEvent.click(chip);
 
   const archiveButton = await waitFor(() => {
     const found = container.querySelector<HTMLButtonElement>(".sess-archive");

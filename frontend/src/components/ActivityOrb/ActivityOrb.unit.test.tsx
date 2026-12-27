@@ -85,7 +85,6 @@ function step(timestamp: number) {
   });
 }
 
-/** The clock the last paint drew. */
 const lastSeconds = () => vi.mocked(paintTileOrb).mock.calls.at(-1)?.[1];
 
 test("the tile painter receives the still clock, the theme's ink and the 2x pixel ratio", () => {

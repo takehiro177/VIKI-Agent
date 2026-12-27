@@ -10,7 +10,6 @@ import { openFakeApp } from "./open";
 import { SCENES } from "./scenes";
 
 const NEEDS = '.live-now-group[data-group="needs"]';
-/** Four chats and three cards, the longest wait first. */
 const WAITING = [
   "Move the portal to the new cloud",
   "Fix the login test",

@@ -107,9 +107,6 @@ def expected(shape: Shape) -> list[ActionSpec]:
     return built
 
 
-# ---- buttons ------------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "shape", ALL, ids=[f"{s.kind}-{s.flag}-{'-'.join(s.steps)}-{s.draft}" for s in ALL]
 )
@@ -191,9 +188,6 @@ def test_grants_and_holds_change_no_button(grants: dict[str, str]) -> None:
         assert list(body.actions) == expected(FULL)
 
 
-# ---- words --------------------------------------------------------------------------------------
-
-
 def test_the_words_are_the_records_with_the_wait_filled_and_no_evidence() -> None:
     record, found = matched(FULL, by_itself=1, state="on", turned_on_at=STAMP)
     body = render(replace(found, title=f"{MARKER} title"))
@@ -227,9 +221,6 @@ def test_nothing_from_the_facts_reaches_the_body() -> None:
     assert all(MARKER not in text for text in texts)
 
 
-# ---- a saved name with no record ---------------------------------------------------------------
-
-
 def test_a_saved_name_with_no_record_shows_no_button() -> None:
     _, found = matched()
     action_registry.install(())
@@ -249,9 +240,6 @@ def test_a_retired_record_still_renders_its_buttons() -> None:
     _, found = matched()
     action_registry.install([record_for(FULL, state="retired", retired_at=STAMP)])
     assert list(render(found).actions) == expected(FULL)
-
-
-# ---- detect -------------------------------------------------------------------------------------
 
 
 def chat_failed() -> PictureLine:

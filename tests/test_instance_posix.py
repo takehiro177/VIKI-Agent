@@ -48,7 +48,7 @@ def test_the_lock_is_exclusive_until_released_in_a_private_directory(
     assert first is not None
     assert winproc.single_instance(NAME) is None
     first.release()
-    first.release()  # idempotent
+    first.release()
     third = winproc.single_instance(NAME)
     assert third is not None
     third.release()

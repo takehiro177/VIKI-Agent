@@ -66,9 +66,6 @@ def test_the_rails_route_resolves_the_project_folder_in_the_same_thread_as_the_r
     assert threads["project"] == threads["read"] != loop_thread["ident"]
 
 
-# --- frontmatter edge cases (agents) -----------------------------------------------------------
-
-
 def test_frontmatter_quotes_are_dropped_but_mismatched_quotes_are_left_alone(
     tmp_path: Path,
 ) -> None:
@@ -167,9 +164,6 @@ def test_agent_frontmatter_survives_crlf_and_a_bom(tmp_path: Path) -> None:
             name="crlf", description="One line continued.", tools=["Read"], model="", last_run=""
         )
     ]
-
-
-# --- last_runs ------------------------------------------------------------------------------------
 
 
 def test_last_runs_picks_the_newest_file_and_ignores_a_non_string_agent_type(
@@ -282,9 +276,6 @@ def test_last_runs_forgets_a_deleted_meta_file(tmp_path: Path) -> None:
     assert rails.last_runs(project) == {"curator": "2026-09-01T00:00:00Z"}
 
 
-# --- counts -----------------------------------------------------------------------------------
-
-
 def test_counts_skips_any_file_with_a_hidden_path_part(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     _write(vault / "30-knowledge" / ".obsidian" / "normal.md", "x")  # under a dot directory
@@ -298,9 +289,6 @@ def _git(cwd: Path, *args: str) -> None:
     the read-only path."""
     done = winproc.run(["git", *args], cwd=cwd)
     assert done.returncode == 0, done.stderr
-
-
-# --- git_chip ---------------------------------------------------------------------------------
 
 
 def test_git_chip_on_a_fresh_repo_before_any_commit(tmp_path: Path) -> None:
@@ -434,9 +422,6 @@ def test_git_chip_logs_one_line_per_subcommand_and_exception_type_per_launch(
         "rails: git log failed (_SimulatedTimeout)",
         "rails: git status failed (_SimulatedTimeout)",
     ]
-
-
-# --- vault_git: the changed paths ---------------------------------------------------------------
 
 
 def _commit(vault: Path, message: str) -> None:
@@ -883,7 +868,7 @@ def test_vault_git_lists_nothing_but_keeps_the_chip_when_the_vault_is_not_the_to
         state="known",
         ref_state="branch",
     )
-    assert asked == ["branch", "rev-parse", "log", "status"]  # no fifth lookup
+    assert asked == ["branch", "rev-parse", "log", "status"]
 
 
 def test_vault_git_counts_a_git_file_as_the_top_of_a_linked_work_tree(
@@ -907,7 +892,7 @@ def test_vault_git_inside_a_bigger_repository_lists_no_file_from_outside_it(
         chip, changes = rails.vault_git(vault)
         route_json = json.dumps(asdict(rails.rails_read(vault, tmp_path / "project")))
     assert changes is None
-    assert chip.state == "known" and chip.dirty is not None  # the chip is what it was
+    assert chip.state == "known" and chip.dirty is not None
     assert "sibling-zq" not in json.dumps(asdict(chip)) + route_json + caplog.text
 
 
@@ -928,9 +913,6 @@ def test_git_chip_is_the_first_item_of_vault_git(tmp_path: Path) -> None:
     _init_repo_with_one_commit(vault)
     _write(vault / "Loose.md", "l")
     assert rails.git_chip(vault) == rails.vault_git(vault)[0]
-
-
-# --- rails_read -------------------------------------------------------------------------------
 
 
 def test_rails_read_carries_the_changes_and_leaves_them_none_when_git_is_absent(
@@ -1092,8 +1074,6 @@ def test_other_part_failure_cannot_invalidate_returned_count_observation(
     assert out.counts == VaultCounts(knowledge=1, sources=0, inbox=0)
 
 
-# --- links, junctions and the walk's bounds ----------------------------------------------------
-#
 # Every walk runs in a pooled thread the server shares with the chat list, search and history
 # reads, and a thread cannot be cancelled: a walk must end by itself. It never descends a link
 # or a junction, and it stops at an entry cap and a deadline whatever the folder holds.
@@ -1132,7 +1112,7 @@ def _finish_within(seconds: float, work: Callable[[], object]) -> tuple[object, 
     def run() -> None:
         try:
             result.append(work())
-        except BaseException as exc:  # handed back to the test
+        except BaseException as exc:
             result.append(exc)
 
     started = time.monotonic()

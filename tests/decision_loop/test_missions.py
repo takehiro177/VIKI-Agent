@@ -90,7 +90,7 @@ EVIDENCE = (EvidenceLabel(LABEL, workspace_id=SCOPE, ref="notes/release.md"),)
 CONTEXT = b"VIKI decision mission v1\x00"
 DEADLINE = datetime(2026, 10, 21, 18, 0, tzinfo=UTC)
 PAUSED = stamp(WALL + timedelta(hours=1))
-STATE_HASH = "a" * 64  # an item's state hash
+STATE_HASH = "a" * 64
 NEW_STATE_HASH = "b" * 64
 HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 LOGGER = "viki_agent.decision_loop.missions"
@@ -353,9 +353,6 @@ async def refused(code: str, attempt: Awaitable[object]) -> None:
     assert caught.value.code == code and str(caught.value) == code
 
 
-# ---- starting ----------------------------------------------------------------------------------
-
-
 async def test_prepare_remembers_plan_before_create_and_sends_the_brief(rig: Rig) -> None:
     mission = await rig.service.start(SCOPE, item(), "prepare", by_owner=False)
 
@@ -535,9 +532,6 @@ async def test_title_and_brief_are_sealed_at_rest(rig: Rig) -> None:
             (stored[0]["body"], second.mission_id),
         )
     assert rig.service.running() == [first, replace(second, title="", brief="")]
-
-
-# ---- refusals ----------------------------------------------------------------------------------
 
 
 async def test_the_chat_only_workspace_has_no_folder(rig: Rig) -> None:
@@ -728,9 +722,6 @@ async def test_count_today_counts_every_scope_and_state(rig: Rig) -> None:
         assert caught.value.code == "invalid_request"
 
 
-# ---- looks -------------------------------------------------------------------------------------
-
-
 async def test_a_code_look_starts_in_its_folder_in_plan_mode(rig: Rig) -> None:
     record = look()
     mission = await rig.service.start(SCOPE, record, "prepare", by_owner=False)
@@ -883,7 +874,7 @@ async def test_looks_count_against_their_own_limit_across_scopes(store: SessionS
     calls = len(rig.host.calls)
     third = stored(store, SCOPE, look(3))
     await refused("limit", rig.service.start(SCOPE, third, "prepare", by_owner=True))
-    assert len(rig.host.calls) == calls  # refused before its root
+    assert len(rig.host.calls) == calls
     assert (rig.service.count_looks(day), rig.service.count_today("prepare", day)) == (2, 0)
 
     # Drafts count apart: looks leave the drafts limit room, and a draft takes no look.
@@ -963,9 +954,6 @@ async def test_taken_names_the_keys_a_mission_holds(rig: Rig) -> None:
         with pytest.raises(DecisionLoopError) as caught:
             rig.service.taken(bad)  # type: ignore[arg-type]
         assert caught.value.code == "invalid_request"
-
-
-# ---- second looks ------------------------------------------------------------------------------
 
 
 def bullets(text: str) -> list[str]:
@@ -1063,7 +1051,6 @@ def test_a_second_look_brief_carries_its_title_refs_and_left_out_kinds() -> None
             f"Goal: Take a second look at {goal}{where}, and find at most one flaw, better "
             "approach or missing piece worth the owner's time."
         )
-    # Paused kinds are left out, in FINDING_KINDS order.
     for leave_out, words in (
         (("approach",), " Leave out better approaches."),
         (("missing", "flaw"), " Leave out flaws and missing pieces."),
@@ -1207,7 +1194,7 @@ async def test_second_looks_count_against_their_own_limit(store: SessionStore) -
     calls = len(rig.host.calls)
     third = stored(store, SCOPE, second_look(uid(3)))
     await refused("limit", rig.service.start(SCOPE, third, "prepare", by_owner=True))
-    assert len(rig.host.calls) == calls  # refused before the plan mode and the chat
+    assert len(rig.host.calls) == calls
     assert counts() == (2, 0, 0)
 
     # Drafts and looks count apart: each still has its room, and takes none of the second looks'.
@@ -1228,9 +1215,6 @@ async def test_second_looks_count_against_their_own_limit(store: SessionStore) -
     fresh = stored(store, SCOPE, second_look(uid(8)))
     await refused("limit", zero.service.start(SCOPE, fresh, "prepare", by_owner=True))
     assert zero.host.calls == []
-
-
-# ---- project plans -----------------------------------------------------------------------------
 
 
 async def test_a_project_plan_starts_in_plan_mode_in_the_vault(rig: Rig) -> None:
@@ -1430,7 +1414,7 @@ async def test_viki_starts_no_chat_of_its_own_while_any_is_open(store: SessionSt
         (SCOPE, item(6)),
     ):
         await refused("busy", rig.service.start(scope, record, "prepare", by_owner=False))
-    assert [call[0] for call in rig.host.calls].count("create") == 1  # refused before any chat
+    assert [call[0] for call in rig.host.calls].count("create") == 1
     # The user's start takes the place VIKI left free; with both taken it is busy too.
     owners = stored(rig.store, SCOPE, overdue(7))  # the user's start of `second` makes it tried
     started = await rig.service.start(SCOPE, owners, "prepare", by_owner=True)
@@ -1440,7 +1424,7 @@ async def test_viki_starts_no_chat_of_its_own_while_any_is_open(store: SessionSt
     await refused("busy", rig.service.start(SCOPE, second, "prepare", by_owner=False))
 
     rig.actor(first).emit(done())
-    assert await rig.service.poll(WALL) == []  # a project plan that finds nothing reports nothing
+    assert await rig.service.poll(WALL) == []
     assert [r["state"] for r in rows(rig.store) if r["mission_id"] == first.mission_id] == ["done"]
     again = await rig.service.start(SCOPE, second, "prepare", by_owner=False)
     assert again.state == "running"
@@ -1492,7 +1476,7 @@ async def test_project_plans_count_against_their_own_limit(store: SessionStore) 
     calls = len(rig.host.calls)
     third = stored(store, SCOPE, project_plan(3))
     await refused("limit", rig.service.start(SCOPE, third, "prepare", by_owner=True))
-    assert len(rig.host.calls) == calls  # refused before the plan mode and the chat
+    assert len(rig.host.calls) == calls
     assert counts() == (2, 0, 0, 0)
 
     # Drafts, looks and second looks count apart: each has its room, and takes none of these.
@@ -1501,7 +1485,7 @@ async def test_project_plans_count_against_their_own_limit(store: SessionStore) 
     await rig.end(looked)
     secondly = stored(store, SCOPE, second_look(uid(6)))
     rig.actor(await rig.service.start(SCOPE, secondly, "prepare", by_owner=True)).emit(done())
-    assert [m.reason for m in await rig.service.poll(WALL)] == ["nothing"]  # one quiet report
+    assert [m.reason for m in await rig.service.poll(WALL)] == ["nothing"]
     assert counts() == (2, 1, 1, 1)
     for record in (
         item(7),
@@ -1585,7 +1569,7 @@ def test_second_look_rows_read_the_scope_window_and_types(
     )  # fmt: skip
     insert_look(store, 3, WALL + timedelta(hours=2), state="running", item_scope=SCOPE)
     insert_look(store, 4, WALL - timedelta(seconds=1), item_scope=SCOPE)  # before the window
-    insert_look(store, 5, WALL, scope=OTHER, item_scope=OTHER)  # another scope
+    insert_look(store, 5, WALL, scope=OTHER, item_scope=OTHER)
     insert_look(store, 6, WALL, candidate="code_look", item_scope=SCOPE)  # not a second look
     insert_look(store, 7, WALL)  # its item is gone
     insert_look(store, 8, WALL, item_scope=OTHER)  # an item of another scope under the same key
@@ -1732,9 +1716,6 @@ async def test_bad_arguments_are_invalid_requests(rig: Rig, call: Any) -> None:
     assert rig.host.calls == [] and rows(rig.store) == []
 
 
-# ---- watching ----------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("events", "ending"),
     [
@@ -1821,9 +1802,6 @@ async def test_an_ending_the_store_cannot_save_is_saved_by_the_next_poll(
     (ended,) = await rig.service.poll(rig.clock.wall())
     assert (ended.state, ended.reason) == ("stopped", "deadline") and actor.interrupts == 1
     assert messages(caplog) == ["decision mission not saved: unavailable"]
-
-
-# ---- cards waiting for the user ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -1945,7 +1923,7 @@ async def test_a_waiting_plan_is_reported_ready_once(rig: Rig) -> None:
     actor.emit(plan_card("plan-2"))  # a revised plan waits again: no second report
     assert await rig.service.poll(WALL) == []
     (row,) = rows(rig.store)
-    assert (row["state"], row["reason"]) == ("running", "")  # "ready" is not stored
+    assert (row["state"], row["reason"]) == ("running", "")
     actor.emit(done())
     (ended,) = await rig.service.poll(WALL)
     assert (ended.state, ended.reason) == ("done", "")
@@ -1970,9 +1948,6 @@ async def test_stop_interrupts_a_mission_whose_card_waits(rig: Rig) -> None:
     stopped = await rig.service.stop(mission.mission_id)
     assert (stopped.state, stopped.reason, actor.interrupts) == ("stopped", "owner", 1)
     assert await rig.service.poll(rig.clock.wall()) == [stopped]
-
-
-# ---- a second look's outcome and finding -------------------------------------------------------
 
 
 def flaw_plan(kind: str = "flaw") -> PermissionRequested:
@@ -2144,7 +2119,7 @@ async def test_a_second_look_reports_nothing_but_lists_its_waiting_plan(rig: Rig
     # The later look's plan comes first and names no kind; listing is by start, not by plan.
     rig.actor(last).emit(plan_card(plan="A plan with no kind line"))
     rig.actor(first).emit(plan_card("plan-9", plan="**Kind: Flaw**\nDetails"))
-    assert await rig.service.poll(rig.clock.wall()) == []  # not even "ready"
+    assert await rig.service.poll(rig.clock.wall()) == []
     assert rig.service.findings() == [
         Finding(first.mission_id, SCOPE, first.session_id, "long_task_look", "flaw", CHAT_TITLE),
         Finding(last.mission_id, SCOPE, last.session_id, "long_task_look", "other", UNTITLED_CHAT),
@@ -2173,9 +2148,6 @@ async def test_a_stopped_second_look_is_no_longer_a_finding_even_if_its_end_is_u
     monkeypatch.setattr(rig.service, "_finish", unavailable)
     await rig.service.stop(mission.mission_id)  # the watch stays, ended "owner" but unsaved
     assert rig.actor(mission).interrupts == 1 and rig.service.findings() == []
-
-
-# ---- a project plan's outcome and finding ------------------------------------------------------
 
 
 async def planned(rig: Rig, n: int = 1, *, candidate: str = "stalled_project") -> MissionRecord:
@@ -2232,7 +2204,7 @@ async def test_a_project_plan_lists_its_waiting_plan_as_a_finding(rig: Rig) -> N
 
     rig.actor(last).emit(plan_card())
     rig.actor(first).emit(plan_card("plan-9"))
-    assert await rig.service.poll(rig.clock.wall()) == []  # not even "ready"
+    assert await rig.service.poll(rig.clock.wall()) == []
     assert rig.service.findings() == [
         Finding(first.mission_id, SCOPE, first.session_id, "stalled_project", "other", PROJECT),
         Finding(last.mission_id, SCOPE, last.session_id, "overdue_tasks", "other", PROJECT),
@@ -2263,7 +2235,6 @@ async def test_a_project_plan_reports_only_its_failures(store: SessionStore) -> 
         assert (await task) == loose
     assert await rig.service.poll(WALL) == []
 
-    # A watched plan whose turn succeeds, and one the user stops.
     watched = await planned(rig, 2)
     rig.actor(watched).emit(done())
     assert await rig.service.poll(WALL) == []
@@ -2309,9 +2280,6 @@ async def test_a_project_plan_reports_only_its_failures(store: SessionStore) -> 
     assert (ended.state, ended.reason) == ("done", "")
 
 
-# ---- Keep planning, and the plans that wait ----------------------------------------------------
-
-
 def turned_down(actor: FakeActor, plan: Event | None = None) -> None:
     """The user answers the look's plan card "plan-1" with Keep planning; its turn ends."""
     for event in (plan or flaw_plan(), RequestAnswered(tool_use_id="plan-1"), done()):
@@ -2339,7 +2307,7 @@ async def test_keep_planning_then_an_approval_in_that_chat_reads_accepted(rig: R
     assert len(actor.subscribers) == 1 and reasons(rig) == [""]
     for event in (plan_card("plan-2"), RequestAnswered(tool_use_id="plan-2"), Status(mode="auto")):
         actor.emit(event)
-    assert await rig.service.poll(rig.clock.wall()) == []  # the change reports nothing
+    assert await rig.service.poll(rig.clock.wall()) == []
     (row,) = rows(rig.store)
     assert (row["state"], row["reason"], row["finished_at"], row["updated_at"]) == (
         "done",
@@ -2424,7 +2392,7 @@ async def test_plans_waiting_counts_the_watched_chats_whose_plan_card_waits(rig:
     assert rig.service.plans_waiting() == 2
     rig.actor(draft).emit(RequestAnswered(tool_use_id="plan-3"))
     assert rig.service.plans_waiting() == 1
-    rig.actor(looked).emit(RequestAnswered(tool_use_id="plan-1"))  # Keep planning
+    rig.actor(looked).emit(RequestAnswered(tool_use_id="plan-1"))
     assert rig.service.plans_waiting() == 0
 
     # Turned down, the look's chat is the user's: a plan waiting there later is theirs.
@@ -2432,9 +2400,6 @@ async def test_plans_waiting_counts_the_watched_chats_whose_plan_card_waits(rig:
     assert await rig.service.poll(rig.clock.wall()) == []
     rig.actor(looked).emit(plan_card("plan-4"))
     assert rig.service.plans_waiting() == 0 and len(rig.actor(looked).subscribers) == 1
-
-
-# ---- stopping ----------------------------------------------------------------------------------
 
 
 async def test_stop_interrupts_marks_owner_and_keeps_the_chat(rig: Rig) -> None:
@@ -2548,9 +2513,6 @@ async def test_reconcile_and_stop_report_no_second_look(store: SessionStore) -> 
     }
 
 
-# ---- startup -----------------------------------------------------------------------------------
-
-
 async def test_reconcile_makes_open_missions_unknown_at_startup(store: SessionStore) -> None:
     before = Rig(store)
     running = await before.start(1)
@@ -2582,9 +2544,6 @@ def test_started_since_lists_the_newest_chats_first(rig: Rig) -> None:
     assert rig.service.started_since(newest) == [uid(1000 + MAX_STARTED)]
 
 
-# ---- logs --------------------------------------------------------------------------------------
-
-
 async def test_logs_hold_fixed_text_and_type_names_only(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -2610,9 +2569,6 @@ async def test_logs_hold_fixed_text_and_type_names_only(
     ]
     ours = [record for record in caplog.records if record.name == LOGGER]
     assert all(record.exc_info is None and record.args == ("RuntimeError",) for record in ours)
-
-
-# ---- learning's read on another thread while a turned-down look is kept ----------------------
 
 
 async def test_a_read_right_after_the_rejected_write_reads_neither(rig: Rig) -> None:

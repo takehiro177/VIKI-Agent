@@ -63,9 +63,6 @@ def _write(root: Path, rel: str, text: str = "x\n") -> None:
     path.write_text(text, encoding="utf-8")
 
 
-# --- the include list ----------------------------------------------------------------------------
-
-
 def _include_repo(tmp_path: Path) -> Path:
     """A repository whose ignored files exercise each way a name can match and not match."""
     root = _repo(tmp_path / "w")
@@ -140,9 +137,6 @@ def test_an_include_file_that_is_a_link_is_unreadable(tmp_path: Path) -> None:
     assert refused.value.code == "include_unreadable"
 
 
-# --- the copy ------------------------------------------------------------------------------------
-
-
 def _copy_repo(
     tmp_path: Path, include: str = ".env*\nnode_modules/\n"
 ) -> tuple[Path, Path, CodeGit]:
@@ -174,7 +168,7 @@ def test_copy_brings_the_listed_files_with_their_folders(tmp_path: Path) -> None
     assert _tree(tree) == [".env.local", "node_modules/x/.env.local"]
     assert (tree / ".env.local").read_text(encoding="utf-8") == "secret one\n"
     assert (tree / "node_modules/x/.env.local").read_text(encoding="utf-8") == "secret two\n"
-    assert (root / ".env.local").read_text(encoding="utf-8") == "secret one\n"  # the source stays
+    assert (root / ".env.local").read_text(encoding="utf-8") == "secret one\n"
 
 
 @needs_git
@@ -231,7 +225,7 @@ def test_copy_skips_a_source_reached_through_a_link(
 
     assert copy_included(git, root, tree) == Included(1, 1, None)
 
-    assert _tree(tree) == [".env.local"]  # the linked file's content never came across
+    assert _tree(tree) == [".env.local"]
 
 
 @needs_git
@@ -314,7 +308,7 @@ def test_copy_skips_a_name_that_could_leave_the_tree_or_reach_git(
     assert copy_included(git, root, tree) == Included(0, 1, None)
 
     assert _tree(tree) == []
-    assert sorted(p.name for p in tmp_path.iterdir()) == before  # nothing beside the tree either
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
 
 
 @needs_git
@@ -354,7 +348,7 @@ def test_a_cap_refuses_before_any_copy(
 
     assert copy_included(git, root, tree) == Included(0, 0, refused)
 
-    assert _tree(tree) == []  # not even the files that fit
+    assert _tree(tree) == []
 
 
 @needs_git
@@ -391,9 +385,6 @@ def test_a_file_that_grows_past_the_cap_while_copying_is_not_left_behind(
 
     assert copy_included(git, root, tree) == Included(0, 1, None)
     assert _tree(tree) == []
-
-
-# --- WorktreeReady -------------------------------------------------------------------------------
 
 
 def _flagged(rig: Rig, command: str = "exit /b 0", name: str = "setup") -> str:
@@ -553,7 +544,7 @@ async def test_state_reports_a_failed_run_and_ignores_other_checkouts(tmp_path: 
     check_id = _flagged(rig, "exit /b 3")
     runner = rig.runner()
     ready = _ready(rig, runner)
-    await runner.start(check_id, None)  # a run in the folder itself
+    await runner.start(check_id, None)
     await _settled(runner, check_id)
     assert ready.state(rig.workspace_id, WORKTREE) == "none"
 

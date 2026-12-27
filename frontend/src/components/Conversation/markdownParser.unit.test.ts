@@ -158,7 +158,6 @@ describe("createWorkerParser", () => {
     ]);
     expect(timers.size).toBe(1);
 
-    // An error from a dropped worker changes nothing.
     workers[0]?.error();
     expect(workers).toHaveLength(3);
     expect(seen).toHaveLength(2);

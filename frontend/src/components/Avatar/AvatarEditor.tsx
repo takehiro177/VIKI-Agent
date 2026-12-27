@@ -366,7 +366,6 @@ export function AvatarEditor({
     }
   }, [bitmap, rotation, crop]);
 
-  /** Ignores the save in flight and aborts its requests. */
   function dropSave(): void {
     saveGeneration.current += 1;
     saveController.current?.abort();

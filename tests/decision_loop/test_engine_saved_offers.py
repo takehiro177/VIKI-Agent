@@ -139,9 +139,6 @@ def offers(rig: OfferRig) -> list[dict[str, Any]]:
     return [row for row in rig.rows("decision_proposals") if row["name"] == OFFER]
 
 
-# ---- the registry moves only between passes ----------------------------------------------------
-
-
 async def test_saved_act_installs_the_table_after_its_work_under_the_lock(
     rig: OfferRig, installs: list[bool]
 ) -> None:
@@ -259,9 +256,6 @@ async def test_the_loop_installs_the_table_before_its_first_pass(
     assert rig.registries[0] is action_registry.REGISTRY and installed(row.name)
 
 
-# ---- a failed load installs no saved record ----------------------------------------------------
-
-
 def failing(rig: OfferRig, monkeypatch: pytest.MonkeyPatch) -> None:
     def load() -> tuple[action_registry.ActionRecord, ...]:
         raise DecisionLoopError("unavailable")
@@ -295,9 +289,6 @@ async def test_a_failed_load_at_the_start_installs_none_and_the_pass_goes_on(
         await rig.parked(seen)
     assert not installed(record.name) and rig.events == ["gather"]
     assert lines(caplog) == [NOT_LOADED]
-
-
-# ---- each pass's offer -------------------------------------------------------------------------
 
 
 def accepted(rig: OfferRig) -> None:
@@ -355,9 +346,6 @@ async def test_a_store_failure_at_the_offer_is_logged_and_the_pass_goes_on(
     assert len(started(rig, record.name)) == 1
 
 
-# ---- the saved names learning pauses ------------------------------------------------------------
-
-
 async def test_saved_paused_answers_the_names_learning_pauses(rig: OfferRig) -> None:
     record = plan()
     action_registry.install([record])
@@ -372,11 +360,8 @@ async def test_saved_paused_answers_the_names_learning_pauses(rig: OfferRig) -> 
     assert paused == frozenset({record.name})
 
     rig.clock.advance(60.0)
-    rig.store.restart_saved(SCOPE, record.name, rig.clock.wall())  # Try again
+    rig.store.restart_saved(SCOPE, record.name, rig.clock.wall())
     assert rig.engine.saved_paused(SCOPE, (record.name, other), rig.settings()) == frozenset()
-
-
-# ---- an offer in Approvals and on the Data page -------------------------------------------------
 
 
 WID = "00000000-0000-4000-8000-0000000000a1"

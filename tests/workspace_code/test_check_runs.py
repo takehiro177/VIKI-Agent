@@ -212,9 +212,6 @@ def _finished(check_id: str, workspace_id: str, index: int) -> CheckRunRow:
     }
 
 
-# --- runs and their record ----------------------------------------------------------------------
-
-
 @windows_only
 async def test_a_failed_run_records_its_exit_code_output_and_head(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -312,7 +309,7 @@ async def test_cancel_ends_the_whole_tree(tmp_path: Path, monkeypatch: pytest.Mo
             shell.job.close()  # the release the test held
     row = rig.store.get_check_run(run["run_id"])
     assert row is not None and (row["outcome"], row["exit_code"]) == ("cancelled", None)
-    assert (await runner.cancel(run["run_id"]))["outcome"] == "cancelled"  # the stored row
+    assert (await runner.cancel(run["run_id"]))["outcome"] == "cancelled"
 
 
 @windows_only
@@ -358,9 +355,6 @@ async def test_a_run_sees_no_claude_or_anthropic_variable(
     names = [line.partition("=")[0].upper() for line in output.splitlines()]
     assert "VIKI_E07_PROBE" in names
     assert not [name for name in names if name.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))]
-
-
-# --- limits, deletes and the record's lifetime --------------------------------------------------
 
 
 @windows_only
@@ -428,9 +422,6 @@ async def test_delete_refuses_a_live_run_and_removes_a_settled_one(tmp_path: Pat
     assert rig.store.get_check_run(run["run_id"]) is None
     assert await _refusal(runner.delete(check_id)) == "unknown_check"
     assert await _refusal(runner.runs(check_id)) == "unknown_check"
-
-
-# --- refusals that start nothing (every OS) -----------------------------------------------------
 
 
 def _forbidden(*_args: object, **_kwargs: object) -> Any:

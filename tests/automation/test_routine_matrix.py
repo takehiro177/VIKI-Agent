@@ -466,9 +466,6 @@ async def test_an_inactive_workspace_or_a_changed_policy_blocks_the_run(
     assert matrix.spawners == [] and matrix.count("commands") == 0
 
 
-# --- the same rows over a real process: fake_claude.py through winproc.spawn ------------------
-
-
 def _subprocess_config(fake_cli: Sequence[str], vault: Path, fixture: str) -> DriverConfig:
     """A per-launch config with no spawner, so the driver starts `fixture` as a real process."""
     return DriverConfig(

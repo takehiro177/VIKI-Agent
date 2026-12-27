@@ -51,7 +51,7 @@ class AskingChat:
     live: bool
     busy: bool
     waiting: bool  # a card of it waits for an answer
-    interrupts: int  # how often it was stopped
+    interrupts: int
     mode: str
     send: Send
     interrupt: Callable[[], Awaitable[None]]
@@ -204,8 +204,6 @@ class HandoverReturns:
                 task.cancel()
         self._chats.clear()
 
-    # --- one chat's message
-
     async def _run(self, session_id: str, chat: _Chat) -> None:
         try:
             while chat.again and not self._closed:
@@ -277,8 +275,6 @@ class HandoverReturns:
                 for ask in new:
                     ask.named = False
         return sent
-
-    # --- the gate, from memory
 
     def _open(self, session_id: str, chat: _Chat, *, live: bool = True) -> bool:
         now = self._chat(session_id)

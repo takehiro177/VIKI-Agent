@@ -169,7 +169,6 @@ describe("a recorded allow (Bash)", () => {
     expect(sent[0]?.behavior).toBe("allow");
     expect(sent[0]?.updatedPermissions).toBeUndefined();
 
-    // The tool finishes and the reloaded page carries on with it.
     await waitForText(page, ".reply .md", "132 notes.", 30_000);
     await waitForCount(page, ".card", 0);
     await page.close();

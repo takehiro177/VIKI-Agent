@@ -131,9 +131,6 @@ def _assert_blocked(built: BuiltState, held_back: int) -> None:
     assert state_text(built.state) == "{}"
 
 
-# ---- shape ---------------------------------------------------------------------------------------
-
-
 def test_state_has_exactly_the_designed_keys() -> None:
     candidate = _candidate(
         evidence=(
@@ -261,7 +258,7 @@ def test_state_text_shows_a_japanese_title_as_itself_and_leaves_the_hash() -> No
     built = _build(_candidate(title=title))
     text = state_text(built.state)
     assert f'"title": "{title}"' in text
-    assert chr(92) + "u" not in text  # no escapes at all in this state
+    assert chr(92) + "u" not in text
     assert built.state_hash == JAPANESE_TITLE_HASH
     own = {
         "candidate": built.state["candidate"],
@@ -296,9 +293,6 @@ def test_state_text_keeps_control_and_format_characters_escaped() -> None:
     assert KANJI in text
     assert json.loads(text) == json.loads(canonical_json(built.state))
     text.encode("utf-8")  # no raw surrogate left to break the encoding
-
-
-# ---- send levels ---------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("level", "cap"), [("titles", 0), ("excerpts", 200), ("sections", 2000)])
@@ -336,9 +330,6 @@ def test_an_unknown_send_level_sends_no_excerpt() -> None:
     long = _candidate(evidence=(Evidence(TASKS, "x" * 500, False, ()),))
     sent = _sent(_build(long, settings=replace(DecisionSettings(), send_level="everything")))
     assert sent["candidate"]["evidence"] == [{"ref": TASKS}]
-
-
-# ---- never-send ----------------------------------------------------------------------------------
 
 
 def test_never_send_drops_and_counts() -> None:
@@ -515,9 +506,6 @@ def test_a_related_ref_outside_never_send_is_sent() -> None:
         assert _sent(built)["candidate"]["evidence"] == [{"ref": "healthcare/x.md", "excerpt": "x"}]
 
 
-# ---- paired items: a never-send hit on either note blocks the whole pair -----------------
-
-
 @pytest.mark.parametrize("candidate_type", contracts.PAIRED)
 def test_paired_blocked_by_never_send_folder(candidate_type: str) -> None:
     """A note_link/note_superseded candidate rests on two notes, but only the first is
@@ -560,9 +548,6 @@ def test_tasks_ticked_not_blocked_by_held_back_evidence() -> None:
     assert built.held_back == 1
     assert "SECRET" not in canonical_json(built.state)
     assert [entry["ref"] for entry in _sent(built)["candidate"]["evidence"]] == [TASKS]
-
-
-# ---- inline tags ---------------------------------------------------------------------------------
 
 
 WIDE_HASH = chr(0xFF03)  # a full-width "#", which NFKC folds to "#"
@@ -707,9 +692,6 @@ def test_inline_never_send_tags_hold_back_titles_in_owner_now_and_history() -> N
     assert [p["item"] for p in sent["history"]["similar"]] == ["kept #privateish"]
 
 
-# ---- budget --------------------------------------------------------------------------------------
-
-
 def test_state_fits_12000_bytes() -> None:
     # One similar item too many: only history.similar shrinks, from the end.
     pasts = tuple(_past(f"s{i}-" + "x" * 2600) for i in range(5))
@@ -766,9 +748,6 @@ def test_a_state_of_exactly_12000_bytes_is_sent_and_one_more_is_blocked() -> Non
     _assert_blocked(_build(_candidate(title="x" * (pad + 1)), settings=titles), held_back=0)
 
 
-# ---- the guide -----------------------------------------------------------------------------------
-
-
 def test_the_guide_opens_every_state_that_is_sent() -> None:
     """First, so the request (which keeps the state's order) gives the model its instructions
     before the item; a fresh list each time, so no caller's change reaches another state."""
@@ -789,9 +768,6 @@ def test_the_guide_does_not_move_the_state_hash() -> None:
         "model_version": "pinned",
     }
     assert built.state_hash == sha256_hex(canonical_json(own))
-
-
-# ---- words only ----------------------------------------------------------------------------------
 
 
 def test_no_digits_in_word_facts() -> None:
@@ -820,7 +796,7 @@ def test_no_digits_in_word_facts() -> None:
     assert sent["history"]["counts"] == {"shown": "many", "useful": "a few"}
     for part in (sent["candidate"]["facts"], sent["now"], sent["history"]["counts"]):
         assert _numerals_in(part) == []
-    assert sent["candidate"]["title"] == "Ship the launcher by 10/24"  # titles keep theirs
+    assert sent["candidate"]["title"] == "Ship the launcher by 10/24"
 
 
 def test_now_and_counts_are_words_for_every_value() -> None:
@@ -832,9 +808,6 @@ def test_now_and_counts_are_words_for_every_value() -> None:
     sent = _sent(_build(history=History(counts=counts)))
     assert len(sent["history"]["counts"]) == 30
     assert _numerals_in(sent["history"]) == []
-
-
-# ---- outside -------------------------------------------------------------------------------------
 
 
 def test_outside_text_stays_under_outside() -> None:
@@ -853,9 +826,6 @@ def test_outside_text_stays_under_outside() -> None:
     for part in ("candidate", "owner", "now", "history"):
         assert "OUTSIDE" not in canonical_json(built.state[part])
         assert "example.com" not in canonical_json(built.state[part])
-
-
-# ---- the state hash ------------------------------------------------------------------------------
 
 
 HASHED = _candidate(
@@ -924,7 +894,7 @@ def test_owner_part_hash_invariant() -> None:
 
 def test_hash_follows_the_items_own_state() -> None:
     base = _hashed()
-    assert _hashed().state_hash == base.state_hash  # rebuilt alike
+    assert _hashed().state_hash == base.state_hash
     assert base.state_hash == sha256_hex(
         canonical_json(
             {
@@ -988,7 +958,6 @@ def test_hash_follows_the_playbook_version() -> None:
     )
     other = built(playbook_version="1.ffffffff")
     assert len({base.state_hash, tried.state_hash, other.state_hash}) == 3
-    # A blocked state has no hash, whatever the version.
     blocked = build_state(
         HASHED,
         goals,
@@ -998,9 +967,6 @@ def test_hash_follows_the_playbook_version() -> None:
         playbook_version="1.0a1b2c3d",
     )
     _assert_blocked(blocked, held_back=len(HASHED.evidence))
-
-
-# ---- purity --------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("module", [state, words], ids=["state", "words"])

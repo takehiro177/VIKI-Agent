@@ -172,7 +172,7 @@ class StatusTracker:
         if prompt or ris:
             failed, own_prompt = self.failed, self._own_prompt
             self._drop_transient()
-            self.failed, self._own_prompt = failed, own_prompt  # the marks below decide both
+            self.failed, self._own_prompt = failed, own_prompt
         if marks is None:
             marks = ["r"] if ris else []
             if command_done is not None:

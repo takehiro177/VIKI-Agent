@@ -370,9 +370,6 @@ async def test_direct_restore_refuses_bot_memory_and_keeps_recovery_copy(
     assert not list(env.vault.rglob(".viki-*"))
 
 
-# Move, rename and archive: only onto an absent name, against the expected hash
-
-
 async def test_a_move_lands_only_on_an_absent_name_against_the_expected_hash(
     tmp_path: Path,
 ) -> None:
@@ -524,9 +521,6 @@ async def test_an_archive_lands_only_under_the_archive_folder(tmp_path: Path) ->
     ]
 
 
-# Delete: a verified copy first
-
-
 async def test_a_delete_keeps_a_verified_copy_before_it_removes_the_note(tmp_path: Path) -> None:
     content = b"delete me\n"
     seen: list[bytes] = []
@@ -554,9 +548,6 @@ async def test_a_delete_keeps_a_verified_copy_before_it_removes_the_note(tmp_pat
     assert env.rows() == []
 
 
-# Restore: create-only, from an entry of the note's own vault
-
-
 async def test_a_restore_publishes_create_only_and_never_overwrites(tmp_path: Path) -> None:
     env = _env(tmp_path)
     note = env.vault / "a" / "n.md"
@@ -565,7 +556,6 @@ async def test_a_restore_publishes_create_only_and_never_overwrites(tmp_path: Pa
     await env.apply("delete", ref="a/n.md")
     [entry] = env.entries()
 
-    # A taken name refuses, and the recovered bytes stay in the store.
     note.write_bytes(b"other")
     await _refused("conflict", env.apply("restore", recovery_id=entry.recovery_id, to="a/n.md"))
     assert note.read_bytes() == b"other"
@@ -580,7 +570,6 @@ async def test_a_restore_publishes_create_only_and_never_overwrites(tmp_path: Pa
     assert env.entries() == [entry]
     assert env.rows() == []
 
-    # An absent name takes the bytes, into a folder it creates, and the entry is spent.
     env.launch()
     outcome = await env.apply("restore", recovery_id=entry.recovery_id, to="back/n.md")
     assert (outcome.status, outcome.created_folders) == ("done", ("back",))
@@ -651,9 +640,6 @@ async def test_a_note_at_the_cap_is_kept_byte_for_byte(tmp_path: Path) -> None:
     assert entry.byte_size == MAX_PUBLICATION_BYTES
 
 
-# Replays, a command still applying and bounded receipts
-
-
 async def test_a_replay_answers_the_recorded_outcome_and_a_rewrite_conflicts(
     tmp_path: Path,
 ) -> None:
@@ -718,9 +704,6 @@ async def test_receipts_are_bounded_oldest_first(
         "missing_target",
         env.apply("rename", ref="a.md", to="a2.md", command_id=first, expected=a),
     )
-
-
-# Admission, the lease and the two blocking journals
 
 
 async def test_a_refused_admission_touches_nothing(tmp_path: Path) -> None:
@@ -834,9 +817,6 @@ async def test_preview_refuses_an_unsupported_volume_as_apply_does(
     assert env.rows() == []
 
 
-# The undo matrix: what a failed step leaves decides the status
-
-
 async def test_a_step_that_fails_before_it_changes_anything_is_failed_and_keeps_its_folder(
     tmp_path: Path,
 ) -> None:
@@ -932,7 +912,6 @@ async def test_a_stale_expected_hash_refuses_every_kind_before_any_change(
         "conflict", env.apply(kind, ref="n.md", to=to, command_id=command, expected=stale)
     )
     assert env.rows() == []
-    # The current revision proceeds.
     assert (await env.apply(kind, ref="n.md", to=to, expected=stale)).status == "done"
 
 
@@ -1082,9 +1061,6 @@ async def test_a_restore_whose_publish_fails_discards_its_stage_and_keeps_the_en
     assert env.rows() == []
 
 
-# Reconcile: a crash at each boundary, decided at the next launch
-
-
 @pytest.mark.parametrize(
     ("hook", "status", "tree"),
     [
@@ -1226,9 +1202,8 @@ async def test_an_edit_by_another_writer_after_the_copy_is_a_conflict_not_a_bloc
 
     outcome = await env.apply("delete", ref="n.md", expected=_sha(b"seen"))
 
-    assert note.read_bytes() == b"typed meanwhile"  # nothing of ours changed
+    assert note.read_bytes() == b"typed meanwhile"
     assert (outcome.status, outcome.reason, env.rows()) == ("conflict", "conflict", [])
-    # The copy the delete kept is dropped, and the vault takes writes again.
     assert env.entries() == []
     env.launch()
     assert (await env.apply("delete", ref="other.md")).status == "done"
@@ -1244,7 +1219,7 @@ async def test_an_edit_by_another_writer_before_a_move_is_a_conflict_not_a_block
 
     outcome = await env.apply("rename", ref="n.md", to="m.md", expected=_sha(b"seen"))
 
-    assert _tree(env.vault) == [("n.md", b"typed meanwhile")]  # nothing moved
+    assert _tree(env.vault) == [("n.md", b"typed meanwhile")]
     assert (outcome.status, outcome.reason, env.rows()) == ("conflict", "conflict", [])
     env.launch()
     assert (await env.apply("rename", ref="n.md", to="m.md")).status == "done"
@@ -1287,7 +1262,6 @@ async def test_a_destination_past_max_path_is_refused_by_preview_and_apply(
     assert (plan.refusal, plan.steps) == ("path_too_long", ())
     assert _tree(env.vault) == before  # the note stayed at its old name, no folder was made
     assert env.rows() == []
-    # A later move to a short name still works.
     assert (await env.apply(kind, ref="n.md", to="archive/m.md")).status == "done"
 
 
@@ -1304,7 +1278,7 @@ async def test_a_name_that_fits_but_whose_new_folder_does_not_is_refused_at_prev
     await _refused("path_too_long", env.apply("move", ref="n.md", to="d/n.md"))
 
     assert plan.refusal == "path_too_long"
-    assert _tree(env.vault) == [("n.md", b"my note")]  # no folder was made
+    assert _tree(env.vault) == [("n.md", b"my note")]
 
 
 async def test_a_restore_is_judged_by_the_notes_own_path_not_its_hidden_stage(
@@ -1395,7 +1369,6 @@ async def test_one_unreadable_row_holds_only_its_own_vault_and_can_be_forgotten(
     corrupt = str(uuid.uuid4())
     _insert_corrupt(env, other.workspace_id, corrupt)
 
-    # This vault is not touched by the other's bad row.
     assert (await env.apply("delete", ref="n.md")).status == "done"
     assert await env.service.stuck(env.root.workspace_id) == []
     # The vault that owns the row refuses writes and shows the row as unreadable.

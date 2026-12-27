@@ -1,4 +1,3 @@
-/** Verify the separately pinned sidecar before packaging it with the compiled server. */
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

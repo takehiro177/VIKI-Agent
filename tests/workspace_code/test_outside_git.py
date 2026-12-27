@@ -86,9 +86,6 @@ def _refusal(call: Any, *args: Any) -> str:
     return caught.value.code
 
 
-# --- admin_dir --------------------------------------------------------------------------------
-
-
 def test_the_admin_folder_is_found_from_the_common_dir(tmp_path: Path) -> None:
     _, common, tree, admin = _setup(tmp_path)
 
@@ -161,9 +158,6 @@ def test_the_search_stops_at_its_entry_budget(tmp_path: Path, monkeypatch: Any) 
     monkeypatch.setattr("viki_agent.code.code_git.MAX_ADMIN_ENTRIES", 0)
 
     assert admin_dir(common, tree) is None
-
-
-# --- pinned -----------------------------------------------------------------------------------
 
 
 def test_a_planted_git_file_cannot_move_git_away_from_the_admin_folder(tmp_path: Path) -> None:
@@ -337,9 +331,6 @@ def test_a_tree_verified_earlier_is_pinned_and_then_as_it_was(tmp_path: Path) ->
             assert after == before == ()
 
 
-# --- nested repositories ----------------------------------------------------------------------
-
-
 def _nested(tmp_path: Path, marker: Path) -> tuple[Path, Path, Path]:
     """A repository tracking a gitlink `sub`, one linked worktree of it, and that worktree's
     `sub` holding a planted `.git` file that points at a repository whose clean filter touches
@@ -462,9 +453,6 @@ def test_a_pinned_remote_command_keeps_its_transport(tmp_path: Path) -> None:
 
     assert not any(arg.startswith("--ignore-submodules") for arg in seen[-1])
     assert not any(arg.startswith("protocol.") for arg in seen[-1])
-
-
-# --- config.worktree --------------------------------------------------------------------------
 
 
 def test_an_admin_folder_with_a_worktree_config_is_unreadable(tmp_path: Path) -> None:

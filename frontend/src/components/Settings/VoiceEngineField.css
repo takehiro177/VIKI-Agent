@@ -64,7 +64,6 @@
   gap: 8px;
 }
 
-/* The status sentence on the left, the rolling percent on the right. */
 .voice-pack-progress-head {
   display: flex;
   align-items: baseline;

@@ -437,7 +437,7 @@ async def test_stop_before_the_launch_creates_no_session(tmp_path: Path) -> None
     assert rig.outcome().reason == "stopped"
     assert rig.manager.created == []
     assert not (rig.data / "idea-runs").exists()
-    assert rig.store.get_json(SCOPE, "ideas") is None  # no count spent
+    assert rig.store.get_json(SCOPE, "ideas") is None
     assert rig.woken == 1  # every end but "unavailable" wakes the engine
 
 
@@ -664,7 +664,7 @@ async def test_kept_ideas_go_when_their_line_changes(tmp_path: Path) -> None:
     moved = inputs(chat_line(since=NOW - timedelta(minutes=50))).picture
     assert rig.runs.kept(OTHER, moved, NOW) == ()
     assert rig.runs.kept(SCOPE, moved, NOW) == ()
-    assert rig.runs.kept(SCOPE, inputs().picture, NOW) == ()  # gone for good
+    assert rig.runs.kept(SCOPE, inputs().picture, NOW) == ()
 
 
 def test_kept_ideas_stop_at_ten_per_scope_newest_kept() -> None:

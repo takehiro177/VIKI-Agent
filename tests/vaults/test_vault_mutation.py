@@ -1156,7 +1156,6 @@ async def test_folders_are_created_only_when_a_write_needs_them(tmp_path: Path) 
     async with MutationCoordinator().lease(root, ("a/b/n.md",)) as lease:
         assert publication.ensure_folders(lease, root, ("a", "b")) == ("a", "a/b")
         assert (tmp_path / "a" / "b").is_dir()
-        # Already there: nothing created, nothing reported, nothing removed.
         assert publication.ensure_folders(lease, root, ("a", "b")) == ()
         assert publication.ensure_folders(lease, root, ()) == ()
     assert (tmp_path / "a" / "b").is_dir()
@@ -1379,7 +1378,6 @@ async def test_an_attachment_hash_is_verified_streamed_and_none_when_absent(
     publication = VaultPublication()
     ref = "attachments/a.png"
     async with MutationCoordinator().lease(root, (ref,)) as lease:
-        # No folder and no file are both absent, and neither is created.
         assert publication.attachment_sha256(lease, root, ref) is None
         (tmp_path / "attachments").mkdir()
         assert publication.attachment_sha256(lease, root, ref) is None
@@ -1525,7 +1523,7 @@ async def test_a_folder_chain_past_the_folder_limit_creates_no_folder(tmp_path: 
         with pytest.raises(MutationError) as caught:
             publication.ensure_folders(lease, root, ("a", deep))
         assert caught.value.code == "path_too_long"
-    assert list(tmp_path.iterdir()) == []  # not even the short first folder
+    assert list(tmp_path.iterdir()) == []
     fits = _leaf_of_units(tmp_path / "a", 247, suffix="")
     async with MutationCoordinator().lease(root, (f"a/{fits}/n.md",)) as lease:
         assert publication.ensure_folders(lease, root, ("a", fits)) == ("a", f"a/{fits}")
@@ -1602,9 +1600,6 @@ async def test_a_save_under_a_stale_letter_case_keeps_the_other_programs_rename(
     assert outcome.status == "conflict"
     assert [(entry.name, entry.read_bytes()) for entry in vault.iterdir()] == [("Note.md", b"old")]
     assert journal.list_pending() == []
-
-
-# Hard rule 1 admission: each of its conditions is held by a test of its own.
 
 
 def test_a_non_persistent_vault_is_not_admitted(tmp_path: Path) -> None:
@@ -1732,7 +1727,7 @@ async def test_a_write_through_a_protected_vaults_folder_is_refused_and_changes_
         "ordinary_workspace_required",
         False,
     )
-    assert _tree(outer) == before  # nothing written, created, renamed or deleted
+    assert _tree(outer) == before
 
 
 async def test_a_stage_made_before_the_folder_became_protected_is_never_published(
@@ -2005,9 +2000,6 @@ def test_another_writers_check_opens_each_folder_once(
         + ["notes/n.md", "top.md", "gone/a/b/c.md", "gone/x/y.md"],
     )
     assert sorted(opened) == ["deeper", "gone", "notes"]
-
-
-# The same, end to end: the registry, the resolver and the save services a user's Save reaches.
 
 
 def _junction(link: Path, target: Path) -> None:

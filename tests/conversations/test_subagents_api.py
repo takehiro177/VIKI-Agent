@@ -632,7 +632,6 @@ def test_reads_and_the_answer_are_bounded(tmp_path: Path, monkeypatch: pytest.Mo
             whole = get("toolu_whole")  # exactly TAIL_BYTES: read whole
             assert not whole["partial"] and _ids(whole) == [f"t{n:04d}" for n in range(1, 10)]
 
-        # The newest MAX_LINES lines, the rest counted.
         many = get("toolu_many")
         assert _ids(many) == [f"t{n:04d}" for n in range(6, 1006)] and many["omitted"] == 5
         with monkeypatch.context() as patch:
@@ -867,7 +866,7 @@ async def test_refusals(tmp_path: Path) -> None:
             response = await client.get(url, headers=headers)
             assert (response.status_code, response.json()["error"]["code"]) == (status, code), url
             assert response.headers["cache-control"] == "no-store"
-        for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):  # no Origin, or the app's own
+        for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):
             answer = await client.get(_path(TOOL), headers=headers)
             assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
         # Every refusal before the lookup reached no session.

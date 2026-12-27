@@ -285,7 +285,7 @@ def test_main_runs_end_to_end_with_a_fake_driver(
 
     scratch = seen_vaults[0]
     assert scratch is not None and scratch != cfg.vault  # the scratch root, not cfg.vault (None)
-    assert driver_vaults[0] == scratch  # the driver's working directory is that same root
+    assert driver_vaults[0] == scratch
 
     copies = list(cfg.captures_dir.glob("*-image-smoke/*.jsonl"))
     assert len(copies) == 1

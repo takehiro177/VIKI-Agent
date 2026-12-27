@@ -1,4 +1,3 @@
-/** The one place a tool name maps to its chat row's icon and words. */
 import type { ToolRowView } from "../../state/view";
 import type { IconName } from "../Icon/Icon";
 

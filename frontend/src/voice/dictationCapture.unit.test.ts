@@ -43,8 +43,6 @@ test("channels are averaged to mono", () => {
   expect(int16(batch as ArrayBuffer)).toEqual([toInt16(0.5), toInt16(-2 / 3)]);
 });
 
-// -- startCapture, with the browser's audio objects faked on globalThis --
-
 type Log = string[];
 
 class FakeTrack {
@@ -408,8 +406,6 @@ test("microphones lists audio inputs only", async () => {
     { deviceId: "b", label: "" },
   ]);
 });
-
-// -- the worklet module, with the AudioWorkletGlobalScope faked --
 
 test("the worklet registers viki-dictation, posts batches and answers flush", async () => {
   class Processor {

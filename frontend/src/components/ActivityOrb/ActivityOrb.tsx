@@ -24,7 +24,6 @@ export function ActivityOrb({ state }: { state: ActivityState }) {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    // paintTileOrb draws one frame; this component owns the frame loop and its lifecycle.
     const draw = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const backingSize = Math.round(64 * dpr);

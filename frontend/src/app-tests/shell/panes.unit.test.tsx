@@ -87,7 +87,6 @@ function organization(): SessionMetadataApi {
   };
 }
 
-/** Alpha alone in the left pane, Beta in the right one, which has the focus. */
 function storeTwoPanes(): void {
   const layout = moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
@@ -222,7 +221,6 @@ test("a stored split shows a full Message box in every pane before focus", async
   }
   expect(focusedBox().closest("section.pane")).toBe(pane(1));
   expect(pane(1).hasAttribute("data-focused")).toBe(true);
-  // The focused pane's selected tab carries the title.
   expect(pane(1).querySelector(".conversation-title")?.textContent).toBe("Beta");
 });
 
@@ -450,7 +448,6 @@ test("a fourth start with three chats live across the panes shows the session-li
   for (let i = 0; i < 2; i++) await click(screen.getByRole("button", { name: "New session" }));
   await pointerDown(pane(0));
   await click(screen.getByRole("button", { name: "New session" }));
-  // Two new chats in the right pane beside Beta, one in the left pane beside Alpha.
   expect(within(pane(0)).getAllByRole("tab")).toHaveLength(2);
   expect(within(pane(1)).getAllByRole("tab")).toHaveLength(3);
   const opened = sessionOpens(socket).length;

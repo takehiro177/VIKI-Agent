@@ -131,7 +131,7 @@ def test_collect_excludes_viki_agent_and_nuitka_and_sorts_the_rest_by_key(
     dist.mkdir()
     viki_agent = _distribution(site_packages, "viki-agent", "1.0.0")
     zeta = _distribution(site_packages, "zeta", "1.0")
-    alpha = _distribution(site_packages, "Alpha", "2.0")  # mixed-case name
+    alpha = _distribution(site_packages, "Alpha", "2.0")
 
     result = licence_inventory.collect(
         dist,

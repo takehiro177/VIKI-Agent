@@ -717,9 +717,9 @@ describe("the output view", () => {
     await show(api);
     click("Output");
     await settle();
-    await tick(POLL_MS); // read 2 fails; wait 1 s
+    await tick(POLL_MS);
     expect(output).toHaveBeenCalledTimes(2);
-    await tick(1000); // read 3 fails; wait 2 s
+    await tick(1000);
     expect(output).toHaveBeenCalledTimes(3);
     await tick(1999);
     expect(output).toHaveBeenCalledTimes(3);
@@ -742,7 +742,7 @@ describe("the output view", () => {
     await settle();
     await tick(POLL_MS);
     await tick(1000);
-    await tick(2000); // read 4 works
+    await tick(2000);
     expect(output).toHaveBeenCalledTimes(4);
     await tick(POLL_MS); // read 5 fails; the wait starts again at 1 s
     expect(output).toHaveBeenCalledTimes(5);

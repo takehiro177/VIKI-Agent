@@ -73,7 +73,6 @@ async function startFork() {
       viki={viki}
       rest={rest}
       durable={fakeDurable()}
-      // With the organization client the window draws its tab strip.
       organization={{ list: async () => [], patch: vi.fn(), remove: async () => true }}
       assets={{
         upload: async () => ({

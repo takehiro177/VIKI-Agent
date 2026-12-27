@@ -58,9 +58,6 @@ def _sent(driver: GatedDriver) -> list[str]:
     return [call for call in driver.calls if call.startswith("send")]
 
 
-# --- the echo: the question first, then the excerpt block (order, clip, reload) ------------------
-
-
 async def test_the_owner_text_comes_first_and_the_block_follows(tmp_path: Path) -> None:
     driver = GatedDriver()
     driver.release.set()
@@ -110,14 +107,14 @@ async def test_the_clip_eats_the_citation_tail_and_never_the_question(tmp_path: 
     )
 
     live = next(event["data"] for event in seen if event["type"] == "user.message")
-    assert live["text"] == expected  # the subscriber gets the whole turn
+    assert live["text"] == expected
     [snapshot] = actor.recovery("a-stale-generation", 0)
     replayed = next(
         item["data"] for item in snapshot["data"]["events"] if item["type"] == "user.message"
     )
     assert len(replayed["text"]) == MAX_TEXT_CHARS
     assert replayed["text"].startswith(QUESTION)
-    assert expected.startswith(replayed["text"])  # only the end of the citation was cut
+    assert expected.startswith(replayed["text"])
     await actor.close()
 
 
@@ -166,9 +163,6 @@ def test_the_sessions_list_shows_the_owner_words_as_the_first_prompt(tmp_path: P
 
     assert row.first_prompt.startswith(QUESTION)
     assert row.title.startswith(QUESTION)
-
-
-# --- refusals: nothing emitted, nothing sent -----------------------------------------------------
 
 
 @pytest.mark.parametrize("sha", ["stale", "fresh"])
@@ -274,9 +268,6 @@ async def test_an_unbound_reader_refuses_the_turn_rather_than_dropping_its_citat
     assert result == CommandDispatchResult("not_dispatched", "excerpt_unavailable")
     assert _sent(driver) == [] and "user.message" not in seen.types
     await actor.close()
-
-
-# --- where the read runs, and the turns that carry no part ---------------------------------------
 
 
 async def test_the_note_read_runs_off_the_event_loop(

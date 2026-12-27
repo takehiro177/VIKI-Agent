@@ -286,7 +286,6 @@ test("a data-scroll-host ancestor snaps a followed column to the bottom when a r
   );
   expect(host.scrollTop).toBe(1000 - 400);
 
-  // A reply lands, growing the content the way VIKI's answer does in the panel.
   Object.defineProperty(host, "scrollHeight", { value: 1900, configurable: true });
   rerender(
     <div data-scroll-host>

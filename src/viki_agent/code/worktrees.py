@@ -128,7 +128,7 @@ from viki_agent.code.projects import SCRATCH_DIR, ProjectError
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.worktree_probe import _long, git_keep, has_process_inside, inspect
 from viki_agent.code.worktree_rules import ARCHIVE_DAYS, PROOF_REASONS, Decision, Facts, decide
-from viki_agent.code.worktree_rules import SWEEP_INTERVAL_S as SWEEP_INTERVAL_S  # for the launch
+from viki_agent.code.worktree_rules import SWEEP_INTERVAL_S as SWEEP_INTERVAL_S
 from viki_agent.protection import (
     ProtectionError,
     create_private_directory,
@@ -213,7 +213,6 @@ _ADOPT_KIND_REFUSED = {
     "claude": "denied_location",
     "missing": "not_listed",
 }
-# `outside_rules.guard`'s answers under the codes `adopt` refuses with.
 _ADOPT_GUARD_REFUSED = {
     "protected": "denied_location",
     "holds_base": "holds_base",
@@ -225,7 +224,6 @@ _MOVE_REFUSED = {
     "conflict": "worktree_busy",
     "not_found": "unknown_worktree",
 }
-# The resolver's and the lease's codes under the names the routes map.
 _RENAMED = {
     "ordinary_workspace_required": "trust_required",
     "stale_root": "root_unavailable",
@@ -252,7 +250,7 @@ _OUTSIDE_KEPT: dict[str, OutsideReason] = {
     "changed": "changed",
     "in_use": "in_use",
     "git_refused": "git_refused",
-    "large_untracked": "dirty",  # untracked files are changes too
+    "large_untracked": "dirty",
     "pr_open": "pr_open",
     "protected_inside": "protected_inside",
 }
@@ -1957,8 +1955,6 @@ class WorktreeService:
                 if moved != "in_use":
                     break
             else:
-                # ponytail: a program outside the app holding the folder reads as "a chat runs
-                # there" too; give it words of its own if that misleads.
                 self._put_back(row, read)
                 raise WorktreeError("worktree_in_use")
             if moved == "trash_left":  # nothing renamed: the row goes back as it was
@@ -1966,7 +1962,7 @@ class WorktreeService:
             if moved != "removed":  # a tree Git refused, renamed back or not, stays `kept`
                 return self._finish(row, "kept", "kept", "git_refused", None), None
             removal = self._finish(row, "removed", "removed", None, None)
-            self._trash_scratch(row, trash)  # a work-home tree's scratch goes with it
+            self._trash_scratch(row, trash)
             return removal, trash
         if self._still_listed(code_root, row):
             try:
@@ -2641,7 +2637,7 @@ class WorktreeService:
                 for archive in worktree_archive.list_archives(self._git, code_root)
             }
         except worktree_archive.ArchiveError:
-            return  # logged there
+            return
         for row in group:
             try:
                 key = _listing_key(row["path"])
@@ -3073,7 +3069,6 @@ class WorktreeService:
             if folder.root is None:
                 return "unknown" if folder.trusted else "untrusted"
             async with self._lease(folder.root):
-                # Fresh under the lease: admission, listing, pin, live use and the tree's look.
                 folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
                 kind, _pinned = await asyncio.to_thread(self._classify, row)
                 if kind != "home":
@@ -3378,7 +3373,6 @@ class WorktreeService:
             try:
                 async with self._lease(root):
                     entered = True
-                    # An archive keeps its branch, unintegrated commits and all.
                     keep_branch = decision.action == "archive"
                     # The sweep keeps a gone tree's scratch; `done` (finishing) deletes it.
                     decision, trash = await asyncio.to_thread(
@@ -3551,7 +3545,7 @@ class WorktreeService:
         if not keep_branch:
             self._delete_proven(code_root, row["branch"], head, decision, proof)
         self._removed(row["worktree_id"])
-        self._trash_scratch(row, trash)  # a work-home tree's scratch goes with it
+        self._trash_scratch(row, trash)
         return decision, trash
 
     def _remove_aside(
@@ -3565,7 +3559,7 @@ class WorktreeService:
         is renamed back; `stuck` when that rename failed too (logged). Answers the renamed
         folder too, to delete after the lease only when `removed`."""
         tree = Path(row["path"])
-        trash = tree.parent / f".trash-{row['worktree_id']}"  # beside the tree, in its folder
+        trash = tree.parent / f".trash-{row['worktree_id']}"
         if os.path.lexists(trash):
             return "trash_left", trash
         try:
@@ -3726,7 +3720,7 @@ class WorktreeService:
         try:
             archives = worktree_archive.list_archives(self._git, code_root)
         except worktree_archive.ArchiveError:
-            return  # logged there
+            return
         for archive in archives:
             archived_at = datetime.fromisoformat(archive.archived_at)
             if archived_at >= cutoff:
@@ -3744,8 +3738,6 @@ class WorktreeService:
                     self._git, code_root, worktree_archive.PREFIX + archive.worktree_id, archive.oid
                 )
 
-    # --- restore ----------------------------------------------------------------------------
-
     def archives(self, workspace_id: str) -> list[ArchivedWorktree]:
         """The archives a restore can bring back in this trusted folder: those whose row is this
         folder's and `removed`, newest first, at most `MAX_ARCHIVES`."""
@@ -3757,7 +3749,7 @@ class WorktreeService:
             try:
                 found = worktree_archive.list_archives(self._git, code_root)
             except worktree_archive.ArchiveError:
-                raise WorktreeError("git_failed") from None  # logged there
+                raise WorktreeError("git_failed") from None
         listed: list[ArchivedWorktree] = []
         for archive in sorted(found, key=lambda each: each.archived_at, reverse=True):
             row = self._store.get_worktree(archive.worktree_id)
@@ -3839,7 +3831,7 @@ class WorktreeService:
             raise WorktreeError("no_archive")
         parent = Path(row["path"]).parent
         if self._adopted(worktree_id):
-            self._admit_tree(row["path"], False)  # the path must pass adoption's admission again
+            self._admit_tree(row["path"], False)
         elif parent == self._area:
             try:
                 create_private_directory(self._area)

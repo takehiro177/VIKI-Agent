@@ -180,9 +180,6 @@ def _rig(
     return live, pumps[0], pty, changes
 
 
-# ---- row() and start() --------------------------------------------------------------------------
-
-
 async def test_row_reflects_info_and_starts_with_no_verdict() -> None:
     live, _pump, _pty, _changes = _rig(_Clock())
     assert live.row() == TerminalRow(
@@ -221,9 +218,6 @@ async def test_start_starts_the_pump() -> None:
     live, pump, _pty, _changes = _rig(_Clock())
     live.start()
     assert pump.started is True
-
-
-# ---- output: the ring and the listeners, independent of a row change --------------------------
 
 
 async def test_plain_output_feeds_the_ring_and_listeners_with_no_row_change() -> None:
@@ -273,9 +267,6 @@ async def test_replay_end_is_none_while_a_sequence_older_than_the_ring_is_open()
     assert live.replay_end == live.end_offset
 
 
-# ---- activity, and its QUIET_S debounce through the real call_later ---------------------------
-
-
 async def test_activity_from_a_claude_title_glyph_decays_to_idle_through_call_later(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -289,10 +280,10 @@ async def test_activity_from_a_claude_title_glyph_decays_to_idle_through_call_la
     assert (live.row().activity, live.row().title) == ("working", "compacting")
     assert len(changes) == 1
     assert terminal_status.QUIET_S in timers.delays()
-    clock.advance(terminal_status.QUIET_S)  # the QUIET_S window has passed, on the tracker's clock
+    clock.advance(terminal_status.QUIET_S)
     timers.fire()
     assert live.row().activity == "idle"
-    assert live.row().title == "compacting"  # the decay clears activity, not the title
+    assert live.row().title == "compacting"
     assert len(changes) == 2
 
 
@@ -310,9 +301,6 @@ async def test_program_ended_from_the_foreground_poll(monkeypatch: pytest.Monkey
     timers.fire()
     assert live.row().activity is None
     assert len(changes) > before
-
-
-# ---- once ended, late output re-arms neither timer (F1 fix round 1) ---------------------------
 
 
 async def test_late_output_after_on_exit_arms_no_timer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -342,8 +330,8 @@ async def test_late_output_after_on_exit_arms_no_timer(monkeypatch: pytest.Monke
     )
 
     assert scheduled[before:] == []  # neither _reschedule_tick nor _ensure_poll armed anything
-    assert heard == [None]  # the listener still ran
-    assert live.read_from(0, 1024)[1] == b"final frame"  # still reached the ring
+    assert heard == [None]
+    assert live.read_from(0, 1024)[1] == b"final frame"
 
 
 async def test_output_racing_end_leaves_nothing_armed_after_on_exit(
@@ -377,10 +365,7 @@ async def test_output_racing_end_leaves_nothing_armed_after_on_exit(
     await end_task
 
     assert live.row().ended is True
-    assert timers.delays() == []  # every timer armed was cancelled: nothing is left to fire
-
-
-# ---- send: refused once ended ------------------------------------------------------------------
+    assert timers.delays() == []
 
 
 async def test_send_forwards_to_the_pump_until_ended_then_is_refused() -> None:
@@ -390,10 +375,7 @@ async def test_send_forwards_to_the_pump_until_ended_then_is_refused() -> None:
     await live.end()
     assert live.row().ended is True
     assert live.send(b"too late") is False
-    assert pump.sent == [b"echo hi"]  # never reached the pump once ended
-
-
-# ---- resize: P1's bounds, checked before queueing ----------------------------------------------
+    assert pump.sent == [b"echo hi"]
 
 
 async def test_resize_updates_the_row_and_the_pump() -> None:
@@ -413,9 +395,6 @@ async def test_resize_rejects_sizes_outside_the_bounds(cols: int, rows: int) -> 
     assert pump.resizes == []
 
 
-# ---- listeners: add and remove -----------------------------------------------------------------
-
-
 async def test_add_listener_fires_on_output_and_remove_stops_it() -> None:
     live, pump, _pty, _changes = _rig(_Clock())
     heard: list[None] = []
@@ -425,9 +404,6 @@ async def test_add_listener_fires_on_output_and_remove_stops_it() -> None:
     remove()
     pump.on_output(b"b", Scan(boundary=live.end_offset + 1), Modes())
     assert heard == [None]
-
-
-# ---- end(): waits for released, and the row then shows ended -----------------------------------
 
 
 async def test_end_returns_once_released_and_the_row_shows_ended() -> None:

@@ -222,9 +222,6 @@ def _never(_line: PictureLine) -> bool:
     return False
 
 
-# ---- a shadow action stays out of the overlap rule and the cut ---------------------------------
-
-
 async def test_a_shadow_action_drops_no_built_in_action_and_is_stored_silent(
     rig: SavedRig, install: Callable[..., None]
 ) -> None:
@@ -321,9 +318,6 @@ async def test_a_pass_keeps_at_most_max_shadow_shadow_candidates(
     assert len(items_of(rig, shadow.name)) == 1
 
 
-# ---- a by-itself saved plan starts like a look ---------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("grant", "starts"),
     [("allowed", 1), ("ask", 0), ("off", 0)],
@@ -342,7 +336,7 @@ async def test_a_by_itself_plan_starts_under_allowed_only(
     rig.failed((1, 40))
     asked = asked_to_start(rig, monkeypatch)
     await rig.recheck()
-    assert len(asked) == len(started(rig, record.name)) == starts  # the engine asks none either
+    assert len(asked) == len(started(rig, record.name)) == starts
     (row,) = items_of(rig, record.name)
     assert row["state"] == "open"
 
@@ -418,9 +412,6 @@ async def test_each_hold_stops_a_by_itself_plan_until_it_lifts(
     assert mission.item_key == row["item_key"]
 
 
-# ---- a by-itself plan the owner keeps turning down pauses ------------------------------------
-
-
 async def listed(rig: SavedRig, record: ActionRecord, count: int) -> list[str]:
     """The keys of `count` items of `record`, each on its own failed chat and shown, made under
     Ask first so that none starts."""
@@ -492,11 +483,11 @@ async def test_a_name_whose_plans_the_owner_turns_down_pauses_until_its_stamp_mo
     fresh = item_key(record.name, chat_id(1), _window(rig, chat_id(1)))
     found = rig.agenda.item(SCOPE, fresh)
     assert found is not None and found.state == "open"
-    assert "start_prepare" in [action.type for action in found.body.actions]  # the owner's start
+    assert "start_prepare" in [action.type for action in found.body.actions]
     assert started(rig, record.name) == []
 
     rig.clock.advance(60.0)
-    rig.store.restart_saved(SCOPE, record.name, rig.clock.wall())  # Try again
+    rig.store.restart_saved(SCOPE, record.name, rig.clock.wall())
     await rig.recheck()
     (mission,) = started(rig, record.name)
     assert mission.item_key == fresh
@@ -587,9 +578,6 @@ def _window(rig: SavedRig, session: str) -> str:
     return str(int(line.since.timestamp() // timedelta(days=1).total_seconds()))
 
 
-# ---- with no saved record installed, nothing changes -------------------------------------------
-
-
 async def test_with_no_saved_record_a_pass_is_as_before(
     rig: SavedRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -637,9 +625,6 @@ async def test_with_no_saved_record_a_pass_is_as_before(
     assert reads == []
     (mission,) = rig.missions.running()
     assert mission.item_key == item_key("tasks_due", "10-projects/plan/tasks.md", "Task a")
-
-
-# ---- the store's restart stamps ------------------------------------------------------------------
 
 
 def test_saved_actions_is_a_json_name() -> None:
@@ -740,7 +725,6 @@ async def test_an_unchanged_failed_chat_is_not_asked_again_as_time_passes(
     rig.model.answers = dict(PREPARE)
     rig.failed((1, 40))
     await rig.recheck()
-    # The built-in action first becomes eligible after an hour.
     rig.clock.advance(25 * 60.0)
     await rig.recheck()
     before = len(rig.model.requests)

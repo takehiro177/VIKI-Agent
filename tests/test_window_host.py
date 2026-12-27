@@ -256,7 +256,7 @@ async def test_kill_tree_sends_close_and_stays_quiet_once_the_app_stops_reading(
     assert link.line() == OPEN_1
     window.kill_tree()
     assert link.line() == CLOSE_1
-    link.sent.close()  # the app reads no more
+    link.sent.close()
     window.kill_tree()
     window.release()
     with pytest.raises(OSError) as raised:
@@ -340,7 +340,7 @@ async def test_holds_claims_only_the_host_pid(link: Link) -> None:
     claims = [hold(pid) for hold in windows.holds() for pid in (HOST_PID, HOST_PID + 1)]
     assert claims == [True, False]
     await windows.stop()
-    assert (link.line(), link.line()) == (OPEN_1, CLOSE_1)  # stopping asks the app to close it
+    assert (link.line(), link.line()) == (OPEN_1, CLOSE_1)
 
 
 CHILD = f"""

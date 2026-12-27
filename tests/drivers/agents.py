@@ -106,7 +106,7 @@ class Run:
 
     driver: AgentDriver
     begun: SessionStarted
-    started_in: Path  # the folder its process was started in
+    started_in: Path
 
     def __init__(self, agent: Agent, script: Iterator[Entry], **options: Any) -> None:
         self.agent = agent
@@ -548,5 +548,4 @@ class CodexBotAgent(CodexAgent):
 
 
 AGENTS: tuple[type[Agent], ...] = (ClaudeAgent, CodexAgent)
-# Every kind of chat the promises hold for.
 KINDS = (*AGENTS, CodexBotAgent)

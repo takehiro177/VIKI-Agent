@@ -22,8 +22,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DESKTOP_ROOT = dirname(HERE);
 const REPO_ROOT = dirname(DESKTOP_ROOT);
 
-// -- prodPackages -------------------------------------------------------------------------------
-
 test("prodPackages lists desktop's real semver 7.8.6 once, as a production package", () => {
   const lock = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package-lock.json"), "utf8"));
   const rows = prodPackages(lock);
@@ -100,8 +98,6 @@ test("prodPackages sorts by name@version regardless of input order", () => {
   );
 });
 
-// -- licenceFiles ---------------------------------------------------------------------------
-
 test("licenceFiles finds licence-like files case-insensitively and sorted, skipping folders", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "licence-files-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -113,8 +109,6 @@ test("licenceFiles finds licence-like files case-insensitively and sorted, skipp
   mkdirSync(join(dir, "licenses")); // a folder that also matches the name pattern; must be skipped
   assert.deepEqual(licenceFiles(dir), ["COPYING", "LICENSE", "NOTICE.txt", "license.md"]);
 });
-
-// -- spdxIds --------------------------------------------------------------------------------
 
 test("spdxIds extracts ids, dropping AND/OR/WITH and parentheses but keeping a WITH exception", () => {
   assert.deepEqual(spdxIds("MIT"), ["MIT"]);
@@ -132,8 +126,6 @@ test("spdxIds throws on empty input and on a token that is not a licence id", ()
   assert.throws(() => spdxIds("MIT; rm -rf /"), /not a licence id/);
 });
 
-// -- isAllowed --------------------------------------------------------------------------------
-
 test("isAllowed checks every id an expression names, including a WITH exception", () => {
   assert.equal(isAllowed("MIT", ["MIT", "ISC"]), true);
   assert.equal(isAllowed("Apache-2.0 OR BSD-3-Clause", ["MIT"]), false);
@@ -144,8 +136,6 @@ test("isAllowed checks every id an expression names, including a WITH exception"
   );
 });
 
-// -- mitText ----------------------------------------------------------------------------------
-
 test("mitText's body matches frontend/public/licenses/libraries-dev.txt lines 9-25 verbatim", () => {
   const source = readFileSync(
     join(REPO_ROOT, "frontend", "public", "licenses", "libraries-dev.txt"),
@@ -155,8 +145,6 @@ test("mitText's body matches frontend/public/licenses/libraries-dev.txt lines 9-
   const copyright = "Copyright (c) 2026 Example Author";
   assert.equal(mitText(copyright), ["MIT License", "", copyright, "", body].join("\n"));
 });
-
-// -- loadTable --------------------------------------------------------------------------------
 
 test("loadTable loads a well-shaped table unchanged", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "licence-table-"));
@@ -270,8 +258,6 @@ test("loadTable refuses a by_platform map that does not give exactly the row's p
   }
 });
 
-// -- rowFor -----------------------------------------------------------------------------------
-
 test("rowFor takes texts and note from the platform's by_platform entry and keeps the rest of the row", () => {
   const row = {
     licence: "PSF-2.0",
@@ -291,8 +277,6 @@ test("rowFor takes texts and note from the platform's by_platform entry and keep
   assert.equal(rowFor({ licence: "MIT" }, "darwin").licence, "MIT");
   assert.equal(rowFor(undefined, "darwin"), undefined);
 });
-
-// -- loadTexts --------------------------------------------------------------------------------
 
 test("loadTexts reads every shared text once its SHA-256 checks out", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "licence-texts-"));
@@ -323,8 +307,6 @@ test("loadTexts throws one error listing every SHA-256 mismatch", (t) => {
     },
   );
 });
-
-// -- reviewProblems ---------------------------------------------------------------------------
 
 test("reviewProblems flags a licence that is not allowed (the licence-rule test: fails if isAllowed returns true)", () => {
   const table = { allowed: ["MIT"], texts: {}, components: {} };

@@ -262,7 +262,6 @@ export function HelpCenter({
       );
     }
 
-    // target.kind === "whats-new"
     if (whatsNewChunk === undefined) return null;
     if (whatsNewChunk === null) {
       return <p className="help-status jp">What's new isn't available in this build.</p>;

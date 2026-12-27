@@ -66,7 +66,6 @@ test("a worker hands completion to a fresh Checker through the native replay pat
         .getByRole("checkbox", { name: "Include Checker", exact: true })
         .isChecked(),
     ).toBe(true);
-    // The message box is in the pane of the tab in front.
     await page
       .locator(".bot-thread-pane")
       .getByRole("textbox", { name: "Message the thread", exact: true })

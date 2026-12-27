@@ -810,7 +810,7 @@ def test_run_sh_check_suite_does_not_rerun_unit_files_after_the_banner() -> None
     assert 'if [ -n "$files" ] && ! vitest_banner unit; then\n      run_step unit-rerun' in case
     assert "Vitest caught" in _run_sh_body("vitest_banner")
     assert "grep -Eq" in _run_sh_body("vitest_banner")
-    assert "\\x1b" in _run_sh_body("plain_log")  # the log keeps Vitest's colour codes
+    assert "\\x1b" in _run_sh_body("plain_log")
 
 
 def test_run_sh_e2e_suite_lists_unfinished_files_and_gates_the_rerun_on_the_banner() -> None:

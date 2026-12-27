@@ -340,7 +340,7 @@ class WrittenScan:
     reason: Literal["", "cancelled", "time_budget", "scan_budget", "file_budget", "read_failed"] = (
         ""
     )
-    scanned: int = 0  # chats read
+    scanned: int = 0
     total: int = 0  # chats asked for, once deduplicated and checked as ids
 
 
@@ -373,8 +373,8 @@ def _simple_hash(text: str) -> str:
     return out or "0"
 
 
-_CWD_PEEK_BYTES = 64 * 1024  # how much of a transcript's start is read to find its `cwd`
-_CWD_PEEK_FILES = 3  # how many transcripts of a folder are tried
+_CWD_PEEK_BYTES = 64 * 1024
+_CWD_PEEK_FILES = 3
 
 
 def _first_cwd(path: str) -> str | None:
@@ -467,9 +467,6 @@ def project_dir(claude_home: Path, vault: Path) -> Path:
     if len(sanitized) <= _MAX_SANITIZED:
         return claude_home / "projects" / sanitized
     return _long_project_dir(claude_home, text, sanitized)
-
-
-# --- reading and parsing (shared by history, sessions and search) --------------------------------
 
 
 def _iter_lines(raw: bytes) -> Iterator[bytes]:
@@ -1681,7 +1678,7 @@ class Catalog:
             except OSError:
                 if home == self.claude_home:
                     return SessionsResult(sessions=[], state="error", reason="project_unreadable")
-                unreadable += 1  # an extra account's project this listing could not read
+                unreadable += 1
                 entries = []
             candidates += [(path, self.vault) for path in entries if path.suffix == ".jsonl"]
         # Then each session VIKI recorded in another folder, from that folder's project in each

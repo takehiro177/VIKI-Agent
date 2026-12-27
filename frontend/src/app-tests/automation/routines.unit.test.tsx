@@ -123,7 +123,6 @@ async function click(element: HTMLElement): Promise<void> {
   });
 }
 
-/** The routine run's session asks for a permission: the routine turns to waiting. */
 async function openCard({ viki, socket }: ReturnType<typeof fakeViki>): Promise<void> {
   await act(async () => {
     viki.actions.openSession(RUN_SESSION);

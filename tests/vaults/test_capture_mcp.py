@@ -261,7 +261,6 @@ def test_scenario_29_samples_five_times_and_reads_the_config_only_at_start(
     assert not any("description" in json.dumps(s) for s in obs["samples"])
     assert cap.opened_launch.mcp_config is not None
     assert Path(cap.opened_launch.mcp_config).is_absolute()
-    # write_mcp_config's one file was written then unlink()ed by the scenario: none remain.
     assert list((tmp_path / "data" / "mcp").iterdir()) == []
     # the config file existed for the five samples and was gone by the sixth (post-delete) call.
     assert control.config_existed_at_call == [True, True, True, True, True, False]

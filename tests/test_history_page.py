@@ -197,9 +197,6 @@ def test_the_size_covers_the_page_the_server_sends() -> None:
     assert server.MAX_HISTORY_BYTES == HISTORY_PAGE_BYTES == 2 << 20
 
 
-# --- a load that fails says why, once ------------------------------------------------------------
-
-
 class _Answer(EmptyCatalog):
     """history() answers with one page, or raises."""
 

@@ -242,7 +242,6 @@ const centerPane = () => document.querySelector('[data-region="center-pane"]');
 const conversation = () => document.querySelector("main.conversation") as HTMLElement;
 const fileTexts = (root: ParentNode) =>
   [...root.querySelectorAll(".code-text")].map((line) => line.textContent);
-/** The tab ids of `root`'s strip, in order. */
 const stripIds = (root: ParentNode = document) =>
   [...root.querySelectorAll<HTMLElement>('[role="tab"][id^="session-tab-"]')].map((tab) =>
     tab.id.slice("session-tab-".length),
@@ -313,14 +312,12 @@ async function chatRead(viki: ReturnType<typeof fakeViki>["viki"], paths: readon
   });
   await settled();
 }
-/** The "Files in this chat" row that opens `path`. */
 function chatFile(path: string): HTMLElement {
   const row = document.querySelector<HTMLElement>(`.digest-open[title="${path}"]`);
   if (!row) throw new Error(`no Files in this chat row for ${path}`);
   return row;
 }
 
-/** The chat alone in one pane. */
 const chatAlone = () => openTab(singlePane(), CHAT);
 
 function must(l: PaneLayout | null): PaneLayout {
@@ -482,7 +479,6 @@ test("a first edit in a preview tab keeps it", async () => {
   await click(screen.getByRole("button", { name: "Edit" }));
   expect(isPreview("f1")).toBe(true);
 
-  // The editor's first real change leaves an unsaved buffer for the file.
   act(() =>
     putBuffer({
       workspaceId: W,
@@ -635,7 +631,6 @@ test("a kept file tab beside the chat comes back after a reload; a preview does 
 });
 
 test("a file tab dragged onto another pane's middle moves into that pane's strip", async () => {
-  // [Chat | Second], the chat's pane focused.
   const stored = focusGroup(
     moveTab(openTab(openTab(singlePane(), CHAT2), CHAT), CHAT2, { group: "g1", zone: "right" }),
     "g1",

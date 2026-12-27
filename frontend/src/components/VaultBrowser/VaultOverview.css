@@ -198,7 +198,6 @@
   opacity: 0.55;
 }
 
-/* This week: the one accent-coloured bar in the chart. */
 .vo-week-bar-current {
   background: var(--or);
   opacity: 1;

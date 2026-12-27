@@ -613,7 +613,6 @@ async def test_same_content_is_a_no_change_and_stale_hash_discards_stage(tmp_pat
         b"new",
         expected_sha256="0" * 64,
     )
-    # A refusal before `prepared` leaves no row and no stage behind.
     assert conflict.status == "conflict" and not conflict.cleanup_pending
     assert journal.list_pending() == []
     assert target.read_bytes() == b"old"
@@ -2174,7 +2173,6 @@ async def test_recovery_keeps_a_crash_interrupted_save_on_a_transient_refusal(
     assert (note.parent / row.stage_name).read_bytes() == b"new"
     assert note.read_bytes() == b"old"
 
-    # The following launch no longer meets the refusal.
     monkeypatch.undo()
     assert await _service(journal, root).recover_pending() == [
         PublicationOutcome(operation_id, "saved")
@@ -2742,7 +2740,7 @@ async def test_a_save_past_the_plain_path_limit_refuses_before_any_row_folder_or
     with pytest.raises(MutationError) as caught:
         await _save_ref(service, root, too_long, create_folders=create_folders)
     assert (caught.value.code, caught.value.stage_retained) == ("path_too_long", False)
-    assert _entries(vault) == before  # no stage, no folder, no note
+    assert _entries(vault) == before
     assert journal.list_pending() == []
 
     fits = _ref_of_units(vault, prefix, suffix, 259)
@@ -2767,7 +2765,7 @@ async def test_a_new_folder_past_the_folder_limit_refuses_before_any_folder(
     with pytest.raises(MutationError) as caught:
         await _save_ref(service, root, f"{folder}/n.md", create_folders=True)
     assert caught.value.code == "path_too_long"
-    assert _entries(vault) == []  # not even the short first folder `a`
+    assert _entries(vault) == []
     assert journal.list_pending() == []
 
     fits = _ref_of_units(vault, "a", "", 247)

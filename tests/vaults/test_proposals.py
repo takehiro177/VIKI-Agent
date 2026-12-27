@@ -544,7 +544,7 @@ def test_a_withdraw_inside_the_hand_off_s_note_read_stays_withdrawn(
 
     def withdraw_mid_read(workspace_id: str, ref: str) -> Any:
         note = read(workspace_id, ref)
-        harness.service.withdraw(proposal_id)  # the user's withdraw commits in the window
+        harness.service.withdraw(proposal_id)
         return note
 
     monkeypatch.setattr(vault, "read", withdraw_mid_read)

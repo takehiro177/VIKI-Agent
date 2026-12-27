@@ -216,12 +216,10 @@ const ACTION_RECORD_KEYS = [
 ] as const;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** `value` is an object with exactly `keys` as its own keys. */
 const exactKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> => {
   const found = record(value);
   return !!found && Object.keys(found).length === keys.length && keys.every((key) => key in found);
 };
-/** A string of `min` to `max` characters. */
 const sized = (value: unknown, min: number, max: number): boolean =>
   isString(value) && value.length >= min && value.length <= max;
 const actionButton = (value: unknown): boolean =>

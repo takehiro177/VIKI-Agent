@@ -140,8 +140,6 @@ class BotLearning:
     def _stamp(self) -> str:
         return stamp(self.now())
 
-    # --- sessions
-
     def fence(
         self,
         session_id: str,
@@ -221,8 +219,6 @@ class BotLearning:
 
     def untaint(self, session_id: str) -> bool:
         return self.episodes.untaint(session_id)
-
-    # --- the owner's view
 
     def bot(self, bot_id: str) -> dict[str, Any]:
         try:
@@ -325,8 +321,6 @@ class BotLearning:
             },
             "legacy_files": self._legacy_count(workspace_id, bot_id) if records_kept else 0,
         }
-
-    # --- decisions
 
     async def _claim(self, proposal_id: str) -> Stored:
         with self._lock:
@@ -492,8 +486,6 @@ class BotLearning:
         finally:
             self._release(proposal_id)
 
-    # --- proven lessons
-
     def offer_skills(self, workspace_id: str, bot_id: str, bot_name: str) -> int:
         """Blocks. Offer each of the Bot's active lessons used at least SKILL_USES times, found
         helpful SKILL_MARGIN more times than harmful, with helpful scores from at least
@@ -541,8 +533,6 @@ class BotLearning:
                 continue
             offered += 1
         return offered
-
-    # --- earlier auto memory
 
     def _legacy_refs(self, workspace_id: str, bot_id: str) -> list[str]:
         """This Bot's earlier memory file refs, sorted, within its own `bot-memory/<bot_id>/`

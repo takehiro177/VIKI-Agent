@@ -1,5 +1,3 @@
-/* RunStop: the control, and its confirm/sending/sent/failed states, for stopping one run. */
-
 .run-stop {
   flex: none;
   border: none;

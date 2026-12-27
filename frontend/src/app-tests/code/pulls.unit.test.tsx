@@ -155,7 +155,6 @@ async function click(element: Element) {
   await settled();
 }
 
-/** App with the worktree's page open in Projects; `over` holds the client under test. */
 async function openWorktreePage(
   options: { seed?: SessionRootJson[]; durable?: FakeDurable; pulls?: boolean } = {},
 ) {

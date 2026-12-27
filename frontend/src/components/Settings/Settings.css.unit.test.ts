@@ -108,8 +108,6 @@ test("the review panel is clamped against the window, not against the zoomed pag
   expect(narrowBlock(css)).toMatch(/width:\s*calc\(\(100vw - 32px\) \/ var\(--font-scale, 1\)\)/);
 });
 
-// --- the shared primitives every page codes against. ---
-
 test("the settings-page-subtitle class is gone; a bare h3 or .settings-card-title carries its old role", () => {
   expect(css).not.toMatch(/\.settings-page-subtitle/);
   expect(css).toContain(".settings-page h3,");

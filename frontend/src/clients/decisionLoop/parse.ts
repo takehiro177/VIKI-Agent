@@ -386,7 +386,6 @@ function itemAction(value: unknown): value is ItemAction {
   return true;
 }
 
-// ---- ItemEvidence: a note chip (workspace_id+ref), a chat chip (session_id), or a plain label ----
 function itemEvidence(value: unknown): value is ItemEvidence {
   if (!object(value)) return false;
   const hasNote = "workspace_id" in value || "ref" in value;
@@ -1005,7 +1004,6 @@ function savedActionView(value: unknown): value is SavedActionView {
 function isSavedName(value: unknown): boolean {
   return isActionName(value) && value.startsWith("act_my_");
 }
-/** `text`, but at least one character. */
 function nonEmptyText(value: unknown, max: number): value is string {
   return text(value, max) && value.length >= 1;
 }

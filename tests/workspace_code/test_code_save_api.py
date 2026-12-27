@@ -241,9 +241,6 @@ def _untouched(env: Env, before: tuple[list[Entry], list[Any]]) -> None:
         assert env.publications.calls == []
 
 
-# --- a save over the real journalled service ------------------------------------------
-
-
 def test_put_saves_a_trusted_file(tmp_path: Path) -> None:
     env = _env(tmp_path)
     (env.root / "a.py").write_bytes(b"old\n")
@@ -392,9 +389,6 @@ def test_a_save_keeps_the_files_mode(tmp_path: Path) -> None:
     assert stat.S_IMODE(target.stat().st_mode) == 0o755
 
 
-# --- Bearer, Origin, workspace id, query ----------------------------------------------------------
-
-
 def test_put_needs_bearer(tmp_path: Path) -> None:
     env = _stubbed(tmp_path)
     before = env.state()
@@ -469,8 +463,6 @@ def test_an_over_size_query_is_400(tmp_path: Path) -> None:
     _refused(response, 400, "invalid_query", env)
     _untouched(env, before)
 
-
-# --- the body -------------------------------------------------------------------------------------
 
 BAD_FIELDS = [
     pytest.param({"policy_revision": 0}, id="revision-zero"),
@@ -605,9 +597,6 @@ def test_content_over_2_mib_once_encoded_is_413_too_large(tmp_path: Path) -> Non
     _untouched(env, before)
 
 
-# --- refusals by the code service -----------------------------------------------------------------
-
-
 def test_an_unsupported_drive_is_409_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -671,7 +660,6 @@ def test_a_vault_or_unknown_id_is_404_unknown_workspace(tmp_path: Path) -> None:
     _untouched(env, before)
 
 
-# Every code the saver passes through, with the status and the code the route answers.
 STATUS_TABLE: list[tuple[Exception, int, str]] = [
     (CodeError("invalid_content"), 400, "invalid_content"),
     (MutationError("invalid_ref"), 400, "invalid_path"),
@@ -726,9 +714,6 @@ def test_a_recovery_required_answer_carries_its_operation_id(tmp_path: Path) -> 
         with TestClient(env.app()) as client:
             response = env.put(client)
         _refused(response, 409 if code == "vault_recovery_required" else 503, code, env, "op-1")
-
-
-# --- intake clock, disconnect, capacity -----------------------------------------------------------
 
 
 async def _drive(
@@ -825,14 +810,10 @@ async def test_a_fifth_save_is_429_overloaded_and_the_permits_come_back(tmp_path
         assert (await save()).status_code == 200
 
 
-# --- the read route beside it ---------------------------------------------------------------------
-
-
 def test_get_file_still_answers_through_the_same_app(tmp_path: Path) -> None:
     env = _stubbed(tmp_path)
     with TestClient(env.app()) as client:
         response = client.get(env.url(), params={"path": "a.py"}, headers=AUTH)
         assert response.status_code == 200
         assert response.json()["text"] == "old\n"
-        # Neither verb answers the other's path with a different method.
         assert client.post(env.url(), params={"path": "a.py"}, headers=AUTH).status_code == 405

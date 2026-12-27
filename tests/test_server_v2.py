@@ -348,7 +348,7 @@ def test_forged_native_request_component_cannot_authorize_current_card(
         assert receipt(ws, rejected)["data"]["status"] == "rejected"
         assert driver.calls == []
         assert driver.pending() == ["same-native-id"]
-        assert ledger(app).list().approvals == []  # a forged binding records nothing
+        assert ledger(app).list().approvals == []
         accepted = mutation(
             "permission.respond",
             target["generation"],
@@ -394,7 +394,7 @@ def test_answer_for_reused_native_id_cannot_answer_new_request_in_same_runtime(
         assert receipt(ws, stale)["data"]["status"] == "rejected"
         assert driver.calls == []
         assert driver.pending() == ["same-native-id"]
-        assert ledger(app).list().approvals == []  # a retired request records nothing
+        assert ledger(app).list().approvals == []
 
 
 def test_missing_native_binding_is_dropped_without_resolving_card(tmp_path: Path) -> None:
@@ -1040,9 +1040,6 @@ def test_writer_timeout_closes_socket_and_releases_subscription(
             assert closed.value.code == 4410
         assert not actor._subscribers
         assert drivers.made[0].alive
-
-
-# --- the socket answer as a compatibility transport over the durable approval seam ------------
 
 
 def raise_card(ws: WebSocketTestSession, drivers: RecordingDrivers) -> dict[str, Any]:

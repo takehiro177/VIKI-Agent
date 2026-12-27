@@ -37,7 +37,7 @@ describe("HelpMenu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     open();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    screen.getByRole("menu", { name: "Help" }); // throws if absent
+    screen.getByRole("menu", { name: "Help" });
   });
 
   it("renders every row in the documented order, with one separator before the last", () => {
@@ -125,7 +125,7 @@ describe("HelpMenu", () => {
     render(<HelpMenu />);
     open();
     fireEvent.keyDown(window, { key: "Escape", isComposing: true });
-    screen.getByRole("menu"); // throws if absent
+    screen.getByRole("menu");
   });
 
   it("clicking outside the menu closes it", () => {

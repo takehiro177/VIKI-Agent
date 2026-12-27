@@ -128,7 +128,6 @@ def test_start_with_viki_writes_exactly_the_starter_set(tmp_path: Path) -> None:
     for name, digest in document["starter"]["files"].items():
         assert hashlib.sha256((destination / name).read_bytes()).hexdigest() == digest, name
 
-    # The identity, the reply language, the local date and the vault id are filled in.
     agents_md = (destination / "AGENTS.md").read_text(encoding="utf-8")
     assert "- Name: Ada\n- Address the owner as: Sam Lee\n" in agents_md
     assert "- Reply language: English\n" in agents_md
@@ -854,7 +853,7 @@ def test_a_viki_retry_of_a_failed_blank_reservation_finishes_blank(
     pending = service.by_command(COMMAND)
     assert pending is not None and pending.bootstrap == "pending" and pending.portable_id is None
     destination = Path(pending.root.display)
-    assert tree(destination) == (set(), set())  # nothing landed before the death
+    assert tree(destination) == (set(), set())
 
     workspace, created, files = bootstrap.create(
         COMMAND, "Vault", None, None, "en", True, template="viki"

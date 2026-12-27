@@ -44,7 +44,6 @@ from viki_agent.decision_loop.contracts import (
 )
 from viki_agent.decision_loop.plan_brake import Hold
 
-# The card statuses a run moves a card into.
 MOVED = ("working", "blocked", "review", "done")
 
 _OWNER = "owner/"

@@ -202,7 +202,6 @@ function prRefusalText(error: unknown): string {
   // No answer from the server (a network error or the client's timeout) or one that could not be
   // read: the write may have reached GitHub.
   if (code === "" || code === "unavailable") return t("projects.refusal.may_have_finished");
-  // Changed Git settings have a way out of their own, in the Worktrees tab.
   if (code === "git_settings_changed") return t("worktrees.refusal.git_settings_changed");
   // Card-line codes: the card line words them as `kanban.refusal.*`, so these live under `projects.pr.*`.
   if (code === "not_repository") return t("projects.pr.not_repository");

@@ -310,7 +310,6 @@ async def test_parts_follow_their_flags_and_fail_closed() -> None:
     assert (nothing.waiting, nothing.heavy, nothing.sends, nothing.bridges) == (None,) * 4
     assert (nothing.failures, commands.calls) == ((), [])
 
-    # Each flag reads its own part alone.
     flags = ("waiting", "heavy", "sends", "bridges")
     for flag in flags:
         one = await look.read(**{name: name == flag for name in flags})  # type: ignore[arg-type]

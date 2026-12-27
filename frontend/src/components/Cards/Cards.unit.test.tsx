@@ -232,8 +232,6 @@ test("an empty reason renders no .card-reason at all", () => {
   expect(container.querySelector(".card-reason")).toBeNull();
 });
 
-// --- text the request brought: hidden characters, line breaks, a box that scrolls -------------
-
 const at = (...points: number[]): string => String.fromCodePoint(...points);
 const HIDDEN_NOTE =
   "Hidden or text-reordering characters are in this text. Each is shown as its code, for example <U+202E>.";
@@ -424,8 +422,6 @@ test("a question card writes hidden characters out in its header, question, labe
   expect(JSON.stringify(onAnswer.mock.calls)).toContain(JSON.stringify(label));
   expect(JSON.stringify(onAnswer.mock.calls)).not.toContain("<U+202E>");
 });
-
-// --- stacked cards: a click that began on the card above ---------------------------------------
 
 test("the second click of a double-click never answers the card that moved up under the pointer", async () => {
   const respond = vi.fn(async () => "applied" as const);

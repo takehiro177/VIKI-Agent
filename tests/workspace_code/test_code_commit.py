@@ -129,9 +129,6 @@ def _changes(rig: Rig) -> None:
     (folder / "o.txt").write_text("other\n", encoding="utf-8")
 
 
-# --- the commit ---------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_commit_stages_exactly_the_approved_paths(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -183,9 +180,6 @@ async def test_another_staged_file_is_unrelated_staged(tmp_path: Path) -> None:
     assert _staged(rig.folder) == ["o.txt"]
 
 
-# --- stale reviews ------------------------------------------------------------------------------
-
-
 @needs_git
 @pytest.mark.parametrize("move", ["head", "branch", "digest", "unchanged"])
 async def test_a_change_after_the_review_is_stale_review(tmp_path: Path, move: str) -> None:
@@ -212,13 +206,13 @@ async def test_a_mode_staged_after_the_review_is_stale_review(tmp_path: Path) ->
     rig = _rig(tmp_path)
     _git(rig.folder, "config", "core.filemode", "false")  # the index mode is the mode then
     (rig.folder / "a.txt").write_text("approved\n", encoding="utf-8")
-    approval = _approval(rig, "a.txt")  # the owner reviews a content change
-    _git(rig.folder, "update-index", "--chmod=+x", "a.txt")  # then the mode changes
+    approval = _approval(rig, "a.txt")
+    _git(rig.folder, "update-index", "--chmod=+x", "a.txt")
     before = _head(rig.folder)
 
     assert await _refused(_commit(rig, approval)) == "stale_review"
     assert _head(rig.folder) == before
-    assert _git(rig.folder, "ls-files", "-s", "a.txt").split()[0] == "100755"  # nothing was added
+    assert _git(rig.folder, "ls-files", "-s", "a.txt").split()[0] == "100755"
 
 
 @needs_git
@@ -478,9 +472,6 @@ async def test_an_approved_binary_is_unsupported_path(tmp_path: Path) -> None:
     assert _staged(rig.folder) == []
 
 
-# --- input checks, before any Git ---------------------------------------------------------------
-
-
 def _long(index: int, extra: str = "") -> tuple[str, str]:
     """A 400-character path (two parts within the name cap), unique by `index`."""
     return f"{index:02d}{'d' * 197}/{'e' * 200}{extra}", UNKNOWN
@@ -545,9 +536,6 @@ async def test_an_unsupported_drive_refuses_and_commits_nothing(
     assert _staged(rig.folder) == []
 
 
-# --- hooks --------------------------------------------------------------------------------------
-
-
 @needs_git
 async def test_a_refusing_hook_is_commit_refused_and_the_paths_stay_staged(
     tmp_path: Path,
@@ -603,9 +591,6 @@ async def test_a_hook_that_stages_another_file_is_unexpected(tmp_path: Path) -> 
     assert result == CommitResult(_head(rig.folder), (), ("o.txt",))
 
 
-# --- the busy guard and the lease ---------------------------------------------------------------
-
-
 @needs_git
 async def test_a_busy_session_in_the_folder_is_checkout_busy(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -622,7 +607,7 @@ async def test_a_busy_session_in_the_folder_is_checkout_busy(tmp_path: Path) -> 
     approval = _approval(rig, "a.txt")
     assert await _refused(_commit(rig, approval, busy=frozenset({SESSION}))) == "checkout_busy"
     assert _staged(rig.folder) == []
-    assert (await _commit(rig, approval)).head_oid == _head(rig.folder)  # idle is allowed
+    assert (await _commit(rig, approval)).head_oid == _head(rig.folder)
 
 
 @needs_git
@@ -634,9 +619,6 @@ async def test_a_held_root_is_vault_locked(tmp_path: Path, monkeypatch: pytest.M
     async with rig.coordinator.lease(rig.admit(), ()):
         assert await _refused(_commit(rig, approval)) == "vault_locked"
     assert _staged(rig.folder) == []
-
-
-# --- argv ---------------------------------------------------------------------------------------
 
 
 @needs_git

@@ -53,8 +53,6 @@ const REFUSALS: Record<string, Key> = {
   untrusted: "projects.draft.changed",
 };
 
-/** The refusals the Worktrees catalog words: `restore`'s three, a Bot copy's folder, Git settings
- * that changed under a Bot copy, and the chat limit. */
 const WORKTREES_KEYS: Record<string, Key> = {
   no_archive: "worktrees.refusal.no_archive",
   branch_moved: "worktrees.refusal.branch_moved",
@@ -277,7 +275,6 @@ export function WorktreeTable({
   const [doneRefusal, setDoneRefusal] = useState<{ id: string; code: string } | null>(null);
   const [restoreRefusal, setRestoreRefusal] = useState<{ id: string; code: string } | null>(null);
   const [message, setMessage] = useState("");
-  /** The adopted row whose Move in name prompt is open, its text and the last refusal. */
   const [moveFor, setMoveFor] = useState<string | null>(null);
   const [moveName, setMoveName] = useState("");
   const [moveError, setMoveError] = useState<string | null>(null);

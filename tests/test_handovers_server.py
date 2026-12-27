@@ -293,7 +293,7 @@ class App:
         assert card["question"].startswith("May I hand this work to ")
         assert (card["tool"], card["summary"]) == ("Hand over", f"{TITLE}\n{TASK}")
         assert "mcp__" not in json.dumps(card)
-        assert self.handovers() == []  # nothing has started yet
+        assert self.handovers() == []
         self.answer(ASKING, allow=True)
 
     def read(self, session_id: str = ASKING) -> dict[str, Any]:
@@ -352,9 +352,6 @@ def auto_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stage:
     return Stage(tmp_path, monkeypatch, "auto")
 
 
-# ---- the whole way ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("place", ["vault", "worktree"])
 def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, place: str) -> None:
     folder = stage.in_worktree() if place == "worktree" else stage.vault
@@ -396,7 +393,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
             "from the user.",
         }
         events = app.seen[ASKING]
-        assert events.types.count("turn.started") == 1  # one reply from start to end
+        assert events.types.count("turn.started") == 1
         done = [e["data"]["handover"] for e in events if e["type"] == "tool.done"]
         assert (done[0]["handover"], done[0]["chat"]) == ("h1", child)
         assert done[1]["states"] == (("h1", "finished"),)
@@ -428,7 +425,7 @@ def test_another_claude_code_works_in_the_same_folder(stage: Stage, place: str) 
         (_, _, _, own), (sid, process, cwd, env) = stage.children
         assert (sid, cwd) == (child, folder)
         assert ENV_KEY in own and ENV_KEY not in env
-        assert "sdkMcpServers" not in process.process.replayer.seen[0]["request"]  # no tools
+        assert "sdkMcpServers" not in process.process.replayer.seen[0]["request"]
         assert process.argv[process.argv.index("--permission-mode") + 1] == "manual"
 
 
@@ -474,9 +471,6 @@ def test_a_follow_up_goes_on_without_another_card(stage: Stage) -> None:
         assert app.seen[ASKING].types.count("permission.requested") == 1
         first, second = app.handovers()
         assert (first["call_id"], second["call_id"]) == ("toolu_1", "toolu_3")
-
-
-# ---- refusals ----------------------------------------------------------------------------------
 
 
 def test_deny_starts_nothing_and_says_who_said_no(stage: Stage) -> None:
@@ -548,9 +542,6 @@ def test_a_limit_codex_reaches_midway_comes_back_with_its_time(stage: Stage) -> 
         resets_at = app.handovers()[0]["resets_at"]
         assert (entry["state"], entry["result"]) == ("limit", "")
         assert entry["resets_at"].endswith(f"{datetime.fromtimestamp(resets_at):%H:%M}")
-
-
-# ---- who must agree to a start -----------------------------------------------------------------
 
 
 def test_under_auto_a_chat_in_auto_starts_codex_without_a_card(auto_stage: Stage) -> None:
@@ -630,9 +621,6 @@ def test_stop_all_holds_both(auto_stage: Stage) -> None:
             )
 
 
-# ---- stops and the app's end --------------------------------------------------------------------
-
-
 ABORTED = {**result_frame(subtype="error_during_execution"), "terminal_reason": "aborted_tools"}
 STOPPED_WAIT = [
     *BEGIN,
@@ -708,9 +696,6 @@ def test_the_app_closing_midway_interrupts_and_a_follow_up_goes_on(
         [again] = json.loads(app.tool_answer(3))["handovers"]
         assert (again["state"], again["result"]) == ("finished", "Codex used ask.")
         assert "permission.requested" not in app.seen[ASKING].types
-
-
-# ---- work that ends after its reply -------------------------------------------------------------
 
 
 LATE = [*BEGIN, *hand_over(), says("Codex is on it."), END]
@@ -861,7 +846,7 @@ def test_after_a_restart_only_the_button_brings_it_back(
     join(60.0)
     with stage.launch() as app:
         child = late(app, LATE)
-        if ended == "finished":  # the app ends before the message
+        if ended == "finished":
             app.answer(child, allow=True)
             app.until("finished")
     join(0.05)
@@ -935,9 +920,6 @@ def test_a_new_effort_starts_the_next_process_with_the_message(stage: Stage) -> 
         app.event("turn.done", 2)
         assert app.event("handover.returned")["ended"] == (("h1", "finished"),)
         assert [sid for sid, _, _, _ in stage.children].count(ASKING) == 2
-
-
-# ---- the routes ---------------------------------------------------------------------------------
 
 
 def test_the_routes_refuse_what_their_neighbours_refuse(stage: Stage) -> None:

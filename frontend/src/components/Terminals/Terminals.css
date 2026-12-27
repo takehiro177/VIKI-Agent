@@ -27,7 +27,6 @@
   margin: 0;
 }
 
-/* A terminal tab's lead in the tab strip: the terminal icon, in the tab's own ink. */
 .terminal-tab-lead {
   display: inline-flex;
   align-items: center;

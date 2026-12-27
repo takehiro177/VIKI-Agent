@@ -125,9 +125,6 @@ async def _sent_state(
     return model, agenda
 
 
-# ---- 1. cycle level, folder rule ----------------------------------------------------------------
-
-
 async def test_cycle_drops_the_open_notes_name_under_a_never_send_folder(tmp_path: Path) -> None:
     ref = "10-projects/secret/SECRETPLAN.md"
     presence = replace(HERE, note_ref=(SCOPE, ref))
@@ -143,9 +140,6 @@ async def test_cycle_drops_the_open_notes_name_under_a_never_send_folder(tmp_pat
     assert sent["candidate"]["evidence"] == []
     calls = agenda.calls(SCOPE)
     assert any(call.body is not None and call.body.held_back == 1 for call in calls)
-
-
-# ---- 2. cycle level, tag rule: unknown tags fail closed -----------------------------------------
 
 
 async def test_cycle_holds_back_the_open_note_when_its_tags_are_unknown(tmp_path: Path) -> None:
@@ -165,9 +159,6 @@ async def test_cycle_holds_back_the_open_note_when_its_tags_are_unknown(tmp_path
     ]
 
 
-# ---- 3. the `owner` part: goals held back by folder and separately by tag ------------------------
-
-
 def test_owner_of_drops_never_send_goals_by_folder_and_by_tag() -> None:
     folder_blocked = Goal(ref="10-projects/secret-folder/a.md", title="FOLDERGOAL", tags=())
     tag_blocked = Goal(ref="10-projects/visible/b.md", title="TAGGOAL", tags=("secret",))
@@ -179,9 +170,6 @@ def test_owner_of_drops_never_send_goals_by_folder_and_by_tag() -> None:
 
     assert not built.blocked
     assert _sent(built.state)["owner"]["goals"] == ["KeptGoal"]
-
-
-# ---- 4. control: without a never-send rule, the note and the goals reach the state --------------
 
 
 async def test_without_a_never_send_rule_the_note_and_goals_reach_the_state(
@@ -206,9 +194,6 @@ async def test_without_a_never_send_rule_the_note_and_goals_reach_the_state(
         _candidate(), owner, Now(None, False, False, NOW, 0), History(), DecisionSettings()
     )
     assert _sent(built.state)["owner"]["goals"] == ["FOLDERGOAL", "TAGGOAL", "KeptGoal"]
-
-
-# ---- 5. Kanban cards: the card's own tags never reach the evidence ----------------------------
 
 
 def _cards(title: str = "Plan the move") -> list[Candidate]:

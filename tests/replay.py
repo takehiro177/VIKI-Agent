@@ -143,7 +143,7 @@ class Replayer:
             (e["frame"]["session_id"] for e in self._entries if "session_id" in e.get("frame", {})),
             None,
         )
-        self.seen: list[Frame] = []  # every frame the client wrote, for assertions
+        self.seen: list[Frame] = []
         self.exited = False
 
     def boot(self) -> None:
@@ -196,8 +196,6 @@ class Replayer:
             self._emit(frame)
         if not self._ignore_eof:
             self._do_exit(0)
-
-    # --- internals ----------------------------------------------------------------------------
 
     def _peek_in(self) -> Frame | None:
         entry = self._entries[self._pos] if self._pos < len(self._entries) else None
@@ -315,8 +313,6 @@ def _describe(frame: Frame) -> str:
     return str(kind)
 
 
-# --- in-process double: the real ClaudeTransport over a fake child ---------------------------
-
 _pids = itertools.count(50_000)
 
 
@@ -413,8 +409,6 @@ class FakeSpawner:
         child.process.replayer.boot()
         return child
 
-
-# --- script builders for synthetic conversations ----------------------------------------------
 
 SID = "11111111-1111-4111-8111-111111111111"
 

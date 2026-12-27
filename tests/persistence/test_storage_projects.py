@@ -61,7 +61,7 @@ def test_ensure_project_takes_the_first_free_candidate_and_keeps_it(tmp_path: Pa
 
 def test_ensure_project_needs_a_code_registration(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    store.update_workspace(SID, lambda current, rows: _workspace(SID))  # a vault
+    store.update_workspace(SID, lambda current, rows: _workspace(SID))
     assert _code(lambda: store.ensure_project(SID, ["viki"], _STAMP)) == "not_found"
     assert _code(lambda: store.ensure_project(OTHER, ["viki"], _STAMP)) == "not_found"
     assert store.list_projects() == []

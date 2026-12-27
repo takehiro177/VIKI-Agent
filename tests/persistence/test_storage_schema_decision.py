@@ -460,7 +460,7 @@ def test_a_v23_store_moves_every_episode(tmp_path: Path) -> None:
         )
     (backup,) = tmp_path.glob("app.sqlite3.v23-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        state.store._validate(saved, (23,))  # the store's own check, at the version it names
+        state.store._validate(saved, (23,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _step_19_rows(saved) == step_19
         assert _other_tables(saved) == kept

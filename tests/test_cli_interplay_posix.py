@@ -18,9 +18,6 @@ from viki_agent.drivers.claude.control import Launch, build_argv
 SID = "aaaaaaaa-1111-4111-8111-111111111111"
 
 
-# --- _cwd_key: every OS -----------------------------------------------------------------------
-
-
 def test_cwd_key_windows_lowercases_and_strips_trailing_separator() -> None:
     assert session._cwd_key("C:\\Vault\\", "win32") == "c:\\vault"
     assert session._cwd_key("C:\\VAULT", "win32") == session._cwd_key("c:\\vault", "win32")
@@ -37,9 +34,6 @@ def test_cwd_key_macos_casefolds_and_nfc_normalizes() -> None:
     assert nfd != nfc  # sanity: genuinely different byte sequences
     assert session._cwd_key(nfd, "darwin") == session._cwd_key(nfc, "darwin")
     assert session._cwd_key("/VAULT", "darwin") == session._cwd_key("/vault", "darwin")
-
-
-# --- vault_sessions batches its liveness check: every OS --------------------------------------
 
 
 def test_vault_sessions_makes_one_process_start_times_call(
@@ -155,9 +149,6 @@ def test_find_holder_reads_real_start_times_but_a_malformed_pid_is_dropped_first
     assert holder is not None and holder.pid == me
 
 
-# --- project_dir: POSIX only --------------------------------------------------------------------
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlink resolution")
 def test_project_dir_resolves_a_symlinked_vault_to_its_target(tmp_path: Path) -> None:
     assert sys.platform != "win32"
@@ -191,9 +182,6 @@ def test_project_dir_keeps_an_nfd_vault_name_raw_on_linux(tmp_path: Path) -> Non
     expected = home / "projects" / catalog._SANITIZE_RE.sub("-", str(tmp_path / nfd_name))
 
     assert catalog.project_dir(home, vault) == expected
-
-
-# --- registry liveness with a real process: POSIX only ------------------------------------------
 
 
 @pytest.mark.skipif(
@@ -242,8 +230,6 @@ def test_a_registry_entry_written_the_linux_cli_way_is_alive(tmp_path: Path) -> 
     assert holder is not None and holder.pid == me
     assert [o.pid for o in session.vault_sessions(home, vault, set())] == [me]
 
-
-# --- the registry's pidDomain: Linux only -------------------------------------------------------
 
 DEAD_PID = 0x7FFFFFF0  # above every kernel's pid_max, so never a running process
 
@@ -319,8 +305,6 @@ def test_off_linux_a_differing_pid_domain_changes_nothing(
     assert session.find_holder(home, SID, set()) is None
     assert session.vault_sessions(home, vault, set()) == []
 
-
-# --- the bundled CLI itself: opt-in (-m live), POSIX only ---------------------------------------
 
 # Guards the real CLI's start-up, which normally writes its registry entry within seconds.
 HANG_GUARD_S = 30

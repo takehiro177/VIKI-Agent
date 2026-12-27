@@ -75,8 +75,6 @@ SUPERSEDED_RATIO = 0.9
 MIN_SUPERSEDED_LETTERS = 4
 # A candidate link target's stem must be at least this many (folded) characters.
 MIN_STEM_CHARS = 8
-# How much of a changed note's text a link search looks at, and how much of a note's body an
-# "opening" keeps.
 SCAN_WINDOW_CHARS = 16_000
 OPENING_CHARS = 600
 MENTION_CHARS = 300

@@ -78,7 +78,6 @@ function ThreadLog({
   unloaded: boolean;
   onReload(): void;
 }) {
-  // The notes (and the source-status line) that tell the owner to reload saved threads.
   const asksReload =
     thread.note === "bots.thread.saveError" ||
     thread.note === "bots.thread.sourceError" ||

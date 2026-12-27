@@ -20,8 +20,6 @@
   margin-top: 24px;
 }
 
-/* The foot-of-page quiet Refresh (`canRefresh` on the Vault page): right-aligned, under
-   whatever the vault section's last line is. */
 .ws-page-refresh {
   align-self: flex-end;
 }

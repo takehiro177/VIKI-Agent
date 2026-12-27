@@ -1310,7 +1310,7 @@ async def test_codex_bot_judges_a_line_typed_over_two_turns(
         done = {"threadId": THREAD, "turnId": "first", "item": item}
         assert driver._notification("item/completed", done) is None
     await typed("second", " push\n")
-    assert len(stops) == 1  # text reported after the end still joins its line
+    assert len(stops) == 1
 
 
 async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(
@@ -3151,7 +3151,7 @@ async def test_codex_rpc_frame_limit_is_per_instance_and_bounds_only_reads(
         assert await rpc.call("account/read") == {"text": "x" * size}
         with pytest.raises(CodexRPCError) as raised:
             await rpc.call("account/read", {"text": "x" * size})
-        assert raised.value.reason == "protocol" and rpc.active  # Refused before it was sent.
+        assert raised.value.reason == "protocol" and rpc.active
     finally:
         await rpc.close()
 

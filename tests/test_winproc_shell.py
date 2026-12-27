@@ -129,10 +129,10 @@ def test_release_ends_what_a_finished_command_left(tmp_path: Path) -> None:
     try:
         grandchild = int(_read_until(run, b"\n"))
         assert run.wait(HANG_GUARD_S) == 0
-        assert winproc.process_start_time(grandchild) is not None  # left running
+        assert winproc.process_start_time(grandchild) is not None
     finally:
         run.release()
-    run.release()  # idempotent
+    run.release()
     _until_dead(grandchild)
 
 
@@ -179,7 +179,6 @@ def test_the_child_env_turns_off_the_current_directory_search(
     given = {_NO_CWD_SEARCH: "", "Path": r"C:\bin;.", "VIKI_E03": "x"}
     with pytest.raises(OSError, match="recorded"):
         winproc.start_shell("echo a", cwd=tmp_path, env=given)
-    # PATH keeps its absolute entries under one name.
     assert seen == {"PATH": r"C:\bin", "VIKI_E03": "x", "NoDefaultCurrentDirectoryInExePath": "1"}
 
 

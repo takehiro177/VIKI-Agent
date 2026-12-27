@@ -1,4 +1,3 @@
-/* Waiting for you (DecisionQueue.tsx): the pane with the entry to answer, and under it the list. */
 .dqueue {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

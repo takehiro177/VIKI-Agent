@@ -48,7 +48,6 @@ async function ready(page: Page): Promise<void> {
   await page.waitForFunction((time) => performance.now() > time, until);
 }
 
-/** Moves to the entry with this title in the list. */
 async function open(page: Page, title: string): Promise<void> {
   await page.locator(`.dqueue-entry:has-text("${title}")`).click();
   await expect.poll(() => heading(page)).toBe(title);

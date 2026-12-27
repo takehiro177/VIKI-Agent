@@ -152,7 +152,6 @@ async function openPanel() {
   await settled();
   return within(screen.getByRole("dialog", { name: "VIKI" }));
 }
-/** The panel's one card for `what`. */
 function card(what: string): HTMLElement {
   // The Decision page draws the same suggestion on a card of its own, behind the panel.
   const open = panel();
@@ -385,7 +384,6 @@ function vaultApiWith(note: ReturnType<typeof vi.fn>) {
     bookmarks: vi.fn().mockResolvedValue({ bookmarks: [] }),
   } as unknown as VaultApi;
 }
-/** A shell whose active workspace is an ordinary vault, FAKE_WORKSPACE_ID. */
 function vaultShell() {
   const workspace = workspaceFixture();
   return fakeShellApi({
@@ -474,7 +472,6 @@ test("an open_chat action opens that chat in the chat view", async () => {
   ).toBe(true);
 });
 
-/** The example launcher with its vault_recovery item's Open vault pointed at `workspaceId`. */
 function recoveryLauncher(workspaceId: string) {
   const seed = decisionLoopExamples();
   const item = seed.launcher.items.find((found) => found.candidate === "vault_recovery");
@@ -1393,8 +1390,6 @@ test("moving the launcher saves layout.launcher, and only while settings are wri
   await moved();
   expect(patches(readOnly)).toEqual([]);
 });
-
-// --- the 100px launcher, the panel's saved size, and Alt+V wired into App ---
 
 test("the launcher carries aria-keyshortcuts for Alt+V", async () => {
   mount({ decisionApi: createFakeDecisionLoopApi() });

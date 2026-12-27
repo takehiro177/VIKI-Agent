@@ -57,7 +57,6 @@ MAX_KEY_BODY_BYTES = 8192  # a key of up to 4,096 characters, with room for its 
 MAX_PROPOSAL_BODY_BYTES = playbook.MAX_PROPOSAL_BODY_BYTES
 BODY_TIMEOUT_S = 5.0
 
-# Each refusal code: its status and its fixed English message.
 _ERRORS: dict[str, tuple[int, str]] = {
     "invalid_request": (400, "The request is invalid."),
     "unknown_item": (404, "This item was not found."),

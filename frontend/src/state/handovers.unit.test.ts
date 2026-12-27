@@ -157,7 +157,6 @@ test("a message sent into the reply that hands work over changes nothing on its 
   expect(state(last("cancelled"))).toBe("stopped");
   expect(state(last("error"))).toBe("failed");
   expect(state(turn("t:steer", [], { steered: true }), last("running"))).toBe("starting");
-  // A later reply says nothing about this one.
   expect(state(last("success"), turn("next", [], { status: "running" }))).toBe("failed");
 });
 

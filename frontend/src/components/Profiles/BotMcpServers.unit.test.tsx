@@ -321,7 +321,6 @@ describe("BotMcpServers changes", () => {
     await show({ mcpOff });
     fireEvent.click(sw(GROUP));
     await settle();
-    // The visible text and the live region's.
     expect(screen.getAllByText("Saving…")).toHaveLength(2);
   });
 

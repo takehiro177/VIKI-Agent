@@ -59,9 +59,6 @@ def _readiness(*, other: bool, preflight: bool, refused: bool) -> Readiness:
     return readiness
 
 
-# --- the setting ---------------------------------------------------------------------------------
-
-
 def test_the_key_is_a_personal_next_launch_bool_that_defaults_on() -> None:
     keys = list(KEYS)
     assert keys.index(KEY) == keys.index("chat.llm_connections") + 1
@@ -175,9 +172,6 @@ def test_a_settings_import_never_changes_the_switch(
     assert service.flag(KEY) is current
 
 
-# --- launch: read once ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("answer", "allowed"), [(None, False), (False, False), (True, True)])
 def test_the_launch_reads_the_switch_once_before_sessions_exist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: bool | None, allowed: bool
@@ -204,9 +198,6 @@ def test_the_launch_reads_the_switch_once_before_sessions_exist(
     assert readiness.other_sign_in is allowed and asked == [KEY]
 
 
-# --- readiness ------------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("refused", [False, True], ids=["no_refusal", "refused"])
 @pytest.mark.parametrize("preflight", [False, True], ids=["clean", "preflight"])
 @pytest.mark.parametrize("other", [False, True], ids=["off", "on"])
@@ -231,9 +222,6 @@ def test_an_unchecked_billing_state_stays_unknown_with_the_switch_on() -> None:
     assert readiness.other_sign_in is False
     readiness.observe_sign_in_choice(True)
     assert readiness.billing == "unknown"
-
-
-# --- session start gate ---------------------------------------------------------------------------
 
 
 def _manager(tmp_path: Path, readiness: Readiness, script: list[dict[str, Any]]) -> SessionManager:
@@ -285,9 +273,6 @@ async def test_the_start_gate_follows_the_truth_table(
         assert code == "bad_request"
     else:
         assert code is None
-
-
-# --- driver: the initialize reply's account -------------------------------------------------------
 
 
 def _initialize_with(account: dict[str, str]) -> list[dict[str, Any]]:

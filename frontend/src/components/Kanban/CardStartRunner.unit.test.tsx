@@ -865,7 +865,6 @@ describe("CardStartRunner: hand-offs, keys and waits", () => {
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
     await flush();
 
-    // The claim landed: the Bots list now shows its live automatic task run.
     moving.set([engineer([run(A, { auto: true, session_id: launch.mock.calls[0]?.[2] ?? "" })])]);
     view.rerender(
       <CardStartRunner {...props({ api, botsApi: moving.botsApi, launch, changes: 1 })} />,

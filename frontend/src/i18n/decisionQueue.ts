@@ -1,4 +1,3 @@
-/** The Decision page's Waiting for you tab (DecisionQueue.tsx) and the page's own head. */
 import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({

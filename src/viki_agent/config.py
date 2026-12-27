@@ -27,7 +27,7 @@ PORT = 8765
 # claude-code-guide agent; "viki-agent" keeps it (capture scenario 15): CLI 2.1.281 sets apart
 # only exact values such as sdk-py and claude-vscode.
 ENTRYPOINT = "viki-agent"
-DATA_FOLDER = "viki-agent"  # the per-OS data folder's name
+DATA_FOLDER = "viki-agent"
 BUNDLED_CLI = (
     Path(claude_agent_sdk.__file__).parent
     / "_bundled"

@@ -1,4 +1,3 @@
-/** Team instructions, launch problems and active project routes. */
 import { useMemo, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi";

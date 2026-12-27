@@ -248,9 +248,6 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-# --- the ~/.claude/sessions registry (read-only) --------------------------------------------------
-
-
 def _registry(*claude_homes: Path) -> list[dict[str, Any]]:
     """Each Claude home's `sessions` entries with a usable pid, in home order."""
     entries = []
@@ -500,7 +497,7 @@ class SessionActor:
         # manager, so the record outlives this actor's removal from it
         # (SessionManager.code_copy_in_use, code_copy_held_by).
         self._copy_uses: dict[AgentDriver, tuple[str, str]] = {} if copy_uses is None else copy_uses
-        self._copy_closes: set[asyncio.Task[None]] = set()  # closes of exited copy drivers
+        self._copy_closes: set[asyncio.Task[None]] = set()
         # The durable origin, read once when the manager made this actor: it never changes
         # while the actor exists, and a send or spawn must not pay a store read for it.
         self._profile = profile
@@ -573,8 +570,6 @@ class SessionActor:
         # The transcript that holds the history: a fork's source (its entries are copied into
         # the fork with the same uuids and timestamps, and the fork's own file appears late).
         self.history_source = launch.fork_of or session_id
-
-    # --- queries
 
     @property
     def generation(self) -> str:
@@ -801,8 +796,6 @@ class SessionActor:
     def subscribe(self, subscriber: Subscriber) -> Callable[[], None]:
         self._subscribers.add(subscriber)
         return lambda: self._subscribers.discard(subscriber)
-
-    # --- commands
 
     def register(
         self, *, model: str | None = None, expected_model: object = MODEL_UNSPECIFIED
@@ -2028,8 +2021,6 @@ class SessionActor:
             self._close_announced = True
             self._emit(SessionClosed(reason=reason))
 
-    # --- internals
-
     async def _with_root_context(self, text: str) -> str:
         context = await self._root_context(self.session_id) if self._root_context else None
         # Native slash commands and skills own their argument bytes, including names the
@@ -2289,7 +2280,6 @@ class SessionManager:
         self._config = config
         self._state = state
         self._claude_home = claude_home
-        # The extra Claude accounts' homes and the per-spawn account resolver (bind_accounts).
         self._extra_homes: tuple[Path, ...] = ()
         self._account_resolver: AccountResolver | None = None
         # New chats' chosen accounts (choose_account), oldest first, until create() takes them.

@@ -61,7 +61,6 @@ def _app(readiness: Readiness, checks: ProviderChecks) -> Starlette:
 async def test_checks_run_one_at_a_time_and_never_spawn_under_config_dir_override() -> None:
     import threading
 
-    # -- one check at a time -------------------------------------------------------------
     readiness = Readiness(
         config=_FakeConfig(cli=Path("claude.exe")), launch_id="l1", git_available=lambda: True
     )
@@ -88,7 +87,6 @@ async def test_checks_run_one_at_a_time_and_never_spawn_under_config_dir_overrid
         assert first_response.status_code == 200
         assert first_response.json()["status"] == "ok"
 
-    # -- never spawns while CLAUDE_CONFIG_DIR is unusable----------------------------------
     spawn_calls: list[str] = []
     readiness = Readiness(
         config=_FakeConfig(cli=Path("claude.exe"), claude_config_dir_invalid=True),

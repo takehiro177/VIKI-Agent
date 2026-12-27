@@ -94,12 +94,10 @@ function storeLayout(layout: PaneLayout): void {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
 }
 
-/** Alpha alone in the left pane, Beta in the right one, which has the focus. */
 function twoPanes(): PaneLayout {
   return moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
 }
 
-/** Alpha, Beta, Gamma and Delta in a row of four panes, the last one focused. */
 function fourPanes(): PaneLayout {
   let layout = openTab(singlePane(), A);
   for (const [tab, group] of [
@@ -193,7 +191,6 @@ async function openTabMenu(title: string): Promise<{ label: string; disabled: bo
   }));
 }
 
-/** Whether `title`'s Split right and Split down are off. */
 const splitsOff = async (title: string) =>
   (await openTabMenu(title))
     .filter((item) => item.label.startsWith("Split"))
@@ -375,7 +372,6 @@ test("Split right and Ctrl+\\ work from a lone pane whose own box is still narro
 });
 
 test("at two panes Split right still reads the pane's own box, not the frame's room", async () => {
-  // Alpha and Gamma share the left pane; Beta alone on the right, focused.
   storeLayout(moveTab(openTab(openTab(singlePane(), A), C), B, { group: "g1", zone: "right" }));
   mount();
   await settled();
@@ -436,7 +432,6 @@ test("Move to pane N moves the tab into that pane and shows it there", async () 
 });
 
 test("Close pane closes every tab in it, shows the next pane's chat and keeps the chats running", async () => {
-  // Alpha and Gamma (active) in the left pane, Beta alone in the right one, which is focused.
   storeLayout(moveTab(openTab(openTab(singlePane(), A), C), B, { group: "g1", zone: "right" }));
   const socket = mount();
   await settled();

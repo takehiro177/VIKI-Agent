@@ -131,7 +131,7 @@ class Line:
         ref: str = REF,
         auto: bool = False,
     ) -> dict[str, Any]:
-        if not auto:  # the owner's Start sends no `auto`
+        if not auto:
             return await self.line.start(
                 self.copies.wid, ref, bot_id or self.copies.bot_id, session_id or ident()
             )
@@ -215,9 +215,6 @@ async def line(copies: Copies) -> AsyncIterator[Line]:
     await watch.close()
 
 
-# --- Start ---------------------------------------------------------------------------------------
-
-
 async def test_start_makes_the_cards_hooks_off_copy_and_a_second_start_reuses_it(
     copies: Copies, line: Line
 ) -> None:
@@ -243,8 +240,7 @@ async def test_start_makes_the_cards_hooks_off_copy_and_a_second_start_reuses_it
         }
     ]
     assert line.links() == [(worktree_id, copies.wid, REF, line.key)]
-    assert line.notified == [copies.wid]  # the watch took the claimed run
-    # Hooks off, the original folder untouched, the folder's baseline recorded.
+    assert line.notified == [copies.wid]
     assert not copies.marker.exists()
     assert _git(copies.repo, "status", "--porcelain") == status
     baseline = copies.store.bot_code_baseline(copies.folder)
@@ -443,7 +439,7 @@ async def test_a_failed_add_ends_the_claim(
     session_id = ident()
     assert await line.refused(session_id) == "failed"
     (run,) = line.runs()
-    assert run[1:] == (session_id, "task", "ended")  # no live run is left
+    assert run[1:] == (session_id, "task", "ended")
     assert line.notified == []
     monkeypatch.setattr(copies.worktrees, "_git_add", add)
     if left:
@@ -459,7 +455,7 @@ async def test_a_failed_add_ends_the_claim(
         )
     else:
         assert copies.rows() == [] and copies.bindings() == [] and line.links() == []
-        assert (await line.start())["made"] is True  # the card is not held
+        assert (await line.start())["made"] is True
 
 
 async def test_after_the_owner_removes_a_stuck_tree_the_next_start_makes_a_fresh_copy(
@@ -605,9 +601,6 @@ async def test_a_card_with_only_former_copies_starts_fresh(copies: Copies, line:
     assert found is not None and found["worktree_id"] == second["worktree_id"]
 
 
-# --- Automatic Start (E1b) -----------------------------------------------------------------------
-
-
 def cards(line: Line, count: int) -> list[str]:
     """`count` more todo code cards of project `demo`, beside `REF`."""
     refs = [f"kanban/Card {n}.md" for n in range(count)]
@@ -657,7 +650,7 @@ async def test_auto_start_first_card(copies: Copies, line: Line) -> None:
     assert line.runs() == [(started["run_id"], session_id, "task", "live")]
     assert line.links() == [(started["worktree_id"], copies.wid, REF, line.key)]
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
-    assert line.notified == [copies.wid]  # the watch took the claimed run
+    assert line.notified == [copies.wid]
 
 
 async def test_a_vault_card_waits_for_the_owners_start_then_allows_a_keyed_retry(
@@ -781,7 +774,7 @@ async def test_auto_start_refusals(
         "working": "card_changed",
         "untrusted": "untrusted",
     }
-    if case == "ran_before":  # an ended check run: the card has run before
+    if case == "ran_before":
         checker, stamp = copies.other_bot(copies.folder), now_iso()
         copies.sql(
             "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
@@ -917,7 +910,7 @@ async def test_an_auto_start_replays_only_its_own_live_claim(copies: Copies, lin
 async def test_an_auto_start_does_not_replay_an_owners_claim(copies: Copies, line: Line) -> None:
     line.switch()
     session_id = ident()
-    await line.start(session_id)  # the owner's Start
+    await line.start(session_id)
     before = line.state()
     assert await line.refused(session_id, auto=True) == "card_started"
     assert line.state() == before
@@ -1056,7 +1049,7 @@ async def test_a_hold_that_lands_during_an_auto_starts_copy_stops_it(
     assert [run[1:] for run in line.runs()] == [(session_id, "task", "ended")]
     assert len(line.links()) == 1
     assert line.line.auto_cards() == frozenset()
-    assert line.notified == []  # the watch never took the run
+    assert line.notified == []
     line.line._copy = real_copy  # type: ignore[method-assign]
     line.held = False
     assert await line.refused(session_id, auto=True) == "card_started"
@@ -1118,14 +1111,14 @@ async def test_stop_auto_interrupts_only_live_auto_cards(
     )
     assert await line.line.stop_auto() == 1
     assert line.interrupted == [one]
-    assert len(line.line.auto_cards()) == 2  # still remembered for the label
+    assert len(line.line.auto_cards()) == 2
 
     async def failing(session_id: str) -> None:
         raise RuntimeError("synthetic failure")
 
     caplog.set_level(logging.WARNING)
     line.line._interrupt = failing
-    assert await line.line.stop_auto() == 0  # logs, never raises
+    assert await line.line.stop_auto() == 0
     assert "RuntimeError" in caplog.text and one not in caplog.text
     line.line._interrupt = None  # not wired: logs, interrupts nothing
     assert await line.line.stop_auto() == 0
@@ -1160,9 +1153,6 @@ def test_at_most_max_auto_remembered_cards_are_kept_and_the_oldest_is_dropped(
     for key in keys:
         line.line._remember(key, ident())
     assert line.line.auto_cards() == frozenset(keys[1:])
-
-
-# --- Dry run, launch check, give-back ------------------------------------------------------------
 
 
 async def test_check_and_unclaim_refuse_a_malformed_body(line: Line) -> None:
@@ -1227,14 +1217,14 @@ async def test_a_given_back_claim_is_not_a_start(copies: Copies, line: Line, cas
     assert line.runs() == []
     assert (copies.rows(), copies.bindings(), line.links()) == kept
     assert line.line.auto_cards() == frozenset()
-    assert await line.unclaim(first) is False  # nothing left to give back
+    assert await line.unclaim(first) is False
     assert await line.checked(auto=True) is None
     session_id = ident()
     again = await line.start(session_id, auto=True)
     assert (again["made"], again["worktree_id"]) == (False, started["worktree_id"])
     assert line.runs() == [(again["run_id"], session_id, "task", "live")]
     assert line.line.auto_cards() == frozenset({(copies.wid, line.key)})
-    assert await line.start(session_id, auto=True) == again  # a lost answer replays the claim
+    assert await line.start(session_id, auto=True) == again
     copies.prepare(session_id)
     copy = await copies.resolve(session_id)
     assert copy is not None and Path(copy.path).name == started["worktree_id"]
@@ -1265,9 +1255,6 @@ async def test_a_prepared_sessions_claim_is_kept_and_still_a_start(
     line.card()
     assert await line.checked(auto=True) == "card_started"
     assert await line.refused(auto=True) == "card_started"
-
-
-# --- Release -------------------------------------------------------------------------------------
 
 
 async def test_release_refuses_while_live_then_releases_and_nudges(
@@ -1336,12 +1323,12 @@ async def test_a_busy_release_is_retried_when_the_watch_ends_the_cards_last_live
     line.card("cancelled")
     await busy_release(line)  # Cancel while the Engineer's turn still runs
     assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
-    feed(line.watch, session_id, "turn.started", "turn.done")  # the turn ends quiet
+    feed(line.watch, session_id, "turn.started", "turn.done")
     await drained(line.watch)
     assert line.runs() == [(started["run_id"], session_id, "task", "ended")]
     assert [b["state"] for b in copies.bindings()] == ["released"]
     assert line.nudges == [None]
-    assert line.line._pending == {}  # the success cleared it
+    assert line.line._pending == {}
 
 
 async def test_a_pending_release_whose_card_is_still_live_after_the_end_stays_pending(
@@ -1380,7 +1367,7 @@ async def test_a_pending_release_of_a_card_reopened_or_gone_is_dropped_and_keeps
     await drained(line.watch)
     assert line.runs()[0][3] == "ended"
     assert [b["state"] for b in copies.bindings()] == ["bound"] and line.nudges == []
-    assert line.line._pending == {}  # dropped: a later end releases nothing either
+    assert line.line._pending == {}
 
 
 async def test_at_most_max_pending_releases_wait_and_the_oldest_is_dropped(
@@ -1439,7 +1426,7 @@ async def test_at_launch_a_finished_cards_copy_is_released_and_any_other_stays_b
     released: bool,
 ) -> None:
     started = await line.start()
-    line.end_runs()  # the launch's reconcile has ended every run
+    line.end_runs()
     if status == "missing":
         (copies.tmp_path / "vault" / REF).unlink()
     elif status == "vault_unreadable":

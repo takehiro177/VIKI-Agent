@@ -24,8 +24,6 @@ vi.mock("../../state/skillTriggers", async (importOriginal) => {
 
 afterEach(cleanup);
 
-// ---- fixtures --------------------------------------------------------------------------------
-
 function turn(id: string, overrides: Partial<Turn> = {}): Turn {
   return {
     id,
@@ -173,8 +171,6 @@ function setup(overrides: Partial<SkillTurnActionsProps> = {}) {
 
 const settled = () => act(async () => {});
 
-// ---- the success-only gate ---------------------------------------------------------------------
-
 test("renders nothing for a running turn", () => {
   setup({ turn: turn("t1", { status: "running" }) });
   expect(screen.queryByRole("button", { name: "Make this a skill" })).toBeNull();
@@ -184,8 +180,6 @@ test("renders nothing for an errored turn", () => {
   setup({ turn: turn("t1", { status: "error" }) });
   expect(screen.queryByRole("button", { name: "Make this a skill" })).toBeNull();
 });
-
-// ---- Make this a skill --------------------------------------------------------------------------
 
 test("Make this a skill drafts the prompt and quiets hints", async () => {
   const t = turn("t1", { blocks: [textBlock("hello")] });
@@ -214,8 +208,6 @@ test("Make this a skill folds in the hint's reason when a hint is showing", () =
   fireEvent.click(screen.getByRole("button", { name: "Make this a skill" }));
   expect(onDraft).toHaveBeenCalledWith(draftPrompt(last, skillHint(v, [])));
 });
-
-// ---- Propose this skill -------------------------------------------------------------------------
 
 test("no Propose button without a SKILL.md block", () => {
   setup({ turn: turn("t1", { blocks: [textBlock("just words")] }) });
@@ -321,8 +313,6 @@ test("a repeated_request hint sends this chat plus its matches, newer modified f
   ]);
 });
 
-// ---- Propose this wording ------------------------------------------------------------------------
-
 test("no Propose this wording button without a decision-question block", () => {
   setup({
     turn: turn("t1", { blocks: [textBlock("just words")] }),
@@ -402,8 +392,6 @@ test("any other refusal falls back to a generic line", async () => {
   expect(screen.getByText("Couldn't add it to Approvals.")).toBeTruthy();
 });
 
-// ---- the memoised block (perf) ------------------------------------------------------------------
-
 test("rerendering with the same turn object does not call skillBlock again", () => {
   const spy = vi.mocked(skillBlock);
   const before = spy.mock.calls.length;
@@ -415,8 +403,6 @@ test("rerendering with the same turn object does not call skillBlock again", () 
   rerender(<SkillTurnActions {...props} />);
   expect(spy.mock.calls.length).toBe(afterMount);
 });
-
-// ---- the hint -------------------------------------------------------------------------------------
 
 test("the hint shows only on the last live turn, and never with hintsOff", () => {
   const { turns, first, last } = longSessionTurns();

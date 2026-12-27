@@ -43,7 +43,6 @@ from viki_agent.decision_loop.contracts import CANDIDATES, KINDS, LEVELS, Candid
 if TYPE_CHECKING:
     from viki_agent.decision_loop.picture import Picture
 
-# An action name: `act_` and lower-case words joined by single underscores.
 NAME_SHAPE = "act_[a-z]+(?:_[a-z]+)*"
 # The item columns' bound on a candidate type.
 MAX_NAME = 32
@@ -80,7 +79,6 @@ SAVED_PREFIX = "act_my_"
 # The steps a saved record may hold, in the order it holds them: open the line's own open action,
 # put a `DRAFTS` text in a chat's box, start a plan-only chat.
 SAVED_STEPS = ("open_line", "draft_chat", "start_prepare")
-# The levels a saved record may be capped at.
 _SAVED_CAPS = ("list", "badge")
 # Saved records `install` takes: six fixed records plus these stay under `MAX_NAMES`.
 MAX_SAVED = 24

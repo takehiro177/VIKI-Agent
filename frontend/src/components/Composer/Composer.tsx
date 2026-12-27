@@ -750,7 +750,6 @@ export function Composer({
               if (prior?.width !== size.width || prior?.height !== size.height) changed = true;
               sizes.set(entry.target, size);
             }
-            // Ignore unchanged dimensions and the textarea's own height notifications.
             if (changed) update();
           });
     const conversation = el.closest(".conversation");
