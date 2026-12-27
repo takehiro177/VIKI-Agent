@@ -1746,9 +1746,6 @@ class SettingsService:
             return _saved_mode(record, None, read_only=True)
         return _saved_mode(record, document.values, read_only=document.read_only)
 
-    def codex_mode(self) -> str:
-        return self.chat_mode("codex")
-
     def native_chat_model(self, model: str | None) -> str | None:
         """Profiles inherit native defaults; endpoint defaults apply to ordinary chats."""
         if model is None or not model.startswith("viki-llm/"):

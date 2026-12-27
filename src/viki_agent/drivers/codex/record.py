@@ -33,4 +33,5 @@ CODEX = Provider(
     pins_folders=True,
     steers_by_turn=True,
     forks=False,
+    own_account=True,
 )

@@ -67,3 +67,5 @@ class Provider:
     steers_by_turn: bool
     # Whether a window can fork this provider's chat into a new session.
     forks: bool
+    # Whether this provider signs in once for all its chats.
+    own_account: bool

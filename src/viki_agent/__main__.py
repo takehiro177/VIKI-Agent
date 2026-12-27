@@ -41,7 +41,6 @@ from viki_agent import (
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app import diagnostics, window_icon
 from viki_agent.app.cli_updates import CliUpdates
-from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.data_api import LocationsService, ResetService
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.exports import ExportService
@@ -51,7 +50,9 @@ from viki_agent.catalog import Catalog
 from viki_agent.compiled import COMPILED, INSTALL_DIR
 from viki_agent.domain import ActiveWorkspace, Workspace
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.drivers.roster import PROVIDERS
+from viki_agent.drivers.setup import provider_account
 from viki_agent.llm.magpie import Magpie
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, user_defaults
@@ -951,7 +952,11 @@ def _serve_on(
         app_version=_app_version(),
         window_host=host,
         accounts=accounts,
-        codex_login=CodexLogin(cfg.data_dir),
+        provider_accounts={
+            agent: service
+            for agent in CHAT_AGENTS
+            if (service := provider_account(agent, cfg.data_dir)) is not None
+        },
         cli_updates=CliUpdates(
             readiness=readiness,
             chat_cli=cfg.cli,

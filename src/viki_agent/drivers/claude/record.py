@@ -39,4 +39,5 @@ CLAUDE = Provider(
     pins_folders=False,
     steers_by_turn=False,
     forks=True,
+    own_account=False,
 )

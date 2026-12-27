@@ -190,24 +190,6 @@ function record(value: unknown): Record<string, unknown> | null {
   return object(value) ? value : null;
 }
 
-function parseWindow(value: unknown): PlanWindow | null {
-  if (value === null) return null;
-  const reading = record(value);
-  const used = reading?.used_percent;
-  const reset = reading?.resets_at;
-  if (
-    typeof used !== "number" ||
-    !Number.isInteger(used) ||
-    used < 0 ||
-    used > 100 ||
-    (reset !== null &&
-      (typeof reset !== "number" || !Number.isInteger(reset) || reset <= 0 || reset > 253402300799))
-  ) {
-    throw new Error("codex_invalid_response");
-  }
-  return { utilization: used / 100, resets_at: reset };
-}
-
 function model(value: unknown): value is CodexModelOption {
   const row = record(value);
   return (
@@ -329,23 +311,10 @@ export function createAccountApi(
       return { ...account, reason, config_path };
     },
     async limits(signal, of) {
-      if (own) {
-        const { five_hour_limit, weekly_limit } = await request(paths.limits, "GET", signal);
-        return {
-          observed_at: null,
-          status: null,
-          limiting: null,
-          utilization: null,
-          resets_at: null,
-          windows: {
-            five_hour: parseWindow(five_hour_limit),
-            seven_day: parseWindow(weekly_limit),
-          },
-        };
-      }
-      const raw = await readLimits(signal, of);
+      const raw = own ? await request(paths.limits, "GET", signal) : await readLimits(signal, of);
       if (exact(raw, ["observation"]) && raw.observation === null) return null;
       const parsed = parseLimits(raw);
+      if (parsed === null && own) throw new Error("codex_invalid_response");
       if (parsed === null) throw new AccountApiError("invalid_response");
       return parsed;
     },

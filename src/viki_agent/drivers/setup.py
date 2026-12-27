@@ -1,4 +1,4 @@
-"""Select the installed CLI adapter for each chat provider."""
+"""Select the installed CLI adapter and account service for each chat provider."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, assert_never
 
+from viki_agent.drivers.account import AskedAccount
 from viki_agent.drivers.claude.cli import ClaudeCli
+from viki_agent.drivers.codex.account import CodexAccount
 from viki_agent.drivers.codex.cli import CodexCli
 from viki_agent.drivers.provider import AgentProvider
 
@@ -30,5 +32,16 @@ def provider_cli(
             return ClaudeCli(may_spawn, observe_version, chat_cli)
         case "codex":
             return CodexCli()
+        case _:
+            assert_never(agent)
+
+
+def provider_account(agent: AgentProvider, data_dir: Path) -> AskedAccount | None:
+    match agent:
+        case "claude":
+            # Its account needs the running app.
+            return None
+        case "codex":
+            return CodexAccount(data_dir)
         case _:
             assert_never(agent)

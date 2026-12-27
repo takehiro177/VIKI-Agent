@@ -86,16 +86,6 @@ test("Codex status refuses malformed catalogs and exposes no server error detail
 test("Codex window readings preserve zero and represent unavailable data explicitly", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
   const api = createAccountApi("codex", "launch-token", fetchImpl);
-  const five_hour_limit = { used_percent: 28, resets_at: 1797752400 };
-  const weekly_limit = { used_percent: 0, resets_at: null };
-  fetchImpl.mockResolvedValueOnce(Response.json({ five_hour_limit, weekly_limit }));
-  fetchImpl.mockResolvedValueOnce(Response.json({ five_hour_limit: null, weekly_limit }));
-  fetchImpl.mockResolvedValueOnce(
-    Response.json({
-      five_hour_limit,
-      weekly_limit: { used_percent: false, resets_at: 1797752400 },
-    }),
-  );
   const reading = {
     observed_at: null,
     status: null,
@@ -107,6 +97,20 @@ test("Codex window readings preserve zero and represent unavailable data explici
       seven_day: { utilization: 0, resets_at: null },
     },
   };
+  fetchImpl.mockResolvedValueOnce(Response.json({ observation: reading }));
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({
+      observation: { ...reading, windows: { ...reading.windows, five_hour: null } },
+    }),
+  );
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({
+      observation: {
+        ...reading,
+        windows: { ...reading.windows, seven_day: { utilization: false, resets_at: 1797752400 } },
+      },
+    }),
+  );
   expect(await api.limits()).toEqual(reading);
   expect(await api.limits()).toEqual({
     ...reading,

@@ -75,11 +75,9 @@ HELD = {
     "frontend/src/state/socket.ts": 1,
     "frontend/src/state/store.ts": 2,
     "frontend/src/state/viki.ts": 1,
-    "src/viki_agent/app/codex_login.py": 2,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 3,
-    "src/viki_agent/conversations/inventory_api.py": 1,
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,
@@ -119,6 +117,7 @@ SAMPLE = Provider(
     pins_folders=False,
     steers_by_turn=False,
     forks=False,
+    own_account=True,
 )
 
 
@@ -229,6 +228,8 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     table = source.split("export const CHAT_CAPABILITIES = {", 1)[1].split("} as const", 1)[0]
     row = re.search(rf"^  {record.id}: \{{(.*?)^  \}},", table, re.M | re.S)
     assert row
+    own = re.search(r"ownAccount: (true|false)", row[1])
+    assert own and (own[1] == "true") == record.own_account
     defaults = re.search(r"defaults: \{([^}]+)\}", row[1])
     assert defaults
     assert dict(re.findall(r'(\w+): "([^"]+)"', defaults[1])) == {

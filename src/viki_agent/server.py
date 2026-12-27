@@ -68,11 +68,11 @@ from viki_agent import events, protection, rails, winproc
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.api_json import unique_object
 from viki_agent.app import folder_dialog
+from viki_agent.app.account_api import asked_account_routes
 from viki_agent.app.agent_api import agent_routes
 from viki_agent.app.agent_changes import AgentChangeError, AgentChanges
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.cli_updates import CliUpdates, cli_update_routes
-from viki_agent.app.codex_login import CodexLogin, codex_login_routes
 from viki_agent.app.data_api import LocationsService, ResetService, data_routes
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.app.diagnostics_api import diagnostics_routes
@@ -81,8 +81,8 @@ from viki_agent.app.handover_tools import (
     AgentCheck,
     AgentFacts,
     HandoverTools,
+    account_facts,
     claude_limit,
-    codex_facts,
 )
 from viki_agent.app.imports import ImportService
 from viki_agent.app.message_tools import Chat, ChatState, JoinedTools, MessageTools
@@ -247,6 +247,7 @@ from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
+from viki_agent.drivers.account import AskedAccount
 from viki_agent.drivers.base import ChatProvider, SessionTargetUnavailable, StartError, StartFacts
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.claude.control import Launch
@@ -1055,7 +1056,7 @@ def create_app(
     window_host: WindowHost | None = None,
     update_check_s: tuple[float, float] = (UPDATE_FIRST_S, UPDATE_EVERY_S),
     accounts: ClaudeAccounts | None = None,
-    codex_login: CodexLogin | None = None,
+    provider_accounts: Mapping[events.AgentProvider, AskedAccount] | None = None,
     cli_updates: CliUpdates | None = None,
     switch_vault: Callable[[], None] | None = None,
 ) -> Starlette:
@@ -1077,8 +1078,8 @@ def create_app(
     runs `run_update_checks` on `update_check_s` (first, every) seconds. With `accounts`, every
     spawn runs on the Claude account `accounts.ClaudeAccounts` resolves
     (`manager.bind_accounts`), a new chat's prefs route takes its account, a sign-in can name
-    one, and the capabilities list them. `codex_login` and `workspaces` enable Codex for the
-    window's ordinary chats. `cli_updates` registers the Update all routes."""
+    one, and the capabilities list them. `provider_accounts` and `workspaces` enable those agents
+    for the window's ordinary chats. `cli_updates` registers the Update all routes."""
     if config.vault is None:
         # The launcher replaces `vault` with the active workspace's working directory before it
         # gets here, and every scope, transcript folder and rails read is derived from it. No
@@ -1100,7 +1101,10 @@ def create_app(
     # Claude Code's own homes, which every Bot session's and worker chat's fence and guard keep.
     claude_homes = claude_code_homes(config.claude_home, accounts.extra_homes if accounts else ())
     magpie = Magpie(config.data_dir, host=window_host, opener=opener)
-    codex_enabled = codex_login is not None and workspaces is not None
+    supplied_accounts = dict(provider_accounts or {})
+    enabled_accounts = supplied_accounts if workspaces is not None else {}
+    codex_account = enabled_accounts.get("codex")
+    codex_enabled = codex_account is not None
     codex_history = CodexConversations(config.data_dir)
     hub = _VaultHub(live=lambda: [actor.session_id for actor in manager.live()])
     background: set[asyncio.Task[None]] = set()
@@ -1267,7 +1271,7 @@ def create_app(
             codex_history,
             scope,
             home=config.data_dir / "codex",
-            login=codex_login,
+            login=codex_account,
             workspaces=workspaces,
             settings=settings,
             launch_root=lambda service: launch_root(service),
@@ -1276,7 +1280,7 @@ def create_app(
             workers=lambda: worker_chats,
             profiles=lambda: profile_launch,
         )
-        if codex_login is not None and workspaces is not None
+        if codex_account is not None and workspaces is not None
         else None
     )
 
@@ -1663,8 +1667,10 @@ def create_app(
         if window_host is not None:
             # The desktop app checks for updates, so only a hosted window offers the check.
             caps = dataclasses.replace(caps, features={**caps.features, "updates": True})
-        if codex_enabled:
-            caps = dataclasses.replace(caps, features={**caps.features, "codex": True})
+        if enabled_accounts:
+            caps = dataclasses.replace(
+                caps, features={**caps.features, **dict.fromkeys(enabled_accounts, True)}
+            )
         if accounts is not None:
             # The accounts chats can run on, with no path: one stat per account folder.
             claude = dataclasses.replace(caps.provider["claude"], accounts=tuple(accounts.views()))
@@ -3411,10 +3417,13 @@ def create_app(
                     await manager.close_all()
                 finally:
                     try:
-                        if updates_closing is not None:
-                            await updates_closing
-                        if codex_login is not None:
-                            await codex_login.close()
+                        try:
+                            if updates_closing is not None:
+                                await updates_closing
+                        finally:
+                            await asyncio.gather(
+                                *(service.close() for service in supplied_accounts.values())
+                            )
                     finally:
                         await magpie.close()
                 if review_folders is not None:
@@ -3485,8 +3494,8 @@ def create_app(
 
     origins = ORIGINS | (DEV_ORIGINS if dev else frozenset())
     routes.extend(magpie_routes(magpie, authorized=authorized, origins=origins))
-    if codex_enabled and codex_login is not None:
-        routes.extend(codex_login_routes(codex_login, authorized=authorized, origins=origins))
+    for agent, service in enabled_accounts.items():
+        routes.extend(asked_account_routes(agent, service, authorized=authorized, origins=origins))
     if cli_updates is not None:
         routes.extend(cli_update_routes(cli_updates, authorized=authorized, origins=origins))
 
@@ -3758,7 +3767,7 @@ def create_app(
         return await storage_report.answer()
 
     async def codex_worker_ready() -> bool:
-        return codex_login is not None and (await codex_login.status()).state == "ready"
+        return codex_account is not None and (await codex_account.status()).state == "ready"
 
     async def worker_history(session_id: str) -> HistoryPage:
         # The agent route verifies parent ownership before asking for a transcript.
@@ -4789,8 +4798,8 @@ def create_app(
             handovers = Handovers(manager.app_state.store, worker_chats, last_message, returns)
             commands.bind_handovers(handovers)
             agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
-            if codex_enabled and codex_login is not None:
-                agents["codex"] = functools.partial(codex_facts, codex_login)
+            for agent, service in enabled_accounts.items():
+                agents[agent] = functools.partial(account_facts, service)
 
             async def chats_to_message() -> list[Chat]:
                 listing, whole = await listed_sessions()
