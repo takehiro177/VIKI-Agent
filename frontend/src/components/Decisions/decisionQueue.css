@@ -1,5 +1,5 @@
 /* The undo bar: one "sends in 5 seconds" row per queued decision, newest first, plus
-   a single failure line when a send rejects (decisionQueue.tsx's UndoBar). Shares the toast
+   one failure line for each send that rejects (decisionQueue.tsx's UndoBar). Shares the toast
    family's role tokens (Toast/SessionLimitToast.css) so every transient surface in the app reads
    as the same kind of thing, and tokens.css's --err for the one error state. Fixed positioning
    needs no positioned ancestor from whichever surface mounts it; z-index 50 matches the decision
@@ -41,11 +41,22 @@
 .decision-undo-label {
   flex: 1;
   min-width: 0;
+  display: flex;
+  font-size: 13px;
+  color: var(--t1);
+}
+
+/* Only the title is cut, so the words that say when the answer is sent stay on screen. */
+.decision-undo-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  color: var(--t1);
+}
+
+.decision-undo-when {
+  flex: none;
+  white-space: pre;
 }
 
 .decision-undo-action {

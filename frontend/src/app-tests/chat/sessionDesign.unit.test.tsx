@@ -144,3 +144,28 @@ test("a delayed pin completion preserves focus the user moved to the composer", 
   expect(document.activeElement).toBe(input);
   viki.client.close();
 });
+
+test("Rename on a pinned chat that was never renamed starts from the name on screen", async () => {
+  const metadata: SessionMetadataApi = {
+    list: vi.fn(async () => [{ ...saved, title: "", pinned: true }]),
+    patch: vi.fn(),
+    remove: vi.fn(),
+  };
+  const { viki, socket } = fakeViki();
+  const { container } = render(
+    <App
+      viki={viki}
+      rest={fakeRest({ sessions: [sessionRow({ session_id: ID, title: "Transcript title" })] })}
+      durable={fakeDurable()}
+      organization={metadata}
+    />,
+  );
+  await act(async () => socket.open());
+  const row = container.querySelector<HTMLElement>(`[data-session-id="${ID}"]`);
+  if (!row) throw new Error("missing listed session");
+  const panel = await menu(row);
+  await act(async () => fireEvent.click(within(panel).getByRole("menuitem", { name: "Rename…" })));
+  const input = screen.getByRole("textbox", { name: "Session name" }) as HTMLInputElement;
+  expect(input.value).toBe("Transcript title");
+  viki.client.close();
+});

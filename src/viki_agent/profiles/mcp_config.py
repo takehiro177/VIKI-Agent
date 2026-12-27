@@ -53,6 +53,8 @@ _MORE_CREDENTIAL_RE = re.compile(
     r"(?:^|[._-])(?:auth|bearer|credentials?|key|pat|passphrase|secret|token|password|passwd)$",
     re.IGNORECASE,
 )
+# A command of this shape sets an environment value, which no server may carry.
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _OFF_SWITCH_PREFIXES = ("no-", "skip-", "disable-", "without-")
 _SCOPES = frozenset({"local", "user", "project"})
 _SKIPPED_LABELS = frozenset({"www", "mcp", "api"})
@@ -151,7 +153,10 @@ def _json_servers(body: str) -> list[dict[str, object]]:
     # Dropping an environment or a header would change what the server runs, so the whole block
     # is refused; the key and SSE reasons come before any other, whatever entry holds them.
     if any(
-        "env" in entry or "headers" in entry or _has_key_arg(entry.get("args"))
+        "env" in entry
+        or "headers" in entry
+        or _sets_environment(entry.get("command"))
+        or _has_key_arg(entry.get("args"))
         for _, entry in objects
     ):
         raise McpConfigError("needs_key", _ROOT)
@@ -240,9 +245,13 @@ def _command_entry(tokens: list[str]) -> dict[str, object]:
     command, args = tokens[0], tokens[1:]
     if not _COMMAND_START_RE.match(command) or "://" in command:
         raise McpConfigError("unrecognized", _ROOT)
-    if any(_is_key_token(arg) for arg in args):
+    if _sets_environment(command) or any(_is_key_token(arg) for arg in args):
         raise McpConfigError("needs_key", _ROOT)
     return _entry(command=command, args=args)
+
+
+def _sets_environment(command: object) -> bool:
+    return isinstance(command, str) and _ASSIGNMENT_RE.match(command) is not None
 
 
 def _has_key_arg(args: object) -> bool:

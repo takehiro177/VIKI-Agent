@@ -10,7 +10,7 @@
  */
 import { type ReactElement, useEffect, useState } from "react";
 import type { BotFiles, BotsApi, BotWrittenFile } from "../../clients/messaging/botsApi";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { NOTE_PATH } from "../../state/sources";
 import { Loading } from "../Loading/Loading";
 import { useSourcesEnv } from "../Sources/sourcesEnv";
@@ -44,9 +44,11 @@ function partialText(answer: BotFiles): string | null {
   const vars = { scanned: answer.scanned, total: answer.total };
   switch (answer.reason) {
     case "time_budget":
-      return tf("bots.files.partial.time_budget", vars);
+      return tn("bots.files.partial.time_budget", answer.total, vars);
     case "scan_budget":
-      return tf("bots.files.partial.scan_budget", vars);
+      return tn("bots.files.partial.scan_budget", answer.total, vars);
+    case "codex_chats":
+      return t("bots.files.partial.codex_chats");
     case "chat_cap":
       return t("bots.files.partial.chat_cap");
     case "file_budget":
@@ -175,7 +177,10 @@ export function BotWrittenFiles({
         return (
           <>
             {rows.length === 0 ? (
-              <p className="rail-empty">{tf("bots.files.empty", { name: botName })}</p>
+              shown.answer.reason === "codex_chats" ||
+              shown.answer.reason === "read_failed" ? null : (
+                <p className="rail-empty">{tf("bots.files.empty", { name: botName })}</p>
+              )
             ) : (
               writtenDays(rows.slice(0, count), nowMs).map((day) => (
                 <div key={day.label} className="bot-written-day">

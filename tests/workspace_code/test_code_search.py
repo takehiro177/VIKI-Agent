@@ -111,6 +111,34 @@ def test_a_japanese_file_name_matches(tmp_path: Path) -> None:
 
 
 @needs_git
+def test_a_file_in_conflict_is_one_hit(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "repo")
+    _tracked(root, "app.py")
+    _git(root, "checkout", "-q", "-b", "side")
+    (root / "app.py").write_text("side\n", encoding="utf-8")
+    _commit(root, "side")
+    _git(root, "checkout", "-q", "-")
+    (root / "app.py").write_text("main\n", encoding="utf-8")
+    _commit(root, "main")
+    with pytest.raises(RuntimeError):
+        winproc.git(root, "merge", "-q", "side")
+    git, workspace_id = _setup(tmp_path, root)
+
+    assert _git(root, "ls-files", "--unmerged").count("app.py") == 3
+    assert search(git, workspace_id, "app").hits == ("app.py",)
+
+
+@needs_git
+def test_a_submodules_folder_is_not_a_hit(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "repo")
+    _tracked(root, "vendor-notes.txt")
+    _git(root, "update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},vendor-lib")
+    git, workspace_id = _setup(tmp_path, root)
+
+    assert search(git, workspace_id, "vendor").hits == ("vendor-notes.txt",)
+
+
+@needs_git
 def test_a_repository_with_no_index_has_no_hits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -249,7 +277,7 @@ def test_a_git_failure_is_git_unavailable_and_logs_no_path(
         return "true\n\n" if "--is-inside-work-tree" in args else ".git/index\n"
 
     monkeypatch.setattr(winproc, "git", fake)
-    with caplog.at_level(logging.WARNING, logger="viki_agent.code.code_search"):
+    with caplog.at_level(logging.WARNING, logger="viki_agent.code.code_git"):
         assert _refusal(lambda: search(git, workspace_id, "a")) == "git_unavailable"
     (record,) = caplog.records
     assert record.getMessage() == f"code: git {failing} failed (RuntimeError)"

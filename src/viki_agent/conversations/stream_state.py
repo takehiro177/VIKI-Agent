@@ -24,7 +24,10 @@ MAX_STATE_BYTES = 256 << 10
 MAX_SNAPSHOT_BYTES = 3 << 20
 MAX_TEXT_CHARS = 16_384
 MAX_STEERS = 8
+MAX_KEPT_AGENTS = 16
+AGENT_TEXT_CHARS = 256
 STEER_TEXT_CHARS = 2048
+_TURN_HEAD = frozenset({"user.message", "turn.started"})
 
 
 def encoded_size(value: Any) -> int:
@@ -70,6 +73,9 @@ class StreamState:
         self.cards: dict[str, _Record] = {}
         self.card_bytes = 0
         self.steers: dict[str, _Record] = {}
+        # Each agent's start while it runs, then None. Its calls can push the start out of the
+        # content budget, and without it they would read as the chat's own.
+        self.agents: dict[str, dict[str, Any] | None] = {}
         self.truncated = False
         self.state: dict[str, Any] = {
             "info": None,
@@ -78,6 +84,7 @@ class StreamState:
             "closed": False,
             "error": None,
             "compacting": False,
+            "next_effort": "",  # the last status that named one
             "context_percent": None,
             "rate_limit": None,
             "background": 0,  # the last background.changed count, and 0 after session.closed
@@ -130,7 +137,7 @@ class StreamState:
         return [event for event, _size in self.replay if event["seq"] > seq]
 
     def snapshot(self) -> dict[str, Any]:
-        items = [record.item for turn in self.turns for record in turn.records]
+        items = self._content_items()
         items.extend(record.item for record in self.steers.values())
         items.extend(self._card_item(record) for record in self.cards.values())
         result = {
@@ -142,6 +149,31 @@ class StreamState:
         # assertion at the construction boundary so a future field cannot weaken the cap.
         assert encoded_size(result) < MAX_SNAPSHOT_BYTES
         return result
+
+    def _content_items(self) -> list[dict[str, Any]]:
+        """The turns' records. A running agent whose start was evicted is named again in the oldest
+        turn, and the calls of an ended one whose start is gone go with it."""
+        items = [record.item for turn in self.turns for record in turn.records]
+        named = {item["data"]["block_id"] for item in items if item["type"] == "subagent.started"}
+        lost = {agent: start for agent, start in self.agents.items() if agent not in named}
+        if not lost:
+            return items
+        running = [start for start in lost.values() if start is not None][-MAX_KEPT_AGENTS:]
+        kept = {start["data"]["block_id"] for start in running}
+        head = next(
+            (i for i, item in enumerate(items) if item["type"] not in _TURN_HEAD), len(items)
+        )
+        return [
+            *items[:head],
+            *running,
+            *(
+                item
+                for item in items[head:]
+                if item["type"] != "tool.started"
+                or item["data"].get("parent_id") not in lost
+                or item["data"]["parent_id"] in kept
+            ),
+        ]
 
     def _card_item(self, record: _Record) -> dict[str, Any]:
         """The card as a snapshot lists it: after every turn record, so it also says which turn
@@ -192,6 +224,9 @@ class StreamState:
             self.state.pop("shells", None)
             self.clear_cards()
             self.steers.clear()
+        elif kind == "commands.changed":
+            if self.state["info"] is not None:
+                self.state["info"] = {**self.state["info"], **data}
         elif kind == "background.changed":
             self.state["background"] = data["agents"]
             # The key exists only while the list is non-empty, so a snapshot with no shells keeps
@@ -213,7 +248,11 @@ class StreamState:
                         **{key: data[key] for key in ("model", "effort") if key in data},
                     }
                 )
+            elif info is not None and "model" in data:
+                self.state["info"] = {**info, "model": data["model"]}
             self.state["compacting"] = data["state"] == "compacting"
+            if "next_effort" in data:
+                self.state["next_effort"] = data["next_effort"]
         elif kind == "rate_limit":
             self.state["rate_limit"] = data
         elif kind == "context.updated":
@@ -260,6 +299,10 @@ class StreamState:
             if not self.turns or self.turns[-1].started or self.turns[-1].finished:
                 self._new_turn()
             self.turns[-1].started = True
+        elif kind == "subagent.started":
+            self.agents[data["block_id"]] = _bounded(item, AGENT_TEXT_CHARS)
+        elif kind == "subagent.done":
+            self.agents[data["block_id"]] = None
         elif kind == "tool.done":
             self._remove_card(data["block_id"])
         elif kind == "turn.done":

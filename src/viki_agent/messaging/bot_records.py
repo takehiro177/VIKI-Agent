@@ -25,8 +25,6 @@ from viki_agent.vaults.memory import MemoryService
 from viki_agent.vaults.memory_record import MAX_RECORD_BYTES
 from viki_agent.vaults.proposals import ProposalService
 from viki_agent.vaults.vault import (
-    DEADLINE_SECONDS,
-    ScanResult,
     VaultError,
     VaultService,
     _is_reparse,
@@ -124,14 +122,6 @@ class BotRecordArea(VaultService):
             return _root_for(area)
         except OSError as exc:
             raise VaultError("root_unavailable") from exc
-
-    def scan(self, workspace_id: str, *, deadline: float = DEADLINE_SECONDS) -> ScanResult:
-        try:
-            return super().scan(workspace_id, deadline=deadline)
-        except VaultError as exc:
-            if exc.code != "missing_folder":
-                raise
-            return ScanResult((), False, (), 0, 0, 0)
 
 
 def _matches(path: Path, expected: str, folder: int | None) -> bool:

@@ -1,6 +1,6 @@
 /**
  * The Decision page's row kit: one
- * disclosure row plus the two controls its body most often needs, plus the controlled-open
+ * disclosure row plus the controls its body most often needs, plus the controlled-open
  * pattern every row file builds its own disclosure state from. The row files (`rows/*.tsx`)
  * build every row — Decision model, What leaves this computer, and the rest —
  * from these exports; none of them re-implements a disclosure, a switch, a radio group or the
@@ -10,7 +10,23 @@
  * rather than importing it, so this page can diverge later without disturbing Messaging.
  */
 
-import { type ReactNode, type Ref, useId, useState } from "react";
+import { type ComponentProps, type ReactNode, type Ref, useId, useState } from "react";
+import type { DecisionLoopApi, PageView } from "../../clients/decisionLoop/types";
+
+/** What every row file's rows take: the page's own view, the settings document's effective
+ * values, whether they can be written, the settings write, the page's client and a re-read. */
+export interface DecisionRowsProps {
+  page: PageView;
+  values: Readonly<Record<string, unknown>>;
+  writable: boolean;
+  patch: (changes: Record<string, unknown>) => Promise<unknown>;
+  api: DecisionLoopApi;
+  onRefresh: () => void;
+  /** Controls this row's disclosure from the page; left undefined, the row keeps its own
+   * open/closed state and its own default (`useRowOpen`). */
+  open?: boolean;
+  onToggle?: () => void;
+}
 
 export interface DecisionRowProps {
   /** Stable, page-unique id: the row derives its heading, status and body ids from it, so a
@@ -81,6 +97,11 @@ export function DecisionRow({
   );
 }
 
+/** Focuses a row's disclosure button, where focus goes when the control that held it is gone. */
+export function focusRowHeading(id: string): void {
+  document.querySelector<HTMLElement>(`#${id}-heading .dloop-disclosure`)?.focus();
+}
+
 export interface SwitchProps {
   checked: boolean;
   /** The id of the element this switch is named after — normally its row's heading id, so the
@@ -120,6 +141,45 @@ export function Switch({ checked, labelledBy, describedBy, onChange, disabled, r
   );
 }
 
+/** A button whose press is still on its way (`saving`) keeps the focus, reads as unavailable and
+ * ignores further presses; `disabled` stays for one that cannot be used at all. */
+export function SavingButton({
+  saving,
+  onClick,
+  ...props
+}: Omit<ComponentProps<"button">, "onClick"> & { saving: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      aria-disabled={saving || undefined}
+      onClick={() => {
+        if (!saving) onClick();
+      }}
+    />
+  );
+}
+
+/** A select that behaves as `SavingButton` does while its change is saved. */
+export function SavingSelect({
+  saving,
+  onChange,
+  ...props
+}: Omit<ComponentProps<"select">, "onChange"> & {
+  saving: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      {...props}
+      aria-disabled={saving || undefined}
+      onChange={(event) => {
+        if (!saving) onChange(event.target.value);
+      }}
+    />
+  );
+}
+
 export interface ChoiceOption<T extends string = string> {
   value: T;
   label: string;
@@ -132,6 +192,8 @@ export interface ChoiceProps<T extends string = string> {
   value: T;
   onChange: (value: T) => void;
   disabled?: boolean;
+  /** The last change is being saved: the radios keep the focus and ignore another choice. */
+  saving?: boolean;
   /** The id of text that describes the whole group (`aria-describedby` on the fieldset). */
   describedBy?: string;
 }
@@ -147,6 +209,7 @@ export function Choice<T extends string = string>({
   value,
   onChange,
   disabled,
+  saving = false,
   describedBy,
 }: ChoiceProps<T>) {
   const uid = useId();
@@ -165,7 +228,14 @@ export function Choice<T extends string = string>({
               aria-labelledby={`${uid}-${option.value}-label`}
               aria-describedby={descId}
               disabled={disabled}
-              onChange={() => onChange(option.value)}
+              aria-disabled={saving || undefined}
+              // An arrow key moves the focus before the choice changes, so it is held back too.
+              onKeyDown={(event) => {
+                if (saving && event.key.startsWith("Arrow")) event.preventDefault();
+              }}
+              onChange={() => {
+                if (!saving) onChange(option.value);
+              }}
             />
             <span className="dloop-choice-text">
               <span className="dloop-choice-label" id={`${uid}-${option.value}-label`}>

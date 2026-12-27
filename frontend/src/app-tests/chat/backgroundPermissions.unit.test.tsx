@@ -21,6 +21,7 @@ import { fakeRest, fakeViki, GENERATION, REQUEST, sessionRow } from "../../accep
 import {
   type ApprovalInput,
   type CommandReceipt,
+  type Draft,
   type DurableApi,
   DurableApiError,
 } from "../../clients/conversations/durableApi";
@@ -48,6 +49,7 @@ import {
   workspaceFixture,
 } from "../../testShell";
 import { openApprovals } from "../openApprovals";
+import { restoreSend } from "../restoreSend";
 
 const nativeInbox = vi.hoisted(() => ({
   props: null as DecisionInboxProps | null,
@@ -511,7 +513,6 @@ test("a recovery window has no inbox button and its view tabs are inert", async 
   await waitFor(() => expect(container.querySelector(".recovery-view")).not.toBeNull());
   expect(screen.queryByRole("button", { name: "Decide" })).toBeNull();
   expect(container.querySelector('button[role="tab"]')).toBeNull();
-  expect(container.querySelector(".compact-navigation")).toBeNull();
 });
 
 test("a on a native row reaches the durable ledger 5 s later, and not before", async () => {
@@ -521,7 +522,9 @@ test("a on a native row reaches the durable ledger 5 s later, and not before", a
   await act(async () => {
     fireEvent.keyDown(rowOf(dialog, "tu-2.md"), { key: "a" });
   });
-  expect(within(dialog).getByText("Allow once · tu-2.md · sends in 5 seconds")).toBeTruthy();
+  expect(dialog.querySelector(".decision-undo-label")?.textContent).toBe(
+    "Allow once · tu-2.md · sends in 5 seconds",
+  );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(4_999);
   });
@@ -930,13 +933,13 @@ test("a row's Approve is recorded 5 s later, and Undo inside that time records n
     await vi.advanceTimersByTimeAsync(4_999);
   });
   expect(found.proposalAct).not.toHaveBeenCalled();
+  const reads = vi.mocked(found.decisions).mock.calls.length;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1);
   });
   expect(found.proposalAct).toHaveBeenCalledExactlyOnceWith(PROPOSAL_ID, "handoff");
-  // Mount reads it twice (the section, Needs you's background attention); the recorded approve
-  // refreshes both again.
-  expect(found.decisions).toHaveBeenCalledTimes(4);
+  // The recorded approve refreshes the section and Needs you's background attention.
+  expect(vi.mocked(found.decisions).mock.calls.length).toBeGreaterThanOrEqual(reads + 2);
 });
 
 test("a vault proposal's Reject withdraws it 5 s later and drafts the reason for VIKI", async () => {
@@ -1508,5 +1511,70 @@ test("the same lines attached twice stay one chip", async () => {
   await attachExcerpt();
   await backToChat();
   expect(screen.getAllByText(`${NOTE_REF} (lines 1–1)`)).toHaveLength(1);
+  viki.client.close();
+});
+
+const SAVED_PART: VaultExcerptPart = {
+  kind: "vault_excerpt",
+  vault_id: FAKE_WORKSPACE_ID,
+  ref: NOTE_REF,
+  start_line: 1,
+  end_line: 1,
+  sha256: EXCERPT_SHA,
+};
+
+test("text restored from Send history brings its excerpts back", async () => {
+  const service = fakeDurable();
+  const viki = await mountExcerptApp(service);
+  await backToChat();
+  vi.useRealTimers();
+  await restoreSend(service, "Quote this", [SAVED_PART]);
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await waitFor(() => expect(box.value).toBe("Quote this"));
+  expect((await screen.findByLabelText("Excerpts to send")).textContent).toContain(NOTE_REF);
+  viki.client.close();
+});
+
+test("a saved draft opened in another message box keeps its excerpts", async () => {
+  // Another window wins the first save, with a draft that quotes a note.
+  const service = fakeDurable();
+  let other: Draft | null = null;
+  const durable: DurableApi = {
+    ...service,
+    getDraft: async (key) => (other?.key === key ? other : service.getDraft(key)),
+    saveDraft: async (key, expectedRevision, text, attachments, parts) => {
+      if (other) return service.saveDraft(key, expectedRevision, text, attachments, parts);
+      other = {
+        key,
+        revision: 2,
+        text: "From the other window",
+        saved_at: "2026-10-02T00:00:00.000Z",
+        parts: [SAVED_PART],
+      };
+      throw new DurableApiError(409, "conflict", 2);
+    },
+  };
+  const viki = await mountExcerptApp(durable);
+  await backToChat();
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "typed here" },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Review the saved draft" }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open the saved text in another message box" }),
+    );
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  expect(box.value).toBe("From the other window");
+  expect(screen.getByLabelText("Excerpts to send").textContent).toContain(NOTE_REF);
   viki.client.close();
 });

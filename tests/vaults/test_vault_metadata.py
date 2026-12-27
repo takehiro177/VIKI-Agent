@@ -493,7 +493,6 @@ def test_metadata_reuses_prefix_only_and_preserves_scan_and_selected_note_contra
         "_scan_root",
         "history",
         "backlinks",
-        "resolve_links",
     ):
         monkeypatch.setattr(vault, name, forbidden)
     for name in ("_frontmatter", "_link_targets"):

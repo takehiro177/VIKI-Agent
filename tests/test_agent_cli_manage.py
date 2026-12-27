@@ -359,10 +359,15 @@ def test_instructions_over_64_kib_send_nothing() -> None:
         (["profiles", "create", "--name", "N"], 400, "invalid_document", "--accent blue"),
         (["profiles", "create", "--name", "N"], 400, "needs_key", "no keys"),
         (["routines", "pause", "r1"], 400, "invalid_transition", "It isn't on"),
-        (["profiles", "edit", "p1", "--name", "N"], 422, "profile_archived", "restore it"),
+        (
+            ["profiles", "edit", "p1", "--name", "N"],
+            422,
+            "profile_archived",
+            "unarchive it in Bot settings",
+        ),
         (["bots", "create", "--profile", "p1"], 422, "profile_missing", "profiles list"),
         (["routines", "edit", "r1", "--name", "N"], 422, "too_long_to_review", "in Routines"),
-        (["profiles", "edit", "p1", "--name", "N"], 422, "too_long_to_review", "in Agents"),
+        (["profiles", "edit", "p1", "--name", "N"], 422, "too_long_to_review", "in Bot settings"),
         (["routines", "show", "r1"], 404, "not_found", "routines list"),
         (["bots", "show", "b1"], 404, "not_found", "status --json"),
         (["profiles", "show", "p1"], 404, "not_found", "profiles list"),
@@ -405,3 +410,32 @@ def test_a_refused_mcp_field_that_needs_a_key_says_so() -> None:
 
 def test_the_retired_bot_fixes_are_gone() -> None:
     assert not {"profile_has_routines", "bot_profile_not_allowed"} & set(agent_cli._FIX_BY_CODE)
+
+
+def test_a_profile_edit_to_what_is_saved_already_exits_0() -> None:
+    sent: Sent = []
+    refused = 400, {"error": {"code": "unchanged", "message": "That is saved already."}}
+    code, out, _err = _run(
+        ["profiles", "edit", "p1", "--name", "N", "--json"], _server(sent, reply=refused)
+    )
+    assert code == 0
+    assert json.loads(out)["profile"] == _PROFILE["profile"]
+
+
+@pytest.mark.parametrize(
+    ("refused", "says"),
+    [
+        ("invalid_timezone", "Asia/Tokyo"),
+        ("invalid_schedule", "1 to 4"),
+        ("invalid_input", "5 to 240"),
+        ("workspace_missing", "status --json"),
+        ("workspace_unavailable", "folder"),
+        ("profile_changed", "again"),
+    ],
+)
+def test_a_refusal_that_repeating_cannot_lift_says_what_to_change(refused: str, says: str) -> None:
+    reply = 400, {"error": {"code": refused, "message": "No."}}
+    code, _out, err = _run(["routines", "edit", "r1", "--name", "N"], _server([], reply=reply))
+    assert code == agent_cli.EXIT_REFUSED
+    fix = err.partition("fix: ")[2]
+    assert says in fix and not fix.startswith("Try again")

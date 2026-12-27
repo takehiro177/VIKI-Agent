@@ -19,7 +19,7 @@ import { Loading } from "../Loading/Loading";
 import "./Kanban.css";
 import {
   type CardCheckEntry,
-  checkPassed,
+  publishWaits,
   reviewAssessment,
   runsForRef,
   workerRun,
@@ -81,9 +81,9 @@ export interface KanbanViewProps {
     ref: string,
   ) => Promise<WakeResult>;
   /** A stopped card's Resume: a fresh task thread of the run's own Bot, named
-   * unread by `resumeThreadMessage`. `thread` -> `resumed`, `full` -> `resume_full`, else
+   * unread by the resume text; `plain` is a card with no project. `thread` -> `resumed`, `full` -> `resume_full`, else
    * (`failed`; `sent`/`busy` never happen here) -> `resume_failed`. */
-  onResume?: (bot: BotRow, ref: string) => Promise<WakeResult>;
+  onResume?: (bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>;
   /** Opens the chat a card run works in; a run without `session_id` shows no button. */
   onOpenChat?(sessionId: string): void;
   /** Session ids of the chats waiting on the owner (a permission card or a question): a card
@@ -133,7 +133,7 @@ export interface KanbanViewProps {
   focusCard?: { ref: string; serial: number };
 }
 
-/** Message mode's one open draft (P3): composed from a tile, previewed, and sent only by the
+/** Message mode's one open draft: composed from a tile, previewed, and sent only by the
  * Send button. `bot`/`botName` are the exact target `onWake` is called with and its name, both
  * fixed at compose time: a re-read or a Bot re-seating the card must not let the preview's label
  * or Send drift onto a different Bot than the one shown. `title` carries the card's display
@@ -338,7 +338,7 @@ export function KanbanView({
     online,
     ...(nowMs === undefined ? {} : { nowMs }),
   });
-  // Message mode (P3): one open draft, one send at a time, kept only in this component — a
+  // Message mode: one open draft, one send at a time, kept only in this component — a
   // workspace switch remounts KanbanView (App's `key`) and drops all of it with the rest of state.
   const [draft, setDraft] = useState<MessageDraft | null>(null);
   const [sending, setSending] = useState(false);
@@ -359,7 +359,7 @@ export function KanbanView({
     ...(onWake === undefined
       ? {}
       : {
-          // F11: the ref (a Bot-writable file name) never enters the message sent in the
+          // The ref (a Bot-writable file name) never enters the message sent in the
           // owner's voice — the main chat always gets only the fixed text; a fresh task
           // thread is the only place the ref reaches, alone on its own line, through
           // `wakeThreadMessage`.
@@ -435,6 +435,29 @@ export function KanbanView({
   // This workspace's Bots' newest run per card ref; used for the lane tile's run
   // label, for leaving a Checker-held review card out of Needs you, and for Resume's target Bot.
   const runs = cardRuns(bots, workspaceId);
+  // Why Start or Publish was refused says nothing once the card runs or has moved on.
+  const spentNotes = lanes
+    .flatMap((lane) => lane.cards)
+    .filter((card) => {
+      const note = lineNotes.get(card.ref);
+      if (!note) return false;
+      return (
+        runs.get(card.ref)?.run.state === "live" ||
+        (note.start
+          ? ["review", "done", "cancelled"].includes(card.status ?? "")
+          : card.status !== "review")
+      );
+    })
+    .map((card) => card.ref)
+    .join("\n");
+  useEffect(() => {
+    if (spentNotes === "") return;
+    setLineNotes((now) => {
+      const next = new Map(now);
+      for (const ref of spentNotes.split("\n")) next.delete(ref);
+      return next;
+    });
+  }, [spentNotes]);
   const rule = heal?.workspaceId === workspaceId ? heal : undefined;
   // With a heal view a stopped card's run is its worker run: an ended Ops run is not the one that
   // stopped it. Everything else keeps `runs` (the dry run below skips a card with any live run).
@@ -573,13 +596,10 @@ export function KanbanView({
     };
   }
 
-  /** Publish is available ("a publish is waiting"): a review card whose Checker passed on
-   * its current key, with a card-copy row and no open pull request, and the three props. */
+  /** Publish is available: a publish waits (`publishWaits`) and the three props are here. */
   function publishAvailable(entry: CardCheckEntry): boolean {
     if (!cardCopy || !readPublish || !onPublishCard) return false;
-    if (entry.card.status !== "review") return false;
-    const copy = cardCopy(entry.card.ref);
-    return copy !== null && !copy.openPr && checkPassed(entry, bots, workspaceId);
+    return publishWaits(entry, cardCopy(entry.card.ref), bots, workspaceId);
   }
 
   function buildNeedsYouItem(
@@ -647,9 +667,12 @@ export function KanbanView({
     putNote(card.ref, null);
     try {
       const values = await readPublish(card);
-      if (mountedRef.current) setPublishAsk({ card, values });
+      // Another card's read may have opened its confirm meanwhile: that one stays.
+      if (mountedRef.current) setPublishAsk((open) => open ?? { card, values });
     } catch (error) {
-      putNote(card.ref, cardLineWords(error));
+      // A read with no answer changed nothing, so the words for a lost write do not fit it.
+      const unheard = error instanceof TypeError || error instanceof DOMException;
+      putNote(card.ref, unheard ? t("kanban.refusal.other") : cardLineWords(error));
     }
     markBusy(card.ref, false);
   }
@@ -753,7 +776,11 @@ export function KanbanView({
       if (typeof started === "string") reason = started;
     } else {
       try {
-        result = await (onResume as NonNullable<typeof onResume>)(view.bot, item.card.ref);
+        result = await (onResume as NonNullable<typeof onResume>)(
+          view.bot,
+          item.card.ref,
+          item.card.project === undefined,
+        );
       } catch {
         result = "failed";
       }
@@ -931,15 +958,16 @@ export function KanbanView({
     }
   }, [draft, ready, request]);
 
-  /** Message mode's Send (P3): the only `onWake` call on this path — no effect, timer or unmount
-   * sends (contrast `useCardAnswer`'s wake-on-unmount, see its module doc). F11: the preview the
+  /** Message mode's Send: the only `onWake` call on this path — no effect, timer or unmount
+   * sends (contrast `useCardAnswer`'s wake-on-unmount, see its module doc). The preview the
    * owner already read is the exact text this sends. A card can change between the preview
    * opening and Send, so this re-reads it first and only ever sends for the sha the preview was
    * composed from; a card that changed or can't be read sends nothing, and Kanban reads the cards
    * again. A re-read or a Bot re-seating the card before Send (`draftLive` false) hides the preview
    * and sends nothing; one that lands during the re-read still sends to the Bot the preview
    * named. On `thread`, that same read text becomes the busy Bot's new task thread too,
-   * and the card counts as sent like `woke`; on `full`, the draft stays open like `busy`. */
+   * and the card counts as sent like `woke`; on `full`, the draft stays open like `busy`. On
+   * `unknown` the Bot may have it, so the draft closes: a second Send is not one press away. */
   async function sendDraft(): Promise<void> {
     if (!draft || !onWake || sendingRef.current || !draftLive) return;
     const note = api.note;
@@ -1000,6 +1028,9 @@ export function KanbanView({
         title: draft.title,
         bot: draft.bot,
       });
+    } else if (result === "unknown") {
+      setDraft(null);
+      setMessageNotice({ kind: "wake_unknown", title: draft.title, bot: draft.bot });
     } else {
       setMessageNotice({
         kind:
@@ -1036,13 +1067,15 @@ export function KanbanView({
           {ready.stale ? <p role="status">{t("kanban.error")}</p> : null}
           <div>
             <KanbanNeedsYou
+              workspaceId={workspaceId}
               items={needsYouItems}
               counts={counts}
               reading={ready.reading}
               canWrite={write !== undefined}
               saving={saving || sending || resuming}
               lockedRef={lockedRef}
-              notice={notice ?? messageNotice}
+              notice={notice}
+              outcome={messageNotice}
               {...(write === undefined && onWake !== undefined
                 ? {
                     message: {
@@ -1060,6 +1093,7 @@ export function KanbanView({
               onAnswer={(item, value) => {
                 if (!item.read) return;
                 if (write !== undefined) {
+                  setMessageNotice(null);
                   void answer(
                     item.card,
                     item.read,

@@ -52,8 +52,11 @@ function Citation({ api, workspaceId, segment, onOpenVault }: CitationProps): Re
     try {
       const note = await api.excerpt(workspaceId, ref, start, end, mine.signal);
       result = note.part.sha256.slice(0, 12) === hash12 ? "same" : "changed";
-    } catch {
-      result = "unreadable";
+    } catch (error) {
+      // The note is shorter now than the excerpt's lines, or those lines hold more than an excerpt
+      // can: either way they are not the ones that were sent.
+      const code = error instanceof Error ? error.message : "";
+      result = code === "invalid_range" || code === "excerpt_too_large" ? "changed" : "unreadable";
     }
     if (mine.signal.aborted) return;
     setAnswer(result);

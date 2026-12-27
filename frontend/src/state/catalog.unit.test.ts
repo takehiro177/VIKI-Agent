@@ -211,10 +211,12 @@ test("searchNote never lets a budget read as 'no matches'", () => {
   // One session listed and searched is a real denominator, and keeps the counted sentence.
   expect(
     searchNote(result({ state: "partial", reason: "listing_partial", scanned: 1, total: 1 }), "x"),
-  ).toBe("no matches in 1 of 1 sessions · search incomplete");
+  ).toBe("no matches in 1 of 1 session · search incomplete");
   expect(searchNote(result({ state: "error", reason: "read_failed" }), "milk")).toBe(SEARCH_FAILED);
-  // A superseded query never scanned; the palette drops it, and there is nothing to say.
-  expect(searchNote(result({ state: "superseded" }), "milk")).toBeNull();
+  // At the hit cap the count of sessions searched is beside the point.
+  const cut = result({ state: "partial", reason: "hit_limit", hits: [hit, hit], scanned: 1 });
+  expect(observeSearch(cut)).toEqual(cut);
+  expect(searchNote(cut, "milk")).toBe("first 2 matches · type more to narrow it down");
 });
 
 test("searchNote mirrors catalog.py's floor, so a refused query never reads as 'no matches'", () => {

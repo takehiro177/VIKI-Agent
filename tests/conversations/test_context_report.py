@@ -61,6 +61,10 @@ def test_the_fixture_reply_gives_the_report() -> None:
     assert json.dumps(usage, sort_keys=True) == before
 
 
+def test_a_chat_over_its_window_keeps_its_percentage() -> None:
+    assert context_report(fixture_usage() | {"percentage": 104}, STAMP)["percentage"] == 104
+
+
 def test_deferred_tools_count_but_add_no_tokens() -> None:
     usage = with_agents_and_tools()
     usage["mcpTools"] = [

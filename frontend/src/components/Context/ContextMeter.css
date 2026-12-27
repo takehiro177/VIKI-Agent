@@ -66,7 +66,7 @@ button.context-ring:hover {
   position: fixed;
   right: 16px;
   bottom: 32px;
-  width: min(320px, calc(100vw - 32px));
+  width: min(320px, calc(100vw / var(--font-scale, 1) - 32px));
   box-sizing: border-box;
   padding: 12px;
   display: flex;

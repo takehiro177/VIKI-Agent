@@ -51,6 +51,16 @@ test("a changed main counts its changes; one worktree is singular", () => {
   expect(screen.getByText("main · 4 changed · 1 worktree")).toBeTruthy();
 });
 
+test("a change list the server cut short counts as a floor", () => {
+  render(
+    <SharedProjects
+      rows={[row({ main: { branch: "main", changes: 2000, truncated: true }, worktrees: 1 })]}
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/main · 2000\+ changed/)).toBeTruthy();
+});
+
 test("main parts are left out when main is unknown", () => {
   render(
     <SharedProjects rows={[row({ main: null, worktrees: 2, needYou: 0 })]} onOpen={vi.fn()} />,
@@ -70,4 +80,14 @@ test("a row opens its project; no rows draws nothing", () => {
 test("a project name renders as text", () => {
   render(<SharedProjects rows={[row({ name: "<i>x</i>" })]} onOpen={vi.fn()} />);
   expect(screen.getByText("<i>x</i>")).toBeTruthy();
+});
+
+test("a project that needs you is listed first, never behind Show all", () => {
+  const rows = Array.from({ length: 8 }, (_, i) =>
+    row({ workspaceId: `w${i}`, name: `Project ${i}`, needYou: i === 7 ? 1 : 0 }),
+  );
+  render(<SharedProjects rows={rows} onOpen={vi.fn()} />);
+  const names = screen.getAllByRole("listitem").map((item) => item.textContent);
+  expect(names[0]).toContain("Project 7");
+  expect(names[1]).toContain("Project 0");
 });

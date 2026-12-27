@@ -276,7 +276,7 @@
 /* The skeleton (VaultBrowser.tsx `overviewWaiting`, VaultOverview.tsx `VaultOverviewSkeleton`):
    its wrapper divs reuse .vo-grid/.vo-recent/.vo-side/.vo-inbox/.vo-growth/.vo-topics as-is, so
    the container query above already lays the skeleton out the same way it lays out the loaded
-   page; only these filler rectangles' own sizes are new. Heights approximate each real block's
+   page; these rules only size the filler rectangles. Heights approximate each real block's
    own first line, and .vo-skel-chart matches .vo-weeks's real 56px height (WEEK_CHART_HEIGHT in
    VaultOverview.tsx) so the Growth card does not resize when the real chart replaces it. */
 .vo-skel .vo-skel-heading {

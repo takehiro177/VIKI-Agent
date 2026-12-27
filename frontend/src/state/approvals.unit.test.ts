@@ -344,9 +344,9 @@ test("a capacity refusal is distinct from a save failure, but still releases the
 });
 
 test.each([
-  ["protection", 503],
-  ["too_large", 413],
-])("a definite %s refusal releases the latch with a fresh id", async (code, status) => {
+  ["protection", 503, "save"],
+  ["too_large", 413, "too_large"],
+])("a definite %s refusal releases the latch with a fresh id", async (code, status, refusal) => {
   const storage = memoryStorage();
   const recordApproval = vi
     .fn<DurableApi["recordApproval"]>()
@@ -361,7 +361,7 @@ test.each([
   );
   expect(store.getSnapshot().approvals[REQUEST]).toMatchObject({
     phase: "refused",
-    refusal: "save",
+    refusal,
   });
   expect(storage.getItem(KEY)).toBeNull();
 

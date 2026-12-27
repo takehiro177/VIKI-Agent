@@ -251,6 +251,14 @@ def test_a_creator_that_is_long_or_not_printable_is_refused(creator: str) -> Non
     _refused(_text(*BASE, f"creator: {creator}"), "bad_value")
 
 
+def test_an_ideographic_space_is_ordinary_in_a_creator_and_a_source_note() -> None:
+    record = _record(
+        _text(*BASE, "creator: 調査\u3000係", f"sources: [{_note('notes/仕事\u3000メモ.md')}]")
+    )
+    assert record.fields.creator == "調査\u3000係"
+    assert record.fields.sources == (NoteSource("notes/仕事\u3000メモ.md", DIGEST),)
+
+
 def test_a_creator_of_64_characters_is_admitted() -> None:
     assert _record(_text(*BASE, "creator: " + "x" * 64)).fields.creator == "x" * 64
 

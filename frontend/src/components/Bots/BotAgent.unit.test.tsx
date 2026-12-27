@@ -70,7 +70,7 @@ test("writes the selected Bot only and preserves later choices in other vaults",
   await act(async () => {
     await result.current?.choose("mine", true);
   });
-  expect(patch).toHaveBeenCalledWith({ [key]: '["other","mine"]' });
+  expect(patch).toHaveBeenCalledWith({ [key]: '["mine","other"]' });
   update(["mine", "other", "third"]);
   await act(async () => {
     await result.current?.choose("mine", false);

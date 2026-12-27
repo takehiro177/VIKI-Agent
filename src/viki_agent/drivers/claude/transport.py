@@ -33,7 +33,7 @@ from claude_agent_sdk import CLIConnectionError, ProcessError, Transport
 from viki_agent import winproc
 
 CHUNK = 64 * 1024
-MAX_FRAME = 32 * 1024 * 1024  # the largest frame seen in real transcripts is 1.36 MB
+MAX_FRAME = 32 * 1024 * 1024  # a real Read of a 6.9 MB PDF is a line of 9.2 MB
 STDERR_LINES = 200
 GRACE_S = 5.0
 POLL_S = 1.0  # a quiet reader checks this often whether claude has exited

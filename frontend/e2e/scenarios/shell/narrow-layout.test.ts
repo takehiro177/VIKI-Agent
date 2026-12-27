@@ -458,7 +458,7 @@ describe("a short window", () => {
     const page = await open(w, { height: h, sessionsError: true });
     expect(
       await page
-        .getByText("Image attachments are unavailable. Reopen this conversation to try again.", {
+        .getByText("Image attachments are unavailable. Add an image to try again.", {
           exact: true,
         })
         .count(),

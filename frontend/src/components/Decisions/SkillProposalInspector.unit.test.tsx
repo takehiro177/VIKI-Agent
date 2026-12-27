@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest";
 import type { SkillProposalDetail, SkillProposalsApi } from "../../state/skillProposalsApi";
 import { SkillProposalsApiError, skillRefusal } from "../../state/skillProposalsApi";
+import { hasAnyUnsavedWork } from "../../state/unsavedWork";
+import { UNANSWERED } from "./approvalExecutor";
 import { SkillProposalInspector } from "./SkillProposalInspector";
 import { applyHandoffText, trialHandoffText } from "./skillHandoff";
 
@@ -380,6 +382,22 @@ test("Withdraw confirms, acts, reports changed and closes", async () => {
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+test("a save whose answer never came shows what the server holds now", async () => {
+  const { actFn, detailFn, onChanged } = setup(detail({ text: "v1" }));
+  await settled();
+  actFn.mockRejectedValueOnce(new Error("network"));
+  detailFn.mockResolvedValueOnce(detail({ text: "v2", revision: "b".repeat(64) }));
+  fireEvent.click(button("Edit"));
+  fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: "v2" } });
+  fireEvent.click(button("Save changes"));
+  await settled();
+  expect(screen.getByRole("status").textContent).toBe(UNANSWERED);
+  expect(onChanged).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText("SKILL.md")).toBeNull();
+  fireEvent.click(button("Approve"));
+  expect(actFn).toHaveBeenLastCalledWith(detail().id, "approve", "b".repeat(64));
+});
+
 test("a failed action shows the server's refusal as status text", async () => {
   const found = detail({ state: "open" });
   const { actFn, detailFn, onChanged } = setup(found);
@@ -415,7 +433,9 @@ test("Escape while the edit draft is dirty leaves edit mode instead of closing t
   const { onClose } = setup(found);
   await settled();
   fireEvent.click(button("Edit"));
+  expect(hasAnyUnsavedWork()).toBe(false);
   fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: "v2" } });
+  expect(hasAnyUnsavedWork()).toBe(true);
   fireEvent.keyDown(window, { key: "Escape" });
   expect(onClose).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog")).toBeTruthy();
@@ -547,3 +567,21 @@ test("Escape then Escape asks once, and declining keeps the dialog and the kept 
   fireEvent.click(button("Edit"));
   expect((screen.getByLabelText("SKILL.md") as HTMLTextAreaElement).value).toBe("v2");
 });
+
+test.each(["Reject", "Withdraw"])(
+  "%s over a kept edit asks first, and sends nothing on no",
+  async (name) => {
+    const { actFn } = setup(detail({ state: "open", text: "v1" }));
+    await settled();
+    fireEvent.click(button("Edit"));
+    fireEvent.change(screen.getByLabelText("SKILL.md"), { target: { value: "v2" } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    // The first press opens the reason or the confirmation, the second sends.
+    fireEvent.click(button(name));
+    fireEvent.click(button(name));
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(actFn).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  },
+);

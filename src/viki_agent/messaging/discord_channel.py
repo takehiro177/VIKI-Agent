@@ -136,9 +136,8 @@ class DiscordChannel:
                     notify()
         finally:
             notify()
+            # The channel stays open: the bot posts its stop line here, then closes it.
             self._stream, self._reader = None, None
-            if not self._closed:
-                await self.close()
 
     def render(self, formatted: str) -> tuple[str, ...]:
         return render("discord", formatted)

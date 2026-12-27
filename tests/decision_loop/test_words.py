@@ -215,7 +215,7 @@ def test_type_words_name_the_look_items() -> None:
         "recorded decision that needs you",
         "messaging bridge that stopped",
         "chat waiting for your answer",
-        "message that may not have reached Claude Code",
+        "message that may not have arrived",
         "MCP server filling a chat's context",
     ]
 

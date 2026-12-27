@@ -47,7 +47,7 @@ StepAction = Literal["create", "move", "remove", "mkdir"]
 RecoveryKind = Literal["deleted", "preimage"]
 
 MAX_LIVE_OPERATIONS = 64
-MAX_STEPS_BYTES = 4096
+MAX_STEPS_CHARS = 4096  # the column's own CHECK, which counts characters
 MAX_RECOVERY_ENTRIES = 256
 MAX_RECOVERY_BYTES = 64 << 20
 RECOVERY_DAYS = 30
@@ -175,10 +175,21 @@ def _shape(steps: Iterable[OperationStep]) -> tuple[tuple[str, str, str | None],
     return tuple((step.action, step.ref, step.to) for step in steps)
 
 
+def _encode(steps: Iterable[OperationStep]) -> str:
+    # Not escaped to ASCII: a Japanese character would count six times.
+    return json.dumps(
+        [dataclasses.asdict(step) for step in steps], ensure_ascii=False, separators=(",", ":")
+    )
+
+
+def steps_fit(steps: Iterable[OperationStep]) -> bool:
+    """Whether the journal can hold these steps: each new folder repeats its whole path."""
+    return len(_encode(steps)) <= MAX_STEPS_CHARS
+
+
 def _dump(steps: tuple[OperationStep, ...], operation_id: str | None = None) -> str:
-    # ASCII-only JSON, so its length in characters (the column's CHECK) is its length in bytes.
-    encoded = json.dumps([dataclasses.asdict(step) for step in steps], separators=(",", ":"))
-    if len(encoded) > MAX_STEPS_BYTES:
+    encoded = _encode(steps)
+    if len(encoded) > MAX_STEPS_CHARS:
         raise PublicationError("invalid_operation", operation_id)
     return encoded
 
@@ -354,18 +365,8 @@ class OperationJournal:
             ).fetchone()
         return None if row is None else self._row(row)
 
-    def list_pending(self) -> list[OperationRow]:
-        with self._store._connection() as connection:
-            rows = connection.execute(
-                f"SELECT {','.join(_COLUMNS)} FROM vault_operations "
-                f"ORDER BY created_at,operation_id LIMIT {MAX_LIVE_OPERATIONS + 1}"
-            ).fetchall()
-        if len(rows) > MAX_LIVE_OPERATIONS:
-            raise PublicationError("journal_corrupt")
-        return [self._row(row) for row in rows]
-
     def scan(self, workspace_id: str | None) -> tuple[list[OperationRow], list[str]]:
-        """The readable rows and the ids of the unreadable ones, in `list_pending`'s order: one
+        """The readable rows and the ids of the unreadable ones, oldest first: one
         vault's when `workspace_id` is given (matched on the raw column, so a row that cannot be
         parsed still belongs to the vault it names), else every vault's. One bad row never hides
         the others; it is answered by its id so it can be listed and forgotten. A row whose id

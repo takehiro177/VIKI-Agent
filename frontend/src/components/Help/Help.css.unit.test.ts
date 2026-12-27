@@ -14,7 +14,7 @@ describe("Help.css", () => {
     const nav = ruleIn(block, ".help-nav");
     expect(nav).toContain("flex: none");
     expect(nav).toContain("min-height: 0");
-    expect(nav).toContain("max-height: 40vh");
+    expect(nav).toContain("max-height: calc(40vh / var(--font-scale, 1))");
 
     const page = ruleIn(block, ".help-page");
     expect(page).toContain("flex: 1 1 auto");

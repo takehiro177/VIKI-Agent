@@ -187,9 +187,19 @@ async def test_status_byte_constants_and_free_bytes(
     status = await pack.status()
     assert status["download_bytes"] == voice_pack.DOWNLOAD_BYTES
     assert status["disk_bytes"] == voice_pack.DISK_BYTES
-    assert status["need_bytes"] == voice_pack.NEED_BYTES
+    assert status["need_bytes"] == voice_pack.need_bytes(tmp_path)
     # A fixed free count, since the real one moves while other processes write.
     assert status["free_bytes"] == voice_pack.free_bytes(tmp_path)
+
+
+@pytest.mark.parametrize("kept", [f"dl/{voice_pack.ARCHIVES[0].name}.part", "s.tmp/_internal/x"])
+async def test_status_asks_only_for_the_space_still_missing(tmp_path: Path, kept: str) -> None:
+    path = voice_pack.pack_dir(tmp_path) / kept
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\0" * 1_000_000)
+    pack, _, _ = make(tmp_path)
+
+    assert (await pack.status())["need_bytes"] == 12_447_864_763 - 1_000_000
 
 
 async def test_status_never_spawns_anything(tmp_path: Path) -> None:
@@ -334,6 +344,17 @@ async def test_profile_is_pack_missing_while_not_installed(tmp_path: Path) -> No
         await pack.profile("ja", "Ono_Anna")
     assert caught.value.code == "voicebox_pack_missing"
     assert server.order == []
+
+
+@pytest.mark.parametrize("on_disk", [True, False])
+async def test_status_says_whether_a_failed_install_left_a_working_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_disk: bool
+) -> None:
+    pack, installer, _ = make(tmp_path)
+    installer.state, installer.error = "install_failed", "cancelled"
+    monkeypatch.setattr(voice_pack, "installed", lambda data_dir: on_disk)
+    status = await pack.status()
+    assert (status["state"], status["installed"]) == ("install_failed", on_disk)
 
 
 async def test_address_still_works_after_a_failed_add_over_an_installed_pack(

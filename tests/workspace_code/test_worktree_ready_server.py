@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -127,8 +128,8 @@ def _answer(response: Any, status: int = 200) -> Any:
     return response.json()
 
 
-def _flag_setup(client: TestClient, folders: Folders) -> str:
-    body = {"name": CHECK_NAME, "command": SETUP_COMMAND, "timeout_s": 600, "setup": True}
+def _flag_setup(client: TestClient, folders: Folders, command: str = SETUP_COMMAND) -> str:
+    body = {"name": CHECK_NAME, "command": command, "timeout_s": 600, "setup": True}
     url = f"/api/v2/code/{folders.code_id}/checks"
     response = client.post(url, content=json.dumps(body), headers=JSON_HEADERS)
     return _answer(response, 201)["check"]["check_id"]
@@ -203,6 +204,28 @@ def test_window_create_copies_and_runs_the_setup_check(tmp_path: Path) -> None:
     assert run["outcome"] == "passed"
     # The reply is the worktree row as the list shows it: no setup or copy result rides on it.
     assert listed == [worktree]
+
+
+@needs_git
+def test_a_second_worktree_gets_its_setup_once_the_first_ones_ends(tmp_path: Path) -> None:
+    folders = _folders(tmp_path, git=True)
+    app = _build(folders)
+    slow = "ping -n 5 127.0.0.1 >nul & " if sys.platform == "win32" else "sleep 4; "
+    with running(app.built) as client:
+        check_id = _flag_setup(client, folders, slow + SETUP_COMMAND)
+        workspace = app.built.spaces.get(folders.code_id, kind="code")
+        ids = []
+        for name in ("one", "two"):
+            body = {
+                "policy_revision": workspace.policy_revision,
+                "root_physical_id": workspace.root.physical_id,
+                "name": name,
+            }
+            url = f"/api/v2/code/{folders.code_id}/worktrees"
+            made = client.post(url, content=json.dumps(body), headers=JSON_HEADERS)
+            ids.append(_answer(made, 201)["worktree"]["worktree_id"])
+        runs = [_run_in(client, check_id, worktree_id) for worktree_id in ids]
+    assert [run["outcome"] for run in runs] == ["passed", "passed"]
 
 
 @needs_git

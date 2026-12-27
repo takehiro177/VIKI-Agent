@@ -57,7 +57,7 @@ export function runLine(run: CheckRunJson): string {
     run.head_oid === null
       ? ["no Git state"]
       : [run.head_oid.slice(0, 12), run.dirty ? "uncommitted changes" : "no uncommitted changes"];
-  const stamp = new Date(run.ended_at ?? run.started_at).toLocaleString();
+  const stamp = new Date(run.ended_at ?? run.started_at).toLocaleString("en-US");
   const duration = run.duration_ms === null ? [] : [durationWords(run.duration_ms)];
   return [outcomeWords(run), ...git, ...duration, stamp].join(" · ");
 }

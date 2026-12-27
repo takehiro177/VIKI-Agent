@@ -38,7 +38,7 @@ from viki_agent.conversations.drafts import DraftError, DraftService
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.session import CommandDispatchRejected, SessionManager
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 from viki_agent.turn_input import TurnInput
 
 if TYPE_CHECKING:
@@ -62,13 +62,13 @@ class Observation:
     """Folds one attempt's session envelopes into the state `outcome()` reads.
 
     A session subscriber (`actor.subscribe(observation)`): call it with each envelope. It reads
-    only `envelope["type"]` and the named `envelope["data"]` fields, never assistant text
-    (HARNESS-02).
+    only `envelope["type"]` and the named `envelope["data"]` fields, never assistant text.
     """
 
     native_version: str | None = None
     open_cards: set[str] = field(default_factory=set)
     questions: set[str] = field(default_factory=set)
+    agent_cards: set[str] = field(default_factory=set)  # every card a background agent raised
     rate_limited: bool = False
     turn_started: bool = False
     turn: str | None = None
@@ -76,7 +76,11 @@ class Observation:
     closed: str | None = None
     finished: str | None = None
     needs_decision: bool = False  # the runner denied a card to stop at a draft
+    agents: int = 0  # the last background.changed count
+    waited: bool = False  # the run ended as that count fell to 0, not with a turn
+    live: Callable[[], bool] = lambda: True  # false once the chat has let go of its process
     ended: asyncio.Event = field(default_factory=asyncio.Event)
+    progress: asyncio.Event = field(default_factory=asyncio.Event)  # wakes the runner's wait
 
     def __call__(self, envelope: dict[str, Any]) -> None:
         etype = envelope["type"]
@@ -88,6 +92,8 @@ class Observation:
                     self.native_version = value
         elif etype in ("permission.requested", "question.asked"):
             self.open_cards.add(data["tool_use_id"])
+            if data.get("agent"):
+                self.agent_cards.add(data["tool_use_id"])
             if etype == "question.asked":
                 self.questions.add(data["tool_use_id"])
         elif etype in ("request.answered", "request.cancelled"):
@@ -98,9 +104,25 @@ class Observation:
                 self.rate_limited = True
         elif etype == "turn.started":
             self.turn_started = True
+            if not self.ended.is_set():
+                self.turn = None  # an agent's end woke the chat: this turn carries the result
+        elif etype == "background.changed":
+            self.agents = data["agents"]
+            if self.waiting and not self.agents:
+                if self.live():
+                    self.waited = True
+                    self.ended.set()
+                else:
+                    self.turn = None  # closed with its agents: session.closed ends the run
         elif etype == "turn.done":
             if self.turn is None:
                 self.turn = data.get("status")
+            if self.agents and self.turn != "cancelled":
+                # The agents may still raise cards, and their end wakes the chat again. The actor
+                # drops the chat's own cards here without an event; an agent's stay.
+                self.open_cards &= self.agent_cards
+                self.questions &= self.agent_cards
+                return
             self.open_cards.clear()
             self.questions.clear()
             self.ended.set()
@@ -108,12 +130,19 @@ class Observation:
             code = data.get("code")
             if self.error is None and code in FAILED_CODES | BLOCKED_CODES:
                 self.error = code
+            if self.waited:
+                self.turn = "error"  # a crash ends the count first, then tells its error
         elif etype == "session.closed":
             if self.closed is None:
                 self.closed = data.get("reason")
             self.open_cards.clear()
             self.questions.clear()
             self.ended.set()
+
+    @property
+    def waiting(self) -> bool:
+        """The last turn is done and the run waits only for the agents it started."""
+        return self.turn is not None and not self.ended.is_set()
 
     def finish(self, status: str) -> None:
         """The `finished=` callback given to `commands.submit`: records the terminal command
@@ -141,10 +170,11 @@ def outcome(
         return ("expired", "waiting_for_user")
     if deadline:
         return ("expired", "deadline")
-    if seen.rate_limited and (seen.turn or seen.closed or seen.finished == "not_dispatched"):
-        return ("blocked", "quota")
     if seen.turn == "success":
         return ("blocked", "needs_decision") if seen.needs_decision else ("succeeded", "")
+    # A turn the limit stops ends as an error; one that went on, on paid extra usage, succeeded.
+    if seen.rate_limited and (seen.turn or seen.closed or seen.finished == "not_dispatched"):
+        return ("blocked", "quota")
     if seen.turn == "cancelled":
         return ("cancelled", "stopped")
     # Below a completed or stopped turn, and only with an end that carries the code: a
@@ -633,10 +663,11 @@ class TaskStore:
             ).fetchall()
             for attempt_id, state, command in rows:
                 unsent = command == "not_dispatched" or (command is None and state == "claimed")
+                ended = ("cancelled", "restarted_unsent") if unsent else ("unknown", "restarted")
                 connection.execute(
-                    "UPDATE task_attempts SET state='done',outcome=?,reason='restarted',"
-                    "finished_at=? WHERE attempt_id=? AND state<>'done'",
-                    ("cancelled" if unsent else "unknown", now, attempt_id),
+                    "UPDATE task_attempts SET state='done',outcome=?,reason=?,finished_at=? "
+                    "WHERE attempt_id=? AND state<>'done'",
+                    (*ended, now, attempt_id),
                 )
         return len(rows)
 
@@ -673,7 +704,8 @@ class TaskStore:
         """Each routine's newest run and its newest run with an attempt (a newer skip, such as
         an overlap recorded while a run goes on, does not hide that run's end), plus its open
         attempts, newest first (`active_runs`); each carries its claim time and the revision it
-        runs. `active_run` is `active_runs[0]`, the same object, or None."""
+        runs. `active_run` is `active_runs[0]`, the same object, or None. `last_batch` is every
+        run of `last_attempt`'s slot (`_batch`)."""
         newest = (
             "row_number() OVER (PARTITION BY routine_id "
             "ORDER BY COALESCE(scheduled_for,recorded_at) DESC,occurrence_id DESC) AS n"
@@ -696,22 +728,63 @@ class TaskStore:
                 "WHERE t.state<>'done' "
                 "ORDER BY t.created_at DESC,t.attempt_id DESC"
             ).fetchall()
+            width = len(_OCCURRENCE_FIELDS) + len(_ATTEMPT_FIELDS)
+            last_attempts = {
+                row[0]: None if row[1 + width] is None else _run(row[1 + width :]) for row in rows
+            }
+            batches = {
+                routine_id: self._batch(connection, routine_id, last)
+                for routine_id, last in last_attempts.items()
+            }
         active_runs: dict[str, list[dict[str, Any]]] = {}
         for routine_id, *fields in open_attempts:
             active_runs.setdefault(routine_id, []).append(
                 dict(zip(_ACTIVE_FIELDS, fields, strict=True))
             )
-        width = len(_OCCURRENCE_FIELDS) + len(_ATTEMPT_FIELDS)
         result: dict[str, dict[str, Any]] = {}
         for row in rows:
             runs = active_runs.get(row[0], [])
             result[row[0]] = {
                 "last_run": _run(row[1 : 1 + width]),
-                "last_attempt": None if row[1 + width] is None else _run(row[1 + width :]),
+                "last_attempt": last_attempts[row[0]],
+                "last_batch": batches[row[0]],
                 "active_runs": runs,
                 "active_run": runs[0] if runs else None,
             }
         return result
+
+    def _batch(
+        self, connection: sqlite3.Connection, routine_id: str, last: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        """The runs with an attempt of the slot minute `last` belongs to, newest first and at
+        most `MAX_ACTIVE`: a card routine's slot starts one per waiting card, each stamped a
+        millisecond after the one before. One Decision start has no slot and stamps all its runs
+        with one time."""
+        if last is None:
+            return []
+        slot = last["scheduled_for"]
+        if slot is None:
+            which = "o.scheduled_for IS NULL AND o.kind=? AND o.recorded_at=?"
+            values = (last["kind"], last["recorded_at"])
+        else:
+            which = "o.scheduled_for BETWEEN ? AND ?"
+            values = (slot[: len("2026-01-01T09:00")], slot)
+        rows = connection.execute(
+            f"SELECT {_RUN_COLUMNS} FROM routine_occurrences o "
+            "JOIN task_attempts a ON a.origin_id=o.occurrence_id "
+            f"WHERE o.routine_id=? AND {which} "
+            "ORDER BY COALESCE(o.scheduled_for,o.recorded_at) DESC,o.occurrence_id DESC LIMIT ?",
+            (routine_id, *values, MAX_ACTIVE),
+        ).fetchall()
+        return [_run(row) for row in rows]
+
+    def ended(self, attempt_id: str) -> bool:
+        """Whether an attempt is over. One no longer in the history is."""
+        with self.store._connection() as connection:
+            row = connection.execute(
+                "SELECT state FROM task_attempts WHERE attempt_id=?", (attempt_id,)
+            ).fetchone()
+        return row is None or row[0] == "done"
 
 
 _OCCURRENCE_FIELDS = (
@@ -798,6 +871,7 @@ class TaskRunner:
         self._stop_requested: set[str] = set()
         self._watch: Callable[[], None] | None = None
         self._closing = False
+        self._closed = asyncio.Event()  # wakes a run that waits to save its end
 
     @property
     def available(self) -> bool:
@@ -930,6 +1004,18 @@ class TaskRunner:
             if seen.open_cards
         )
 
+    def stop_waiting(self, session_id: str) -> bool:
+        """Stop the run of `session_id` if it only waits for the agents it started, which leaves
+        no turn to interrupt: it ends as a stopped turn does, and its close ends the agents."""
+        for task, attempt in self._attempts.items():
+            seen = self._runs[task]
+            if attempt.session_id == session_id and seen.waiting:
+                seen.turn = "cancelled"
+                seen.ended.set()
+                seen.progress.set()
+                return True
+        return False
+
     async def reconcile(self) -> int:
         now = stamp(self.clock.wall())
         return await storage_call(lambda: self.store.reconcile(now))
@@ -945,6 +1031,7 @@ class TaskRunner:
                 cancelled = True  # still join an earlier claim before closing admission
         try:
             self._closing = True
+            self._closed.set()
             runs = list(self._runs)
         finally:
             self._admission_lock.release()
@@ -968,6 +1055,21 @@ class TaskRunner:
                     cancelled = True
         if cancelled:
             raise asyncio.CancelledError
+
+    async def _save_end(self, write: Callable[[], bool]) -> bool:
+        """`write` until the store takes it. A run whose end was lost would count as running until
+        the next launch, and its routine would skip every time until then."""
+        delay = 1.0
+        while True:
+            try:
+                return await storage_call(write)
+            except StateError:
+                if self._closing:
+                    raise  # the next launch's reconcile ends the row
+            if delay == 1.0:
+                logger.warning("routine end not saved yet, trying again")
+            await self.clock.wait(self._closed, delay)
+            delay = min(delay * 2, 60.0)
 
     async def _run(
         self, attempt: Attempt, seen: Observation, start_allowed: asyncio.Future[bool] | None = None
@@ -1161,7 +1263,8 @@ class TaskRunner:
             actor = self.manager.get(session_id)
             if actor is None:
                 return "failed", "internal"
-            progress = asyncio.Event()
+            progress = seen.progress
+            seen.live = lambda: actor.live
             command_settled = asyncio.Event()
             stop_at_draft = document.get("on_confirmation") == "stop"
 
@@ -1357,6 +1460,7 @@ class TaskRunner:
                 elif snapshot.finished == "unknown":
                     await mark_running()
                     await clear_draft()
+                    snapshot.turn = None  # a turn that left agents working is no end
                     mapped = await settled_outcome(snapshot, closing=True)
                     ended = mapped or ("unknown", "internal")
                 else:
@@ -1375,7 +1479,7 @@ class TaskRunner:
                 tested = (attempt.routine_id, attempt.revision)
             now = stamp(self.clock.wall())
             # Outside the recovery handler: cancellation joins this one write, then propagates.
-            changed = await storage_call(
+            changed = await self._save_end(
                 lambda: self.store.finish(
                     attempt_id, *ended, now, native_version=final_seen.native_version, tested=tested
                 )

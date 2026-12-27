@@ -1,6 +1,7 @@
-/** Settings › Vault's "Claude account per vault" selects: shown only while this launch runs an
- * extra account, one per registered vault (a project's own pick is on its page in Projects),
- * writing `workspace:<id>` into the picks map and removing it again for Default. */
+/** Settings › Vault's "Claude account per vault" selects: shown while this launch runs an extra
+ * account or a vault's pick names one that is gone, one per registered vault (a project's own
+ * pick is on its page in Projects), writing `workspace:<id>` into the picks map and removing it
+ * again for Default. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Capabilities, SettingsView } from "../../clients/app/shellApi";
@@ -100,6 +101,26 @@ test("a vault's pick is written under its workspace id, and Default removes it",
     fireEvent.change(notes, { target: { value: "default" } });
   });
   expect(patch).toHaveBeenLastCalledWith({ [PICKS_KEY]: JSON.stringify({ "bot:x": WORK }) });
+});
+
+test("no extra account this launch: only a vault whose pick is gone keeps its select", async () => {
+  const picks = { [`workspace:${VAULT_ID}`]: GONE, [`workspace:${CODE_ID}`]: GONE };
+  const { patch } = renderPage(capabilitiesFixture(), withPicks(picks));
+  expect(screen.getByRole("heading", { name: "Claude account per vault" })).toBeTruthy();
+  const select = screen.getByRole("combobox") as HTMLSelectElement;
+  expect(select).toBe(screen.getByRole("combobox", { name: "Notes" }));
+  expect(select.selectedOptions[0]?.text).toBe("An account that is no longer set up");
+  await act(async () => {
+    fireEvent.change(select, { target: { value: "default" } });
+  });
+  expect(patch).toHaveBeenLastCalledWith({
+    [PICKS_KEY]: JSON.stringify({ [`workspace:${CODE_ID}`]: GONE }),
+  });
+});
+
+test("a gone pick of a project alone shows no account section for the vaults", () => {
+  renderPage(capabilitiesFixture(), withPicks({ [`workspace:${CODE_ID}`]: GONE }));
+  expect(screen.queryByText("Claude account per vault")).toBeNull();
 });
 
 test("one select per vault and none for a project", () => {

@@ -1,3 +1,4 @@
+import type { Key } from "../../i18n";
 import { folderListing } from "../../state/folderListing";
 import type { VaultApi, VaultMetadataBatch } from "../../state/vaultApi";
 import { fallbackTitle } from "../../state/vaultOverviewStats";
@@ -18,6 +19,16 @@ export type BotMemoryDetails =
   | "notRead"
   | null;
 
+export const DETAIL_KEYS: Record<Exclude<BotMemoryDetails, null>, Key> = {
+  absent: "bots.memory.metadata.absent",
+  unsupported: "bots.memory.metadata.unsupported",
+  truncated: "bots.memory.metadata.truncated",
+  changed: "bots.memory.metadata.changed",
+  unreadable: "bots.memory.metadata.unreadable",
+  unknown: "bots.memory.metadata.unknown",
+  notRead: "bots.memory.metadata.notRead",
+};
+
 export interface BotMemoryRow {
   ref: string;
   title: string;
@@ -28,7 +39,6 @@ export interface BotMemoryRow {
 export interface BotMemoryListing {
   rows: BotMemoryRow[];
   partial: boolean;
-  partialReasons: string[];
   omitted: number;
   metadataPartial: boolean;
   /** The app-kept area's absolute path from the reader; null in vault mode or when not valid. */
@@ -157,7 +167,7 @@ export async function listBotMemory(
         const row = rows[index];
         if (!row) continue;
         const title = item.display_metadata?.display_title;
-        row.title = title ?? legacyTitle(row.title) ?? fallbackTitle(row.ref);
+        row.title = title ?? row.title;
         row.details = item.state === "ready" ? null : item.state;
       }
     } else {
@@ -169,7 +179,6 @@ export async function listBotMemory(
   return {
     rows,
     partial: listing.partial,
-    partialReasons: listing.partial_reasons,
     omitted: listing.omitted,
     metadataPartial,
     folder: kept === "app" && validFolder(raw.folder) ? raw.folder : null,

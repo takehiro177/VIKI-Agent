@@ -163,7 +163,7 @@ async def test_an_automatic_plain_start_needs_the_vault_switch(
         monkeypatch.setattr(copies.launch.settings, "read", unreadable)
     else:
         line.line = line.wired(settings=None)
-        line.line.bind_hold(lambda: False, lambda: 0)
+        line.line.bind_hold(lambda *_: False, lambda: 0)
     assert await line.checked(auto=True) == "auto_vault_off"
     before = line.state()
     assert await line.refused(auto=True) == "auto_vault_off"
@@ -318,7 +318,7 @@ async def test_a_failed_automatic_plain_start_leaves_no_run(
     plain(line)
     approve(line)
     vault(line)
-    monkeypatch.setattr(line.line, "_still_admitted", lambda admitted: False)
+    monkeypatch.setattr(line.line, "_still_admitted", lambda *_: False)
     assert await line.refused(auto=True) == "auto_held"
     assert line.runs() == [] and nothing_made(line)
     assert line.line.auto_cards() == frozenset()

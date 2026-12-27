@@ -46,10 +46,12 @@ The user's own mission start passes `by_owner`, so a grant of "ask" lets it thro
 open item.
 
 The page's and the missions block's `missions.hold` is the plan brake's (`plan_brake.plan_hold`)
-over the newest plan reading the `plan_reading` port answers, read in a worker thread; before this
-launch's first reading it holds with no end, as VIKI's own starts are held then. It only names the
-hold, and the user's own mission start runs while it holds. That start needs a vault whose live
-policy allows its work (`detectors.POLICY_WORK`), as the user's other starts read it.
+over the newest plan reading of the vault's Claude account (the `plan_reading` port), read in a
+worker thread; before that account's first reading this launch it holds with no end, as VIKI's own
+starts are held then. A start in a project, or a Bot's, can run on another account, whose hold its
+own item names. It only names the hold, and the user's own mission start runs while it holds. That
+start needs a vault whose live policy allows its work (`detectors.POLICY_WORK`), as the user's other
+starts read it.
 
 Stop all (`stop_missions`) tells the engine first (`engine.note_stop_all`), so a cycle in flight
 starts nothing more, then, with an `ideas` port (`IdeaRunsPort`), stops the idea run in flight
@@ -872,7 +874,7 @@ class DecisionLoopService:
             scope=scope,
             settings=settings,
             items=self._open_items(scope, chat_only),
-            key_saved=self._keys.saved(),
+            key_saved=self._keys.status() != "missing",
             parts=parts,
             calls=self._agenda.calls(scope),
             spent_micro_usd=self._store.spent_on(day),
@@ -922,10 +924,10 @@ class DecisionLoopService:
         return wire.saved_actions_view(rows, now=local, muted=muted, paused=paused, shadow=shadow)
 
     def _hold(self, settings: DecisionSettings, local: datetime) -> Hold | None:
-        """The plan brake's hold on VIKI's own starts: with no reading yet this launch, one with
-        no end, since VIKI cannot tell how much of the plan is left until a reading comes."""
-        reading = self._plan_reading()
-        return Hold(None) if reading is None else plan_hold(reading, settings.plan_brake, local)
+        """The plan brake's hold on VIKI's own starts in the vault: with no reading yet this launch,
+        one with no end, since VIKI cannot tell how much of the plan is left until a reading
+        comes."""
+        return plan_hold(self._plan_reading(None, None), settings.plan_brake, local)
 
     def _learning(self, scope: str, settings: DecisionSettings) -> dict[str, Any]:
         """The page's learning block: the scope's rows since its last Reset (`learn_since`)
@@ -1095,19 +1097,20 @@ class DecisionLoopService:
                 (n for n, family in own.items() if name == "try_again" and candidate in family),
                 "second_looks",
             )
-            held = self._store.get_json(scope, held_name)
-            try:
+
+            def restarted(held: object) -> object:
                 if held_name != "second_looks":
-                    value = second_looks.restarted(
+                    return second_looks.restarted(
                         held, look=candidate, now=now, looks=own[held_name], kinds=()
                     )
-                elif name == "try_again":
-                    value = second_looks.restarted(held, look=candidate, now=now)
-                else:
-                    value = second_looks.restarted(held, kind=candidate, now=now)
+                if name == "try_again":
+                    return second_looks.restarted(held, look=candidate, now=now)
+                return second_looks.restarted(held, kind=candidate, now=now)
+
+            try:
+                self._store.update_json(scope, held_name, restarted, now)
             except ValueError:
                 raise DecisionLoopError("invalid_request") from None
-            self._store.set_json(scope, held_name, value, now)
         else:
             raise DecisionLoopError("invalid_request")
 

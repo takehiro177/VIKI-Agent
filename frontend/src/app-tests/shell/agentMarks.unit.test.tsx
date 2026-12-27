@@ -37,6 +37,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     mount(): void {}
     unmount(): void {}
     focus(): void {}
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -291,7 +292,12 @@ async function withTerminals() {
     start: async () => ({ code: "unavailable" }),
     close: () => true,
   };
-  const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+  const streams: TerminalStreams = {
+    attach: () => () => {},
+    input: () => {},
+    resize: () => {},
+    claim: () => {},
+  };
   let layout = openTerminal(openTab(singlePane(), PLAIN), X);
   if (layout) layout = openTerminal(layout, Y);
   if (!layout) throw new Error("no room for the terminal tabs");

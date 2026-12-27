@@ -411,6 +411,7 @@ export function SessionList({
           <button
             type="button"
             className="lbl sess-other"
+            aria-expanded={showOther}
             onClick={() => setShowOther((shown) => !shown)}
           >
             {`Other (${other.length})`}

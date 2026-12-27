@@ -416,7 +416,8 @@ def test_edit_rebases_onto_a_changed_skill(harness: Harness, clock: list[int]) -
     item = harness.create()
     act(harness, item, "approve")
     current = harness.install(skill(body="Steps written elsewhere"))
-    assert harness.states() == {NAME: ("stale", True)}
+    # Answered already: it waits for no one, and can still be edited.
+    assert harness.states() == {NAME: ("stale", False)}
     clock[0] = LATER
 
     edited = act(harness, item, "edit", text=EDITED)

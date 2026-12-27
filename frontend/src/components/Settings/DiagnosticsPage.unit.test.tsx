@@ -547,3 +547,16 @@ test("every rendered button carries the shared btn class and a variant, or is a 
       }),
   ).toBe(true);
 });
+
+test("one waiting approval needs attention, in the singular", () => {
+  render(
+    <DiagnosticsPage
+      api={null}
+      snapshot={snapshotFixture()}
+      onNavigate={vi.fn()}
+      approvalsRead={{ status: "ready", readAt: null, workspaceId: null, attention: 1 }}
+    />,
+  );
+  const section = document.querySelector('[aria-labelledby="approvals-read-title"]');
+  expect(section?.textContent).toContain("1 needs attention");
+});

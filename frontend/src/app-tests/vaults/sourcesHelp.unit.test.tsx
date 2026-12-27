@@ -233,26 +233,33 @@ test("a finished reply with a successful vault Read shows its source chip", asyn
   expect(screen.queryByText("No vault sources")).toBeNull();
 });
 
-test("a finished reply with no vault note read shows the No vault sources badge", async () => {
-  const { socket } = await openChat();
-  await act(async () => {
-    socket.receive(frame(1, "turn.started", { turn_id: "t2" }));
-    socket.receive(frame(2, "text.done", { block_id: "txt1", text: "hi there" }));
-    socket.receive(
-      frame(3, "turn.done", {
-        status: "success",
-        usage: USAGE,
-        context_percent: null,
-        duration_ms: 1,
-      }),
-    );
-  });
+test.each([
+  ["Claude Code", undefined, true],
+  ["Codex, whose reads are not reported", "codex", false],
+] as const)(
+  "a finished %s reply with no vault note read: the No vault sources badge",
+  async (_agent, provider, shown) => {
+    const { socket } = await openChat(provider ? { provider } : {});
+    await act(async () => {
+      socket.receive(frame(1, "turn.started", { turn_id: "t2" }));
+      socket.receive(frame(2, "text.done", { block_id: "txt1", text: "hi there" }));
+      socket.receive(
+        frame(3, "turn.done", {
+          status: "success",
+          usage: USAGE,
+          context_percent: null,
+          duration_ms: 1,
+        }),
+      );
+    });
 
-  await waitFor(() => {
-    screen.getByText("No vault sources");
-  });
-  expect(screen.queryByRole("button", { name: /^Read note / })).toBeNull();
-});
+    await waitFor(() => {
+      screen.getByText("hi there", { selector: "p" });
+    });
+    expect(screen.queryByText("No vault sources") !== null).toBe(shown);
+    expect(screen.queryByRole("button", { name: /^Read note / })).toBeNull();
+  },
+);
 
 test("an ordinary vault on a Windows shell opens a prefilled Vault editor from Save as note, even under StrictMode", async () => {
   const { shell, workspace } = workspaceShell({ root_physical_id: "12:34" });
@@ -423,7 +430,7 @@ test("a protected vault's Save as note drops a chat draft instead of the Vault e
   );
 });
 
-test("Ask VIKI's cancelled leave keeps the other view's edit, and still drops the asked text as a new draft", async () => {
+test("Ask VIKI's cancelled leave keeps Help open and makes no draft", async () => {
   await openChat();
 
   // Settings, not Vault: the Vault's own `canLeave` refuses to leave while any dialog (Help
@@ -441,12 +448,15 @@ test("Ask VIKI's cancelled leave keeps the other view's edit, and still drops th
   fireEvent.click(screen.getByRole("button", { name: "Ask VIKI" }));
 
   expect(confirm).toHaveBeenCalledTimes(1);
-  // The cancelled leave kept the Settings view up, not the "no room for a draft" refusal.
-  expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Help" })).toBeTruthy();
   expect(
     screen.queryByText("This window has no room for another draft. Close one, then try again."),
   ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close help" }));
+  expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
 });
 
 /** The Vault view with the Help dialog open over it: `canLeave` refuses to leave while any

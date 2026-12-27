@@ -163,6 +163,27 @@ describe("NewTerminalMenu", () => {
     expect(names()).toContain("Codex");
   });
 
+  test("no answer says the agents could not be read, and keeps a list read before", async () => {
+    const agents = vi.fn<NewTerminalMenuProps["terminals"]["agents"]>().mockResolvedValue(null);
+    show({ terminals: { agents }, initial: { place: null, program: "codex" } });
+    const close = async () => {
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      await settle();
+    };
+    await openMenu();
+    expect(screen.queryByText("Looking for installed agents…")).toBeNull();
+    expect(screen.getByText(/The installed agents could not be read/)).toBeTruthy();
+    await close();
+    agents.mockResolvedValueOnce([agent()]);
+    await openMenu();
+    expect(names()).toContain("Codex");
+    await close();
+    await openMenu();
+    expect(names()).toContain("Codex");
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Codex" }));
+  });
+
   test("choosing a program sends it with the place Run in shows, and closes the menu", async () => {
     const { props } = show(
       { initial: { place: { workspaceId: B, worktreeId: null }, program: null } },

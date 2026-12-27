@@ -51,6 +51,7 @@ const folder = (over: Partial<WorkspaceJson> = {}) =>
     policy_revision: 3,
     root: "C:/code/viki-agent",
     root_available: true,
+    root_physical_id: "1:2",
     ...over,
   }) as WorkspaceJson;
 
@@ -67,7 +68,8 @@ const group = (over: Partial<ProjectGroup> = {}): ProjectGroup => ({
 });
 
 const tools = () => ({
-  openNewWorktree: vi.fn(),
+  openNewWorktree: vi.fn(() => true),
+  dismiss: vi.fn(),
   select: vi.fn(),
   close: vi.fn(),
   retry: vi.fn(),
@@ -108,18 +110,27 @@ type Seen = Record<
 const last = (list: Record<string, unknown>[]) => list[list.length - 1] as Seen;
 
 describe("ProjectPage header", () => {
-  test("names the project, its trust, its folder and the main branch", () => {
-    render(<ProjectPage {...props({ mainBranch: "main" })} />);
+  test("names the project, its trust and its folder", () => {
+    render(<ProjectPage {...props()} />);
     expect(screen.getByRole("heading", { name: "viki-agent" })).toBeTruthy();
     expect(screen.getByText("Trusted")).toBeTruthy();
     expect(screen.getByText("C:/code/viki-agent")).toBeTruthy();
-    expect(screen.getByText("main checkout on main")).toBeTruthy();
   });
 
-  test("an untrusted project says so, and no branch line shows when unknown", () => {
-    render(<ProjectPage {...props({ folder: folder({ policy: "protected" }) })} />);
+  test("an untrusted project says so", () => {
+    render(<ProjectPage {...props({ folder: folder({ policy: "existing_readonly" }) })} />);
     expect(screen.getByText("Not trusted")).toBeTruthy();
-    expect(screen.queryByText(/main checkout on/)).toBeNull();
+  });
+
+  test.each([
+    ["an untrusted project", { policy: "existing_readonly" }, "Not trusted"],
+    ["a protected project", { policy: "protected" }, "Protected"],
+    ["a project whose folder is gone", { root_available: false }, "Folder not found"],
+  ] as const)("New worktree is off for %s and says why", (_name, over, why) => {
+    render(<ProjectPage {...props({ folder: folder(over) })} />);
+    const button = screen.getByRole("button", { name: "New worktree" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe(why);
   });
 
   test("New worktree starts for this project", () => {
@@ -135,6 +146,7 @@ describe("ProjectPage tabs", () => {
     render(<ProjectPage {...props()} />);
     const names = screen.getAllByRole("tab").map((tab) => tab.textContent);
     expect(names).toEqual(["Worktrees", "Files", "Issues", "Settings"]);
+    expect(screen.getByRole("tablist", { name: "Project sections" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Worktrees" }).getAttribute("aria-selected")).toBe(
       "true",
     );
@@ -178,11 +190,8 @@ describe("ProjectPage tabs", () => {
     expect(screen.getByText("sidebar-inner")).toBeTruthy();
     expect(screen.getByText("quick-inner")).toBeTruthy();
     const sidebar = last(seen.sidebar);
-    expect(sidebar.folders).toEqual([p.folder]);
-    expect(sidebar.activeId).toBe(W);
+    expect(sidebar.folder).toBe(p.folder);
     expect(sidebar.onOpen).toBe(p.onOpenFile);
-    sidebar.onOpenProjects();
-    expect(p.tools.close).toHaveBeenCalled();
     const quick = last(seen.quick);
     expect(quick.workspaceId).toBe(W);
     expect(quick.enabled).toBe(true);
@@ -223,6 +232,10 @@ describe("ProjectPage issues", () => {
       firstMessage: "the draft",
     });
     expect(p.onStartSession).not.toHaveBeenCalled();
+    vi.mocked(p.tools.openNewWorktree).mockReturnValue(false);
+    expect(await issues.onStartSession({ workspace_id: W, worktree_id: null }, "x", 42)).toBe(
+      "form_open",
+    );
   });
 
   test("without an issues client there is no Issues tab", () => {

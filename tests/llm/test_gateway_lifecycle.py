@@ -18,7 +18,7 @@ from tests.llm.test_connections import FORM
 from tests.llm.test_gateway import connection, sse
 from viki_agent.llm import gateway as gateway_module
 from viki_agent.llm.connections import ConnectionError, parse_connection
-from viki_agent.llm.gateway import MAX_BODY, Gateway, _events, read_body
+from viki_agent.llm.gateway import MAX_BODY, SILENCE_S, Gateway, _events, read_body
 from viki_agent.llm.protocols import event
 
 
@@ -354,6 +354,15 @@ async def test_body_allows_twenty_mib_attachment_and_rejects_one_byte_over_limit
         await read(b" " * (MAX_BODY + 1))
 
 
+async def test_discovery_lists_every_model_of_a_large_catalogue() -> None:
+    names = [f"maker/model-{index}" for index in range(600)]
+    rows = [{"id": name, "description": "x" * 2_000} for name in names]
+    gateway = Gateway(
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json={"data": rows}))
+    )
+    assert await gateway.models(connection()) == names
+
+
 async def test_discovery_rejects_models_that_cannot_be_saved() -> None:
     invalid = ["viki-llm/reserved", "bad\x7f", "\u3042" * 400, "\ud800"]
     gateway = Gateway(
@@ -403,3 +412,91 @@ async def test_model_control_boundary_preserves_valid_opaque_identifiers(suffix:
         )
     )
     assert await gateway.models(connection()) == [model]
+
+
+async def pass_time(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    """Move the running loop's clock on, and let every timer that is now due fire."""
+    loop = asyncio.get_running_loop()
+    before = loop.time
+    monkeypatch.setattr(loop, "time", lambda: before() + seconds)
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+async def test_a_reply_that_keeps_arriving_has_no_time_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Slow(Stream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for chunk in self.chunks:
+                await pass_time(monkeypatch, SILENCE_S - 1)
+                yield chunk
+
+    parts = [sse({"choices": [{"delta": {"content": "word "}}]}) for _ in range(3)]
+    done = sse({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    reply = httpx2.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=Slow([*parts, done])
+    )
+    gateway = Gateway(transport=httpx2.MockTransport(lambda _: reply))
+
+    output = b"".join([part async for part in gateway.generate(connection(), {"messages": []})])
+
+    assert output.count(b"text_delta") == 3 and b"message_stop" in output
+
+
+async def test_the_wait_for_a_free_place_does_not_count_as_silence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    done = sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+    gateway = Gateway(
+        transport=httpx2.MockTransport(
+            lambda _: httpx2.Response(
+                200, headers={"content-type": "text/event-stream"}, content=done
+            )
+        )
+    )
+    for _ in range(8):
+        await gateway._capacity.acquire()
+
+    async def reply() -> bytes:
+        return b"".join([part async for part in gateway.generate(connection(), {"messages": []})])
+
+    waiting = asyncio.create_task(reply())
+    await asyncio.sleep(0)
+    await pass_time(monkeypatch, SILENCE_S + 100)
+    assert not waiting.done()
+    gateway._capacity.release()
+    assert b"message_stop" in await waiting
+
+
+@pytest.mark.parametrize("chunks", [0, 1])  # silent from the start, or in the middle of a reply
+async def test_a_silent_endpoint_ends_the_request_and_says_so(chunks: int) -> None:
+    class Silent(Stream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for chunk in self.chunks:
+                yield chunk
+            raise httpx2.ReadTimeout("")
+
+    limits: list[object] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        limits.append(request.extensions["timeout"]["read"])
+        part = sse({"choices": [{"delta": {"content": "word "}}]})
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Silent([part] * chunks)
+        )
+
+    gateway = Gateway(transport=httpx2.MockTransport(respond))
+    runtime = gateway.issue(connection())
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=Starlette(routes=gateway.routes())),
+        base_url="http://test",
+    ) as client:
+        reply = await client.post(
+            f"/api/llm/runtime/{runtime.id}/v1/messages",
+            headers={"authorization": f"Bearer {runtime.token}"},
+            json={"messages": []},
+        )
+
+    assert limits == [SILENCE_S] and runtime.failure_code == "endpoint_silent"
+    assert "The model sent nothing for 5 minutes (endpoint_silent)." in reply.text

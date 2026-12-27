@@ -4,7 +4,7 @@
  * (`tests/workspace_code/test_workspace_api_code.py`'s `test_open_code_folder_returns_201_then_200`).
  */
 import { type ReactNode, useState } from "react";
-import type { OpenVaultResult, ShellApi } from "../../clients/app/shellApi";
+import type { OpenVaultResult, PolicyKind, ShellApi } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
 import { errorText, t, tf } from "../../i18n/t";
@@ -21,20 +21,21 @@ export interface AddFoldersProps {
   /** Awaited once processing finishes: a capabilities+workspaces refresh, same as every other
    * registration action on this page. Documented as never rejecting (its own refreshes do not). */
   onAdded: () => Promise<void>;
-  /** An added row's own Trust… (not-ordinary rows only); the caller decides what trusting means. */
+  /** An added row's next step on the project's Settings tab: Trust…, or Remove from list… for a
+   * project that matched a protected folder. */
   onTrust: (workspaceId: string) => void;
 }
 
 type ResultRow =
-  | { kind: "added"; workspaceId: string; name: string; chip: string; ordinary: boolean }
+  | { kind: "added"; workspaceId: string; name: string; chip: string; policy: PolicyKind }
   | { kind: "already"; name: string }
   | { kind: "refused"; path: string; reason: string };
 
-/** The last "/" or "\\"-separated segment, for a refused row's own name — there is no
+/** The last "/" or "\\"-separated segment, or all of a drive's `D:\\`, for a refused row's own name — there is no
  * `WorkspaceJson` to read one from when the path was never registered. */
 function lastSegment(path: string): string {
   const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return cut === -1 ? path : path.slice(cut + 1);
+  return path.slice(cut + 1) || path;
 }
 
 function toShellError(caught: unknown): ShellApiError {
@@ -42,20 +43,24 @@ function toShellError(caught: unknown): ShellApiError {
 }
 
 /** `result.created` is the 201/200 split. The chip text mirrors the former Workspaces page's own
- * `policyChip` for a code row: every folder this flow opens is `kind: "code"`, so only the
- * trusted/untrusted split actually applies.
- * Treats any non-"ordinary" policy as untrusted; "protected" never reaches a
- * code-kind workspace in practice, so that third policyChip branch is not reproduced here. */
+ * `policyChip` for a code row. The server protects a folder that matches a protected vault or
+ * project, and nothing can trust it then. */
 function successRow(result: OpenVaultResult): ResultRow {
   const { workspace } = result;
   if (!result.created) return { kind: "already", name: workspace.name };
-  const ordinary = workspace.policy === "ordinary";
+  const { policy } = workspace;
   return {
     kind: "added",
     workspaceId: workspace.workspace_id,
     name: workspace.name,
-    chip: t(ordinary ? "workspaces.code.chip.trusted" : "workspaces.code.chip.untrusted"),
-    ordinary,
+    chip: t(
+      policy === "protected"
+        ? "workspaces.policy.protected"
+        : policy === "ordinary"
+          ? "workspaces.code.chip.trusted"
+          : "workspaces.code.chip.untrusted",
+    ),
+    policy,
   };
 }
 
@@ -100,10 +105,15 @@ function resultRow(
       </span>
       <span className="ws-add-row-text">
         {row.name} {tf("workspaces.add.added", { state: row.chip })}
+        {row.policy === "protected" ? <> · {t("projects.why.protected_match")}</> : null}
       </span>
-      {!row.ordinary ? (
+      {row.policy !== "ordinary" ? (
         <button type="button" className="btn alt sm" onClick={() => onTrust(row.workspaceId)}>
-          {t("workspaces.code.trust_open")}
+          {t(
+            row.policy === "protected"
+              ? "workspaces.add.remove_open"
+              : "workspaces.code.trust_open",
+          )}
         </button>
       ) : null}
     </li>

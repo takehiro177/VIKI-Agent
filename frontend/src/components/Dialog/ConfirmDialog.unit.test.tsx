@@ -180,11 +180,14 @@ test("sections describe body and each nonempty list with text nodes", () => {
   expect(dialog.querySelector("second effect")).toBeNull();
 });
 
-test("without sections keeps body markup and no description ids", () => {
-  setup();
+test("the body, and the line that it cannot be undone, describe the dialog", () => {
+  setup({ irreversible: true });
   const dialog = screen.getByRole("alertdialog");
-  expect(dialog.getAttribute("aria-describedby")).toBeNull();
-  expect(dialog.firstElementChild?.outerHTML).toBe("<p>Delete the thing?</p>");
+  const ids = (dialog.getAttribute("aria-describedby") ?? "").split(" ");
+  expect(ids.map((id) => document.getElementById(id)?.textContent)).toEqual([
+    "Delete the thing?",
+    "This can't be undone.",
+  ]);
 });
 
 test("error line carries its own size, not Settings.css's", () => {

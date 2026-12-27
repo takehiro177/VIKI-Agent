@@ -1002,6 +1002,21 @@ test("the tab menu of a thread in the vault lists Rename thread and Remove threa
   expectNoChatSink(sinks);
 });
 
+test("leaving the window asks first while a thread holds unsent text, and only then", async () => {
+  await mount(threadClients("Plan the launch").props);
+  await click(rowByTitle("Plan the launch"));
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(leaving()).toBe(false);
+  fireEvent.change(threadBoxes()[0] as HTMLElement, { target: { value: "not sent yet" } });
+  expect(leaving()).toBe(true);
+  fireEvent.change(threadBoxes()[0] as HTMLElement, { target: { value: "" } });
+  expect(leaving()).toBe(false);
+});
+
 test("after a reload the tab comes back from the stored layout, with its thread paused", async () => {
   seed(onePane(TAB));
   const first = await mount(threadClients("Plan the launch").props);

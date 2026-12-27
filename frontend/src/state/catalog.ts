@@ -1,10 +1,9 @@
 /**
  * Typed catalog observations, and every word the rail and the palette say about them.
  *
- * Why here: `/api/sessions` and `/api/search` now answer with an observation, not a bare list —
- * a listing can be `partial` because a budget stopped it, a search can be `partial`,
- * `superseded` or a typed `error`. Believing such a body blindly is how a failed listing used
- * to read as "no sessions" and a search that scanned 17 of 41 transcripts read as "no matches".
+ * Why here: `/api/sessions` and `/api/search` answer with an observation, not a bare list: either
+ * can be `partial` because a budget stopped it, or a typed `error`. Taken as a bare list, a failed
+ * listing would read as "no sessions" and a search of 17 of 41 transcripts as "no matches".
  *
  * Rules:
  * - observeSessions / observeSearch validate a body the way state/git.ts validates a Git chip:
@@ -64,7 +63,7 @@ const SESSIONS_REASONS: readonly string[] = [
   "read_failed",
   "project_unreadable",
 ];
-const SEARCH_STATES: readonly string[] = ["ready", "partial", "superseded", "error"];
+const SEARCH_STATES: readonly string[] = ["ready", "partial", "error"];
 const SEARCH_REASONS: readonly string[] = [
   "",
   "time_budget",
@@ -72,6 +71,7 @@ const SEARCH_REASONS: readonly string[] = [
   "file_budget",
   "response_budget",
   "listing_partial",
+  "hit_limit",
   "cancelled",
   "read_failed",
   "project_unreadable",
@@ -233,19 +233,19 @@ export function belowSearchFloor(query: string): boolean {
   return normalized.length < (isAscii(normalized) ? 2 : 1);
 }
 
-/** The palette's note for a result it is about to paint, or null when the hits say it all.
- * A `superseded` result is dropped by the palette before this is reached. */
+/** The palette's note for a result it is about to paint, or null when the hits say it all. */
 export function searchNote(result: SearchResult, query: string): string | null {
   if (result.state === "error") return SEARCH_FAILED;
-  if (result.state === "superseded") return null;
   if (result.state === "partial") {
     // `total` counts the sessions the listing managed to list, so "0 of 0 sessions" would print
     // a denominator nobody knows. A partial search with none of them can only have been stopped
     // by that listing: every other reason needs at least one session scanned.
     if (result.total === 0) return "search incomplete · the session list could not be read";
+    if (result.reason === "hit_limit")
+      return `first ${result.hits.length} matches · type more to narrow it down`;
     return result.hits.length > 0
-      ? `partial results · ${result.scanned} of ${result.total} sessions searched`
-      : `no matches in ${result.scanned} of ${result.total} sessions · search incomplete`;
+      ? `partial results · ${result.scanned} of ${result.total} ${result.total === 1 ? "session" : "sessions"} searched`
+      : `no matches in ${result.scanned} of ${result.total} ${result.total === 1 ? "session" : "sessions"} · search incomplete`;
   }
   if (result.hits.length > 0) return null;
   return belowSearchFloor(query) ? "type 2+ characters" : "no matches";

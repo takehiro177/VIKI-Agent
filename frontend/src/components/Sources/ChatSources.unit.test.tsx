@@ -361,7 +361,7 @@ test("a web fetch renders SourceChip", () => {
 test("Sources.css caps .chat-digest's height and scrolls", () => {
   const css = readCss(import.meta.url, "Sources.css");
   const rule = ruleIn(css, ".chat-digest");
-  expect(rule).toContain("max-height: min(320px, 45vh)");
+  expect(rule).toContain("max-height: min(320px, 45vh / var(--font-scale, 1))");
   expect(rule).toContain("overflow-y: auto");
 });
 

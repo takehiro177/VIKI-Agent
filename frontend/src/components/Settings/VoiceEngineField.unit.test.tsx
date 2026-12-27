@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as platformModule from "../../platform";
+import type { ReadAloud } from "../../voice/readAloud";
 import {
   type PackAction,
   type SpeechEngine,
@@ -10,6 +11,7 @@ import {
   type VoicePackServices,
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
+import { PackVoicesField } from "./PackVoicesField";
 import { VoiceEngineField } from "./VoiceEngineField";
 
 vi.mock("../../platform", async (importOriginal) => {
@@ -439,12 +441,12 @@ test.each([
     "The download is paused. It continues where it stopped.",
     ["Resume", "Remove"],
   ],
-  ["network" as const, "The download stopped because the network failed.", ["Resume"]],
-  ["disk_full" as const, "The disk is full. Free up space, then resume.", ["Resume"]],
+  ["network" as const, "The download stopped because the network failed.", ["Resume", "Remove"]],
+  ["disk_full" as const, "The disk is full. Free up space, then resume.", ["Resume", "Remove"]],
   [
     "hash_mismatch" as const,
     "A downloaded file didn't match VIKI's pinned copy, so it was deleted.",
-    ["Try again"],
+    ["Try again", "Remove"],
   ],
   [
     "remove_failed" as const,
@@ -803,4 +805,164 @@ test("the Voicebox option explains itself and opens the releases page", async ()
   expect(screen.getByText("Uses the Voicebox app you install and run yourself.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Get Voicebox" }));
   expect(openUrl).toHaveBeenCalledWith(VOICEBOX_RELEASES_URL);
+});
+
+test("a confirmed Remove says so at once, and a refused one shows the pack again", async () => {
+  let refuse: (error: unknown) => void = () => {};
+  await renderField(status({ state: "ready" }), {
+    value: "pack",
+    onAct: () =>
+      new Promise<VoicePackStatus>((_resolve, reject) => {
+        refuse = reject;
+      }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.getByText("Removing natural voices…")).toBeTruthy();
+  await act(async () => refuse(new VoicePackError("pack_busy")));
+  expect(screen.getByText("Natural voices are ready.")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("busy with another change");
+});
+
+test.each(["status", "check"])("a failed %s offers Check again, which reads anew", async (step) => {
+  const fake = fakeServices(status({ state: "unchecked" }), () => status({ state: "stopped" }));
+  const failing = step === "status" ? fake.statusFn : fake.actFn;
+  failing.mockRejectedValueOnce(new VoicePackError("unavailable"));
+  render(
+    <VoiceEngineField
+      value="pack"
+      labelId="label"
+      readOnlyNoticeId={null}
+      onChange={() => {}}
+      services={fake.services}
+    />,
+  );
+  await act(async () => {});
+  expect(screen.queryByText("Checking this computer…")).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  });
+  expect(screen.getByText(/Natural voices are installed/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Add the fast voice shows its progress, Cancel and failure on the engine card", async () => {
+  vi.useFakeTimers();
+  let current = status({ state: "ready" });
+  const api: VoicePackApi = {
+    status: vi.fn(async () => current),
+    act: vi.fn(async () => {
+      current = status({
+        state: "installing",
+        progress: { step: "model", done: 100_000_000, total: 350_000_000 },
+      });
+      return current;
+    }),
+    openSpeechSettings: vi.fn(async () => {}),
+  };
+  const services = { api, openUrl: vi.fn() };
+  const controller = {
+    subscribe: () => () => {},
+    voices: (() => {
+      const none: never[] = [];
+      return () => none;
+    })(),
+    loadVoices: async () => {},
+  } as unknown as ReadAloud;
+  render(
+    <>
+      <VoiceEngineField
+        value="pack"
+        labelId="engine"
+        readOnlyNoticeId={null}
+        onChange={vi.fn()}
+        services={services}
+      />
+      <PackVoicesField
+        value="{}"
+        systemVoices="{}"
+        labelId="voices"
+        readOnlyNoticeId={null}
+        engine="pack"
+        onChange={vi.fn()}
+        controller={controller}
+        services={services}
+      />
+    </>,
+  );
+  await act(async () => {});
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add the fast voice" }));
+  });
+  expect(screen.getByRole("progressbar")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.queryByText("Natural voices are ready.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add the fast voice" })).toBeNull();
+
+  current = status({ state: "install_failed", error: "network" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(screen.getByText("The download stopped because the network failed.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+});
+
+test("freed disk space turns Install on without leaving the page", async () => {
+  vi.useFakeTimers();
+  let current = status({ state: "not_installed", freeBytes: 1_000_000_000 });
+  const api: VoicePackApi = {
+    status: vi.fn(async () => current),
+    act: vi.fn(async () => current),
+    openSpeechSettings: vi.fn(async () => {}),
+  };
+  render(
+    <VoiceEngineField
+      value="system"
+      labelId="label"
+      readOnlyNoticeId={null}
+      onChange={vi.fn()}
+      services={{ api, openUrl: vi.fn() }}
+    />,
+  );
+  await act(async () => {});
+  expect(screen.getByText("Free up space first.")).toBeTruthy();
+
+  current = status({ state: "not_installed" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(screen.queryByText("Free up space first.")).toBeNull();
+});
+
+test("the Remove question stays through an unchanged read and closes once the pack moves", async () => {
+  vi.useFakeTimers();
+  let current = status({ state: "ready" });
+  const api: VoicePackApi = {
+    status: vi.fn(async () => current),
+    act: vi.fn(async () => current),
+    openSpeechSettings: vi.fn(async () => {}),
+  };
+  render(
+    <VoiceEngineField
+      value="pack"
+      labelId="label"
+      readOnlyNoticeId={null}
+      onChange={vi.fn()}
+      services={{ api, openUrl: vi.fn() }}
+    />,
+  );
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(api.status).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
+
+  current = status({ state: "stopped" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();
 });

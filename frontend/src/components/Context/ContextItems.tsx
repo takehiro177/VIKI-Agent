@@ -156,7 +156,7 @@ function Connectors({ report }: { report: ContextReport }): ReactElement {
                 <p>
                   {server.loaded === 0
                     ? "names only; counted in MCP tools (deferred)"
-                    : `${server.tools} tools · ${server.loaded} loaded · ${server.loaded_tokens} tokens`}
+                    : `${server.tools} ${server.tools === 1 ? "tool" : "tools"} · ${server.loaded} loaded · ${server.loaded_tokens} tokens`}
                 </p>
               </li>
             ))}

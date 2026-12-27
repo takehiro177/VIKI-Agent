@@ -82,8 +82,9 @@ export function SkillProposalActions({
             className="mono"
             rows={18}
             spellCheck={false}
-            readOnly={busy}
             value={draft}
+            // What is typed during a save would be lost when the saved text lands.
+            readOnly={busy}
             onChange={(event) => setDraft(event.target.value)}
           />
         </label>
@@ -126,8 +127,8 @@ export function SkillProposalActions({
             type="button"
             className="btn alt sm"
             onClick={() => {
-              const trimmed = reason.trim();
-              onReject(trimmed === "" ? null : trimmed);
+              // The server refuses a tab or a line break, which a pasted reason may hold.
+              onReject(reason.trim().replace(/\s+/g, " ") || null);
             }}
           >
             Reject

@@ -17,14 +17,16 @@ import {
   FEEDBACK_HELD,
   FEEDBACK_SHOWN,
   ITEM_STATES,
+  isActionName,
   OUTCOMES,
   TOPICS,
 } from "../../../clients/decisionLoop/types";
-import { t, tf } from "../../../i18n/t";
+import { t, tf, tn } from "../../../i18n/t";
+import { unanswered } from "../../Decisions/approvalExecutor";
 import { ConfirmDialog, type ConfirmSection } from "../../Dialog/ConfirmDialog";
 import { Loading } from "../../Loading/Loading";
-import { Choice } from "../DecisionRow";
-import { formatMoney, formatNumber, localClock, REASON_LABELS } from "../wording";
+import { Choice, SavingButton } from "../DecisionRow";
+import { formatMoney, formatNumber, localClock, modelFailure, REASON_LABELS } from "../wording";
 import { localDate, topicLabel } from "./DataParts";
 import "./DataRecords.css";
 
@@ -34,6 +36,8 @@ type Props = {
   kind: DataKind;
   onKind: (kind: DataKind) => void;
   topic: string | null;
+  /** The topics the summary counts; the action names among them join the topic filter. */
+  topics?: readonly string[];
   onTopic: (topic: string | null) => void;
   writable: boolean;
   onDeleted: () => void;
@@ -131,7 +135,11 @@ function Evidence({ items }: { items: DataRecordView["evidence"] }) {
 function Details({ detail }: { detail: Detail }) {
   const lines: { label: string; value: string | number | null | undefined }[] = [];
   if ("call_id" in detail) {
-    lines.push({ label: t("decision_page.data.detail.version"), value: detail.version });
+    // A failed call may name no version: the server answers one with the reply.
+    if (detail.version)
+      lines.push({ label: t("decision_page.data.detail.version"), value: detail.version });
+    if (detail.outcome === "failed")
+      lines.push({ label: modelFailure(detail.failure), value: null });
     if (detail.outcome === "answered") {
       for (const question of detail.questions)
         lines.push({ label: question.label, value: question.answer });
@@ -166,7 +174,10 @@ function Details({ detail }: { detail: Detail }) {
           .join(" · "),
       },
     );
-    lines.push({ label: tf("decision_page.data.detail.shown", { n: detail.shown }), value: null });
+    lines.push({
+      label: tn("decision_page.data.detail.shown", detail.shown, { n: detail.shown }),
+      value: null,
+    });
     if (detail.opened_at)
       lines.push({
         label: t("decision_page.data.detail.opened"),
@@ -228,6 +239,7 @@ export function DataRecords({
   kind,
   onKind,
   topic,
+  topics = [],
   onTopic,
   writable,
   onDeleted,
@@ -407,6 +419,12 @@ export function DataRecords({
     setSelected(removing ? selected.filter((item) => item !== id) : [...selected, id]);
   }
 
+  // The chosen topic stays an option even once a delete took its last record off the summary.
+  const topicOptions = new Set([
+    ...(kind === "decisions" ? TOPICS : CANDIDATES),
+    ...topics.filter(isActionName),
+    ...(topic === null ? [] : [topic]),
+  ]);
   const filtered =
     query.topic !== null ||
     query.shown !== null ||
@@ -455,18 +473,23 @@ export function DataRecords({
         [
           result.deleted && tf("decision_page.data.deleted", { n: result.deleted }),
           result.kept && tf("decision_page.data.deleted.kept", { n: result.kept }),
-          gone && tf("decision_page.data.deleted.gone", { n: gone }),
+          gone && tn("decision_page.data.deleted.gone", gone, { n: gone }),
         ]
           .filter(Boolean)
-          .join(" "),
+          .join(" ") || tf("decision_page.data.deleted", { n: 0 }),
       );
       setPendingDelete(null);
       setSelected([]);
       setSelectionLimit(false);
       onDeleted();
     } catch (error) {
+      if (unanswered(error)) onDeleted();
       setDeleteError(
-        isBusy(error) ? t("decision_page.data.busy") : t("decision_page.data.delete.failed"),
+        isBusy(error)
+          ? t("decision_page.data.busy")
+          : unanswered(error)
+            ? t("decision_page.data.delete.unanswered")
+            : t("decision_page.data.delete.failed"),
       );
     } finally {
       // The delete may have reached the server even if its answer was lost.
@@ -475,8 +498,6 @@ export function DataRecords({
     }
   }
 
-  const topics: readonly string[] = kind === "decisions" ? TOPICS : CANDIDATES;
-  const options = topic && !topics.includes(topic) ? [...topics, topic] : topics;
   const confirmedTopic = pendingDelete?.query.topic;
   const sections: readonly ConfirmSection[] | undefined = pendingDelete
     ? [
@@ -515,7 +536,10 @@ export function DataRecords({
               : t(`decision_page.data.kind.${value}.name`),
         }))}
         value={kind}
-        onChange={onKind}
+        onChange={(next) => {
+          setDeletedLine("");
+          onKind(next);
+        }}
       />
       <div className="dloop-data-filters">
         {kind !== "calls" ? (
@@ -525,10 +549,7 @@ export function DataRecords({
             onChange={(value) => onTopic(value || null)}
             options={[
               { value: "", label: t("decision_page.data.topic.any") },
-              ...options.map((value) => ({
-                value,
-                label: topicLabel(value),
-              })),
+              ...[...topicOptions].map((value) => ({ value, label: topicLabel(value) })),
             ]}
           />
         ) : null}
@@ -618,13 +639,13 @@ export function DataRecords({
           {view.total === 0
             ? t("decision_page.data.results.none")
             : kind === "calls"
-              ? tf("decision_page.data.results.calls", { total: view.total })
+              ? tn("decision_page.data.results.calls", view.total, { total: view.total })
               : kind === "decisions"
-                ? tf("decision_page.data.results.decisions", {
+                ? tn("decision_page.data.results.decisions", view.total, {
                     total: view.total,
                     deletable: view.deletable,
                   })
-                : tf("decision_page.data.results.suggestions", {
+                : tn("decision_page.data.results.suggestions", view.total, {
                     total: view.total,
                     deletable: view.deletable,
                   })}
@@ -698,9 +719,13 @@ export function DataRecords({
                           `decision_page.data.outcome.${(row as Extract<Row, { outcome: string }>).outcome}`,
                         )}{" "}
                         · {dateTime(row.at)} ·{" "}
-                        {tf("decision_page.data.tokens", {
-                          n: formatNumber((row as Extract<Row, { outcome: string }>).tokens),
-                        })}{" "}
+                        {tn(
+                          "decision_page.data.tokens",
+                          (row as Extract<Row, { outcome: string }>).tokens,
+                          {
+                            n: formatNumber((row as Extract<Row, { outcome: string }>).tokens),
+                          },
+                        )}{" "}
                         · {formatMoney((row as Extract<Row, { outcome: string }>).cost_usd)}
                       </p>
                     ) : null}
@@ -714,7 +739,7 @@ export function DataRecords({
                   >
                     {openId === row.id
                       ? detailError
-                        ? "Retry"
+                        ? t("common.button.retry")
                         : t("decision_page.data.details.hide")
                       : t("decision_page.data.details")}
                   </button>
@@ -734,9 +759,9 @@ export function DataRecords({
         </ul>
       ) : null}
       {view?.next ? (
-        <button type="button" className="btn alt sm" onClick={loadMore} disabled={loading}>
+        <SavingButton className="btn alt sm" onClick={loadMore} saving={loading}>
           {t("decision_page.data.more")}
-        </button>
+        </SavingButton>
       ) : null}
       {loading && !view ? <Loading>{t("decision_page.data.loading")}</Loading> : null}
       {loadError ? (
@@ -747,13 +772,16 @@ export function DataRecords({
           <button
             type="button"
             className="btn txt sm"
-            onClick={() => setReload((value) => value + 1)}
+            // With rows on screen it was the next page that failed: they and their ticks stay.
+            onClick={() => (view ? loadMore() : setReload((value) => value + 1))}
           >
             {t("common.button.retry")}
           </button>
         </p>
       ) : null}
-      {selectionLimit ? <p role="alert">{t("decision_page.data.select.limit")}</p> : null}
+      {selectionLimit && selected.length >= 50 ? (
+        <p role="alert">{t("decision_page.data.select.limit")}</p>
+      ) : null}
       <div className="dloop-data-actions">
         <button
           type="button"
@@ -783,7 +811,7 @@ export function DataRecords({
       ) : null}
       {pendingDelete ? (
         <ConfirmDialog
-          label={tf(
+          label={tn(
             pendingDelete.kind === "calls"
               ? "decision_page.data.confirm.calls"
               : pendingDelete.kind === "decisions"
@@ -793,6 +821,7 @@ export function DataRecords({
                 : pendingDelete.matching
                   ? "decision_page.data.confirm.suggestions_matching"
                   : "decision_page.data.confirm.suggestions",
+            pendingDelete.count,
             { n: pendingDelete.count },
           )}
           body={t(`decision_page.data.confirm.body.${pendingDelete.kind}`)}

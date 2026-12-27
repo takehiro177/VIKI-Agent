@@ -35,7 +35,7 @@ from tests.vaults.test_capture_suggest import (
 from viki_agent import protection
 from viki_agent.decision_loop.inbox_host import SuggestionHost
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 from viki_agent.vaults import suggestion_memory
 from viki_agent.vaults.capture_reply import Suggestion
 from viki_agent.vaults.capture_suggest import CaptureSuggester, SuggestionRun
@@ -114,6 +114,28 @@ async def test_a_run_still_going_at_close_loads_as_failed_and_keeps_the_earlier_
     for task in list(tasks):
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+async def test_a_run_whose_session_never_started_is_not_kept(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch, earlier: bool
+) -> None:
+    host = FakeHost(answer(REF_A))
+    first, tasks = suggester(store, host)
+    if earlier:
+        await first.start(WS)
+        await settle(tasks)
+    before = first.run_for(WS)
+
+    def refuse(session_id: str, *, read_only_tools: bool) -> None:
+        raise StateError("busy")
+
+    monkeypatch.setattr(host, "create", refuse)
+    with pytest.raises(StateError):
+        await first.start(WS)
+
+    second, _ = suggester(store, FakeHost())
+    assert first.run_for(WS) == second.run_for(WS) == before
 
 
 async def test_a_run_in_another_vault_does_not_hide_a_vaults_own_run(store: SessionStore) -> None:

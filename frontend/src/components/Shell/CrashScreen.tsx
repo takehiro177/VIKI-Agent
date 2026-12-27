@@ -25,9 +25,13 @@ export class AppErrorBoundary extends Component<
           <h1 className="page-title">Something went wrong</h1>
           <p>
             VIKI Agent hit an unexpected problem and had to stop drawing the window. Your chats and
-            saved drafts are kept. Reload the window to continue.
+            saved drafts are kept. Select Try again first: it also keeps code edits you haven't
+            saved, and a reload drops them.
           </p>
-          <button type="button" className="btn go" onClick={() => window.location.reload()}>
+          <button type="button" className="btn go" onClick={() => this.setState({ failed: false })}>
+            Try again
+          </button>{" "}
+          <button type="button" className="btn alt" onClick={() => window.location.reload()}>
             Reload window
           </button>
         </div>

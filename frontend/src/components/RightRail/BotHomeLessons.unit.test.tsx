@@ -153,14 +153,43 @@ test("Apply asks decide, disables both buttons while it runs, then reads again",
   expect(api.overview).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(api.decide).toHaveBeenCalledWith("a", "apply");
-  expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(true);
+  // Not `disabled`: the browser would take focus from the button that was pressed.
+  for (const name of ["Apply", "Reject"]) {
+    const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+    expect([button.disabled, button.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+  }
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(api.decide).toHaveBeenCalledTimes(1);
   await act(async () => finish("applied"));
   await flush();
   expect(api.overview).toHaveBeenCalledTimes(2);
-  expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByRole("button", { name: "Apply" }).hasAttribute("aria-disabled")).toBe(false);
+});
+
+test("the lesson that leaves hands focus to the section's head, or past it with the last one", async () => {
+  const api = fakeApi([proposal("a"), proposal("b", { ageH: 2 })]);
+  render(
+    <div>
+      <button type="button">Before</button>
+      <BotHomeLessons {...props(api)} />
+    </div>,
+  );
+  await flush();
+  const apply = () => screen.getAllByRole("button", { name: "Apply" })[0] as HTMLElement;
+  api.overview.mockResolvedValue(overview([proposal("b", { ageH: 2 })]));
+  apply().focus();
+  fireEvent.click(apply());
+  await flush();
+  expect(screen.queryByText("Claim a")).toBeNull();
+  // Never the next lesson's Apply, which one key press would answer.
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /^Lessons waiting for you/ }),
+  );
+  api.overview.mockResolvedValue(overview([]));
+  apply().focus();
+  fireEvent.click(apply());
+  await flush();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Before" }));
 });
 
 test("the decided row stays disabled until the re-read lands, then it is gone", async () => {
@@ -177,7 +206,7 @@ test("the decided row stays disabled until the re-read lands, then it is gone", 
   expect(api.overview).toHaveBeenCalledTimes(2);
   for (const name of ["Apply", "Reject"]) {
     for (const button of screen.getAllByRole("button", { name })) {
-      expect((button as HTMLButtonElement).disabled).toBe(true);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
     }
   }
   fireEvent.click(screen.getAllByRole("button", { name: "Apply" })[0] as HTMLElement);
@@ -186,7 +215,7 @@ test("the decided row stays disabled until the re-read lands, then it is gone", 
   await act(async () => land(overview([proposal("b", { ageH: 2 })])));
   await flush();
   expect(screen.queryByText("Claim a")).toBeNull();
-  expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByRole("button", { name: "Apply" }).hasAttribute("aria-disabled")).toBe(false);
 });
 
 test("a failed re-read settles the wait and shows the read's failure words", async () => {
@@ -214,6 +243,18 @@ test("a failed decide shows the Learning failure words and reads again", async (
   await flush();
   expect(screen.getByRole("alert").textContent).toBe("That didn't work: Already decided.");
   expect(api.overview).toHaveBeenCalledTimes(2);
+});
+
+test("a decide with no clear answer says what to do, not a code", async () => {
+  const api = fakeApi([proposal("a")]);
+  api.decide.mockRejectedValue(new BotLearningApiError(0, "unavailable", ""));
+  render(<BotHomeLessons {...props(api)} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "VIKI Agent didn't give a clear answer. Check the list before you try again.",
+  );
 });
 
 test("a Correction row offers Open Learning and never Apply or Reject", async () => {

@@ -24,6 +24,9 @@ export interface UseModelChoiceOptions {
   sessionId: string;
   model: string;
   effort: string;
+  /** The effort the server holds for a later message, "" when none waits; undefined when it does
+   * not say, and then only this hook's own pick is known. */
+  nextEffort?: string | undefined;
   /** Before initialization, choosing the displayed default explicitly assigns the chat's route. */
   allowCurrentModel?: boolean;
   /** The session's own standing error (`SnapshotState.error`). A *different* object landing
@@ -33,6 +36,8 @@ export interface UseModelChoiceOptions {
   setEffort: (sessionId: string, effort: string) => Promise<ControlOutcome>;
   /** The CLI's own display label for a model value (`info.models`), as the chip itself shows it. */
   labelOf: (value: string) => string;
+  /** The chat's background agents still work: the server applies a picked effort only after them. */
+  agentsWorking?: boolean;
   schedule?: Schedule;
 }
 
@@ -47,20 +52,25 @@ interface Pick {
   value: string;
   errorAtPick: ErrorData | null;
   confirmOnReceipt?: boolean;
+  /** An effort whose save settled; it waits for a process to start with it. */
+  saved?: boolean;
 }
 
 export function useModelChoice({
   sessionId,
   model,
   effort,
+  nextEffort,
   allowCurrentModel = false,
   error,
   setModel,
   setEffort,
   labelOf,
+  agentsWorking = false,
   schedule = windowSchedule,
 }: UseModelChoiceOptions): UseModelChoiceResult {
-  const [note, setNote] = useState<ChipNote | null>(null);
+  // `saved`: an effort that waits for a later message, worded below by whether agents still work.
+  const [note, setNote] = useState<ChipNote | { kind: "saved"; effort: string } | null>(null);
   // The pick this hook is still waiting on, or null once it resolved (or nothing is in flight).
   // Object identity, not the session or value alone, tells a stale resolution apart from the
   // active one: a later pick, or a session switch, replaces or clears this before an older
@@ -136,7 +146,16 @@ export function useModelChoice({
     pickRef.current = pick;
     setNote({ kind: "pending", text: `Switching to ${labelOfRef.current(value)}…` });
     void setModel(sessionId, value).then((outcome) => {
-      if (pickRef.current !== pick) return; // superseded: a later pick, a session switch, or resolved already
+      if (pickRef.current !== pick) {
+        // A later effort pick is about something else, so this refusal is still news.
+        if (
+          outcome === "rejected" &&
+          pickRef.current?.kind === "effort" &&
+          lastSessionRef.current === sessionId
+        )
+          setNote({ kind: "failed", text: `Couldn't switch to ${labelOfRef.current(value)}` });
+        return; // superseded: a later pick, a session switch, or resolved already
+      }
       if (outcome === "rejected") {
         pickRef.current = null;
         setNote({ kind: "failed", text: `Couldn't switch to ${labelOfRef.current(value)}` });
@@ -150,12 +169,10 @@ export function useModelChoice({
   }
 
   function pickEffort(value: string): void {
-    const pending = pickRef.current;
-    if (pending?.kind === "effort") {
-      if (value === pending.value) return;
-    } else if (value === effort) {
-      return; // already running it, nothing pending to undo
-    }
+    const pending = pickRef.current?.kind === "effort" ? pickRef.current : null;
+    // Once a save settled, the server's word wins: another window may have changed the pick.
+    const waiting = pending && !pending.saved ? pending.value : (nextEffort ?? pending?.value);
+    if (value === (waiting || effort)) return; // the next message uses it already
     clearHide();
     const pick: Pick = { kind: "effort", value, errorAtPick: error };
     pickRef.current = pick;
@@ -168,14 +185,34 @@ export function useModelChoice({
           pickRef.current = null;
           setNote(null);
         } else {
-          setNote({ kind: "pending", text: `${value} from your next message` });
+          pick.saved = true;
+          setNote({ kind: "saved", effort: value });
         }
       } else {
         pickRef.current = null;
-        setNote({ kind: "failed", text: `Couldn't switch to ${value} effort` });
+        setNote({
+          kind: "failed",
+          text:
+            outcome === "unknown"
+              ? `No answer came. ${value} effort may be set.`
+              : `Couldn't switch to ${value} effort`,
+        });
       }
     });
   }
 
-  return { note, pickModel, pickEffort };
+  const own = note?.kind === "saved" ? note.effort : "";
+  const saved = nextEffort ?? own;
+  const shown: ChipNote | null =
+    note && note.kind !== "saved"
+      ? note
+      : saved
+        ? {
+            kind: "pending",
+            text: agentsWorking
+              ? `${saved} from your first message after its agents finish`
+              : `${saved} from your next message`,
+          }
+        : null;
+  return { note: shown, pickModel, pickEffort };
 }

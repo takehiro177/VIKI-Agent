@@ -10,6 +10,11 @@ export interface CaptureCardProps {
   onOpenNote?: () => void;
 }
 
+/** A file's own time, as the local date and time. */
+function fileTime(stamp: string): string {
+  return new Date(stamp).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+}
+
 function unreadText(unread: string): string {
   if (unread === "too_large") return "Too large to preview here; VIKI can still read it.";
   if (unread === "budget") return "Not previewed this time (read limit).";
@@ -57,7 +62,7 @@ export function CaptureCard({ capture, choice, projects, onChoose, onOpenNote }:
     <li className="capture-card">
       <p className="capture-card-head">
         <code className="mono">{capture.ref}</code>
-        <span>{capture.captured ?? `Modified ${capture.modified}`}</span>
+        <span>{capture.captured ?? `Modified ${fileTime(capture.modified)}`}</span>
       </p>
       <p className="capture-card-preview">
         {capture.unread !== null

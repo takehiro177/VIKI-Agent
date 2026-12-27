@@ -117,7 +117,10 @@ message box and pick a model and effort level from the model menu. On a fresh in
 the Claude Code menu offers model aliases until a chat reports the available models.
 The Codex menu shows the reasoning levels and default for the selected model. Your choice
 applies to the next turn and follows the chat when you reopen it. If you switch to a model
-that lacks the saved reasoning level, Codex uses that model's default.
+that lacks the saved reasoning level, Codex uses that model's default. In a running Claude Code
+chat, a new effort level applies from your next message. If the chat's background agents still
+work, it waits for your first message after they finish. Until then a note beside the menu names
+the new level, also after a reload. To take it back, pick the current level again.
 
 When you have a trusted project, **Work in** lets you choose where to start. Choose a
 project to create a [new worktree](#new-worktree) on your first **Send**. From a chat in
@@ -168,7 +171,7 @@ you press **Send**, and VIKI Agent does not continue on its own when usage reset
   attach it in a Claude Code chat.
 - In a Codex chat, send text or attach a reviewed vault excerpt.
 - Press `↑` in an empty message box to recall your last message in that chat.
-- Select **Stop** or press `Esc` to interrupt a running reply.
+- Select **Stop** or press `Esc` in the message box to interrupt a running reply.
 
 **Also using this vault** names another Claude Code session with the same folder open.
 The session may be idle. Expand the notice to see all the session names.
@@ -245,6 +248,9 @@ Only skills in this vault appear here. Personal skills and project chats are exc
 
 Use **Steer** or Enter to add a message to a running reply. Codex accepts a text follow-up
 for the active turn. If it arrives too late, check the draft and send history before retrying.
+If a worktree in one of the chat's shared projects was made or removed during a Codex reply, the
+follow-up is not sent and the reply goes on. Send it again when the reply ends. If the list of
+shared folders itself changed, sending a follow-up stops the reply.
 Claude Code reads a waiting message after the current step.
 
 - Claude Code can hold up to eight waiting messages.
@@ -261,7 +267,8 @@ any other version, newer ones included, its message stays in the box with a note
 
 > [!IMPORTANT]
 > After an error, stop, disconnect, window close or restart, check **Send history**
-> in the chat header’s search panel before resending. **Restore text** opens the message for review.
+> in the chat header’s search panel before resending. It lists the newest message first.
+> **Restore text** opens the message for review.
 
 ### Hand work to another agent
 
@@ -408,7 +415,8 @@ The top of the left sidebar lists your live work in groups, what needs you first
   - a terminal that waits for input or ended with an error
   - a shared Bot thread that waits for you
   - a Kanban card that is blocked, ready for your review, stopped or waiting for your first Start
-  - a routine whose last run could not start, or timed out while it waited for you
+  - a routine whose latest time had a run that could not start, stopped for your decision, or timed
+    out while it waited for you
   - a change VIKI proposes
 - **Finished:** a chat whose last reply finished since you last opened it in this window, or that is
   marked unread, and a terminal that ended without an error.
@@ -478,7 +486,8 @@ Use the plus button or drop a document on the message box. Select **Insert into 
 review its text before sending to Claude Code or Codex. Markdown and other text files use UTF-8.
 VIKI can also extract up to 256 KiB of text from DOCX, PPTX and simple text PDFs up to 10 MiB.
 Extraction runs locally and can miss text or change the reading order. It omits images, layout
-and scanned pages. Convert DOC and PPT files to a supported format first.
+and scanned pages. A PDF with a font that numbers its glyphs instead of storing characters, as most
+Japanese PDFs have, is refused. Convert DOC and PPT files to a supported format first.
 
 A Claude Code chat also accepts images. VIKI saves in-progress messages locally. It shows a
 warning if your changes cannot be saved.
@@ -521,12 +530,14 @@ voice that reads much faster on your PC.
 
 The card's controls:
 
-- **Cancel:** while downloading, pauses the download.
-- **Resume:** continues a paused, network-interrupted or disk-full download where it stopped.
+- **Cancel:** while downloading, pauses the download. While adding the fast voice, it goes back to
+  the natural voices you have; **Add the fast voice** continues where it stopped.
+- **Resume:** continues a paused, network-interrupted or disk-full download where it stopped. The
+  free space it needs is only what is still missing.
 - **Try again:** restarts a download that did not match VIKI's pinned copy.
 - **Repair:** once installed, rebuilds a natural voice that stops working.
-- **Remove:** once installed, deletes a natural voice after you confirm. Installing again downloads
-  everything again.
+- **Remove:** once installed, or after an install stops, deletes a natural voice and its downloads
+  after you confirm. Installing again downloads everything again.
 
 A natural voice starts the first time a reply is read or a voice is previewed. Its first reading
 waits longer while it starts. It stops after 5 minutes unused.
@@ -595,6 +606,7 @@ macOS and Linux, with no GPU needed. The card shows the download's progress:
 - **Cancel:** pauses the download.
 - **Resume:** continues a paused download where it stopped.
 - **Try again:** restarts a download that failed.
+- **Repair:** checks an installed model's files and downloads a damaged one again.
 
 Two models can be installed this way:
 
@@ -621,12 +633,16 @@ reads **Start voice conversation**, plus what it will talk to: your system voice
 or a named Voicebox voice.
 
 Hands-free starts once dictation is ready and a system voice for your dictation language is
-installed; with the dictation language set to Auto, any installed voice will do. Each reply is
-read by a system voice in that reply's own language, so a reply in a language with no installed
-voice is not read aloud.
+installed; with the dictation language set to Auto, any installed voice will do. A natural or
+Voicebox voice that is ready needs no system voice. With **System voices**, each reply is read by a
+voice in that reply's own language, so a reply in a language with no installed voice is not read
+aloud.
 
 - **Once you start typing:** the button moves beside **Send** or **Stop**.
 - **While a conversation runs:** its tooltip reads **End voice conversation (Esc)** instead.
+- **While a reply runs or a card waits:** hands-free does not start, and a line says so.
+- **While another window is in a voice conversation:** hands-free does not start here, so the two
+  never answer each other.
 
 The chevron beside it opens **Voice options**:
 
@@ -647,6 +663,8 @@ Dictation and voice status:
 - **While it turns your words into text:** the mic shows a spinner.
 - **While a voice is prepared after the reply ends:** the strip says **Getting the voice ready**.
   Pressing the microphone there listens again.
+- **While the answer is spoken before the reply ends:** the strip says **Speaking**. Pressing the
+  microphone silences the rest of that reply, and it listens once the reply ends.
 - **Once you stop talking in hands-free, until your words are text:** the strip says
   **Transcribing**, and nothing you say meanwhile is taken in. If what it heard turns out to be
   only noise, it listens again.
@@ -657,22 +675,23 @@ Dictation and voice status:
 - **When dictation is not set up:** the strip offers **Set up dictation…**, which opens
   **Settings › Chat**.
 
-If you edit the message box while voice input is finishing, the edited draft stays unsent. Review
-it and send it yourself.
+Hands-free sends only words it heard whole, into an empty message box. The draft stays unsent if
+you had typed something, if you edit it while voice input is finishing, or if the microphone was
+lost or a limit was reached mid-sentence. Review it and send it yourself.
 
 ### Needs you and Approvals
 
-In a chat, **Needs you** stays at the top of the right sidebar, above its tabs: one line with how
-many items wait, the same number as in [the live list](#the-live-list). Select **Decide** to answer
+In a chat, while something waits for you, **Needs you** shows at the top of the right sidebar, above
+its tabs: one line with how many items wait, the same number as in [the live list](#the-live-list). Select **Decide** to answer
 them one after the other on [the Decision page](#what-waits-for-you).
 
 When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when
 something needs you. Its accessible description and tooltip give the same number. New requests are
 announced once per batch: a single request gets a short description, while several get a count.
 
-The **Turn on desktop notices** button under **Needs you** enables the same notification setting
-used for routine notices. VIKI Agent offers desktop notices only while it is in the background.
-Browser notification permission and quiet hours still apply.
+While notices are off, the **Turn on desktop notices** button under **Needs you** enables the same
+notification setting used for routine notices. VIKI Agent sends desktop notices only while it is in
+the background. Browser notification permission and quiet hours still apply.
 
 An agent run that waits for a tool permission comes first under **Working** in the VIKI panel's
 agent list, with what it wants to do and how long it has waited. Open the run to answer with
@@ -771,6 +790,9 @@ The setup command changes with your selection:
 - **All my folders:** uses Claude Code's user scope.
 - **This project, shared through .mcp.json:** uses its project scope.
 
+The first two add the server to the Claude account your terminal uses. Chats on another account
+don't see it.
+
 Then:
 
 1. Run `claude` in that folder.
@@ -798,7 +820,7 @@ and Bot profiles when you ask it to, by running its own command. It can:
 - show, create and delete Bots;
 - list, show, create and edit Bot profiles, which is also how it renames a Bot or changes its
   instructions, model, permission mode or MCP servers. A Bot's main chat uses the change after
-  **New chat**.
+  **New conversation**.
 
 Showing a routine or a profile gives the chat its whole prompt or instructions, which it needs to
 edit them.
@@ -831,6 +853,9 @@ edit them.
   changed since, **Apply** refuses and the chat has to ask again. Deleting a Bot also pauses a
   routine you added to it after the banner appeared, and a new Bot takes its profile's routines with
   the prompts they have by then.
+- **After Apply:** the banner shows **Working…** in every window, also after a reload, until the
+  change is done. A change that did not apply, such as a merge that stopped on conflicts, stays
+  with its reason until you select **Dismiss** or the app restarts.
 - **Changes made at once:** a routine's edit or pause, a profile's create or edit, and a new Bot
   also show in the Apply list, as cards you can dismiss. A card about a routine has **Pause**. A
   setting changed at once shows no card.
@@ -855,7 +880,8 @@ edit them.
 - **What a chat can't do here:** move a routine to another profile or vault; add a routine for a
   profile with MCP servers or such a pinned mode outside that Bot's own vault; set a profile's
   allowed folders, denied tools, memory or limits; archive or delete a profile; or give an MCP
-  server a key, header or environment value. Do those from **Routines** or **Agents** yourself.
+  server a key, header or environment value. Do those from **Routines** or **Bot
+  settings** yourself.
 - **Which chats can do this:** a chat you opened in the window. A chat VIKI starts and runs on
   its own (a Decision mission, an inbox suggestion run, a messaging bridge's conversation) gets
   none of its own while VIKI runs it, but behaves like any other chat you opened once you reopen
@@ -867,7 +893,8 @@ edit them.
 The left sidebar lists sessions; opening an old session resumes its conversation. Above the list,
 **New session** and **Search sessions** come first, then a row of icons for the app's areas, in
 this order: **Chat**, **Kanban**, **Projects**, **Vault**, **Decision**, **Routines**,
-**Capabilities** and **Messaging**. **Agents** shows only when the team is not in the sidebar.
+**Capabilities** and **Messaging**. **Agents** takes the place of
+**Kanban** only while VIKI Agent cannot use its own storage.
 Hover an icon to read its name.
 
 Below the icons and [the live list](#the-live-list) comes a **Bots** section: one row for each
@@ -988,9 +1015,12 @@ and Claude Code wrote.
 
 - With nothing typed it lists the chats of [the live list](#the-live-list) in the same order, without
   the one on screen. `Enter` opens the first, which is the one that has waited for you longest.
-- Typing narrows those chats by title and searches every session.
+- Typing narrows those chats by title and searches the titles of every session
+  and the text of the newest ones that fit in its time. A chat you renamed is found and
+  shown by its new name.
 - Search excludes tool output and sessions in **Other**.
-- It can report partial results when a scan reaches its limit. Try a narrower query or open the
+- It shows at most 50 matches. Type more to narrow them.
+- It can report partial results when a scan reaches its limit. Search a word of the title, or open the
   transcript.
 
 The search button in the chat header, or `Ctrl`+`F` (⌘+`F` on macOS), opens the chat's own tools
@@ -999,6 +1029,9 @@ under the header. **Close** (×) or `Esc` closes them. With them you can:
 - search this conversation
 - export the selected turns
 - import a read-only copy
+
+A search result further back opens the messages around it. When newer saved messages are left out,
+the chat says so after the last one shown; **Return to latest** loads them again.
 
 In the code editor, `Ctrl`+`F` searches the file instead.
 
@@ -1070,7 +1103,9 @@ In **Settings › Vault**:
 - **Change vault…:** opens your system's folder picker on a different vault.
 - **New vault…:** creates one there instead.
 
-Switching takes effect on the next launch.
+To switch, VIKI Agent closes and opens again with the chosen vault. Finish running work first,
+such as a chat's reply, its agents or background commands, a backup, a restore or a new worktree,
+and close any other window.
 
 A new vault starts from one of two choices:
 
@@ -1085,7 +1120,8 @@ shows a notice for eligible vaults. Settings › Instructions and Persona lists 
 take the new text, files you changed get a merge you approve, files you deleted stay deleted, and
 your notes, memory, log, Home and maps are left out. **Update in a chat** drafts one message for a
 new chat; sending it applies the update. **Open AGENTS.md with the update** puts the new rules,
-with your Persona kept, in the AGENTS.md editor for you to Save.
+with your Persona kept, in the AGENTS.md editor for you to Save. In a vault without that editor,
+**Update in a chat** carries the new rules too.
 
 **Weekly check.** Run `/weekly` with the starter skill from version 25 or later. In a chat
 with the VIKI Agent command, the review can report the bundled version even when a protected
@@ -1126,7 +1162,8 @@ and ask, “How should we resume an interrupted import without losing identical 
    folders. VIKI Agent refuses to register the same folder as both a vault and a project,
    or to register either inside the other.
 2. In **Settings › Vault**, choose **Change vault…** and select the clone's root. Review
-   [what the folder can load](security.md#vaults-you-open) and restart VIKI Agent to switch.
+   [what the folder can load](security.md#vaults-you-open). VIKI Agent closes and opens again
+   with the new vault.
 3. Pull the latest changes with your Git client. Edit the Markdown in your editor. Include
    the rule or decision, the reason behind it and a concrete example. Link to the source
    when you have one.
@@ -1189,13 +1226,15 @@ folder, or in the whole list for **All notes**. In a window 800 pixels wide or m
 on the left and the open note on the right, and each side scrolls on its own. Until a note is open,
 the right side of **Knowledge**, **Sources** and **Maps** shows the section at a glance: its notes
 by status, its most linked maps, and its topics. Drag the divider to resize the two sides; **Reset**
-on the divider restores the default split. In a narrower window the note replaces the list, and
-**Back to notes** returns to it.
+on the divider restores the default split. In a narrower window the note replaces the list.
+Selecting a tab or searching there shows the list above the note,
+which stays open with any edit in it; selecting a note hides the list again.
 
 When a vault has notes in `30-knowledge/`, `40-sources/` or `50-maps/`, the **Front page** brings
 together **Featured**, **Latest**, **Topics**, **This week**, **Rediscover** and **Bookmarks**.
-**Latest** groups recently added or updated notes by day. **Rediscover** lists Knowledge files whose
-modification time is at least 30 days old. A newer note in another folder does not appear in **Latest**.
+**Latest** groups recently added or updated notes by day; a note dated after today comes last.
+**Rediscover** lists Knowledge files whose modification time is at least 30 days old. A newer note in
+another folder does not appear in **Latest**.
 
 **Featured**, **Latest**, **Topics** and **This week** cover notes read from Knowledge, Sources and
 Maps; when that read is partial, their counts are lower bounds. The **Overview** tab's Knowledge, Sources and
@@ -1222,7 +1261,13 @@ cards keep their order until you select **Show latest**.
 
 **Bookmarks** shows the five newest saved exact paths. A moved or renamed note can appear missing,
 and the bookmark does not follow it. **Related** shows resolved or ambiguous links and backlinks
-with exact paths; missing links remain text and are not matched to another note.
+with exact paths; missing links remain text and are not matched to another note. A link can name a
+note by its name, its path from the note that holds the link, or its path from the vault's root.
+VIKI reads the first 256 links of a note and says so when a note has more.
+
+Open a note over 2 MiB in the Vault view or a file tab to
+[read it in pages](#read-large-files-and-notes). An open note tab checks for
+changes while it is visible and when you return to the window.
 
 Open a note over 2 MiB in the Vault view or a file tab to
 [read it in pages](#read-large-files-and-notes). An open note tab checks for
@@ -1240,9 +1285,11 @@ the note.
 - **Creating:** review the path and content before creating.
 - **Saving:** if the note changed elsewhere first, saving stops and your draft stays. When the
   editor can read the changed note, it shows the version on disk beside your draft. Choose
-  **Use this version** or **Keep my draft**. Remove any invisible control characters the
-  editor flags before saving.
-- **Archive:** moves a note under `archive/`. Use Move to put it back.
+  **Use this version** or **Keep my draft**. If another program renamed the note only in letter
+  case, the editor takes the new name and you save again. Remove any invisible control characters
+  the editor flags before saving.
+- **Archive:** moves a note into the vault's archive folder: `90-archive/` in a vault started
+  with VIKI, `archive/` in others. Use Move to put it back.
 - **Delete:** creates a recovery item when capacity permits. You can restore that deleted note for
   30 days while the item is available.
 
@@ -1265,14 +1312,17 @@ folder picker (use `Ctrl`, `⌘` or `Shift` for multiple selection where availab
 For an untrusted folder, select **Trust…** after reviewing it. **Browse…** opens the same picker beside a folder field,
 such as a new vault's parent folder or an export, backup or restore destination.
 
-Each project shows **Trusted** or **Not trusted**. Until you trust one, VIKI Agent starts no
-session there and runs no Git command on it. A trusted project can be shared with your vault
-chats from its **Settings** tab ([below](#a-projects-settings-tab)); once VIKI Agent has made that
-project's folder in the work home (`<work home>/<slug>`, made when the first worktree is created
-there), a chat that shares it gets that folder too, so it reaches every worktree and scratch folder
-of the project (see
-[Worktrees a chat makes in the work home](#worktrees-a-chat-makes-in-the-work-home)). A folder made
-after a chat started reaches it at its next start.
+Each project shows **Trusted**, **Not trusted** or **Protected**. Until you trust one, VIKI Agent
+starts no session there and runs no Git command on it. A project is **Protected**, and can't be
+trusted, when its `CLAUDE.md`, `AGENTS.md` or Git history matches a protected vault or project on
+your list: VIKI Agent treats it as a copy. If it isn't one, use **Remove from list** on its
+**Settings** tab, give it its own `CLAUDE.md` and `AGENTS.md`, then add it again. A trusted project
+can be shared with your vault chats from its **Settings** tab ([below](#a-projects-settings-tab));
+once VIKI Agent has made that project's folder in the work home (`<work home>/<slug>`, made when
+the first worktree is created there), a chat that shares it gets that folder too, so it reaches
+every worktree and scratch folder of the project (see [Worktrees a chat makes in the work
+home](#worktrees-a-chat-makes-in-the-work-home)). A folder made after a chat started reaches it at
+its next start.
 
 Bot conversations and routine runs don't get shared projects. A Bot can instead work in a code card's
 worktree of the card's project (see [Bot worktrees](#bot-worktrees)).
@@ -1302,8 +1352,12 @@ Select a project's name, then **Settings**. It holds:
   change, it waits for your **Apply**. **Remove from list…** also drops it.
 - **Claude account:** new chats in this project run on the account chosen here, unless the chat or
   its Bot chooses another.
-- **Remove from list…** asks you to confirm and leaves the files on disk unchanged.
-  Stop any running preview, check or terminal in the project first.
+- **Remove from list…** asks you to confirm and leaves the files on disk unchanged. A project you
+  add again later starts fresh: its earlier chats stay readable but can't continue, and worktrees
+  archived before can't be restored in VIKI Agent. Restore the ones you need first.
+  Stop any running preview, check or terminal in the project first. A **Protected** project stays on
+  the list while the vault it matches is missing from its place, or while another project, vault or
+  worktree holds its folder or lies inside it. The refusal names the folder to look at.
 
 > [!WARNING]
 > Trust a project only if you are willing to run its project commands with your account's rights.
@@ -1331,22 +1385,25 @@ Claude Code reads the instruction files of the folder a chat starts in: its `CLA
 
 #### The Projects view
 
-The first line says where things stand: "Nothing needs you.", or counts of worktrees that need
-you, are ready to merge, are merged and are working, then **Next:** with the main button of the
-first worktree that needs you, is merged or is ready to merge, and its name. Below it each
-project shows its name, its worktree count, and **Not trusted** or **Folder not found** when that applies. The worktree table has a **Size** column,
-which reads "—" until the size is measured. **Refresh** reads again; the view also reads
-again about once a minute while it is open. In a window narrower than 800 pixels, the page you
-open replaces the tree, and **← Projects** brings the tree back.
+The first line says where things stand: "Nothing needs you.", or counts of worktrees that need you,
+are ready to merge, are merged and are working, then **Next:** with the main button of the first
+worktree that needs you, is merged or is ready to merge, and its name. Below it each project shows
+its name, its worktree count, and **Not trusted**, **Protected** or **Folder not found** when that
+applies. The worktree table has a **Size** column, which reads "—" until the size is measured.
+**Refresh** reads again; the view also reads again about once a minute while it is open. In a
+window narrower than 800 pixels, the page you open replaces the tree, and **← Projects** brings the
+tree back.
 
 Each worktree shows one stage, listed here in the order the tree sorts them, with its main
 button:
 
 - **Needs you:** a creation failed (**Retry**, with **Dismiss**), or a chat there waits for your
   answer or approval (**Answer in chat**).
-- **Merged:** its work is proven merged ([below](#how-a-merge-is-proven)). **Clean up**.
-- **Ready to merge:** the pull request is open, not a draft, its checks passed, it is approved
-  or needs no review, and its head is the worktree's latest commit. **Merge #n**.
+- **Merged:** its work is proven merged ([below](#how-a-merge-is-proven)) and no chat there waits
+  or runs. **Clean up**. If Git then shows uncommitted changes, a conflict, a stopped merge or
+  rebase, or a new commit, the worktree is no longer **Merged**; **Refresh** checks the merge again.
+- **Ready to merge:** the pull request is open, not a draft, its checks passed or it has
+  none, it is approved or needs no review, and its head is the worktree's latest commit. **Merge #n**.
 - **Working:** a reply is running in a chat there. **Open chat**.
 - **In review:** the pull request is open and waiting on checks or review. **Mark ready for
   review** for a draft, **Waiting for checks** or **Waiting for review** (text, no action).
@@ -1373,6 +1430,9 @@ Other Bot worktrees have no pull request actions.
   and the title, then VIKI Agent pushes and opens a draft pull request.
 - **Open draft PR:** the branch is pushed and has no pull request. The same confirm, then the draft
   opens. The title is the worktree's purpose, else its name; the body is empty.
+- **Neither is offered** while this computer holds no copy of the base branch from GitHub, since
+  GitHub may not have that branch. The page says to push the base first (`git push -u`). When GitHub
+  already has it, **⋯ More › Update from base** fetches the copy and merges it.
 - **Mark ready for review:** a draft that is open at the branch's latest commit. No confirm.
 - **Merge #n:** only at **Ready to merge**. The confirm reads "Squash-merge PR #n "title" into
   base at commit (12 characters)? VIKI Agent then removes this worktree, its scratch folder, its
@@ -1413,9 +1473,12 @@ Every worktree row, in the tree and in the project's table, has a Git line such 
 replaces the count when nothing changed. The table's branch column reads "{branch} → {base}", for
 example `viki/fix-login → origin/main`. The base is the main checkout's branch, or its copy on the
 remote when the project has a remote VIKI Agent can use, such as `origin/main`; its page line reads
-"{branch} from {base} · 2 changed · ↑3 ↓1 origin/main". A worktree with a merge or rebase stopped
-says so, for example "A merge stopped with 2 conflicts." When Git can't be read, the row says
-**Git status unknown.** and the worktree's page offers **Refresh**. Under each project, **Main
+"{branch} from {base} · 2 changed · ↑3 ↓1 origin/main". While the remote's copy is not on this
+computer, because the base was never pushed or fetched, the counts and the **Commits** in **Work**
+are against your own branch, and the page line ends with its local name. "↑? ↓?" means there is no
+base to count from, for example when the main checkout is on no branch. A worktree with a merge or
+rebase stopped says so, for example "A merge stopped with 2 conflicts." When Git can't be read, the
+row says **Git status unknown.** and the worktree's page offers **Refresh**. Under each project, **Main
 checkout** shows its branch and its change count, or "clean".
 
 VIKI Agent reads this when you open **Projects**, when you select **Refresh**, when you come back
@@ -1428,8 +1491,9 @@ On a worktree's page the main button follows its state:
 - **Fix conflicts in chat** when a merge or rebase stopped with conflicts. It opens the worktree's
   chat, or a new one, with an unsent draft that says what stopped; you decide whether to send it.
 - **Update from base** when the branch is behind its base. It fetches the base and merges it into
-  the worktree. If you are offline, it merges the last fetched copy and says "Updated from the last
-  fetched {base}. Fetch was offline."
+  the worktree. If the remote cannot be read (you are offline, or the sign-in is refused), it merges
+  the last fetched copy and says "Updated from the last fetched {base}. The remote could not be
+  read."
 - **Pull** when the branch's remote copy is ahead, **Sync** when it is both ahead and behind (pull,
   then push), and **Push {n} commits** ("Push 1 commit") when only your side is ahead.
 
@@ -1442,13 +1506,15 @@ Abort asks first ("This stops the merge and returns the worktree to how it was b
 the base is kept."), and it covers merges only; a rebase, cherry-pick or revert is finished in a chat
 or terminal. Update merges and never rebases, resets or stashes. A merge that stops leaves its
 conflicts in the worktree for you or a chat to resolve. While a chat's turn is running in the
-worktree, the Git actions are off and the page says "A chat is working here. Wait until its turn
-ends." On a Bot's worktree you can see its health, but these Git actions are unavailable.
+worktree, or agents it started still work after the turn, the Git actions are off and the page says
+"A chat is working here. Wait until its turn ends." On a Bot's worktree you can see its
+health, but these Git actions are unavailable.
 For a code card, see [Pull request buttons](#pull-request-buttons).
 
 Each answer is one line on the page: "Updated from {source}.", "Already up to date.", "Pulled from
 {source}.", "Synced with {source}.", "Pushed 1 commit.", "The merge was aborted." and, when a merge
-stops, "The merge stopped with 2 conflicts. Fix them in a chat." A refusal says why and changes
+stops, "The merge stopped with 2 conflicts. Fix them in a chat." When the remote could not be
+read, the "up to date" and "Pulled from" answers name the last fetched copy and say so. A refusal says why and changes
 nothing unless noted:
 
 - **Commit or discard this worktree's changes first.** Update, Pull and Sync need no changed tracked
@@ -1461,6 +1527,8 @@ nothing unless noted:
   `git reset --merge`, then try again.
 - **The merge stopped before it finished.** Git left a merge in progress without conflicts. Abort it,
   or finish it in a chat.
+- **The answer did not arrive, so it may have finished or still be running.** The page read the Git
+  status again. Choose **Refresh** for the latest before you try again.
 - **This merge was already committed. Nothing was undone.** Abort found the merge already committed.
 - **No merge is in progress.** Abort found nothing to abort.
 - **A rebase or cherry-pick is in progress. Finish it in a chat or terminal.**
@@ -1476,14 +1544,18 @@ viki-agent worktree update <id> [--from base|remote]
 viki-agent worktree abort <id>
 ```
 
-`health` reads; `project fetch` fetches the project's base branch. `update` and `abort` name the head
+`health` reads; when its base has a null `oid`, the remote's copy is not on this computer and the
+counts are against your local branch. `project fetch` fetches the project's base branch. `update` and `abort` name the head
 that `health` just read, and run at once only in a worktree the calling chat made. For any other
-chat's or the window's worktree they wait for your **Apply**. A Bot's worktree is refused.
+chat's or the window's worktree they wait for your **Apply**. An applied update that stops with
+conflicts ends as failed, and the stopped merge stays in the worktree. A Bot's worktree is refused.
 
 On Windows, macOS and Linux, trusted projects offer checks and terminals; previews run on
 Windows. Checks use cmd.exe on Windows and /bin/sh on macOS and Linux; write commands for the
 computer where they run. Review the branch, changed files and command before using these controls.
 The app does not require checks to pass before integration or push.
+**Refresh** on the Checks and Previews tabs reads the list again, for example to see a run that was
+started in another window.
 
 #### New worktree
 
@@ -1491,7 +1563,9 @@ For a separate worktree in one project, choose the trusted project under **Work 
 new Claude Code or Codex draft. You can change your mind while drafting. The first **Send**
 creates a worktree named `chat-…` on a new `viki/chat-…` branch from the last commit in the
 project's local checkout. VIKI generates the name without using your message. If VIKI
-cannot confirm the worktree, **Send** again to check for it or start a new session.
+cannot confirm the worktree, **Send** again to check for it or start a new session. If you go to
+another chat or page while the worktree is made, the message is not sent: its draft keeps the text
+and says so.
 
 To use an existing checkout, open the chat's menu and choose **New chat in this worktree**
 or **New chat in main checkout**. To choose a name, starting point or additional projects,
@@ -1505,8 +1579,10 @@ typed no branch, a first step **Fetch {base}** brings the base up to date and th
 from that commit (**Start from** then reads "{base}, fetched now"); a second step, **Create
 worktree**, follows. If you are offline the row says "Fetch {base}: offline." with **Retry** and
 **Use last fetched {base}**. **Also in** does not fetch. The worktree is made at
-`<work home>/<project>/<name>` on the branch `viki/<name>`. A refusal shows on the row with
-**Retry** and **Dismiss**:
+`<work home>/<project>/<name>` on the branch `viki/<name>`. When the name or the
+branch is refused, **Retry** opens the form again with what you typed, so you can choose another.
+**Dismiss** drops the row, and **Projects** keeps its first message above the list. A refusal shows
+on the row with **Retry** and **Dismiss**:
 
 - **Trust this project first.**
 - **That name was used before in this project. Choose another.**
@@ -1515,9 +1591,16 @@ worktree**, follows. If you are offline the row says "Fetch {base}: offline." wi
 - **A branch with that name already exists.**
 - **Can't use the work home. Check its location in Settings.**
 
+If the answer to a create is lost, VIKI Agent reads the list: a new worktree of that name counts as
+made, and your first message is kept as for any other.
+
+The chat opens with your first message in its message box, unsent. If you leave the page or have
+**New worktree** open again when the worktree is made, no chat opens and **Projects** keeps your
+first message above the list until you choose **Dismiss**.
+
 **Also in** appears when you start from **Current checkout** and other trusted projects exist. Tick
 projects to make the same branch `viki/<name>` at `<work home>/<project>/<name>` in each of them
-too; the dialog shows "One branch: viki/<name>". Every worktree is made or none: a refusal names
+too; the dialog shows "One branch: viki/\<name>". Every worktree is made or none: a refusal names
 the project it came from, and a worktree already made is removed again. Its branch stays, and the
 name stays used after a failed try, so choose another name to retry. The chat that starts is in
 the first project's worktree only. Up to 8 projects at once: the one you chose and 7 more.
@@ -1526,13 +1609,18 @@ the first project's worktree only. Up to 8 projects at once: the one you chose a
 
 On the worktree page, **Clean up** asks you to confirm and says that ignored files go with
 the worktree. Copy any ignored files you want to keep to another folder first.
-VIKI Agent checks the worktree again. If it keeps the worktree, the page says why.
+VIKI Agent checks the worktree again. If it keeps the worktree, the page says why. It answers once
+the worktree is out of the list and deletes its folder after that. If "The answer did not arrive.",
+look at the list: the worktree may already be gone. After the project's Git settings changed,
+**Clean up** in the **Worktrees** tab offers **Confirm the current settings**. A merged worktree you
+adopted has **Remove worktree** instead of **Clean up**.
 When cleanup succeeds, the page shows one of two results.
 
-- "The worktree and its ignored files are removed." The worktree was clean and its work
-  was proven merged, so VIKI Agent also tries to delete its local branch.
-- "Its work is archived and its branch is kept. Ignored files were deleted." You can
-  [restore the worktree](#worktree-cleanup) for 30 days.
+- "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted
+  too, unless a program still had it open." The worktree was clean and its work was proven merged, so VIKI Agent also tries to delete
+  its local branch.
+- "Its work is archived and its branch is kept. Ignored files were deleted, and so was its
+  scratch folder, if it had one, unless a program still had it open." You can [restore the worktree](#worktree-cleanup) for 30 days.
 
 **Remove from list** on a missing worktree drops its record at once, keeps its branch and deletes
 any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
@@ -1541,17 +1629,26 @@ the scratch folder. On a project whose folder is gone, use **Remove from list…
 **Settings** tab.
 
 **Remove worktree…** deletes the worktree's folder, including ignored files such as build
-output, and keeps the branch and its commits. VIKI Agent keeps the worktree if any of
-these apply.
+output, and its scratch folder, and keeps the branch and its commits. VIKI Agent keeps the
+worktree, in use as before, if any of these apply.
 
 - Files are changed or new, a chat runs there, or a closing chat or another program has the
   folder open.
-- Git marks files `assume-unchanged` or marks files still on disk `skip-worktree`.
+- Git marks files `assume-unchanged` or marks files still on disk `skip-worktree`, or a file was
+  edited with the same size and time.
 - A merge, rebase, cherry-pick or revert is in progress, the worktree has its own Git refs,
-  or a detached HEAD holds commits that exist nowhere else.
+  or a detached HEAD holds commits that exist nowhere else. That includes a worktree whose folder
+  was moved or is on an unplugged drive.
 - VIKI Agent finds a protected folder inside the worktree.
+- An ignored folder holds another Git repository. The message names the folder: move or delete it
+  first.
 - A folder from an earlier removal (`.trash-…`) remains beside it. Check that folder for
   files you need before trying again.
+
+**Kept: its work is in an archive** marks a worktree VIKI Agent was restoring or cleaning up when
+it stopped. Don't commit there: files that were not written yet look deleted. Copy out anything
+newer, delete the folder, then select **Remove worktree…**; the archive is then under **Archived
+worktrees** again, for 30 more days.
 
 #### In a chat and on Kanban
 
@@ -1614,7 +1711,7 @@ A chat's header shows where it works, in a chip. Select it for the branch and ba
 A chat's menu in the left sidebar offers **New chat in this worktree**, or **New chat in main
 checkout**, which starts a chat in that same place. The right sidebar's **Files** tab opens with an
 Explorer: **This chat**, **Project**, **Vault** and **Bot** views (a view that does not apply is
-dimmed), **Find a file** and **Changed only**. With Projects on, a project's folder also offers **Open
+hidden), **Find a file** and **Changed only**. With Projects on, a project's folder also offers **Open
 in Projects**. For a chat in a worktree, **This chat** shows the project's main checkout, and a
 worktree row opens the worktree's page, where its own changes are. A vault chat that made a
 worktree with `viki-agent worktree new` counts as working in the newest one that is not removed or
@@ -1730,10 +1827,10 @@ is still running. The panel lists each worktree with **Size**, **Scratch**, **Id
   as local notes, a plan under an ignored `docs/work/` or editor settings like `.idea`, stay,
   and so do loose ignored files such as `.env`, folders holding only such files, and folders
   named in `.worktreeinclude`. A folder that is a link or junction, or sits under one, is left
-  alone. Each folder is moved out of the worktree before it is deleted. On Windows, a folder
-  that can't be moved because a program holds files in it is left whole, and the result counts
-  it as left. The preview expires after 10 minutes; select **Reclaim build output…** again for
-  a new one.
+  alone, and a worktree with a protected vault moved into it is skipped. Each folder is moved out of
+  the worktree before it is deleted. On Windows, a folder that can't be moved because a program
+  holds files in it is left whole, and the result counts it as left. The preview expires after 10
+  minutes; select **Reclaim build output…** again for a new one.
 - **After a reclaim:** setup runs again next time you use the worktree.
 
 A chat can read the same numbers:
@@ -1771,7 +1868,9 @@ never removed. The two Git checks still work.
 
 In **Projects › Worktrees › Archived worktrees**, find the branch and archive date and select
 **Restore** within 30 days. VIKI recreates the worktree on its original branch with saved
-uncommitted changes and untracked files. Git-ignored files are excluded.
+uncommitted changes and untracked files. Git-ignored files and the scratch folder are not restored.
+If a restore fails part way, VIKI takes back what it had made and offers the archive again.
+After you change **Work home**, set it back to restore a worktree archived from the old one.
 
 A chat whose worktree was archived says so when you send to it, and points to the **Worktrees**
 tab. **Settings › General › Clean up idle worktrees** turns this off, and the Storage panel has
@@ -1827,13 +1926,15 @@ project list` shows them.
 - **Setup check:** add a saved check in the **Checks** tab with **Run in every new worktree**
   ticked. Each project has at most one; the box is set only when you add the check, so to
   change it, delete the check and add it again. VIKI Agent runs it on its own only in a worktree
-  you make in the window. A **Restore**, in the window or by a chat, gets its `.worktreeinclude`
-  files only: in the window its setup is one click in **Checks**, and a chat's restore still
-  waits for your **Apply**. A chat's new worktree gets its files at once, but its setup check
-  waits for your **Apply** too; the reason is that a chat made it, or that it was restored. The
-  check is a command you typed and runs the repository's code with your account's rights and no
-  sandbox. The run is an ordinary run of that check: see its output and history in the
-  **Checks** tab.
+  you make in the window. While the check already runs in another worktree, or four checks are
+  running, the new worktree's setup waits: its row in **Checks** says so, and it starts when a run
+  ends. Closing VIKI Agent drops a waiting setup: start it yourself in **Checks** then. A
+  **Restore**, in the window or by a chat, gets its `.worktreeinclude` files only: in the window
+  its setup is one click in **Checks**, and a chat's restore still waits for your **Apply**. A
+  chat's new worktree gets its files at once, but its setup check waits for your **Apply** too;
+  the reason is that a chat made it, or that it was restored. The check is a command you typed and
+  runs the repository's code with your account's rights and no sandbox. The run is an ordinary run
+  of that check: see its output and history in the **Checks** tab.
 - **What the reply shows:** a chat's `worktree new` and `worktree restore` replies show
   `included` (copied, skipped, refused) and `setup`. `worktree list` shows each tree's `setup`:
   `none`, `held`, `running`, `passed`, `failed`, `timed_out`, `cancelled` or `interrupted`.
@@ -1888,8 +1989,8 @@ project list` shows them.
 - **Worker chats:** Open **Settings › Chat › Worker chats**. Under **Worker agent**, choose
   **Claude Code** (the default) or **Codex** for new workers. Existing workers keep their agent.
   **Hand work to other agents** sets their permissions: **Ask**, the default, or **Auto**. **Off**
-  blocks them. Ask an ordinary Claude Code chat to split the work. It can start up to 3 workers
-  at once, each in a worktree it made. **Ask** doesn't ask before a worker starts. A Codex chat
+  blocks them. Ask an ordinary Claude Code chat to split the work. Up to 3 workers run
+  at once across all chats, each in a worktree its chat made. **Ask** doesn't ask before a worker starts. A Codex chat
   can do the work but can't start workers. To have the result come back into the same reply, let
   the chat [hand work to another agent](#hand-work-to-another-agent) instead.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
@@ -1898,6 +1999,13 @@ project list` shows them.
     If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
     to stop the turn. [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
+    Both also end the agents and commands a worker left running in the background, which closes
+    its chat. You can open it again.
+  - A worker counts as working while agents it started still work after its turn.
+  - If you close a worker's chat without stopping it, the next message from the chat that started
+    it opens it again.
+  - `chat read` shows the latest 20 messages: up to 32,000 characters of the newest reply and
+    4,000 of each other one. A message that was cut has `"truncated": true`.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
@@ -2010,8 +2118,8 @@ here runs by itself: reading the list changes no branch, file or worktree, and e
   and they do not count toward the 32-worktree limit. A worktree can be adopted only when it is
   inside your home folder and not in a temp, app-data, OneDrive or drive-root place, has no link
   in its path, is not in or around a registered folder, is on a branch, is not a main checkout
-  or a base-branch holder, and VIKI Agent has no record of the folder, a removed one included.
-  Otherwise it can be removed but not adopted.
+  or a base-branch holder. Otherwise it can be removed but not adopted. A worktree made again in
+  a folder VIKI Agent removed one from can be neither: remove it with Git.
 - **Move in:** an adopted worktree has **Move in** in the managed list. Enter a name (lowercase
   letters, numbers and `. _ -`, up to 64 characters): Git moves the folder to
   `<work home>/<project>/<name>`. It is refused when the worktree is locked, has submodules, was
@@ -2036,6 +2144,8 @@ here runs by itself: reading the list changes no branch, file or worktree, and e
   folders", or "Its git-ignored files were not checked" when they were not read, and in both
   cases they are deleted with the worktree and are not archived. `--unlock` only
   asks: the card says the worktree is locked, and a locked one without `--unlock` is refused.
+  When Apply finds a reason to keep the worktree, such as a new commit, the change ends as failed
+  and the chat's `viki-agent status` shows it so.
   `move` takes the id of an adopted worktree from `viki-agent worktree list`. A chat's adopt,
   remove and move always wait for Apply, and so does restoring an adopted worktree from a chat:
   that puts a folder VIKI Agent did not make back to work. Removing from a chat deletes
@@ -2051,8 +2161,8 @@ To inspect code from a chat:
 2. Open a file from the tree, **Find a file** or **Changed only**. A click previews it as a tab and
    a double click, or Enter, keeps it. A changed file opens with its diff. A vault note opens as a
    tab too, with its title and body; a link in it to another note opens that note as a preview tab,
-   and **Edit** opens the note in the **Vault** view. With no room for a tab, the note opens in the
-   **Vault** view.
+   and **Edit** opens the note in the **Vault** view. Opening the note again reads it again. With
+   no room for a tab, the note opens in the **Vault** view.
 
 A file opens as a tab in the chat's strip. A click on a row of **Files in this chat** opens a
 preview tab that the next preview replaces; **Keep open**, a double click or your first edit keeps
@@ -2117,6 +2227,7 @@ navigate elsewhere.
 - **Resuming:** reopen a file, then choose **Edit**.
 - **A retained file that cannot be opened here:** open the file again from its project's **Files** tab to recover its edit.
 - **A save that needs recovery:** points to **Stopped saves**.
+- **A file renamed only in letter case:** the editor takes the new name and you save again.
 - **While a save is pending or its result is uncertain:** edits and undo history remain available.
   Check the save state before retrying.
   If you reopen a file during a save, changing it back to its earlier text after that save finishes
@@ -2170,7 +2281,8 @@ menu offers:
 
 A terminal keeps running while VIKI Agent is open, up to 16 at once, ended ones included. At the
 limit, the app asks you to end or close one first. Reloading the window keeps the tabs of the
-terminals that still run; quitting VIKI Agent ends them.
+terminals that still run; quitting VIKI Agent or closing its last window ends them. Closing a
+window asks first while an agent in a terminal works or waits for your input.
 
 On Windows, an agent runs in Windows PowerShell, which stays open once the agent ends. On macOS
 and Linux, an agent starts through `/bin/sh` with VIKI Agent's own environment, and your login
@@ -2296,7 +2408,7 @@ reports PASS with evidence or the thread needs you.
 - With the thread's tab in front, the right sidebar's **Home** tab shows its **Participants**; the
   message box has its own Stop control.
 - Saved threads reopen paused, and a thread tab returns with the layout.
-- Unsent thread text clears on refresh.
+- Unsent thread text clears on refresh, which asks first.
 
 See [Shared Bot threads](bots.md#shared-bot-threads) for its limits.
 
@@ -2310,7 +2422,8 @@ A chat that already had its own copy keeps it.
 - **In Projects:** a project's **Worktrees** tab labels each one **Bot worktree: {Bot} · {chat}**,
   or **Bot thread copy: {thread}** for a shared thread, and **Released** once its owner is gone.
 - **If the folder's Git settings change:** once a folder has had a Bot worktree, any change to its Git
-  settings, included files, worktree settings, hooks or attributes makes VIKI Agent's own Git
+  settings, included files, worktree settings, hooks or attributes, or renaming or moving the
+  folder and adding it again, makes VIKI Agent's own Git
   actions on the folder and its worktrees refuse until you undo the change or select **Confirm the
   current settings** in the project's **Worktrees** tab. This is expected after ordinary commands, whether you
   or Claude Code in the copy runs them: publishing a branch with upstream tracking (`git push -u`,
@@ -2380,7 +2493,7 @@ When you enable **Bots work on their own** in project **Settings**, the task, ch
 and repair chats run in auto mode unless the Bot's profile pins a mode. Claude Code's auto
 mode decides whether most commands can run without asking you. What it still asks shows in Kanban's
 **Needs you** as
-"<Bot> is waiting for you in its chat." with **Open chat**. Switching the project off stops a
+"\<Bot> is waiting for you in its chat." with **Open chat**. Switching the project off stops a
 card's auto chat at its next start or resume, with "Bots work on their own is off for this card's
 project or vault, so this auto-mode chat can't continue", unless your default mode is Auto.
 
@@ -2413,7 +2526,7 @@ or its Bot says why on the card, with a button when the fix is in a Bot's settin
 note comes from the server's own check, the same rules **Start** uses, and covers the Bot's profile
 too. **Settings › Bots** lists Bots with chat launch problems under "Bots that can't start a chat".
 A Claude Code Bot whose profile pins a model Claude Code doesn't list now reads "Can't
-start chats: see Settings › Bots" in the Bots list, and **Switch to <model>** there changes the
+start chats: see Settings › Bots" in the Bots list, and **Switch to \<model>** there changes the
 profile to the closest listed model when you click it, for every Bot on that profile. The app
 reads Claude Code's version when it starts, so after a Claude Code update the flag shows once the
 app has seen the new version, after a restart or its version check. A start whose chat doesn't
@@ -2465,6 +2578,9 @@ Routines run while VIKI Agent is open.
 - **Waiting confirmations:** a confirmation waiting when the last window closes is denied.
 - **Uncertain outcomes:** inspect a routine's run history before choosing to run it again.
 
+You can keep 64 routines. A removed one frees its place, and the list shows the latest removed
+ones only while it holds fewer than 64 in all.
+
 Run options:
 
 - **Only when a card is waiting:** a daily or weekly routine looks for cards
@@ -2490,8 +2606,9 @@ background commands, while they run, but only those that Claude Code reports; a 
 not report does not show.
 
 Under **Capabilities**, choose **Subagents** for **Running work**. It lists chats open in VIKI,
-including idle ones, with **Open**, **Stop** and **Close** controls. Work shown as running
-elsewhere is read-only.
+including idle ones, with **Open**, **Stop** and **Close** controls. A chat whose reply is over
+while its background agents still run reads "working": **Stop** ends only a reply, so use **Close**
+to end them. Work shown as running elsewhere is read-only.
 
 When Claude Code reports that a stopped agent is running again:
 
@@ -2511,14 +2628,16 @@ memory record. A vault `SKILL.md` note is just a note; it installs nothing on it
   Claude Code draft asking VIKI to apply the skill. Review the draft before sending.
 
 A memory takes effect only once you approve its exact content. A note that says
-`status: approved` is not enough.
+`status: approved` is not enough: open **Memory** in the Vault view and choose **Approve**. For
+such a note this also works in a protected vault, because it only records your approval on this
+computer.
 
-The right panel's **Connectors** tab previews up to three returned native Skills.
+The right panel's **Connectors** tab says how many native Skills Claude Code returned.
 
 - **Browse Skills:** opens a searchable list with each Skill's exact ref and source, plus the
   catalog's coverage.
-- **Recent Skill calls · loaded chat:** below it, shows up to three recent observed calls for the
-  selected chat, separately from the catalog.
+- **In this chat:** below it, lists the latest Skill calls of the selected chat, separately from
+  the catalog. It shows three, and a line under them opens the rest.
 
 Calls show **Calling**, **Invoked**, **Failed** or **Result unknown**. A slash expansion may not
 produce a recorded Skill tool call. These call rows do not identify a native source or ref.
@@ -2535,7 +2654,7 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
 
 Open **Overview** in the right panel for note counts.
 
-App readiness and the Claude Code version are in **Settings › Diagnostics**.
+App readiness and the Claude Code version are in **Settings › Diagnostics and About**.
 
 ### Context window and loadout
 
@@ -2620,8 +2739,9 @@ the note or chat behind it, and its own actions.
   still offers a way to start its work, it stays open instead, and its button reads
   **Marked useful**.
 - **Not useful:** marks it wrong.
-- **Stop these:** in an item's own **More** (⋯) menu, mutes that kind of item until you unmute it,
-  with a reason if you give one. Unmute it again from **How VIKI may reach you**.
+- **Stop these:** in an item's own **More** (⋯) menu, mutes that kind of item until you unmute it.
+  Unmute it again from **How VIKI may reach you**. The same menu has four reasons that mark the item
+  not useful and say why.
 
 #### Message VIKI
 
@@ -2688,7 +2808,7 @@ explanation sits under **More about this**.
 
 The other settings there let VIKI start or offer more kinds of work:
 
-- **Start Bots' work:** applies to a Bot's tested **Only when a card is waiting** routine.
+- **Start Bots' work:** applies to a Bot's enabled, tested **Only when a card is waiting** routine.
   **Ask first**, the default, offers **Start** for a waiting card. **Allowed** can start the
   routine for a waiting card. A run from either counts as the card's first **Start**. **Daily limit: Bot runs VIKI starts** starts at 4.
 - **Look on my behalf:** lets VIKI start a chat in plan mode in a trusted project whose
@@ -2847,8 +2967,8 @@ location.
 - In that preview, **Identity** includes personal settings such as Bot icon and color choices.
   Leave it unchecked to omit those values. Model connections, their keys and a default model set to one of those
   connections are excluded from settings and diagnostics exports.
-- **Import settings** previews validated setting changes. If settings change after an import
-  preview, make a new preview and select the values again before applying them.
+- **Import settings** previews validated setting changes. If a value you selected changes after
+  the preview, make a new preview and select the values again before applying them.
 
 These exports are not a conversation backup and do not include Bots, profiles or routines. A
 chat's own tools offer **Export Markdown** or a JSON archive with attachments; an imported archive

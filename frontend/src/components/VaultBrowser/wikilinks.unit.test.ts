@@ -23,6 +23,12 @@ test("an alias is used as the label, with the name as the target", () => {
   expect(seen).toEqual(["Foo"]);
 });
 
+test("the backslash a table needs before an alias's pipe is not part of the name", () => {
+  expect(linkWikilinks("| [[Foo\\|Bar]] |", always)).toBe("| [Bar](viki-note:Foo) |");
+  expect(linkWikilinks("| [[Foo#Section\\|Bar]] |", always)).toBe("| [Bar](viki-note:Foo) |");
+  expect(linkWikilinks("| [[Foo\\|Bar]] |", never)).toBe("| Bar |");
+});
+
 test("a heading is dropped from both the label and the target", () => {
   expect(linkWikilinks("[[Foo#Section]]", always)).toBe("[Foo](viki-note:Foo)");
 });
@@ -134,6 +140,14 @@ test("parentheses in a wikilink target are percent-encoded so the link opens the
   expect(opened).toEqual(["Plan B) draft", "Plan (C"]);
 });
 
+test.each([
+  ["a one-line code span of three backticks", "```npm test``` is green.\n[[After]]"],
+  ["a longer fence with a shorter one inside", "````\n```\n````\n[[After]]"],
+  ["a fence whose inner fence line names a language", "```\n```yaml\n```\n[[After]]"],
+])("%s leaves the links after it alive", (_name, text) => {
+  expect(linkWikilinks(text, always)).toBe(text.replace("[[After]]", "[After](viki-note:After)"));
+});
+
 // Checking every match against every excluded range would be O(matches x ranges);
 // codeSpansOnLine's own closer search would have the same O(runs^2) shape. 100,000 code spans x
 // 100,000 wikilinks in one call would take over 30s that way; both are linear, so this
@@ -171,10 +185,13 @@ test("an alias that looks like an address is never the label of a note link", ()
   expect(linkWikilinks("[[Private plan|www.example.com]]", always)).toBe(
     "[Private plan](viki-note:Private%20plan)",
   );
-  expect(linkWikilinks("[[Plan|mailto:a@b.c]]", always)).toBe("[Plan](viki-note:Plan)");
+  for (const address of ["mailto:a@b.c", "tel:+810000", "HTTPS:docs.example", "file:///c:/x"])
+    expect(linkWikilinks(`[[Plan|${address}]]`, always)).toBe("[Plan](viki-note:Plan)");
 });
 
 test("an alias that is not an address stays the label, and plain text keeps any alias", () => {
+  expect(linkWikilinks("[[Plan|Project: Plan]]", always)).toBe("[Project: Plan](viki-note:Plan)");
+  expect(linkWikilinks("[[Plan|Re:Plan]]", always)).toBe("[Re:Plan](viki-note:Plan)");
   expect(linkWikilinks("[[Plan|the plan: v2]]", always)).toBe("[the plan: v2](viki-note:Plan)");
   expect(linkWikilinks("[[Plan|https://docs.example/guide]]", never)).toBe(
     "https://docs.example/guide",

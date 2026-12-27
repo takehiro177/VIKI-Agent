@@ -56,9 +56,19 @@ test("refuses to start over room, as an alert, and never calls onStart", () => {
   render(<BotTaskSplit {...split({ max: 2, room: 1, onStart })} />);
   fireEvent.click(screen.getByRole("button", { name: "Send as 3 task threads" }));
   expect(screen.getByRole("alert").textContent).toBe(
-    "Chief can take 1 more tasks now (2 at once). Send fewer, or wait for one to finish.",
+    "Chief can take 1 more task now (2 at once). Send fewer, or wait for one to finish.",
   );
   expect(onStart).not.toHaveBeenCalled();
+});
+
+test("a refusal over room goes once a task ends or the list is shorter", () => {
+  const { rerender } = render(<BotTaskSplit {...split({ room: 2 })} />);
+  fireEvent.click(screen.getByRole("button", { name: /Send as/ }));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  rerender(<BotTaskSplit {...split({ room: 3 })} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  rerender(<BotTaskSplit {...split({ room: 2, text: "" })} />);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("starts a list exactly the size of the room", () => {

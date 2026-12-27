@@ -42,11 +42,11 @@ test("footer preserves literal provider text, counts and actual pick callbacks",
   expect(screen.getByText("↑↓").parentElement?.textContent).toBe("↑↓ Choose");
   expect(screen.getByText("Enter").parentElement?.textContent).toBe("Enter Select");
   expect(screen.getByText("Esc").parentElement?.textContent).toBe("Esc Close");
-  expect(screen.getByText("1 commands · 1 vault skills")).toBeTruthy();
+  expect(screen.getByText("1 command · 1 vault skill")).toBeTruthy();
   expect(screen.getByText(skill.description)).toBeTruthy();
   expect(screen.getByText("<item>")).toBeTruthy();
   expect(container.querySelector("img")).toBeNull();
-  fireEvent.click(screen.getByRole("button"));
+  fireEvent.click(screen.getByRole("option"));
   expect(onPick).toHaveBeenCalledExactlyOnceWith(skill);
   fireEvent.keyDown(window, { key: "Enter" });
   expect(onPick).toHaveBeenLastCalledWith(skill);
@@ -153,6 +153,50 @@ test.each(["body", "null"])("%s focus preserves standalone keyboard control", (f
   const { onPick } = show("");
   if (focus === "null") vi.spyOn(document, "activeElement", "get").mockReturnValue(null);
   else expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(onPick).toHaveBeenCalledExactlyOnceWith(skill);
+});
+
+test("the message box names the open list and its highlighted command", () => {
+  mediaHarness();
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const named = () => {
+    const id = message.getAttribute("aria-activedescendant");
+    const option = id ? document.getElementById(id) : null;
+    expect(option?.getAttribute("aria-selected")).toBe("true");
+    expect(option?.closest("[role=listbox]")?.id).toBe(message.getAttribute("aria-controls"));
+    return option?.textContent;
+  };
+  message.focus();
+  expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+  expect(named()).toBe("/recap");
+  const first = message.getAttribute("aria-activedescendant");
+  fireEvent.keyDown(message, { key: "ArrowDown" });
+  expect(named()).toBe("/retro");
+  fireEvent.keyDown(message, { key: "ArrowUp" });
+  // Another first row has another id, so a screen reader speaks it.
+  fireEvent.change(message, { target: { value: "/ret" } });
+  expect(named()).toBe("/retro");
+  expect(message.getAttribute("aria-activedescendant")).not.toBe(first);
+  fireEvent.change(message, { target: { value: "/zzz" } });
+  expect(message.hasAttribute("aria-activedescendant")).toBe(false);
+  expect(message.hasAttribute("aria-controls")).toBe(false);
+  fireEvent.change(message, { target: { value: "/re" } });
+  expect(named()).toBe("/recap");
+  fireEvent.keyDown(message, { key: "Escape" });
+  expect(message.hasAttribute("aria-activedescendant")).toBe(false);
+});
+
+test("a list that gets shorter keeps a row highlighted, so Enter still picks", () => {
+  const onPick = vi.fn();
+  const menu = (list: Command[]) => (
+    <SlashMenu commands={list} query="" onPick={onPick} onClose={vi.fn()} />
+  );
+  const { rerender } = render(menu([skill, { ...skill, name: "last" }]));
+  fireEvent.keyDown(window, { key: "ArrowDown" });
+  expect(screen.getAllByRole("option")[1]?.getAttribute("aria-selected")).toBe("true");
+  rerender(menu([skill]));
+  expect(screen.getByRole("option").getAttribute("aria-selected")).toBe("true");
   fireEvent.keyDown(window, { key: "Enter" });
   expect(onPick).toHaveBeenCalledExactlyOnceWith(skill);
 });

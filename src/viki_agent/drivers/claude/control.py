@@ -41,7 +41,7 @@ PERMISSION_MODES = frozenset({"default", "manual", "acceptEdits", "auto", "plan"
 EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 # Two per shared project (root and work-home folder), at most settings.MAX_CHAT_WORKSPACES = 3
 # projects; this module can't import settings.py (cycle).
-MAX_ADD_DIRS = 7
+MAX_ADD_DIRS = 6
 CONTROL_TIMEOUT_S = 5.0
 # An enable or a reconnect replies only once the server has connected or failed to. This bounds
 # both MCP calls, under the SDK's own 60 s, and is read at each call.

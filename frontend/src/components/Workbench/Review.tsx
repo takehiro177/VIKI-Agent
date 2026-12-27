@@ -8,13 +8,21 @@ import {
   type ReviewJson,
   type ReviewViewJson,
 } from "../../clients/code/reviewApi";
-import { useRoots } from "../../state/sessionRoots";
+import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { Loading } from "../Loading/Loading";
 import { CheckEvidence } from "./CheckEvidence";
 import { DiffView } from "./DiffView";
 import type { ReviewPulls } from "./PullRequest";
-import { changeWords, IntegrationPanel, kindWords, PushPanel, reviewRefusal } from "./ReviewPanels";
+import {
+  actionRefusal,
+  changeWords,
+  IntegrationPanel,
+  kindWords,
+  PushPanel,
+  reviewRefusal,
+} from "./ReviewPanels";
 import { rootRefusal } from "./rootRefusal";
+import { useCheckout } from "./useCheckout";
 import "./Review.css";
 
 type ViewState = { path: string; integration: boolean; reread?: boolean } & (
@@ -35,7 +43,7 @@ const copy = {
   include: (path: string) => `Include ${path}`,
   selectAll: "Select all",
   clear: "Clear",
-  selected: (n: number, m: number) => `${n} of ${m} files selected`,
+  selected: (n: number, m: number) => `${n} of ${m} ${m === 1 ? "file" : "files"} selected`,
   loading: "Loading…",
   loadFailed: "The change could not be loaded.",
   readAgain: "Read again: this is the file as it is now.",
@@ -60,7 +68,7 @@ const copy = {
   hookChanged: (n: number) =>
     `A hook changed ${n} of the files while committing. Review the commit before you integrate or push.`,
   unexpected: (n: number) =>
-    `The commit also holds ${n} files you did not select. Check it in a terminal.`,
+    `The commit also holds ${n} ${n === 1 ? "file" : "files"} you did not select. Check it in a terminal.`,
 };
 
 // What one commit can hold, as the server counts it: files, and the characters of their paths.
@@ -93,6 +101,8 @@ export function Review({
   pulls,
   shown = true,
   reloadKey = 0,
+  paused = false,
+  onChanged,
 }: {
   api: ReviewApi;
   checks?: ChecksApi;
@@ -102,6 +112,10 @@ export function Review({
   pulls?: ReviewPulls;
   /** False while the tab is hidden: the checks evidence waits to read until it shows. */
   shown?: boolean;
+  /** True while a chat works in this checkout; when it ends the list is read as on a return. */
+  paused?: boolean;
+  /** A commit, an integration or a push was answered, refused or not: it may have landed. */
+  onChanged?(): void;
   folder: WorkspaceJson;
   initialWorktree: string | null;
   onOpenUrl(url: string): void;
@@ -112,12 +126,7 @@ export function Review({
   const reasonId = `${ids}-reason`;
   const trusted = folder.policy === "ordinary";
   const rootId = folder.root_physical_id;
-  const ready = useRoots().worktrees.filter(
-    (row) => row.workspace_id === folder.workspace_id && row.state === "ready",
-  );
-  const [chosen, setChosen] = useState(initialWorktree);
-  // A worktree that is gone or not ready falls back to the folder itself.
-  const worktreeId = ready.find((row) => row.worktree_id === chosen)?.worktree_id ?? null;
+  const { ready, worktreeId, choose, notice } = useCheckout(folder, initialWorktree);
   const [review, setReview] = useState<ReviewJson | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Counts answered reviews: the checks evidence reads again with each one. */
@@ -128,6 +137,7 @@ export function Review({
   const viewNow = useRef<ViewState | null>(null);
   viewNow.current = view;
   const [message, setMessage] = useState("");
+  useReportUnsavedWork("commit", message.trim() !== "");
   const [committing, setCommitting] = useState(false);
   const [outcome, setOutcome] = useState<string[]>([]);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -157,7 +167,7 @@ export function Review({
   const busy = () => Object.values(working.current).some(Boolean);
 
   /** With `unlessBusy`, an answer that lands while a file is ticked or open or a commit runs is dropped. */
-  function load(unlessBusy = false) {
+  function load(unlessBusy = false, panelsRead = false) {
     // A completed mutation refreshes the checkout now on screen, if this view still lives.
     const target = reviewTarget.current;
     if (target === null) return;
@@ -181,8 +191,8 @@ export function Review({
           if (listed) open(shownView.path, shownView.integration, next, true);
           else close();
         }
-        // The panels below read on `shown` themselves; the return read must not make them read twice.
-        if (!unlessBusy) setAnswers((n) => n + 1);
+        // When the tab comes back, the panels below read on `shown` themselves: not twice.
+        if (!panelsRead) setAnswers((n) => n + 1);
         // A fresh review is reviewed again: nothing stays ticked from the old one.
         setSelected(new Set());
       },
@@ -220,14 +230,18 @@ export function Review({
   }, [reloadKey]);
 
   // The tab stays mounted while hidden, so a file changed meanwhile shows only by reading again.
+  const current = shown && !paused;
+  const wasCurrent = useRef(current);
   const wasShown = useRef(shown);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only the tab being shown again reads; the rest is its state then.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the list coming back reads; the rest is its state then.
   useEffect(() => {
-    const back = shown && !wasShown.current;
+    const back = current && !wasCurrent.current;
+    wasCurrent.current = current;
+    const reshown = shown && !wasShown.current;
     wasShown.current = shown;
     // A read that must land is replaced by a fresh one that must land too: its answer is as new as the return.
-    if (back && !busy()) load(!mustLand.current);
-  }, [shown]);
+    if (back && !busy()) load(!mustLand.current, reshown && !mustLand.current);
+  }, [current, shown]);
 
   const viewPath = view?.path ?? null;
   useEffect(() => {
@@ -356,8 +370,10 @@ export function Review({
     } catch (error) {
       refused = codeOf(error);
     }
+    onChanged?.();
     if (generation !== checkoutGeneration.current) return;
-    if (refused === null) setMessage("");
+    // Words typed meanwhile are the next commit's.
+    if (refused === null) setMessage((now) => (now === message ? "" : now));
     setOutcome(words);
     setRefusal(refused);
     setCommitting(false);
@@ -371,10 +387,7 @@ export function Review({
       <div className="review-bar">
         <label>
           {copy.checkout}
-          <select
-            value={worktreeId ?? ""}
-            onChange={(event) => setChosen(event.target.value || null)}
-          >
+          <select value={worktreeId ?? ""} onChange={(event) => choose(event.target.value || null)}>
             <option value="">{copy.thisFolder}</option>
             {ready.map((row) => (
               <option key={row.worktree_id} value={row.worktree_id}>
@@ -383,10 +396,22 @@ export function Review({
             ))}
           </select>
         </label>
-        <button type="button" className="btn txt sm" onClick={refresh}>
+        <button
+          type="button"
+          className="btn txt sm"
+          onClick={() => {
+            refresh();
+            onChanged?.();
+          }}
+        >
           {copy.refresh}
         </button>
       </div>
+      {notice !== null && (
+        <p role="status" className="review-reason">
+          {notice}
+        </p>
+      )}
       {loadError !== null && (
         <p role="alert" className="review-refusal">
           {reviewRefusal(loadError)}
@@ -538,6 +563,8 @@ export function Review({
                   value={message}
                   maxLength={4000}
                   spellCheck={false}
+                  // The message being committed stays as it was sent.
+                  readOnly={committing}
                   onChange={(event) => setMessage(event.target.value)}
                 />
               </label>
@@ -569,7 +596,7 @@ export function Review({
           </p>
           {refusal !== null && (
             <p role="alert" className="review-refusal">
-              {reviewRefusal(refusal)}
+              {actionRefusal(refusal)}
             </p>
           )}
           {checks && (
@@ -589,7 +616,9 @@ export function Review({
               worktreeId={review.worktree_id}
               headOid={review.head_oid}
               integration={review.integration}
+              answers={answers}
               onDone={load}
+              onAnswered={onChanged}
               onOpenRange={(path) => open(path, true)}
             />
           )}
@@ -602,6 +631,7 @@ export function Review({
               remote={review.remote}
               remoteState={review.remote_state}
               remoteOid={review.remote_oid}
+              answers={answers}
               pullRequestUrl={review.pull_request_url}
               isWorktree={review.worktree_id !== null}
               {...(pulls && review.worktree_id !== null
@@ -616,6 +646,7 @@ export function Review({
                 : {})}
               onOpenUrl={onOpenUrl}
               onDone={load}
+              onAnswered={onChanged}
             />
           )}
         </>
@@ -649,7 +680,7 @@ function DownloadPatch({ path, diff }: { path: string; diff: string }) {
 }
 
 /** A diff, a new file's content or the reason there is neither. Server text stays text. */
-export function ViewBody({ data }: { data: ReviewViewJson }) {
+function ViewBody({ data }: { data: ReviewViewJson }) {
   if (data.diff !== null)
     return <DiffView diff={{ path: data.path, text: data.diff, reason: null }} />;
   if (data.content !== null) {

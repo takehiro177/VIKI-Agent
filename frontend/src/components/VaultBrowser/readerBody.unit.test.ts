@@ -17,6 +17,10 @@ describe("readerBody", () => {
     expect(readerBody("# one.md\nBody", "one.md")).toBe("# one.md\nBody");
   });
 
+  it("strips the H1 a title with a space at its end was read from", () => {
+    expect(readerBody("---\nup: x\n---\n# One \nBody", "One ")).toBe("Body");
+  });
+
   it("retains the established scan cap", () => {
     expect(FRONTMATTER_SCAN_LINES).toBe(257);
   });

@@ -69,7 +69,7 @@ def test_token_refuses_a_target_with_no_token() -> None:
         compiled_smoke_app.token(["--app=http://127.0.0.1:8765/"])
 
 
-def test_app_env_drops_virtualenv_pythonhome_and_every_uv_prefixed_variable(
+def test_app_env_drops_the_developers_own_python_uv_vault_and_claude_home(
     tmp_path: Path,
 ) -> None:
     base = {
@@ -77,6 +77,8 @@ def test_app_env_drops_virtualenv_pythonhome_and_every_uv_prefixed_variable(
         "PYTHONHOME": str(tmp_path / "home-python"),
         "UV_CACHE_DIR": str(tmp_path / "cache"),
         "UV_PYTHON": "3.14",
+        "VIKI_VAULT": str(tmp_path / "real-vault"),
+        "CLAUDE_CONFIG_DIR": str(tmp_path / "real-claude-home"),
         "LANG": "en_US.UTF-8",
         "PATH": str(tmp_path / "venv" / "bin"),
     }
@@ -93,6 +95,8 @@ def test_app_env_drops_virtualenv_pythonhome_and_every_uv_prefixed_variable(
 
     assert "VIRTUAL_ENV" not in env
     assert "PYTHONHOME" not in env
+    assert "VIKI_VAULT" not in env
+    assert "CLAUDE_CONFIG_DIR" not in env
     assert not any(key.startswith("UV_") for key in env)
     assert env["LANG"] == "en_US.UTF-8"
     assert env["PATH"] == compiled_smoke_app.system_path("linux") != base["PATH"]
@@ -271,9 +275,9 @@ def _no_agent_chat_stdout() -> str:
 def test_check_cli_dispatch_env_points_at_the_temp_folders_with_no_viki_agent_vars(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """W8: the dispatch step must never run in the session's own environment -- a temp
-    VIKI_DATA_DIR/HOME/USERPROFILE, a minimal PATH, and no inherited VIKI_AGENT_* -- so a
-    regressed dispatch cannot reach a developer's real data, lock, port or browser."""
+    """The dispatch step must never run in the session's own environment -- a temp
+    VIKI_DATA_DIR/HOME/USERPROFILE, a minimal PATH, and no inherited VIKI_AGENT_*, vault or Claude
+    home -- so a regressed dispatch cannot reach a developer's real data, lock, port or browser."""
     data_dir, home = tmp_path / "data", tmp_path / "home"
     home.mkdir()
     stdout = _no_agent_chat_stdout()
@@ -289,6 +293,8 @@ def test_check_cli_dispatch_env_points_at_the_temp_folders_with_no_viki_agent_va
     monkeypatch.setattr(compiled_smoke_app.winproc, "run", fake_run)
     monkeypatch.setenv("VIKI_AGENT_URL", "http://127.0.0.1:1/api/agent/x")
     monkeypatch.setenv("VIKI_AGENT_KEY", "k" * 20)
+    monkeypatch.setenv("VIKI_VAULT", str(tmp_path / "real-vault"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "real-claude-home"))
 
     ok, detail = compiled_smoke_app._check_cli_dispatch(tmp_path / "app.exe", data_dir, home)
 
@@ -298,6 +304,7 @@ def test_check_cli_dispatch_env_points_at_the_temp_folders_with_no_viki_agent_va
     assert env["HOME"] == str(home) == env["USERPROFILE"]
     assert env["PATH"] == compiled_smoke_app.system_path()
     assert not any(key.startswith("VIKI_AGENT_") for key in env)
+    assert not {"VIKI_VAULT", "CLAUDE_CONFIG_DIR"} & set(env)
 
 
 def test_check_cli_dispatch_fails_when_the_temp_data_dir_is_left_non_empty(

@@ -20,8 +20,8 @@ const make = (keepAttachment: ReturnType<typeof vi.fn>): KeepInVaultContext => (
 
 afterEach(cleanup);
 
-function open(keep: ReturnType<typeof vi.fn>, onDone = vi.fn()) {
-  render(<KeepInVault attachment={asset} vault={make(keep)} onDone={onDone} />);
+function open(keep: ReturnType<typeof vi.fn>) {
+  render(<KeepInVault attachment={asset} vault={make(keep)} />);
   fireEvent.click(screen.getByRole("button", { name: "Save to vault" }));
 }
 
@@ -33,8 +33,7 @@ test("claims nothing before the answer, then shows the ref as text", async () =>
         resolve = r;
       }),
   );
-  const onDone = vi.fn();
-  open(keep, onDone);
+  open(keep);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(screen.queryByText(/Saved to vault/)).toBeNull();
   const [workspace, request, command] = keep.mock.calls[0] as unknown[];
@@ -49,7 +48,6 @@ test("claims nothing before the answer, then shows the ref as text", async () =>
   resolve({ ref: "attachments/<b>x</b>.png", reused: false, byte_size: 2 });
   await screen.findByText(/Saved to vault/);
   expect(screen.getByText("attachments/<b>x</b>.png").tagName).toBe("CODE");
-  expect(onDone).toHaveBeenCalledWith("attachments/<b>x</b>.png");
 });
 
 test("reused says the existing copy is used, not that a copy was written", async () => {
@@ -63,6 +61,10 @@ test.each([
   ["vault_protected", "protected"],
   ["vault_read_only", "read-only"],
   ["asset_unavailable", "no longer available"],
+  ["vault_recovery_required", "recovery"],
+  ["workspace_changed", "Reopen it"],
+  ["publication_busy", "earlier save"],
+  ["path_too_long", "shorter"],
   ["something_new", "Couldn't save to vault."],
 ])("refusal %s shows a typed sentence without echoing the code", async (code, part) => {
   open(vi.fn().mockRejectedValue(new KnowledgeError(code)));
@@ -92,6 +94,17 @@ test.each([
   const opener = screen.getByRole("button", { name: "Save to vault" });
   expect(screen.queryByRole("group")).toBeNull();
   expect(document.activeElement).toBe(opener);
+});
+
+test.each([
+  ["a dropped connection", new TypeError("Failed to fetch")],
+  ["an answer that cannot be read", new KnowledgeError("unavailable")],
+])("after %s, the panel says the file may already be there", async (_label, failure) => {
+  open(vi.fn().mockRejectedValue(failure));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "No answer came, so the file may already be in the vault. Save again with the same name to check.",
+  );
 });
 
 test("an empty name shows the Image placeholder", () => {

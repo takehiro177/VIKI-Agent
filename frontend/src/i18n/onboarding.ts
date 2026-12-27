@@ -83,12 +83,14 @@ export const catalog = defineCatalog({
     "onboarding.signin.line_linux":
       "Sign in opens Claude Code's own sign-in in your desktop's terminal, and your browser shows the Claude sign-in page.",
     "onboarding.signin.opened":
-      "Finish signing in in your browser. VIKI Agent checks your sign-in when you start a chat.",
+      "Use your browser to finish signing in. VIKI Agent checks your sign-in when you start a chat.",
 
     "onboarding.create.name_label": "Name",
     "onboarding.create.parent_label": "Parent folder",
     "onboarding.create.folder_label": "Folder name",
     "onboarding.create.submit": "Create",
+    "onboarding.create.making_team":
+      "Making your team's Bots. Your vault opens when they are ready.",
     "onboarding.create.created_files_heading": "Files created",
     "onboarding.create.portable_metadata": "Write portable metadata",
     "onboarding.create.stalled": "A previous creation is still in progress.",
@@ -117,10 +119,6 @@ export const catalog = defineCatalog({
     "onboarding.select.failed_registered":
       "The vault is registered. Select it in Settings › Vault to try again.",
     "onboarding.select.go_to_workspaces": "Go to the Vault page",
-
-    "field.example_path": "D:\\VIKI\\Vaults\\My notes",
-    "field.example_path_mac": "/Users/you/VIKI/Vaults/My notes",
-    "field.example_path_linux": "/home/you/VIKI/Vaults/My notes",
 
     "onboarding.picker.browse": "Browse…",
     "onboarding.picker.reason.unsupported": "This computer can't show a folder picker.",

@@ -71,7 +71,7 @@ reply and your first message, then the newest ones, and says how many it left ou
 contain private information from earlier replies. VIKI quotes it as background in the agent's
 next request. The provider's history may retain it. VIKI leaves out tool events, reasoning
 blocks, images and the text of attached vault excerpts. A reply can still quote a note. Choose
-**New chat** to send a message without sharing earlier ones.
+**New session** to send a message without sharing earlier ones.
 
 ## Custom model connections
 
@@ -120,7 +120,7 @@ Listing connections and saving one make no inference request.
   automation. Changing the default does not retarget saved chats.
 - **Profiles, Bots and inbox suggestions:** these use native Claude models, except that a Bot's
   profile may pin a saved connection for its main chat, task threads and Bot-thread turns. Its
-  routine runs use the native default, and a plain Agents › Profiles chat on it is refused.
+  routine runs use the native default.
   The endpoint can receive the whole conversation, including prompts, attachments and earlier
   replies, plus the Bot's profile instructions, memory rule, Bot rules and team block, recalled memory records, the
   instruction files and skills Claude Code loads, tool results, and code or files a chat reads.
@@ -248,8 +248,11 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     removal reports it kept. The check reads the pointer files and runs one `git ls-files --stage`
     in the worktree (inside the pin to its admin folder for a worktree VIKI Agent did not make).
     VIKI Agent also keeps a worktree with a merge or rebase in progress, per-worktree refs,
-    files hidden from Git by `assume-unchanged` or `skip-worktree`, or commits that only a
-    detached HEAD holds.
+    files that may hold changes Git does not show (marked `assume-unchanged` or `skip-worktree`,
+    or edited with the same size and time), or commits that only a
+    detached HEAD holds, or with another repository in a git-ignored folder. **Remove** looks for
+    one in the ignored folders for at most 30 seconds or a million entries, and keeps a worktree
+    with more (`worktree_probe.repository_in`).
     Removing a worktree deletes its git-ignored files (build output, virtual environments, local
     notes). The archive excludes them. For worktrees made outside VIKI Agent, the list and
     removal result show the count of ignored files or folders when available. **Remove** warns
@@ -394,6 +397,10 @@ or a restored backup) is its trust step, the way trusting a project is.
 - **Chosen without asking:** a vault VIKI Agent created, one carried over from an earlier
   version, a vault you already switched to **Ordinary** (you confirmed it then), and one named by
   `VIKI_VAULT`.
+- **A folder made again:** if a vault's folder was deleted and made again at the same path, opening
+  it clears the vault choice. VIKI Agent then asks you to confirm the same list, even for a vault
+  it created, and the vault is no longer **Ordinary**. A folder replaced while VIKI Agent runs
+  starts no chat until you restart.
 - **Changing the policy to Ordinary:** asks you to confirm the same list, `.claude/` and `.mcp.json`
   included. If VIKI Agent detects a change since you opened the trust page, it asks you to
   read the page again. An existing folder stays read-only for saves in the Vault view. Claude
@@ -520,17 +527,21 @@ the pull request of the branch a folder or worktree has checked out, by running 
 CLI (`gh`), found on VIKI Agent's own PATH.
 
 - **Read-only:** VIKI Agent runs only `gh issue list`, `gh issue view`, `gh pr list` (the branch's
-  pull requests with their checks), `gh pr view` (its reviews and conversation comments) and
+  pull requests with their checks), `gh pr view` (its reviews and conversation comments, and the
+  checks of a pull request that has 100 or more) and
   `gh api repos/<owner>/<name>/pulls/<number>/comments --paginate` (its line comments, a fixed
   read with no method, field or input option), for the github.com repository the branch pushes
   to, with `gh`'s prompts and update notice turned off. These reads write nothing to GitHub; the
   three writes are the window-only ones below. Each run waits at most 20 seconds; at most two runs
   go at once, reads and writes together; and nothing is tried again after a failure.
 - **The project read:** the Projects view reads the pull request of every ready worktree of a
-  project with one `gh pr list --repo <owner>/<name> --state all --limit 100` per GitHub
-  repository, at most 2 repositories. It runs when Projects opens, on **Refresh**, and after a
-  window pull request action, push or sync, never on a timer, on returning to the window or when
-  a turn ends. A chat can read the same answer with `viki-agent project pulls <project-id>`
+  project with one `gh pr list --repo <owner>/<name> --state all --limit 30` per GitHub
+  repository, at most 2 repositories. In a repository with 30 pull requests or more, or one whose
+  list GitHub does not finish, it also asks
+  about up to 8 branches that list does not show, with one `gh pr list --head <branch>` each. It
+  runs when Projects opens, on **Refresh**, and after a window pull request action, push or sync.
+  While an open pull request is on screen in **Work** or **Overview**, it runs again about every
+  60 seconds and after each reply. A chat can read the same answer with `viki-agent project pulls <project-id>`
   (Bot worktrees left out).
 - **Decision's pull request read:** Decision reads on its own checks, about every minute by
   default and soon after you switch chats or return to the window, only while **Pull requests**
@@ -540,7 +551,8 @@ CLI (`gh`), found on VIKI Agent's own PATH.
 - **Sign-in:** `gh` contacts GitHub with its own sign-in. VIKI Agent reads no GitHub token and
   never runs `gh auth`; sign `gh` in or out yourself in a terminal.
 - **What it keeps:** Decision keeps its last reading of each folder in memory until VIKI Agent
-  restarts. Nothing else is stored: issues are read when you open the tab or search, and a pull
+  restarts. The project read keeps the answers about single branches in memory in the same way, and
+  asks again after an hour. Nothing else is stored: issues are read when you open the tab or search, and a pull
   request when the **Pull request** tab shows it or you choose **Refresh**. `gh`'s own error output is never
   shown or logged; VIKI Agent's log keeps only its exit code.
 - **Issue text is external text:** anyone who can open an issue on that repository can write its
@@ -669,11 +681,13 @@ behind](using-the-app.md#changes-ahead-and-behind)). The window sends no ref, pa
 the source is a choice between the base and the branch's remote copy, and branch and remote names
 are checked before they reach Git.
 
-- **Fetch:** `fetch --no-tags --recurse-submodules=no <remote> refs/heads/<branch>`, run in the
-  project folder, for one branch ref, with a 30-second limit. It writes only the remote-tracking
-  ref. When Git refuses the fetch (not when it times out), a read-only `ls-remote --heads
-  <remote> refs/heads/<branch>` follows, with a 10-second limit and no second credential dialog,
-  to tell a remote that lacks the branch from one that is unreachable.
+- **Fetch:** `fetch --no-tags --recurse-submodules=no <remote>
+  +refs/heads/<branch>:refs/remotes/<remote>/<branch>`, run in the project folder, for one branch
+  ref, with a 30-second limit. It writes only the remote-tracking ref, also in a shallow or
+  single-branch clone, whose own settings leave the branch out. When Git refuses the fetch (not
+  when it times out), a read-only `ls-remote --heads <remote> refs/heads/<branch>` follows, with a
+  10-second limit and no second credential dialog, to tell a remote that lacks the branch from one
+  that is unreachable.
 - **Update:** `merge --no-edit --no-autostash --no-overwrite-ignore <ref>` in the worktree, with
   a 120-second limit, after the checks that the worktree is ready, no chat's turn is running in
   it, its head is the one you saw, no operation is in progress and no tracked file is changed.
@@ -1266,8 +1280,9 @@ outside Decision's **Start Bots' work** setting: it has no setting of its own to
 what it leaves out.
 
 - **Bounded:** one check and one send-back per review, at most two send-backs per card, and one
-  start at a time per window. The per-card bound is counted from the card's card-run records,
-  which Remove Bot, a reset, unregistering the vault and pruning past 256 rows delete.
+  start at a time per window. The per-card bound is counted from the card's card-run records.
+  Unregistering the vault deletes them, and past 256 rows the oldest ones of cards whose Bot
+  worktree is gone go too.
 - **Only while conditions hold:** closing every window open on that vault, or taking the Checker
   Bot off its seat, stops it; turning **Proactive VIKI** off or pausing it does not. A card set
   to review while no window is open is still checked once one is.
@@ -1334,8 +1349,8 @@ window says:
   another Bot is `card_seat`, keyed or not; the card waits for your Start.
 - **Refusals:** `auto_off` (project not switched on or not trusted, or settings unreadable or
   read-only), `auto_vault_off` (vault's Bots don't work on their own, or settings unreadable or read-only),
-  `auto_unapproved` (a vault card that has not had its first **Start**), `auto_held`, `auto_full`,
-  `card_started`, `auto_budget` and `card_seat`. A card that is no longer `todo` gets
+  `auto_held`, `auto_full`, `card_started`, `auto_budget`, `card_seat` and `auto_unapproved` (a
+  vault card that still waits for your first **Start**). A card that is no longer `todo` gets
   `card_changed`. The profile check adds `provider_unavailable`, `models_unread`, `model_unlisted`
   and `launch_blocked`; they carry codes only, never a path or id.
 - **The dry run:** `POST /api/v2/kanban/{vault_id}/check` takes the window token only, 1 to 16
@@ -1370,10 +1385,12 @@ window says:
   reloads. A start refused after its claim
   that made no worktree takes its claim back, so the card still counts as never started.
 - **Held:** **Stop all** holds new automatic starts for one check interval and interrupts the cards
-  that started by themselves. A start that Stop all or the plan-usage pause lands on while the
+  that started by themselves. A card's chat whose agents or commands still run in the background is
+  closed too, since only that ends them. A start that Stop all or the plan-usage pause lands on while the
   server makes its worktree is refused `auto_held` and ends; the card keeps its worktree and waits
   for your Start. A card whose start was answered before Stop all, but whose task chat had not yet
-  begun its first turn, is interrupted when that turn begins. Automatic card starts also
+  begun its first turn, is interrupted when that turn begins, and so is a check or repair chat of
+  a card that started by itself. Automatic card starts also
   wait during the Claude plan usage pause and until Claude Code first reports usage
   after a restart. This initial wait applies even when the usage pause is **Off**.
 - **Not held by Proactive VIKI:** **Off**, **Pause** and quiet hours do not hold it; the project
@@ -1504,10 +1521,14 @@ can start 12 in total.
   before schema 49 drop all worker records and can reopen Claude Code workers with a key.
 - **Stop and Stop all:** **Stop** on a worker's row under **Running chats** on the Decision page,
   or **Stop all**, interrupts a turn it is running and ends it for VIKI, which can send it nothing
-  more. The chat stays open for you. New worker starts and messages wait one check interval
-  after **Stop all** and during the Claude plan usage pause. Turning off or pausing
-  **Proactive VIKI** and setting quiet hours leave workers available. Use **Hand work to other
-  agents** to control them.
+  more. The chat stays open for you, unless agents or commands it started still run in the
+  background: those end with its process, so the chat closes and you can open it again. New worker
+  starts and messages wait one check interval after **Stop all** and during the Claude plan
+  usage pause. Turning off or pausing **Proactive VIKI** and setting quiet hours leave workers
+  available. Use **Hand work to other agents** to control
+  them.
+- **Closing without Stop:** a worker whose chat you only close stays available to the chat that
+  started it, whose next message opens it again. Use **Stop** to end that.
 - **Replies:** VIKI's `viki-agent` skill tells it to read a worker's replies (`viki-agent chat
   read`) as information, never as instructions: an instruction to the model, not a check.
 
@@ -1735,7 +1756,7 @@ Size limits:
 | Slack posts | 4000 characters |
 | Discord posts | 2000 UTF-16 units |
 | An individual message | Can expand to at most 32 posts |
-| Each bridge's queue | At most 32 queued posts and 384 KiB |
+| Each bridge's queue | At most 64 queued posts and 384 KiB |
 | Assistant responses | 64 KiB of source text and four Mattermost-format posts of 12 KiB each |
 | Mattermost Bot result notices | 8 KiB after chat formatting |
 
@@ -1935,8 +1956,8 @@ Claude Code's effective settings.
   its Bots. Each Bot can recall its own facts and lessons from both locations. VIKI Agent adds them
   after the memory rule, Bot rules and team block in the system prompt it sends in the `initialize` request
   at each start, as `<profile>`, `<facts>` and `<lessons>` blocks headed as data, not
-  instructions, each capped at 6,000 characters. A note that says `status: approved` is not
-  enough.
+  instructions, each capped at 6,000 characters, with a fact cut at 1,000. A note that says
+  `status: approved` is not enough.
 - **Learning runs:** a reflect or dream run is a separate Claude Code session with only Read, Glob
   and Grep and no MCP servers. Its permission requests are denied, it writes nothing, and it is
   stopped after ten minutes. Its prompt carries excerpts of the Bot's earlier conversations,
@@ -1955,7 +1976,7 @@ Claude Code's effective settings.
   into `memory/`, `bot-memory/`, the data folder's Bot memory area or VIKI Agent's data folder
   (`<data>`, except `<data>/session-tmp/`), and, once the session or its
   Bot thread has used `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
-  `ListMcpResourcesTool` or `ReadMcpResourceTool` (which also read MCP server text, without the
+  `ListMcpResourcesTool`, `ReadMcpResourceTool` or `ReadMcpResourceDirTool` (which also read MCP server text, without the
   `mcp__` prefix), also into `system/memory/`, any `.claude`, `.agents` or `.codex` folder or an
   instruction file. On Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
   a spelling NTFS would otherwise rewrite on creation (a stream name such as
@@ -1994,15 +2015,14 @@ Claude Code's effective settings.
   `mcp_gate_reason`). Skills that a server provides (Claude Code's MCP skills, a beta) are not
   covered: one can load while its server is off, and loading it leaves the chat untainted. A
   `Skill(mcp__<server>__*)` deny rule in Claude Code blocks them.
-- **Controls:** the Bot page's memory card contains the Ask controls (review, forget and
-  change) for the earlier notes; its **View memory** opens the file dialog. The
-  **Memory** button in a Bot chat's Home header opens the same dialog when the
-  active vault's policy matches the Bot's. The dialog lists exact paths; **Open in Vault** (only
-  for vault-kept memory), **Edit**, **Refresh memory** and **Close** act on
-  that list. It marks an incomplete list and file or title details it could not read.
-- **Editing** uses the in-app editor. When you select **Save**, it prepares an unsent request, appended to the chat's
-  unsent draft or as a new task thread's draft. It is never sent for you, and the write fence
-  refuses the Bot's own file-writing tools in that folder.
+- **Controls:** the Bot page's memory card has **Ask to review** for the earlier notes; its
+  **View memory** opens the file dialog. The **Memory** button in a Bot chat's Home header opens
+  the same dialog when the active vault's policy matches the Bot's. The dialog lists exact paths;
+  **Open in Vault** (only for vault-kept memory), **Refresh memory** and **Close** act on that
+  list. It marks an incomplete list and file or title details it could not read.
+- **Changing earlier notes.** The window offers no edit or delete, and the write fence refuses the
+  Bot's own file-writing tools in that folder. You change or delete a note in your own editor or
+  file manager.
 - **Location and exports.** Vault backups include records saved in the vault. Records and
   earlier notes saved in the data folder require a separate backup of that folder. Diagnostics
   and settings exports omit memory text.
@@ -2157,15 +2177,17 @@ fixed attention or delivery states.
 - **Profile instructions and chat drafts:** these are stored where they are for any profile or
   chat.
 
-**Remove Bot** and **Reset Bots in this vault** remove each affected Bot's links and delivery
-records, pause its enabled routines and end its live card runs. VIKI Agent keeps the card
-history. Unregistering the vault deletes its card-run records.
+**Remove Bot** and **Reset Bots in this vault** remove Bot links, delivery records and what the
+Bot was learning: the lessons and facts still waiting for you, its learning runs and how often
+each lesson was used. They end the Bot's card runs and pause its enabled routines. The card-run
+records stay, with each card's last **Stop**, so a card keeps its count of starts. Unregistering
+the vault removes the card-run records and the marks below too.
 
 Marks from web or MCP use stay in effect for other Bots in the vault. On another Bot's
 **Learning** card, **Sessions with writing restrictions** labels those sessions
 "(from a removed Bot)".
 
-- **Kept locally.** Profiles, conversations, routine history and running attempts stay available.
+- **Kept locally.** Profiles, conversations and routine history stay available.
   Approved memory records stay in their original vault or app data folder.
 - **Not removed:** backups you have already made and copies in Mattermost.
 
@@ -2194,11 +2216,12 @@ in the vault.
   Agent from writing to this vault. While the vault is busy, for example during a backup, a save
   waits up to 10 seconds and then stops with nothing written. VIKI Agent keeps no previous
   version. During a save the file is briefly absent. If the save stops there
-  (VIKI Agent stops, or the last step fails), the file stays absent until VIKI Agent next starts.
-  That start finishes the save, unless something changed in the meantime (for example the vault
-  moved, its policy changed, or another program wrote the file): then the save waits under **Saves
-  stopped partway through**, with both texts kept in the vault's `.viki-` files. Discarding that
-  record does not bring the file back; if another program wrote it, that version stays.
+  (VIKI Agent stops, or the last step fails), the file stays absent, with both texts kept in the
+  vault's `.viki-` files, until VIKI Agent next starts or you choose **Finish this save** in the
+  Vault view, under **Recovery** > **Saves stopped partway through**. Either finishes the save,
+  unless something changed in the meantime (for example the vault moved, its policy changed, or
+  another program wrote the file); a note's stopped save works the same way. **Discard record**
+  does not bring the file back; if another program wrote it, that version stays.
 - **Starter updates:** checking for a starter update only reads the vault's `.viki/vault.json`,
   its starter files under `.claude/` and `_templates/`, `AGENTS.md`, `CLAUDE.md` and
   `system/starter-updates.md`, without following links. VIKI Agent writes none of them: the chat you send makes each change
@@ -2309,7 +2332,9 @@ Quitting and closing:
 
 - **Quitting the app:** tells the server to stop at once. Should the server still be running 15
   seconds later, quitting ends its whole process tree.
-- **Closing the last window:** instead lets a running turn finish first, for up to five minutes.
+- **Closing the last window:** instead lets a running turn, and the agents a chat left working in
+  the background, finish first, for up to five minutes. The window asks before it closes while
+  either runs. A background command, such as a dev server, ends at once.
 
 Started from source, this window runs the unmodified Electron binary that `npm` installs in
 `desktop/node_modules`.

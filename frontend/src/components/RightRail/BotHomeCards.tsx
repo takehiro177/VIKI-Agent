@@ -244,25 +244,23 @@ export function BotHomeCards({
 }: BotHomeCardsProps): ReactElement {
   return (
     <div className="bot-home-groups">
-      {groups
-        .filter((group) => group.cards.length > 0)
-        .map((group) => (
-          <Group
-            key={group.id}
-            group={group}
-            open={folds.get(HOME_FOLD(group.id)) ?? homeFoldDefault(group.id)}
-            onFold={onFold}
-            renderNeeds={renderNeeds}
-            chatOf={chatOf}
-            onOpenChat={onOpenChat}
-            onOpenNote={onOpenNote}
-            worktreeOf={worktreeOf}
-            autoOf={autoOf}
-            resultOf={resultOf}
-            onOpenWorktree={onOpenWorktree}
-            onExpand={onExpand}
-          />
-        ))}
+      {groups.map((group) => (
+        <Group
+          key={group.id}
+          group={group}
+          open={folds.get(HOME_FOLD(group.id)) ?? homeFoldDefault(group.id)}
+          onFold={onFold}
+          renderNeeds={renderNeeds}
+          chatOf={chatOf}
+          onOpenChat={onOpenChat}
+          onOpenNote={onOpenNote}
+          worktreeOf={worktreeOf}
+          autoOf={autoOf}
+          resultOf={resultOf}
+          onOpenWorktree={onOpenWorktree}
+          onExpand={onExpand}
+        />
+      ))}
     </div>
   );
 }

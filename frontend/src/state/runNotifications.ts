@@ -33,6 +33,9 @@ import type { Card, SessionView } from "./view";
 
 export const NOTICE_TITLE = "VIKI Agent";
 
+/** The name of the Bot whose chat this is; null in a chat of the assistant's own. */
+type BotNameOf = (sessionId: string) => string | null;
+
 interface CardSignal {
   readonly body: string;
   readonly sessionId: string;
@@ -47,6 +50,7 @@ interface RunSignal {
   readonly blockId: string;
   readonly agent: string;
   readonly status: RunRow["block"]["status"];
+  readonly completionSeq?: number | undefined;
 }
 
 export interface RunSignals {
@@ -55,7 +59,7 @@ export interface RunSignals {
   readonly runs: ReadonlyMap<string, RunSignal>;
 }
 
-export interface RunNotice {
+interface RunNotice {
   readonly tag: string;
   readonly body: string;
   readonly sessionId: string;
@@ -109,6 +113,7 @@ export function runSignals(
   sessions: Readonly<Record<string, SessionView>>,
   exclude: ReadonlySet<string>,
   assistantName: string,
+  botNameOf?: BotNameOf,
 ): RunSignals {
   // A session not yet past its `openSession` placeholder (view.generation === null) is not seen
   // yet: its own absence of cards is not a baseline, or its first real snapshot's cards would
@@ -123,7 +128,7 @@ export function runSignals(
   for (const [sessionId, view] of Object.entries(sessions)) {
     if (exclude.has(sessionId)) continue;
     for (const card of view.cards) {
-      const notice = cardNotice(sessionId, card, groups, assistantName);
+      const notice = cardNotice(sessionId, card, groups, botNameOf?.(sessionId) ?? assistantName);
       cards.set(`${sessionId}:${card.data.tool_use_id}`, {
         ...notice,
         sessionId,
@@ -140,6 +145,7 @@ export function runSignals(
       blockId: row.block.id,
       agent: row.block.agent,
       status: row.block.status,
+      completionSeq: row.block.completionSeq,
     });
   }
 
@@ -162,8 +168,11 @@ export function runNotices(prev: RunSignals, next: RunSignals): RunNotice[] {
   for (const [key, run] of next.runs) {
     if (prev.runs.get(key)?.status !== "running") continue;
     if (run.status !== "completed" && run.status !== "failed") continue;
+    // An agent can run again under its old row. A second notice with the same tag would take the
+    // first one's place without an alert; the same result in another window keeps its tag.
+    const result = run.completionSeq === undefined ? "" : `-${run.completionSeq}`;
     notices.push({
-      tag: `viki-run-${key}-${run.status}`,
+      tag: `viki-run-${key}-${run.status}${result}`,
       body: `${run.agent} ${run.status === "completed" ? "finished" : "failed"}`,
       sessionId: run.sessionId,
       blockId: run.blockId,
@@ -173,10 +182,11 @@ export function runNotices(prev: RunSignals, next: RunSignals): RunNotice[] {
   return notices;
 }
 
-export interface CardArrivalsOptions {
+interface CardArrivalsOptions {
   groups: RunGroups;
   sessions: Readonly<Record<string, SessionView>>;
   assistantName: string;
+  botNameOf?: BotNameOf;
   whereOf: (sessionId: string) => string;
 }
 
@@ -185,13 +195,14 @@ export function useCardArrivals({
   groups,
   sessions,
   assistantName,
+  botNameOf,
   whereOf,
 }: CardArrivalsOptions): { serial: number; text: string } {
   const previous = useRef<RunSignals | null>(null);
   const [arrival, setArrival] = useState({ serial: 0, text: "" });
 
   useEffect(() => {
-    const next = runSignals(groups, sessions, new Set(), assistantName);
+    const next = runSignals(groups, sessions, new Set(), assistantName, botNameOf);
     const notices = previous.current ? runNotices(previous.current, next) : [];
     previous.current = next;
     const cards = notices.filter((notice) => notice.toolUseId !== null);
@@ -207,15 +218,16 @@ export function useCardArrivals({
               (candidate) => candidate.data.tool_use_id === notice.toolUseId,
             );
             if (!card) return "";
+            const name = botNameOf?.(notice.sessionId) ?? assistantName;
             let body: string;
             if (card.kind === "question") {
-              body = tf("shell.needs_you.arrival.question", { name: assistantName });
+              body = tf("shell.needs_you.arrival.question", { name });
             } else if (card.data.agent === "") {
               body = tf(
                 card.data.kind === "plan"
                   ? "shell.needs_you.arrival.plan"
                   : "shell.needs_you.arrival.tool",
-                { name: assistantName },
+                { name },
               );
             } else {
               const row = needsRowFor(groups, notice.sessionId, notice.toolUseId);
@@ -231,7 +243,7 @@ export function useCardArrivals({
             });
           })();
     if (text) setArrival((current) => ({ serial: current.serial + 1, text }));
-  }, [groups, sessions, assistantName, whereOf]);
+  }, [groups, sessions, assistantName, botNameOf, whereOf]);
 
   return arrival;
 }
@@ -241,6 +253,7 @@ export interface RunNotificationOptions {
   sessions: Readonly<Record<string, SessionView>>;
   exclude: ReadonlySet<string>;
   assistantName: string;
+  botNameOf?: BotNameOf;
   enabled: boolean;
   quietStart: string | null;
   quietEnd: string | null;
@@ -258,6 +271,7 @@ export function useRunNotifications({
   sessions,
   exclude,
   assistantName,
+  botNameOf,
   enabled,
   quietStart,
   quietEnd,
@@ -273,7 +287,7 @@ export function useRunNotifications({
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
   useEffect(() => {
-    const next = runSignals(groups, sessions, exclude, assistantName);
+    const next = runSignals(groups, sessions, exclude, assistantName, botNameOf);
     const notices = previous.current ? runNotices(previous.current, next) : [];
     previous.current = next;
     if (notices.length === 0 || !enabled || notifier.permission() !== "granted") return;
@@ -292,6 +306,7 @@ export function useRunNotifications({
     sessions,
     exclude,
     assistantName,
+    botNameOf,
     enabled,
     quietStart,
     quietEnd,

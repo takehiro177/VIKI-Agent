@@ -21,11 +21,11 @@ function withIdentity(identity: Identity, node: ReactElement) {
 }
 
 test("TopBar wordmark: VIKI Agent's tile lettering by default, custom and profile names as text", () => {
-  const { container, rerender } = render(<TopBar onNewSession={() => {}} />);
+  const { container, rerender } = render(<TopBar />);
   const wordmark = () => container.querySelector('[data-region="wordmark"]');
   expect(wordmark()?.textContent).toBe("VIKI Agent");
   expect(wordmark()?.querySelector("svg.tile-wordmark-small")).not.toBeNull();
-  rerender(withIdentity(AOI, <TopBar onNewSession={() => {}} />));
+  rerender(withIdentity(AOI, <TopBar />));
   expect(wordmark()?.textContent).toBe("Aoi");
   expect(wordmark()?.querySelector("svg")).toBeNull();
   rerender(
@@ -40,7 +40,7 @@ test("TopBar wordmark: VIKI Agent's tile lettering by default, custom and profil
           revision: 1,
         },
       },
-      <TopBar onNewSession={() => {}} />,
+      <TopBar />,
     ),
   );
   expect(wordmark()?.textContent).toBe("VIKI");

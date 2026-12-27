@@ -10,6 +10,8 @@ import "./Sources.css";
 export interface SourcesStripProps {
   turn: Turn;
   sessionId: string;
+  /** Codex names no vault path for what it reads, so its replies carry no "no note" badge. */
+  codex?: boolean;
 }
 
 /** Chips shown before the rest fold into "+N more". */
@@ -20,6 +22,7 @@ const UNAVAILABLE_MESSAGE = "Couldn't prepare a note from this reply.";
 export const SourcesStrip = memo(function SourcesStrip({
   turn,
   sessionId,
+  codex = false,
 }: SourcesStripProps): ReactElement | null {
   const env = useSourcesEnv();
   const [busy, setBusy] = useState(false);
@@ -69,7 +72,7 @@ export const SourcesStrip = memo(function SourcesStrip({
   };
 
   const hasNote = sources.some((source) => source.kind === "note");
-  const showBadge = vault && !hasNote;
+  const showBadge = vault && !hasNote && !codex;
   const showSave = env.saveAsNote !== undefined && replyWords(turn) !== "";
   if (sources.length === 0 && !showBadge && !showSave) return null;
 
@@ -88,7 +91,11 @@ export const SourcesStrip = memo(function SourcesStrip({
               <button
                 type="button"
                 className="sources-more"
-                aria-label={expanded ? "Show fewer sources" : `Show all ${sources.length} sources`}
+                aria-label={
+                  expanded
+                    ? "Show fewer sources"
+                    : `Show all ${sources.length} ${sources.length === 1 ? "source" : "sources"}`
+                }
                 aria-expanded={expanded}
                 aria-controls={sourcesId}
                 onClick={() => setExpanded((value) => !value)}

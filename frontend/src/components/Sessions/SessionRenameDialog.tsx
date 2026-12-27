@@ -36,8 +36,10 @@ export function SessionRenameDialog({
   requireName = false,
 }: SessionRenameDialogProps): ReactElement {
   const [title, setTitle] = useState(session.title);
+  const [opened] = useState(session);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
   const busy = useRef(false);
   const mounted = useRef(true);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -59,12 +61,19 @@ export function SessionRenameDialog({
   }, []);
 
   const nameMissing = requireName && title.trim() === "";
+  const reloaded = session.revision !== opened.revision;
+  // The save whose answer was lost went through: the reload found the name it sent.
+  const landed = reloaded && session.title === sent;
+  const saved = reloaded && session.title === title.trim();
+  // What a reload found: saving now replaces this name, so it has to be on screen.
+  const renamed = reloaded && session.title !== opened.title;
 
   async function save(): Promise<void> {
     if (pending || busy.current || nameMissing) return;
     busy.current = true;
     setSaving(true);
     setFailed(false);
+    setSent(title.trim());
     try {
       const result = await onSave(title.trim());
       if (!mounted.current) return;
@@ -101,11 +110,14 @@ export function SessionRenameDialog({
             void save();
           }}
         />
-        {failed ? (
+        {failed && saved ? <p role="status">This name is saved.</p> : null}
+        {failed && !saved && !landed ? (
           <p role="alert">
-            {errorCode === "conflict"
-              ? "The session changed elsewhere. Reload before saving."
-              : failedText}{" "}
+            {renamed
+              ? `Now named “${session.title}” in another window.`
+              : errorCode === "conflict"
+                ? "The session changed elsewhere. Reload before saving."
+                : failedText}{" "}
             <button type="button" className="btn txt sm" onClick={onReload}>
               Reload
             </button>

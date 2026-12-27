@@ -14,9 +14,9 @@ proposal is in: each read derives it from the scope's rows (`_states`):
 
 `wording` answers the wording in use, its `playbook.version` and the trial. When a row it needs
 does not open, does not hash to `proposed_sha256` or fails the check, it fails closed: the
-playbook's own wording, version "1" and no trial. `act` approves an open proposal, or rejects an
-open or approved one, at the revision the user saw: a digest of the text's hash and its
-approval and rejection stamps, so every act moves it. The check and the write share one write
+playbook's own wording, `playbook.PLAYBOOK_VERSION` and no trial. `act` approves an open proposal,
+or rejects an open or approved one, at the revision the user saw: a digest of the text's hash and
+its approval and rejection stamps, so every act moves it. The check and the write share one write
 transaction, as `create`'s do. A scope keeps at most `MAX_PROPOSALS` rows that read back:
 `create` deletes the oldest rejected or replaced ones to make room. A row this build cannot read
 back (a question it does not tune, or an id, stamp or reason out of shape) is left out of every
@@ -48,6 +48,7 @@ from viki_agent.automation.routines import RoutineError, _uuid, parse_stamp, sta
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop import playbook
 from viki_agent.decision_loop.contracts import DecisionLoopError, canonical_json, sha256_hex
+from viki_agent.decision_loop.key_store import _after
 from viki_agent.storage import SessionStore, StateError
 
 MAX_PROPOSALS = 50  # rows per scope
@@ -172,7 +173,7 @@ class QuestionProposals:
     def wording(self, scope: str) -> tuple[Wording, str, OnTrial | None]:
         """The scope's wording in use, the version it is asked under, and the open proposal's
         question name and wording, if any. A row this needs that does not open fails closed:
-        the playbook's own wording, version "1" and no trial."""
+        the playbook's own wording, `playbook.PLAYBOOK_VERSION` and no trial."""
         scope = _id(scope)
         with self._transaction(write=False) as connection:
             rows = _read(connection, scope, bodies=True)
@@ -245,6 +246,9 @@ class QuestionProposals:
             if moved or _states(rows)[proposal_id] not in allowed:
                 raise DecisionLoopError("not_applicable")
             if action == "approve":
+                # Later than any approval of the question, so a clock set back keeps their order.
+                newest = max(other.approved_at or "" for other in rows if other.name == row.name)
+                stamped = _after(newest or None, stamped)
                 written = row._replace(approved_at=stamped, updated_at=stamped)
             else:
                 kept = None if reason is None else reason.strip()

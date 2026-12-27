@@ -48,6 +48,7 @@ function fakeStore(): ShellStore {
     refreshCapabilities: vi.fn(async () => {}),
     refreshSettings: vi.fn(async () => {}),
     refreshWorkspaces: vi.fn(async () => {}),
+    rereadWorkspaces: vi.fn(async () => {}),
     patch: vi.fn(async () => {
       throw new Error("not used by VaultCard");
     }),
@@ -145,6 +146,8 @@ test("falls back to Chat only, with no policy chip, pill or path, when nothing i
   expect(screen.queryByText("In use")).toBeNull();
   expect(screen.queryByText("Ordinary")).toBeNull();
   expect(document.querySelector(".workspace-root")).toBeNull();
+  // With no vault ever chosen there is nothing for Details to show.
+  expect(screen.queryByRole("button", { name: t("workspaces.vault.details") })).toBeNull();
 });
 
 test("Change vault… opens then selects", async () => {
@@ -217,7 +220,8 @@ test("the native dialog is the only folder selection action", async () => {
   );
   await screen.findByRole("button", { name: "Change vault…" });
   const order = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(order).toEqual(["Change vault…", "New vault…", "Details"]);
+  // No vault is open, so there are no Details of one.
+  expect(order).toEqual(["Change vault…", "New vault…"]);
 });
 
 test("New vault… calls onCommand", () => {
@@ -541,6 +545,67 @@ test("Change vault…'s select 409 carries the union across two rounds, so a new
   await waitFor(() => expect(screen.getByText("This vault is already in use.")).toBeTruthy());
 });
 
+test("a folder in a deleted protected vault's place opens once the user confirms it", async () => {
+  const api = fakeShellApi({
+    picker: { available: true, multiple: false, reason: null },
+    picked: ["D:\\Vaults\\Again"],
+  });
+  const openVault = vi
+    .spyOn(api, "openVault")
+    .mockRejectedValueOnce(new ShellApiError(409, "protected_recreated"));
+  render(
+    <FolderPickerProvider api={api}>
+      <VaultCard
+        api={api}
+        store={fakeStore()}
+        snapshot={snapshotFixture(
+          capabilitiesFixture({ workspace: { chat_only: true } }),
+          listingFixture([]),
+        )}
+        onCommand={onCommand}
+      />
+    </FolderPickerProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Change vault…" }));
+  const confirm = await screen.findByRole("button", { name: "Use this folder instead" });
+  await act(async () => {
+    fireEvent.click(confirm);
+  });
+  expect(openVault).toHaveBeenLastCalledWith(expect.any(String), "D:\\Vaults\\Again", true);
+  expect(screen.queryByRole("button", { name: "Use this folder instead" })).toBeNull();
+});
+
+test("a folder refused after one that waits for Use this folder leaves no button for the first", async () => {
+  const api = fakeShellApi({
+    capabilities: capabilitiesFixture({ workspace: { chat_only: true } }),
+    picker: { available: true, multiple: false, reason: null },
+    picked: ["D:\\Vaults\\First"],
+  });
+  api.fail(
+    "selectWorkspace",
+    new ShellApiError(409, "acknowledgement_required", { extra: { required: ["git_present"] } }),
+  );
+  render(
+    <FolderPickerProvider api={api}>
+      <VaultCard
+        api={api}
+        store={fakeStore()}
+        snapshot={snapshotFixture(
+          capabilitiesFixture({ workspace: { chat_only: true } }),
+          listingFixture([]),
+        )}
+        onCommand={vi.fn()}
+      />
+    </FolderPickerProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Change vault…" }));
+  await screen.findByRole("button", { name: "Use this folder" });
+  api.fail("openVault", new ShellApiError(403, "denied_location"));
+  fireEvent.click(screen.getByRole("button", { name: "Change vault…" }));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Use this folder" })).toBeNull();
+});
+
 test("a failed openVault during Change vault… shows the refusal via errorText", async () => {
   const api = fakeShellApi({
     picker: { available: true, multiple: false, reason: null },
@@ -770,4 +835,23 @@ test("drops a stale starter-plan answer from a previous active id", async () => 
     await pending.get(FAKE_WORKSPACE_ID)?.promise;
   });
   expect(screen.queryByText(BADGE_TEXT)).toBeNull();
+});
+
+test("the starter plan is read once the vault list arrives, and not again on a refresh", async () => {
+  const workspace = workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID });
+  const starterPlan = vi.fn(async () => starterPlanFixture({ notify: true }));
+  const api = { ...fakeShellApi(), starterPlan };
+  const card = (listing: WorkspacesListing | null) => (
+    <VaultCard
+      api={api}
+      store={fakeStore()}
+      snapshot={snapshotFixture(activeVaultCapabilities(workspace), listing)}
+      onCommand={onCommand}
+    />
+  );
+  const view = render(card(null));
+  view.rerender(card(listingFixture([workspace])));
+  expect(await screen.findByText(BADGE_TEXT)).toBeTruthy();
+  view.rerender(card(listingFixture([{ ...workspace }])));
+  expect(starterPlan).toHaveBeenCalledTimes(1);
 });

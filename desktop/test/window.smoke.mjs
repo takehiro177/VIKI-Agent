@@ -19,6 +19,7 @@ import { magpieView } from "./magpie-view-fixture.mjs";
 const GUARD_MS = 60_000;
 const SETTLE_MS = 500;
 const WAIT_MS = 5_000;
+const HANG_GUARD_MS = 30_000;
 const PAGE = "<!doctype html><title>smoke</title><p>smoke</p>";
 const PERMISSION_STATES = [
   ["microphone", "granted"],
@@ -113,6 +114,7 @@ async function smoke() {
       onAsked(target);
       return leave;
     },
+    confirmReload: async () => true,
   });
   const contents = win.webContents;
   await new Promise((resolve) => contents.once("did-finish-load", resolve));
@@ -179,6 +181,18 @@ async function smoke() {
     await page('location.href = "https://example.com/"; true');
     await delay(SETTLE_MS);
     return isAppUrl(contents.getURL(), origin);
+  });
+
+  await check("a window whose page process died reloads with its session storage", async () => {
+    await page('sessionStorage.setItem("crash-check", "kept"); true');
+    const loaded = new Promise((resolve) => contents.once("did-finish-load", resolve));
+    contents.forcefullyCrashRenderer();
+    // On Linux, Chromium takes more than five seconds to end the process.
+    const reloaded = await Promise.race([
+      loaded.then(() => true),
+      delay(HANG_GUARD_MS).then(() => false),
+    ]);
+    return reloaded && (await page('sessionStorage.getItem("crash-check")')) === "kept";
   });
 
   const dashboardServer = createServer((_request, response) => {

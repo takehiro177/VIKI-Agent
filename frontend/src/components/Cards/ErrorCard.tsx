@@ -57,7 +57,8 @@ export function ErrorCard({ data, codex, onRetry, onRaiseLimit }: ErrorCardProps
   const title =
     copy?.title ??
     (data.code === "too_many_sessions" ? t("shell.limit.error_title") : "Reply failed");
-  const line = copy?.line ?? data.message;
+  // The fixed lines speak of the default account; a refusal about an extra one names it itself.
+  const line = data.account === undefined ? (copy?.line ?? data.message) : data.message;
   return (
     <div className="error-card">
       <div className="card-head">
@@ -134,17 +135,21 @@ export function RateLimitCard({
   const resets = data.resets_at
     ? `Usage resets at ${formatResetTime(data.resets_at * 1000, Date.now())}.`
     : "";
-  const line =
-    resets ||
-    (refused ? "Wait a while, then send again." : "You can continue, but the limit is near.");
+  const paid = data.status === "paid";
+  const line = paid
+    ? `${t("chat.agent.limit.paid")} ${resets}`.trim()
+    : resets ||
+      (refused ? "Wait a while, then send again." : "You can continue, but the limit is near.");
   const model = ONE_MODEL[data.kind];
-  const title = !refused
-    ? "Approaching the usage limit"
-    : agent
-      ? model
-        ? tf("chat.agent.limit.title_model", { agent, model })
-        : tf("chat.agent.limit.title", { agent })
-      : "Usage limit reached";
+  const title = paid
+    ? t("chat.agent.limit.paid_title")
+    : !refused
+      ? "Approaching the usage limit"
+      : agent
+        ? model
+          ? tf("chat.agent.limit.title_model", { agent, model })
+          : tf("chat.agent.limit.title", { agent })
+        : "Usage limit reached";
   return (
     <div className={refused ? "error-card" : "error-card notice"}>
       <div className="card-head">

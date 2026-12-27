@@ -107,6 +107,17 @@ def test_welcome_links_the_mark_by_a_hash_of_its_bytes() -> None:
         assert brand_icons.versioned_mark(source, mark) == source
 
 
+def test_every_source_that_names_the_mark_is_stamped() -> None:
+    sources = {
+        path
+        for path in (REPO / "frontend" / "src").rglob("*")
+        if path.suffix in {".css", ".ts", ".tsx"}
+        and ".test." not in path.name
+        and "/brand/mark.png" in path.read_text(encoding="utf-8")
+    }
+    assert sources == set(brand_icons.MARK_SOURCE_PATHS)
+
+
 def test_changing_the_mark_changes_its_url_and_preserves_the_other_source_text() -> None:
     source = 'src="/brand/mark.png" other="unchanged"'
     previous = brand_icons.versioned_mark(source, b"first mark")

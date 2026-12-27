@@ -1,6 +1,6 @@
 import { type DragEvent, type ReactElement, useEffect, useState } from "react";
 import { isValidRef, isValidWorkspaceId } from "../../state/paneFormat";
-import { type Edge, isThreadTab, type Zone } from "../../state/panes";
+import { type Edge, isTerminalTab, isThreadTab, type Zone } from "../../state/panes";
 import "./PaneDrop.css";
 
 /** The HTML5 drag type a dragged tab carries (a chat's session id or a file tab's id); shared
@@ -18,8 +18,6 @@ export const EDGE_BAND = 0.25;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A file tab's id, `f1`–`f64`, as `state/panes.ts` gives them. */
 const FILE_TAB = /^f([1-9]|[1-5][0-9]|6[0-4])$/;
-/** A terminal tab's id, `t1`–`t16`, as `state/panes.ts` gives them. */
-const TERMINAL_TAB = /^t([1-9]|1[0-6])$/;
 
 /** What a drag over a pane carries: an existing chat, file, terminal or thread tab by id, or a file not
  * yet open anywhere. */
@@ -45,7 +43,7 @@ export function parseDrop(dataTransfer: DataTransfer): DropPayload | null {
     const id = dataTransfer.getData(CHAT_DRAG_TYPE);
     if (UUID.test(id)) return { kind: "chat", id };
     if (FILE_TAB.test(id)) return { kind: "fileTab", id };
-    if (TERMINAL_TAB.test(id)) return { kind: "terminalTab", id };
+    if (isTerminalTab(id)) return { kind: "terminalTab", id };
     return isThreadTab(id) ? { kind: "threadTab", tab: id } : null;
   }
   if (dataTransfer.types.includes(FILE_DRAG_TYPE)) {

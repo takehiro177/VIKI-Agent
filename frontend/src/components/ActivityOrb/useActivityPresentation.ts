@@ -42,7 +42,8 @@ export function useActivityPresentation(ref: RefObject<HTMLElement | null>) {
     const observer =
       typeof IntersectionObserver === "undefined"
         ? null
-        : new IntersectionObserver(([entry]) => {
+        : new IntersectionObserver((entries) => {
+            const entry = entries.at(-1); // the newest: two changes can arrive together
             if (disposed || !entry) return;
             intersecting = entry.isIntersecting;
             update();

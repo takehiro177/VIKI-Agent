@@ -20,10 +20,14 @@ same length, which tells whether a lesson's content is what helps. Every task ru
 times per arm (k, 4 by default) in a fresh throwaway vault with a Bot's settings (auto memory
 off) and every permission card denied.
 
-The report gives per arm and group: success rate, pass^k (all k runs passed), the tasks that went
-from pass in the baseline arm (`--baseline`, A by default) to fail, and the recalled characters
-per session. Without `--go` nothing is spawned: a live or paid run needs the requester's recorded
-go (AGENTS.md), and the text given is written into the results.
+A check names at least one text to look for. The report gives per arm and group: success rate,
+pass^k (all k runs passed), the tasks that went from pass in the baseline arm to fail (null when
+no baseline run counts), and the recalled characters per session. A run that ended in an error
+says nothing about the arm: it stays out of the rates and is counted in `errors`, and a task with
+no other run is named in `unscored`. The baseline is `--baseline`, A by default; it is saved with
+the results, and `--report` uses the saved one unless it is given another. Without `--go` nothing
+is spawned: a live or paid run needs the requester's recorded go (AGENTS.md), and the text given
+is written into the results. They go to `--out`, a new file, or into the run's own folder.
 """
 
 from __future__ import annotations
@@ -86,6 +90,7 @@ class Plan:
     repeat: int
     baseline: str
     prompts: dict[str, str] = field(default_factory=dict)
+    recalled: dict[str, int] = field(default_factory=dict)  # characters of each arm's memory
 
 
 def _strings(value: object, where: str) -> tuple[str, ...]:
@@ -97,6 +102,14 @@ def _strings(value: object, where: str) -> tuple[str, ...]:
 def filler(text: str) -> str:
     """`text` with each word replaced by filler of the same length: shape kept, meaning gone."""
     return _WORD.sub(lambda match: "x" * len(match.group(0)), text)
+
+
+def _file_name(name: str, kind: str) -> None:
+    """Refuse, before any paid turn, a name a run's folder and recording cannot carry."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+        raise ValueError(
+            f"{kind} {name}: use letters, digits, dots, dashes and underscores, up to 64"
+        )
 
 
 def load(raw: Mapping[str, Any], *, repeat: int, baseline: str) -> Plan:
@@ -137,22 +150,33 @@ def load(raw: Mapping[str, Any], *, repeat: int, baseline: str) -> Plan:
     names = [arm.name for arm in arms]
     if baseline not in names or len(set(names)) != len(names):
         raise ValueError("arm names must be distinct and include the baseline")
+    for name in names:
+        _file_name(name, "arm")
     tasks = []
     for item in raw["tasks"]:
         check = item.get("check", {})
         if item.get("group") not in GROUPS:
             raise ValueError(f"task {item.get('id')}: group is one of {', '.join(GROUPS)}")
-        tasks.append(
-            Task(
-                str(item["id"]),
-                item["group"],
-                str(item["prompt"]),
-                _strings(check.get("contains", []), "contains"),
-                _strings(check.get("not_contains", []), "not_contains"),
-            )
+        if not isinstance(check, dict) or set(check) - {"contains", "not_contains"}:
+            raise ValueError(f"task {item.get('id')}: a check has only contains and not_contains")
+        task = Task(
+            str(item["id"]),
+            item["group"],
+            str(item["prompt"]),
+            _strings(check.get("contains", []), "contains"),
+            _strings(check.get("not_contains", []), "not_contains"),
         )
+        if not task.contains and not task.not_contains:
+            raise ValueError(f"task {task.task_id}: its check is empty, so every reply would pass")
+        if any(task.task_id == other.task_id for other in tasks):
+            raise ValueError(f"task {task.task_id}: two tasks have this id")
+        _file_name(task.task_id, "task")
+        tasks.append(task)
     plan = Plan(str(raw.get("instructions", "")), arms, tasks, repeat, baseline)
-    plan.prompts = {arm.name: system_prompt(plan.instructions, arm) for arm in arms}
+    for arm in arms:
+        recalled = recall(arm)
+        plan.prompts[arm.name] = system_prompt(plan.instructions, recalled)
+        plan.recalled[arm.name] = len(recalled)
     return plan
 
 
@@ -166,29 +190,42 @@ def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def system_prompt(instructions: str, arm: Arm) -> str:
-    """What a Bot of this arm appends to Claude Code's system prompt."""
+def recall(arm: Arm) -> str:
+    """The memory text a Bot of this arm starts with."""
     mine = creator_for(BOT)
     items = [_item(claim, None) for claim in arm.profile]
     items += [_item(claim, mine) for claim in arm.facts]
     items += [_item(lesson_body.compose(lesson), mine) for lesson in arm.lessons]
-    recalled = compose(items, BOT, {}, datetime.now(UTC)).text
+    return compose(items, BOT, {}, datetime.now(UTC)).text
+
+
+def system_prompt(instructions: str, recalled: str) -> str:
+    """What a Bot that recalls `recalled` appends to Claude Code's system prompt."""
     rules = bot_system_prompt(instructions)
     return f"{rules}\n\n{recalled}" if recalled else rules
 
 
 def metrics(results: Sequence[Mapping[str, Any]], baseline: str) -> dict[str, Any]:
-    """Per arm: success rate, pass^k and recalled characters, by group too; and the tasks that
-    passed every run in the baseline arm but not in this one."""
+    """Per arm: success rate, pass^k and recalled characters, by group too; the tasks that passed
+    every run in the baseline arm but not in this one; and what errors kept out of the rates."""
     by_arm: dict[str, dict[str, list[bool]]] = {}
     sizes: dict[str, int] = {}
     groups: dict[str, str] = {}
+    errors: dict[str, int] = {}
     for row in results:
-        by_arm.setdefault(row["arm"], {}).setdefault(row["task"], []).append(bool(row["passed"]))
-        sizes[row["arm"]] = row["recalled_chars"]
+        arm = row["arm"]
+        tasks = by_arm.setdefault(arm, {})
+        errors.setdefault(arm, 0)
+        sizes[arm] = row["recalled_chars"]
         groups[row["task"]] = row["group"]
+        if row.get("error"):
+            errors[arm] += 1
+        else:
+            tasks.setdefault(row["task"], []).append(bool(row["passed"]))
+    if baseline not in by_arm:
+        raise ValueError(f"no baseline arm {baseline!r} in these results: {', '.join(by_arm)}")
     report: dict[str, Any] = {}
-    base = {task: all(runs) for task, runs in by_arm.get(baseline, {}).items()}
+    base = {task: all(runs) for task, runs in by_arm[baseline].items()}
     for arm, tasks in by_arm.items():
         runs = [ok for outcomes in tasks.values() for ok in outcomes]
         per_group: dict[str, dict[str, float]] = {}
@@ -200,17 +237,22 @@ def metrics(results: Sequence[Mapping[str, Any]], baseline: str) -> dict[str, An
                 "pass_k": sum(all(o) for o in mine) / len(mine),
             }
         report[arm] = {
-            "success": sum(runs) / len(runs),
-            "pass_k": sum(all(outcomes) for outcomes in tasks.values()) / len(tasks),
-            "flipped": sorted(t for t, ok in base.items() if ok and not all(tasks.get(t, [False]))),
+            "success": sum(runs) / len(runs) if runs else None,
+            "pass_k": sum(all(o) for o in tasks.values()) / len(tasks) if tasks else None,
+            "flipped": sorted(t for t, ok in base.items() if ok and not all(tasks.get(t, [])))
+            if base
+            else None,
+            "errors": errors[arm],
+            "unscored": sorted(set(groups) - set(tasks)),
             "recalled_chars": sizes[arm],
             "groups": per_group,
         }
     return report
 
 
-async def run_live(plan: Plan, go: str, out: Path) -> list[dict[str, Any]]:
-    """Every task, `plan.repeat` times per arm, each in a fresh throwaway vault."""
+async def run_live(plan: Plan, go: str, out: Path | None) -> list[dict[str, Any]]:
+    """Every task, `plan.repeat` times per arm, each in a fresh throwaway vault. The results go to
+    `out`, or into the run's own folder."""
     import capture  # the scripted harness: its billing gate and recorded frames
 
     cfg = capture.config.load()
@@ -218,19 +260,21 @@ async def run_live(plan: Plan, go: str, out: Path) -> list[dict[str, Any]]:
         raise SystemExit("No usable claude CLI, or CLAUDE_CONFIG_DIR is set.")
     run_dir = cfg.captures_dir / f"bot-eval-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     run_dir.mkdir(parents=True)
+    out = out or run_dir / "bot-eval-results.json"
+    print(f"results: {out}", file=sys.stderr)
     results: list[dict[str, Any]] = []
     for arm in plan.arms:
         prompt = plan.prompts[arm.name]
         for task in plan.tasks:
             for attempt in range(plan.repeat):
-                root = run_dir / f"{arm.name}-{task.task_id}-{attempt}"
+                root = run_dir / arm.name / f"{task.task_id}-{attempt}"
                 capture.seed_scratch(root)
                 problems = capture.config.billing_problems(capture.replace(cfg, vault=root))
                 if problems:
                     raise SystemExit("Billing preflight failed: " + "; ".join(problems))
                 cap = capture.Capture(cfg, run_dir, root)
                 settings = write_settings(run_dir / "bot-memory-settings", root, BOT)
-                rec = capture.Recorder(root.with_suffix(".jsonl"), "eval")
+                rec = capture.Recorder(root.with_name(f"{root.name}.jsonl"), "eval")
                 try:
                     live = await cap.open(
                         rec,
@@ -243,7 +287,8 @@ async def run_live(plan: Plan, go: str, out: Path) -> list[dict[str, Any]]:
                     )
                     frames = await cap.turn(live, task.prompt)
                     reply = capture.text_of(frames)
-                    error = None
+                    ended = capture.result_of(frames).get("subtype")
+                    error = None if capture.answered(frames) else f"the turn failed ({ended})"
                 except Exception as exc:  # noqa: BLE001 - one broken run must not stop the set
                     reply, error = "", type(exc).__name__
                 finally:
@@ -257,12 +302,11 @@ async def run_live(plan: Plan, go: str, out: Path) -> list[dict[str, Any]]:
                         "attempt": attempt,
                         "passed": error is None and task.passed(reply),
                         "error": error,
-                        "recalled_chars": len(prompt),
+                        "recalled_chars": plan.recalled[arm.name],
                     }
                 )
-                out.write_text(
-                    json.dumps({"go": go, "results": results}, indent=1), encoding="utf-8"
-                )
+                saved = {"go": go, "baseline": plan.baseline, "results": results}
+                out.write_text(json.dumps(saved, indent=1), encoding="utf-8")
     return results
 
 
@@ -272,20 +316,27 @@ def main(argv: Sequence[str] | None = None, *, live: Callable[..., Any] = run_li
     parser.add_argument("--plan", action="store_true", help="print what would run; spawn nothing")
     parser.add_argument("--go", help="the requester's recorded go for paid live turns")
     parser.add_argument("--repeat", type=int, default=4)
-    parser.add_argument("--baseline", default="A")
-    parser.add_argument("--out", type=Path, default=Path("bot-eval-results.json"))
+    parser.add_argument("--baseline", help="the arm the others are compared with")
+    parser.add_argument("--out", type=Path, help="a new results file (default: in the run folder)")
     parser.add_argument("--report", type=Path, help="print the metrics of a saved run")
     args = parser.parse_args(argv)
     if args.report is not None:
         saved = json.loads(args.report.read_text(encoding="utf-8"))
-        print(json.dumps(metrics(saved["results"], args.baseline), indent=1))
+        baseline = args.baseline or saved.get("baseline")
+        if baseline is None:
+            parser.error("these results name no baseline: give --baseline")
+        try:
+            report = metrics(saved["results"], baseline)
+        except ValueError as error:
+            parser.error(str(error))
+        print(json.dumps(report, indent=1))
         return 0
     if args.tasks is None:
         parser.error("a task file is needed")
     plan = load(
         json.loads(args.tasks.read_text(encoding="utf-8")),
         repeat=args.repeat,
-        baseline=args.baseline,
+        baseline=args.baseline or "A",
     )
     if args.plan or not args.go:
         for arm in plan.arms:
@@ -295,7 +346,16 @@ def main(argv: Sequence[str] | None = None, *, live: Callable[..., Any] = run_li
             print("Nothing ran: a live run needs --go with the requester's recorded go.")
             return 2
         return 0
-    results = asyncio.run(live(plan, args.go, args.out))
+    if args.out is not None:
+        try:
+            args.out.open("x").close()  # claimed before the first paid turn
+        except OSError as error:
+            parser.error(f"--out must name a new file in a folder that exists: {error}")
+    try:
+        results = asyncio.run(live(plan, args.go, args.out))
+    finally:
+        if args.out is not None and args.out.stat().st_size == 0:
+            args.out.unlink()  # no turn finished, so the next run may take the name
     print(json.dumps(metrics(results, plan.baseline), indent=1))
     return 0
 

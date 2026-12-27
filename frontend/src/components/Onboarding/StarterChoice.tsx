@@ -16,7 +16,7 @@ export interface StarterChoiceProps {
 }
 
 const WRITES_BULLETS: readonly string[] = [
-  "Home.md, 50-maps/, empty decisions/ and kanban/ folders, and 00-inbox to 90-archive",
+  "Welcome.md, Home.md, 50-maps/, and empty folders for your notes, decisions, cards, originals and attachments",
   "_templates/: one template per note type",
   "system/: empty memory files, a retro folder and the log",
   ".claude/: the librarian, curator, connector, researcher and checker agents, fourteen skills, and settings with deny rules only",
@@ -44,10 +44,10 @@ function previewAddress(raw: unknown): string {
   return address.length >= 1 && address.length <= 64 ? address : "you";
 }
 
-/** `starter_fill`'s persona always replies in English. */
+/** `starter_fill` sets English, and its AGENTS.md mirrors another language the user writes in. */
 function writesSummary(name: string, address: string): string {
   const addressClause = address === "you" ? "" : `, and addresses you as ${address}`;
-  return `AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called ${name}${addressClause} and replies in English.`;
+  return `AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called ${name}${addressClause} and replies in English, or in the language you write in.`;
 }
 
 export function StarterChoice({

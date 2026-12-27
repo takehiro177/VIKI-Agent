@@ -233,7 +233,6 @@ async function geometry(page: Page) {
       ".topbar",
       ".topbar-right",
       ".conversation",
-      ".conversation-chrome",
       ".conversation-scroll",
       ".composer-slot",
       ".composer",
@@ -253,7 +252,7 @@ async function geometry(page: Page) {
     );
     const content = [
       ...document.querySelectorAll<HTMLElement>(
-        ".topbar button, .compact-navigation, .wordmark, .composer button, .composer textarea, .rail-tabs [role='tab']",
+        ".topbar button, .wordmark, .composer button, .composer textarea, .rail-tabs [role='tab']",
       ),
     ]
       .filter((el) => el.getClientRects().length > 0)

@@ -170,6 +170,8 @@ export function WorkBranch({
   const { review } = reading;
   const { rows, files, added, deleted, cut } = branchRows(review);
   const integration = review.integration;
+  // Only what is not committed is known of a worktree with nothing to compare it with.
+  const uncounted = worktreeId !== null && integration === null;
   const flip = (key: string, fallback: boolean) => onFold(key, !(folds.get(key) ?? fallback));
   const total = [
     files === 1
@@ -192,7 +194,11 @@ export function WorkBranch({
         open={folds.get(CHANGES_FOLD) ?? true}
         onToggle={() => flip(CHANGES_FOLD, true)}
       >
-        {rows.length === 0 && !cut && <p className="work-note">{t("work_tab.changes.clean")}</p>}
+        {rows.length === 0 && !cut && (
+          <p className="work-note">
+            {t(uncounted ? "work_tab.changes.clean_uncommitted" : "work_tab.changes.clean")}
+          </p>
+        )}
         <ShowAll total={rows.length}>
           {(count) => (
             <ul className="work-rows">
@@ -250,6 +256,7 @@ export function WorkBranch({
           ) : null}
         </WorkFold>
       ) : null}
+      {uncounted && <p className="work-note">{t("work_tab.commits.uncounted")}</p>}
     </>
   );
 }

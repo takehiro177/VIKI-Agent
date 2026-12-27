@@ -116,10 +116,23 @@ class MattermostProgress:
         if self._task is not None:
             self._task.cancel()
 
-    async def close(self) -> None:
+    async def _join(self) -> None:
         self.stop()
         if self._task is not None:
             await asyncio.gather(self._task, return_exceptions=True)
+
+    async def finish(self, final: str) -> None:
+        """Stop the worker, then edit each status reply that still shows a running turn, so that
+        it shows its end instead: `final` when the turn was still open."""
+        await self._join()
+        self.turn_ended("stopped", final)
+        for closing in self._closing:
+            if closing.calls is None and closing.turn.status_id is not None:
+                with contextlib.suppress(Exception):
+                    await self._http.edit(closing.turn.status_id, closing.final)
+
+    async def close(self) -> None:
+        await self._join()
         with contextlib.suppress(Exception):
             await self._http.close()
 
@@ -161,6 +174,9 @@ class MattermostProgress:
                 continue
             try:
                 await closing.calls.popleft()()
+            except asyncio.CancelledError:
+                closing.calls = None  # `finish` makes the edit this stop cut off
+                raise
             except Exception:
                 closing.calls.clear()
             return True

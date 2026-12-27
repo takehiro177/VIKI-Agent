@@ -37,6 +37,7 @@ function fakeScreens(log: string[] = []) {
     unmount: vi.fn((id: string) => log.push(`unmount ${id}`)),
     fit: vi.fn(),
     focus: vi.fn(),
+    claim: vi.fn(),
   };
 }
 
@@ -214,4 +215,17 @@ describe("TerminalPane", () => {
     expect(screens.focus).toHaveBeenCalledWith("term-1");
     expect(log).toEqual(["mount term-1"]);
   });
+});
+
+test("a mount and a focus claim the terminal's size, and a new row alone does not", () => {
+  const screens = fakeScreens();
+  const { container, rerender } = render(pane({ screens, autoFocus: false }).ui);
+  expect(screens.claim.mock.calls).toEqual([["term-1", { cols: 80, rows: 24 }]]);
+
+  rerender(pane({ screens, autoFocus: false, row: row({ cols: 90 }) }).ui);
+  expect(screens.claim).toHaveBeenCalledTimes(1);
+
+  const host = container.querySelector(".terminal-pane-host") as HTMLElement;
+  fireEvent.focusIn(host.appendChild(document.createElement("textarea")));
+  expect(screens.claim).toHaveBeenLastCalledWith("term-1", { cols: 90, rows: 24 });
 });

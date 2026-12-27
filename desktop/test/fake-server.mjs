@@ -7,6 +7,8 @@
  *            a close (id 1); exits 0 once stdin ends.
  *   stubborn ignores stdin ending; stays alive until killed.
  *   crash    exits 1 immediately.
+ *   magpie   prints a Magpie page to open, then its close.
+ *   magpie-view  prints a Magpie view, the same view hidden, then its close.
  */
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";

@@ -5,7 +5,7 @@
  * why. App's dispatcher then has exactly one case per id.
  *
  * Rules:
- * - Unknown capabilities leave the chat commands (new session, search, run a command) enabled
+ * - Unknown capabilities leave the chat commands (new session, search) enabled
  *   until the first `/api/v2/capabilities` answer arrives. The commands that need a ready
  *   store (create, open, import, reset) stay off until a known-ready store admits them,
  *   because their surfaces only exist once capabilities are known anyway.
@@ -63,8 +63,6 @@ export interface Navigation {
 export type CommandId =
   | "session.new"
   | "search.conversations"
-  | "search.vault"
-  | "command.run"
   | "workspace.create"
   | "workspace.open"
   | "workspace.later"
@@ -93,18 +91,13 @@ export interface CommandState {
 }
 
 export const SHORTCUTS: Readonly<Partial<Record<CommandId, string>>> = {
-  "session.new": "Alt+N",
   "search.conversations": "Ctrl+K",
-  // Reserved, not bound: the row documents the shortcut the vault search will take.
-  "search.vault": "Ctrl+Shift+K",
   "settings.open": "Ctrl+,",
 };
 
 /** The same rows, in the labels macOS shows: Cmd for Ctrl, Option for Alt. */
 export const MAC_SHORTCUTS: Readonly<Partial<Record<CommandId, string>>> = {
-  "session.new": "⌥N",
   "search.conversations": "⌘K",
-  "search.vault": "⌘⇧K",
   "settings.open": "⌘,",
 };
 
@@ -147,19 +140,13 @@ export function commandFor(
         provider.problems.length === 0
       )
         return state(true, null);
-      return state(canStart(shell) !== false, "reason.provider_not_ready");
-    }
-    case "command.run":
       // `canStart` is null while capabilities are unknown, which is not a refusal.
       return state(canStart(shell) !== false, "reason.provider_not_ready");
+    }
     case "search.conversations":
       // Search reads the provider's transcript catalog, never the app store, so a read-only or
       // damaged store does not close it; only a recovery window, which serves no search route.
       return state(!recovery, "reason.recovery");
-    case "search.vault":
-      // The backend serves no `vault_search` feature yet, so this row stays off; the Vault view's
-      // own "Search notes" field is where the search already lives.
-      return state(capabilities?.features.vault_search === true, "reason.vault_search_in_view");
     case "workspace.create":
     case "workspace.open":
     case "bots.open":

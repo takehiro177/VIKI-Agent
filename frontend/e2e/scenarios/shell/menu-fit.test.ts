@@ -30,10 +30,17 @@ async function settle(page: Page): Promise<void> {
   );
 }
 
-async function open(width: number, height: number, scale: number, assistantName: string) {
+async function open(
+  width: number,
+  height: number,
+  scale: number,
+  assistantName: string,
+  codex = false,
+) {
   if (!browser) throw new Error("Edge did not launch");
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
   await page.routeWebSocket("**/ws", (socket) => socket.onMessage(() => {}));
+  const capabilitiesAnswer = capabilitiesFixture();
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     const key = /^\/api\/v2\/drafts\/(.+)$/.exec(path)?.[1];
@@ -53,7 +60,10 @@ async function open(width: number, height: number, scale: number, assistantName:
         },
       },
       "/api/sessions": { sessions: [], state: "ready", reason: "", omitted: 0 },
-      "/api/v2/capabilities": capabilitiesFixture(),
+      "/api/v2/capabilities": {
+        ...capabilitiesAnswer,
+        features: { ...capabilitiesAnswer.features, codex },
+      },
       "/api/v2/settings": settingsFixture({
         "identity.assistant_name": assistantName,
         "accessibility.font_scale": scale,
@@ -247,9 +257,10 @@ async function exercise(page: Page, kind: "app" | "help", docked: boolean, scale
     await page.keyboard.press("Escape");
   } else {
     await menu.waitFor({ state: "hidden" });
-    await page.locator('.help-panel[role="dialog"]').waitFor();
+    const opened = page.locator(kind === "app" ? ".palette" : '.help-panel[role="dialog"]');
+    await opened.waitFor();
     await page.keyboard.press("Escape");
-    await page.locator('.help-panel[role="dialog"]').waitFor({ state: "hidden" });
+    await opened.waitFor({ state: "hidden" });
   }
   await toggle.click();
   await menu.waitFor();
@@ -464,6 +475,33 @@ test("a short window shows the selected category and the start of its page", asy
     expect(selected.y).toBeGreaterThanOrEqual(view.y - 1);
     expect(selected.y + selected.height).toBeLessThanOrEqual(heading.y + 1);
     expect(heading.y + heading.height).toBeLessThanOrEqual(view.y + view.height + 1);
+  } finally {
+    await page.close();
+  }
+});
+
+test.each([0.85, 1.5])("a menu Radix places opens at its button at text size %f", async (scale) => {
+  const page = await open(1440, 900, scale, "VIKI", true); // the agent menu needs a second agent
+  try {
+    const button = page.getByRole("button", { name: "Agent: Claude Code" });
+    await button.waitFor();
+    const from = await button.boundingBox(); // an open menu takes the page off the roles
+    await button.click();
+    const menu = page.locator("[data-radix-popper-content-wrapper] > .menu-panel");
+    await menu.waitFor();
+    await settle(page);
+    const box = await menu.boundingBox();
+    if (!from || !box) throw new Error("Missing menu");
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(1440);
+    expect(box.y + box.height).toBeLessThanOrEqual(900);
+    // It touches the button: over or under it by a small gap, and beside no other place.
+    const gap = Math.max(from.y - (box.y + box.height), box.y - (from.y + from.height));
+    expect(gap).toBeGreaterThanOrEqual(-1);
+    expect(gap).toBeLessThanOrEqual(16);
+    expect(box.x).toBeLessThanOrEqual(from.x + from.width);
+    expect(box.x + box.width).toBeGreaterThanOrEqual(from.x);
   } finally {
     await page.close();
   }

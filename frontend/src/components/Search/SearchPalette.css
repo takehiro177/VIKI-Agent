@@ -7,12 +7,12 @@
 
 .palette {
   position: fixed;
-  top: clamp(16px, 12vh, 120px);
+  top: clamp(16px, 12vh / var(--font-scale, 1), 120px);
   left: 50%;
   transform: translateX(-50%);
   width: 560px;
   max-width: calc(100% - 32px);
-  max-height: calc(100% - clamp(16px, 12vh, 120px) - 16px);
+  max-height: calc(100% - clamp(16px, 12vh / var(--font-scale, 1), 120px) - 16px);
   background: var(--g1);
   border: 1px solid var(--line);
   border-radius: 12px;

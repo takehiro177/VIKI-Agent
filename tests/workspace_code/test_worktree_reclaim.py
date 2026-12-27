@@ -898,6 +898,31 @@ async def test_trees_past_the_deadline_are_not_reached(
 
 
 @needs_git
+@pytest.mark.parametrize(("late", "reason"), [(True, "not_reached"), (False, "unmeasured")])
+async def test_a_tree_with_no_measured_folder_is_skipped_with_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool, reason: str
+) -> None:
+    rig = Setup(tmp_path)
+    _write(rig.tree, "dist/blob.bin")
+    if late:
+        rig.fake.idle_cost = 99.5
+        listed = worktree_reclaim.ignored_folders
+
+        def slow(*args: Any) -> list[str]:
+            rig.clock.t += 1
+            return list(listed(*args))
+
+        monkeypatch.setattr(worktree_reclaim, "ignored_folders", slow)
+    else:
+        monkeypatch.setattr(worktree_reclaim, "folder_bytes", lambda tree, name: None)
+
+    reply = await rig.reclaimer.preview()
+
+    assert reply["token"] is None
+    assert reply["skipped"] == [{"worktree_id": TREE_A, "reason": reason}]
+
+
+@needs_git
 async def test_refused_and_failed_trees_are_skipped_or_partial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

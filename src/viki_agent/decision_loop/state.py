@@ -22,8 +22,8 @@ What `build_state` lets through:
   it;
 - text from other people or the web (`Evidence.outside`) only under `outside`;
 - at most `contracts.STATE_BYTES` of canonical JSON: past that, `history.similar` is dropped
-  from the end, then excerpts are cut to `CUT_EXCERPT` characters, then to none, then the state
-  is `blocked`.
+  from the end, then the goals past the first `KEPT_GOALS`, then excerpts are cut to
+  `CUT_EXCERPT` characters, then to none, then the state is `blocked`.
 
 A state that is not blocked opens with `guide`, the playbook's fixed instructions to the model
 (`playbook.GUIDE`). It says nothing about the item, so it rides on top of that budget, as the
@@ -85,15 +85,21 @@ from viki_agent.decision_loop.playbook import (
 from viki_agent.decision_loop.words import count_words, time_of_day, type_words
 
 # The most entries each list carries; longer inputs are cut, keeping the first.
-GOALS = 8
+GOALS = 24
 RECENT = 5
 MUTED_OR_WRONG = 5
 RECENT_FEEDBACK = 5
 SIMILAR = 5
+# The goals the budget keeps before it cuts the item's own text.
+KEPT_GOALS = 8
 VOLATILE_FACTS: frozenset[str] = frozenset({"wait"})
 # The budget's first excerpt cut, in characters.
 CUT_EXCERPT = 100
 TITLE_CHARS = 120
+
+# What may follow a tag in a sentence or in Markdown, besides brackets and quotes; the last two are
+# the full-width comma and stop.
+_CLOSING = frozenset(".,:;!?\"'`*~=|<>") | {chr(0x3001), chr(0x3002)}
 
 PARTS = ("guide", "candidate", "owner", "now", "history", "outside")
 _OUTCOMES = (*FEEDBACK_SHOWN, *FEEDBACK_HELD)
@@ -215,8 +221,8 @@ def build_state(
         return BuiltState({}, held_back, (), True, None)
     inside = [entry for entry in sent if not entry.outside]
     outside = [entry for entry in sent if entry.outside]
+    goals = _titles(rules, owner.goals[:GOALS])
     owner_part = {
-        "goals": _titles(rules, owner.goals[:GOALS]),
         "recent": _titles(rules, owner.recent[:RECENT]),
         "muted_or_wrong": _titles(rules, owner.muted_or_wrong[:MUTED_OR_WRONG]),
         "recent_feedback": _pasts(rules, owner.recent_feedback[:RECENT_FEEDBACK]),
@@ -235,10 +241,10 @@ def build_state(
         if _is_word(name) and isinstance(n, int) and not isinstance(n, bool)
     }
 
-    def assemble(cap: int, kept: int) -> dict[str, object]:
+    def assemble(cap: int, kept: int, listed: int) -> dict[str, object]:
         return {
             "candidate": _candidate(candidate, inside, cap),
-            "owner": owner_part,
+            "owner": {"goals": goals[:listed], **owner_part},
             "now": now_part,
             "history": {"similar": similar[:kept], "counts": counts},
             "outside": [
@@ -247,8 +253,8 @@ def build_state(
         }
 
     cap = EXCERPT.get(settings.send_level, 0)
-    kept = len(similar)
-    state = assemble(cap, kept)
+    kept, listed = len(similar), len(goals)
+    state = assemble(cap, kept, listed)
     own = {
         "candidate": (
             state["candidate"]
@@ -256,19 +262,22 @@ def build_state(
             else _candidate(candidate, inside, cap, stable=True)
         ),
         "outside": state["outside"],
-        "goals": owner_part["goals"],
+        "goals": goals,
         "playbook_version": playbook_version,
         "model_version": settings.model_version,
     }
     state_hash = sha256_hex(canonical_json(own))
     while _size(state) > STATE_BYTES and kept > 0:
         kept -= 1
-        state = assemble(cap, kept)
+        state = assemble(cap, kept, listed)
+    while _size(state) > STATE_BYTES and listed > KEPT_GOALS:
+        listed -= 1
+        state = assemble(cap, kept, listed)
     for smaller in (CUT_EXCERPT, 0):
         if _size(state) <= STATE_BYTES:
             break
         cap = min(cap, smaller)
-        state = assemble(cap, kept)
+        state = assemble(cap, kept, listed)
     if _size(state) > STATE_BYTES:
         return BuiltState({}, held_back, (), True, None)
     guide, refs, decisions_hash = list(GUIDE), {}, None
@@ -278,7 +287,7 @@ def build_state(
         named = {"version": DECISIONS_VERSION, "titles": list(titles.values())}
         decisions_hash = sha256_hex(canonical_json(named))
         guide.append(DECISIONS_GUIDE)
-        state["owner"] = {**owner_part, "decisions": titles}
+        state["owner"] = {"goals": goals[:listed], **owner_part, "decisions": titles}
     # First, so the model reads its instructions before the item (the request keeps this order).
     state = {"guide": guide, **state}
     split = tuple((part, estimate_tokens(canonical_json(state[part]))) for part in PARTS)
@@ -462,47 +471,59 @@ def _held(rules: _Rules, ref: str | None, tags: tuple[str, ...] | None, text: st
 
 
 def is_inline_tag_rule(entry: str) -> bool:
-    """A tag rule must name a whole tag that the inline reader can actually find."""
+    """Whether a tag rule names one whole tag, which `inline_tags` then finds where it is written:
+    no space, no second "#", nothing that ends a tag in a sentence and not a number alone."""
+    name = _fold(entry).removeprefix("#").rstrip("/")
     return (
         entry.startswith("#")
-        and not any(ch.isspace() for ch in entry)
-        and _tag(entry) in inline_tags(entry)
+        and not any(ch.isspace() or ch == "#" or _closes(ch) for ch in name)
+        and not all(_is_numeral(ch) for ch in name)
     )
 
 
 def inline_tags(text: str) -> Iterator[str]:
-    """Fold case and width, then read tags after a "#" at a word boundary.
-
-    A normal tag has letters, marks, numbers, "_", "-" and "/" for nesting.
-    A number alone is an issue reference. Also read tags with symbols such as
-    emoji. Keep the ordinary tag when a symbol follows it, so existing rules
-    still cover a word next to a symbol.
-    """
+    """The tags written inline in `text`, folded as a rule is. A tag starts at a "#" right after
+    no tag character and must hold something besides numbers. Where it ends is not always clear,
+    so each reading counts and the most is held back: the longest run of tag characters
+    (Obsidian's syntax: letters, marks, numbers, "_", "-", and "/" for nesting), and, for a tag
+    with an emoji or another sign, everything up to what ends a tag (`_closes`), white space or
+    another "#", and everything up to white space or another "#" (each as `_bare` leaves it). So
+    "see #Private/notes." carries "private/notes" and "#privateish" carries "privateish", while
+    "C#", "mail#private" and "#1984" carry none. The text is folded first, so a full-width "#"
+    counts as "#"."""
     folded = _fold(text)
     at = folded.find("#")
     while at != -1:
         end = at + 1
         if at == 0 or not _tag_char(folded[at - 1]):
-            while end < len(folded) and _tag_char(folded[end]):
+            while end < len(folded) and not folded[end].isspace() and folded[end] != "#":
                 end += 1
-            name = folded[at + 1 : end].rstrip("/")
-            if not all(_is_numeral(ch) for ch in name):
-                yield name
-            ordinary_end = end
-            while end < len(folded) and (
-                _tag_char(folded[end])
-                or unicodedata.category(folded[end]).startswith("S")
-                or folded[end] == "\u200d"  # joins the parts of an emoji
-            ):
-                end += 1
-            if end > ordinary_end:
-                yield folded[at + 1 : end].rstrip("/")
+            run = folded[at + 1 : end]
+            plain = next((i for i, ch in enumerate(run) if not _tag_char(ch)), len(run))
+            closed = next((i for i, ch in enumerate(run) if _closes(ch)), len(run))
+            for name in dict.fromkeys((run[:plain].rstrip("/"), _bare(run[:closed]), _bare(run))):
+                if not all(_is_numeral(ch) for ch in name):
+                    yield name
         at = folded.find("#", end)
 
 
 def _tag_char(ch: str) -> bool:
     """A character an inline tag may hold: a letter, mark or number, "_", "-" or "/"."""
     return ch in "_-/" or unicodedata.category(ch)[0] in "LMN"
+
+
+def _closes(ch: str) -> bool:
+    """A character that ends a sentence or a markup span, or opens or closes a bracket or a quote,
+    so it is no part of the tag it follows."""
+    return ch in _CLOSING or unicodedata.category(ch) in ("Ps", "Pe", "Pi", "Pf")
+
+
+def _bare(name: str) -> str:
+    """`name` less the "/" and whatever ends a tag at its end."""
+    end = len(name)
+    while end and (name[end - 1] == "/" or _closes(name[end - 1])):
+        end -= 1
+    return name[:end]
 
 
 def _under(ref: str, folders: Iterable[tuple[str, ...]]) -> bool:
@@ -517,15 +538,19 @@ def _meets(tag: str, rule: str) -> bool:
 
 
 def _segments(path: str) -> tuple[str, ...]:
-    """A path's segments for comparing: case and width folded, "\\" read as "/", and empty, "."
-    and resolved ".." segments left out."""
+    """A path's segments for comparing: case and width folded, "\\" read as "/", spaces around a
+    segment off (a rule typed as " Private/" means that folder), and empty, "." and resolved
+    ".." segments left out."""
     text = posixpath.normpath(_fold(path).replace("\\", "/"))
-    return tuple(part for part in text.split("/") if part not in ("", "."))
+    return tuple(part for part in (raw.strip() for raw in text.split("/")) if part not in ("", "."))
 
 
 def _tag(text: str) -> str:
-    """A tag for comparing: case and width folded, one leading "#" and any trailing "/" off."""
-    return _fold(text).strip().removeprefix("#").rstrip("/")
+    """A tag for comparing: case and width folded, one leading "#" off, then as `inline_tags`
+    reads one: up to another "#", as `_bare` leaves it. One that leaves nothing keeps its text,
+    since an empty rule meets every tag."""
+    name = _fold(text).strip().removeprefix("#").rstrip("/")
+    return _bare(name.partition("#")[0]) or name
 
 
 def _fold(text: str) -> str:

@@ -3,7 +3,7 @@ import { ArtifactContext, PartSessionContext } from "../../context/artifactConte
 import type { ToolRowView } from "../../state/view";
 import "./ArtifactInspector.css";
 
-export type ArtifactKind = "file" | "file_change" | "diff" | "test" | "unknown";
+export type ArtifactKind = "file" | "file_change" | "diff" | "unknown";
 export type ArtifactStatus = "running" | "completed" | "failed" | "unknown";
 
 export interface Artifact {
@@ -175,9 +175,6 @@ export function ArtifactInspector({ row }: ArtifactInspectorProps): ReactElement
                 ? "This could not be loaded in time."
                 : "Detail could not be loaded. The preview is retained."}
         </p>
-      ) : null}
-      {artifact.kind === "test" ? (
-        <p>Native tool output. A completed tool call does not verify that every test passed.</p>
       ) : null}
       {artifact.truncated ? <p role="note">Some output is omitted from this preview.</p> : null}
     </article>

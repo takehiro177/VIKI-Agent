@@ -35,8 +35,9 @@ export interface ClaudeAccountsFieldProps {
   /** Absent: no Sign in buttons. */
   signIn?: ProviderLoginApi | undefined;
   /** Takes a function from the newest list (queued saves included) to the JSON to save, so two
-   * quick changes build on each other instead of on the list this field was drawn with. */
-  onChange: (update: (current: unknown) => string) => void;
+   * quick changes build on each other instead of on the list this field was drawn with.
+   * `onRefused` runs if that save is refused. */
+  onChange: (update: (current: unknown) => string, onRefused?: () => void) => void;
 }
 
 function SignInButton({
@@ -65,7 +66,7 @@ function SignInButton({
       await api.open(controller.signal, account);
       setOpened(true);
     } catch (error) {
-      setRefusal(error instanceof ProviderLoginApiError ? error.code : "unavailable");
+      setRefusal(error instanceof ProviderLoginApiError ? error.code : "no_answer");
     }
     setBusy(false);
   }
@@ -88,7 +89,9 @@ function SignInButton({
             ? t("shell.signin.provider")
             : refusal === "unknown_account"
               ? t("accounts.sign_in_unknown")
-              : t("shell.signin.failed")}
+              : refusal === "no_answer"
+                ? t("shell.signin.no_answer")
+                : t(account === "default" ? "shell.signin.failed" : "accounts.sign_in_failed")}
         </span>
       ) : null}
     </span>
@@ -123,13 +126,17 @@ export function ClaudeAccountsField({
     setFolder("");
   }
 
-  function write(change: (current: readonly SavedAccount[]) => readonly SavedAccount[]): void {
-    onChange((current) => JSON.stringify(change(savedAccounts(current))));
+  function write(
+    change: (current: readonly SavedAccount[]) => readonly SavedAccount[],
+    onRefused?: () => void,
+  ): void {
+    onChange((current) => JSON.stringify(change(savedAccounts(current))), onRefused);
   }
 
   function add(event: FormEvent): void {
     event.preventDefault();
-    if (readOnly || full) return;
+    // One Add at a time: a second submit would save the same folder under another id.
+    if (readOnly || full || pending !== null) return;
     const name = label.trim();
     const path = folder.trim();
     const platform = platformKind();
@@ -137,9 +144,7 @@ export function ClaudeAccountsField({
       name === ""
         ? "accounts.add.label_required"
         : !looksAbsolute(path, platform)
-          ? platform === "windows"
-            ? "accounts.add.folder_relative"
-            : "accounts.add.folder_relative_posix"
+          ? "accounts.add.folder_relative"
           : saved.some((account) => folderKey(account.folder) === folderKey(path))
             ? "accounts.add.folder_taken"
             : null;
@@ -147,12 +152,22 @@ export function ClaudeAccountsField({
     if (check !== null) return;
     const account = { id: crypto.randomUUID(), label: name, folder: path };
     setPending(account.id);
-    write((current) => [...current, account]);
+    write(
+      (current) => [...current, account],
+      () => setPending(null),
+    );
   }
 
-  function hint(account: ClaudeAccountView | undefined, name: string): ReactElement {
+  const skipped = active.find((account) => account.id === "default")?.skipped ?? [];
+
+  function hint(id: string, name: string): ReactElement {
+    const account = active.find((row) => row.id === id);
     if (account === undefined)
-      return <p className="settings-row-desc">{t("accounts.not_active")}</p>;
+      return (
+        <p className="settings-row-desc">
+          {t(skipped.includes(id) ? "accounts.skipped" : "accounts.not_active")}
+        </p>
+      );
     return (
       <>
         {signIn ? <SignInButton api={signIn} account={account.id} name={name} /> : null}
@@ -171,10 +186,7 @@ export function ClaudeAccountsField({
       <ul className="claude-accounts-list" aria-labelledby={labelId}>
         <li className="claude-account">
           <span className="claude-account-name">{defaultName}</span>
-          {hint(
-            active.find((account) => account.id === "default"),
-            defaultName,
-          )}
+          {hint("default", defaultName)}
         </li>
         {saved.map((account) => (
           <li className="claude-account" key={account.id}>
@@ -190,10 +202,7 @@ export function ClaudeAccountsField({
             >
               {t("accounts.remove")}
             </button>
-            {hint(
-              active.find((row) => row.id === account.id),
-              account.label,
-            )}
+            {hint(account.id, account.label)}
           </li>
         ))}
       </ul>

@@ -133,7 +133,7 @@ export function handedFacts(
   const times = [
     Date.parse(entry?.doneAt ?? ""),
     Date.parse(modified ?? ""),
-    (last && turnEnd(last)) ?? Number.NaN,
+    turnEnd(view?.turns ?? []) ?? Number.NaN,
   ].filter(Number.isFinite);
   return {
     state,

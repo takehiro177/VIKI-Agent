@@ -245,6 +245,8 @@ def test_what_the_app_added_to_a_message_comes_off() -> None:
     )
     found = read(
         UserMessage(text="In two folders." + FOLDER_NOTE),
+        # A picture without words: the list starts the message, with no line break before it.
+        UserMessage(text=FOLDER_NOTE.lstrip("\n"), attachments=(picture,)),
         UserMessage(text="Said aloud." + VOICE_TAG),
         UserMessage(text="Said" + VOICE_TAG + "\n" + note + FOLDER_NOTE),
         UserMessage(text="Typed\n" + note + "\n" + note),
@@ -260,6 +262,7 @@ def test_what_the_app_added_to_a_message_comes_off() -> None:
     line = "[vault excerpt] notes/plan.md, lines 3-9"
     assert [entry.user for entry in found if isinstance(entry, Exchange)] == [
         "In two folders.",
+        "[1 picture]",
         "Said aloud.",
         "Said\n" + line,
         f"Typed\n{line}\n{line}",

@@ -491,6 +491,19 @@ test("another window can return the launcher to this window's last saved positio
   expect(onSave).toHaveBeenCalledTimes(1);
 });
 
+test("a save that changed nothing does not hide another window's later move", () => {
+  const { result, rerender } = renderHook(
+    (saved: string) => useLauncherPosition({ saved, writable: true, onSave: vi.fn() }),
+    { initialProps: "20,176" },
+  );
+  send(result.current.bind.onKeyDown, fakeKey({ key: "Home" }));
+  advance(300);
+  rerender("300,300");
+  expect(result.current.bottom).toBe(300);
+  rerender("20,176");
+  expect(result.current).toMatchObject({ right: 20, bottom: 176 });
+});
+
 test("a malformed later value keeps the current position", () => {
   const onSave = vi.fn();
   const { result, rerender } = renderHook<UseLauncherPositionResult, UseLauncherPositionOptions>(

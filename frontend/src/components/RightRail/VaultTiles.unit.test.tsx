@@ -18,6 +18,15 @@ test.each([
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(folder);
 });
 
+test("a count that cannot be read shows its dash, which the hidden digits' style would hide", () => {
+  const { container } = render(<VaultTiles counts={null} />);
+  expect(container.querySelectorAll(".tile-n")).toHaveLength(3);
+  expect(container.querySelector(".roll-host")).toBeNull();
+  cleanup();
+  const read = render(<VaultTiles counts={counts} />);
+  expect(read.container.querySelectorAll(".roll-host")).toHaveLength(3);
+});
+
 test("without onOpen every tile is a disabled button that opens nothing", () => {
   const { container } = render(<VaultTiles counts={counts} />);
   const tiles = [...container.querySelectorAll<HTMLButtonElement>("button.tile")];

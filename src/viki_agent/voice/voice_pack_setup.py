@@ -25,10 +25,9 @@ a damaged install can be rebuilt without re-fetching the model.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
-import shutil
-import stat
 import sys
 import time
 from collections.abc import Callable
@@ -37,8 +36,6 @@ from typing import TextIO
 
 from viki_agent import protection
 from viki_agent.voice import voice_models, voice_pack, voice_pack_fetch, voice_pack_unpack
-
-_GIB = 1024**3
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -50,23 +47,6 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _is_regular_file(path: Path) -> bool:
-    """Whether `path` is a regular, non-reparse file, from lstat alone (no hashing)."""
-    try:
-        info = path.lstat()
-    except OSError:
-        return False
-    reparse = getattr(info, "st_file_attributes", 0) & getattr(
-        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
-    )
-    return stat.S_ISREG(info.st_mode) and not reparse
-
-
-def _present_bytes(path: Path) -> int:
-    """`path`'s size if it is already a regular file on disk, else 0."""
-    return path.stat().st_size if _is_regular_file(path) else 0
-
-
 def _disk_check(
     data_dir: Path,
     archives: tuple[voice_pack.PinnedFile, ...],
@@ -76,42 +56,10 @@ def _disk_check(
     disk_free: Callable[[Path], int | None],
 ) -> str | None:
     """`"disk_full"` if free space is known to fall short of what install still needs, run
-    before any request. With the server exe in place the server step is skipped, so only the
-    models count; bytes already on disk (a pin's final or `.part` file) count against the total
-    so a resumed install does not need the same space twice."""
-    need = sum(pin.size for pin in files) + sum(pin.size for pin in kokoro) + _GIB
-    present = 0
-    if not _is_regular_file(voice_pack.server_dir(data_dir) / voice_pack.SERVER_EXE):
-        need += sum(pin.size for pin in archives) + unpacked
-        downloads = voice_pack.downloads_dir(data_dir)
-        for pin in archives:
-            present += _present_bytes(downloads / pin.name)
-            present += _present_bytes(downloads / (pin.name + ".part"))
-    snapshot = voice_pack.snapshot_dir(data_dir)
-    for pin in files:
-        present += _present_bytes(snapshot / pin.name)
-        present += _present_bytes(snapshot / (pin.name + ".part"))
-    kokoro_snapshot = voice_pack.kokoro_snapshot_dir(data_dir)
-    for pin in kokoro:
-        present += _present_bytes(kokoro_snapshot / pin.name)
-        present += _present_bytes(kokoro_snapshot / (pin.name + ".part"))
+    before any request."""
     free = disk_free(data_dir)
-    return "disk_full" if free is not None and free < need - present else None
-
-
-def _rmtree_if_real_dir(path: Path) -> None:
-    """Delete `path` if it is a real directory and not a reparse point; a missing path is fine.
-    Anything else sketchy at `path` raises, which surfaces as `write_failed`."""
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return
-    reparse = getattr(info, "st_file_attributes", 0) & getattr(
-        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
-    )
-    if reparse or not stat.S_ISDIR(info.st_mode):
-        raise ValueError(f"refusing to remove a reparse point or non-directory: {path}")
-    shutil.rmtree(path)
+    need = voice_pack.need_bytes(data_dir, archives, files, kokoro, unpacked)
+    return "disk_full" if free is not None and free < need else None
 
 
 def _throttled(
@@ -136,6 +84,13 @@ def _offset(progress: Callable[[int], None], base: int) -> Callable[[int], None]
     return lambda done: progress(base + done)
 
 
+def _clear_downloads(data_dir: Path) -> None:
+    """Delete the server's downloaded archives, which nothing reads once it is unpacked. A file
+    another program holds open must not fail a finished install: the next one tries again."""
+    with contextlib.suppress(OSError, ValueError):
+        voice_pack.remove_tree(voice_pack.downloads_dir(data_dir))
+
+
 def _install_server(
     data_dir: Path,
     archives: tuple[voice_pack.PinnedFile, ...],
@@ -156,8 +111,6 @@ def _install_server(
         done += pin.size
 
     partial = voice_pack.partial_dir(data_dir)
-    _rmtree_if_real_dir(partial)
-
     unpack_progress = _throttled(emit, "unpack", total)
     done = 0
     for pin in archives:
@@ -170,11 +123,10 @@ def _install_server(
 
     server = voice_pack.server_dir(data_dir)
     # A server tree without its exe is broken: os.replace cannot rename onto a non-empty folder.
-    _rmtree_if_real_dir(server)
+    voice_pack.remove_tree(server)
     os.replace(partial, server)
-    for pin in archives:
-        (downloads / pin.name).unlink()
-    return None if _is_regular_file(server / voice_pack.SERVER_EXE) else "bad_archive"
+    _clear_downloads(data_dir)
+    return None if voice_pack.is_regular_file(server / voice_pack.SERVER_EXE) else "bad_archive"
 
 
 def _install_models(
@@ -229,7 +181,8 @@ def _install_dictation(
 
     need = sum(pin.size for pin in files)
     present = sum(
-        _present_bytes(directory / pin.name) + _present_bytes(directory / (pin.name + ".part"))
+        voice_pack.present_bytes(directory / pin.name)
+        + voice_pack.present_bytes(directory / (pin.name + ".part"))
         for pin in files
     )
     free = disk_free(data_dir)
@@ -270,14 +223,19 @@ def _install(
 
     # Repair first, so the disk check counts the server step it brings back.
     if repair:
-        _rmtree_if_real_dir(voice_pack.server_dir(data_dir))
-        _rmtree_if_real_dir(voice_pack.partial_dir(data_dir))
+        voice_pack.remove_tree(voice_pack.server_dir(data_dir))
+    # An unfinished unpack is never reused, so its space is free for this install.
+    voice_pack.remove_tree(voice_pack.partial_dir(data_dir))
+    # An earlier run can have stopped between unpacking the server and deleting its archives.
+    server_exe = voice_pack.server_dir(data_dir) / voice_pack.SERVER_EXE
+    if voice_pack.is_regular_file(server_exe):
+        _clear_downloads(data_dir)
 
     disk_code = _disk_check(data_dir, archives, files, kokoro, unpacked, disk_free)
     if disk_code is not None:
         return disk_code
 
-    if not _is_regular_file(voice_pack.server_dir(data_dir) / voice_pack.SERVER_EXE):
+    if not voice_pack.is_regular_file(server_exe):
         code = _install_server(data_dir, archives, opener, emit)
         if code is not None:
             return code

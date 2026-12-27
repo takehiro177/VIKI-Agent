@@ -23,13 +23,12 @@
  *   pick it; the first row starts highlighted so Enter picks the obvious one.
  * - This component owns those keys from a `window` listener in the CAPTURE phase — ahead of
  *   Composer's own React handler in the event order, so Composer never has to know the menu is
- *   open (see Composer.tsx's docstring) — but ONLY while the composer has focus (see
+ *   open — but ONLY while the composer has focus (see
  *   focusIsElsewhere in menuKeys.ts). Window capture is the first step of the DOM's dispatch, so a
  *   `stopPropagation()` here ends the event for the entire app: every other keyboard-owning
- *   surface (SearchPalette, SessionLimitToast, HeaderMenu, SessionList's row menu)
+ *   surface (SearchPalette, SessionLimitToast, SessionList's row menu)
  *   listens for Escape on `window` in the BUBBLE phase, and React delivers the palette's own
- *   arrows through its root container below `document`. This is the only capture-phase window
- *   listener in the app; anything added later is downstream of it and needs the same guard.
+ *   arrows through its root container below `document`.
  *   It calls `preventDefault()` + `stopPropagation()` only
  *   for a key it actually consumes: Escape and the arrows always (there is always a highlighted
  *   row, or none, to move between), Enter when loading or a row is highlighted. Left alone,
@@ -45,6 +44,7 @@ import {
   type ReactElement,
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -61,6 +61,8 @@ export interface SlashMenuProps {
   query: string;
   onPick: (command: Command) => void;
   onClose: () => void;
+  /** The ids of the list and its highlighted row, for the text box to name; none without rows. */
+  onActive?: (list: { id: string; activeId: string } | undefined) => void;
 }
 
 /** Case-insensitive "matched anywhere in the name" filter, split skills-then-rest, each group
@@ -111,12 +113,17 @@ export function SlashMenu({
   query,
   onPick,
   onClose,
+  onActive,
 }: SlashMenuProps): ReactElement {
   const menuRef = useRef<HTMLDivElement>(null);
   const { skills, rest } = useMemo(() => orderedMatches(commands, query), [commands, query]);
   const rows = useMemo(() => [...skills, ...rest], [skills, rest]);
+  const vaultSkills = commands.filter((c) => c.skill).length;
 
-  const [onIndex, setOnIndex] = useState(0);
+  const [wanted, setOnIndex] = useState(0);
+  // The list can get shorter while the menu is open; a row stays highlighted for Enter.
+  const last = Math.max(0, rows.length - 1);
+  const onIndex = Math.min(wanted, last);
   // Scroll only this menu. The chat and the textarea keep their positions.
   const selected = rows[onIndex]?.name;
   useLayoutEffect(() => {
@@ -128,6 +135,14 @@ export function SlashMenu({
     else if (bottom > menu.scrollTop + menu.clientHeight)
       menu.scrollTop = bottom - menu.clientHeight;
   }, [selected]);
+  // Named by command, not by place: after a new query the first row is another command, and a screen
+  // reader speaks only when the id changes. An id holds no space, which a skill's name may.
+  const listId = useId();
+  const rowId = (name: string) => `${listId}-${name.replace(/\s/g, "_")}`;
+  const activeId = selected && rowId(selected);
+  useLayoutEffect(() => {
+    onActive?.(activeId ? { id: listId, activeId } : undefined);
+  }, [onActive, listId, activeId]);
   // A new query reshuffles which rows exist at all; the old index would point at the wrong row
   // (or past the end), so land back on the obvious first pick every time it changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reset is keyed on query changing, not on any value the body reads.
@@ -137,7 +152,8 @@ export function SlashMenu({
   useMenuKeys({
     menuRef,
     onMove: (step) => {
-      if (rows.length > 0) setOnIndex((i) => (i + step + rows.length) % rows.length);
+      if (rows.length > 0)
+        setOnIndex((i) => (Math.min(i, last) + step + rows.length) % rows.length);
     },
     onPick: picked ? () => onPick(picked) : undefined,
     onClose,
@@ -152,6 +168,9 @@ export function SlashMenu({
       <button
         type="button"
         key={command.name}
+        id={rowId(command.name)}
+        role="option"
+        aria-selected={index === onIndex}
         tabIndex={-1}
         className={`mi${index === onIndex ? " on" : ""}`}
         onClick={() => onPick(command)}
@@ -159,7 +178,11 @@ export function SlashMenu({
         <span className="mono mi-name" title={`/${command.name}`}>
           {renderName(command.name, query)}
         </span>
-        {command.argument_hint && <span className="mono mi-hint">{command.argument_hint}</span>}
+        {command.argument_hint && (
+          <span className="mono mi-hint" title={command.argument_hint}>
+            {command.argument_hint}
+          </span>
+        )}
         <span className="d">{command.description}</span>
       </button>
     );
@@ -181,14 +204,16 @@ export function SlashMenu({
         </div>
       ) : (
         <>
-          {skills.length > 0 && (
-            <div className="lbl">{skillStatus ? "Skills" : "Vault skills"}</div>
-          )}
-          {skills.map((c, i) => row(c, i))}
-          {rest.length > 0 && (
-            <div className={`lbl${skills.length > 0 ? " lbl-rule" : ""}`}>Commands</div>
-          )}
-          {rest.map((c, i) => row(c, skills.length + i))}
+          <div role="listbox" id={listId} aria-label={skillStatus ? "Skills" : "Commands"}>
+            {skills.length > 0 && (
+              <div className="lbl">{skillStatus ? "Skills" : "Vault skills"}</div>
+            )}
+            {skills.map((c, i) => row(c, i))}
+            {rest.length > 0 && (
+              <div className={`lbl${skills.length > 0 ? " lbl-rule" : ""}`}>Commands</div>
+            )}
+            {rest.map((c, i) => row(c, skills.length + i))}
+          </div>
           <div className="menu-hints jp">
             <span>
               <span className="kbd">↑↓</span> Choose
@@ -202,7 +227,7 @@ export function SlashMenu({
             <span className="menu-hints-count">
               {skillStatus
                 ? `${commands.length} ${commands.length === 1 ? "skill" : "skills"}${skillStatus === "partial" ? " · partial list" : ""}`
-                : `${commands.length} commands · ${commands.filter((c) => c.skill).length} vault skills`}
+                : `${commands.length} ${commands.length === 1 ? "command" : "commands"} · ${vaultSkills} vault ${vaultSkills === 1 ? "skill" : "skills"}`}
             </span>
           </div>
         </>

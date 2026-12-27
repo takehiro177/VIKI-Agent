@@ -68,15 +68,20 @@ function parsePeek(raw: Record<string, unknown>, ref: string): NotePeek {
   return peekNote(note.text, frontmatter, displayMetadata?.display_title ?? noteLabel(ref));
 }
 
-/** `toolSources`, capped at 16 ids with a fresh request id, mapped by `tool_use_id`. */
+/** `toolSources`, asked 16 ids at a time (the route's cap), mapped by `tool_use_id`. */
 async function resolveToolSources(
   toolSources: ToolSourcesFn,
   sid: string,
   ids: readonly string[],
   signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, ToolSource>> {
-  const result = await toolSources(sid, ids.slice(0, 16), crypto.randomUUID(), signal);
-  return new Map(result.items.map((item) => [item.tool_use_id, item]));
+  const resolved = new Map<string, ToolSource>();
+  for (let start = 0; start < ids.length; start += 16) {
+    const batch = ids.slice(start, start + 16);
+    const result = await toolSources(sid, batch, crypto.randomUUID(), signal);
+    for (const item of result.items) resolved.set(item.tool_use_id, item);
+  }
+  return resolved;
 }
 
 /** True only when this session's sources resolve against the active vault: the active workspace

@@ -630,6 +630,21 @@ async def test_refused_first_turn_leaves_no_transcript_to_resume(tmp_path: Path)
     await actor.close()
 
 
+async def test_a_message_the_driver_refused_unwritten_is_not_sent(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).create(SID)
+    assert await actor.start()
+    drivers.made[0][0].send_error = SendError("bad_request", "synthetic refusal", unsent=True)
+    result = await actor.send_command(
+        expected_generation=actor.generation, accept=_accept, dispatch_intent=_intent
+    )
+    assert result == CommandDispatchResult("not_dispatched", "send_failed")
+    assert not actor.live
+    assert await actor.start()
+    assert drivers.made[1][1] == Launch(SID)  # nothing was written: a fresh start, no --resume
+    await actor.close()
+
+
 async def test_attachment_unavailable_on_a_first_send_restores_sent_and_launch(
     tmp_path: Path,
 ) -> None:

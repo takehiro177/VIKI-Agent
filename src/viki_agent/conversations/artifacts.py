@@ -24,8 +24,8 @@ MAX_ARTIFACT_RESULT_BYTES = 32 * 1024 * 1024
 MAX_ARTIFACT_PREVIEW_BYTES = 2_048
 MAX_ARTIFACT_PREVIEW_LINES = 40
 
-ArtifactKind = Literal["file", "file_change", "diff", "test"]
-ArtifactOperation = Literal["read", "write", "edit", "test"]
+ArtifactKind = Literal["file", "file_change", "diff"]
+ArtifactOperation = Literal["read", "write", "edit"]
 ArtifactObservation = Literal["result", "error", "unknown"]
 PathState = Literal["workspace_relative", "unknown"]
 

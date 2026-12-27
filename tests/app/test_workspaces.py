@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -511,7 +512,8 @@ def test_a_move_into_a_protected_root_is_refused_not_reattached(tmp_path: Path) 
     assert kept.root.key == moving.root.key and kept.policy == "existing_readonly"
     assert kept.revision == moving.revision
 
-    # A move onto another registration's key is a case collision, not a silent takeover.
+    # A move onto another registration's key is refused, not a silent takeover: that one's folder
+    # is no longer there, and the refusal says so.
     other = tmp_path / "other"
     other.mkdir()
     taken, _ = service.register_existing(str(uuid.uuid4()), str(other))
@@ -520,7 +522,7 @@ def test_a_move_into_a_protected_root_is_refused_not_reattached(tmp_path: Path) 
     (tmp_path / "outside" / "vault").rename(other)
     with pytest.raises(WorkspaceError) as collision:
         service.register_existing(str(uuid.uuid4()), str(other))
-    assert collision.value.code == "case_collision"
+    assert collision.value.code == "registered_folder_gone"
     assert service.get(taken.workspace_id).root.key == taken.root.key
 
 
@@ -1270,6 +1272,88 @@ def test_environment_override_runs_protected_precedence(tmp_path: Path) -> None:
     assert refused.workspace.kind == "scratch" and refused.chat_only is True
 
 
+def test_environment_override_follows_a_registered_vault_that_moved(tmp_path: Path) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    store = store_at(tmp_path)
+    registered, _ = service_at(tmp_path, store).register_existing(COMMAND, str(root))
+    moved = root.rename(tmp_path / "moved")
+
+    active = service_at(tmp_path, store, env={"VIKI_VAULT": str(moved)}).resolve_active()
+    assert active.workspace.workspace_id == registered.workspace_id
+    assert active.cwd == moved
+
+
+def test_environment_override_does_not_follow_a_move_the_protected_search_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    store = store_at(tmp_path)
+    registered, _ = service_at(tmp_path, store).register_existing(COMMAND, str(root))
+    moved = root.rename(tmp_path / "moved")
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise WorkspaceError("protected_unresolved")
+
+    service = service_at(tmp_path, store, env={"VIKI_VAULT": str(moved)})
+    monkeypatch.setattr(WorkspaceService, "_refuse_moved_inside", staticmethod(refuse))
+    assert service.resolve_active().chat_only is True
+    assert service.get(registered.workspace_id).root.display == str(root)
+
+
+def test_environment_override_of_a_moved_vault_starts_while_a_save_is_unfinished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "vault"
+    root.mkdir()
+    store = store_at(tmp_path)
+    service_at(tmp_path, store).register_existing(COMMAND, str(root))
+    moved = root.rename(tmp_path / "moved")
+
+    def frozen(*args: object, **kwargs: object) -> None:
+        raise StateError("recovery_required")
+
+    monkeypatch.setattr(store, "update_workspace", frozen)
+    active = service_at(tmp_path, store, env={"VIKI_VAULT": str(moved)}).resolve_active()
+    assert active.chat_only is True
+
+
+def test_environment_override_searches_an_unregistered_folder_for_a_protected_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise WorkspaceError("protected_overlap")
+
+    monkeypatch.setattr(WorkspaceService, "_refuse_moved_inside", staticmethod(refuse))
+    assert service_at(tmp_path, env={"VIKI_VAULT": str(root)}).resolve_active().chat_only is True
+
+
+def test_a_deleted_vault_folder_is_named_when_its_registration_is_in_the_way(
+    tmp_path: Path,
+) -> None:
+    inner = tmp_path / "Memo" / "Old"
+    inner.mkdir(parents=True)
+    other = tmp_path / "Memo" / "Other"
+    other.mkdir()
+    service = service_at(tmp_path)
+    service.register_existing(str(uuid.uuid4()), str(inner))
+    inner.rmdir()
+
+    with pytest.raises(WorkspaceError) as around:
+        service.register_existing(str(uuid.uuid4()), str(tmp_path / "Memo"))
+    assert around.value.code == "registered_folder_gone"
+    assert around.value.extra["display"] == str(inner)
+    service.register_existing(str(uuid.uuid4()), str(other))
+    other.rename(inner)
+    with pytest.raises(WorkspaceError) as same_path:
+        service.register_existing(str(uuid.uuid4()), str(inner))
+    assert same_path.value.code == "registered_folder_gone"
+
+
 def test_environment_override_id_is_pinned_to_its_persisted_prefix(tmp_path: Path) -> None:
     """The id of an environment-override workspace is read back by value (draft scoping keys on
     it), never looked up, so the formula is pinned exactly, its fixed prefix included."""
@@ -1919,15 +2003,15 @@ def _replace_folder(root: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("policy", "expected", "policy_step"),
+    ("policy", "expected"),
     [
-        ("existing_readonly", "existing_readonly", 0),
-        ("ordinary", "existing_readonly", 1),
-        ("protected", "protected", 0),
+        ("existing_readonly", "existing_readonly"),
+        ("ordinary", "existing_readonly"),
+        ("protected", "protected"),
     ],
 )
 def test_a_vault_folder_made_again_at_its_path_opens_again(
-    tmp_path: Path, policy: str, expected: str, policy_step: int
+    tmp_path: Path, policy: str, expected: str
 ) -> None:
     root = tmp_path / "Notes"
     root.mkdir()
@@ -1947,11 +2031,167 @@ def test_a_vault_folder_made_again_at_its_path_opens_again(
     confirm = policy == "protected" and sys.platform != "win32"
     again, created = service.register_existing(OTHER_COMMAND, str(root), confirm_recreated=confirm)
     assert (again.workspace_id, created, again.policy) == (first.workspace_id, False, expected)
-    assert again.policy_revision == first.policy_revision + policy_step
+    assert again.policy_revision == first.policy_revision + 1
     assert again.revision == first.revision + 1
     assert again.root.physical_id != first.root.physical_id
     assert service.current_root(again) == again.root
     assert len(service.list(kind=None)) == 1
+
+
+@pytest.mark.parametrize("source", ["created", "opened", "migrated"])
+@pytest.mark.parametrize("policy", ["existing_readonly", "ordinary", "protected"])
+def test_a_vault_made_again_runs_no_chat_until_it_is_acknowledged(
+    tmp_path: Path, source: str, policy: str
+) -> None:
+    """Chats load the new folder's hooks, so it stops being the chosen vault and is chosen again
+    only with every item acknowledged, whatever its row was before."""
+    root = tmp_path / "Notes"
+    root.mkdir()
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    vault, _ = service.register_existing(COMMAND, str(root))
+    store.update_workspace(
+        vault.workspace_id, lambda row, _: row and {**row, "source": source, "policy": policy}
+    )
+    service.select(COMMAND, vault.workspace_id)
+    _replace_folder(root)
+    seed_hooks(root)
+    assert service_at(tmp_path, store).resolve_active().chat_only
+
+    confirm = policy == "protected" and sys.platform != "win32"
+    again, _ = service.register_existing(OTHER_COMMAND, str(root), confirm_recreated=confirm)
+    assert again.workspace_id == vault.workspace_id
+    assert service.selected_id() is None
+    assert service_at(tmp_path, store).resolve_active().chat_only
+    with pytest.raises(WorkspaceError) as refused:
+        service.select(COMMAND, vault.workspace_id)
+    assert refused.value.code == "acknowledgement_required"
+    assert service_at(tmp_path, store).resolve_active().chat_only
+
+    service.select(COMMAND, vault.workspace_id, refused.value.extra["required"])
+    assert service_at(tmp_path, store).resolve_active().cwd == Path(again.root.display)
+
+
+@pytest.mark.parametrize(("first", "second"), [("vault", "code"), ("code", "vault")])
+def test_a_folder_made_again_and_opened_as_the_other_kind_is_a_kind_mismatch(
+    tmp_path: Path, first: workspaces.RowKind, second: workspaces.RowKind
+) -> None:
+    root = tmp_path / "Notes"
+    root.mkdir()
+    service = service_at(tmp_path)
+    service.register_existing(COMMAND, str(root), kind=first)
+    _replace_folder(root)
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(OTHER_COMMAND, str(root), kind=second)
+    assert refused.value.code == "kind_mismatch"
+
+
+def _during_the_search(
+    monkeypatch: pytest.MonkeyPatch, service: WorkspaceService, act: Callable[[], None]
+) -> None:
+    """Run `act` once, as another window would, right after the next bounded search."""
+    real = service.refuse_protected_overlap
+    pending = [act]
+
+    def searched(*args: Any, **kwargs: Any) -> None:
+        real(*args, **kwargs)
+        if kwargs.get("search") is not None and pending:
+            pending.pop()()
+
+    monkeypatch.setattr(service, "refuse_protected_overlap", searched)
+
+
+@pytest.mark.parametrize("during", [False, True])
+def test_trust_never_lands_on_a_folder_made_again_since_the_page_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during: bool
+) -> None:
+    """Another window opens the folder made again before Trust is sent, or while it runs its
+    search for a moved protected vault."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    service = service_at(tmp_path)
+    row, _ = service.register_existing(COMMAND, str(root), kind="code")
+    page = service.inspect_policy(row.workspace_id)
+
+    def reopened() -> None:
+        _replace_folder(root)
+        service.register_existing(OTHER_COMMAND, str(root), kind="code")
+
+    if during:
+        _during_the_search(monkeypatch, service, reopened)
+    else:
+        reopened()
+    with pytest.raises(WorkspaceError) as refused:
+        service.set_policy(TRUST, row.workspace_id, page.policy_revision, "ordinary", [])
+    assert refused.value.code == "stale_revision"
+    assert service.get(row.workspace_id, kind=None).policy == "existing_readonly"
+
+
+def test_a_vault_made_again_while_it_is_being_chosen_is_not_chosen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "Notes"
+    root.mkdir()
+    service = service_at(tmp_path)
+    vault, _ = service.register_existing(COMMAND, str(root))
+
+    def reopened() -> None:
+        _replace_folder(root)
+        seed_hooks(root)
+        service.register_existing(OTHER_COMMAND, str(root))
+
+    _during_the_search(monkeypatch, service, reopened)
+    with pytest.raises(WorkspaceError) as refused:
+        service.select(COMMAND, vault.workspace_id)
+    assert refused.value.code == "stale_revision"
+    assert service.selected_id() is None
+
+
+def test_two_windows_opening_a_folder_made_again_keep_its_registration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "Notes"
+    root.mkdir()
+    service = service_at(tmp_path)
+    vault, _ = service.register_existing(COMMAND, str(root))
+    _replace_folder(root)
+    real, pending = service._relink, [True]
+
+    def relink(*args: Any, **kwargs: Any) -> Any:
+        if pending:  # the other window re-points the row first
+            pending.pop()
+            service.register_existing(str(uuid.uuid4()), str(root))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_relink", relink)
+    again, created = service.register_existing(OTHER_COMMAND, str(root))
+    assert (again.workspace_id, created) == (vault.workspace_id, False)
+    assert service.get(vault.workspace_id) == again
+
+
+def test_an_inspection_never_records_the_old_folder_on_a_row_re_pointed_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "Notes"
+    root.mkdir()
+    write_lf(root / "CLAUDE.md", "# old\n")
+    service = service_at(tmp_path)
+    vault, _ = service.register_existing(COMMAND, str(root))
+    real, pending = workspaces._instruction_hashes, [True]
+
+    def hashes(folder: CanonicalRoot) -> dict[str, str]:
+        found = real(folder)
+        if pending:
+            pending.pop()
+            _replace_folder(root)
+            write_lf(root / "CLAUDE.md", "# new\n")
+            service.register_existing(OTHER_COMMAND, str(root))
+        return found
+
+    monkeypatch.setattr(workspaces, "_instruction_hashes", hashes)
+    service.inspect_policy(vault.workspace_id)
+    current = service.get(vault.workspace_id)
+    assert current.identity.instruction_hashes == real(current.root)
 
 
 def test_a_folder_made_again_where_a_protected_vault_moved_from_leaves_it_protected(

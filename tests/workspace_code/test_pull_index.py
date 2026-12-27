@@ -51,8 +51,8 @@ class FakeGit:
 
     def answer(self, root: Path, *args: str) -> str | None:
         self.questions.append(args)
-        if args[:2] == ("config", "--get") and args[2].startswith("branch."):
-            return self.branches.get(args[2].removeprefix("branch.").removesuffix(".remote"))
+        if args[:3] == ("config", "-z", "--get-regexp"):
+            return "".join(f"branch.{name}.remote\n{to}\0" for name, to in self.branches.items())
         if args[:2] == ("remote", "get-url"):
             url = self.remotes.get(args[-1])
             return None if url is None else url + "\n"

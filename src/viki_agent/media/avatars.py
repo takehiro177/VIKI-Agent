@@ -251,7 +251,7 @@ class AvatarService:
         if raw["ok"] is not True or not isinstance(raw["variants"], list):
             raise AvatarError("transform_failed")
         master = self._manifest_file(raw["master"], expected_name="master.png", expected_size=None)
-        if master.size < 1 or len(raw["variants"]) != len(VARIANT_SIZES):
+        if len(raw["variants"]) != len(VARIANT_SIZES):
             raise AvatarError("transform_failed")
         variants = tuple(
             self._manifest_file(item, expected_name=f"{size}.png", expected_size=size)
@@ -411,8 +411,6 @@ class AvatarService:
         except OSError:
             try:
                 final.lstat()
-            except FileNotFoundError:
-                raise AvatarError("unavailable") from None
             except OSError:
                 raise AvatarError("unavailable") from None
             raise AvatarError("command_conflict") from None
@@ -562,11 +560,7 @@ class AvatarService:
     def _cleanup_directory(path: Path) -> bool:
         try:
             info = path.lstat()
-            if (
-                not stat.S_ISDIR(info.st_mode)
-                or stat.S_ISLNK(info.st_mode)
-                or path.name != str(uuid.UUID(path.name))
-            ):
+            if not stat.S_ISDIR(info.st_mode) or path.name != str(uuid.UUID(path.name)):
                 return False
             protection.require_private_directory(path)
             # Seven names are allowed, so reading one more entry is enough to find a foreign one.

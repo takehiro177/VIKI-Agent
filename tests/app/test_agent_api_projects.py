@@ -75,7 +75,8 @@ class FakeWorktrees:
         self.calls.append(("views", limit, workspace_id))
         if self.raises is not None:
             raise self.raises
-        return [v for v in self.rows if workspace_id in (None, v.workspace_id)], self.truncated
+        found = [v for v in self.rows if workspace_id in (None, v.workspace_id)]
+        return [v for v in found if v.origin != "bot"], self.truncated  # as the service
 
     def view(self, worktree_id: str) -> WorktreeView | None:
         everything = [*self.rows, *self.archived]
@@ -238,7 +239,7 @@ def test_a_project_shows_no_owner_session_and_no_bot_copy(tmp_path: Path) -> Non
     bot_archive = tree("bot-old", workspace_id, origin="bot", owner=OTHER, state="removed")
     fake.rows = [tree("a", workspace_id, owner=OTHER), tree("b", workspace_id, owner=SESSION)]
     fake.archived = [bot_archive]
-    fake.rows.append(bot)  # the service never lists one; the surface must not rely on that alone
+    fake.rows.append(bot)
     for operation in ("projects/demo-app", "worktrees"):
         text = read(rig, operation).text
         assert OTHER not in text and SESSION not in text

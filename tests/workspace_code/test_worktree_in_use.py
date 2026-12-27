@@ -18,6 +18,7 @@ import pytest
 
 from tests.workspace_code.test_code_git import _commit, _git, _repo
 from tests.workspace_code.test_worktree_removal import Rig, _rig, needs_git
+from tests.workspace_code.test_worktrees import deleted
 from viki_agent import winproc
 from viki_agent.code import worktrees
 from viki_agent.code.worktrees import WorktreeError, WorktreeService
@@ -247,6 +248,7 @@ async def test_a_real_windows_process_keeps_its_worktree_until_it_exits(tmp_path
             assert asyncio.get_running_loop().time() < deadline
             await asyncio.sleep(0.02)
     assert (removal.outcome, removal.reason) == ("removed", None)
+    await deleted(rig.service)
     assert not path.exists() and not (path.parent / f".trash-{worktree_id}").exists()
     assert root_key(path) not in rig.listed()
 
@@ -331,6 +333,7 @@ async def test_a_rename_refused_once_is_retried_and_removes_the_tree(
 
     assert (removal.outcome, removal.reason) == ("removed", None)
     assert events.count("rename") == 2
+    await deleted(rig.service)
     assert not path.exists() and not (path.parent / f".trash-{worktree_id}").exists()
     assert root_key(path) not in rig.listed() and not rig.roots.blocked(worktree_id)
 
@@ -493,6 +496,7 @@ async def test_a_leftover_trash_beside_the_tree_goes_with_the_removal(tmp_path: 
     removal = await rig.remove(worktree_id)
 
     assert (removal.outcome, removal.reason) == ("removed", None)
+    await deleted(rig.service)
     assert not path.exists() and not leftover.exists()
     assert root_key(path) not in rig.listed()
 

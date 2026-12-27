@@ -49,6 +49,7 @@ from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop import ideas
 from viki_agent.decision_loop.contracts import canonical_json, sha256_hex
 from viki_agent.decision_loop.picture import Picture, PictureLine
+from viki_agent.decision_loop.store import count_day
 
 if TYPE_CHECKING:
     from viki_agent.decision_loop.engine import IdeaInputs
@@ -143,8 +144,9 @@ def tried_hash(line: PictureLine) -> str:
 
 
 def read_record(value: object, day: str) -> IdeaRecord:
-    """The stored "ideas" `value` as of `day`: its runs count only when stored for `day`, its
-    tried hashes whatever the day. A value of any other shape reads as an empty record."""
+    """The stored "ideas" `value` as of `day`: its runs count only when stored for `day` or for
+    the next one, under which they go on (`store.count_day`), its tried hashes whatever the day.
+    A value of any other shape reads as an empty record."""
     if (
         type(value) is dict
         and set(value) == {"day", "runs", "tried"}
@@ -154,6 +156,7 @@ def read_record(value: object, day: str) -> IdeaRecord:
         and type(value["tried"]) is list
         and all(type(one) is str and _HEX.fullmatch(one) for one in value["tried"])
     ):
+        day = count_day(value["day"], day)
         runs = value["runs"] if value["day"] == day else 0
         return IdeaRecord(day, runs, tuple(value["tried"][-MAX_TRIED:]))
     return IdeaRecord(day, 0, ())
@@ -316,7 +319,9 @@ class IdeaRuns:
         is the day the run counts on (`now`'s date when None)."""
         if self._closed or self._run is not None or inputs.picture.scope != scope:
             return
-        if self._held_until is not None and now < self._held_until:
+        held_until = self._held_until
+        # A `now` before the run means the clock was set back: the hold's end says nothing then.
+        if held_until is not None and held_until - UNAVAILABLE_HOLD <= now < held_until:
             return
         digest = ideas.build_digest(
             inputs.picture, inputs.served, inputs.open_types, held or _nothing_held, now
@@ -356,11 +361,12 @@ class IdeaRuns:
         run.made = True
         record = read_record(self._store.get_json(run.scope, RECORD), run.day)
         hashes = (tried_hash(line) for line in run.digest.ids.values())
-        self._store.set_json(run.scope, RECORD, _spent(record, hashes), run.at)
         manager = self._manager
         manager.app_state.remember(
             run.session_id, model=manager.native_model(), mode=MODE, effort=EFFORT
         )
+        # Last: a run that could not begin must not count, nor hold its lines as shown.
+        self._store.set_json(run.scope, RECORD, _spent(record, hashes), run.at)
 
     async def _drive(self, run: _Run) -> None:
         reason, found, dropped = "internal", (), Counter[str]()

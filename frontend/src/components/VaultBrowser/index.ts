@@ -1,1 +1,0 @@
-export { VaultBrowser } from "./VaultBrowser";

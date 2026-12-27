@@ -132,7 +132,7 @@ def test_capacity_rolls_back_profile_revision_and_receipt(
 ) -> None:
     profile_id, command_id = ident(), ident()
     monkeypatch.setattr(profiles, "MAX_TOTAL_BYTES", 1)
-    with pytest.raises(ProfileError, match="capacity"):
+    with pytest.raises(ProfileError, match="storage_full"):
         service.create(profile_id, command_id, document())
     assert service.list() == []
     with service.store._connection() as connection:
@@ -140,9 +140,130 @@ def test_capacity_rolls_back_profile_revision_and_receipt(
     monkeypatch.setattr(profiles, "MAX_TOTAL_BYTES", 32 << 20)
     service.create(profile_id, command_id, document())
     monkeypatch.setattr(profiles, "MAX_REVISIONS", 1)
-    with pytest.raises(ProfileError, match="capacity"):
+    with pytest.raises(ProfileError, match="revisions_full"):
         service.revise(profile_id, ident(), 1, document())
     assert service.get(profile_id)["current_revision"] == 1
+
+
+def written(text: str, avatar_id: str | None = None) -> dict:
+    return {**with_avatar(avatar_id), "instructions": text}
+
+
+def revised(service: ProfileService, profile_id: str, *texts: str) -> None:
+    """One more revision of `profile_id` for each text."""
+    for text in texts:
+        current = service.get(profile_id)["current_revision"]
+        assert service.revise(profile_id, ident(), current, written(text))["revision"] == (
+            current + 1
+        )
+
+
+def bind_chat(service: ProfileService, profile_id: str, revision: int) -> None:
+    """The row a prepared chat, task thread or routine run keeps its revision with."""
+    with service.store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO session_profile_bindings(session_id,command_id,request_hash,profile_id,"
+            "profile_revision,workspace_id,workspace_revision,policy,policy_revision,"
+            "settings_revision,runtime,capability_key,launch_spec_hash,created_at) "
+            "VALUES (?,?,?,?,?,?,1,'ordinary',1,0,'claude',?,?,?)",
+            (
+                ident(),
+                ident(),
+                "0" * 64,
+                profile_id,
+                revision,
+                ident(),
+                "0" * 64,
+                "0" * 64,
+                "2026-09-27T00:00:00.000Z",
+            ),
+        )
+
+
+def kept(service: ProfileService, profile_id: str) -> list[int]:
+    with service.store._connection() as connection:
+        return [
+            row[0]
+            for row in connection.execute(
+                "SELECT revision FROM profile_revisions WHERE profile_id=? ORDER BY revision",
+                (profile_id,),
+            )
+        ]
+
+
+def test_a_full_profile_drops_its_oldest_revision_that_no_chat_was_prepared_with(
+    service: ProfileService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(profiles, "MAX_REVISIONS", 4)
+    profile_id, other, picture = ident(), ident(), seed_avatar(service)
+    service.create(other, ident(), written("other"))
+    revised(service, other, "other 2", "other 3")
+    service.create(profile_id, ident(), written("1"))
+    service.revise(profile_id, ident(), 1, written("2", picture))
+    revised(service, profile_id, "3", "4")
+    bind_chat(service, profile_id, 1)
+    assert references(service) == [(profile_id, 2, picture)]
+    revised(service, profile_id, "5")
+    assert kept(service, profile_id) == [1, 3, 4, 5]
+    assert references(service) == []
+    assert service.get(profile_id, 1)["document"]["instructions"] == "1"
+    assert service.get(profile_id)["document"]["instructions"] == "5"
+    assert kept(service, other) == [1, 2, 3]
+
+
+def test_a_profile_whose_revisions_all_belong_to_chats_says_so_and_changes_nothing(
+    service: ProfileService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(profiles, "MAX_REVISIONS", 4)
+    profile_id = ident()
+    service.create(profile_id, ident(), written("1"))
+    revised(service, profile_id, "2", "3", "4")
+    for revision in (1, 2, 3):
+        bind_chat(service, profile_id, revision)
+    with pytest.raises(ProfileError, match="revisions_full"):
+        service.revise(profile_id, ident(), 4, written("5"))
+    assert kept(service, profile_id) == [1, 2, 3, 4]
+    assert service.get(profile_id)["current_revision"] == 4
+
+
+def test_a_full_store_drops_the_oldest_free_revisions_of_any_profile(
+    service: ProfileService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = ident(), ident()
+    service.create(first, ident(), written("a"))
+    revised(service, first, "b", "c", "d")
+    bind_chat(service, first, 1)
+    service.create(second, ident(), written("a"))
+    with service.store._connection() as connection:
+        total = connection.execute("SELECT sum(body_bytes) FROM profile_revisions").fetchone()[0]
+    monkeypatch.setattr(profiles, "MAX_TOTAL_BYTES", total)
+    revised(service, second, "b")
+    assert kept(service, first) == [1, 3, 4]
+    assert kept(service, second) == [1, 2]
+    bind_chat(service, second, 1)
+    with pytest.raises(ProfileError, match="storage_full"):
+        service.revise(second, ident(), 2, written("c"))
+    assert kept(service, second) == [1, 2]
+
+
+def test_an_archived_profile_leaves_its_place_and_returns_only_to_a_free_one(
+    service: ProfileService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(profiles, "MAX_PROFILES", 1)
+    monkeypatch.setattr(profiles, "MAX_ARCHIVED_PROFILES", 2)
+    made = [ident() for _ in range(3)]
+    for profile_id in made[:2]:
+        service.create(profile_id, ident(), document())
+        with pytest.raises(ProfileError, match="capacity"):
+            service.create(ident(), ident(), document())
+        service.archive(profile_id, ident(), 1, True)
+    service.create(made[2], ident(), document())
+    with pytest.raises(ProfileError, match="capacity"):
+        service.archive(made[0], ident(), 2, False)
+    with pytest.raises(ProfileError, match="archive_full"):
+        service.archive(made[2], ident(), 1, True)
+    assert [row["profile_id"] for row in service.list()] == made[2:]
+    assert {row["profile_id"] for row in service.list(True)} == set(made[:2])
 
 
 def test_misbound_ciphertext_and_newer_format_are_never_rewritten(service: ProfileService) -> None:

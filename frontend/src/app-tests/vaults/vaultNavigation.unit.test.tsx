@@ -2,10 +2,19 @@
  * A rail tile opens the Vault view with its folder preselected, and the select keeps that folder
  * from the first render until the user changes it. A chat-only workspace leaves the tiles inert.
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { emptyRails, fakeRest, fakeViki } from "../../accept/m3b/fakes";
+import { useReportUnsavedWork } from "../../state/unsavedWork";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -26,6 +35,8 @@ afterEach(() => {
   window.sessionStorage.clear();
   vi.restoreAllMocks();
 });
+
+const HIT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const listing = {
   entries: [
@@ -67,6 +78,7 @@ async function mount(chatOnly = false) {
   });
   const rest = fakeRest({
     rails: { ...emptyRails(), counts: { knowledge: 3, sources: 2, inbox: 1 } },
+    hits: [{ session_id: HIT, title: "Budget chat", role: "title", snippet: "", at: "" }],
   });
   render(
     <App viki={viki} rest={rest} durable={fakeDurable()} shell={shell} vaultApi={vaultApi()} />,
@@ -106,4 +118,43 @@ test("a tile of a chat-only workspace is inert", async () => {
     fireEvent.click(tile("knowledge"));
   });
   expect(screen.queryByLabelText("Folder")).toBeNull();
+});
+
+async function mountOnVault(): Promise<void> {
+  await mount();
+  await act(async () => {
+    fireEvent.click(tile("knowledge"));
+  });
+  expect(await screen.findByLabelText("Folder")).toBeTruthy();
+}
+
+/** Ctrl+K, a search, and a click on its one hit. */
+async function openHit(): Promise<void> {
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  });
+  const palette = within(screen.getByRole("dialog", { name: "Search sessions" }));
+  fireEvent.change(palette.getByRole("textbox"), { target: { value: "budget" } });
+  const hit = await palette.findByText("Budget chat");
+  await act(async () => {
+    fireEvent.click(hit);
+  });
+  expect(screen.queryByRole("dialog", { name: "Search sessions" })).toBeNull();
+}
+
+test("a search hit chosen over the Vault page opens its chat", async () => {
+  await mountOnVault();
+  await openHit();
+  expect(screen.queryByLabelText("Folder")).toBeNull();
+  expect(sessionStorage.getItem("viki.selected")).toBe(HIT);
+});
+
+test("a search hit chosen over the Vault page stays refused when the user keeps unsaved work", async () => {
+  await mountOnVault();
+  renderHook(() => useReportUnsavedWork("vault", true));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await openHit();
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Folder")).toBeTruthy();
+  expect(sessionStorage.getItem("viki.selected")).toBeNull();
 });

@@ -51,13 +51,12 @@ def refusal(error: ProfileError) -> tuple[str, int]:
         "transcript_missing",
     }:
         return error.code, 409
-    if error.code == "capacity":
+    if error.code in {"capacity", "archive_full", "revisions_full", "storage_full"}:
         return error.code, 429
     if error.code in {
         "provider_unavailable",
         "settings_unavailable",
         "workspace_unavailable",
-        "capability_unverified",
         "invalid_catalog",
     }:
         return error.code, 503

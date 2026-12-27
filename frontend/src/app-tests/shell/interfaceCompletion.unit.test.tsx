@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { FakeSocket, fakeRest, sessionRow } from "../../accept/m3b/fakes";
@@ -44,6 +44,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     mount(): void {}
     unmount(): void {}
     focus(): void {}
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -392,6 +393,60 @@ test("handoff refusal is retried only by its explicit button and never creates a
   expect(socket.sent.some((frame) => frame.type === "turn.send")).toBe(false);
 });
 
+test("a launch target admitted by its retry after a visit to another page gets its tab and sends", async () => {
+  const pending = () => new Promise<never>(() => {});
+  const { socket, container, durable } = await mount(
+    {
+      sessionHandoff: { kind: "target", sessionId: ID },
+      inventoryApi: { get: pending },
+      // A profile client gives the window an Agents page to visit.
+      profileApi: {
+        list: async () => [],
+        get: vi.fn(),
+        create: vi.fn(),
+        revise: vi.fn(),
+        archive: vi.fn(),
+        duplicate: vi.fn(),
+        compare: vi.fn(),
+      },
+    },
+    false,
+  );
+  const request = socket.sent.find((frame) => frame.type === "session.open");
+  await act(async () => {
+    socket.receive({
+      v: 2,
+      type: "session.open.refused",
+      session_id: ID,
+      generation: "",
+      request_id: request?.request_id,
+      seq: 0,
+      data: { reason: "storage_unavailable" },
+    });
+  });
+  const pages = within(screen.getByRole("navigation", { name: "Destinations" }));
+  await click(pages.getByRole("button", { name: "Agents" }));
+  await click(pages.getByRole("button", { name: "Chat" }));
+  await click(screen.getByRole("button", { name: "Try this conversation again" }));
+  await act(async () => {
+    socket.synchronize(ID);
+  });
+  expect(container.querySelector('.session-tabs [role="tab"][aria-selected="true"]')?.id).toBe(
+    `session-tab-${ID}`,
+  );
+  expect(sessionStorage.getItem("viki.selected")).toBe(ID);
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Carry on" },
+  });
+  await click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect((durable as ReturnType<typeof fakeDurable>).submissions).toEqual([
+      expect.objectContaining({ session_id: ID }),
+    ]),
+  );
+});
+
 test("restored selection is not an explicit visit and keeps its unread label", async () => {
   sessionStorage.setItem("viki.selected", ID);
   const organization = metadata({ unread: true });
@@ -551,7 +606,7 @@ test("new-window action preserves selection, reports failure and retries only on
   expect(container.querySelector(".sess-selected")).toBeNull();
   expect(socket.sent.some((frame) => frame.type === "session.open")).toBe(false);
   const panel = await menu(container);
-  expect(screen.getByText(/conversation is unavailable/)).toBeTruthy();
+  expect(screen.getByText(/The new window could not be opened/)).toBeTruthy();
   expect(open).toHaveBeenCalledOnce();
   await click(within(panel).getByRole("menuitem", { name: "New window" }));
   expect(open).toHaveBeenCalledTimes(2);
@@ -666,7 +721,12 @@ test.each(["Win32", "MacIntel", "Linux x86_64"])(
       rootsApi,
       codeApi,
       terminals,
-      terminalStreams: { attach: () => () => {}, input: () => {}, resize: () => {} },
+      terminalStreams: {
+        attach: () => () => {},
+        input: () => {},
+        resize: () => {},
+        claim: () => {},
+      },
     });
     act(() => listener());
     await click(within(await menu(container)).getByRole("menuitem", { name: "Open in terminal" }));

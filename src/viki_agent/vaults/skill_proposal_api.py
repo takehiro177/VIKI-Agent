@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
-import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -20,12 +18,19 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from viki_agent.api_json import failure, json_response, unique_object
+from viki_agent.api_json import (
+    BadRepresentation,
+    bodiless,
+    failure,
+    json_object,
+    json_response,
+)
 from viki_agent.storage import StateError
 from viki_agent.vaults.skill_proposals import (
     MAX_SKILL_BYTES,
     SkillProposalError,
     SkillProposalService,
+    _canonical_uuid,
 )
 
 MAX_SKILL_REQUESTS = 4
@@ -41,7 +46,8 @@ _MESSAGES = {
     "unknown_proposal": "This proposal is gone.",
     "no_vault": "Open a vault to propose skills.",
     "not_active": "Open this proposal's vault to act on it.",
-    "catalog_partial": "VIKI Agent could not read this vault's skills in full. Try again.",
+    "catalog_partial": "VIKI Agent could not read every skill in this vault. Check that each "
+    "SKILL.md starts with a name and a description, then try again.",
     "no_change": "The vault already has this exact skill.",
     "proposal_conflict": (
         "Approvals already holds a proposal for this skill. Open it to edit it, or withdraw it "
@@ -81,10 +87,6 @@ _STATUS = {
 }
 
 
-class _BadRepresentation(Exception):
-    """The body is not JSON the route accepts, or a GET carries one: answered 415."""
-
-
 def _error(exc: SkillProposalError) -> Response:
     """The code, a fixed message and `extra`, which holds ids, hashes and reason codes only."""
     body: dict[str, Any] = {
@@ -96,49 +98,13 @@ def _error(exc: SkillProposalError) -> Response:
     return json_response({"error": body}, _STATUS.get(exc.code, 503))
 
 
-def _canonical_uuid(value: str) -> bool:
-    """Whether `value` is a UUID in its one canonical (lowercase, hyphenated) spelling.
-
-    A path param is whatever the router matched, so a malformed or surrogate-laden id must be
-    refused here, before it ever reaches a store call that could choke on it.
-    """
-    try:
-        return str(uuid.UUID(value)) == value
-    except ValueError:
-        return False
-
-
-def _json_representation(request: Request) -> bool:
-    headers = request.headers
-    if headers.get("content-encoding", "identity").strip().lower() != "identity":
-        return False
-    content_type = headers.get("content-type")
-    return content_type is not None and (
-        content_type.split(";")[0].strip().lower() == "application/json"
-    )
-
-
-def _bodiless(request: Request) -> bool:
-    headers = request.headers
-    return "transfer-encoding" not in headers and headers.get("content-length", "0") == "0"
-
-
 async def _json_object(request: Request) -> dict[str, Any]:
-    if not _json_representation(request):
-        raise _BadRepresentation
-    encoded = bytearray()
-    with anyio.fail_after(5):
-        async for chunk in request.stream():
-            if len(chunk) > MAX_REQUEST_BYTES - len(encoded):
-                raise SkillProposalError("too_large", limit=MAX_SKILL_BYTES)
-            encoded.extend(chunk)
-    try:
-        value = json.loads(encoded.decode("utf-8"), object_pairs_hook=unique_object)
-    except ValueError, RecursionError:
-        raise SkillProposalError("invalid_request") from None
-    if not isinstance(value, dict):
-        raise SkillProposalError("invalid_request")
-    return value
+    return await json_object(
+        request,
+        MAX_REQUEST_BYTES,
+        too_large=SkillProposalError("too_large", limit=MAX_SKILL_BYTES),
+        invalid=SkillProposalError("invalid_request"),
+    )
 
 
 def skill_proposal_routes(
@@ -201,8 +167,8 @@ def skill_proposal_routes(
 
     async def perform(request: Request) -> Response:
         if request.method == "GET":
-            if not _bodiless(request):
-                raise _BadRepresentation
+            if not bodiless(request):
+                raise BadRepresentation
             proposal_id = request.path_params["proposal_id"]
             if not _canonical_uuid(proposal_id):
                 raise SkillProposalError("invalid_request")
@@ -232,7 +198,7 @@ def skill_proposal_routes(
             return await asyncio.shield(worker)
         except SkillProposalError as exc:
             return _error(exc)
-        except _BadRepresentation:
+        except BadRepresentation:
             return failure("invalid_representation", _MESSAGES["invalid_representation"], 415)
         except StateError:
             return failure("unavailable", _MESSAGES["unavailable"], 503)

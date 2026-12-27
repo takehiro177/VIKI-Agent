@@ -13,7 +13,7 @@ from viki_agent.messaging.mattermost_transport import _failure_callback
 from viki_agent.messaging.messaging_channel import RemoteBinding, RemotePost, StopReason
 from viki_agent.messaging.messaging_config import SlackConfig
 from viki_agent.messaging.messaging_format import render
-from viki_agent.messaging.slack_http import SlackHttp, timestamp_ms
+from viki_agent.messaging.slack_http import SlackHttp, event_of, timestamp_ms
 from viki_agent.messaging.slack_transport import posted
 
 
@@ -71,15 +71,8 @@ class SlackChannel:
             or type(candidate.size_bytes) is not int
         ):
             return None
-        original = {
-            "type": "message",
-            "channel_type": "im",
-            "channel": binding.channel_id,
-            "user": binding.owner_user_id,
-            "ts": candidate.id,
-            "text": candidate.message,
-        }
-        return candidate if self.http.validate(original, cutoff) == candidate else None
+        again = self.http.validate(event_of(candidate, binding), cutoff)
+        return candidate if again == candidate else None
 
     async def confirm(self, candidate: RemotePost) -> RemotePost | None:
         binding = self._current()
@@ -125,9 +118,8 @@ class SlackChannel:
                     notify()
         finally:
             notify()
+            # The channel stays open: the bot posts its stop line here, then closes it.
             self._stream, self._reader = None, None
-            if not self._closed:
-                await self.close()
 
     def render(self, formatted: str) -> tuple[str, ...]:
         return render("slack", formatted)

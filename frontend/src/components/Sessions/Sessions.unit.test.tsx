@@ -1,7 +1,16 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   type SessionMetadata,
+  type SessionMetadataApi,
   SessionMetadataError,
 } from "../../clients/conversations/sessionMetadataApi";
 import { readCss, ruleIn } from "../../testing/css";
@@ -1053,16 +1062,6 @@ test("an italic preview title keeps its last letter inside the clipped extension
   );
 });
 
-test("a selected or active file tab keeps the file tab's max width", () => {
-  // Conversation.css lifts a header tab's selected and active look to 480px at specificity
-  // (0,3,0); the plain file-tab rule is (0,2,0) and lost, so the open file's tab took 365px.
-  for (const state of ["selected", "active"]) {
-    expect(
-      ruleIn(sessionsCss, `.session-tab[data-${state}="true"]:has(.session-tab-stem)`),
-    ).toMatch(/max-width:\s*260px/);
-  }
-});
-
 test("the open file's tab keeps its own width in a crowded strip; the resting tabs shrink", () => {
   // At the 150px floor the open file's tab, with pin, menu and close shown, read "in… .ts".
   for (const state of ["selected", "active"]) {
@@ -1431,4 +1430,137 @@ test("a tab's hint is its title; a preview tab keeps the preview words", () => {
   const [first, other] = screen.getAllByRole("tab");
   expect(first?.getAttribute("title")).toBe("VIKI · Powered by Claude · Sonnet · low");
   expect(other?.getAttribute("title")).toBeNull();
+});
+
+test("Reload drops a label the server no longer lists and keeps one saved during the read", async () => {
+  const gone = { session_id: "gone", revision: 3, title: "Gone", pinned: true, archived: false };
+  const saved = {
+    session_id: "saved",
+    revision: 1,
+    title: "Saved",
+    pinned: false,
+    archived: false,
+  };
+  let answer: (rows: SessionMetadata[]) => void = () => {};
+  const api: SessionMetadataApi = {
+    list: vi
+      .fn<SessionMetadataApi["list"]>()
+      .mockResolvedValueOnce([gone])
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    patch: vi.fn(async () => saved),
+    remove: vi.fn(),
+  };
+  const { result } = renderHook(() => useSessionMetadata(api));
+  await waitFor(() => expect(result.current.sessions).toEqual([gone]));
+  let reading: Promise<void> = Promise.resolve();
+  act(() => {
+    reading = result.current.reload();
+  });
+  await act(async () => {
+    await result.current.update("saved", { title: "Saved" });
+  });
+  await act(async () => {
+    answer([]);
+    await reading;
+  });
+  expect(result.current.sessions).toEqual([saved]);
+});
+
+describe("labels changed in another window", () => {
+  const label = (over: Partial<SessionMetadata> = {}): SessionMetadata => ({
+    session_id: "s1",
+    revision: 1,
+    title: "Old",
+    pinned: false,
+    archived: false,
+    ...over,
+  });
+  /** The hook over a server whose rows the test sets; `loadings` holds every `loading` it drew. */
+  async function opened(rows: SessionMetadata[]) {
+    const server = { rows };
+    const clock = { now: 0 };
+    const list = vi.fn(async () => server.rows);
+    const patch = vi.fn<SessionMetadataApi["patch"]>();
+    const api: SessionMetadataApi = { list, patch, remove: vi.fn() };
+    const loadings: boolean[] = [];
+    const { result } = renderHook(() => {
+      const store = useSessionMetadata(api, () => clock.now);
+      loadings.push(store.loading);
+      return store;
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    loadings.length = 0;
+    const show = (target: EventTarget = window, type = "focus") =>
+      act(async () => {
+        target.dispatchEvent(new Event(type));
+      });
+    return { server, clock, list, patch, result, loadings, show };
+  }
+
+  test("are read when this window is shown or focused, quietly", async () => {
+    const { server, clock, list, result, loadings, show } = await opened([label()]);
+    const theirs = label({ revision: 2, title: "Theirs", archived: true });
+    server.rows = [theirs];
+    clock.now = 10_000;
+    await show(document, "visibilitychange");
+    expect(result.current.sessions).toEqual([theirs]);
+    expect(loadings).not.toContain(true);
+    // The focus that comes with the show reads nothing more, and an equal answer keeps the list.
+    await show();
+    expect(list).toHaveBeenCalledTimes(2);
+    const held = result.current.sessions;
+    clock.now = 20_000;
+    await show();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(result.current.sessions).toBe(held);
+  });
+
+  test("a hidden window reads nothing, and a failed quiet read changes nothing", async () => {
+    const { clock, list, result, loadings, show } = await opened([label()]);
+    clock.now = 10_000;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await show(document, "visibilitychange");
+    expect(list).toHaveBeenCalledTimes(1);
+    hidden.mockRestore();
+    list.mockRejectedValueOnce(new Error("down"));
+    await show();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(result.current.sessions).toEqual([label()]);
+    expect(result.current.error).toBeNull();
+    expect(loadings).not.toContain(true);
+  });
+
+  test("a label deleted and made again elsewhere replaces the row held here", async () => {
+    const { server, clock, result, show } = await opened([label({ revision: 5 })]);
+    const again = label({ revision: 1, title: "Again" });
+    server.rows = [again];
+    clock.now = 10_000;
+    await show();
+    expect(result.current.sessions).toEqual([again]);
+  });
+
+  test("a refused save reads the current label and still says that it was not made", async () => {
+    const { server, patch, result, loadings } = await opened([label()]);
+    const theirs = label({ revision: 2, title: "Theirs" });
+    server.rows = [theirs];
+    patch.mockRejectedValueOnce(new SessionMetadataError(409, "conflict", 2));
+    await act(async () => {
+      expect(await result.current.update("s1", { title: "Mine" })).toBeNull();
+    });
+    expect(result.current.sessions).toEqual([theirs]);
+    expect(result.current.error).toBe("conflict");
+    expect(loadings).not.toContain(true);
+    // Trying again now names the revision the server has.
+    patch.mockResolvedValueOnce(label({ revision: 3, title: "Mine" }));
+    await act(async () => {
+      await result.current.update("s1", { title: "Mine" });
+    });
+    expect(patch).toHaveBeenLastCalledWith("s1", 2, { title: "Mine" });
+    expect(result.current.error).toBeNull();
+  });
 });

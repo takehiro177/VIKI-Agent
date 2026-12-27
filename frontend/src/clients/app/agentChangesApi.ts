@@ -8,6 +8,9 @@ const BASE = "/api/v2/agent-changes";
 // smaller bound would fail the whole read and hide every card.
 const MAX = 24 * 1024 * 1024;
 const TIMEOUT = 15_000;
+// An apply answers only when its work ends. The longest one archives or restores a worktree:
+// several Git calls in a row, each allowed up to two minutes.
+const APPLY_TIMEOUT = 600_000;
 
 export interface SettingChangeSummary {
   key: string;
@@ -22,6 +25,9 @@ export interface ScheduleSummary {
   times: string[];
   days: number[];
   timezone: string | null;
+  /** `YYYY-MM-DD`; absent when the routine has no such date, or the server is older. */
+  start_date?: string;
+  end_date?: string;
 }
 export interface ProfileRef {
   profile_id: string;
@@ -111,7 +117,13 @@ export interface ManageSummary {
   facts: ManageFact[];
   changes: ManageFieldChange[];
 }
-export type AgentChange =
+export type AgentChange = HeldChange & {
+  /** Absent while it waits for Apply or Reject. A failed one stays listed until dismissed. */
+  state?: "applying" | "failed";
+  /** Failed only: why, or "". */
+  error?: string;
+};
+type HeldChange =
   | {
       change_id: string;
       session_id: string;
@@ -222,6 +234,8 @@ function ignoredOf(action: string, value: unknown): string {
   return str(value) && IGNORED_COUNT.test(value) ? value : "unknown";
 }
 const SCHEDULE_KINDS = new Set(["manual", "daily", "weekly"]);
+const dateOrNone = (value: unknown): value is string | null | undefined =>
+  value === undefined || value === null || str(value);
 
 /** Dropped (undefined) rather than thrown on: an older server sends no `schedule` at all, and a
  * malformed one is no better than a missing one. */
@@ -233,7 +247,9 @@ function parseSchedule(value: unknown): ScheduleSummary | undefined {
     !SCHEDULE_KINDS.has(row.kind) ||
     !stringArray(row.times) ||
     !numberArray(row.days) ||
-    !(row.timezone === null || str(row.timezone))
+    !(row.timezone === null || str(row.timezone)) ||
+    !dateOrNone(row.start_date) ||
+    !dateOrNone(row.end_date)
   )
     return undefined;
   return {
@@ -241,6 +257,8 @@ function parseSchedule(value: unknown): ScheduleSummary | undefined {
     times: row.times,
     days: row.days,
     timezone: row.timezone,
+    ...(row.start_date ? { start_date: row.start_date } : {}),
+    ...(row.end_date ? { end_date: row.end_date } : {}),
   };
 }
 
@@ -279,9 +297,19 @@ function parseManage(summary: Record<string, unknown>): ManageSummary | null {
   return { action, name, ...(routine_id === undefined ? {} : { routine_id }), facts, changes };
 }
 
-/** An unrecognized `kind`, or a summary missing that kind's own fields, is dropped rather than
- * failing the whole list: a server ahead of this build may add a third kind. */
+/** A change with an unknown `state` is dropped: a card must not offer Apply for what may have run. */
 function parseChange(value: unknown): AgentChange | null {
+  const held = parseHeld(value);
+  const row = record(value);
+  if (!held || !row || row.state === undefined) return held;
+  if (row.state === "applying") return { ...held, state: "applying" };
+  if (row.state !== "failed") return null;
+  return { ...held, state: "failed", error: str(row.error) ? row.error : "" };
+}
+
+/** An unrecognized `kind`, or a summary missing that kind's own fields, is dropped rather than
+ * failing the whole list: a server ahead of this build may add a kind. */
+function parseHeld(value: unknown): HeldChange | null {
   const row = record(value);
   if (!row || !str(row.change_id) || !str(row.session_id) || !finite(row.expires_in_s)) return null;
   const summary = record(row.summary);
@@ -448,12 +476,13 @@ export function createAgentChangesApi(
     url: string,
     body: unknown,
     signal?: AbortSignal,
+    timeout = TIMEOUT,
   ): Promise<Record<string, unknown>> {
     if (signal?.aborted) throw new Error("cancelled");
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(abort, TIMEOUT);
+    const timer = setTimeout(abort, timeout);
     try {
       const response = await fetchImpl(url, {
         method,
@@ -503,7 +532,13 @@ export function createAgentChangesApi(
       return { seq: answer.seq, changes, notices };
     },
     async decide(id, decision) {
-      const answer = await call("POST", `${BASE}/${encodeURIComponent(id)}`, { decision });
+      const answer = await call(
+        "POST",
+        `${BASE}/${encodeURIComponent(id)}`,
+        { decision },
+        undefined,
+        decision === "apply" ? APPLY_TIMEOUT : TIMEOUT,
+      );
       if (!str(answer.state)) throw new AgentChangesApiError("unavailable", "unavailable");
       return { state: answer.state };
     },

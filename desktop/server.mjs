@@ -15,17 +15,24 @@ import { allowsMagpieOpenUrl, magpieOrigin, parseMagpieView } from "./policy.mjs
 
 /** @typedef {{ code: number | null, signal: NodeJS.Signals | null, error?: Error }} ServerExit */
 
+/** Windows' exit code for a process ended by Ctrl+C, its closed console or a sign-out. */
+const CONTROL_EXIT = 0xc000013a;
+
 /**
  * The server returns VAULT_SWITCH_EXIT after draining a vault the owner switched away from.
  * A pending Quit takes precedence. Startup refusals (2–9) already have a server dialog.
  * @param {ServerExit} result
  * @param {boolean} quitting
+ * @param {boolean} [reopen] the app was started again while the server was closing: it opened no
+ *   window for that, so a new one has to
  */
-export function serverExitAction({ code, signal, error }, quitting) {
+export function serverExitAction({ code, signal, error }, quitting, reopen = false) {
   if (quitting) return "quit";
   if (error) return "not-run";
-  if (signal || code === 1) return "crashed";
-  return code === 20 ? "relaunch" : "quit";
+  // Windows reports a native fault as an exit code with the top bit set, never as a signal.
+  const fault = code >= 0x80000000 && code !== CONTROL_EXIT;
+  if (signal || code === 1 || fault) return "crashed";
+  return code === 20 || (code === 0 && reopen) ? "relaunch" : "quit";
 }
 
 /**
@@ -110,6 +117,17 @@ export function parseServerLine(line) {
   return null;
 }
 
+/** The environment without what `npm start` adds: `npm install -g` in a chat or a terminal would
+ * otherwise install into this folder and skip the user's own npm settings.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {NodeJS.ProcessEnv} */
+export function withoutNpm(env) {
+  if (env.npm_lifecycle_event === undefined) return env;
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !/^(?:npm_|INIT_CWD$)/.test(name)),
+  );
+}
+
 /**
  * @param {{
  *   command: string[],
@@ -142,7 +160,7 @@ export function startServer({
 }) {
   const child = spawn(command[0], [...command.slice(1), `--window-host=${process.pid}`], {
     cwd,
-    env,
+    env: withoutNpm(env),
     stdio: ["pipe", "pipe", "inherit"],
     windowsHide: true,
     // On POSIX this child leads its own process group, so killTree() below can reach it and

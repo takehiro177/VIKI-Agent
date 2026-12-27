@@ -11,7 +11,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import type { PageView } from "../../../clients/decisionLoop/types";
 import { t } from "../../../i18n/t";
-import { Switch } from "../DecisionRow";
+import { SavingButton, Switch } from "../DecisionRow";
 import { statusLine } from "../wording";
 import "./ProactiveCard.css";
 
@@ -55,7 +55,7 @@ export function ProactiveCard({ page, writable, patch, onRefresh, nowMs }: Proac
   useEffect(() => {
     if (pendingFocus.current === null) return;
     const target = replacements[pendingFocus.current].current;
-    // A disabled button ignores focus(); the render that ends the write tries again.
+    // A button turned off by read-only settings ignores focus(); a later render tries again.
     if (target === null || target.disabled) return;
     target.focus();
     pendingFocus.current = null;
@@ -116,22 +116,22 @@ export function ProactiveCard({ page, writable, patch, onRefresh, nowMs }: Proac
           </p>
           <div className="dloop-button-row">
             {paused ? (
-              <button
+              <SavingButton
                 ref={resumeRef}
-                type="button"
                 className="btn alt"
-                disabled={disabled}
+                disabled={!writable}
+                saving={busy}
                 onClick={() => void run({ "decision.paused_until": "" }, "pause")}
               >
                 Resume
-              </button>
+              </SavingButton>
             ) : (
               <>
-                <button
+                <SavingButton
                   ref={pauseRef}
-                  type="button"
                   className="btn alt"
-                  disabled={disabled}
+                  disabled={!writable}
+                  saving={busy}
                   onClick={() =>
                     void run(
                       { "decision.paused_until": new Date(now() + HOUR_MS).toISOString() },
@@ -140,23 +140,23 @@ export function ProactiveCard({ page, writable, patch, onRefresh, nowMs }: Proac
                   }
                 >
                   Pause for 1 hour
-                </button>
-                <button
-                  type="button"
+                </SavingButton>
+                <SavingButton
                   className="btn alt"
-                  disabled={disabled}
+                  disabled={!writable}
+                  saving={busy}
                   onClick={() =>
                     void run({ "decision.paused_until": tomorrowMorning(now()) }, "resume")
                   }
                 >
                   Pause until tomorrow
-                </button>
+                </SavingButton>
               </>
             )}
-            <button
-              type="button"
+            <SavingButton
               className="btn alt"
-              disabled={disabled}
+              disabled={!writable}
+              saving={busy}
               onClick={() =>
                 void run({
                   "decision.focus_until": inFocus ? "" : new Date(now() + HOUR_MS).toISOString(),
@@ -164,7 +164,7 @@ export function ProactiveCard({ page, writable, patch, onRefresh, nowMs }: Proac
               }
             >
               {inFocus ? "End focus" : "Focus for 1 hour"}
-            </button>
+            </SavingButton>
           </div>
           <p className="dloop-hint">{t("decision_page.proactive.hint")}</p>
         </>
@@ -172,15 +172,15 @@ export function ProactiveCard({ page, writable, patch, onRefresh, nowMs }: Proac
         <>
           <p>{t("decision_page.proactive.off")}</p>
           <div className="dloop-button-row">
-            <button
+            <SavingButton
               ref={turnOnRef}
-              type="button"
               className="btn go"
-              disabled={disabled}
+              disabled={!writable}
+              saving={busy}
               onClick={() => void run({ "decision.enabled": true }, "switch")}
             >
               Turn proactive VIKI on
-            </button>
+            </SavingButton>
           </div>
         </>
       )}

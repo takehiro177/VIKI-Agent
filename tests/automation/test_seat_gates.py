@@ -124,7 +124,7 @@ def test_the_owners_stop_holds_vikis_own_start_of_that_seat(
         facts = rig.host.facts(WORKSPACE_ID, seats.cards_since(kanban), DAY)
         assert facts.complete and facts.newest[routine_id].reason == reason
         settings = replace(DecisionSettings(), grant_team=grant)
-        return seats.plan(kanban, facts, (), settings, policy="ordinary", hold=None, quiet=False)
+        return seats.plan(kanban, facts, (), settings, policy="ordinary", held=(), quiet=False)
 
     allowed = step(moved, waiting)
     assert [start.newest for start in allowed.starts] == ([run.attempt_id] if starts else [])

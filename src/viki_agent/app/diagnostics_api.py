@@ -1,5 +1,5 @@
 """Private REST routes for readiness: capabilities, the diagnostics document, and the two
-non-spawning checks. Bearer + Origin like every other v2 module (draft_api.py's shape); no
+non-spawning checks. Every route needs the bearer, and the two checks also the Origin; no
 route here ever reads a credential file or logs a token, prompt or frame body.
 
 `capabilities` and `document` are injected callables rather than a workspace/settings/storage

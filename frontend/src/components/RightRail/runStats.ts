@@ -5,8 +5,8 @@
  * never refreshes one row more often than ROW_REFRESH_MS.
  *
  * Scheduling: on every change of `api`, the runs' keys, `nowMs` or the stats collected so far,
- * and only while no read is in flight, the first run (in `runs`' own order) that has no entry
- * yet, or whose entry is at least ROW_REFRESH_MS old, is read. A run dropped from `runs` keeps
+ * and only while no read is in flight, one run is read: of those with no entry yet, or an
+ * entry at least ROW_REFRESH_MS old, the one unread longest. A run dropped from `runs` keeps
  * whatever entry it already has; it is simply never read again. Settling (success or failure)
  * clears the in-flight flag and stores an entry stamped with the latest `nowMs`, which is what
  * lets the next stale run be picked up right away rather than waiting for a fresh tick.
@@ -45,10 +45,15 @@ export function useRunStats(
   useEffect(() => {
     if (!api) return;
     if (inFlightRef.current) return;
-    const target = runs.find((run) => {
-      const entry = stats.get(run.key);
-      return !entry || nowMs - entry.at >= ROW_REFRESH_MS;
-    });
+    // The longest unread first, so a slow round of reads never leaves the last rows waiting.
+    const readAt = (run: (typeof runs)[number]) =>
+      stats.get(run.key)?.at ?? Number.NEGATIVE_INFINITY;
+    const target = runs
+      .filter((run) => nowMs - readAt(run) >= ROW_REFRESH_MS)
+      .reduce<(typeof runs)[number] | undefined>(
+        (oldest, run) => (oldest && readAt(oldest) <= readAt(run) ? oldest : run),
+        undefined,
+      );
     if (!target) return;
     const controller = new AbortController();
     controllerRef.current = controller;

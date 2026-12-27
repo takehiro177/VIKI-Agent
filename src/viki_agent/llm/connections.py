@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import ipaddress
 import json
 import re
@@ -101,6 +102,11 @@ class Connection:
     @property
     def ref(self) -> str:
         return model_ref(self.id, self.model)
+
+    @property
+    def origin(self) -> str:
+        """Names the service in what it alone can read back, such as its sealed reasoning."""
+        return hashlib.sha256(f"{self.id}\n{self.base_url}".encode()).hexdigest()[:16]
 
     def public(self) -> dict[str, object]:
         return {

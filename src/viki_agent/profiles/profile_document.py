@@ -130,8 +130,6 @@ class CapabilityCatalog:
             raise ValueError("capabilities must hold Capability rows")
         seen: set[str] = set()
         for capability in self.capabilities:
-            if capability.status not in _CAPABILITY_STATUSES:
-                raise ValueError(f"bad capability status: {capability.status!r}")
             if capability.id in seen:
                 raise ValueError(f"duplicate capability id: {capability.id!r}")
             seen.add(capability.id)

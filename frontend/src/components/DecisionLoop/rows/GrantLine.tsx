@@ -7,7 +7,7 @@
 
 import { type ReactNode, useId } from "react";
 import { t } from "../../../i18n/t";
-import { Choice, type ChoiceOption } from "../DecisionRow";
+import { Choice, type ChoiceOption, SavingSelect } from "../DecisionRow";
 import "./GrantLine.css";
 
 export type Grant = "off" | "ask" | "allowed";
@@ -30,6 +30,8 @@ export interface GrantLineProps {
   notes?: readonly string[];
   more?: ReactNode;
   disabled: boolean;
+  /** A change of this row is being saved. */
+  saving?: boolean;
   children?: ReactNode;
 }
 
@@ -51,6 +53,7 @@ export function GrantLine({
   notes,
   more,
   disabled,
+  saving = false,
   children,
 }: GrantLineProps) {
   const uid = useId();
@@ -65,6 +68,7 @@ export function GrantLine({
           value={grant}
           describedBy={[hintId, ...noteIds].join(" ")}
           disabled={disabled}
+          saving={saving}
           onChange={(next) => {
             if (disabled) return;
             onGrant?.(next);
@@ -79,13 +83,14 @@ export function GrantLine({
       {limits.map((limit) => (
         <div className="dloop-field" key={limit.key}>
           <label htmlFor={`${uid}-${limit.key}`}>{limit.label}</label>
-          <select
+          <SavingSelect
             id={`${uid}-${limit.key}`}
             value={limit.value}
             disabled={disabled}
-            onChange={(event) => {
+            saving={saving}
+            onChange={(value) => {
               if (disabled) return;
-              onLimit(limit.key, Number(event.target.value));
+              onLimit(limit.key, Number(value));
             }}
           >
             {LIMIT_OPTIONS.map((n) => (
@@ -93,7 +98,7 @@ export function GrantLine({
                 {n}
               </option>
             ))}
-          </select>
+          </SavingSelect>
           <p className="dloop-hint">{limit.today}</p>
         </div>
       ))}

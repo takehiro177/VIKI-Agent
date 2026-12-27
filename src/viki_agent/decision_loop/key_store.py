@@ -31,6 +31,7 @@ from typing import Literal
 from viki_agent import protection
 from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.conversations.drafts import require_private_store
+from viki_agent.decision_loop.agenda import _open
 from viki_agent.decision_loop.contracts import DecisionLoopError
 from viki_agent.storage import SessionStore, StateError
 
@@ -57,24 +58,6 @@ def _after(previous: str | None, current: str) -> str:
         return stamp(parse_stamp(previous) + _MILLISECOND)
     except ValueError, OverflowError:
         return current
-
-
-def _open(sealed: bytes) -> bytes | None:
-    """The plain bytes of the stored body, or None when it does not open.
-
-    A bad body and a protection that cannot work at all refuse alike. As in `messaging_store`,
-    a probe sealed and opened under the same context tells them apart: when the probe fails
-    too, sealing is unavailable.
-    """
-    try:
-        return protection.unprotect(sealed, context=_CONTEXT)
-    except protection.ProtectionError:
-        pass
-    try:
-        protection.unprotect(protection.protect(b"{}", context=_CONTEXT), context=_CONTEXT)
-    except protection.ProtectionError:
-        raise DecisionLoopError("unavailable") from None
-    return None
 
 
 def _key(plain: bytes | None) -> str | None:
@@ -136,7 +119,7 @@ class DecisionKeyStore:
         `unavailable` when the store or sealing does not work. The one method that answers the
         key."""
         sealed = self._body()
-        return None if sealed is None else _key(_open(sealed))
+        return None if sealed is None else _key(_open(_CONTEXT, sealed))
 
     def saved(self) -> bool:
         """Whether `status` reads "saved"."""
@@ -149,7 +132,7 @@ class DecisionKeyStore:
             sealed = self._body()
             if sealed is None:
                 return "missing"
-            return "saved" if _key(_open(sealed)) is not None else "unreadable"
+            return "saved" if _key(_open(_CONTEXT, sealed)) is not None else "unreadable"
         except DecisionLoopError:
             return "unavailable"
 

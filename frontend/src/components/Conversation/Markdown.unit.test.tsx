@@ -438,3 +438,16 @@ test("a text its length decides is never encoded", () => {
     encode.mockRestore();
   }
 });
+
+test("the end of a reply keeps the last tree up until the full text is parsed", () => {
+  const { answer, wrap } = fakeParser();
+  const { container, rerender } = render(
+    wrap(<Markdown text="**a**" streaming onOpenUrl={onOpenUrl} />),
+  );
+  answer(0);
+  rerender(wrap(<Markdown text="**a** and **b**" onOpenUrl={onOpenUrl} />));
+  expect(container.querySelector("pre.md-plain")).toBeNull();
+  expect(container.querySelectorAll("strong")).toHaveLength(1);
+  answer(1);
+  expect(container.querySelectorAll("strong")).toHaveLength(2);
+});

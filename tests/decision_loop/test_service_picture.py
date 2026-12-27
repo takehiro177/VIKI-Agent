@@ -42,7 +42,6 @@ def failed_chat(session_id: str, ended: float = 990.0) -> ChatFacts:
     """A chat whose last turn failed at monotonic `ended`, which the owner never opened."""
     return ChatFacts(
         session_id=session_id,
-        read_only=False,
         state="failed",
         card_kind=None,
         card_since=None,

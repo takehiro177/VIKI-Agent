@@ -81,7 +81,8 @@ let MARKER = "";
 const FIXTURE = "tests/fixtures/claude/code-write.jsonl";
 const REPLY = "Prime directive";
 const ADDED = "added by the e2e run";
-const NO_PAGE = "VIKI doesn't know this host's pull request page. Open it on your host.";
+const NO_PAGE =
+  "VIKI has no pull request page for this branch: its base has no copy from the remote here, or VIKI doesn't know the host. Push the base first, or open the page on your host.";
 
 let browser: Browser | undefined;
 let server: Server | undefined;
@@ -395,7 +396,11 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
 
   // A chat still runs in a: Remove is refused until Running work closes it.
   await removeWorktree(page, "e2e-a");
-  await waitForText(page, '.wtable [role="status"]', "A chat runs there. Close it first.");
+  await waitForText(
+    page,
+    '.wtable [role="status"]',
+    "A chat, check, preview or terminal is using it. Close it first.",
+  );
   await closeRunningWork(page, 2);
   await waitForCount(page, ".session-tabs [role=tab]", 1, 15_000);
   expect(await page.locator(".session-tabs .root-label").allTextContents()).toEqual([
@@ -407,7 +412,7 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   await waitForText(
     page,
     '.wtable [role="status"]',
-    "Not removed: 1 changed or new files. Commit or discard them first.",
+    "Not removed: 1 changed or new file. Commit or discard it first.",
   );
   expect(folders()).toHaveLength(2);
 
@@ -420,7 +425,7 @@ test("two chats in two worktrees change one file name, the checkout stays clean,
   await waitForText(
     page,
     '.wtable [role="status"]',
-    "Removed the worktree. The branch viki/e2e-c stays.",
+    "Removed the worktree, and its scratch folder, if it had one, unless a program still had it open. The branch viki/e2e-c stays.",
   );
   expect(existsSync(join(WORK, "e2e-c"))).toBe(false);
   expect(git("branch", "--list", "viki/e2e-c")).toContain("viki/e2e-c");
@@ -526,9 +531,6 @@ test("Add project… registers a folder and Trust lands on its Settings tab, foc
   await project.getByRole("switch", { name: "Share with vault chats", exact: true }).waitFor();
   await project.getByRole("switch", { name: "Bots work on their own", exact: true }).waitFor();
   await project.getByRole("button", { name: "Remove from list", exact: true }).waitFor();
-  expect(await project.getByRole("button", { name: "Open in VS Code", exact: true }).count()).toBe(
-    0,
-  );
 
   // The project is in the tree, trusted; the vault's settings page keeps no list of projects.
   const tree = await openProjects(page);
@@ -537,8 +539,6 @@ test("Add project… registers a folder and Trust lands on its Settings tab, foc
   await page.waitForSelector('[data-region="settings"]');
   await page.getByRole("tab", { name: "Vault", exact: true }).click();
   await page.locator('section[aria-labelledby="workspaces-page-title"]').waitFor();
-  expect(await page.locator(".ws-add").count()).toBe(0);
-  expect(await page.locator(".workspace-row").count()).toBe(0);
   await page.close();
 }, 120_000);
 

@@ -26,7 +26,10 @@ import {
   changedPaths,
   codeLetters,
   type DirMap,
+  type DirStatus,
   type GitLetter,
+  listedIn,
+  pathKey,
   type TreeChild,
 } from "../../state/explorerTree";
 import { folderListing } from "../../state/folderListing";
@@ -40,18 +43,18 @@ const NO_DIRS: DirMap = new Map();
 const codeOf = (error: unknown): string =>
   error instanceof CodeApiError ? error.code : "unavailable";
 
-function children(entries: CodeTree["entries"]): TreeChild[] {
+function children(entries: CodeTree["entries"]): TreeChild[] | "links" {
   // A link or another special entry is not something the opener can show, as FileTree lists them as plain text.
   const out: TreeChild[] = [];
   for (const e of entries) {
     if (e.type === "dir") out.push({ name: e.name, dir: true });
     else if (e.type === "file") out.push({ name: e.name, dir: false });
   }
-  return out;
+  return out.length === 0 && entries.length > 0 ? "links" : out;
 }
 
 function toDirMap(raw: Readonly<Record<string, Dir>>, asked: boolean): DirMap {
-  const out = new Map<string, readonly TreeChild[] | "loading" | "error" | "gone">();
+  const out = new Map<string, readonly TreeChild[] | DirStatus>();
   for (const [path, dir] of Object.entries(raw)) {
     if (dir.phase === "loading") out.set(path, "loading");
     else if (dir.phase === "error")
@@ -71,6 +74,10 @@ export interface CodeSource {
   letters: ReadonlyMap<string, GitLetter>;
   /** The changes route's code, "unknown" for a status git could not read; null when fine or never asked. */
   changesError: string | null;
+  /** The first changes read has not answered yet: no letter is not "nothing changed". */
+  changesLoading: boolean;
+  /** The server cut the changes at its limit, so some letters are missing. */
+  changesCut: boolean;
   /** Reads a folder not read yet; only after a first read. */
   expand(path: string): void;
   /** Runs the whole read again (tree and changes); only after a first read. */
@@ -80,6 +87,7 @@ export interface CodeSource {
 interface Changes {
   letters: ReadonlyMap<string, GitLetter>;
   error: string | null;
+  cut: boolean;
 }
 
 /** A code folder's tree (This chat, Project's main checkout) and git letters. A key reads the root,
@@ -126,13 +134,13 @@ export function useCodeSource(input: {
         if (controller.signal.aborted) return;
         setChanges(
           answer.state === "unknown"
-            ? { letters: NO_LETTERS, error: "unknown" }
-            : { letters: codeLetters(answer), error: null },
+            ? { letters: NO_LETTERS, error: "unknown", cut: false }
+            : { letters: codeLetters(answer), error: null, cut: answer.truncated },
         );
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        setChanges({ letters: NO_LETTERS, error: codeOf(error) });
+        setChanges({ letters: NO_LETTERS, error: codeOf(error), cut: false });
       },
     );
   }, []);
@@ -186,17 +194,42 @@ export function useCodeSource(input: {
 
   const letters = trusted && changes ? changes.letters : NO_LETTERS;
   const changesError = trusted && changes ? changes.error : null;
+  const changesLoading = trusted && mine && !changes;
+  const changesCut = trusted && changes?.cut === true;
   // One object per real change: a caller's memo keyed on the source must not re-run on every render
   // (each keystroke in a dirty editor re-renders the Explorer body, shown or not).
   return useMemo(
-    () => ({ dirs, truncated, letters, changesError, expand, retry }),
-    [dirs, truncated, letters, changesError, expand, retry],
+    () => ({
+      dirs,
+      truncated,
+      letters,
+      changesError,
+      changesLoading,
+      changesCut,
+      expand,
+      retry,
+    }),
+    [dirs, truncated, letters, changesError, changesLoading, changesCut, expand, retry],
   );
 }
 
-/** Changed only in a code view: files with a git letter or changed by this chat. `among` is every
- * file the tree has listed plus the letters' own paths, so a chat mark (kept lower case) comes back
- * in the tree's spelling whenever the tree knows the file. */
+/** True when a listed folder on the way to `path` does not hold the next part of it. */
+function goneFrom(dirs: DirMap, path: string): boolean {
+  let parent = "";
+  for (const part of path.split("/")) {
+    const listed = listedIn(dirs, parent);
+    if (!listed) return false;
+    const child = listed.find((entry) => pathKey(entry.name) === pathKey(part));
+    if (!child) return true;
+    parent = parent === "" ? child.name : `${parent}/${child.name}`;
+  }
+  return false;
+}
+
+/** Changed only in a code view: files with a git letter or changed by this chat, in the tree's
+ * spelling where the tree has listed them (`untrackedFolders` has the folders). A file whose folder was never opened has no listing, and
+ * once it is committed no letter either: it comes in the chat's own spelling, unless a listed folder
+ * shows that it is gone. */
 export function changedAmong(
   dirs: DirMap,
   letters: ReadonlyMap<string, GitLetter>,
@@ -208,7 +241,13 @@ export function changedAmong(
     for (const child of value)
       if (!child.dir) among.add(ref === "" ? child.name : `${ref}/${child.name}`);
   }
-  return changedPaths(letters, marks, [...among]);
+  const out = changedPaths(letters, marks, [...among]);
+  if (marks && marks.changed.size > 0) {
+    const known = new Set([...among].map(pathKey));
+    for (const [key, path] of marks.changed)
+      if (!known.has(key) && !goneFrom(dirs, path)) out.push(path);
+  }
+  return out;
 }
 
 export interface CodeFind {
@@ -228,12 +267,14 @@ export function useCodeFind(input: {
   delayMs?: number;
   /** The code body's read key: a new one searches again, so a reply's files show up in the hits. */
   readKey?: number;
+  /** Retry's count: a new one searches again and drops the answer it was pressed on. */
+  attempt?: number;
 }): CodeFind | null {
-  const { api, workspaceId, query, enabled, delayMs = 250, readKey = 0 } = input;
+  const { api, workspaceId, query, enabled, delayMs = 250, readKey = 0, attempt = 0 } = input;
   const q = query.trim();
-  const [answer, setAnswer] = useState<(CodeFind & { workspaceId: string; q: string }) | null>(
-    null,
-  );
+  const [answer, setAnswer] = useState<
+    (CodeFind & { workspaceId: string; q: string; attempt: number }) | null
+  >(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new read key is the trigger to search again
   useEffect(() => {
@@ -245,6 +286,7 @@ export function useCodeFind(input: {
         setAnswer({
           workspaceId,
           q,
+          attempt,
           hits: found?.hits ?? [],
           truncated: found?.truncated ?? false,
           error,
@@ -259,10 +301,11 @@ export function useCodeFind(input: {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [api, workspaceId, enabled, q, delayMs, readKey]);
+  }, [api, workspaceId, enabled, q, delayMs, readKey, attempt]);
 
   if (!enabled || !q || !answer || answer.workspaceId !== workspaceId || answer.q !== q)
     return null;
+  if (answer.attempt !== attempt) return null;
   return { hits: answer.hits, truncated: answer.truncated, error: answer.error };
 }
 
@@ -456,7 +499,8 @@ export function useBotSource(input: {
           owner: who,
           phase: "ready",
           rows: listing.rows,
-          partial: listing.partial || listing.metadataPartial,
+          // A title that could not be read is no missing note: its row falls back to the file name.
+          partial: listing.partial,
           omitted: listing.omitted,
         });
       },
@@ -558,10 +602,15 @@ export function useBotSource(input: {
   );
 }
 
-/** A Bot's held worktrees: every worktree still there whose Bot copy carries the Bot's name (the
- * worktree list names a copy's Bot by name, not by id). */
-export function heldWorktrees(worktrees: readonly WorktreeJson[], botName: string): WorktreeJson[] {
+/** A Bot's held worktrees: every worktree still there whose Bot copy is this Bot's. The list covers
+ * every vault, and the same seat has the same name in each, so a copy that names no Bot by id is
+ * nobody's here. */
+export function heldWorktrees(
+  worktrees: readonly WorktreeJson[],
+  botId: string | null,
+): WorktreeJson[] {
+  if (botId === null) return [];
   return worktrees.filter(
-    (wt) => wt.state !== "removed" && wt.state !== "removing" && wt.bot_copy?.bot_name === botName,
+    (wt) => wt.state !== "removed" && wt.state !== "removing" && wt.bot_copy?.bot_id === botId,
   );
 }

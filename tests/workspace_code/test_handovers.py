@@ -61,6 +61,7 @@ class Chats(Rig):
         self.asking: dict[str, AskingChat] = {}
         self.attended = True
         self.plan_known = True
+        self.plans_asked: list[str] = []  # whose account's plan was asked for
         self.mode("auto")
         self.restart()
 
@@ -81,10 +82,10 @@ class Chats(Rig):
 
         self.codex = CodexWorkers("scope", ready, attach)
         self.service: WorkerChats = self.make(codex=self.codex)
-        self.service.bind_hold(self.hold, lambda: self.stops, lambda: self.plan_known)
+        self.service.bind_hold(self.hold, lambda: self.stops, self.plan_of)
         self.returns = HandoverReturns(
             chat=lambda session_id: self.asking.get(session_id),
-            held=lambda plan: self.settings.worker_mode == "off" or self.hold(plan=plan),
+            held=lambda _chat, plan: self.settings.worker_mode == "off" or self.hold(plan=plan),
             stops=lambda: self.stops,
             attended=lambda: self.attended,
             sleep=self.join,
@@ -93,6 +94,10 @@ class Chats(Rig):
             self.store, self.service, last_message, self.returns, now=lambda: STAMP
         )
         self.handovers.recover()
+
+    def plan_of(self, session_id: str) -> dict[str, object] | None:
+        self.plans_asked.append(session_id)
+        return {} if self.plan_known else None
 
     async def join(self, _seconds: float) -> None:
         """The wait before a return, which a test ends."""
@@ -444,7 +449,7 @@ async def test_three_at_once_and_a_finished_one_makes_room(chats: Chats) -> None
     assert await chats.refusal(chats.ask()) == "full"
     chats.turn(children[0], "Done.")
     await chats.settle()
-    for state in ("busy", "waiting", "background"):  # the owner goes on there
+    for state in ("busy", "waiting", "agents"):  # the owner goes on there
         setattr(first, state, True)
         assert await chats.refusal(chats.ask()) == "full", state
         setattr(first, state, False)
@@ -460,9 +465,9 @@ async def test_three_that_ended_in_an_earlier_run_make_room(chats: Chats, caller
     chats.mode("auto", caller)
     for child in children:
         chats.host.open(child).live = True  # the owner wrote there
-        chats.actor(child).background = True
+        chats.actor(child).agents = 1
     assert await chats.refusal(chats.ask(caller=caller)) == "full"
-    chats.actor(children[1]).background = False
+    chats.actor(children[1]).agents = 0
     assert not await chats.handovers.check(caller, agent="claude", task="Look.")
     await chats.ask(caller=caller)
     assert [chats.host.get(child) is None for child in children] == [False, True, False]
@@ -549,7 +554,7 @@ async def test_decision_lists_handed_over_work_while_it_goes_on(chats: Chats) ->
 
 async def test_a_worker_in_a_worktree_is_never_closed_to_make_room(chats: Chats) -> None:
     for n in (1, 2, 3):
-        chats.host.open(insert(chats.store, n))
+        chats.host.open(insert(chats.store, n)).live = True
     assert await chats.refusal(chats.ask()) == "full"
 
 
@@ -654,6 +659,16 @@ async def test_the_plan_pause_holds_only_an_agent_whose_plan_it_measures(chats: 
     chats.held = True  # Stop all
     assert await chats.refusal(chats.ask("codex")) == "held"
     assert await chats.refusal(chats.follow_up()) == "held"
+
+
+async def test_a_handed_over_chat_is_held_by_the_plan_of_its_own_account(chats: Chats) -> None:
+    child = (await chats.ask("claude")).child
+    assert set(chats.plans_asked) == {CALLER}
+    chats.turn(child, "Done.")
+    await chats.settle()
+    chats.plans_asked.clear()
+    assert (await chats.follow_up()).state == "working"
+    assert set(chats.plans_asked) == {child}
 
 
 async def test_before_claude_code_reported_its_plan_a_codex_chat_asks_the_owner(

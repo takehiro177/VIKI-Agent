@@ -9,47 +9,44 @@
  * `page` mirrors (the model's version, the daily cap) is always read from `page`, since it is
  * already typed and `onRefresh` is how it catches up after a change; a field
  * `page` does not carry (send_level, never_send) is read from `values`, and a change to it needs
- * no `onRefresh` — `values` updates on its own once `patch` lands. `patch` is the only way to
+ * no `onRefresh` — `values` updates on its own once `patch` lands — unless it replaces a damaged
+ * never-send list, which changes the model state `page` shows. `patch` is the only way to
  * write any of these: `DecisionLoopApi` has no dedicated route for them.
  *
  * Each row defaults open, unlike Messaging's collapsed-by-default provider rows: the key
  * field and each row's controls are there to see (and to query in a test) without a click
  * first. `open`/`onToggle` let the Decision page control that
  * disclosure instead — the page owns one open record for all its rows — while a row mounted
- * alone, as every test below does, keeps its own state and this same open-by-default behaviour
+ * alone, as its tests do, keeps its own state and this same open-by-default behaviour
  * (`useRowOpen`, `../DecisionRow`).
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type {
-  DecisionLoopApi,
   ModelErrorCode,
-  PageView,
   ShadowSetting,
   VersionSetting,
 } from "../../../clients/decisionLoop/types";
-import { t, tf } from "../../../i18n/t";
-import { Choice, type ChoiceOption, DecisionRow, useRowOpen } from "../DecisionRow";
+import { t, tf, tn } from "../../../i18n/t";
+import {
+  Choice,
+  type ChoiceOption,
+  DecisionRow,
+  type DecisionRowsProps,
+  focusRowHeading,
+  SavingButton,
+  SavingSelect,
+  useRowOpen,
+} from "../DecisionRow";
 import {
   DAILY_CAP_OPTIONS,
+  failureLine,
   formatMoney,
   formatNumber,
   readShadowSetting,
   SHADOW_OPTIONS,
 } from "../wording";
 import { ShadowPart } from "./LearningParts";
-
-export interface DecisionRowsProps {
-  page: PageView;
-  values: Readonly<Record<string, unknown>>;
-  writable: boolean;
-  patch: (changes: Record<string, unknown>) => Promise<unknown>;
-  api: DecisionLoopApi;
-  onRefresh: () => void;
-  /** Controls this row's disclosure from the page; left undefined, the row keeps its own
-   * open/closed state, defaulting open. */
-  open?: boolean;
-  onToggle?: () => void;
-}
 
 export interface SetupRowsProps extends DecisionRowsProps {
   onOpenUrl: (url: string) => void;
@@ -59,35 +56,46 @@ export interface SetupRowsProps extends DecisionRowsProps {
 /** A disclosure line pairing a short confirm question with its Apply-shaped action; ports
  * VaultBrowser/RecoveryPanel.tsx's own confirm pattern under `.dloop-confirm`. Exported
  * so `rows/LearningRows.tsx`'s own Reset confirmation
- * reuses it rather than re-implementing the same markup. */
+ * reuses it rather than re-implementing the same markup. It takes focus on Cancel, and Cancel
+ * gives it back to `openerId`, the button the question replaced. */
 export function ConfirmLine({
   text,
   confirmLabel,
+  openerId,
   busy,
   onConfirm,
   onCancel,
 }: {
   text: string;
   confirmLabel: string;
+  openerId: string;
   busy: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancelRef.current?.focus(), []);
+
+  function cancel(): void {
+    flushSync(onCancel);
+    document.getElementById(openerId)?.focus();
+  }
+
   return (
     <span className="dloop-confirm">
       <span>{text}</span>
-      <button type="button" disabled={busy} onClick={onConfirm}>
+      <SavingButton saving={busy} onClick={onConfirm}>
         {confirmLabel}
-      </button>
-      <button type="button" disabled={busy} onClick={onCancel}>
+      </SavingButton>
+      <SavingButton ref={cancelRef} saving={busy} onClick={cancel}>
         Cancel
-      </button>
+      </SavingButton>
     </span>
   );
 }
 
-/** The Test button's result and `page.model.last_error` share this mapping. */
-function modelErrorText(code: ModelErrorCode | null): string {
+/** Why a key test or the last request failed; `other` covers the codes with no words of their own. */
+function modelErrorText(code: ModelErrorCode | null, other: string): string {
   switch (code) {
     case "key_rejected":
       return "TypeSafe refused the key.";
@@ -100,9 +108,11 @@ function modelErrorText(code: ModelErrorCode | null): string {
     case "no_key":
       return "Save a key first.";
     default:
-      return "The test failed.";
+      return other;
   }
 }
+
+const TEST_FAILED = "The test failed.";
 
 /** "Decision model": TypeSafe, the key field (never filled from the server), the Test button,
  * Spending (daily cap and today's use) and, under Advanced, the version choice and the
@@ -137,6 +147,8 @@ export function ModelRow({
   const shadow = readShadowSetting(values);
   const dailyCap = DAILY_CAP_OPTIONS.find((option) => option === page.today.cap_usd) ?? 0.5;
   const showKeyInput = model.key === "missing" || replacing;
+  // The model has no key though one is stored: it cannot be opened.
+  const keyUnreadable = model.key === "saved" && model.state === "no_key";
 
   async function handleSave(): Promise<void> {
     const key = keyInput.trim();
@@ -147,9 +159,11 @@ export function ModelRow({
       await api.saveKey(key);
       setKeyInput("");
       setReplacing(false);
+      setTestText(null);
+      focusRowHeading("model"); // the field and its button go once the key is saved
       onRefresh();
-    } catch {
-      setKeyError("Could not save the key. Try again.");
+    } catch (err) {
+      setKeyError(failureLine(err, "Could not save the key. Try again.", onRefresh));
     } finally {
       setKeyBusy(false);
     }
@@ -162,9 +176,11 @@ export function ModelRow({
     try {
       await api.removeKey();
       setRemoveConfirming(false);
+      setTestText(null);
+      focusRowHeading("model");
       onRefresh();
-    } catch {
-      setKeyError("Could not remove the key. Try again.");
+    } catch (err) {
+      setKeyError(failureLine(err, "Could not remove the key. Try again.", onRefresh));
     } finally {
       setKeyBusy(false);
     }
@@ -178,6 +194,7 @@ export function ModelRow({
     setVersionError(null);
     try {
       await patch({ "decision.model_version": next });
+      setTestText(null);
       onRefresh();
     } catch {
       setVersionError("Could not save. Try again.");
@@ -220,10 +237,12 @@ export function ModelRow({
     try {
       const result = await api.test();
       setTestText(
-        result.ok ? `Answered in ${result.latency_ms ?? 0} ms` : modelErrorText(result.error),
+        result.ok
+          ? `Answered in ${result.latency_ms ?? 0} ms`
+          : modelErrorText(result.error, TEST_FAILED),
       );
     } catch {
-      setTestText(modelErrorText(null));
+      setTestText(modelErrorText(null, TEST_FAILED));
     } finally {
       setTestBusy(false);
       onRefresh();
@@ -253,7 +272,7 @@ export function ModelRow({
       id="model"
       name="Decision model"
       description={t("decision_page.model.description")}
-      status={t(`decision_page.model.state.${model.state}`)}
+      status={t(`decision_page.model.state.${keyUnreadable ? "key_unreadable" : model.state}`)}
       open={open}
       onToggle={toggle}
       control={null}
@@ -277,37 +296,39 @@ export function ModelRow({
             type="password"
             autoComplete="off"
             value={keyInput}
-            disabled={!writable || keyBusy}
+            disabled={!writable}
+            readOnly={keyBusy}
             onChange={(event) => setKeyInput(event.target.value)}
           />
           <div className="dloop-button-row">
-            <button
-              type="button"
+            <SavingButton
               className="btn go"
-              disabled={!writable || keyBusy || keyInput.trim() === ""}
+              disabled={!writable || keyInput.trim() === ""}
+              saving={keyBusy}
               onClick={() => void handleSave()}
             >
               Save
-            </button>
+            </SavingButton>
           </div>
         </div>
       ) : (
         <div className="dloop-button-row">
-          <p>A key is saved.</p>
+          <p>{keyUnreadable ? t("decision_page.model.key_unreadable") : "A key is saved."}</p>
           {!removeConfirming ? (
             <>
               <button
                 type="button"
                 className="btn alt"
-                disabled={!writable || keyBusy}
+                disabled={!writable}
                 onClick={() => setReplacing(true)}
               >
                 Replace
               </button>
               <button
+                id="model-key-remove"
                 type="button"
                 className="btn txt"
-                disabled={!writable || keyBusy}
+                disabled={!writable}
                 onClick={() => setRemoveConfirming(true)}
               >
                 Remove
@@ -320,6 +341,7 @@ export function ModelRow({
         <ConfirmLine
           text="Remove the saved key? VIKI will fall back to rules until you save a new one."
           confirmLabel="Remove"
+          openerId="model-key-remove"
           busy={keyBusy}
           onConfirm={() => void handleRemove()}
           onCancel={() => setRemoveConfirming(false)}
@@ -331,34 +353,38 @@ export function ModelRow({
         </p>
       ) : null}
       <div className="dloop-button-row">
-        <button
-          type="button"
+        <SavingButton
           className="btn alt"
-          disabled={!writable || testBusy}
+          disabled={!writable}
+          saving={testBusy}
           onClick={() => void handleTest()}
         >
           Test
-        </button>
+        </SavingButton>
         {testText ? <span role="status">{testText}</span> : null}
       </div>
       {model.last_error ? (
-        <p className="dloop-hint">Last error: {modelErrorText(model.last_error)}</p>
+        <p className="dloop-hint">
+          Last error: {modelErrorText(model.last_error, "The last request failed.")}
+        </p>
       ) : null}
       <h4 className="dloop-subhead">{t("decision_page.model.spending")}</h4>
-      <label className="dloop-field">
+      <label className="dloop-field" htmlFor="model-cap">
         <span className="lbl">Daily cap</span>
-        <select
+        <SavingSelect
+          id="model-cap"
           value={String(dailyCap)}
           aria-describedby="model-cap-hint"
-          disabled={!writable || capBusy}
-          onChange={(event) => void handleCapChange(Number(event.target.value))}
+          disabled={!writable}
+          saving={capBusy}
+          onChange={(value) => void handleCapChange(Number(value))}
         >
           {DAILY_CAP_OPTIONS.map((capValue) => (
             <option key={capValue} value={String(capValue)}>
               {formatMoney(capValue)}
             </option>
           ))}
-        </select>
+        </SavingSelect>
       </label>
       <p id="model-cap-hint" className="dloop-hint">
         {t("decision_page.model.cap_hint")}
@@ -374,8 +400,12 @@ export function ModelRow({
             ? "decision_page.model.today_compare"
             : "decision_page.model.today",
           {
-            decisions: formatNumber(page.today.decisions),
-            requests: formatNumber(page.today.model_calls),
+            decisions: tn("decision_page.count.decisions", page.today.decisions, {
+              n: formatNumber(page.today.decisions),
+            }),
+            requests: tn("decision_page.count.requests", page.today.model_calls, {
+              n: formatNumber(page.today.model_calls),
+            }),
             comparison: formatNumber(page.today.shadow_calls),
             cost: formatMoney(page.today.cost_usd),
           },
@@ -389,7 +419,8 @@ export function ModelRow({
           label="Version"
           options={versionOptions}
           value={model.version.setting}
-          disabled={!writable || versionBusy}
+          disabled={!writable}
+          saving={versionBusy}
           onChange={(next) => void handleVersionChange(next)}
         />
         {versionError ? (
@@ -401,7 +432,8 @@ export function ModelRow({
           label="Compare with another model version"
           options={SHADOW_OPTIONS}
           value={shadow}
-          disabled={!writable || shadowBusy}
+          disabled={!writable}
+          saving={shadowBusy}
           onChange={(next) => {
             // Choice greys out its own radios via `disabled` above, but jsdom still fires a
             // disabled radio's onChange on a synthetic click, so this guard stays as defence in
@@ -506,11 +538,13 @@ function neverSendError(value: string, list: string[]): string | null {
     if (!value.startsWith("#")) return "A folder path can't have an empty part or ..";
   }
   if (!value.startsWith("#")) return "Enter a folder ending with / or a tag starting with #.";
-  if (/\p{White_Space}/u.test(value)) return "A tag can't contain spaces.";
   const tag = value.slice(1).normalize("NFKC").toLowerCase().replace(/\/+$/, "");
+  // Folding can bring a space of its own: an accent written alone becomes one with a mark.
+  if (/\p{White_Space}/u.test(value + tag)) return "A tag can't contain spaces.";
   if (!tag) return "Enter a tag name after #.";
   if (/^\p{N}+$/u.test(tag)) return "A tag can't contain only numbers.";
-  if (!/^(?:[\p{L}\p{M}\p{N}\p{S}_/-]|\u200d)+$/u.test(tag)) {
+  // state._closes: what ends a tag in a sentence, a bracket, a quote or a markup span.
+  if (/[#.,:;!?"'`*~=|<>\u3001\u3002\p{Ps}\p{Pe}\p{Pi}\p{Pf}]/u.test(tag)) {
     return "Use letters, numbers, symbols, _, - or / in a tag.";
   }
   return null;
@@ -528,6 +562,7 @@ export function PrivacyRow({
   values,
   writable,
   patch,
+  onRefresh,
   onOpenContext,
   open: openProp,
   onToggle: onToggleProp,
@@ -539,6 +574,7 @@ export function PrivacyRow({
   const [levelBusy, setLevelBusy] = useState(false);
   const [levelError, setLevelError] = useState<string | null>(null);
   const [clearConfirming, setClearConfirming] = useState(false);
+  const draftRef = useRef<HTMLInputElement>(null);
   const [fixed, setFixed] = useState<{ saved: string; list: string[] } | null>(null);
 
   const sendLevel = readSendLevel(values);
@@ -562,10 +598,9 @@ export function PrivacyRow({
       if (problem) problems.set(item, problem);
     }
   }
-  const entry = draft.normalize("NFC");
+  const entry = draft.normalize("NFC").trim();
   const entryError = list.length < NEVER_SEND_ENTRIES ? neverSendError(entry, list) : null;
-  const canAdd =
-    writable && !listBusy && entry.length > 0 && !entryError && list.length < NEVER_SEND_ENTRIES;
+  const canAdd = writable && entry.length > 0 && !entryError && list.length < NEVER_SEND_ENTRIES;
 
   async function saveList(next: string[]): Promise<void> {
     if (!writable) return;
@@ -573,7 +608,10 @@ export function PrivacyRow({
     setListError(null);
     try {
       await patch({ "decision.never_send": JSON.stringify(next) });
-      if (!fixing) setDraft(""); // Save the list leaves an entry not added yet in the field
+      // Only an added entry leaves the box: removing one, or Save the list, keeps what is typed.
+      if (!fixing && next.length > list.length) setDraft("");
+      draftRef.current?.focus(); // the pressed Add is off again, a pressed Remove is gone
+      if (damaged) onRefresh();
     } catch {
       setListError("Could not save. Try again.");
     } finally {
@@ -587,6 +625,7 @@ export function PrivacyRow({
       return;
     }
     if (next.length > list.length) setDraft("");
+    draftRef.current?.focus();
     setFixed({ saved, list: next });
   }
 
@@ -612,6 +651,8 @@ export function PrivacyRow({
     try {
       await patch({ "decision.never_send": "[]" });
       setClearConfirming(false);
+      focusRowHeading("privacy");
+      onRefresh();
     } catch {
       setListError("Could not save. Try again.");
     } finally {
@@ -623,7 +664,7 @@ export function PrivacyRow({
     <DecisionRow
       id="privacy"
       name="What leaves this computer"
-      status={SEND_LEVEL_SHORT[sendLevel]}
+      status={damaged ? "Nothing is sent" : SEND_LEVEL_SHORT[sendLevel]}
       open={open}
       onToggle={toggle}
       control={null}
@@ -633,7 +674,8 @@ export function PrivacyRow({
         label="Send level"
         options={SEND_LEVEL_OPTIONS}
         value={sendLevel}
-        disabled={!writable || levelBusy}
+        disabled={!writable}
+        saving={levelBusy}
         onChange={(next) => void handleLevelChange(next)}
       />
       {levelError ? (
@@ -661,12 +703,14 @@ export function PrivacyRow({
             : t("decision_page.privacy.never_hint")}
         </p>
         <input
+          ref={draftRef}
           id="never-send-input"
           type="text"
           value={draft}
           aria-describedby={entryError ? "never-send-hint never-send-error" : "never-send-hint"}
           aria-invalid={entryError ? true : undefined}
-          disabled={!writable || listBusy}
+          disabled={!writable}
+          readOnly={listBusy}
           onChange={(event) => setDraft(event.target.value)}
         />
         {entryError ? (
@@ -675,40 +719,42 @@ export function PrivacyRow({
           </p>
         ) : null}
         <div className="dloop-button-row">
-          <button
-            type="button"
+          <SavingButton
             className="btn go"
             disabled={!canAdd}
+            saving={listBusy}
             onClick={() => changeList([...list, entry])}
           >
             Add
-          </button>
+          </SavingButton>
           {fixing ? (
-            <button
-              type="button"
+            <SavingButton
               className="btn go"
-              disabled={!writable || listBusy || problems.size > 0 || list.length === 0}
+              disabled={!writable || problems.size > 0 || list.length === 0}
+              saving={listBusy}
               onClick={() => void saveList(list)}
             >
               {t("decision_page.privacy.save")}
-            </button>
+            </SavingButton>
           ) : null}
           {damaged && !clearConfirming ? (
-            <button
-              type="button"
+            <SavingButton
+              id="privacy-clear"
               className="btn txt"
-              disabled={!writable || listBusy}
+              disabled={!writable}
+              saving={listBusy}
               onClick={() => setClearConfirming(true)}
             >
               Clear the damaged list
-            </button>
+            </SavingButton>
           ) : null}
         </div>
       </div>
       {clearConfirming ? (
         <ConfirmLine
-          text="VIKI will send titles and excerpts again, with no never-send list. Clear it?"
+          text={`VIKI will send ${SEND_LEVEL_SHORT[sendLevel].toLowerCase()} again, with no never-send list. Clear it?`}
           confirmLabel="Clear"
+          openerId="privacy-clear"
           busy={listBusy}
           onConfirm={() => void handleClearDamaged()}
           onCancel={() => setClearConfirming(false)}
@@ -729,15 +775,15 @@ export function PrivacyRow({
                   {tf("decision_page.privacy.unusable_entry", { reason: problems.get(entry) })}
                 </span>
               ) : null}
-              <button
-                type="button"
+              <SavingButton
                 className="btn txt"
                 aria-label={tf("decision_page.privacy.remove", { entry })}
-                disabled={!writable || listBusy}
+                disabled={!writable}
+                saving={listBusy}
                 onClick={() => changeList(list.filter((item) => item !== entry))}
               >
                 Remove
-              </button>
+              </SavingButton>
             </li>
           ))}
         </ul>

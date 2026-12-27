@@ -90,6 +90,8 @@ export function BotsPage({
       setSwitched((was) => new Set(was).add(bot.bot_id));
       note(tf("settings.bots.switched", { model: closest }));
     } catch {
+      // A save whose answer was lost may have landed: its row then leaves the list.
+      if (profileApi.list) refresh();
       note(t("settings.bots.switch_failed"));
     } finally {
       switching.current = false;
@@ -224,10 +226,14 @@ export function BotsPage({
         ) : null}
         {!vaultAuto && onOpenVault && (
           <div className="settings-row">
-            <span>Automatic vault tasks are paused.</span>
-            <button type="button" className="btn alt sm" onClick={onOpenVault}>
-              {t("settings.bots.open_vault")}
-            </button>
+            <div className="settings-row-label">
+              <span>Automatic vault tasks are paused.</span>
+            </div>
+            <div className="settings-row-control">
+              <button type="button" className="btn alt sm" onClick={onOpenVault}>
+                {t("settings.bots.open_vault")}
+              </button>
+            </div>
           </div>
         )}
         {projects.length > 0 && (

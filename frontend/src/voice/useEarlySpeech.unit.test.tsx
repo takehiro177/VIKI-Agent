@@ -108,7 +108,6 @@ function setup(speakWhileWriting = true, languages?: readonly string[]) {
     controller,
     voicebox: {
       api,
-      url: "http://voicebox.invalid",
       speakWhileWriting,
       ...(languages !== undefined ? { languages } : {}),
     },
@@ -162,7 +161,7 @@ test("the rest follow in order; finish hands over a last sentence never seen run
   expect(t.asked()).toEqual([A, B]);
   const final = turn("t2", "success", textBlock(`${A} ${B} ${C}\n\nDetails follow.`));
   await t.update({ turn: final });
-  expect(await t.finish("t2", final)).toEqual({ played: true, failure: null });
+  expect(await t.finish("t2", final)).toMatchObject({ played: true, failure: null });
   await t.update({ phase: "speaking" });
   await t.answer(1);
   await t.end();
@@ -296,4 +295,23 @@ test("an unmount stops the playback", async () => {
   t.hook.unmount();
   expect(t.cut).toEqual([A]);
   expect(t.controller.statusOf(OWNER)).toBe("idle");
+});
+
+test("an interrupt silences the rest of the turn, which finish still owns", async () => {
+  const t = setup();
+  await t.update({ turn: turn("t2", "running", textBlock(`${A} The s`)) });
+  expect(t.hook.result.current.sounding).toBe(false);
+  expect(t.hook.result.current.interrupt()).toBe(false);
+  await t.answer(0);
+  expect(t.hook.result.current.sounding).toBe(true);
+  act(() => {
+    expect(t.hook.result.current.interrupt()).toBe(true);
+  });
+  expect(t.cut).toEqual([A]);
+  expect(t.hook.result.current.sounding).toBe(false);
+  const later = turn("t2", "running", textBlock(`${A} ${B}`), TOOLS, textBlock(`${D} The n`));
+  await t.update({ turn: later });
+  expect(t.asked()).toEqual([A]);
+  expect(await t.finish("t2", { ...later, status: "success" })).toMatchObject({ played: true });
+  expect(t.asked()).toEqual([A]);
 });

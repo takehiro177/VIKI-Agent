@@ -60,12 +60,14 @@ export function branchRows(review: ReviewJson): BranchRows {
   const rows = paths.map((path): BranchRow => {
     const base = committed.get(path);
     const work = uncommitted.get(path);
-    const slash = path.lastIndexOf("/");
+    // A repository inside the folder is listed with a slash at its end.
+    const bare = path.replace(/\/+$/, "");
+    const slash = bare.lastIndexOf("/");
     return {
       path,
       letter: letter(base, work),
-      name: path.slice(slash + 1),
-      dir: slash < 0 ? "" : path.slice(0, slash),
+      name: bare.slice(slash + 1),
+      dir: slash < 0 ? "" : bare.slice(0, slash),
       added: sum(base?.added, work?.added),
       deleted: sum(base?.deleted, work?.deleted),
       uncommitted: work !== undefined,

@@ -286,6 +286,10 @@ test("a Voicebox status naming the chosen profile names the engine in the tip", 
   fireEvent.click(screen.getByRole("button", { name: "Voice options" }));
   await settled();
   expect(tipText(container)).toBe("Start voice conversation — Voicebox · Emma");
+  // The app may stop after the menu closes, and nothing asks it until the menu opens again.
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await settled();
+  expect(tipText(container)).toBe("Start voice conversation — Voicebox app, if it's running");
 });
 
 test("with no voiceControl prop, Send renders as it always has", () => {
@@ -338,10 +342,24 @@ test("the tip says system voice, not installed, before the pack is installed", a
 });
 
 test("the tip names the Voicebox app, unchecked, before any status check", async () => {
-  expect(await tipFor({ settings: { "voice.speech_engine": "voicebox" } })).toBe(
+  const settings = { "voice.speech_engine": "voicebox", "voice.voicebox_profile": "ghost" };
+  expect(await tipFor({ settings })).toBe(
     "Start voice conversation — Voicebox app, if it's running",
   );
 });
+
+test.each([false, true])(
+  "the tip says no Voicebox voice is chosen, the menu opened: %s",
+  async (openMenu) => {
+    expect(
+      await tipFor({
+        settings: { "voice.speech_engine": "voicebox" },
+        voicebox: { state: "ready", gpu: null, profiles: [] },
+        openMenu,
+      }),
+    ).toBe("Start voice conversation — system voice (no Voicebox voice is chosen)");
+  },
+);
 
 test("the tip says the chosen Voicebox voice is gone once a ready check doesn't list it", async () => {
   expect(

@@ -38,6 +38,7 @@ export function MicButton({
       aria-disabled={phase === "finalizing" || phase === "cancelling" || undefined}
       // Keeps the focus (and the caret) in the box: the final lands where the caret was.
       onPointerDown={(event: PointerEvent) => {
+        if (event.button > 0) return; // a right or middle click is not a press
         event.preventDefault();
         controls.press();
         // Capture sends the pointerup here wherever the pointer ends, so a hold released off the
@@ -110,6 +111,9 @@ export function DictationStrip({
             Try GPU again
           </button>
         </span>
+      )}
+      {active && view.languageUnavailable === true && (
+        <span>The saved language is not available for this model, so Auto is used.</span>
       )}
       {view.notice !== null && (
         <span className="voice-notice" role="status">

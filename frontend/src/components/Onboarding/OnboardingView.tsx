@@ -39,8 +39,8 @@ export interface OnboardingViewProps {
   /** Return to chat: after "Set up later" (even when the patch fails) and after a successful
    * select's restart-required panel. */
   onDone: () => void;
-  /** App gives a Start with VIKI vault its team's Bots. */
-  onVaultCreated?: (result: CreateVaultResult) => void;
+  /** App gives a Start with VIKI vault its team's Bots; the vault opens once that has ended. */
+  onVaultCreated?: (result: CreateVaultResult) => Promise<void> | void;
   onNavigate: (nav: Partial<Navigation>) => void;
   /** The Settings `PolicyPanel`, reached only through this render prop — this view never
    * imports a Settings file. */
@@ -90,23 +90,11 @@ export function OnboardingView({
     h1Ref.current?.focus();
   }, [mode]);
 
-  useEffect(() => {
-    if (mode === "choose") return;
-    function onWindowKeyDown(event: globalThis.KeyboardEvent): void {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key !== "Escape") return;
-      // The app menu (TopBar/AppMenu.tsx) can open over a create/open form; Escape then belongs
-      // to the menu alone (it closes; this form stays put). Checking the live DOM for an open
-      // `[role="menu"]` — the same technique useModalFocus.ts uses to stand down for a nested
-      // menu — makes this correct regardless of which of the two window listeners happens to run
-      // first, rather than relying on registration order between sibling components.
-      if (document.querySelector('[role="menu"]') !== null) return;
-      event.stopImmediatePropagation();
-      onMode("choose");
-    }
-    window.addEventListener("keydown", onWindowKeyDown);
-    return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [mode, onMode]);
+  /** The guide's agent is the one new chats start with, however the user leaves the guide. */
+  function chooseAgent(next: ChatAgent): void {
+    setAgent(next);
+    void store.patch({ "chat.default_agent": next }).catch(() => {});
+  }
 
   function goToWorkspaces(): void {
     onNavigate({ view: "settings", page: "workspaces" });
@@ -136,7 +124,7 @@ export function OnboardingView({
         <>
           <p className="onboarding-lead">{t("onboarding.guide.lead")}</p>
           {codexProviderApi && (
-            <AgentChip agent={agent} draft carriesContext={false} onChoose={setAgent} />
+            <AgentChip agent={agent} draft carriesContext={false} onChoose={chooseAgent} />
           )}
           <ol className="setup-steps" aria-label={t("onboarding.guide.steps")}>
             {choosingCodex ? (
@@ -372,7 +360,11 @@ function CodexSetupSteps({
   onOpenUrl?: (url: string) => void;
 }): ReactElement {
   const signedIn = account.status?.state === "ready" && !account.status.login_pending;
-  const installed = account.status?.state === "ready" || account.status?.state === "signed_out";
+  // During a sign-in the server reads the state as unavailable; the CLI is what signs in.
+  const installed =
+    account.status?.login_pending ||
+    account.status?.state === "ready" ||
+    account.status?.state === "signed_out";
   return (
     <>
       <SetupStep

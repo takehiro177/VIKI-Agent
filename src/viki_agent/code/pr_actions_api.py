@@ -76,7 +76,10 @@ MESSAGES = {
     "pr_exists": "This branch already has an open pull request.",
     "no_base": "This project's base branch isn't on the same GitHub repository.",
     "pr_changed": "The pull request changed on GitHub. Refresh and try again.",
-    "create_refused": _REFUSED,
+    "create_refused": (
+        "The draft pull request wasn't opened. The branch is on GitHub: open the pull request "
+        "there, or run gh pr create in a terminal to see why."
+    ),
     "ready_refused": _REFUSED,
     "merge_refused": _REFUSED,
     "gh_timeout": "GitHub didn't answer in time. Refresh to see whether it went through.",

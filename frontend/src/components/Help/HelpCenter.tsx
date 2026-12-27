@@ -15,6 +15,7 @@ import {
   loadWhatsNew as loadWhatsNewDefault,
   searchHelp,
   TOUR_REGIONS,
+  type TourStep,
   tourSteps,
 } from "../../help/helpTopics";
 import { Markdown } from "../Conversation/Markdown";
@@ -28,7 +29,7 @@ import {
   useHelpShortcut,
   useHelpTarget,
 } from "./helpStore";
-import { Tour, type TourStep } from "./Tour";
+import { Tour } from "./Tour";
 import "./Help.css";
 
 export interface HelpCenterProps {
@@ -38,10 +39,11 @@ export interface HelpCenterProps {
    * ask `vaultNavigation.canLeave(origin)`, which otherwise refuses to leave a vault note while
    * this dialog is still open. */
   onOpenDiagnostics: (origin?: HTMLElement) => void;
-  /** Places `text` as an unsent draft; true on success, false when the draft cannot be saved.
+  /** Places `text` as an unsent draft; true on success, false when the draft cannot be saved,
+   * null when the user stays on the page and no draft is made.
    * Omitted entirely, "Ask VIKI" does not render — asking makes no sense with nowhere
    * for the draft to land. `origin` is this dialog's own panel element; see `onOpenDiagnostics`. */
-  onAsk?: (text: string, origin?: HTMLElement) => boolean;
+  onAsk?: (text: string, origin?: HTMLElement) => boolean | null;
   /** Defaults to helpTopics.ts's own `loadWhatsNew`; a test seam, not a real alternative. */
   loadWhatsNew?: () => Promise<{ default: string }>;
 }
@@ -69,12 +71,14 @@ export function HelpCenter({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   // One stable ref object, so useModalFocus (below) never sees initialFocusRef change identity —
   // only swapping which DOM node it points to would make that effect tear down and refocus.
   const entryRef = useRef<HTMLElement | null>(null);
-  // undefined: not fetched yet or not on this page. null: unavailable or empty. A string is ready
-  // to render.
-  const [whatsNewChunk, setWhatsNewChunk] = useState<string | null | undefined>(undefined);
+  // undefined: not fetched yet or not on this page. null: empty. false: the load failed. A string
+  // is ready to render.
+  const [whatsNewChunk, setWhatsNewChunk] = useState<string | false | null | undefined>(undefined);
+  const [whatsNewTry, setWhatsNewTry] = useState(0);
   const [askBlocked, setAskBlocked] = useState(false);
 
   // Refreshed every render, before useModalFocus's own layout effect (declared right after, so it
@@ -94,6 +98,15 @@ export function HelpCenter({
     onDismiss: closeHelp,
   });
 
+  // Each page is its own element, so it starts at its top. One opened from a button inside the
+  // page before it takes that button away: the keyboard moves into the new page.
+  const page = target?.kind === "topic" ? target.id : target?.kind;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: page is an intentional re-run key, not read in the body.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) pageRef.current?.focus({ preventScroll: true });
+  }, [page]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `whatsNewTry` asks for another load.
   useEffect(() => {
     if (target?.kind !== "whats-new") return;
     let cancelled = false;
@@ -104,13 +117,13 @@ export function HelpCenter({
         if (!cancelled) setWhatsNewChunk(mod.default.trim() || null);
       },
       () => {
-        if (!cancelled) setWhatsNewChunk(null);
+        if (!cancelled) setWhatsNewChunk(false);
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [target, loadWhatsNew]);
+  }, [target, loadWhatsNew, whatsNewTry]);
 
   // A blocked-draft notice belongs to the attempt that produced it; moving on to any other page
   // (even a re-open of the same one — `target` is a fresh object each `openHelp` call) drops it.
@@ -133,7 +146,7 @@ export function HelpCenter({
     if (!onAsk) return;
     const ok = onAsk(askText({ title, excerpt, question }), dialogRef.current ?? undefined);
     if (ok) closeHelp();
-    else setAskBlocked(true);
+    else setAskBlocked(ok === false);
   }
 
   // Takes the narrowed target as a parameter rather than closing over the outer `target`: type
@@ -231,7 +244,7 @@ export function HelpCenter({
             ))
           ) : target.query.trim() !== "" ? (
             <p className="help-status jp">
-              {`No help page matches “${target.query}”. Try another word, or ask VIKI.`}
+              {`No help page matches “${target.query}”. Try another word${onAsk ? ", or ask VIKI" : ""}.`}
             </p>
           ) : (
             <p className="help-status jp">
@@ -263,6 +276,24 @@ export function HelpCenter({
     }
 
     if (whatsNewChunk === undefined) return null;
+    if (whatsNewChunk === false) {
+      return (
+        <>
+          <p className="help-status jp">
+            What's new couldn't be loaded. Try again, or reload the window.
+          </p>
+          <div className="help-actions">
+            <button
+              type="button"
+              className="btn alt sm"
+              onClick={() => setWhatsNewTry((n) => n + 1)}
+            >
+              Try again
+            </button>
+          </div>
+        </>
+      );
+    }
     if (whatsNewChunk === null) {
       return <p className="help-status jp">What's new isn't available in this build.</p>;
     }
@@ -353,7 +384,9 @@ export function HelpCenter({
             </div>
           ))}
         </nav>
-        <div className="help-page">{renderPage(target)}</div>
+        <div key={page} ref={pageRef} className="help-page" tabIndex={-1}>
+          {renderPage(target)}
+        </div>
       </div>
     </div>
   );

@@ -1,17 +1,9 @@
-import { type KeyboardEvent, type ReactElement, useState } from "react";
+import { type ReactElement, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
+import { isComposingKeydown } from "../Composer/ime";
 import { pickerReasonText, useFolderPicker } from "./FolderPicker";
 import "./Onboarding.css";
-
-/** React's synthetic `KeyboardEvent` has no `isComposing` of its own — it lives on
- * `nativeEvent` (Composer.tsx / Cards.tsx keep the same local copy rather than importing one
- * another's `ime.ts`; this is that same small predicate,
- * copied here for the same reason). `keyCode === 229` covers the IME/browser pairs that send
- * that instead of `isComposing`. */
-export function isComposingKeydown(event: KeyboardEvent<HTMLElement>): boolean {
-  return event.nativeEvent.isComposing || event.keyCode === 229;
-}
 
 export interface PathFormProps {
   id: string;
@@ -20,10 +12,8 @@ export interface PathFormProps {
   describedById?: string;
   value: string;
   onChange: (value: string) => void;
-  onBlur?: () => void;
   onEnter: () => void;
   error?: string | undefined;
-  exampleText?: string | undefined;
   disabled?: boolean;
   browse?: boolean;
 }
@@ -35,10 +25,8 @@ export function PathForm({
   describedById,
   value,
   onChange,
-  onBlur,
   onEnter,
   error,
-  exampleText,
   disabled = false,
   browse = false,
 }: PathFormProps): ReactElement {
@@ -67,9 +55,7 @@ export function PathForm({
   }
 
   const errorId = `${id}-error`;
-  const exampleId = `${id}-example`;
-  const describedBy =
-    error !== undefined ? errorId : exampleText !== undefined ? exampleId : describedById;
+  const describedBy = error !== undefined ? errorId : describedById;
   const input = (
     <input
       id={id}
@@ -85,9 +71,8 @@ export function PathForm({
       aria-invalid={error !== undefined}
       {...(describedBy !== undefined ? { "aria-describedby": describedBy } : {})}
       onChange={canBrowse ? undefined : (event) => onChange(event.target.value)}
-      onBlur={onBlur}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || isComposingKeydown(event)) return;
+        if (event.key !== "Enter" || isComposingKeydown(event.nativeEvent)) return;
         event.preventDefault();
         if (canBrowse && !value) void handleBrowse();
         else onEnter();
@@ -104,10 +89,7 @@ export function PathForm({
             type="button"
             className="btn alt sm"
             disabled={disabled || picking}
-            onClick={() => {
-              if (picking) return;
-              void handleBrowse();
-            }}
+            onClick={() => void handleBrowse()}
           >
             {t("onboarding.picker.browse")}
           </button>
@@ -117,11 +99,6 @@ export function PathForm({
       )}
       {browse && picker?.status.reason && !pickError ? (
         <p className="settings-note">{pickerReasonText(picker.status.reason)}</p>
-      ) : null}
-      {exampleText !== undefined ? (
-        <p id={exampleId} className="path-example mono">
-          {exampleText}
-        </p>
       ) : null}
       {error !== undefined ? (
         <p id={errorId} className="field-error" role="alert">

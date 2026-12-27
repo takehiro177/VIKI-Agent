@@ -158,8 +158,8 @@ const dictationApi = createDictationApi(token, {
 });
 const voiceboxApi = createVoiceboxApi(token);
 const voicePackApi = createVoicePackApi(token);
-// The shell services' own REST client. The token reaches it the same way it reaches the other two
-// clients — as a Bearer header they build themselves — and nowhere else.
+// The shell services' own REST client. The token reaches it as it reaches the other
+// clients, as a Bearer header they build themselves, and nowhere else.
 const shell = createShellApi(token);
 const markdownParser = createWorkerParser({
   spawn: () =>

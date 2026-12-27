@@ -66,6 +66,22 @@ def test_profile_routes_preserve_idempotency_and_revision_boundaries(tmp_path: P
         )
 
 
+def test_a_full_profile_is_refused_with_the_code_that_names_what_is_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile_id = str(uuid4())
+    with client(tmp_path) as api:
+        request = {"profile_id": profile_id, "command_id": str(uuid4()), "document": document()}
+        assert api.post("/api/v2/profiles", headers=HEADERS, json=request).status_code == 200
+        monkeypatch.setattr(profiles, "MAX_REVISIONS", 1)
+        refused = api.patch(
+            f"/api/v2/profiles/{profile_id}",
+            headers=HEADERS,
+            json={"command_id": str(uuid4()), "expected_revision": 1, "document": document()},
+        )
+    assert (refused.status_code, refused.json()["error"]["code"]) == (429, "revisions_full")
+
+
 def test_profile_auth_origin_and_closed_input_are_enforced(tmp_path: Path) -> None:
     with client(tmp_path) as api:
         for method, headers, status in (

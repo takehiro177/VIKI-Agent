@@ -16,7 +16,6 @@ export interface ExplorerViewState {
   id: ExplorerView;
   label: string;
   enabled: boolean;
-  reason: string | null;
 }
 
 export interface ExplorerChoice {
@@ -27,18 +26,11 @@ export interface ExplorerChoice {
 type Memory = ReadonlyMap<string, Partial<ExplorerChoice>>;
 
 export function explorerViews(input: ViewInput): ExplorerViewState[] {
-  const make = (id: ExplorerView, reason: string): ExplorerViewState => ({
+  return (["chat", "project", "vault", "bot"] as const).map((id) => ({
     id,
     label: t(`explorer.view.${id}`),
     enabled: input[id],
-    reason: input[id] ? null : reason,
-  });
-  return [
-    make("chat", t("explorer.reason.chat")),
-    make("project", t("explorer.reason.project")),
-    make("vault", t("explorer.reason.vault")),
-    make("bot", t("explorer.reason.bot")),
-  ];
+  }));
 }
 
 /** The mock's defRoot: the chat's own folder, else the Bot, else the vault, else the project. */

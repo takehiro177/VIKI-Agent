@@ -139,7 +139,7 @@ class PictureRig(Rig):
             clock=self.clock,
             attended=lambda: self.attended,
             zone=JST,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
             seats=self.seats,
             chats=self.chats,
             worktrees=self.worktrees,
@@ -176,7 +176,6 @@ def chat(session_id: str, ended: float = 990.0, state: str = "failed") -> ChatFa
     """A chat whose last turn ended at monotonic `ended` in `state`, nothing else known."""
     return ChatFacts(
         session_id=session_id,
-        read_only=False,
         state=state,
         card_kind=None,
         card_since=None,

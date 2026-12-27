@@ -31,15 +31,14 @@
   bottom: calc(100% + 8px);
   box-sizing: border-box;
   padding-top: 2px;
-  max-height: 60vh;
+  max-height: calc(60vh / var(--font-scale, 1));
   overflow-y: auto;
   /* Above `.jump-pill`'s 3 (Conversation.css). The pill is on screen exactly when the user has
      scrolled up, sticky at the bottom of the scroll box — which is where this menu's footer
      lands — and being opaque it painted over the last row and the hint line, and took their
      clicks: a click meant for the bottom command jumped the transcript instead. The menu is the
      modal-ish surface, so the menu rises rather than the pill dropping. 6 clears the pill and
-     the two menus at 5, and stays under the toast and the palette; tokens.css lists the ladder,
-     since the numbers themselves live in six different stylesheets. */
+     the two menus at 5, and stays under the toast and the palette; tokens.css lists the ladder. */
   z-index: 6;
 }
 
@@ -91,8 +90,12 @@
 }
 
 .menu .mi-hint {
-  flex: none;
+  flex: none; /* a short hint stays whole beside a long description */
+  max-width: 50%; /* a long hint leaves the description its room */
+  overflow: hidden;
   color: var(--t3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .menu .mi .d {

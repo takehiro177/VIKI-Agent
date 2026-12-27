@@ -129,7 +129,7 @@ def test_one_live_row_holds_every_path_its_steps_name_case_folded(tmp_path: Path
     journal.plan(_id(9), _root(), "delete", (_remove("a/other.md"),), REQUEST)
     # A case-only rename names one file twice inside its own step, and that is not a clash.
     journal.plan(_id(10), _root(), "rename", (_move("c/n.md", "c/N.md"),), REQUEST)
-    assert [r.operation_id for r in journal.list_pending()] == [_id(1), _id(8), _id(9), _id(10)]
+    assert [r.operation_id for r in journal.scan(None)[0]] == [_id(1), _id(8), _id(9), _id(10)]
 
     # The path is free again once its row is gone.
     journal.transition(_id(1), "planned", "failed")
@@ -151,7 +151,7 @@ def test_the_same_command_replays_its_row_and_a_rewrite_conflicts(tmp_path: Path
             journal.plan(_id(1), root, "delete", steps, request)
         assert failure.value.code == "command_conflict"
         assert failure.value.operation_id == _id(1)
-    assert journal.list_pending() == [applying]
+    assert journal.scan(None)[0] == [applying]
 
 
 def test_the_live_rows_are_capped_across_every_workspace(tmp_path: Path) -> None:
@@ -161,7 +161,7 @@ def test_the_live_rows_are_capped_across_every_workspace(tmp_path: Path) -> None
         journal.plan(_id(n + 1), root, "delete", (_remove(f"n{n}.md"),), REQUEST)
     with _refusal("operation_limit"):
         journal.plan(_id(100), _root(), "delete", (_remove("last.md"),), REQUEST)
-    assert len(journal.list_pending()) == MAX_LIVE_OPERATIONS
+    assert len(journal.scan(None)[0]) == MAX_LIVE_OPERATIONS
 
 
 @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ def test_an_invalid_step_list_is_refused_and_records_nothing(
     journal = _journal(tmp_path)
     with _refusal("invalid_operation"):
         journal.plan(_id(1), _root(), "delete", steps, REQUEST)
-    assert journal.list_pending() == []
+    assert journal.scan(None)[0] == []
 
 
 @pytest.mark.parametrize(
@@ -225,7 +225,7 @@ def test_an_invalid_request_is_refused_and_records_nothing(
             (_remove("n.md"),),
             request_sha256,
         )
-    assert journal.list_pending() == []
+    assert journal.scan(None)[0] == []
 
 
 def test_transition_and_delete_are_compare_and_set(tmp_path: Path) -> None:
@@ -256,7 +256,7 @@ def test_transition_and_delete_are_compare_and_set(tmp_path: Path) -> None:
         journal.delete(_id(1), "done")
     journal.transition(_id(1), "applying", "done")
     journal.delete(_id(1), "done")
-    assert journal.get(_id(1)) is None and journal.list_pending() == []
+    assert journal.get(_id(1)) is None and journal.scan(None)[0] == []
 
 
 def test_a_corrupt_row_is_refused_and_holds_its_workspace(tmp_path: Path) -> None:
@@ -281,7 +281,6 @@ def test_a_corrupt_row_is_refused_and_holds_its_workspace(tmp_path: Path) -> Non
         )
     for call in (
         lambda: journal.get(_id(1)),
-        journal.list_pending,
         lambda: journal.plan(_id(2), _root(), "delete", (_remove("z.md"),), REQUEST),
     ):
         with pytest.raises(PublicationError) as failure:
@@ -329,10 +328,6 @@ def test_scan_answers_the_readable_rows_and_the_ids_of_unreadable_ones(tmp_path:
     rows, unreadable = journal.scan(None)
     assert ([row.operation_id for row in rows], unreadable) == ([_id(1), _id(3)], [_id(2), _id(4)])
     assert journal.scan("00000000-0000-4000-8000-0000000000a9") == ([], [])
-    # `list_pending` keeps refusing the whole list, for the callers that rely on that.
-    with pytest.raises(PublicationError) as failure:
-        journal.list_pending()
-    assert failure.value.code == "journal_corrupt"
 
 
 @pytest.mark.parametrize(
@@ -359,7 +354,7 @@ def test_a_row_of_any_damaged_shape_is_unreadable_and_stays_in_its_own_vault(
     journal.delete_unparsed(_id(2))
 
 
-def test_scan_refuses_past_the_row_bound_like_list_pending(tmp_path: Path) -> None:
+def test_scan_refuses_past_the_row_bound(tmp_path: Path) -> None:
     journal = _journal(tmp_path)
     for n in range(MAX_LIVE_OPERATIONS + 1):
         _insert_row(journal, _id(n + 1), WS, _BAD_STEPS)
@@ -374,7 +369,7 @@ def test_delete_unparsed_removes_one_row_by_id_whatever_its_state(tmp_path: Path
 
     journal.delete_unparsed(_id(2))
 
-    assert [row.operation_id for row in journal.list_pending()] == [_id(1)]
+    assert [row.operation_id for row in journal.scan(None)[0]] == [_id(1)]
     with _refusal("recovery_required"):
         journal.delete_unparsed(_id(2))
 
@@ -782,5 +777,5 @@ def test_a_row_naming_a_dropped_entry_still_deletes(tmp_path: Path) -> None:
 
     journal.delete(_id(1), "recovery_required")
 
-    assert journal.list_pending() == [] and _rows(store) == []
+    assert journal.scan(None)[0] == [] and _rows(store) == []
     assert store.sweep(datetime.now(UTC)) == []

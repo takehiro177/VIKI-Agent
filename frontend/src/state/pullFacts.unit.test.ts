@@ -59,6 +59,7 @@ describe("prFacts", () => {
         title: "Fix login",
         base: "main",
         checks: "passed",
+        noChecks: true,
         review: "approved",
         mergeable: "yes",
         mergeState: "clean",
@@ -132,7 +133,11 @@ describe("prFacts", () => {
   describe("checks", () => {
     const checks = (...rows: PullCheckJson[]) => okPull(status({ checks: rows })).checks;
 
-    test("none counts as passed", () => expect(checks()).toBe("passed"));
+    test("none counts as passed, and is told apart from passed ones", () => {
+      expect(checks()).toBe("passed");
+      expect(okPull(status({ checks: [] })).noChecks).toBe(true);
+      expect(okPull(status({ checks: [check("SUCCESS")] })).noChecks).toBeUndefined();
+    });
     test.each(["SUCCESS", "NEUTRAL", "SKIPPED"] as const)("%s passes", (c) => {
       expect(checks(check(c))).toBe("passed");
     });

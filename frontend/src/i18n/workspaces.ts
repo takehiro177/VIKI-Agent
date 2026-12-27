@@ -20,7 +20,7 @@ export const catalog = defineCatalog({
     "workspaces.marker.git": "Git repository",
     "workspaces.marker.viki_manifest": "VIKI manifest",
     "workspaces.marker.mcp_json": ".mcp.json file",
-    "workspaces.instruction.too_large": "Too large to preview",
+    "workspaces.instruction.too_large": "Too large to check for changes",
 
     "workspaces.code.trust": "Trust this folder",
     "workspaces.code.trust_open": "Trust…",
@@ -55,6 +55,7 @@ export const catalog = defineCatalog({
     "workspaces.add.added": "Added · {state}",
     "workspaces.add.already": "Already added",
     "workspaces.add.refused": "Not added: {reason}",
+    "workspaces.add.remove_open": "Remove from list…",
     "workspaces.add.done": "Done",
 
     "workspaces.identity.established": "Git identity",
@@ -67,6 +68,8 @@ export const catalog = defineCatalog({
     "workspaces.policy.ordinary": "Ordinary",
     "workspaces.policy.existing_readonly": "Read-only (existing folder)",
     "workspaces.policy.protected": "Protected",
+    "workspaces.policy.protected_final":
+      "VIKI Agent stops saving notes in a protected vault: an edit becomes a proposal. You can't change its policy again or remove it from the list.",
     "workspaces.policy.protected_locked": "A protected vault's policy cannot be changed.",
     "workspaces.policy.edit_in_vault":
       "Notes in this vault can be created and edited in the Vault view.",
@@ -87,7 +90,7 @@ export const catalog = defineCatalog({
     "workspaces.ack.claude_config_present":
       "This folder supplies Claude Code configuration (.claude/ or .mcp.json). VIKI sessions run its hooks and helper commands and connect its MCP servers without asking.",
 
-    /* Short labels for the three acknowledgement items, used to name them in a 409
+    /* Short labels for the acknowledgement items, used to name them in a 409
      * acknowledgement_required's `extra.required` list — never the raw snake_case code. */
     "workspaces.ack_item.instructions_present": "Existing instructions",
     "workspaces.ack_item.hooks_present": "Existing hooks",

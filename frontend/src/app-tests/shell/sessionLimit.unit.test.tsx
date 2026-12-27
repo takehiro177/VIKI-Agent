@@ -11,8 +11,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, GENERATION } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
+import type { AgentChangesApi } from "../../clients/app/agentChangesApi";
 import type { KeySpec, SettingsView as SettingsDocument } from "../../clients/app/shellApi";
+import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import { t } from "../../i18n/t";
 import type { Envelope, EventMap } from "../../protocol";
@@ -86,6 +88,7 @@ function mount(
   options: {
     shell?: FakeShellApi;
     decisionApi?: ReturnType<typeof createFakeDecisionLoopApi>;
+    organization?: SessionMetadataApi;
   } = {},
 ) {
   const { viki, socket } = fakeViki();
@@ -97,6 +100,7 @@ function mount(
       durable={durable}
       {...(options.shell ? { shell: options.shell } : {})}
       {...(options.decisionApi ? { decisionApi: options.decisionApi } : {})}
+      {...(options.organization ? { organization: options.organization } : {})}
     />,
   );
   act(() => socket.open());
@@ -134,6 +138,80 @@ test("a document value of 5 with no reported snapshot gates New session at 5, no
   expect(document.querySelector(".toast")?.textContent).toContain(
     "Up to 5 sessions can run at once",
   );
+});
+
+test("the toast names a chat by the name the user gave it", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const organization: SessionMetadataApi = {
+    list: async () => [
+      { session_id: id, revision: 1, title: "Tax 2026", pinned: false, archived: false },
+    ],
+    patch: async () => {
+      throw new Error("unused");
+    },
+    remove: async () => true,
+  };
+  const { socket } = mount({ shell: shellWithLimit(1), organization });
+  await settled();
+  // The first report makes this window open the chat; the second one stands after its idle answer.
+  for (const seq of [1, 2])
+    act(() => socket.receive(frame("", seq, "vault.sessions", { others: [], live: [id] })));
+  socket.sent.length = 0;
+  act(() =>
+    socket.receive(
+      frame(id, 1, "session.started", {
+        model: "sonnet",
+        mode: "auto",
+        effort: "low",
+        commands: [],
+        agents: [],
+        models: [],
+        cli_version: "2.1.259",
+        resumed: true,
+      }),
+    ),
+  );
+  await click(newSessionButton());
+  expect(sessionOpens(socket)).toHaveLength(0);
+  expect(document.querySelector(".toast-row")?.textContent).toContain("Tax 2026");
+});
+
+test("a change card names a chat by the name the user gave it", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const agentChangesApi: AgentChangesApi = {
+    list: async () => ({
+      seq: 1,
+      notices: [],
+      changes: [
+        {
+          change_id: "c1",
+          session_id: id,
+          kind: "setting",
+          summary: { key: "chat.default_mode", from: "manual", to: "auto", reset: false },
+          expires_in_s: 600,
+        },
+      ],
+    }),
+    decide: async () => ({ state: "applied" }),
+  };
+  render(
+    <App
+      viki={fakeViki().viki}
+      rest={fakeRest({ sessions: [sessionRow({ session_id: id, title: "First words" })] })}
+      durable={fakeDurable()}
+      agentChangesApi={agentChangesApi}
+      organization={{
+        list: async () => [
+          { session_id: id, revision: 1, title: "Tax 2026", pinned: false, archived: false },
+        ],
+        patch: async () => {
+          throw new Error("unused");
+        },
+        remove: async () => true,
+      }}
+    />,
+  );
+  expect(await screen.findByText("Chat “Tax 2026” asks to change chat.default_mode.")).toBeTruthy();
 });
 
 test("a PATCH result the live document adopts gates the very next start, with no remount", async () => {
@@ -268,3 +346,18 @@ test.each(["open", "reconnecting"])(
     expect(socket.sent.some((frame) => frame.type === "turn.send")).toBe(false);
   },
 );
+
+test("the limit toast goes once the close it offered has freed a slot", async () => {
+  const { socket } = mount({ shell: shellWithLimit(1) });
+  await settled();
+  await click(newSessionButton());
+  await click(newSessionButton());
+  const close = document.querySelector(".toast .toast-row-close");
+  if (!close) throw new Error("no toast row to close");
+
+  await click(close);
+  await settled();
+
+  expect(socket.sent.filter((sent) => sent.type === "session.close")).toHaveLength(1);
+  expect(document.querySelector(".toast")).toBeNull();
+});

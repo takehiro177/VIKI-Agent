@@ -218,6 +218,46 @@ def test_chat_tool_keeps_the_first_nonempty_name(later: str) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "last",
+    [
+        {"delta": {}},
+        {"delta": {"role": "assistant", "content": ""}, "finish_reason": "stop"},
+        {"delta": {"role": "assistant", "content": ""}, "finish_reason": None},
+    ],
+)
+def test_a_usage_frame_with_an_empty_choice_ends_a_finished_reply(last: dict[str, Any]) -> None:
+    """LiteLLM's last frame and OpenRouter's; one that adds anything to the reply is refused."""
+    adapter = ReplyStream("model", "chat_completions")
+    events = list(adapter.accept({"choices": [{"index": 0, "delta": {"content": "Hi"}}]}))
+    events += adapter.accept({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    usage = {"prompt_tokens": 7, "completion_tokens": 2}
+    late = {"tool_calls": [{"index": 0, "id": "c", "function": {"name": "Read"}}]}
+    with pytest.raises(ConnectionError, match="invalid_response"):
+        list(adapter.accept({"choices": [{"index": 0, "delta": late}], "usage": usage}))
+    events += adapter.accept({"choices": [{"index": 0, **last}], "usage": usage})
+    events += adapter.finish()
+    ended = next(json.loads(e.split(b"data: ", 1)[1]) for e in events if b"message_delta" in e)
+    assert ended["delta"]["stop_reason"] == "end_turn"
+    assert ended["usage"] == {"input_tokens": 7, "output_tokens": 2}
+
+
+@pytest.mark.parametrize("name", ["reasoning", "reasoning_content"])
+def test_chat_thinking_goes_back_under_the_name_it_came_in(name: str) -> None:
+    adapter = ReplyStream("model", "chat_completions")
+    events = list(adapter.accept({"choices": [{"index": 0, "delta": {name: "Hmm"}}]}))
+    done = {"index": 0, "delta": {"content": "Hi"}, "finish_reason": "stop"}
+    events += [*adapter.accept({"choices": [done]}), *adapter.finish()]
+    reply = blocks(events)
+    assert [block.get("thinking") for block in reply if block["type"] == "thinking"] == ["Hmm"]
+    body = request_body(
+        {"messages": [{"role": "assistant", "content": reply}, {"role": "user", "content": "Go"}]},
+        "chat_completions",
+        "model",
+    )
+    assert body["messages"][0][name] == "Hmm"
+
+
 def test_chat_repeated_tool_names_do_not_accumulate_copies() -> None:
     adapter = ReplyStream("synthetic", "chat_completions")
     name = "a" * 32
@@ -355,6 +395,30 @@ def test_responses_request_preserves_native_reasoning_text_and_call_order() -> N
     assert rows[3]["content"][0]["text"] == "after"
 
 
+def test_sealed_reasoning_goes_back_only_to_the_service_that_sealed_it() -> None:
+    adapter = ReplyStream("synthetic", "responses", "service-a")
+    events = list(
+        adapter.accept({"type": "response.output_item.done", "output_index": 0, "item": thought(0)})
+    )
+    [reasoning] = blocks(events)
+    body = {
+        "messages": [
+            {"role": "assistant", "content": [reasoning]},
+            {"role": "assistant", "content": [reasoning, {"type": "text", "text": "Done."}]},
+        ]
+    }
+
+    def kinds(origin: str) -> list[str]:
+        rows = request_body(body, "responses", "synthetic", origin)["input"]
+        return [row.get("type", row.get("role")) for row in rows]
+
+    assert kinds("service-a") == ["reasoning", "reasoning", "assistant"]
+    assert kinds("service-b") == ["assistant"]
+    assert request_body(body, "anthropic", "synthetic")["messages"] == [
+        {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}
+    ]
+
+
 def test_responses_streams_ordered_prefix_and_buffers_items_after_a_tool() -> None:
     adapter = ReplyStream("synthetic", "responses")
     events = list(
@@ -480,3 +544,43 @@ def test_responses_cannot_emit_tools_from_an_incomplete_turn(termination: str) -
     with pytest.raises(ConnectionError, match="incomplete_response"):
         events.extend(adapter.finish())
     assert events == []
+
+
+def test_chat_tool_calls_without_an_index_are_told_apart_by_their_ids() -> None:
+    def frame(reason: str | None, *pieces: dict[str, Any]) -> dict[str, Any]:
+        return {"choices": [{"delta": {"tool_calls": list(pieces)}, "finish_reason": reason}]}
+
+    def piece(arguments: str, **extra: Any) -> dict[str, Any]:
+        return {"function": {"arguments": arguments, **extra}}
+
+    stream = ReplyStream("example/model", "chat_completions")
+    events = [stream.start()]
+    for row in (
+        frame(None, {"id": "call_a", **piece('{"path":', name="Read")}),
+        frame(None, piece('"a"}')),
+        frame(None, {"id": "call_b", **piece('{"path":', name="Write")}),
+        frame("tool_calls", {"id": "call_b", **piece('"b"}')}),
+    ):
+        events += stream.accept(row)
+    events += stream.finish()
+
+    assert [(b["id"], b["name"], b["input"]) for b in blocks(events)] == [
+        ("call_a", "Read", {"path": "a"}),
+        ("call_b", "Write", {"path": "b"}),
+    ]
+
+
+@pytest.mark.parametrize("mode", ["chat_completions", "responses"])
+@pytest.mark.parametrize("kind", ["document", "search_result"])
+def test_a_block_that_cannot_pass_does_not_refuse_later_messages(mode: ApiMode, kind: str) -> None:
+    source = {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="}
+    body = {
+        "messages": [
+            {"role": "user", "content": [{"type": kind, "source": source}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "Read."}]},
+            {"role": "user", "content": "Never mind the PDF. Say hello."},
+        ]
+    }
+    sent = json.dumps(request_body(body, mode, "m"))
+    assert f"Content was here: {kind}." in sent and "Say hello" in sent
+    assert "JVBERi0=" not in sent

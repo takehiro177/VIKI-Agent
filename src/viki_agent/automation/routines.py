@@ -31,6 +31,13 @@ from viki_agent.storage import SessionStore, StateError
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_ROUTINES = 64
+# The routines `r` a list shows: every one not removed, then the latest removed ones up to
+# `MAX_ROUTINES` in all. More than that many not removed still reads past the limit.
+LISTED_ROUTINES = (
+    "(r.state<>'archived' OR r.routine_id IN (SELECT routine_id FROM routines "
+    "WHERE state='archived' ORDER BY updated_at DESC,routine_id LIMIT "
+    f"max(0,{MAX_ROUTINES}-(SELECT count(*) FROM routines WHERE state<>'archived'))))"
+)
 MAX_REVISIONS = 256
 MAX_RECEIPTS = 65536
 MAX_BODY_BYTES = 65536
@@ -748,7 +755,7 @@ class RoutineService:
                 "r.enabled_since,r.last_slot,v.revision,v.format,v.schedule,v.body,"
                 "v.body_bytes,v.body_sha256 FROM routines r LEFT JOIN routine_revisions v "
                 "ON v.routine_id=r.routine_id AND v.revision=r.current_revision "
-                "ORDER BY r.created_at,r.routine_id LIMIT 65"
+                f"WHERE {LISTED_ROUTINES} ORDER BY r.created_at,r.routine_id LIMIT 65"
             ).fetchall()
         if len(rows) > MAX_ROUTINES:
             raise RoutineError("corrupt")
@@ -838,9 +845,8 @@ class RoutineService:
                 "SELECT * FROM routines WHERE routine_id=?", (target,)
             ).fetchone()
             if routine_id is None:
-                if connection.execute("SELECT count(*) FROM routines").fetchone()[0] >= (
-                    MAX_ROUTINES
-                ):
+                live = "SELECT count(*) FROM routines WHERE state<>'archived'"
+                if connection.execute(live).fetchone()[0] >= MAX_ROUTINES:
                     raise RoutineError("capacity")
                 state, state_revision = "draft", 1
                 connection.execute(

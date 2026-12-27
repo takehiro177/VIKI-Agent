@@ -56,12 +56,17 @@ export function NewTerminalMenu({
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const drawer = trigger?.closest<HTMLElement>(".rail-drawer") ?? undefined;
 
+  // No answer keeps the list of an earlier open: it does not mean that no agent is installed.
   const [agents, setAgents] = useState<readonly AgentRow[] | null>(null);
+  const [unread, setUnread] = useState(false);
   useEffect(() => {
     if (!isOpen) return;
     let live = true;
+    setUnread(false);
     void terminals.agents().then((rows) => {
-      if (live) setAgents(rows ?? []);
+      if (!live) return;
+      if (rows) setAgents(rows);
+      else setUnread(true);
     });
     return () => {
       live = false;
@@ -92,9 +97,11 @@ export function NewTerminalMenu({
   // the program items exist, and again when the last program becomes available. Focus
   // that is still on the menu itself or on Shell has not been placed by the owner yet.
   const loaded = agents !== null;
+  // State, as the trigger is: Radix mounts the items after the render that opens the menu.
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
   const programsShown = isOpen && target !== undefined && place !== null && !changed;
   useEffect(() => {
-    if (!programsShown) return;
+    if (!programsShown || content === null) return;
     const target = loaded ? (initial.program ?? SHELL) : SHELL;
     const wanted = items.current.get(target) ?? items.current.get(SHELL);
     const active = document.activeElement;
@@ -105,7 +112,7 @@ export function NewTerminalMenu({
       active === items.current.get(SHELL) ||
       active === trigger;
     if (wanted && unplaced) wanted.focus();
-  }, [programsShown, loaded, initial.program, trigger]);
+  }, [programsShown, content, loaded, initial.program, trigger]);
 
   const shortcut = isMac() ? "⌥⇧N" : "Alt+Shift+N";
 
@@ -125,6 +132,7 @@ export function NewTerminalMenu({
       </Dropdown.Trigger>
       <Dropdown.Portal container={drawer}>
         <Dropdown.Content
+          ref={setContent}
           className="new-terminal-menu menu-panel"
           align="start"
           sideOffset={6}
@@ -179,7 +187,7 @@ export function NewTerminalMenu({
               ))}
               {agents === null && (
                 <p className="new-terminal-note" role="status">
-                  {t("terminals.loading_agents")}
+                  {t(unread ? "terminals.agents_unread" : "terminals.loading_agents")}
                 </p>
               )}
               {missing.length > 0 && (

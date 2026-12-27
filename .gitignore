@@ -10,6 +10,7 @@ __pycache__/
 frontend/node_modules/
 desktop/node_modules/
 frontend/dist/
+*.tsbuildinfo
 frontend/test-results/
 frontend/.vitest/
 /src/viki_agent/resources/ui/

@@ -758,6 +758,21 @@ describe("CardCheckRunner", () => {
     expect(launch).toHaveBeenCalledTimes(1);
   });
 
+  it("a launch the unmount cut short is asked again by the next mount", async () => {
+    const api = vault([{ ref: REF, source: cardSource(LINE) }]);
+    const botsApi = botsOf([CHECKER, ENGINEER]);
+    const cut = deferred<CheckLaunchResult>();
+    const launch = vi.fn<Launch>().mockReturnValueOnce(cut.promise).mockResolvedValue("started");
+    const view = render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => cut.resolve("failed"));
+
+    render(<CardCheckRunner {...props({ api, botsApi, launch })} />);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch.mock.calls[1]?.[0]).toEqual(launch.mock.calls[0]?.[0]);
+  });
+
   it("starts nothing while the read is still reading its bodies", async () => {
     // The first read finds no Checker; the second seats one but never finishes its body reads,
     // so only the first read's held body is on hand.

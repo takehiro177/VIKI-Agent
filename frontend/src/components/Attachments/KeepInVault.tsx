@@ -11,6 +11,8 @@ export interface KeepInVaultContext {
 }
 
 const GENERIC = "Couldn't save to vault.";
+const UNANSWERED =
+  "No answer came, so the file may already be in the vault. Save again with the same name to check.";
 const REFUSALS: Record<string, string> = {
   vault_protected: "This vault is protected, so it can't be saved to.",
   vault_read_only: "This vault is read-only, so it can't be saved to.",
@@ -19,11 +21,19 @@ const REFUSALS: Record<string, string> = {
   conflict: "The vault's contents changed. Reopen it and try again.",
   vault_locked: "Another save is in progress. Wait a moment and try again.",
   overloaded: "It's busy right now. Wait a moment and try again.",
+  vault_recovery_required:
+    "This vault needs recovery. Nothing can be saved to it until recovery finishes.",
+  workspace_changed: "This vault has changed. Reopen it and try again.",
+  publication_busy:
+    "An earlier save of this file hasn't finished. Try again in a moment. If this stays, resolve that save in Recovery.",
+  path_too_long: "This path is too long for Windows to open. Use a shorter name.",
   too_large: "This is too large to save.",
   unsupported_filesystem: "This environment doesn't support saving to the vault.",
 };
 
-function refusalText(code: string): string {
+function refusalText(failure: unknown): string {
+  if (!(failure instanceof KnowledgeError) || failure.code === "unavailable") return UNANSWERED;
+  const { code } = failure;
   return Object.hasOwn(REFUSALS, code) ? (REFUSALS[code] ?? GENERIC) : GENERIC;
 }
 
@@ -34,11 +44,9 @@ type Outcome = { ref: string; reused: boolean };
 export function KeepInVault({
   attachment,
   vault,
-  onDone,
 }: {
   attachment: UploadedAttachment;
   vault: KeepInVaultContext;
-  onDone?: (ref: string) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(attachment.name);
@@ -77,10 +85,8 @@ export function KeepInVault({
       );
       if (!live.current) return;
       setOutcome({ ref: kept.ref, reused: kept.reused });
-      onDone?.(kept.ref);
     } catch (failure) {
-      if (live.current)
-        setError(failure instanceof KnowledgeError ? refusalText(failure.code) : GENERIC);
+      if (live.current) setError(refusalText(failure));
     } finally {
       if (live.current) setBusy(false);
     }
@@ -132,8 +138,8 @@ export function KeepInVault({
             />
           </label>
           <p>
-            The file extension comes from the file's own type. A file with the same content is
-            reused.
+            The file extension comes from the file's own type. A file with the same name and content
+            is reused.
           </p>
           <button
             type="button"

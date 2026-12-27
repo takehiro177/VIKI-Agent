@@ -262,27 +262,27 @@ def test_git_keep_reads_git_facts_in_its_order_and_sparse_entries_are_not_hidden
     _write(tree, {"docs/b.txt": "beta\n"})
     _commit(tree, "docs")
     git = _code_git(tmp_path)
-    assert worktree_probe.git_keep(git, tree, detached=False) is None
+    assert worktree_probe.git_keep(git, tree, tree, detached=False) is None
 
     _git(tree, "update-index", "--skip-worktree", "docs/b.txt")
     (tree / "docs" / "b.txt").unlink()  # as a sparse checkout leaves it
-    assert worktree_probe.git_keep(git, tree, detached=False) is None
+    assert worktree_probe.git_keep(git, tree, tree, detached=False) is None
 
     _git(tree, "checkout", "-q", "--detach")
     _write(tree, {"a.txt": "detached\n"})
     _commit(tree, "detached")
-    assert worktree_probe.git_keep(git, tree, detached=False) is None  # only asked detached
-    assert worktree_probe.git_keep(git, tree, detached=True) == "unpushed"
+    assert worktree_probe.git_keep(git, tree, tree, detached=False) is None  # only asked detached
+    assert worktree_probe.git_keep(git, tree, tree, detached=True) == "unpushed"
 
     _git(tree, "update-ref", "refs/worktree/x", "HEAD")
-    assert worktree_probe.git_keep(git, tree, detached=True) == "worktree_refs"
+    assert worktree_probe.git_keep(git, tree, tree, detached=True) == "worktree_refs"
 
     _git(tree, "update-index", "--assume-unchanged", "a.txt")
-    assert worktree_probe.git_keep(git, tree, detached=True) == "hidden_changes"
+    assert worktree_probe.git_keep(git, tree, tree, detached=True) == "hidden_changes"
 
     marker = Path(_git(tree, "rev-parse", "--git-path", "CHERRY_PICK_HEAD").strip())
     (marker if marker.is_absolute() else tree / marker).write_text("x\n", encoding="utf-8")
-    assert worktree_probe.git_keep(git, tree, detached=True) == "in_progress"
+    assert worktree_probe.git_keep(git, tree, tree, detached=True) == "in_progress"
 
 
 @needs_git
@@ -299,7 +299,7 @@ def test_git_keep_refuses_a_malformed_listing(
     monkeypatch.setattr(git, "output", odd)
 
     with pytest.raises(ValueError):
-        worktree_probe.git_keep(git, tree, detached=False)
+        worktree_probe.git_keep(git, tree, tree, detached=False)
 
 
 @needs_git
@@ -496,6 +496,9 @@ def test_activity_is_the_newest_mtime_set_by_utime(tmp_path: Path) -> None:
     old_stamp = datetime(2020, 1, 1, tzinfo=UTC).timestamp()
     new_stamp = datetime(2030, 6, 15, 12, 0, 0, tzinfo=UTC).timestamp()
     os.utime(old, (old_stamp, old_stamp))
+    ancient = tree / "ancient.txt"
+    ancient.write_text("ancient\n")
+    os.utime(ancient, (-11_644_400_000, -11_644_400_000))  # 1601, which Windows cannot convert
     os.utime(deep, (new_stamp, new_stamp))
     os.utime(deep.parent, (new_stamp, new_stamp))
 
@@ -524,7 +527,7 @@ def test_a_path_outside_any_repository_is_the_unreadable_facts(tmp_path: Path) -
 
 
 def test_in_progress_markers_match_code_checkouts_copy() -> None:
-    assert worktree_probe._IN_PROGRESS == code_checkout._IN_PROGRESS
+    assert tuple(code_checkout._IN_PROGRESS) == worktree_probe._IN_PROGRESS
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="checks the Windows-only branch directly")

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, test, vi } from "vitest";
 import { decisionLoopExamples } from "../../../clients/decisionLoop/fake";
 import type { PageView } from "../../../clients/decisionLoop/types";
-import { localClock, statusLine } from "../wording";
+import { dayClock, statusLine } from "../wording";
 import { ProactiveCard, type ProactiveCardProps } from "./ProactiveCard";
 
 afterEach(() => {
@@ -93,10 +93,10 @@ test("on shows the checked switch, the launcher's status line and the hint", () 
 
 test("the status line says Paused or Focus with the stamp's clock time", () => {
   render(<ProactiveCard {...baseProps({ page: pageWith({ ...ON, paused_until: PAUSED }) })} />);
-  expect(screen.getByText(`Paused until ${localClock(PAUSED)}`)).toBeTruthy();
+  expect(screen.getByText(`Paused until ${dayClock(PAUSED, NOW)}`)).toBeTruthy();
   cleanup();
   render(<ProactiveCard {...baseProps({ page: pageWith({ ...ON, focus_until: FOCUSED }) })} />);
-  const focusClause = ` · Focus until ${localClock(FOCUSED)}`;
+  const focusClause = ` · Focus until ${dayClock(FOCUSED, NOW)}`;
   expect(
     screen.getByText((text) => text.startsWith("Watching · ") && text.endsWith(focusClause)),
   ).toBeTruthy();
@@ -107,7 +107,7 @@ test("while a write is in flight every control is disabled and no second write s
   render(<ProactiveCard {...baseProps({ patch })} />);
   fireEvent.click(button("Pause for 1 hour"));
   for (const name of ["Pause for 1 hour", "Pause until tomorrow", "Focus for 1 hour"]) {
-    expect(button(name).disabled).toBe(true);
+    expect(button(name).getAttribute("aria-disabled")).toBe("true");
   }
   expect(screen.getByRole("switch").getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(button("Focus for 1 hour"));
@@ -118,7 +118,7 @@ test("while Turn proactive VIKI on is in flight its button is disabled", () => {
   const patch = vi.fn(() => new Promise<void>(() => {}));
   render(<ProactiveCard {...baseProps({ page: pageWith({ ...ON, enabled: false }), patch })} />);
   fireEvent.click(button("Turn proactive VIKI on"));
-  expect(button("Turn proactive VIKI on").disabled).toBe(true);
+  expect(button("Turn proactive VIKI on").getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(button("Turn proactive VIKI on"));
   expect(patch).toHaveBeenCalledTimes(1);
 });
@@ -274,6 +274,19 @@ test("the Focus button keeps its element, so a Focus write moves focus nowhere",
     />,
   );
   await waitFor(() => expect(button("End focus")).toBe(focus));
+  expect(document.activeElement).toBe(focus);
+});
+
+test("a button keeps the focus while its write runs, and ignores another press", () => {
+  const patch = vi.fn(() => new Promise<never>(() => {}));
+  render(<ProactiveCard {...baseProps({ patch })} />);
+  const focus = button("Focus for 1 hour");
+  focus.focus();
+  fireEvent.click(focus);
+  expect(focus.disabled).toBe(false);
+  expect(focus.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(focus);
+  expect(patch).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(focus);
 });
 

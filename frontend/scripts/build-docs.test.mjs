@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -187,12 +188,52 @@ test("raw HTML and dangerous URLs cannot become active content or remote images"
   const files = fixture(t);
   files.write(
     "docs/guides/start.md",
-    '# Start\n\n## Context & loadout\n\n<script>alert("unsafe")</script>\n\n[Unsafe](javascript:alert%281%29)\n\n![Remote](https://example.test/image.png)\n\n[Reference](https://example.test/docs)\n',
+    '# Start\n\n## Context & loadout\n\n<div onclick="alert(1)">\n\nKept words\n\n</div>\n\n[Unsafe](javascript:alert%281%29)\n\n![Remote](https://example.test/image.png)\n\n[Reference](https://example.test/docs)\n',
   );
   const page = createSite(files).files.get(files.output("docs/guides/start.html"));
-  assert.doesNotMatch(page, /<script|javascript:|src="https:/);
+  assert.doesNotMatch(page, /onclick|javascript:|src="https:/);
+  assert.match(page, /<p>Kept words<\/p>/);
   assert.match(page, /href="https:\/\/example.test\/docs"/);
   assert.match(page, /<span>Remote<\/span>/);
+});
+
+test("text that only looks like an HTML tag stops the build instead of vanishing", (t) => {
+  const files = fixture(t);
+  const guide = (text) =>
+    files.write("docs/guides/start.md", `# Start\n\n## Context & loadout\n\n${text}\n`);
+  for (const [text, named] of [
+    ["**Switch to <model>** saves it.", "<model>"],
+    ["The branch viki/<name> is new.", "<name>"],
+    ["<Bot> is waiting for you.", "<Bot>"],
+    ["<kbd>Enter</kbd> sends <text>.", "<text>"],
+    ['<script>alert("unsafe")</script>', "<script>"],
+  ]) {
+    guide(text);
+    assert.throws(
+      () => createSite(files),
+      (error) => error.message.startsWith(`docs/guides/start.md:5: ${named} `),
+    );
+  }
+  guide("<!-- a note -->\n\n**Switch to \\<model>** or `<name>`, then <kbd>Enter</kbd>.");
+  const page = createSite(files).files.get(files.output("docs/guides/start.html"));
+  assert.match(page, /<strong>Switch to &lt;model&gt;<\/strong>/);
+  assert.match(page, /<code>&lt;name&gt;<\/code>/);
+});
+
+test("the check also runs when the scripts folder is reached through a link", () => {
+  const holder = fs.mkdtempSync(path.join(os.tmpdir(), "viki-html-docs-link-"));
+  const link = path.join(holder, "scripts");
+  fs.symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link, "junction");
+  try {
+    const run = spawnSync(process.execPath, [path.join(link, "build-docs.mjs"), "--check"], {
+      encoding: "utf8",
+    });
+    // A stale manual may fail the check here; a silent exit 0 means that nothing was checked.
+    assert.ok(run.status !== 0 || run.stdout.startsWith("Checked "));
+  } finally {
+    fs.unlinkSync(link); // the link alone, never the folder it points at
+    fs.rmdirSync(holder);
+  }
 });
 
 test("missing Markdown sources and repository escapes fail before generating output", (t) => {
@@ -613,42 +654,6 @@ test("a changed or removed registered diagram fails instead of falling back to t
   files.write("docs/guides/start.md", "# Start\n\nNo diagram.\n");
   assert.throws(() => createSite({ ...files, diagrams }), /Diagram source changed/);
   assert.equal(diagramDigest("A\r\nB"), diagramDigest("A\nB"));
-});
-
-test("folder cards preserve names, hierarchy and wrapped descriptions without a text tree", (t) => {
-  const files = fixture(t);
-  const code =
-    "viki-agent\\\n  logs\\\n    viki-agent.log        rotating, WARNING and above, UTF-8\n  app.sqlite3               preferences, encrypted editor drafts,\n                             workspace registrations\n  voice\\\n    models\\<model_id>\\       one model's weights";
-  files.write("docs/guides/start.md", `# Start\n\n\`\`\`text\n${code}\n\`\`\`\n`);
-  const diagrams = [
-    {
-      sourcepath: "docs/guides/start.md",
-      sha256: diagramDigest(code),
-      asset_slug: "app-data-folders",
-      caption: "Files and their purposes.",
-    },
-  ];
-  const site = createSite({ ...files, diagrams });
-  const document = new JSDOM(site.files.get(files.output("docs/guides/start.html"))).window
-    .document;
-  const figure = document.querySelector(".manual-folder-map");
-  assert.deepEqual(
-    [...figure.querySelectorAll(".folder-name")].map((item) => item.textContent),
-    ["viki-agent\\", "logs\\", "viki-agent.log", "app.sqlite3", "voice\\", "models\\<model_id>\\"],
-  );
-  assert.deepEqual(
-    [...figure.querySelectorAll(".folder-description")].map((item) => item.textContent),
-    [
-      "rotating, WARNING and above, UTF-8",
-      "preferences, encrypted editor drafts, workspace registrations",
-      "one model's weights",
-    ],
-  );
-  assert.equal(
-    figure.querySelector(".folder-cards .folder-cards .folder-cards .folder-name").textContent,
-    "viki-agent.log",
-  );
-  assert.equal(document.querySelectorAll("pre, .manual-folder-map img").length, 0);
 });
 
 test("provider documentation uses its HTML endpoint while GitHub Markdown pages keep their URL", (t) => {

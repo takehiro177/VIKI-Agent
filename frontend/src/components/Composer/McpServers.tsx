@@ -314,7 +314,10 @@ function McpServersDialog({
 
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && !running && sessionId && !pending) runLoad(sessionId);
+    if (wasRunning.current && !running && sessionId && !pending) {
+      setRowErrors({}); // what a reply held up can be tried again
+      runLoad(sessionId);
+    }
     wasRunning.current = running;
   }, [running, sessionId, pending, runLoad]);
 
@@ -342,10 +345,10 @@ function McpServersDialog({
     let failure: string | null = null;
     try {
       await action(sid);
-      onChanged?.();
     } catch (error) {
       failure = mutationErrorText(error);
     }
+    onChanged?.(); // also after a refusal: a server that did not connect keeps its new setting
     // A late answer applies only while the dialog still shows the session it was sent for: once
     // closed, or once the session has since moved on, there is nothing of this answer left to show.
     if (!mountedRef.current || sessionIdRef.current !== sid) return;
@@ -474,7 +477,9 @@ function McpServersDialog({
             className="btn txt sm"
             disabled={sessionId === null || pending}
             onClick={() => {
-              if (sessionId !== null) runLoad(sessionId);
+              if (sessionId === null) return;
+              setRowErrors({});
+              runLoad(sessionId);
             }}
           >
             Refresh

@@ -137,10 +137,7 @@ function nullableCount(value: unknown): value is number | null {
   return value === null || count(value);
 }
 function nullablePercentage(value: unknown): value is number | null {
-  return (
-    value === null ||
-    (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100)
-  );
+  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 }
 function kind(value: unknown): value is CategoryKind {
   return typeof value === "string" && (KINDS as readonly string[]).includes(value);

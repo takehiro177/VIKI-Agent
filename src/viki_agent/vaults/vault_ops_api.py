@@ -12,7 +12,7 @@ import json
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import anyio
 from anyio.to_thread import run_sync
@@ -28,8 +28,9 @@ from viki_agent.vaults.vault_publication import (
     PublicationError,
     ResolveChoice,
     VaultPublicationService,
+    _canonical_uuid,
 )
-from viki_agent.vaults.vault_write_api import _HASH, _PHYSICAL_ID, _canonical_uuid, _valid_ref
+from viki_agent.vaults.vault_write_api import _HASH, _PHYSICAL_ID, _valid_ref
 
 # Two 512-character refs with every character escaped as six bytes, and the other fields.
 MAX_REQUEST_BYTES = 16 * 1024
@@ -232,7 +233,7 @@ def vault_ops_routes(
     async def resolve_publication(request: Request) -> Response:
         operation_id = _path_uuid(request, "operation_id", "invalid_publication")
         value = await _json(request, "invalid_publication")
-        choice = _choice(value, ("forget", "drop_previous"), "invalid_publication")
+        choice = _choice(value, get_args(ResolveChoice), "invalid_publication")
         # Bounded: behind a long operation or backup an unbounded wait would hold a slot.
         outcome = await publications.resolve(
             operation_id, cast(ResolveChoice, choice), wait_s=lease_wait_s

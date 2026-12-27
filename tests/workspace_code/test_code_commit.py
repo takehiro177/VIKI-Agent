@@ -305,6 +305,20 @@ async def test_a_new_and_a_deleted_file_still_commit_after_their_own_add(tmp_pat
 
 
 @needs_git
+@pytest.mark.parametrize("edited", [(), ("a.txt",)])
+async def test_a_deletion_that_is_staged_already_commits(
+    tmp_path: Path, edited: tuple[str, ...]
+) -> None:
+    rig = _rig(tmp_path)
+    for name in edited:
+        (rig.folder / name).write_text("edited\n", encoding="utf-8")
+    _git(rig.folder, "rm", "-q", "dir/b.txt")
+    result = await _commit(rig, _approval(rig, "dir/b.txt", *edited))
+    assert result == CommitResult(_head(rig.folder), (), ())
+    assert _staged(rig.folder) == []
+
+
+@needs_git
 async def test_a_write_right_after_the_add_is_stale_review_and_the_add_stays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -548,6 +562,18 @@ async def test_a_refusing_hook_is_commit_refused_and_the_paths_stay_staged(
     assert await _refused(_commit(rig, approval)) == "commit_refused"
     assert _head(rig.folder) == before
     assert sorted(_staged(rig.folder)) == ["a.txt", "n.txt"]
+
+
+@needs_git
+async def test_a_deletion_a_hook_refused_commits_on_the_next_try(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    (rig.folder / "dir/b.txt").unlink()
+    _hook(rig, "exit 1")
+    assert await _refused(_commit(rig, _approval(rig, "dir/b.txt"))) == "commit_refused"
+    assert _staged(rig.folder) == ["dir/b.txt"]
+    _hook(rig, "exit 0")
+    result = await _commit(rig, _approval(rig, "dir/b.txt"))
+    assert result == CommitResult(_head(rig.folder), (), ())
 
 
 @needs_git

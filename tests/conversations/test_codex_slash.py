@@ -24,7 +24,7 @@ from tests.test_codex_driver import (
 )
 from viki_agent import session
 from viki_agent.conversations.drafts import draft_scope
-from viki_agent.drivers.base import SendError, StartError, SteerRefused
+from viki_agent.drivers.base import SendError, StartError, SteerRefused, WorktreesMoved
 from viki_agent.drivers.codex.driver import CodexDriver, WorkerSendStopped, history_events
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError
 from viki_agent.events import Event, TurnDone, UserMessage
@@ -320,6 +320,18 @@ async def test_revoked_access_during_discovery_blocks_dispatch(
             await driver.send("/review")
     assert refusal.value.unsent
     rpc.call.assert_awaited_once_with("skills/list", {"cwds": [str(tmp_path)], "forceReload": True})
+
+
+async def test_a_steer_after_a_worktree_moved_leaves_the_reply_running(opened) -> None:
+    driver, rpc = opened
+    rpc.call.return_value = {"turn": {"id": TURN}}
+    await driver.send("First")
+    rpc.call.reset_mock()
+    driver._check_roots = AsyncMock(side_effect=WorktreesMoved("bad_request", "Changed"))
+    with pytest.raises(SteerRefused):
+        await driver.steer(TurnInput("Check the dates too"), "follow-up")
+    rpc.call.assert_not_awaited()
+    assert driver.busy and driver.alive
 
 
 async def test_stop_while_listing_skills_prevents_the_first_send(opened, tmp_path: Path) -> None:

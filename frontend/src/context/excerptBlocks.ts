@@ -38,7 +38,7 @@ function parseLabel(
 }
 
 /**
- * Splits a turn's text into plain text and the excerpt blocks the app prepends (a label line, a
+ * Splits a turn's text into plain text and the excerpt blocks the app adds (a label line, a
  * fence of three or more backticks, the body, the same fence). The text may have been typed by
  * hand, so anything that is not a complete block stays text; the scan walks line by line with no
  * regex over the whole text. One newline on each side of a block is its separator, not text.

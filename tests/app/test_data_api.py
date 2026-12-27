@@ -12,7 +12,9 @@ import contextlib
 import dataclasses
 import json
 import os
+import shutil
 import sqlite3
+import stat
 import sys
 import threading
 from collections.abc import Callable, Mapping
@@ -24,11 +26,11 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 from starlette.types import Message
 
-from viki_agent import workspaces
+from viki_agent import protection, workspaces
 from viki_agent.app import data_api
 from viki_agent.app.data_api import LocationsService, ResetService, _measure, data_routes
 from viki_agent.app.exports import ExportService
-from viki_agent.app.imports import ImportService
+from viki_agent.app.imports import MAX_UNBOUNDED_ROWS, ImportService
 from viki_agent.app.settings import KEYS, SettingsConflict, SettingsError, SettingsService
 from viki_agent.conversations.approvals import (
     ApprovalError,
@@ -800,6 +802,17 @@ def test_measure_reports_partial_when_entry_or_time_budget_is_exceeded(tmp_path:
     assert over_time_budget is True
 
 
+def test_every_walked_size_says_when_it_is_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, *_ = build(tmp_path)
+    monkeypatch.setattr(data_api, "_measure", lambda path, **_budget: (5, True))
+    body = TestClient(app, base_url=BASE).get("/api/v2/data/locations", headers=AUTH).json()
+    rows = next(c for c in body["categories"] if c["id"] == "app_data")["items"]
+    partial = {row["kind"]: row.get("partial") for row in rows}
+    assert [partial[kind] for kind in ("logs", "edge_profile", "scratch")] == [True, True, True]
+
+
 def test_clear_scratch_empties_files_but_never_follows_a_junction(tmp_path: Path) -> None:
     app, _store, _state, vault, _claude_home, data_dir = build(tmp_path, scratch_in_use=False)
     client = TestClient(app, base_url=BASE)
@@ -820,10 +833,118 @@ def test_clear_scratch_empties_files_but_never_follows_a_junction(tmp_path: Path
     assert response.status_code == 200
     result = response.json()["results"]["scratch"]
     # leftover.txt, another.txt and subdir (one rmtree'd entry) are removed; the junction is not.
-    assert result == {"status": "partial", "count": 3}
+    assert result == {"status": "partial", "count": 3, "reason": "not_deleted"}
     assert list(scratch_root.iterdir()) == [link]
     after_vault = {p.name: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
     assert after_vault == before_vault
+
+
+def reset_only(app: Starlette, *categories: str) -> dict:
+    response = TestClient(app, base_url=BASE).post(
+        "/api/v2/data/reset",
+        headers=MUTATION,
+        json={
+            "command_id": COMMAND_ID,
+            "categories": list(categories),
+            "confirmation": "RESET",
+        },
+    )
+    assert response.status_code == 200
+    return response.json()["results"]
+
+
+def test_a_scratch_reset_deletes_read_only_files_and_folders_that_hold_them(
+    tmp_path: Path,
+) -> None:
+    app, *_, data_dir = build(tmp_path)
+    scratch_root = data_dir / "scratch" / "chat"  # build() already seeded "leftover.txt" here
+    objects = scratch_root / "clone" / ".git" / "objects"
+    objects.mkdir(parents=True)
+    for locked in (objects / "pack", scratch_root / "locked.txt"):
+        locked.write_text("x", encoding="utf-8")
+        locked.chmod(stat.S_IREAD)
+    assert reset_only(app, "scratch")["scratch"] == {"status": "done", "count": 3}
+    assert list(scratch_root.iterdir()) == []
+
+
+def test_a_scratch_entry_that_stays_is_given_a_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, *_, data_dir = build(tmp_path)
+    (data_dir / "scratch" / "chat" / "busy").mkdir()
+
+    def refuse(path: Path, **_: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(shutil, "rmtree", refuse)
+    assert reset_only(app, "scratch")["scratch"] == {
+        "status": "partial",
+        "count": 1,
+        "reason": "not_deleted",
+    }
+
+
+@pytest.mark.parametrize("level", ["scratch", "scratch/chat"])
+def test_a_scratch_reset_never_empties_a_folder_the_scratch_path_links_to(
+    tmp_path: Path, level: str
+) -> None:
+    app, *_, data_dir = build(tmp_path)
+    outside = tmp_path / "outside"
+    (outside / "chat").mkdir(parents=True)
+    kept = [outside / "keep.txt", outside / "chat" / "keep.txt"]
+    for file in kept:
+        file.write_text("kept", encoding="utf-8")
+    shutil.rmtree(data_dir / level)
+    make_junction(data_dir / level, outside)
+    assert reset_only(app, "scratch")["scratch"] == {
+        "status": "refused",
+        "reason": "unsafe_path",
+        "count": 0,
+    }
+    assert [file.read_text(encoding="utf-8") for file in kept] == ["kept", "kept"]
+
+
+def test_a_reset_without_a_sealing_key_still_names_every_category(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _store, state, vault, *_ = build(tmp_path)
+    drafts = DraftService(state, vault)
+    drafts.save(DRAFT_KEY, 0, "sent")
+    CommandService(state, vault, owner=OWNER_ID).accept(
+        CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1)
+    )
+    drafts.save(DRAFT_KEY, 1, "typed since")
+
+    def refuse(data: bytes, *, context: bytes) -> bytes:
+        raise protection.ProtectionError()
+
+    monkeypatch.setattr(protection, "protect", refuse)
+    assert reset_only(app, "settings", "drafts") == {
+        "settings": {"status": "done", "count": 1},
+        "drafts": {"status": "done", "count": 1},
+    }
+    assert drafts.get(DRAFT_KEY).text == ""
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_an_import_preview_says_when_rows_were_left_out(tmp_path: Path, extra: int) -> None:
+    app, *_ = build(tmp_path)
+    values = {f"junk.{index}": index for index in range(MAX_UNBOUNDED_ROWS + extra)}
+    content = {
+        "viki_export": {"kind": "settings", "format_version": 1},
+        "settings": {"version": 1, "values": values},
+    }
+    body = (
+        TestClient(app, base_url=BASE)
+        .post(
+            "/api/v2/imports/preview",
+            headers=MUTATION,
+            json={"kind": "settings", "content": json.dumps(content)},
+        )
+        .json()
+    )
+    assert body["truncated"] is bool(extra)
+    assert len(body["changes"]) == MAX_UNBOUNDED_ROWS
 
 
 def test_deeply_nested_body_field_is_invalid_body_not_a_crash(tmp_path: Path) -> None:

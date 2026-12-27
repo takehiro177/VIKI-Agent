@@ -6,7 +6,7 @@
  * Rules the row owns (everything else is `DocumentPage`'s):
  * - Work home uses a native folder picker. Other controls follow `spec.kind`, so a key the backend adds renders
  *   with a real control rather than nothing.
- * - A key whose `default` is `null` (the three `chat.*`) can hold "no value of its own", so its
+ * - A key whose `default` is `null` (several `chat.*` keys) can hold "no value of its own", so its
  *   `<select>` carries a first option that means inherit; every other key resets through the
  *   button. `null` is what both send — the backend reads a `null` patch as "forget this key".
  * - The three non-empty string keys (`src/viki_agent/app/settings.py`'s `_NONEMPTY_STRING_KEYS`) send `null` when the
@@ -33,13 +33,20 @@ import { useFolderPicker } from "../Onboarding/FolderPicker";
 import { PathForm } from "../Onboarding/PathForm";
 import { keyDesc, keyLabel, valueLabel } from "./pages";
 
-/** The character bounds the client can reproduce exactly (`src/viki_agent/app/settings.py`'s `max_len` for the two
- * identity keys is counted in characters). `chat.default_model`'s is in bytes: see the module doc. */
+/** The character bounds of `src/viki_agent/app/settings.py`'s short text keys. The field counts
+ * an emoji as two, so it may stop sooner than the server. `chat.default_model`'s bound is in
+ * bytes: see the module doc. */
 const MAX_LENGTH: Readonly<Record<string, number>> = {
   "identity.display_name": 64,
   "identity.assistant_name": 32,
   "voice.voicebox_url": 32,
 };
+
+/** The keys the server stores without outer spaces (`_TRIMMED_KEYS` in `app/settings.py`). */
+const TRIMMED_KEYS: ReadonlySet<string> = new Set([
+  "identity.assistant_name",
+  "chat.default_model",
+]);
 
 /** `src/viki_agent/app/settings.py`'s `_NONEMPTY_STRING_KEYS`. */
 const NONEMPTY_KEYS: ReadonlySet<string> = new Set([
@@ -81,6 +88,8 @@ export interface SettingRowProps {
   error: string | null;
   /** The new value, or `null` to reset the key to what it inherits. */
   onChange: (key: string, value: unknown) => void;
+  /** The user typed in the text field. */
+  onEdit?: (key: string) => void;
   /** The values the select lists instead of `spec.allowed` (what is installed, say). */
   options?: readonly unknown[];
 }
@@ -94,6 +103,7 @@ export function SettingRow({
   status,
   error,
   onChange,
+  onEdit,
   options,
 }: SettingRowProps): ReactElement {
   const base = useId();
@@ -115,11 +125,22 @@ export function SettingRow({
   // against the new revision. Adjusted during render rather than in an effect: React
   // re-runs this component before painting, so no intermediate value is ever shown.
   const committed = committedText(spec, value);
-  const [field, setField] = useState({ seed: committed, draft: committed });
+  // `edited`: typed since the last save. An earlier save's answer must not replace that.
+  const [field, setField] = useState({ seed: committed, draft: committed, edited: false });
   if (field.seed !== committed)
-    setField({ seed: committed, draft: field.draft === field.seed ? committed : field.draft });
+    setField({
+      ...field,
+      seed: committed,
+      draft: !field.edited && field.draft === field.seed ? committed : field.draft,
+    });
   const draft = field.draft;
-  const setDraft = (next: string): void => setField((current) => ({ ...current, draft: next }));
+  const setDraft = (next: string): void =>
+    setField((current) => ({ ...current, draft: next, edited: true }));
+  /** The field's value is on its way: it follows the document again. */
+  const markSent = (next: string): void =>
+    setField((current) => ({ ...current, draft: next, edited: false }));
+  // While a save runs, `committed` is not the last thing sent: typing the old value back counts.
+  const retyped = field.edited && status === "saving";
   // The bounded number field's own client-side refusal: typing clears it, and the `error` prop
   // (a server-driven refusal) shows whenever this is null.
   const [numberError, setNumberError] = useState<string | null>(null);
@@ -144,20 +165,27 @@ export function SettingRow({
   }
 
   function saveText(): void {
-    if (readOnly || draft === committed) return;
+    if (readOnly) return;
+    const typed = TRIMMED_KEYS.has(settingKey) ? draft.trim() : draft;
     // Clearing a key that refuses "" means "inherit", which is a null patch, not an empty string.
-    onChange(settingKey, draft === "" && NONEMPTY_KEYS.has(settingKey) ? null : draft);
+    const inherit = typed === "" && NONEMPTY_KEYS.has(settingKey);
+    markSent(inherit ? committed : typed);
+    if (typed !== committed || retyped) onChange(settingKey, inherit ? null : typed);
   }
 
   function saveNumber(min: number, max: number): void {
     if (readOnly) return;
     const trimmed = draft.trim();
-    if (trimmed === committed) return;
+    if (trimmed === committed && !retyped) {
+      markSent(draft);
+      return;
+    }
     if (!/^\d+$/.test(trimmed) || Number(trimmed) < min || Number(trimmed) > max) {
       setNumberError(tf("settings.number.range", { min, max }));
       return;
     }
     setNumberError(null);
+    markSent(draft);
     onChange(settingKey, Number(draft));
   }
 
@@ -209,7 +237,10 @@ export function SettingRow({
           readOnly={readOnly}
           {...(MAX_LENGTH[settingKey] === undefined ? {} : { maxLength: MAX_LENGTH[settingKey] })}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            onEdit?.(settingKey);
+          }}
           onBlur={saveText}
           onKeyDown={(event) => {
             // The IME's Enter commits a conversion and is never a save (the composer's rule).
@@ -337,7 +368,9 @@ export function SettingRow({
             aria-disabled={source !== "setting" || readOnly || undefined}
             {...(resetReasonId === null ? {} : { "aria-describedby": resetReasonId })}
             onClick={() => {
-              if (source !== "setting") return;
+              if (source !== "setting" || readOnly) return;
+              setNumberError(null);
+              markSent(committed);
               send(null);
             }}
           >

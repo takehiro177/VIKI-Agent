@@ -1464,6 +1464,26 @@ describe("createFakeDecisionLoopApi: change proposals (actChange)", () => {
 });
 
 describe("createFakeDecisionLoopApi: data routes", () => {
+  it.each(["decisions", "suggestions"] as const)(
+    "takes an action's name as the topic of %s, as the server does",
+    async (kind) => {
+      const api = createFakeDecisionLoopApi();
+      const query = {
+        kind,
+        ids: null,
+        topic: "act_chat_stalled",
+        shown: null,
+        answer: null,
+        state: null,
+        outcome: null,
+        since: null,
+        until: null,
+        before: null,
+      } as DataQuery;
+      expect((await api.dataRecords(query)).kind).toBe(kind);
+    },
+  );
+
   it("refuses data queries the wire parser rejects", async () => {
     const api = createFakeDecisionLoopApi();
     const query = {

@@ -60,7 +60,7 @@ _MESSAGES = {
     "invalid_command": "Write the command on one line, up to 8,000 characters.",
     "invalid_timeout": "Set a time limit of 1 to 60 minutes.",
     "unknown_check": "This check no longer exists. Refresh the list.",
-    "unknown_run": "This check no longer exists. Refresh the list.",
+    "unknown_run": "This run is no longer kept. Refresh the list.",
     "check_limit": "A folder keeps at most 32 checks. Delete one first.",
     "check_running": "This check is running. Cancel it or wait until it ends.",
     "run_limit": "Four checks are running. Wait until one ends.",
@@ -114,8 +114,11 @@ def _run(row: CheckRunRow) -> dict[str, Any]:
     }
 
 
-def _check(view: CheckView, last: CheckRunRow | None) -> dict[str, Any]:
-    return {**asdict(view), "last_run": None if last is None else _run(last)}
+def _check(view: CheckView, last: CheckRunRow | None, *, waiting: bool = False) -> dict[str, Any]:
+    answer = {**asdict(view), "last_run": None if last is None else _run(last)}
+    if waiting:  # its setup run in this worktree starts when another run ends
+        answer["waiting"] = True
+    return answer
 
 
 def _offset(query: dict[str, str]) -> int:
@@ -123,6 +126,76 @@ def _offset(query: dict[str, str]) -> int:
     if _OFFSET.fullmatch(raw) is None or int(raw) > MAX_OFFSET:
         raise CodeError("invalid_query")
     return int(raw)
+
+
+Perform = Callable[[Request], Coroutine[Any, Any, Response]]
+
+
+def route_factory(
+    name: str,
+    logger: logging.Logger,
+    *,
+    supported: Callable[[], bool],
+    refusal: Callable[[str], Response],
+    limit: int,
+    authorized: Callable[[Request], bool],
+    origins: frozenset[str],
+    workers: set[asyncio.Task[Any]],
+) -> Callable[[str, Perform, str, tuple[str, str]], Route]:
+    """The maker of the `name` routes, shared by checks and previews; at most `limit` of their
+    requests run at once."""
+    capacity = anyio.CapacityLimiter(limit)
+
+    def route(path: str, perform: Perform, method: str, path_id: tuple[str, str]) -> Route:
+        """`path_id` names the path parameter that must be a canonical UUID, and the code
+        answered when it is not. A GET reads its own query; a POST takes none."""
+        post = method == "POST"
+
+        async def admitted(request: Request) -> Response:
+            origin = request.headers.get("origin")
+            if origin not in origins and (post or origin is not None):
+                return refusal("forbidden_origin")
+            if not supported():
+                return refusal("unsupported_platform")
+            if not _canonical(request.path_params[path_id[0]]):
+                return refusal(path_id[1])
+            if post and request.scope.get("query_string"):
+                return refusal("invalid_query")
+            permit = object()
+            try:
+                capacity.acquire_on_behalf_of_nowait(permit)
+            except anyio.WouldBlock:
+                return refusal("overloaded")
+            # A task of its own, shielded: a client that leaves does not cancel a start between
+            # its spawn and its supervisor, nor a delete or a window's start partway.
+            worker = asyncio.create_task(perform(request))
+            workers.add(worker)
+
+            def done(task: asyncio.Task[Response]) -> None:
+                workers.discard(task)
+                capacity.release_on_behalf_of(permit)
+                if not task.cancelled():
+                    task.exception()
+
+            worker.add_done_callback(done)
+            try:
+                return await asyncio.shield(worker)
+            except (CodeRunError, CodeError) as error:
+                return refusal(error.code)
+            except StateError:
+                return refusal("unavailable")
+            except Exception as error:
+                logger.warning("%s route failed (%s)", name, type(error).__name__)
+                return refusal("unavailable")
+
+        async def handler(request: Request) -> Response:
+            response = await admitted(request) if authorized(request) else refusal("unauthorized")
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return Route(path, handler, methods=[method])
+
+    return route
 
 
 def check_routes(
@@ -133,14 +206,23 @@ def check_routes(
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
 ) -> list[Route]:
-    capacity = anyio.CapacityLimiter(MAX_CHECK_REQUESTS)
-
     async def list_checks(request: Request) -> Response:
         query = _query(request, _LIST_KEYS, frozenset())
-        found = await run_sync(
-            service.list, request.path_params["workspace_id"], query.get("worktree")
+        worktree_id = query.get("worktree")
+        await runner.save_finished()
+        found = await run_sync(service.list, request.path_params["workspace_id"], worktree_id)
+        return json_response(
+            {
+                "checks": [
+                    _check(
+                        view,
+                        None if last is None else runner.known(last),
+                        waiting=runner.waiting(view.check_id, worktree_id),
+                    )
+                    for view, last in found
+                ]
+            }
         )
-        return json_response({"checks": [_check(view, last) for view, last in found]})
 
     async def create_check(request: Request) -> Response:
         body = await _body(request, _CREATE_BODY, limit=MAX_BODY_BYTES)
@@ -188,96 +270,25 @@ def check_routes(
             }
         )
 
-    def endpoint(
-        perform: Callable[[Request], Coroutine[Any, Any, Response]],
-        *,
-        post: bool,
-        path_id: tuple[str, str],
-    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """`path_id` names the path parameter that must be a canonical UUID, and the code
-        answered when it is not. A GET reads its own query; a POST takes none."""
-
-        async def admitted(request: Request) -> Response:
-            origin = request.headers.get("origin")
-            if origin not in origins and (post or origin is not None):
-                return _refusal("forbidden_origin")
-            if not code_checks.CHECKS_SUPPORTED:  # read at call time, so tests can patch it
-                return _refusal("unsupported_platform")
-            if not _canonical(request.path_params[path_id[0]]):
-                return _refusal(path_id[1])
-            if post and request.scope.get("query_string"):
-                return _refusal("invalid_query")
-            permit = object()
-            try:
-                capacity.acquire_on_behalf_of_nowait(permit)
-            except anyio.WouldBlock:
-                return _refusal("overloaded")
-            # A task of its own, shielded: a client that leaves does not cancel a start between
-            # its spawn and its supervisor, nor a delete partway.
-            worker = asyncio.create_task(perform(request))
-            workers.add(worker)
-
-            def done(task: asyncio.Task[Response]) -> None:
-                workers.discard(task)
-                capacity.release_on_behalf_of(permit)
-                if not task.cancelled():
-                    task.exception()
-
-            worker.add_done_callback(done)
-            try:
-                return await asyncio.shield(worker)
-            except (CodeRunError, CodeError) as error:
-                return _refusal(error.code)
-            except StateError:
-                return _refusal("unavailable")
-            except Exception as error:
-                _LOGGER.warning("checks route failed (%s)", type(error).__name__)
-                return _refusal("unavailable")
-
-        async def handler(request: Request) -> Response:
-            response = await admitted(request) if authorized(request) else _refusal("unauthorized")
-            response.headers["Cache-Control"] = "no-store"
-            return response
-
-        return handler
-
+    route = route_factory(
+        "checks",
+        _LOGGER,
+        supported=lambda: code_checks.CHECKS_SUPPORTED,  # read at call time: tests patch it
+        refusal=_refusal,
+        limit=MAX_CHECK_REQUESTS,
+        authorized=authorized,
+        origins=origins,
+        workers=workers,
+    )
     workspace = ("workspace_id", "unknown_workspace")
     check = ("check_id", "unknown_check")
     run = ("run_id", "unknown_run")
     return [
-        Route(
-            "/api/v2/code/{workspace_id}/checks",
-            endpoint(list_checks, post=False, path_id=workspace),
-            methods=["GET"],
-        ),
-        Route(
-            "/api/v2/code/{workspace_id}/checks",
-            endpoint(create_check, post=True, path_id=workspace),
-            methods=["POST"],
-        ),
-        Route(
-            "/api/v2/checks/{check_id}/delete",
-            endpoint(delete_check, post=True, path_id=check),
-            methods=["POST"],
-        ),
-        Route(
-            "/api/v2/checks/{check_id}/runs",
-            endpoint(start_run, post=True, path_id=check),
-            methods=["POST"],
-        ),
-        Route(
-            "/api/v2/checks/{check_id}/runs",
-            endpoint(list_runs, post=False, path_id=check),
-            methods=["GET"],
-        ),
-        Route(
-            "/api/v2/check-runs/{run_id}/cancel",
-            endpoint(cancel_run, post=True, path_id=run),
-            methods=["POST"],
-        ),
-        Route(
-            "/api/v2/check-runs/{run_id}/output",
-            endpoint(run_output, post=False, path_id=run),
-            methods=["GET"],
-        ),
+        route("/api/v2/code/{workspace_id}/checks", list_checks, "GET", workspace),
+        route("/api/v2/code/{workspace_id}/checks", create_check, "POST", workspace),
+        route("/api/v2/checks/{check_id}/delete", delete_check, "POST", check),
+        route("/api/v2/checks/{check_id}/runs", start_run, "POST", check),
+        route("/api/v2/checks/{check_id}/runs", list_runs, "GET", check),
+        route("/api/v2/check-runs/{run_id}/cancel", cancel_run, "POST", run),
+        route("/api/v2/check-runs/{run_id}/output", run_output, "GET", run),
     ]

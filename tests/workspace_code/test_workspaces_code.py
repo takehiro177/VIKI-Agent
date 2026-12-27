@@ -381,26 +381,167 @@ def test_remove_refuses_an_unknown_id(tmp_path: Path) -> None:
     assert missing.value.code == "unknown_workspace"
 
 
-def test_remove_refuses_a_protected_code_row_and_leaves_it_and_its_vault_untouched(
+def matched_project(tmp_path: Path, service: WorkspaceService) -> tuple[str, str]:
+    """(vault id, project id): a protected vault `VIKI`, and an unrelated project `repo` that is
+    protected only because its one-line `CLAUDE.md` equals the vault's."""
+    vault, repo = folder(tmp_path, "VIKI"), folder(tmp_path, "repo")
+    for root in (vault, repo):
+        (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        (root / "AGENTS.md").write_text(f"Rules of {root.name}\n", encoding="utf-8")
+    protected_id = protected_at(service, vault)
+    code, _ = service.register_existing(COMMAND, str(repo), kind="code")
+    assert (code.policy, code.identity.inherits_from) == ("protected", protected_id)
+    return protected_id, code.workspace_id
+
+
+def refused_removal(service: WorkspaceService, workspace_id: str) -> WorkspaceError:
+    """The refusal of `remove`, with the row still there and protected."""
+    with pytest.raises(WorkspaceError) as refused:
+        service.remove(workspace_id)
+    assert service.get(workspace_id, kind=None).policy == "protected"
+    return refused.value
+
+
+def test_a_project_protected_by_a_match_can_be_removed_and_is_judged_afresh(
     tmp_path: Path,
 ) -> None:
-    vault = folder(tmp_path, "VIKI")
-    (vault / "CLAUDE.md").write_text("# governed\n", encoding="utf-8")
     service = service_at(tmp_path)
-    protected_id = protected_at(service, vault)
+    protected_id, code_id = matched_project(tmp_path, service)
+    repo = tmp_path / "repo"
+
+    service.remove(code_id)
+    assert [row.workspace_id for row in service.list(kind=None)] == [protected_id]
+    assert service.get(protected_id).policy == "protected"
+
+    again, created = service.register_existing(OTHER_COMMAND, str(repo), kind="code")
+    assert created and again.policy == "protected"
+    assert again.identity.inherits_from == protected_id
+
+    service.remove(again.workspace_id)
+    (repo / "CLAUDE.md").write_text("Rules of its own\n", encoding="utf-8")
+    own, _ = service.register_existing(str(uuid.uuid4()), str(repo), kind="code")
+    assert (own.policy, own.identity.inherits_from) == ("existing_readonly", None)
+
+
+def test_remove_refuses_a_project_its_user_protected(tmp_path: Path) -> None:
+    service = service_at(tmp_path)
+    code, _ = service.register_existing(COMMAND, str(folder(tmp_path, "repo")), kind="code")
+    service.set_policy(OTHER_COMMAND, code.workspace_id, 1, "protected", [])
+    assert refused_removal(service, code.workspace_id).code == "protected_root"
+
+
+def test_remove_refuses_a_vault_protected_by_a_match(tmp_path: Path) -> None:
+    service = service_at(tmp_path)
+    matched_project(tmp_path, service)
     copy = folder(tmp_path, "copy")
-    (copy / "CLAUDE.md").write_text("# governed\n", encoding="utf-8")
-    code, _ = service.register_existing(COMMAND, str(copy), kind="code")
-    assert code.policy == "protected"
+    (copy / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+    vault, _ = service.register_existing(OTHER_COMMAND, str(copy))
+    assert vault.identity.inherits_from is not None
+    assert refused_removal(service, vault.workspace_id).code == "protected_root"
 
-    with pytest.raises(WorkspaceError) as refused:
-        service.remove(code.workspace_id)
-    assert refused.value.code == "protected_root"
 
-    after = service.get(code.workspace_id, kind=None)
-    assert after.policy == "protected" and after.identity.inherits_from == protected_id
-    assert service.get(protected_id, kind=None).policy == "protected"
-    assert len(service.list(kind=None)) == 2
+@pytest.mark.parametrize("located", ["gone", "unknown"])
+def test_remove_refuses_a_project_that_may_be_the_vault_moved_or_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, located: str
+) -> None:
+    """A move to another drive leaves the vault's row behind, so the project's row can be the
+    only one that protects the folder the vault now is."""
+    service = service_at(tmp_path)
+    protected_id, code_id = matched_project(tmp_path, service)
+    display = service.get(protected_id).root.display
+    (tmp_path / "VIKI").rename(tmp_path / "elsewhere")
+    monkeypatch.setattr(workspaces, "_look_up", lambda row: (located, None))
+
+    refusal = refused_removal(service, code_id)
+    assert refusal.code == "protected_unresolved"
+    assert refusal.extra == {"workspace_id": protected_id, "name": "VIKI", "path": display}
+
+    (tmp_path / "elsewhere").rename(tmp_path / "VIKI")
+    service.remove(code_id)
+    assert [row.workspace_id for row in service.list(kind=None)] == [protected_id]
+
+
+def test_remove_follows_a_copy_of_a_copy_to_its_missing_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = service_at(tmp_path)
+    protected_id, first_id = matched_project(tmp_path, service)
+    second = folder(tmp_path, "second")
+    # Only the first project's own rules match, so nothing but the chain names the vault.
+    (second / "AGENTS.md").write_text("Rules of repo\n", encoding="utf-8")
+    code, _ = service.register_existing(OTHER_COMMAND, str(second), kind="code")
+    assert code.identity.inherits_from == first_id
+    (tmp_path / "VIKI").rename(tmp_path / "elsewhere")
+    monkeypatch.setattr(workspaces, "_look_up", lambda row: ("unknown", None))
+
+    refusal = refused_removal(service, code.workspace_id)
+    assert (refusal.code, refusal.extra["workspace_id"]) == ("protected_unresolved", protected_id)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_remove_refuses_a_protected_project_moved_inside_another_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Saves in the outer project stay out of the protected folder only because of its row,
+    whether the file system says where the folder went or the search has to find it."""
+    service = service_at(tmp_path)
+    _, code_id = matched_project(tmp_path, service)
+    outer = folder(tmp_path, "outer")
+    outer_id = trusted(service, outer)
+    (tmp_path / "repo").rename(outer / "repo")
+    if not known:
+        monkeypatch.setattr(workspaces, "_look_up", lambda row: ("unknown", None))
+
+    refusal = refused_removal(service, code_id)
+    assert refusal.code == "protected_nested"
+    display = service.get(outer_id, kind=None).root.display
+    assert refusal.extra == {"name": "outer", "path": display}
+
+    (outer / "repo").rename(tmp_path / "repo")
+    service.remove(code_id)
+    assert code_id not in [row.workspace_id for row in service.list(kind=None)]
+
+
+def test_remove_refuses_a_protected_project_moved_inside_a_worktree(tmp_path: Path) -> None:
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    _, code_id = matched_project(tmp_path, service)
+    main_id = trusted(service, folder(tmp_path, "main"))
+    tree = folder(tmp_path, "tree")
+    store.insert_worktree(_worktree_row(main_id, tree), limit=32)
+    (tmp_path / "repo").rename(tree / "repo")
+
+    refusal = refused_removal(service, code_id)
+    assert refusal.code == "protected_nested"
+    assert refusal.extra == {"name": "tree", "path": str(tree)}
+
+
+def test_remove_drops_a_protected_project_whose_folder_was_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = service_at(tmp_path)
+    protected_id, code_id = matched_project(tmp_path, service)
+    shutil.rmtree(tmp_path / "repo")
+    monkeypatch.setattr(workspaces, "_look_up", lambda row: ("gone", None))
+    service.remove(code_id)
+    assert [row.workspace_id for row in service.list(kind=None)] == [protected_id]
+
+
+def test_remove_refuses_a_protected_project_re_pointed_during_its_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = store_at(tmp_path)
+    service = service_at(tmp_path, store)
+    _, code_id = matched_project(tmp_path, service)
+    real = service.protected_places
+
+    def moved_meanwhile(*args: Any) -> Any:
+        places = real(*args)
+        store.update_workspace(code_id, lambda current, rows: {**(current or {}), "revision": 9})
+        return places
+
+    monkeypatch.setattr(service, "protected_places", moved_meanwhile)
+    assert refused_removal(service, code_id).code == "stale_revision"
 
 
 def test_remove_checks_protected_before_kind_and_kind_before_use(tmp_path: Path) -> None:
@@ -777,6 +918,22 @@ def _baselined(tmp_path: Path) -> tuple[Path, WorkspaceService, CodeGit, str]:
         }
     )
     return root, service, git, workspace_id
+
+
+@needs_git
+@pytest.mark.usefixtures("git_isolated")
+def test_a_moved_linked_worktree_keeps_the_git_folder_it_links_to(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path / "repo")
+    linked, moved = tmp_path / "linked", tmp_path / "moved"
+    added = winproc.run(["git", "worktree", "add", "-q", "-b", "side", str(linked)], cwd=root)
+    assert added.returncode == 0
+    service = service_at(tmp_path, git=True)
+    before = service.get(trusted(service, linked), kind="code")
+    assert before.identity.git_common_dir == workspaces.root_key(root / ".git")
+    linked.rename(moved)
+    after, created = service.register_existing(OTHER_COMMAND, str(moved), kind="code")
+    assert (after.workspace_id, created) == (before.workspace_id, False)
+    assert after.identity == before.identity
 
 
 def _bot_copy_writes(root: Path, text: str) -> None:

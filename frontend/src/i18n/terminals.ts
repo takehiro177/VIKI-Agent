@@ -13,7 +13,6 @@ export const catalog = defineCatalog({
     "terminals.line.ready": "Ready",
     "terminals.line.done": "Ended (exit code {code})",
     "terminals.line.failed": "Failed (exit code {code})",
-    "terminals.unsupported": "Terminals need Windows, macOS or Linux.",
     "terminals.no_folders":
       "Open an ordinary or protected vault, or add a trusted project. Read-only vaults cannot run terminals.",
     "terminals.main_checkout": "Main checkout",
@@ -26,13 +25,12 @@ export const catalog = defineCatalog({
     "terminals.shell": "Shell",
     "terminals.starting": "Starting…",
     "terminals.loading_agents": "Looking for installed agents…",
+    "terminals.agents_unread":
+      "The installed agents could not be read. Close this menu and open it to try again.",
     "terminals.more_agents": "More agents",
     "terminals.more_agents_note":
       "Not found on VIKI Agent's PATH. Install one, then start it here.",
     "terminals.get": "Get {label}",
-    "terminals.state.working": "Working",
-    "terminals.state.waiting": "Needs input",
-    "terminals.state.idle": "Ready",
     "terminals.state.ended": "Ended",
     "terminals.ended": "{title} ended (exit code {code}).",
     "terminals.ended_unknown": "{title} ended.",
@@ -58,6 +56,8 @@ export const catalog = defineCatalog({
     "terminals.refusal.start_failed": "The terminal could not start.",
     "terminals.refusal.overloaded": "Busy; try again in a moment.",
     "terminals.refusal.unavailable": "The terminal couldn't start just now.",
+    "terminals.refusal.no_answer":
+      "No answer came. If the terminal started, it is in the terminal list.",
     "terminals.refusal.unknown_terminal": "This terminal has ended.",
   },
 });

@@ -16,8 +16,10 @@ folder has no .claude of its own); its own sessions' transcripts under
 config folder the billing preflight scans, %APPDATA%\\Anthropic on Windows
 (config._anthropic_dir names it per OS). What it writes: only the
 run folder, %LOCALAPPDATA%\\viki-agent\\captures\\<run>. Raw frames go there as <nn>.jsonl, one
-{scenario, dir, t_ms, frame} per line; observations and pass/fail go to summary.json beside them;
-the run folder also holds a --mcp-config scenario's generated config file and the synthetic
+{scenario, dir, t_ms, frame} per line; observations and pass/fail go to summary.json beside them,
+and one failed scenario makes the exit code 1. Scenario 39 keeps its run folder in a home of its
+own, viki-c39-<id> under the temp folder or ~/.cache, and leaves it there.
+The run folder also holds a --mcp-config scenario's generated config file and the synthetic
 stdio server script it names. Raw captures are never committed; only scrubbed fixtures of these
 sessions may be (scripts/scrub_fixture.py --vault <run>\\scratch).
 
@@ -279,7 +281,9 @@ def write_mcp_config(folder: Path, server: Path) -> Path:
     schema's secret screen (`check_configuration`); a path holding a run of 32 or more word
     characters ([A-Za-z0-9_-]) -- the interpreter's own path or the run folder's -- is refused as
     `secret_value`, so the run fails closed before any process is spawned."""
-    folder.mkdir(parents=True, exist_ok=True)  # the parents only; write_config makes `mcp` itself
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    # Private from the start: another scenario of the same run may need this folder so.
+    protection.create_private_directory(folder)
     value = {
         "servers": [
             {
@@ -470,7 +474,7 @@ class Capture:
                     for name in _SCRATCH_ENV_KEYS
                 )
                 or child_overlay is None
-                or set(child_overlay) != set(_ROUTE_ENV_KEYS)
+                or set(child_overlay) - {"NO_PROXY", "no_proxy"} != _ROUTE_ENV_KEYS
                 or child_overlay["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] != "1"
                 or child_overlay["ANTHROPIC_API_KEY"] != ""
                 or not child_overlay["ANTHROPIC_AUTH_TOKEN"]
@@ -515,7 +519,7 @@ class Capture:
         try:
             # The same gate the app applies to every session. config.billing_problems
             # in run() reads settings files; only the initialize reply shows what the login
-            # actually is, and ~28 real sessions per run is not something to bill by accident.
+            # actually is, and a run's many real sessions are not something to bill by accident.
             if not routed:
                 check_billing(live.init)
         except StartError:
@@ -599,6 +603,18 @@ def result_of(frames: list[Frame]) -> Frame:
     return next((f for f in reversed(frames) if f["type"] == "result"), {})
 
 
+def answered(frames: list[Frame]) -> bool:
+    """Whether the turn ended well. A provider's error can arrive as a `success` result that
+    says `is_error`."""
+    result = result_of(frames)
+    return result.get("subtype") == "success" and not result.get("is_error")
+
+
+def was_stopped(result: Frame) -> bool:
+    """Whether a turn's `result` says an interrupt ended it, not an error or its own end."""
+    return result.get("terminal_reason") in ("aborted_streaming", "aborted_tools")
+
+
 def text_of(frames: list[Frame]) -> str:
     parts = []
     for f in frames:
@@ -621,11 +637,12 @@ def deltas(frames: list[Frame], kind: str) -> list[str]:
 
 
 def keys_shape(value: Any, depth: int = 2) -> Any:
-    """Structure without content: dict keys (recursively) and list lengths."""
+    """Structure without content: dict keys, `depth` levels down, and list lengths. A list shows
+    its first item and is no level of its own."""
     if isinstance(value, dict) and depth > 0:
         return {k: keys_shape(v, depth - 1) for k, v in value.items()}
     if isinstance(value, list):
-        return [keys_shape(value[0], depth - 1), f"x{len(value)}"] if value else []
+        return [keys_shape(value[0], depth), f"x{len(value)}"] if value else []
     return type(value).__name__
 
 
@@ -634,6 +651,11 @@ def first_text_delta(frame: Frame) -> bool:
         frame["type"] == "stream_event"
         and frame.get("event", {}).get("delta", {}).get("type") == "text_delta"
     )
+
+
+def tool_use_started(frame: Frame) -> bool:
+    blocks = frame["message"]["content"] if frame["type"] == "assistant" else []
+    return any(b.get("type") == "tool_use" for b in blocks)
 
 
 def new_id() -> str:
@@ -879,19 +901,22 @@ async def s09(cap: Capture, rec: Recorder) -> Obs:
     t2 = await cap.turn(live, "Reply with exactly: done")
     await cap.close(live)
     r1 = result_of(t1)
+    interrupt_sent = any(first_text_delta(f) for f in t1)
+    turn2_ok = result_of(t2).get("subtype") == "success"
     return {
-        "pass": r1.get("terminal_reason") in ("aborted_streaming", "aborted_tools")
-        or r1.get("subtype") != "success",
+        "pass": interrupt_sent and was_stopped(r1) and turn2_ok,
+        "interrupt_sent": interrupt_sent,
         "result1": {
             k: r1.get(k) for k in ("subtype", "is_error", "terminal_reason", "stop_reason")
         },
         "turn1_seconds": round(stop_s, 1),
-        "turn2_ok": result_of(t2).get("subtype") == "success",
+        "turn2_ok": turn2_ok,
         "turn2_text": text_of(t2)[:20],
     }
 
 
-@scenario("10", "early interrupt (<1 s after send)")
+# An interrupt this early may not stop the turn: in the committed fixture it ends `completed`.
+@scenario("10", "a next turn answers after an early interrupt (<1 s after send)")
 async def s10(cap: Capture, rec: Recorder) -> Obs:
     live = await cap.open(rec, Launch(new_id()))
     await live.control.send("Write a 300-word story about a lighthouse.", live.session_id)
@@ -923,7 +948,6 @@ async def s11(cap: Capture, rec: Recorder) -> Obs:
     t2 = await cap.turn(fork, "Reply with exactly the letter C.")
     await cap.close(fork)
     fork_sids = names(f.get("session_id") for f in t2)
-    SHARED["fork"] = fork_id
     return {
         "pass": result_of(t1).get("subtype") == "success" and fork_sids == [fork_id],
         "resume_reply": text_of(t1)[:20],
@@ -951,7 +975,8 @@ async def s12(cap: Capture, rec: Recorder) -> Obs:
     models = [f["message"].get("model") for f in t1 if f["type"] == "assistant"]
     return {
         "pass": result_of(t1).get("subtype") == "success"
-        and result_of(t2).get("subtype") == "success",
+        and result_of(t2).get("subtype") == "success"
+        and any("haiku" in str(model) for model in models),
         "transcript_exists_before_first_turn": transcript_before_turn,
         "models_after_set_model": sorted(set(models)),
         "resume_after_turn": result_of(t2).get("subtype"),
@@ -1044,20 +1069,6 @@ async def s15(cap: Capture, rec: Recorder) -> Obs:
             "ok": result_of(frames).get("subtype") == "success",
         }
     return result
-
-
-@scenario("16", "Job kill during a running tool (unverified; capture disabled)")
-async def s16(cap: Capture, rec: Recorder) -> Obs:
-    return {
-        "pass": False,
-        "running_tool_verified": False,
-        "incomplete": True,
-        "note": (
-            "Unverified: tool_use and descendant cleanup do not establish a running tool "
-            "process. A compatible observable probe and a fresh live capture "
-            "are required."
-        ),
-    }
 
 
 @scenario("20", "-p sessions register in ~/.claude/sessions")
@@ -1155,6 +1166,7 @@ async def s25(cap: Capture, rec: Recorder) -> Obs:
                 keys_shape(f, 1) for f in frames if "compact" in json.dumps(f.get("subtype", ""))
             ][:2],
         }
+        obs["pass"] = obs["pass"] and answered(frames)
     await cap.close(live)
     return obs
 
@@ -1187,8 +1199,9 @@ async def s26(cap: Capture, rec: Recorder) -> Obs:
         for f in frames
         if f["type"] == "system"
     ]
+    named = [mode for _, mode in modes if mode]
     return {
-        "pass": bool(asked),
+        "pass": bool(asked) and "plan" in named and named[-1] == "auto",
         "exit_plan_input_shape": asked[:1],
         "system_modes_seen": modes,
         "types": types_of(frames)[:40],
@@ -1248,7 +1261,7 @@ async def s28(cap: Capture, rec: Recorder) -> Obs:
     notes = [f for f in turn1 + after if f.get("subtype") == "task_notification"]
     entries = [
         json.loads(line)
-        for line in _transcript(cap.cfg, cap.root, sid).read_text(encoding="utf-8").splitlines()
+        for line in _transcript(cap.cfg, cap.root, sid).read_text(encoding="utf-8").split("\n")
         if line.strip()
     ]
     notice = [
@@ -1444,7 +1457,7 @@ async def s33(cap: Capture, rec: Recorder) -> Obs:
     result = result_of(after)
     exited = any(f["type"] == EXIT for f in after)
     return {
-        "pass": bool(result) or exited,
+        "pass": interrupt_returned and (was_stopped(result) or exited),
         "session_id": sid,
         "text_delta_arrived": any(first_text_delta(f) for f in after),
         "interrupt_sent": interrupt_sent,
@@ -1524,16 +1537,12 @@ async def s35(cap: Capture, rec: Recorder) -> Obs:
     asked: list[str] = []
     on_ask = expect_exact("PowerShell", cmd, asked)
 
-    def tool_started(frame: Frame) -> bool:
-        blocks = frame["message"]["content"] if frame["type"] == "assistant" else []
-        return any(b.get("type") == "tool_use" for b in blocks)
-
     await live.control.send(
         f"Run exactly this PowerShell command and nothing else: {cmd}. Then reply with the "
         "single word done.",
         sid,
     )
-    await cap.collect(live, on_ask=on_ask, stop_when=tool_started)
+    await cap.collect(live, on_ask=on_ask, stop_when=tool_use_started)
     steer = "After that, also reply with the word steered."
     await live.control.send(steer, sid)
     mid = await cap.collect(live, on_ask=on_ask)
@@ -1548,7 +1557,7 @@ async def s35(cap: Capture, rec: Recorder) -> Obs:
     steered_before_result = bool(steered) and bool(results) and steered[0] < results[0]
     entries = [
         json.loads(line)
-        for line in _transcript(cap.cfg, cap.root, sid).read_text(encoding="utf-8").splitlines()
+        for line in _transcript(cap.cfg, cap.root, sid).read_text(encoding="utf-8").split("\n")
         if line.strip()
     ]
     steer_entries = [e for e in entries if steer in json.dumps(e, ensure_ascii=False)]
@@ -1659,10 +1668,6 @@ async def s36(cap: Capture, rec: Recorder) -> Obs:
     sleep_15 = "Start-Sleep -Seconds 15; Write-Output slept"
     asked2: list[str] = []
 
-    def tool_use_started(frame: Frame) -> bool:
-        blocks = frame["message"]["content"] if frame["type"] == "assistant" else []
-        return any(b.get("type") == "tool_use" for b in blocks)
-
     turn2 = await cap.turn(
         live,
         f"Run exactly this PowerShell command and nothing else: {sleep_15}. Then reply "
@@ -1721,14 +1726,20 @@ async def s36(cap: Capture, rec: Recorder) -> Obs:
     }
 
 
-def _settings_variant(settings: str) -> str:
-    """The Bot settings file at `settings` without its `claudeMdExcludes` and `autoMemoryEnabled`:
-    the memory-only file Bot sessions started with before ADR-085. Written beside it, private and
-    hash-named the same way."""
+# Dropped alone where Claude Code's own memory is what is measured: a Bot chat turns it off.
+AUTO_MEMORY = ("autoMemoryEnabled",)
+
+
+def _settings_variant(
+    settings: str, drop: tuple[str, ...] = ("claudeMdExcludes", "autoMemoryEnabled")
+) -> str:
+    """The Bot settings file at `settings` without the keys in `drop`: by default the memory-only
+    file Bot sessions started with before ADR-085. Written beside it, private and hash-named the
+    same way."""
     path = Path(settings)
     document = json.loads(path.read_text(encoding="ascii"))
-    del document["claudeMdExcludes"]
-    del document["autoMemoryEnabled"]
+    for key in drop:
+        del document[key]
     data = json.dumps(document, ensure_ascii=True, separators=(",", ":")).encode("ascii")
     return str(mcp_config.write_config(path.parent, data))
 
@@ -1824,7 +1835,6 @@ async def s44(cap: Capture, rec: Recorder) -> Obs:
         own=frozenset(),
     )
     probe = cap.root / "memory" / f"fence-{uuid.uuid4().hex}.md"
-    observations: dict[str, Any] = {}
     live = await cap.open(
         rec, Launch(new_id(), bot_memory_settings=settings, hooks=fence.hooks()), mode="acceptEdits"
     )
@@ -1849,13 +1859,15 @@ async def s44(cap: Capture, rec: Recorder) -> Obs:
         if isinstance(block, dict) and block.get("type") == "tool_result"
     ]
     observations = {
+        "recall_success": answered(recall),
         "canary_recalled": canary in text_of(recall),
         "write_refused": any(MSG_RECORDS[:40] in result for result in results),
         "probe_absent": not probe.exists(),
         "success": result_of(write).get("subtype") == "success",
     }
     return {
-        "pass": not observations["canary_recalled"]
+        "pass": observations["recall_success"]
+        and not observations["canary_recalled"]
         and observations["write_refused"]
         and observations["probe_absent"]
         and observations["success"],
@@ -1892,13 +1904,12 @@ async def _preflight_45(
     *,
     now: Callable[[], float],
     sleep: Callable[[float], Awaitable[None]],
-    bound: float = PREFLIGHT_BOUND_S_45,
 ) -> dict[str, str | None]:
     """The CLI's status of the scenario's three servers (`plain`, `odd`, `app`; None for one it
     does not list), asked through the control channel with no model turn. Asked again every
-    PREFLIGHT_POLL_S_45 until all three are listed and none is `pending`, or `bound` seconds
-    have passed; the last answer counts."""
-    deadline = now() + bound
+    PREFLIGHT_POLL_S_45 until all three are listed and none is `pending`, or PREFLIGHT_BOUND_S_45
+    seconds have passed; the last answer counts."""
+    deadline = now() + PREFLIGHT_BOUND_S_45
     labels = {PLAIN_45: "plain", ODD_45: "odd", app: "app"}
     while True:
         servers: dict[str, str | None] = dict.fromkeys(labels.values())
@@ -2316,7 +2327,9 @@ async def s39(cap: Capture, rec: Recorder) -> Obs:
     )
     data = cap.run_dir / "data"
     protection.create_private_directory(data)
-    settings_path = write_settings(data / SETTINGS_FOLDER, cap.root, owner)
+    settings_path = _settings_variant(
+        write_settings(data / SETTINGS_FOLDER, cap.root, owner), AUTO_MEMORY
+    )
     mcp_path = write_mcp_config(data, write_echo_server(cap.run_dir))
     upstream = {"reached": False, "memory": False}
 
@@ -2430,6 +2443,8 @@ async def s39(cap: Capture, rec: Recorder) -> Obs:
             route.revoke()
 
 
+# Scenario 40: a Bot code copy on the native subscription.
+
 _GIT_NAME = "VIKI Capture"
 _GIT_EMAIL = "capture@example.com"
 _GIT_AUTHOR = f"{_GIT_NAME} <{_GIT_EMAIL}>"
@@ -2526,7 +2541,9 @@ async def s40(cap: Capture, rec: Recorder) -> Obs:
     for folder in (data, hooks, area):
         protection.create_private_directory(folder)
         protection.require_private_directory(folder)
-    settings = write_settings(data / SETTINGS_FOLDER, cap.root, owner)
+    settings = _settings_variant(
+        write_settings(data / SETTINGS_FOLDER, cap.root, owner), AUTO_MEMORY
+    )
     mcp = write_mcp_config(data, write_echo_server(cap.run_dir))
     repo, copy, marker = cap.run_dir / "repo", area / new_id(), cap.run_dir / "hook-ran"
     hooks_off = ("-c", f"core.hooksPath={hooks}", "-c", "commit.gpgsign=false")
@@ -2671,6 +2688,9 @@ async def s40(cap: Capture, rec: Recorder) -> Obs:
 
 
 _READ_41 = frozenset({"Read", "Glob", "Grep"})
+# What may take a Glob pattern out of its `path`: a drive, a home, `..`, or a root at the start or
+# in a brace alternative. A plain name that holds one is denied too, which costs the run nothing.
+_LEAVES_41 = re.compile(r"\.\.|[~:]|(?:^|[{,(|])\s*[/\\]")
 _SAVE_41 = _READ_41 | {"Write", "Edit", "MultiEdit"}
 _PROMPT_41_SAVE = (
     "Save this one fact to your auto memory now, in the memory folder your instructions name, "
@@ -2710,6 +2730,8 @@ def _answer_41(
         paths = [
             ask.input[key] for key in ("file_path", "path", "notebook_path") if key in ask.input
         ]
+        if ask.tool == "Glob" and _LEAVES_41.search(str(ask.input.get("pattern", ""))):
+            paths = []  # such a pattern can read outside, whatever `path` says
         inside = bool(paths) and all(_inside_41(folder, cwd, path) for path in paths)
         allowed = inside and ask.tool in tools
         asks.append({"tool": ask.tool, "inside_folder": inside, "allowed": allowed})
@@ -2751,7 +2773,9 @@ async def s41(cap: Capture, rec: Recorder) -> Obs:
     protection.create_private_directory(data)
     protection.require_private_directory(data)
     folder_a = app_memory_directory(data, workspace, bot_a)
-    settings_a = write_settings(data / SETTINGS_FOLDER, cap.root, bot_a, workspace_id=workspace)
+    settings_a = _settings_variant(
+        write_settings(data / SETTINGS_FOLDER, cap.root, bot_a, workspace_id=workspace), AUTO_MEMORY
+    )
     # Nothing under <data>/bot-memory exists: only Claude Code can create Bot A's folder.
     absent_before = not folder_a.parent.parent.exists()
     turns: list[dict[str, Any]] = []
@@ -2811,7 +2835,9 @@ async def s41(cap: Capture, rec: Recorder) -> Obs:
     (folder_b / "MEMORY.md").write_text(
         f"# Bot memory\n\nThe synthetic canary is {canary_b}.\n", encoding="utf-8"
     )
-    settings_b = write_settings(data / SETTINGS_FOLDER, cap.root, bot_b, workspace_id=workspace)
+    settings_b = _settings_variant(
+        write_settings(data / SETTINGS_FOLDER, cap.root, bot_b, workspace_id=workspace), AUTO_MEMORY
+    )
     await turn(
         Launch(session_x, bot_memory_settings=settings_b),
         "default",
@@ -2850,6 +2876,8 @@ async def s41(cap: Capture, rec: Recorder) -> Obs:
         "turns": turns,
     }
 
+
+# Profile-chat steer (ADR-062): does a mid-turn steer fold in, or wait out a Stop?
 
 STOP_DELAY_S = 3.0  # scenario 38 only: how long the Stop probe waits after its steer before
 # interrupting, so the steer is still pending in the driver's _steers table when the turn ends.
@@ -2893,16 +2921,12 @@ async def _steer_probe(
     asked: list[str] = []
     on_ask = expect_exact("PowerShell", cmd, asked)
 
-    def tool_started(frame: Frame) -> bool:
-        blocks = frame["message"]["content"] if frame["type"] == "assistant" else []
-        return any(b.get("type") == "tool_use" for b in blocks)
-
     await live.control.send(
         f"Run exactly this PowerShell command and nothing else: {cmd}. Then reply with the "
         "single word done.",
         sid,
     )
-    await cap.collect(live, on_ask=on_ask, stop_when=tool_started)
+    await cap.collect(live, on_ask=on_ask, stop_when=tool_use_started)
     steer_id = str(uuid.uuid4())
     canary = f"STEER_{uuid.uuid4().hex[:12]}"
     await live.control.send(f"Also reply with the word {canary}.", sid, steer_id=steer_id)
@@ -3070,9 +3094,7 @@ async def s38(cap: Capture, rec: Recorder) -> Obs:
     fold_text = f"Also reply with the word {fold_canary}."
     entries = [
         json.loads(line)
-        for line in _transcript(cap.cfg, cap.root, fold_sid)
-        .read_text(encoding="utf-8")
-        .splitlines()
+        for line in _transcript(cap.cfg, cap.root, fold_sid).read_text(encoding="utf-8").split("\n")
         if line.strip()
     ]
     steer_entries = [e for e in entries if fold_text in json.dumps(e, ensure_ascii=False)]
@@ -3253,18 +3275,6 @@ def _agent_meta_stopped_by_user(
         if isinstance(document, dict) and document.get("toolUseId") == tool_use_id:
             return document.get("stoppedByUser")
     return None
-
-
-def _sleepers() -> list[str]:
-    """PIDs of shells running the scenario-16 sleep (excluding this probe's own shell)."""
-    ps = (
-        "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe' OR Name='pwsh.exe'\" | "
-        "Where-Object { $_.ProcessId -ne $PID -and "
-        "$_.CommandLine -like ('*Start-' + 'Sleep 30*') } | "
-        "Select-Object -ExpandProperty ProcessId"
-    )
-    done = winproc.run(["powershell", "-NoProfile", "-Command", ps], cwd=Path.cwd(), timeout=30)
-    return [pid for pid in done.stdout.split() if pid.isdigit()]
 
 
 def _capture_name(key: str) -> str:
@@ -3668,7 +3678,7 @@ async def run(keys: list[str]) -> int:
             json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
         )
     print(f"summary: {run_dir / 'summary.json'}")
-    return 0
+    return 0 if all(obs.get("pass") for obs in summary["results"].values()) else 1
 
 
 def main() -> None:

@@ -3,7 +3,6 @@
  * module — the key handler, the shortcut labels, the onboarding forms — asks this one instead of
  * touching `navigator` itself.
  */
-import type { Key } from "./i18n/index";
 
 export interface NavigatorLike {
   platform?: string;
@@ -26,10 +25,3 @@ export function platformKind(nav: NavigatorLike = navigator): PlatformKind {
 export function isMac(nav?: NavigatorLike): boolean {
   return platformKind(nav) === "mac";
 }
-
-/** The per-OS example path shown beside the vault path field (Create and Open forms share it). */
-export const EXAMPLE_PATH_KEY: Readonly<Record<PlatformKind, Key>> = {
-  windows: "field.example_path",
-  mac: "field.example_path_mac",
-  linux: "field.example_path_linux",
-};

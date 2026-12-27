@@ -3,7 +3,7 @@
  * kind chip text, the backend's fallback action labels, the feedback reason words, the
  * candidate/topic labels, a short relative-time phrase and the launcher panel's status line.
  * The Decision page's rows also share `localClock`, `RULES_ONLY_MODEL_STATES`, `formatNumber`,
- * `formatMoney`, `DAILY_CAP_OPTIONS`/`DailyCapOption`, `SHADOW_OPTIONS`, `readShadowSetting` and
+ * `formatMoney`, `DAILY_CAP_OPTIONS`, `SHADOW_OPTIONS`, `readShadowSetting` and
  * `StatusLineView` from here.
  * Every string here is English only; `ItemCard.tsx` draws its own text from these, and the
  * panel and the reach/doing rows draw `statusLine`/`CANDIDATE_LABELS`/
@@ -17,10 +17,21 @@ import {
   type ItemAction,
   isActionName,
   type LauncherView,
+  type ModelErrorCode,
   type ModelState,
   type ShadowSetting,
 } from "../../clients/decisionLoop/types";
+import { t } from "../../i18n/t";
+import { unanswered } from "../Decisions/approvalExecutor";
 import type { ChoiceOption } from "./DecisionRow";
+
+/** The line for a page request that failed: `refused` when the server said no. With no answer it
+ * may be done, so the page is read again. */
+export function failureLine(error: unknown, refused: string, onRefresh: () => void): string {
+  if (!unanswered(error)) return refused;
+  onRefresh();
+  return t("decision_page.unanswered");
+}
 
 /** The item card's kind chip. */
 export const KIND_LABELS: Readonly<Record<DecisionKind, string>> = {
@@ -138,8 +149,8 @@ function toEpochMs(stampOrMs: string | number): number {
   return typeof stampOrMs === "number" ? stampOrMs : Date.parse(stampOrMs);
 }
 
-/** "just now" / "N min ago" / "1 hour ago" or "N hours ago" / "yesterday" / a short "M/D" date,
- * by elapsed time from `stampOrMs` to `nowMs`. A malformed stamp gives "". A stamp after `nowMs` (clock skew)
+/** "just now" / "N min ago" / "1 hour ago" or "N hours ago" / "yesterday" (the local day before,
+ * at least 24 hours ago) / a short "M/D" date, from `stampOrMs` to `nowMs`. A malformed stamp gives "". A stamp after `nowMs` (clock skew)
  * reads as "just now" rather than a negative count. */
 export function relativeTime(stampOrMs: string | number, nowMs: number): string {
   const at = toEpochMs(stampOrMs);
@@ -151,8 +162,10 @@ export function relativeTime(stampOrMs: string | number, nowMs: number): string 
     const hours = Math.floor(diff / HOUR_MS);
     return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
   }
-  if (diff < 2 * DAY_MS) return "yesterday";
   const date = new Date(at);
+  const dayBefore = new Date(nowMs);
+  dayBefore.setDate(dayBefore.getDate() - 1);
+  if (date.toDateString() === dayBefore.toDateString()) return "yesterday";
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
@@ -165,6 +178,14 @@ export function localClock(stamp: string): string {
   const at = new Date(stamp);
   if (Number.isNaN(at.getTime())) return "";
   return `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+}
+
+/** `localClock`, with the weekday before a time that falls on another day than now. */
+export function dayClock(stamp: string, nowMs: number): string {
+  const at = new Date(stamp);
+  const clock = localClock(stamp);
+  if (!clock || at.toDateString() === new Date(nowMs).toDateString()) return clock;
+  return `${at.toLocaleDateString("en-US", { weekday: "short" })} ${clock}`;
 }
 
 export const RULES_ONLY_MODEL_STATES: ReadonlySet<ModelState> = new Set([
@@ -180,14 +201,13 @@ export function formatNumber(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-/** Dollars to two places, or "< $0.01" below a cent. */
+/** Dollars to two places, or "< $0.01" for a part of a cent. */
 export function formatMoney(amountUsd: number): string {
-  return amountUsd >= 0.01 ? `$${amountUsd.toFixed(2)}` : "< $0.01";
+  return amountUsd >= 0.01 || amountUsd === 0 ? `$${amountUsd.toFixed(2)}` : "< $0.01";
 }
 
 /** The daily spending caps (USD) the Decision model's cap select offers. */
 export const DAILY_CAP_OPTIONS = [0.1, 0.25, 0.5, 1, 2] as const;
-export type DailyCapOption = (typeof DAILY_CAP_OPTIONS)[number];
 
 const SHADOW_SETTINGS: readonly ShadowSetting[] = ["off", "pinned", "latest", "preview"];
 
@@ -215,8 +235,8 @@ export type StatusLineView = Pick<
 
 /** The launcher panel's header status line: "Watching · N open · checked ..." while on, with
  * " · 1 plan waits for you" (or " · N plans wait for you" above one, nothing while 0) joined in
- * right after "Watching"; "Proactive VIKI is off" while off and "Paused until HH:MM" while
- * paused, neither ever showing that clause — each of the three with " · Focus until HH:MM"
+ * right after "Watching"; "Proactive VIKI is off" while off and "Paused until HH:MM" (with
+ * the weekday when that is another day) while paused, neither ever showing that clause — each of the three with " · Focus until HH:MM"
  * appended when Focus is set, and " · rules only" appended when `model` is a rules-only state
  * (anything but "ready"). */
 export function statusLine(view: StatusLineView, nowMs: number): string {
@@ -224,7 +244,8 @@ export function statusLine(view: StatusLineView, nowMs: number): string {
   if (view.state === "off") {
     line = "Proactive VIKI is off";
   } else if (view.state === "paused") {
-    line = view.paused_until !== null ? `Paused until ${localClock(view.paused_until)}` : "Paused";
+    line =
+      view.paused_until !== null ? `Paused until ${dayClock(view.paused_until, nowMs)}` : "Paused";
   } else {
     const waiting =
       view.plans_waiting === 1
@@ -237,10 +258,27 @@ export function statusLine(view: StatusLineView, nowMs: number): string {
     line = `Watching${waiting} · ${view.open} open${checked}`;
   }
   if (view.focus_until !== null) {
-    line += ` · Focus until ${localClock(view.focus_until)}`;
+    line += ` · Focus until ${dayClock(view.focus_until, nowMs)}`;
   }
   if (RULES_ONLY_MODEL_STATES.has(view.model)) {
     line += " · rules only";
   }
   return line;
+}
+
+/** The plain words shown instead of answers when a call's `outcome` is "failed". */
+const FAILURE_WORDS: Readonly<Record<ModelErrorCode, string>> = {
+  no_key: "No key was saved.",
+  key_rejected: "The Decision model rejected the key.",
+  refused: "The Decision model refused the request.",
+  too_large: "The request was too large for the Decision model.",
+  rate_limited: "The Decision model asked VIKI to slow down.",
+  overloaded: "The Decision model is busy. Try again later.",
+  unreachable: "The Decision model could not be reached.",
+  invalid_reply: "The Decision model's reply could not be read.",
+  failed: "The call failed.",
+};
+
+export function modelFailure(code: ModelErrorCode | null): string {
+  return FAILURE_WORDS[code ?? "failed"];
 }

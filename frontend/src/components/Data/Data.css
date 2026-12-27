@@ -1,4 +1,4 @@
-/* DataView and its four panels. `.app-view`'s own padding and scrolling are Shell.css's;
+/* DataView and its panels. `.app-view`'s own padding and scrolling are Shell.css's;
    everything here is what the Data view adds inside that region. */
 
 .data-view-header {
@@ -253,4 +253,12 @@
   .data-import-textarea {
     max-width: 100%;
   }
+}
+
+/* Only a way to disable a group of controls at once: it draws nothing of its own. */
+.data-run-inputs {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }

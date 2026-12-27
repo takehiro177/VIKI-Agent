@@ -537,10 +537,11 @@ test("CSS: a chat row keeps its glyph under the face, and a blocked row is dimme
   // The age or the short reason never shrinks and is never cut: only the title takes the ellipsis.
   expect(rule(".rail-bot-chat-aside")).toMatch(/flex:\s*none/);
   expect(base.get(".rail-bot-chat[data-blocked] .rail-bot-chat-aside")).toBeUndefined();
-  // Nothing else in the sheet caps a width; the thread title's own cap (its test below) is the one
-  // exception.
+  // Nothing else in the sheet caps a width, but for the thread title (its test below) and the menu.
   expect(
-    css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\.rail-thread-title\s*\{[^}]*\}/, ""),
+    css
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\.(rail-thread-title|rail-bots-menu)\s*\{[^}]*\}/g, ""),
   ).not.toMatch(/max-width/);
 });
 
@@ -762,4 +763,11 @@ test("a session with a generic Bot name shows its own card, worktree and verifie
   expect(own?.textContent).toContain("#249");
   expect(own?.querySelector('[data-state="working"]')).not.toBeNull();
   expect(other?.textContent).not.toContain("#249");
+});
+
+test("CSS: the plus menu's reason wraps under its item and the menu keeps a width limit", () => {
+  expect(rule(".rail-bots-menu")).toMatch(/max-width:\s*min\(\s*280px/);
+  expect(rule(".rail-bots-menu .mi")).toMatch(/flex-wrap:\s*wrap/);
+  expect(rule(".rail-bots-menu .mi")).toMatch(/height:\s*auto/);
+  expect(rule(".rail-bots-menu-reason")).toMatch(/flex-basis:\s*100%/);
 });

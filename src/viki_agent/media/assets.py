@@ -268,8 +268,6 @@ class AssetService:
             try:
                 return call()
             except StateError as exc:
-                if exc.code == "not_found":
-                    raise AssetError("not_found") from None
                 raise AssetError(exc.code) from None
 
         return await to_thread.run_sync(checked)
@@ -957,8 +955,6 @@ class AssetService:
             try:
                 self._path(asset_id).unlink()
                 return True
-            except FileNotFoundError:
-                return False
             except OSError:
                 return False
 

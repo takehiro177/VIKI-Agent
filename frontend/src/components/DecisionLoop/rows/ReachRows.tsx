@@ -16,42 +16,24 @@
  * `Switch` under `../DecisionLoopPage.css`'s `.dloop-switch-row`.
  */
 import { useState } from "react";
-import type {
-  DecisionCandidate,
-  DecisionLoopApi,
-  PageView,
-} from "../../../clients/decisionLoop/types";
+import type { DecisionCandidate } from "../../../clients/decisionLoop/types";
 import type { Key } from "../../../i18n";
 import { t, tf } from "../../../i18n/t";
-import { Choice, type ChoiceOption, DecisionRow, Switch, useRowOpen } from "../DecisionRow";
-import { candidateLabel, RULES_ONLY_MODEL_STATES } from "../wording";
-
-/** Shared by every Decision-page row file: the page's own view, the settings
- * document's effective values, whether they can be changed right now, how to change one, the
- * Decision API, and how to ask the page to re-read itself after a change the page view (not the
- * settings view) must reflect. */
-export interface DecisionRowsProps {
-  page: PageView;
-  values: Readonly<Record<string, unknown>>;
-  writable: boolean;
-  patch: (changes: Record<string, unknown>) => Promise<unknown>;
-  api: DecisionLoopApi;
-  onRefresh: () => void;
-  /** Controls this row's disclosure from the page; left undefined, the row keeps its own
-   * open/closed state, defaulting closed. */
-  open?: boolean;
-  onToggle?: () => void;
-}
+import { QUIET_TIMES } from "../../Routines/RoutineControls";
+import {
+  Choice,
+  type ChoiceOption,
+  DecisionRow,
+  type DecisionRowsProps,
+  focusRowHeading,
+  SavingButton,
+  SavingSelect,
+  Switch,
+  useRowOpen,
+} from "../DecisionRow";
+import { candidateLabel, failureLine, RULES_ONLY_MODEL_STATES } from "../wording";
 
 const SAVE_ERROR = "Could not save that change. Try again.";
-
-/** The 48 half-hour marks a quiet-hours select offers, "00:00" through "23:30"
- * (`../../Routines/RoutineControls.tsx`'s own `QUIET_TIMES`, read for the pattern rather than
- * imported since this file owns no dependency on it). */
-const QUIET_TIMES = Array.from({ length: 48 }, (_, i) => {
-  const hour = String(Math.floor(i / 2)).padStart(2, "0");
-  return `${hour}:${i % 2 ? "30" : "00"}`;
-});
 
 // What VIKI watches
 
@@ -176,8 +158,8 @@ const WATCH_GROUPS: ReadonlyArray<{ group: WatchGroup; title: Key }> = [
 type CadenceValue = "change" | "5m" | "15m";
 
 /** "What VIKI watches": twelve switches, eleven on by default (Pull requests is off by default),
- * so a missing or non-boolean value in `values` reads as the default. None of these keys are
- * mirrored in `page`, so a successful change needs no `onRefresh`. */
+ * so a missing or non-boolean value in `values` reads as the default. Only the key that `page`
+ * mirrors, `decision.watch.chats`, needs `onRefresh` after a change. */
 export function WatchRow({
   values,
   writable,
@@ -227,7 +209,8 @@ export function WatchRow({
         label="How often VIKI checks"
         options={cadenceOptions}
         value={cadence}
-        disabled={disabled}
+        disabled={!writable}
+        saving={busy}
         describedBy="watch-cadence-hint"
         onChange={(value) => {
           // Choice (../DecisionRow) greys out its own radios via `disabled` above, but jsdom
@@ -317,9 +300,10 @@ export function ReachRow({
     setError(null);
     try {
       await api.preference({ name: "unmute", candidate });
+      focusRowHeading("reach"); // the pressed button goes with its topic
       onRefresh();
-    } catch {
-      setError("Could not unmute that. Try again.");
+    } catch (err) {
+      setError(failureLine(err, "Could not unmute that. Try again.", onRefresh));
     } finally {
       setBusy(false);
     }
@@ -343,6 +327,10 @@ export function ReachRow({
   const quietStart = typeof quietStartRaw === "string" ? quietStartRaw : null;
   const quietEndRaw = values["notifications.quiet_end"];
   const quietEnd = typeof quietEndRaw === "string" ? quietEndRaw : null;
+  // The server is quiet only between two different times.
+  const quietIncomplete =
+    (quietStart !== null || quietEnd !== null) &&
+    (quietStart === null || quietEnd === null || quietStart === quietEnd);
 
   return (
     <DecisionRow
@@ -366,22 +354,22 @@ export function ReachRow({
         <dt>Alert</dt>
         <dd>{t("decision_page.reach.legend.alert")}</dd>
       </dl>
-      <label className="dloop-field">
+      <label className="dloop-field" htmlFor="reach-nudges">
         <span className="lbl">Nudges per hour</span>
-        <select
+        <SavingSelect
+          id="reach-nudges"
           value={String(nudgesPerHour)}
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
           aria-describedby="reach-nudges-hint"
-          onChange={(event) =>
-            void save({ "decision.nudges_per_hour": Number(event.target.value) })
-          }
+          onChange={(value) => void save({ "decision.nudges_per_hour": Number(value) })}
         >
           {NUDGES_OPTIONS.map((count) => (
             <option key={count} value={String(count)}>
               {count}
             </option>
           ))}
-        </select>
+        </SavingSelect>
       </label>
       <p className="dloop-hint" id="reach-nudges-hint">
         {t("decision_page.reach.nudges_hint")}
@@ -418,14 +406,14 @@ export function ReachRow({
       </div>
       <fieldset className="dloop-choice" aria-describedby="reach-quiet-hint">
         <legend className="dloop-choice-legend">Quiet hours</legend>
-        <label className="dloop-field">
+        <label className="dloop-field" htmlFor="reach-quiet-start">
           <span className="lbl">From</span>
-          <select
+          <SavingSelect
+            id="reach-quiet-start"
             value={quietStart ?? ""}
-            disabled={disabled}
-            onChange={(event) =>
-              void save({ "notifications.quiet_start": event.target.value || null })
-            }
+            disabled={!writable}
+            saving={busy}
+            onChange={(value) => void save({ "notifications.quiet_start": value || null })}
           >
             <option value="">None</option>
             {QUIET_TIMES.map((time) => (
@@ -433,16 +421,16 @@ export function ReachRow({
                 {time}
               </option>
             ))}
-          </select>
+          </SavingSelect>
         </label>
-        <label className="dloop-field">
+        <label className="dloop-field" htmlFor="reach-quiet-end">
           <span className="lbl">To</span>
-          <select
+          <SavingSelect
+            id="reach-quiet-end"
             value={quietEnd ?? ""}
-            disabled={disabled}
-            onChange={(event) =>
-              void save({ "notifications.quiet_end": event.target.value || null })
-            }
+            disabled={!writable}
+            saving={busy}
+            onChange={(value) => void save({ "notifications.quiet_end": value || null })}
           >
             <option value="">None</option>
             {QUIET_TIMES.map((time) => (
@@ -450,9 +438,14 @@ export function ReachRow({
                 {time}
               </option>
             ))}
-          </select>
+          </SavingSelect>
         </label>
       </fieldset>
+      {quietIncomplete ? (
+        <p className="dloop-hint" role="status">
+          {t("decision_page.reach.quiet_incomplete")}
+        </p>
+      ) : null}
       <p className="dloop-hint" id="reach-quiet-hint">
         {t("decision_page.reach.quiet_hint")}
       </p>
@@ -465,15 +458,15 @@ export function ReachRow({
             {page.muted.map((candidate) => (
               <li key={candidate}>
                 <span className="chip">{candidateLabel(candidate)}</span>
-                <button
-                  type="button"
+                <SavingButton
                   className="btn txt sm"
-                  disabled={disabled}
+                  disabled={!writable}
+                  saving={busy}
                   aria-label={`Unmute ${candidateLabel(candidate)}`}
                   onClick={() => void unmute(candidate)}
                 >
                   Unmute
-                </button>
+                </SavingButton>
               </li>
             ))}
           </ul>

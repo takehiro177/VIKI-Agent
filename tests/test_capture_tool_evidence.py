@@ -1,4 +1,4 @@
-"""Unverified running-tool compatibility cannot launch a provider or certify a pass."""
+"""What the live captures prove about a Bot's private memory and a steer during a turn."""
 
 from __future__ import annotations
 
@@ -61,19 +61,6 @@ def test_native_bot_memory_evidence_covers_two_bots_a_fresh_chat_and_resume() ->
     for item in observations:
         assert item["success"] and item["own_canary"] and item["project_instructions"]
         assert not item["other_canary"] and item["tools"] == []
-
-
-async def test_running_tool_capture_fails_closed_before_opening_a_provider() -> None:
-    open_session = AsyncMock(side_effect=AssertionError("provider capture must stay disabled"))
-    cap = cast(capture.Capture, SimpleNamespace(open=open_session))
-
-    observed = await capture.s16(cap, cast(capture.Recorder, None))
-
-    assert observed["pass"] is False
-    assert observed["running_tool_verified"] is False
-    assert observed["incomplete"] is True
-    assert "Unverified" in observed["note"]
-    open_session.assert_not_awaited()
 
 
 _CANARY_RE = re.compile(r"STEER_[0-9a-f]+")

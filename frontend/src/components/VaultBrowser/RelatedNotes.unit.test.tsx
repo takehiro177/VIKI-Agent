@@ -29,11 +29,22 @@ describe("RelatedNotes", () => {
       <RelatedNotes
         links={[
           { target: "target", state: "resolved", candidates: ["30-knowledge/target.md"] },
+          {
+            target: "../30-knowledge/target.md",
+            state: "resolved",
+            candidates: ["30-knowledge/target.md"],
+          },
           { target: "unknown", state: "missing", candidates: [] },
+          { target: "Plan v0.3.0", state: "missing", candidates: [] },
+          { target: "Node.js", state: "missing", candidates: [] },
+          { target: "chart.png", state: "missing", candidates: [] },
+          { target: "../scripts/check.py", state: "missing", candidates: [] },
+          { target: "report.html", state: "missing", candidates: [] },
+          { target: "../attachments/plan.pdf", state: "missing", candidates: [] },
           { target: "bad", state: "unsafe", candidates: ["bad.md"] },
           { target: "web", state: "external", candidates: ["web.md"] },
         ]}
-        backlinks={[{ source: "40-sources/target.md", line: 3 }]}
+        backlinks={[{ source: "40-sources/target.md" }]}
         backlinkPhase="ready"
         backlinkStatus={null}
         listing={new Map()}
@@ -46,6 +57,9 @@ describe("RelatedNotes", () => {
     expect(target.getAttribute("data-vault-ref")).toBe("30-knowledge/target.md");
     expect(links.getByText("30-knowledge/target.md")).toBeTruthy();
     expect(links.getByText("unknown (no note yet)")).toBeTruthy();
+    expect(links.getByText("Plan v0.3.0 (no note yet)")).toBeTruthy();
+    expect(links.getByText("Node.js (no note yet)")).toBeTruthy();
+    expect(links.queryByText(/chart\.png|plan\.pdf|check\.py|report\.html/)).toBeNull();
     expect(links.queryByText("bad.md")).toBeNull();
     expect(links.queryByText("web.md")).toBeNull();
     fireEvent.click(target);
@@ -54,5 +68,21 @@ describe("RelatedNotes", () => {
     expect(backlinks.getByText("40-sources/target.md")).toBeTruthy();
     fireEvent.click(backlinks.getByRole("button", { name: "target" }));
     expect(onOpen).toHaveBeenLastCalledWith("40-sources/target.md", "backlink");
+  });
+
+  it("does not claim a link has no note when the listing stopped early", () => {
+    render(
+      <RelatedNotes
+        links={[{ target: "original", state: "missing", candidates: [] }]}
+        partial
+        backlinks={[]}
+        backlinkPhase="partial"
+        backlinkStatus={null}
+        listing={new Map()}
+        overview={new Map()}
+        onOpen={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("original (not found in the scanned notes)")).toBeTruthy();
   });
 });

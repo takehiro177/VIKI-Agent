@@ -16,12 +16,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, REQUEST, sessionRow } from "../../accept/m3b/fakes";
 import { DurableApiError } from "../../clients/conversations/durableApi";
 import type { AssetsApi } from "../../clients/media/assetsApi";
 import { useReportUnsavedWork } from "../../state/unsavedWork";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
+import { fakeShellApi, settingsFixture } from "../../testShell";
 import type { Attachment } from "../../turnInput";
 
 afterEach(() => {
@@ -496,4 +497,80 @@ test("the composer names Sending while the draft save is still out", async () =>
     fireEvent.keyDown(composerBox(), { key: "Enter" });
   });
   expect(container.querySelector(".composer-blocked")?.textContent).toBe("Sending…");
+});
+
+test("the review goes away with its chat, so its prompt cannot land in another chat's box", async () => {
+  // A desktop notice's click moves the window while the review covers it.
+  const shown: { onclick: (() => void) | null }[] = [];
+  vi.stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      close = () => {};
+      constructor() {
+        shown.push(this);
+      }
+    },
+  );
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  try {
+    const settings = settingsFixture({ "onboarding.completed": true });
+    const { viki, socket } = fakeViki();
+    const { container } = render(
+      <App
+        durable={fakeDurable()}
+        viki={viki}
+        rest={fakeRest({
+          sessions: [
+            sessionRow({ session_id: "s1", title: "Foo" }),
+            sessionRow({ session_id: "s2", title: "Bar" }),
+          ],
+        })}
+        shell={fakeShellApi({
+          settings: {
+            ...settings,
+            effective: { ...settings.effective, "notifications.enabled": true },
+          },
+        })}
+      />,
+    );
+    act(() => socket.open());
+    await openRow(container, "s2");
+    await openRow(container, "s1");
+    failLiveTurn(socket, "s1");
+    fireEvent.click(screen.getByRole("button", { name: "Retry…" }));
+    expect(screen.getByText("Before you retry")).toBeTruthy();
+    act(() =>
+      socket.receive({
+        v: 2,
+        generation: GENERATION,
+        request_id: "",
+        type: "permission.requested",
+        session_id: "s2",
+        seq: 1,
+        data: {
+          tool_use_id: "tu1",
+          kind: "tool",
+          tool: "Write",
+          summary: "a.md",
+          question: "",
+          reason: "",
+          agent: "",
+          plan: "",
+        },
+        native_request: { runtime_id: GENERATION, request_id: "req-1", turn_id: REQUEST },
+      }),
+    );
+    await waitFor(() => expect(shown).toHaveLength(1));
+    await act(async () => shown[0]?.onclick?.());
+    expect(sessionStorage.getItem("viki.selected")).toBe("s2");
+    expect(screen.queryByText("Before you retry")).toBeNull();
+    await openRow(container, "s1");
+    expect(screen.queryByText("Before you retry")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
 });

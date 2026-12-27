@@ -28,7 +28,7 @@ hands the cycle. Pure: no I/O, no clock read, no log.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -42,7 +42,6 @@ from viki_agent.decision_loop.contracts import (
     canonical_json,
     sha256_hex,
 )
-from viki_agent.decision_loop.plan_brake import Hold
 
 MOVED = ("working", "blocked", "review", "done")
 
@@ -52,14 +51,15 @@ _OWNER = "owner/"
 @dataclass(frozen=True)
 class SeatStart:
     """Start `routine_id` at `revision`; `newest` is the attempt id the plan saw (None when it
-    never ran), `cards` the hash of the counted cards and `refs` the counted cards it binds,
-    oldest change first."""
+    never ran), `cards` the hash of the counted cards, `refs` the counted cards it binds, oldest
+    change first, and `bot_id` the routine's Bot."""
 
     routine_id: str
     revision: int
     newest: str | None
     cards: str
     refs: tuple[str, ...] = ()
+    bot_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -198,12 +198,12 @@ def plan(
     settings: DecisionSettings,
     *,
     policy: str | None,
-    hold: Hold | None,
+    held: Collection[str | None],
     quiet: bool,
 ) -> SeatPlan:
     """One vault cycle's seat plan. `waiting` is every run waiting on a card (any vault),
-    `policy` the vault's policy, `hold` the plan brake's hold and `quiet` whether quiet hours
-    hold now.
+    `policy` the vault's policy, `held` the Bots whose starts the plan brake holds, each on its own
+    Claude account (None: a routine without a Bot), and `quiet` whether quiet hours hold now.
 
     While `watch_routines`, each waiting run of a routine in `facts` asks. With the grant off
     nothing else is planned. Otherwise one working item per routine is its newest open decision run
@@ -286,7 +286,7 @@ def plan(
     starts: list[SeatStart] = []
     offers: list[SeatOffer] = []
     holds: list[SeatHold] = []
-    # Outside an ordinary vault VIKI starts, offers and reports nothing for a seat.
+    # Outside an ordinary vault VIKI starts and offers nothing for a seat; reports are above.
     seats = (
         sorted({r.seat for r in facts.routines if r.state == "enabled" and r.seat is not None})
         if policy == "ordinary"
@@ -334,7 +334,7 @@ def plan(
             )
         elif quiet and not routine.stop_at_draft:
             reason = "quiet"
-        elif hold is not None:
+        elif routine.bot_id in held:
             reason = "plan_brake"
         elif (room := min(facts.free, left) - sum(len(s.refs) for s in starts)) <= 0:
             # A full day is reported; a cycle with no free slot is not.
@@ -348,6 +348,7 @@ def plan(
                     None if newest is None else newest.attempt_id,
                     _cards_hash(counted),
                     tuple(c.ref for c in picked),
+                    routine.bot_id,
                 )
             )
         if reason is not None:

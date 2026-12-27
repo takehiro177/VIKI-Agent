@@ -16,7 +16,7 @@ from viki_agent.conversations.stream_state import MAX_STEERS
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.events import Event, SteerEnded, TurnStarted
 from viki_agent.messaging.messaging_channel import Provider
-from viki_agent.session import CommandDispatchResult, SessionActor
+from viki_agent.session import CommandDispatchRejected, CommandDispatchResult, SessionActor
 from viki_agent.state import Prefs
 from viki_agent.turn_input import TurnInput
 
@@ -201,6 +201,22 @@ async def test_unsent_steer_says_so(rig: Rig, monkeypatch: pytest.MonkeyPatch) -
     rig.post("Synthetic steer")
     assert (await take(rig.http.sent))[0] == NOT_ADDED
     assert driver.steers.empty() and rig.bot._armed
+
+
+async def test_a_message_that_loses_to_a_turn_claude_started_is_answered_busy(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor, driver = await chat(rig)
+    driver.finish()
+    await take(rig.http.sent)
+
+    async def refused(*_: Any, **__: Any) -> bool:
+        raise CommandDispatchRejected("turn_running")
+
+    monkeypatch.setattr(actor, "send", refused)
+    post = rig.post("Synthetic message")
+    assert await take(rig.http.sent) == (BUSY, post["id"])
+    assert rig.bot._armed and rig.bot._turn_prompt is None and driver.sent.empty()
 
 
 async def test_dropped_steer_is_reported(rig: Rig) -> None:

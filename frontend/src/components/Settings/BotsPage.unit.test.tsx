@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLaunch, BotRow } from "../../clients/messaging/botsApi";
+import { ProfileApiError } from "../../clients/profiles/profileApi";
 import { TEAM } from "../Bots/team";
 import { resetHelp, useHelpHost } from "../Help/helpStore";
 import { BotsPage } from "./BotsPage";
@@ -77,7 +78,11 @@ test("an older server's list without projects shows the empty line", async () =>
 test("only a paused vault shows the link to its settings", async () => {
   const onOpenVault = vi.fn();
   setup({ onOpenVault });
-  expect(await screen.findByText("Automatic vault tasks are paused.")).toBeTruthy();
+  const paused = await screen.findByText("Automatic vault tasks are paused.");
+  expect(paused.parentElement?.className).toBe("settings-row-label");
+  expect(screen.getByRole("button", { name: "Open Vault settings" }).parentElement?.className).toBe(
+    "settings-row-control",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Open Vault settings" }));
   expect(onOpenVault).toHaveBeenCalledTimes(1);
   cleanup();
@@ -254,12 +259,22 @@ test("a failed save says so and leaves the button for another try", async () => 
   profileApi.revise.mockRejectedValue(new Error("x"));
   setup({ botsApi: api([stuck()]), profileApi });
   fireEvent.click(await screen.findByRole("button", { name: "Switch to opus" }));
-  expect(
-    await screen.findByText(
-      "Couldn't switch the model. Try again, or edit the profile in Bot settings.",
-    ),
-  ).toBeTruthy();
+  expect(await screen.findByText(/^Couldn't confirm the switch\./)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Switch to opus" })).toBeTruthy();
+});
+
+test("a switch that landed without its answer leaves the list of Bots that can't start", async () => {
+  const profileApi = {
+    ...profiles(),
+    list: vi.fn().mockResolvedValue([]),
+  };
+  profileApi.revise.mockRejectedValue(new ProfileApiError(408, "intake_timeout"));
+  const botsApi = api([stuck()]);
+  setup({ botsApi, profileApi });
+  const button = await screen.findByRole("button", { name: "Switch to opus" });
+  botsApi.list.mockResolvedValue({ bots: [{ ...stuck(), launch: null }], projects });
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByText("Bots that can't start a chat")).toBeNull());
 });
 
 test("no button without a closest model or without a profile client", async () => {
@@ -570,4 +585,17 @@ test("no catalog request when the saved profile is unavailable", async () => {
   await screen.findByText("Profile unavailable");
   expect(models).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Edit Engineer profile" })).toBeTruthy();
+});
+
+test("profiles that can't be read say so and can be read again", async () => {
+  const list = vi.fn().mockRejectedValue(new Error("busy"));
+  setup({
+    botsApi: api([{ ...stuck(), launch: null }]),
+    profileApi: { ...profiles(), list },
+    onOpenProfile: vi.fn(),
+  });
+  await screen.findByText("The profiles couldn't be read.");
+  expect(screen.queryByText("Profile unavailable")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 });

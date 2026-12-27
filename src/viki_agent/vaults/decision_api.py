@@ -33,14 +33,8 @@ _STATUS = {
 
 
 def _error(exc: DecisionError) -> Response:
-    """The code, a fixed message and `extra`, which holds ids and limits only."""
-    body: dict[str, Any] = {
-        "code": exc.code,
-        "message": _MESSAGES.get(exc.code, _MESSAGES["unavailable"]),
-    }
-    if exc.extra:
-        body["details"] = exc.extra
-    return json_response({"error": body}, _STATUS.get(exc.code, 503))
+    message = _MESSAGES.get(exc.code, _MESSAGES["unavailable"])
+    return failure(exc.code, message, _STATUS.get(exc.code, 503))
 
 
 def decision_routes(
@@ -97,8 +91,7 @@ def decision_routes(
                 )
             else:
                 origin = request.headers.get("origin")
-                # A state-changing POST needs a listed Origin; only a GET may omit it.
-                if origin not in origins and (origin is not None or request.method != "GET"):
+                if origin is not None and origin not in origins:
                     response = failure("forbidden_origin", "This window can't do that.", 403)
                 else:
                     response = await admit(request)

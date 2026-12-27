@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 MAX_EPISODES_PER_BOT = 2000
 MAX_LESSON_IDS = 5
+MAX_MARKS_SHOWN = 50  # as BotLearningCard.tsx `MARKS_SHOWN`
 Kind = Literal["main", "task", "bot_thread", "routine"]
 
 
@@ -154,8 +155,11 @@ class EpisodeStore:
                     )
         return removed == 1
 
-    def tainted_sessions(self, bot_id: str, limit: int = 50) -> list[dict[str, str | bool]]:
-        """Show a removed Bot's marks on every remaining Bot in its workspace."""
+    def tainted_sessions(self, bot_id: str) -> list[dict[str, str | bool]]:
+        """The Bot's marked chats, at most MAX_MARKS_SHOWN. A chat that read outside content comes
+        before those that only inherited its mark: every card run can add one of these, and they
+        come back until the first is cleared. A removed Bot's marks show on every remaining Bot in
+        its workspace."""
         with self.store._connection() as connection:
             rows = connection.execute(
                 "SELECT t.session_id,t.sources,t.tainted_at,owner.bot_id IS NULL "
@@ -163,8 +167,8 @@ class EpisodeStore:
                 "LEFT JOIN bots owner ON owner.bot_id=t.bot_id "
                 "AND owner.workspace_id=t.workspace_id "
                 "WHERE viewer.bot_id=? AND (t.bot_id=viewer.bot_id OR owner.bot_id IS NULL) "
-                "ORDER BY t.tainted_at DESC,t.session_id LIMIT ?",
-                (bot_id, limit),
+                "ORDER BY t.inherited_only,t.tainted_at DESC,t.session_id LIMIT ?",
+                (bot_id, MAX_MARKS_SHOWN),
             ).fetchall()
         return [
             {"session_id": sid, "sources": sources, "tainted_at": at, "removed_bot": bool(removed)}
@@ -318,7 +322,7 @@ class _Live:
     started_at: str | None = None
     tools: int = 0
     sources: set[str] = field(default_factory=set)
-    tainted: bool = False  # once a turn of this process was, every later one is too
+    tainted: bool = False  # once a turn was, every later one is too, until Clear
 
 
 class EpisodeRecorder:
@@ -352,6 +356,13 @@ class EpisodeRecorder:
         with self._lock:
             live = self._live.get(session_id)
             return None if live is None else live.info
+
+    def forget_taint(self, session_id: str) -> None:
+        """The owner cleared the session's mark: its later turns start unmarked."""
+        with self._lock:
+            live = self._live.get(session_id)
+            if live is not None:
+                live.tainted, live.sources = False, set()
 
     def mark(self, session_id: str, info: SessionInfo, source: str) -> None:
         """Blocks. Store a source seen by the Claude Code hooks or a Codex Bot."""

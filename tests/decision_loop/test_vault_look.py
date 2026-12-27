@@ -169,10 +169,35 @@ def test_each_part_reads_this_vaults_rows(rig: Rig) -> None:
 
 
 @pytest.mark.parametrize(
+    "damage",
+    [
+        "UPDATE vault_operations SET steps='[]' WHERE workspace_id=?",
+        "UPDATE vault_publications SET stage_name="
+        "'.viki-stage-00000000-0000-4000-8000-0000000000ee.tmp' WHERE workspace_id=?",
+    ],
+    ids=["operation", "save"],
+)
+def test_an_unreadable_row_of_another_vault_leaves_this_vaults_rows(rig: Rig, damage: str) -> None:
+    fill(rig)
+    whole = rig.reader().read(WORKSPACE, SCAN, False)
+    rig.sql(damage, OTHER)
+    assert rig.reader().read(WORKSPACE, SCAN, False) == whole
+    assert whole.saves is not None and len(whole.saves) == 3
+
+
+def test_an_unreadable_operation_of_this_vault_reads_as_blocked(rig: Rig) -> None:
+    """The vault refuses every write until that row is forgotten."""
+    row_id = rig.operation(WORKSPACE, "a.md")
+    rig.sql("UPDATE vault_operations SET steps='[]' WHERE operation_id=?", row_id)
+    look = rig.reader().read(WORKSPACE, SCAN, False)
+    assert (look.saves, look.failures) == ((SaveRow(row_id, True, True, None),), ())
+
+
+@pytest.mark.parametrize(
     ("word", "failing", "cleared"),
     [
         ("saves_unknown", "publications.list_pending", {"saves"}),
-        ("saves_unknown", "operations.list_pending", {"saves"}),
+        ("saves_unknown", "operations.scan", {"saves"}),
         ("recovery_unknown", "recovery.entries", {"deleted"}),
         ("recovery_unknown", "recovery.usage", {"usage"}),
         ("memory_unknown", "vault_look.memory_drift", {"drift"}),

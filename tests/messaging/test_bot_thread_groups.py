@@ -237,9 +237,25 @@ def test_sealed_cas_replay_reopen_and_delete_keep_individual_sources(service: Bo
         groups.save(bot["workspace_id"], thread_id, 0, {**state, "title": "Changed"})
     with pytest.raises(BotError, match="conflict"):
         groups.remove(bot["workspace_id"], thread_id, 2)
-    assert groups.remove(bot["workspace_id"], thread_id, 1) == {"removed": True}
-    assert groups.list(bot["workspace_id"])["threads"] == []
+    # Asked again after a lost answer, the removal is as done as the first time.
+    for _ in range(2):
+        assert groups.remove(bot["workspace_id"], thread_id, 1) == {"removed": True}
+    assert groups.list(bot["workspace_id"]) == {"threads": []}
     assert service.get(bot["bot_id"])["bot_id"] == bot["bot_id"]
+
+
+@pytest.mark.parametrize("damage", [f"body_hash='{'0' * 64}'", "body=x'00'"])
+def test_an_unreadable_thread_is_counted_and_the_others_load(
+    service: BotService, damage: str
+) -> None:
+    bot = _bot(service)
+    groups = BotThreadService(service.store, service.workspaces)
+    damaged, kept = _id(), _id()
+    groups.save(bot["workspace_id"], damaged, 0, group(bot))
+    saved = groups.save(bot["workspace_id"], kept, 0, group(bot))
+    with service.store._connection(write=True) as connection:
+        connection.execute(f"UPDATE bot_threads SET {damage} WHERE thread_id=?", (damaged,))
+    assert groups.list(bot["workspace_id"]) == {"threads": [saved], "unreadable": 1}
 
 
 def test_source_binding_is_exact_and_forget_drops_group_only(service: BotService) -> None:

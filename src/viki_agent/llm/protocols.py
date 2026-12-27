@@ -11,11 +11,18 @@ from typing import Any
 from viki_agent.api_json import unique_object
 from viki_agent.llm.connections import ApiMode, ConnectionError
 
+# The signature of thinking a server sent as `reasoning`: it goes back under that name.
+_REASONING = "viki-chat-reasoning"
+
 
 def event(kind: str, data: dict[str, Any]) -> bytes:
     return (
         f"event: {kind}\ndata: {json.dumps({'type': kind, **data}, ensure_ascii=True)}\n\n".encode()
     )
+
+
+# Blocks that `request_body` converts itself.
+_OWN_KINDS = ("tool_use", "tool_result", "thinking", "redacted_thinking")
 
 
 def _parts(content: Any, *, responses: bool = False) -> list[dict[str, Any]]:
@@ -43,8 +50,10 @@ def _parts(content: Any, *, responses: bool = False) -> list[dict[str, Any]]:
                 if responses
                 else {"type": "image_url", "image_url": {"url": url}}
             )
-        elif kind not in ("tool_use", "tool_result", "thinking", "redacted_thinking"):
-            raise ConnectionError("unsupported_request")
+        elif kind not in _OWN_KINDS:
+            # It stays in the conversation, so refusing it would refuse every later message too.
+            text = f"[Content was here: {kind}. This model connection can't pass it on.]"
+            result.append({"type": "input_text" if responses else "text", "text": text})
     return result
 
 
@@ -55,9 +64,42 @@ def _text(content: Any) -> str:
     return "\n".join(part["text"] for part in parts)
 
 
-def request_body(body: dict[str, Any], mode: ApiMode, model: str) -> dict[str, Any]:
+def _without_foreign_thoughts(messages: Any) -> Any:
+    """`messages` without the thinking blocks this module signed for another API mode, which an
+    Anthropic service refuses."""
+    if not isinstance(messages, list):
+        return messages
+    kept = []
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list):
+            blocks = [
+                block
+                for block in content
+                if not (
+                    isinstance(block, dict)
+                    and block.get("type") == "thinking"
+                    and str(block.get("signature", "")).startswith("viki-")
+                )
+            ]
+            if content and not blocks:
+                continue
+            message = {**message, "content": blocks}
+        kept.append(message)
+    return kept
+
+
+def request_body(
+    body: dict[str, Any], mode: ApiMode, model: str, origin: str = ""
+) -> dict[str, Any]:
+    """`body` for `mode`. Sealed reasoning that names another service than `origin` stays out:
+    only the service that sealed it can read it."""
     if mode == "anthropic":
-        return {**body, "model": model}
+        return {
+            **body,
+            "model": model,
+            "messages": _without_foreign_thoughts(body.get("messages")),
+        }
     responses = mode == "responses"
     messages = body.get("messages")
     if not isinstance(messages, list):
@@ -118,17 +160,18 @@ def request_body(body: dict[str, Any], mode: ApiMode, model: str) -> dict[str, A
                 elif kind == "thinking":
                     signature = block.get("signature", "")
                     if isinstance(signature, str) and signature.startswith("viki-responses:"):
+                        source, _, sealed = signature.partition(":")[2].rpartition(":")
+                        if source and origin and source != origin:
+                            continue
                         try:
-                            item = json.loads(
-                                base64.b64decode(signature.partition(":")[2], validate=True)
-                            )
+                            item = json.loads(base64.b64decode(sealed, validate=True))
                             if not isinstance(item, dict) or item.get("type") != "reasoning":
                                 raise ValueError()
                         except ValueError, TypeError, RecursionError:
                             raise ConnectionError("unsupported_request") from None
                         row = None
                         converted.append(item)
-                elif kind in ("text", "image"):
+                elif kind not in _OWN_KINDS:
                     content_parts = _parts([block], responses=True)
                     if role == "assistant":
                         for part in content_parts:
@@ -142,7 +185,8 @@ def request_body(body: dict[str, Any], mode: ApiMode, model: str) -> dict[str, A
         elif parts or calls:
             row = {"role": role, "content": parts or None}
             if role == "assistant" and thoughts:
-                row["reasoning_content"] = "".join(
+                named = any(part.get("signature") == _REASONING for part in thoughts)
+                row["reasoning" if named else "reasoning_content"] = "".join(
                     str(part.get("thinking", "")) for part in thoughts
                 )
             if calls:
@@ -212,12 +256,13 @@ def request_body(body: dict[str, Any], mode: ApiMode, model: str) -> dict[str, A
 class ReplyStream:
     """Stream ordered content, holding tools until the completed turn validates every call."""
 
-    def __init__(self, model: str, mode: ApiMode) -> None:
-        self.model, self.mode = model, mode
+    def __init__(self, model: str, mode: ApiMode, origin: str = "") -> None:
+        self.model, self.mode, self.origin = model, mode, origin
         self.text_open = False
         self.block_index = 0
         self.calls: dict[int, dict[str, Any]] = {}
         self.thinking: list[str] = []
+        self.thinking_mark = "viki-chat"
         self.response_items: dict[int, dict[str, Any]] = {}
         self.response_cursor = 0
         self.input_tokens = self.output_tokens = 0
@@ -331,9 +376,8 @@ class ReplyStream:
                         raise ConnectionError("invalid_response")
                     return
                 thought = item["item"]
-                signature = "viki-responses:" + base64.b64encode(
-                    json.dumps(thought).encode()
-                ).decode("ascii")
+                sealed = base64.b64encode(json.dumps(thought).encode()).decode("ascii")
+                signature = f"viki-responses:{self.origin}:{sealed}"
                 text = "".join(part.get("text", "") for part in thought.get("summary", []))
                 yield from self._thought(text, signature)
             else:
@@ -409,22 +453,39 @@ class ReplyStream:
         choices = row.get("choices", [])
         if not choices:
             return
-        # Usage-only frames may follow the finish reason. A second choice must not
-        # extend a command whose original completion already ended.
-        if self.complete or not isinstance(choices, list) or len(choices) != 1:
+        if not isinstance(choices, list) or len(choices) != 1:
             raise ConnectionError("invalid_response")
         choice = choices[0]
+        # Usage-only frames may follow the finish reason; LiteLLM's holds one choice with nothing
+        # in it, and OpenRouter's repeats the role and the finish reason. A second choice must not
+        # extend a command whose original completion already ended.
+        if self.complete:
+            late = choice.get("delta") or {}
+            if any(value for key, value in late.items() if key != "role"):
+                raise ConnectionError("invalid_response")
+            return
         if choice.get("index", 0) != 0:
             raise ConnectionError("invalid_response")
         delta = choice.get("delta") or {}
+        # Ollama and vLLM call it `reasoning`, others `reasoning_content`.
         if delta.get("reasoning_content"):
             self.thinking.append(delta["reasoning_content"])
+        elif isinstance(delta.get("reasoning"), str) and delta["reasoning"]:
+            self.thinking.append(delta["reasoning"])
+            self.thinking_mark = _REASONING
         yield from self._text(delta.get("content") or delta.get("refusal"))
         calls = delta.get("tool_calls")
         if calls is not None and not isinstance(calls, list):
             raise ConnectionError("invalid_response")
         for item in calls or []:
-            index = item["index"]
+            index = item.get("index")
+            if index is None:
+                # Some servers leave it out: a new id is a new call, no id continues the last.
+                ids = {call["id"]: at for at, call in self.calls.items()}
+                if item.get("id"):
+                    index = ids.get(item["id"], max(self.calls, default=-1) + 1)
+                else:
+                    index = next(reversed(self.calls), 0)
             if type(index) is not int or index < 0:
                 raise ConnectionError("invalid_response")
             call = self.calls.setdefault(index, {"id": "", "name": [], "arguments": []})
@@ -471,7 +532,7 @@ class ReplyStream:
         else:
             yield from self._close_text()
             if self.thinking:
-                yield from self._thought("".join(self.thinking), "viki-chat")
+                yield from self._thought("".join(self.thinking), self.thinking_mark)
             for call in validated.values():
                 yield from self._tool(call)
         yield event(

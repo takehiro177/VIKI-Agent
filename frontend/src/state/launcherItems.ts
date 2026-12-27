@@ -15,9 +15,12 @@ export interface LauncherItems {
   items: readonly ItemView[] | null;
   /** Why the last read or feedback failed (`DecisionLoopApiError.code`), or null. */
   error: string | null;
-  /** One of an item's buttons. Answers a promise while its request is in flight. */
-  act(action: ItemAction, item: ItemView): unknown;
-  feedback(item: ItemView, value: FeedbackValue, reason?: FeedbackReason): void;
+  /** The `startKey`s of the actions whose request is still on its way, pressed here or there. */
+  pending: ReadonlySet<string>;
+  /** One of an item's buttons. */
+  act(action: ItemAction, item: ItemView): void;
+  /** Answers whether the server saved it. */
+  feedback(item: ItemView, value: FeedbackValue, reason?: FeedbackReason): Promise<boolean>;
   /** Counts these items (by `item_key`) as seen. */
   shown(keys: string[]): void;
   retry(): void;

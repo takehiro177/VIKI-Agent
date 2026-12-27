@@ -117,6 +117,18 @@ async function flush(): Promise<void> {
   });
 }
 
+/** Peek on a run that raises its request while it is open. */
+async function peekThenWait(overrides: Partial<AgentRunsProps>): Promise<HTMLElement> {
+  const running = view("s1", { turns: [turn("t0", [routing("r1")])] });
+  const props = baseProps({ ...overrides, sessions: { s1: running } });
+  const { container, rerender } = render(<AgentRuns {...props} />);
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+  const waiting = { ...running, cards: [permissionCard("req-1", "researcher")] };
+  rerender(<AgentRuns {...props} sessions={{ s1: waiting }} />);
+  return container;
+}
+
 test("shows the empty line when no open chat holds a run", () => {
   render(<AgentRuns {...baseProps()} />);
   expect(screen.getByText("No agent runs in open chats.")).toBeTruthy();
@@ -268,6 +280,64 @@ test("Mark reviewed hands back every Ready for review row's key, newest first", 
   expect(onReviewed).toHaveBeenCalledWith(["s1:r2", "s1:r1"]);
 });
 
+describe("focus inside a row that leaves its group", () => {
+  const runs = (...statuses: RoutingBlock["status"][]) => ({
+    s1: view("s1", {
+      turns: [
+        turn(
+          "t0",
+          statuses.map((status, i) => routing(`r${i + 1}`, { status })),
+        ),
+      ],
+    }),
+  });
+
+  test("goes to the list when the stopped run was the only one working", async () => {
+    const props = baseProps({ sessions: runs("running"), runs: fakeRunsApi() });
+    const { container, rerender } = render(<AgentRuns {...props} />);
+    fireEvent.click(container.querySelector(".run-stop") as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    await flush();
+    expect(document.activeElement).toBe(screen.getByRole("status"));
+    rerender(<AgentRuns {...props} sessions={runs("stopped")} />);
+    await flush();
+    expect(document.activeElement).toBe(container.querySelector(".agent-runs"));
+  });
+
+  test("goes to another working run's own row, never to its Stop", async () => {
+    const props = baseProps({
+      sessions: runs("running", "running"),
+      runs: fakeRunsApi(),
+      api: fakeApi(),
+    });
+    const { container, rerender } = render(<AgentRuns {...props} />);
+    await flush();
+    const stop = container.querySelector<HTMLElement>('[data-run-key="s1:r2"] .run-stop');
+    stop?.focus();
+    rerender(<AgentRuns {...props} sessions={runs("running", "stopped")} />);
+    await flush();
+    expect(document.activeElement).toBe(
+      container.querySelector('[data-run-key="s1:r1"] .run-open'),
+    );
+  });
+
+  test("goes to the list after Mark reviewed, and stays where the user put it", async () => {
+    const props = baseProps({ sessions: runs("completed") });
+    const reviewed = new Set(["s1:r1"]);
+    const first = render(<AgentRuns {...props} />);
+    screen.getByText("Mark reviewed").focus();
+    first.rerender(<AgentRuns {...props} reviewed={reviewed} />);
+    await flush();
+    expect(document.activeElement).toBe(first.container.querySelector(".agent-runs"));
+    first.unmount();
+
+    const second = render(<AgentRuns {...props} />);
+    second.rerender(<AgentRuns {...props} reviewed={reviewed} />);
+    await flush();
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 test("Done is folded shut by default and lists newest first", () => {
   const sessions = {
     s1: view("s1", {
@@ -301,6 +371,22 @@ test("opening Peek replaces the groups; Back returns to them and refocuses the r
   expect(document.activeElement).toBe(container.querySelector('[data-run-key="s1:r1"] .run-open'));
 });
 
+test("Back to a run that now waits on the user focuses its row", async () => {
+  const api = fakeApi();
+  const running = view("s1", { turns: [turn("t0", [routing("r1")])] });
+  const props = baseProps({ sessions: { s1: running }, api });
+  const { container, rerender } = render(<AgentRuns {...props} />);
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+
+  const waiting = { ...running, cards: [permissionCard("req-1", "researcher")] };
+  rerender(<AgentRuns {...props} sessions={{ s1: waiting }} />);
+  fireEvent.click(screen.getByText("Back"));
+  const row = container.querySelector('[data-run-key="s1:r1"] .run-open');
+  expect(row).toBeTruthy();
+  expect(document.activeElement).toBe(row);
+});
+
 test("the peeked run leaving the groups returns to the list on its own", async () => {
   const api = fakeApi();
   const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
@@ -312,6 +398,25 @@ test("the peeked run leaving the groups returns to the list on its own", async (
   rerender(<AgentRuns {...baseProps({ sessions: {}, api })} />);
   expect(container.querySelector(".run-peek")).toBeNull();
   expect(screen.getByText("No agent runs in open chats.")).toBeTruthy();
+});
+
+test("a peeked run that leaves the groups leaves focus where somebody types", async () => {
+  const api = fakeApi();
+  const sessions = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+  const ui = (next: typeof sessions | Record<string, never>) => (
+    <>
+      <input aria-label="Message" />
+      <AgentRuns {...baseProps({ sessions: next, api })} />
+    </>
+  );
+  const { container, rerender } = render(ui(sessions));
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+  const box = screen.getByLabelText("Message");
+  box.focus();
+  rerender(ui({}));
+  expect(container.querySelector(".run-peek")).toBeNull();
+  expect(document.activeElement).toBe(box);
 });
 
 test("Peek marks a row reviewed only once it is finished, whether already so or becoming so", async () => {
@@ -630,20 +735,14 @@ test("a stops prop is read instead of this component's own hook", () => {
   expect(phase).toHaveBeenCalledWith("s1:r1");
 });
 
-test("requests feeds groupRuns: a needs row reads its own waiting time from it", () => {
+test("requests feeds groupRuns: a peeked run that starts waiting reads its own waiting time", async () => {
   vi.useFakeTimers();
   try {
     vi.setSystemTime(new Date(0));
-    const sessions = {
-      s1: view("s1", {
-        turns: [turn("t0", [routing("r1")])],
-        cards: [permissionCard("req-1", "researcher")],
-      }),
-    };
     const requests: RunRequests = new Map([
       ["s1", new Map([["tu-req-1", { run: "r1", raisedAt: 1000 }]])],
     ]);
-    render(<AgentRuns {...baseProps({ sessions, requests, nowMs: 5000 })} />);
+    await peekThenWait({ api: fakeApi(), requests, nowMs: 5000 });
     expect(screen.getByText((text) => text.includes("waiting 4s"))).toBeTruthy();
   } finally {
     vi.useRealTimers();
@@ -666,6 +765,22 @@ test("Peek shows Stop for a live running row once runs is set", async () => {
   expect(container.querySelector(".run-peek .run-stop")).toBeTruthy();
 });
 
+test("the Stop that leaves Peek with its run hands focus to Back", async () => {
+  const live = { s1: view("s1", { turns: [turn("t0", [routing("r1")])] }) };
+  const props = baseProps({ sessions: live, api: fakeApi(), runs: fakeRunsApi() });
+  const { container, rerender } = render(<AgentRuns {...props} />);
+  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+  await flush();
+  fireEvent.click(container.querySelector(".run-stop") as HTMLElement);
+  fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+  await flush();
+  const ended = { s1: view("s1", { turns: [turn("t0", [routing("r1", { status: "stopped" })])] }) };
+  rerender(<AgentRuns {...props} sessions={ended} />);
+  await flush();
+  expect(container.querySelector(".run-stop-status")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
+});
+
 test("Peek shows no Stop for a finished row even with runs set", async () => {
   const api = fakeApi();
   const sessions = {
@@ -683,16 +798,8 @@ test("Peek shows no Stop for a finished row even with runs set", async () => {
 
 test("Peek offers Allow once/Deny for a needs row's own request once onDecide is set", async () => {
   const api = fakeApi();
-  const onDecide = vi.fn(async () => "applied" as const);
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1")])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const { container } = render(<AgentRuns {...baseProps({ sessions, api, onDecide })} />);
-  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
-  await flush();
+  const onDecide = vi.fn(async () => {});
+  const container = await peekThenWait({ api, onDecide });
 
   expect(container.querySelector(".run-peek-requests")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Allow once:/ }));
@@ -701,15 +808,7 @@ test("Peek offers Allow once/Deny for a needs row's own request once onDecide is
 
 test("without onDecide, Peek offers no Allow/Deny even for a row with a pending request", async () => {
   const api = fakeApi();
-  const sessions = {
-    s1: view("s1", {
-      turns: [turn("t0", [routing("r1")])],
-      cards: [permissionCard("req-1", "researcher")],
-    }),
-  };
-  const { container } = render(<AgentRuns {...baseProps({ sessions, api })} />);
-  fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
-  await flush();
+  const container = await peekThenWait({ api });
   expect(container.querySelector(".run-peek-requests")).toBeNull();
 });
 
@@ -853,7 +952,7 @@ test("CSS: the shell command is mono and truncates; Jump does not shrink", () =>
   expect(command).toMatch(/min-width:\s*0/);
   expect(command).toMatch(/text-overflow:\s*ellipsis/);
   expect(command).toMatch(/white-space:\s*nowrap/);
-  expect(ruleIn(css, ".chat-home-shell .run-jump")).toMatch(/flex:\s*none/);
+  expect(ruleIn(css, ".run-jump")).toMatch(/flex:\s*none/);
 });
 
 test("CSS: the shell icon box is 18px, as wide as the subagent face, glyph centred", () => {

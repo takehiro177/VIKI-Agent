@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from viki_agent.one_line import is_one_line
 from viki_agent.protection import (
     ProtectionError,
     create_private_directory,
@@ -279,7 +280,7 @@ class ProjectService:
     @staticmethod
     def _shaped(raw: str) -> Path:
         """`raw` as an absolute path of the platform's plain grammar, else `work_home_unusable`."""
-        if not isinstance(raw, str) or not raw.isprintable() or not 1 <= len(raw) <= MAX_HOME_CHARS:
+        if not isinstance(raw, str) or not is_one_line(raw) or not 1 <= len(raw) <= MAX_HOME_CHARS:
             raise _unusable()
         if any(part in {".", ".."} for part in _SEPARATORS.split(raw)):
             raise _unusable()

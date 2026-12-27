@@ -10,6 +10,7 @@ import {
   chatLine,
   chatState,
   cutLine,
+  finishedSinceShown,
   type HandedWork,
   LINE_CHARS,
   type LiveNowLookups,
@@ -118,6 +119,7 @@ function lookups(overrides: Partial<LiveNowLookups> = {}): LiveNowLookups {
     routineOf: () => null,
     unreadOf: () => false,
     lastShownOf: () => SHOWN_LATER,
+    shownTurnOf: () => null,
     onScreen: null,
     ...overrides,
   };
@@ -179,13 +181,30 @@ describe("membership", () => {
   it("shows a finished turn as Done when the chat was never shown in this window", () => {
     const finished = view(A, { turns: [turn({ status: "success", durationMs: 60_000 })] });
     expect(only(liveNowOf(snapshot([finished]), NEVER, null)).state).toBe("done");
-    // With no known end, it still counts when never shown, and not once shown.
     const noEnd = view(A, { turns: [turn({ status: "success", user: null })] });
     expect(only(liveNowOf(snapshot([noEnd]), NEVER, null)).state).toBe("done");
-    expect(liveNowOf(snapshot([noEnd]), lookups({ lastShownOf: () => 0 }), null)).toEqual([]);
     // A turn read from history finished before this window could show it.
     const old = view(A, { turns: [turn({ status: "success", history: true, durationMs: 5 })] });
     expect(liveNowOf(snapshot([old]), NEVER, null)).toEqual([]);
+  });
+
+  it("shows the turn Claude Code started by itself until that turn has been on screen", () => {
+    // Its background agents ended while the user was in another chat: no prompt, so no known end.
+    for (const [status, state] of [
+      ["success", "done"],
+      ["error", "failed"],
+    ] as const) {
+      const answered = view(A, {
+        turns: [
+          turn({ id: "t1", status: "success", durationMs: 60_000 }),
+          turn({ id: "t2", status, user: null, durationMs: 5_000 }),
+        ],
+      });
+      const shown = (id: string | null) => lookups({ shownTurnOf: () => id });
+      expect(only(liveNowOf(snapshot([answered]), shown("t1"), null)).state).toBe(state);
+      expect(only(liveNowOf(snapshot([answered]), shown(null), null)).state).toBe(state);
+      expect(liveNowOf(snapshot([answered]), shown("t2"), null)).toEqual([]);
+    }
   });
 
   it("never shows the chat on screen as Done or as a failed turn, unread or not", () => {
@@ -735,6 +754,7 @@ describe("chatState", () => {
     onScreen: null,
     unreadOf: () => false,
     lastShownOf: () => SHOWN_LATER,
+    shownTurnOf: () => null,
     ...overrides,
   });
   const never = seen({ lastShownOf: () => null });
@@ -753,13 +773,13 @@ describe("chatState", () => {
 
   it("says failed for a start or crash error and for an unseen error turn only", () => {
     expect(chatState(view(A, { error: ERROR }), seen())).toBe("failed");
-    const errored = view(A, { turns: [turn({ status: "error" })] });
+    const errored = view(A, { turns: [turn({ status: "error", durationMs: 60_000 })] });
     expect(chatState(errored, never)).toBe("failed");
     expect(chatState(errored, seen())).toBeNull();
   });
 
   it("says done for an unseen success and null for a seen one", () => {
-    const finished = view(A, { turns: [turn()] });
+    const finished = view(A, { turns: [turn({ durationMs: 60_000 })] });
     expect(chatState(finished, never)).toBe("done");
     expect(chatState(finished, seen({ unreadOf: () => true }))).toBe("done");
     expect(chatState(finished, seen())).toBeNull();
@@ -1031,8 +1051,24 @@ describe("exports the chat Home shares", () => {
   });
 
   it("turnEnd is the prompt time plus the duration, null when unknown", () => {
-    expect(turnEnd(turn({ durationMs: 1000 }))).toBe(Date.parse(AT) + 1000);
-    expect(turnEnd(turn({ durationMs: 0 }))).toBeNull();
-    expect(turnEnd(turn({ user: null, durationMs: 1000 }))).toBeNull();
+    expect(turnEnd([turn({ durationMs: 1000 })])).toBe(Date.parse(AT) + 1000);
+    expect(turnEnd([turn({ durationMs: 0 })])).toBeNull();
+    expect(turnEnd([turn({ user: null, durationMs: 1000 })])).toBeNull();
+    expect(turnEnd([])).toBeNull();
+  });
+
+  it("a reply that took more messages ended its duration after the first one", () => {
+    const later = new Date(Date.parse(AT) + 540_000).toISOString();
+    const read = { text: "and this", command: "", at: later };
+    const parts = [
+      turn(),
+      turn({ id: "t1:steer", user: read }),
+      turn({ id: "t1:steer:steer", user: read, durationMs: 600_000 }),
+    ];
+    expect(turnEnd(parts)).toBe(Date.parse(AT) + 600_000);
+    expect(turnEnd(parts.slice(1))).toBeNull();
+    const steered = view(A, { turns: parts });
+    expect(finishedSinceShown(steered, Date.parse(AT) + 599_999, null)).toBe(true);
+    expect(finishedSinceShown(steered, Date.parse(AT) + 600_001, null)).toBe(false);
   });
 });

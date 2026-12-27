@@ -3,6 +3,8 @@ import { t, tf } from "../../i18n/t";
 import type { OverviewNote, VaultOverview } from "../../state/vaultApi";
 import {
   FOLDER_SECTIONS,
+  fallbackTitle,
+  fileDay,
   growthOf,
   type ListingNote,
   otherFolders,
@@ -99,12 +101,6 @@ function latestByFolder(
   return latest;
 }
 
-function changedDate(modified: number | null): string | null {
-  if (modified === null) return null;
-  const date = new Date(modified * 1000);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
-}
-
 function folderOfSection(section: "knowledge" | "sources" | "maps"): string {
   return (
     Object.keys(FOLDER_SECTIONS).find(
@@ -186,10 +182,10 @@ export function VaultSectionInsight({
     : t("vault.card.unread");
   const total =
     section === "knowledge"
-      ? `${growth.knowledge.total} knowledge notes`
+      ? `${growth.knowledge.total} knowledge ${growth.knowledge.total === 1 ? "note" : "notes"}`
       : section === "sources"
-        ? `${growth.sources.total} sources`
-        : `${growth.maps.total} maps`;
+        ? `${growth.sources.total} ${growth.sources.total === 1 ? "source" : "sources"}`
+        : `${growth.maps.total} ${growth.maps.total === 1 ? "map" : "maps"}`;
   const maps = notes
     .filter((note) => (note.links ?? 0) > 0)
     .sort((a, b) => (b.links ?? 0) - (a.links ?? 0) || compareText(a.ref, b.ref))
@@ -250,8 +246,8 @@ export function VaultSectionInsight({
                 data-vault-kind="map"
                 onClick={(event) => onOpen(note.ref, "map", event.currentTarget)}
               >
-                <span className="vsp-map-name">{note.title ?? note.ref}</span>
-                <span className="vsp-map-count">{`${note.links} linked`}</span>
+                <span className="vsp-map-name">{note.title ?? fallbackTitle(note.ref)}</span>
+                <span className="vsp-map-count">{`${note.links}${note.complete ? "" : "+"} linked`}</span>
                 <span
                   className="vsp-map-bar"
                   aria-hidden="true"
@@ -322,7 +318,7 @@ export function VaultSectionPage({
         ) : (
           <div className="vsp-groups">
             {groups.slice(0, shown).map((group) => {
-              const newest = changedDate(group.newest);
+              const newest = fileDay(group.newest ?? undefined);
               const latestRow = latest.get(group.folder);
               return (
                 <section className="vsp-group" key={group.folder}>

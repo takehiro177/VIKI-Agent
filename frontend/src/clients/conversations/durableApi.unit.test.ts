@@ -170,7 +170,7 @@ test("target, ordered metadata pages, and exact submitted text are validated", a
   expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
     `/api/v2/sessions/${SESSION}/target`,
     "/api/v2/drafts?limit=1",
-    "/api/v2/commands?limit=1",
+    "/api/v2/commands?limit=1&newest=1",
     `/api/v2/commands/${COMMAND}/submission`,
   ]);
 });
@@ -184,6 +184,45 @@ test("invalid page and response identities fail without another request", async 
   expect(fetchImpl).not.toHaveBeenCalled();
   await expect(api.listCommands({ limit: 2 })).rejects.toMatchObject({ code: "invalid_response" });
   expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("the send history is read newest first and pages by time", async () => {
+  const older = { ...receipt, command_id: OTHER, created_at: "2026-09-13T00:00:00.000Z" };
+  const cursor = `${receipt.created_at}_${COMMAND}`;
+  const fetchImpl = fakeFetch(async (url) =>
+    String(url).includes("after=")
+      ? json({ commands: [older], next_after: null })
+      : json({ commands: [receipt], next_after: cursor }),
+  );
+  const api = createDurableApi("secret", { fetch: fetchImpl as typeof fetch });
+  const first = await api.listCommands({ limit: 1 });
+  expect(first.next_after).toBe(cursor);
+  const second = await api.listCommands({ after: cursor, limit: 1 });
+  expect(second.commands.map((command) => command.command_id)).toEqual([OTHER]);
+  // Oldest first is not the order asked for.
+  fetchImpl.mockImplementation(async () => json({ commands: [older, receipt], next_after: null }));
+  await expect(api.listCommands()).rejects.toMatchObject({ code: "invalid_response" });
+});
+
+test("a server from before the time order still lists and pages by id", async () => {
+  const other = { ...receipt, command_id: OTHER };
+  const fetchImpl = fakeFetch(async (url) => {
+    const path = String(url);
+    if (path.includes("newest")) return json({ error: { code: "invalid_page" } }, 400);
+    return path.includes("after=")
+      ? json({ commands: [other], next_after: null })
+      : json({ commands: [receipt], next_after: COMMAND });
+  });
+  const api = createDurableApi("secret", { fetch: fetchImpl as typeof fetch });
+  const first = await api.listCommands();
+  expect(first.next_after).toBe(COMMAND);
+  const second = await api.listCommands({ after: COMMAND });
+  expect(second.commands.map((command) => command.command_id)).toEqual([OTHER]);
+  expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
+    "/api/v2/commands?newest=1",
+    "/api/v2/commands",
+    `/api/v2/commands?after=${COMMAND}`,
+  ]);
 });
 
 test("metadata reads refuse accidentally included submitted or draft text", async () => {

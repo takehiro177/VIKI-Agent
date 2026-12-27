@@ -88,7 +88,7 @@ class HandoverReturns:
         self,
         *,
         chat: Callable[[str], AskingChat | None],
-        held: Callable[[bool], bool],
+        held: Callable[[str, bool], bool],
         stops: Callable[[], int],
         attended: Callable[[], bool],
         sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
@@ -225,7 +225,7 @@ class HandoverReturns:
         if asking is None or not self._open(session_id, chat):
             return
         if not self._own(session_id) or await asyncio.to_thread(
-            self._held, provider(asking.agent).plan_pause
+            self._held, session_id, provider(asking.agent).plan_pause
         ):
             return
         due = self._own(session_id)  # with what ended meanwhile

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
 import shutil
 import sys
@@ -54,8 +55,9 @@ def test_git_skips_cwd_and_relative_path_entries_without_changing_environment(
     _git_file(tmp_path / "second", platform)
     monkeypatch.chdir(server)
     monkeypatch.setattr(winproc, "sys", SimpleNamespace(platform=platform))
+    sep = ntpath.pathsep if platform == "win32" else os.pathsep
     env = {
-        "PATH": os.pathsep.join(("", ".", "relative", str(first.parent), str(tmp_path / "second"))),
+        "PATH": sep.join(("", ".", "relative", str(first.parent), str(tmp_path / "second"))),
         "NoDefaultCurrentDirectoryInExePath": "synthetic-existing",
         "GIT_CONFIG_GLOBAL": "synthetic-config",
         "PATHEXT": ".CMD;.BAT;.EXE",
@@ -138,8 +140,9 @@ def test_git_missing_absolute_candidates_do_not_fall_back_to_cwd(
         winproc.git(tmp_path, "--version")
 
 
+@pytest.mark.parametrize("entry", ['"{}"', " {}", ' "{}"'])
 def test_git_windows_accepts_quoted_path_entries_and_ignores_batch_pathext(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
 ) -> None:
     shim = tmp_path / "shims"
     shim.mkdir()
@@ -147,7 +150,7 @@ def test_git_windows_accepts_quoted_path_entries_and_ignores_batch_pathext(
         (shim / name).touch()
     exe = _git_file(tmp_path / "path with spaces", "win32")
     monkeypatch.setattr(winproc, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setenv("PATH", os.pathsep.join((str(shim), f'"{exe.parent}"')))
+    monkeypatch.setenv("PATH", ntpath.pathsep.join((str(shim), entry.format(exe.parent))))
     monkeypatch.setenv("PATHEXT", ".CMD;.BAT")
     seen: list[list[str]] = []
 

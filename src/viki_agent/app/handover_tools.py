@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from viki_agent.app import handover_words as words
-from viki_agent.app.codex_login import CodexLogin
+from viki_agent.app.codex_login import CodexLimits, CodexLogin
 from viki_agent.code.handovers import MAX_MOVED, HandoverRefused, Handovers, HandoverView
 from viki_agent.code.worker_chats import Role
 from viki_agent.conversations.handovers import handed_over, parse_number
@@ -49,8 +49,9 @@ class AgentFacts:
     resets_at: int | None = None  # epoch seconds, when the limit's end is known
 
 
-# What the app knows of one agent: at once, or after a fresh check when asked for one.
-AgentCheck = Callable[[bool], Awaitable[AgentFacts]]
+# What the app knows of one agent for the chat of that id, which may give its account: at once, or
+# after a fresh check when asked for one.
+AgentCheck = Callable[[str, bool], Awaitable[AgentFacts]]
 
 
 def claude_limit(reading: Mapping[str, object] | None) -> int | None:
@@ -65,12 +66,14 @@ def claude_limit(reading: Mapping[str, object] | None) -> int | None:
     return until if until is not None and until > time.time() else None
 
 
-async def codex_facts(login: CodexLogin, fresh: bool) -> AgentFacts:
+async def codex_facts(login: CodexLogin, _session_id: str, fresh: bool) -> AgentFacts:
     if fresh:
         status, limits = await asyncio.gather(login.status(), login.limits())
     else:
         status, limits = login.known or await login.status(), login.known_limits
-    windows = (limits.five_hour_limit, limits.weekly_limit) if limits is not None else ()
+    windows = (
+        (limits.five_hour_limit, limits.weekly_limit) if isinstance(limits, CodexLimits) else ()
+    )
     ends = [
         window.resets_at
         for window in windows
@@ -144,7 +147,9 @@ class HandoverTools:
         tools: tuple[AppTool, ...] = ()
         try:
             if await asyncio.to_thread(self._setting) != "off":
-                offers = await asyncio.gather(*(self._offer(agent) for agent in self.agents))
+                offers = await asyncio.gather(
+                    *(self._offer(session_id, agent) for agent in self.agents)
+                )
                 ready = [offer for offer in offers if offer is not None]
                 tools = words.tools(ready) if ready else ()
             if not tools:
@@ -162,10 +167,10 @@ class HandoverTools:
             return None
         return ChatTools(self, session_id, agent, tools)
 
-    async def _offer(self, agent: AgentProvider) -> words.AgentOffer | None:
+    async def _offer(self, session_id: str, agent: AgentProvider) -> words.AgentOffer | None:
         try:
             async with asyncio.timeout(REFRESH_S):
-                facts = await self.agents[agent](False)
+                facts = await self.agents[agent](session_id, False)
         except TimeoutError:
             return None
         if not facts.ready:
@@ -323,7 +328,7 @@ class ChatTools:
 
     async def _ready(self, agent: AgentProvider) -> AgentFacts:
         check = self._app.agents.get(agent)
-        facts = AgentFacts() if check is None else await check(True)
+        facts = AgentFacts() if check is None else await check(self._session_id, True)
         if not facts.ready:
             raise _Refused("agent_not_ready")
         if facts.limited:

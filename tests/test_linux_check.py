@@ -481,20 +481,37 @@ def test_remove_container_runs_in_its_own_process_group(monkeypatch: pytest.Monk
     ]
 
 
-def test_remove_container_ignores_sigint_while_running_and_restores_it(
+def _console_key_handlers() -> list[object]:
+    keys = [signal.SIGINT]
+    if sys.platform == "win32":
+        keys.append(signal.SIGBREAK)
+    return [signal.getsignal(key) for key in keys]
+
+
+def test_remove_container_ignores_the_console_keys_while_running_and_restores_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[object] = []
 
     def run(cmd: list[str], **options: Any) -> linux_check.subprocess.CompletedProcess[bytes]:
-        seen.append(signal.getsignal(signal.SIGINT))
+        seen.extend(_console_key_handlers())
         return linux_check.subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr(linux_check.subprocess, "run", run)
-    before = signal.getsignal(signal.SIGINT)
+    before = _console_key_handlers()
     linux_check._remove_container("some-name")
-    assert seen == [signal.SIG_IGN]
-    assert signal.getsignal(signal.SIGINT) == before
+    assert seen == [signal.SIG_IGN] * len(before)  # ignored for the whole duration of the call
+    assert _console_key_handlers() == before  # and restored afterwards
+
+
+def test_every_stop_signal_takes_the_path_that_removes_the_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    routed: dict[int, object] = {}
+    monkeypatch.setattr(linux_check.signal, "signal", routed.__setitem__)
+    linux_check._route_stop_signals()
+    closing = signal.SIGBREAK if sys.platform == "win32" else signal.SIGHUP
+    assert routed == dict.fromkeys((signal.SIGTERM, closing), signal.default_int_handler)
 
 
 def test_remove_container_retries_once_then_reports_the_container_name(
@@ -569,6 +586,14 @@ def test_another_run_is_not_active(answer: Any, monkeypatch: pytest.MonkeyPatch)
     assert linux_check._another_run_is_active() is False
 
 
+def test_ended_containers_are_listed_and_never_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = fake_run(monkeypatch, ps=(0, f"{NAME}\n".encode()))
+    assert linux_check._ended_containers() == [NAME]
+    assert [cmd[:5] for cmd, _ in calls] == [["docker", "ps", "-a", "--filter", "status=exited"]]
+    fake_run(monkeypatch, ps=1)
+    assert linux_check._ended_containers() == []
+
+
 def test_a_timeout_becomes_a_marker_failure_in_both_first_and_still(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -613,6 +638,7 @@ def _patch_flow(
     monkeypatch.setattr(linux_check, "docker_ready", lambda: "24.0.6")
     monkeypatch.setattr(linux_check, "fingerprint", lambda: FP)
     monkeypatch.setattr(linux_check, "_another_run_is_active", lambda: busy)
+    monkeypatch.setattr(linux_check, "_ended_containers", lambda: [])
     monkeypatch.setattr(linux_check, "_run_id", lambda: STAMP)
     monkeypatch.setattr(linux_check, "snapshot_tree", lambda: b"tree")
 
@@ -689,6 +715,55 @@ def test_a_known_failure_does_not_count_as_new(
     assert "new failures: none" in out
     assert "also failing on main, not counted: check nodeX" in out
     assert "flaky" not in out
+
+
+def test_a_leftover_container_is_named_with_the_command_that_removes_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): PASSED})
+    monkeypatch.setattr(linux_check, "_ended_containers", lambda: [NAME])
+    assert linux_check.main(["--suite", "check"]) == 0
+    assert f"docker rm -v {NAME}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("argv", "status", "compared"),
+    [([], b"", False), (["--head", "main"], b"", False), ([], b" M a.py\n", True)],
+    ids=["clean tree", "named commit", "changed tree"],
+)
+def test_a_head_that_is_its_own_base_counts_every_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    status: bytes,
+    compared: bool,
+) -> None:
+    both = linux_results.Failures(frozenset({"check nodeX"}), frozenset({"check nodeX"}))
+    recorded = _patch_flow(
+        monkeypatch,
+        tmp_path,
+        {("head", "check"): both, ("base", "check"): both},
+        status=status,
+    )
+    monkeypatch.setattr(sys.modules[__name__], "BASE_SHA", HEAD_SHA)
+    assert linux_check.main(["--suite", "check", *argv]) == (0 if compared else 1)
+    assert len(recorded["run_suite"]) == (2 if compared else 1)
+    out = capsys.readouterr().out
+    assert ("the head is its own base" in out) is not compared
+    assert ("failures, not compared with main: check nodeX" in out) is not compared
+
+
+def test_a_base_whose_pytest_ended_early_exits_two_and_is_not_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = linux_results.Failures(frozenset({"check nodeX"}), frozenset({"check nodeX"}))
+    marker = "check python: pytest did not end with test failures"
+    ended = linux_results.Failures(frozenset({marker, "check a"}), frozenset({marker, "check a"}))
+    _patch_flow(monkeypatch, tmp_path, {("head", "check"): head, ("base", "check"): ended})
+    assert linux_check.main(["--suite", "check"]) == 2
+    assert f"base check gave no result ({marker})" in capsys.readouterr().out
+    assert not (tmp_path / ".linux-check" / "base").exists()
 
 
 def test_a_new_failure_exits_one(
@@ -1154,7 +1229,7 @@ def test_only_with_a_green_head_exits_zero_and_writes_no_base_cache(
     assert not (tmp_path / ".linux-check" / "base").exists()
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
 def test_an_older_cache_is_a_miss_and_gets_rewritten(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

@@ -109,17 +109,6 @@ test("the session-tabs strip shrinks and scrolls inside the header row before th
   expect(tabs).toMatch(/overflow-x:\s*auto;/);
 });
 
-test("the selected tab, standing in as the title, reads in full while the row has room", () => {
-  const css = readCss(import.meta.url, "Conversation.css");
-  const rule = ruleIn(css, '.conversation-header .session-tab[data-active="true"]');
-  // Both selectors in the rule
-  expect(css).toMatch(
-    /\.conversation-header \.session-tab\[data-selected="true"\]\s*,\s*\.conversation-header \.session-tab\[data-active="true"\]/,
-  );
-  expect(rule).toMatch(/flex:\s*0 0 auto;/);
-  expect(rule).toMatch(/max-width:\s*min\(380px, 100%\);/);
-});
-
 test("Conversation.css no longer defines a participants rule", () => {
   expect(readCss(import.meta.url, "Conversation.css")).not.toMatch(/\.participants/);
 });

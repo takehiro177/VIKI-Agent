@@ -40,7 +40,7 @@ initialize request, so they hold in every permission mode a Bot runs in:
   others it answers only nothing or a refusal, and a check that fails, or runs past
   `GUARD_DEADLINE_S`, refuses.
 
-A worker chat (a chat VIKI started in a worktree it made, E3) runs three of these, from
+A worker chat (a chat VIKI started in a worktree it made) runs three of these, from
 `WriteFence.for_worker(roots)`'s `worker_hooks()`, `roots.cwd` being its worktree:
 
 - the fence hook with the worker rule: besides what it refuses in every session, a Write, Edit,
@@ -85,6 +85,7 @@ import contextlib
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -98,7 +99,7 @@ from claude_agent_sdk.types import HookEvent
 from viki_agent.app.settings import McpOff
 from viki_agent.drivers.codex.record import CODEX
 from viki_agent.drivers.roster import PROVIDER_HOMES
-from viki_agent.messaging.bot_taint import MCP_RESOURCE_TOOLS, taint_source
+from viki_agent.messaging.bot_taint import reads_mcp_resource, taint_source
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
 from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
 
@@ -109,7 +110,7 @@ WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 # The tools that may write a plan file in a Claude home's `plans` folder.
 PLAN_TOOLS = frozenset({"Write", "Edit", "MultiEdit"})
 TAINT_MATCHER = "WebFetch|WebSearch"
-MCP_MATCHER = "mcp__.*|ListMcpResourcesTool|ReadMcpResourceTool"
+MCP_MATCHER = "mcp__.*|.*McpResource.*"  # the second as `reads_mcp_resource`
 # Every tool: Claude Code runs a hook whose matcher is empty, `*` or `.*` for any tool name, and
 # the guard reads whichever tool carries a string `command` (Bash, PowerShell, Monitor, an MCP
 # shell, a tool not yet invented), so no name list can leave one out.
@@ -213,7 +214,8 @@ def _target(tool_input: Mapping[str, Any]) -> str | None:
 
 
 def _key(path: Path | str) -> str:
-    return os.path.realpath(path).casefold().rstrip("\\/")
+    # macOS finds a folder by either Unicode spelling of its name, so both have one key.
+    return unicodedata.normalize("NFC", os.path.realpath(path).casefold()).rstrip("\\/")
 
 
 def _within(path: str, root: Path) -> bool:
@@ -450,7 +452,7 @@ def _own_call(tool: object, tool_input: object, own: frozenset[str]) -> bool:
             and not parts[1].endswith("_")
             and not parts[2].startswith("_")
         )
-    if tool in MCP_RESOURCE_TOOLS and isinstance(tool_input, Mapping):
+    if reads_mcp_resource(tool) and isinstance(tool_input, Mapping):
         server = cast(Mapping[str, Any], tool_input).get("server")
         return isinstance(server, str) and server in own
     return False
@@ -478,7 +480,7 @@ def mcp_gate_reason(
         if not server or not sep or not rest:
             return MSG_MCP_FAILED
         return MSG_MCP_ALL if off.all else None
-    if tool not in MCP_RESOURCE_TOOLS:
+    if not reads_mcp_resource(tool):
         return None
     if not isinstance(tool_input, Mapping):
         return MSG_MCP_FAILED
@@ -531,6 +533,8 @@ class WriteFence:
         self._own = own
         self._card_run = card_run
         self._seen: set[str] = set()
+        self._stored: set[str] = set()  # those of `_seen` the store holds
+        self._storing: set[str] = set()  # those on their way to it
         self._card_run_seen = False
         self._worker = False
 
@@ -584,10 +588,12 @@ class WriteFence:
         return await run_sync(self._mcp_off)
 
     def _hold(self, source: str) -> bool:
-        if source in self._seen:
-            return False
+        """Mark the session in this process and say whether the source still has to be stored."""
         # Held here first, so a write later in this process is fenced even if storing fails.
         self._seen.add(source)
+        if source in self._stored or source in self._storing:
+            return False
+        self._storing.add(source)
         return True
 
     async def _store(self, source: str) -> None:
@@ -595,6 +601,17 @@ class WriteFence:
             await run_sync(self._mark, source)
         except Exception as error:
             log.warning("Bot taint was not stored: %s", type(error).__name__)
+            return  # the next call of this source tries again
+        finally:
+            self._storing.discard(source)
+        if source in self._seen:  # not cleared meanwhile
+            self._stored.add(source)
+
+    def forget_taint(self) -> None:
+        """The owner cleared the session's mark: the next outside read is marked anew."""
+        self._seen.clear()
+        self._stored.clear()
+        self._storing.clear()
 
     async def _record(self, source: str | None) -> None:
         if source is not None and self._hold(source):

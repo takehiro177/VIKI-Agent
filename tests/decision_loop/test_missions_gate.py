@@ -308,7 +308,7 @@ async def test_a_second_look_checks_the_notes_tags_at_start(
     write(root / NOTE, "An ordinary note.\n")
     write(root / inline, "A note.\n\n#private\n")
     write(root / tagged, '---\ntags: ["Private/plans"]\n---\nA plan.\n')
-    write(root / unknown, "---\ntags: [c++]\n---\nA note.\n")
+    write(root / unknown, "---\ntags: [a, [b]]\n---\nA note.\n")
     reader = service(root)
     reads = spy_reads(reader, monkeypatch)
     rig = Rig(store, {"decision.never_send": '["#private", "held/"]'}, reader=reader)

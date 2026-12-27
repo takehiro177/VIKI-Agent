@@ -23,7 +23,8 @@ in the background, kept until it is done (a failure then is logged by its type),
 gives it up to `before_end_s` more before cancelling it. Other runs and sessions never reach the
 hook. Once the end of a task, check or fix run is written, its run id is handed to
 `after_end(run_id)` (the server retries a card release that was refused while the card was
-busy), awaited outside the lock; a hook that raises is logged by its type.
+busy), awaited outside the lock; a hook that raises is logged by its type. When `before_end` timed
+out, the id is handed over once more after that call is done.
 
 The first `turn.started` of a session fold that has held no run, with no routine binding
 waiting, looks up that session's run in the store (a session's fold is dropped at its close, and
@@ -426,11 +427,16 @@ class CardRunWatch:
                         self._stop_timer(run)
                         entry.run = None
             self._forget(session_id, entry)
-        if ended and self._after_end is not None and not self._closed:
-            try:
-                await self._after_end(run.run_id)
-            except Exception as error:
-                log.warning("card run end not handed on: %s", type(error).__name__)
+        if ended:
+            await self._hand_on(run.run_id)
+
+    async def _hand_on(self, run_id: str) -> None:
+        if self._after_end is None or self._closed:
+            return
+        try:
+            await self._after_end(run_id)
+        except Exception as error:
+            log.warning("card run end not handed on: %s", type(error).__name__)
 
     async def _close_first(self, session_id: str, run: _Run) -> None:
         """Hand a card session that has not closed to `before_end` before its run's end is
@@ -469,6 +475,13 @@ class CardRunWatch:
         done, _left = await asyncio.wait({closing}, timeout=self._before_end_s)
         if not done:
             log.warning("card session not closed before its run ended: TimeoutError")
+            # The end is handed on while the session still lives, so its release is refused as
+            # busy. Handed on again once the close is through, it can go.
+            closing.add_done_callback(lambda _done: self._handed_late(run.run_id))
+
+    def _handed_late(self, run_id: str) -> None:
+        if not self._closed:
+            self._keep(asyncio.get_running_loop().create_task(self._hand_on(run_id)))
 
     def _hook_done(self, closing: asyncio.Future[None]) -> None:
         self._closings.discard(closing)

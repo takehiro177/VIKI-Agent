@@ -7,18 +7,13 @@ import {
 } from "../../clients/conversations/contextApi";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
 import { ContextMeter } from "./ContextMeter";
+import { localClock } from "./localClock";
 
 afterEach(cleanup);
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const OTHER_SESSION = "22222222-2222-4222-8222-222222222222";
 const OBSERVED_MS = 1_770_000_000_000;
-
-function expectedTime(ms: number): string {
-  const at = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-}
 
 function reportFixture(overrides: Partial<ContextReport> = {}): ContextReport {
   return {
@@ -178,7 +173,9 @@ test("the loaded panel shows the bar, the totals, auto-compact and the top used 
   within(dialog).getByText("127,700 of 200,000 tokens");
   within(dialog).getByText("Auto-compact at 180,000 tokens");
   within(dialog).getByText("Messages 120,000 · System prompt 4,200 · Skills 1,000");
-  within(dialog).getByText(`Reported by Claude Code at ${expectedTime(OBSERVED_MS)}`);
+  within(dialog).getByText(
+    `Reported by Claude Code at ${localClock(new Date(OBSERVED_MS).toISOString())}`,
+  );
 });
 
 test("auto-compact reads as not reported, not off, when auto_compact itself is missing", async () => {
@@ -510,6 +507,19 @@ test("in a wide window the popover sits under the ring's right edge, 8px above i
   renderWithBox(ringBox(900, 700));
   openToggle(1);
   expect(popoverStyle()).toEqual({ right: "300px", bottom: "108px" });
+});
+
+test("at another text size the offsets are the window's, divided by the page's zoom", () => {
+  window.innerWidth = 1440;
+  window.innerHeight = 900;
+  document.documentElement.style.setProperty("--font-scale", "1.5");
+  try {
+    renderWithBox(ringBox(690, 795));
+    openToggle(1);
+    expect(popoverStyle()).toEqual({ right: "500px", bottom: "78px" });
+  } finally {
+    document.documentElement.style.removeProperty("--font-scale");
+  }
 });
 
 test("a ring near the left edge of a narrow window keeps the popover's left edge on screen", () => {

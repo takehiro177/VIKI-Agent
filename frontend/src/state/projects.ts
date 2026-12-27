@@ -5,17 +5,22 @@
  *
  * Store rules:
  * - The first snapshot is {status: "idle", pending: [], decisions: empty}. `start(ids)` reads the
- *   roots and worktrees (`refreshRoots`) and each listed project's cleanup plan at once, then reads
+ *   roots and worktrees (`refreshRoots`) and each listed project's cleanup plan, then reads
  *   the roots again `intervalMs` after each read settles (the timer is re-armed, never an interval),
  *   until `stop()`. The plan is read only on `start` and `refresh`: it runs `gh` and a
  *   fetch per row, so the timer never asks for it.
+ * - At most `PLAN_SLOTS` plans are read at once: a plan is slow and the server refuses one too many.
+ *   The others wait; `stop()` drops them, and a `refresh` drops one whose project it no longer lists.
+ * - A health read newer than a plan overrules its `merged` verdict (`overruled`).
  * - `status` is "loading" only for the first read; a failed roots read sets "error" and keeps the
  *   rows already held by `sessionRoots`; the next success clears it.
  * - One roots read in flight. `refresh()` asked while one runs is folded into a single read after
  *   it; asked while stopped it does nothing. The newest plan read of a project wins.
  * - A failed plan read marks that project "failed" and keeps the decisions it knew.
  * - `stop()` aborts the reads, drops a queued refresh and clears the timer. A creation belongs to
- *   no view: it runs to its end after `stop()`.
+ *   no view: it runs to its end after `stop()`. A create whose answer never came reads the list:
+ *   a listed worktree of its name means it was made (while the server still makes it, the row
+ *   waits for a later roots read).
  *
  * Git health (only with a `sync` api):
  * - One read per project (`sync.health`), never per row. `start` and `refresh` read each listed
@@ -58,6 +63,7 @@ import {
   type DecisionJson,
   type RootsApi,
   RootsApiError,
+  type SessionRootJson,
   type WorktreeJson,
   type WorktreeOrigin,
 } from "../clients/code/rootsApi";
@@ -84,6 +90,7 @@ import {
   workTreeOf,
 } from "./sessionRoots";
 import { type GitFacts, isMerged, type ProjectFacts, type Stage, stage, stageRank } from "./stage";
+import { fileDay } from "./vaultOverviewStats";
 
 /** What one chat is doing, reduced from `chatState`: a card waits, a reply runs, or neither. */
 export type ChatActivity = "needs" | "working" | "idle";
@@ -102,6 +109,9 @@ export interface NewWorktreeForm {
   base?: string;
   purpose?: string;
   firstMessage?: string;
+  /** Also in: every project of the start, the chosen one first. A refusal can leave one row of the
+   * group, and the form is opened again with all of them. */
+  projects?: readonly string[];
 }
 
 /** A creation that has not ended well or not ended yet; the form stays for Retry. */
@@ -228,12 +238,21 @@ export interface ProjectsStore {
     targets: readonly CreateTarget[],
     form: NewWorktreeForm,
     start: StartSession,
+    /** The worktrees were made although the start's answer was lost, so no chat opened. */
+    onUnopened?: () => void,
   ): Promise<WorktreeJson[] | null>;
   /** Sends a failed row's form again, a whole Also in start for one of its rows (null, the app
    * opens the chat); null for a row that is not failed. `useLast` after an offline fetch creates
    * from the last fetched oid and fetches nothing; without that oid it is a plain retry. */
-  retry(pendingId: string, options?: { useLast?: boolean }): Promise<WorktreeJson | null>;
+  retry(pendingId: string, options?: RetryOptions): Promise<WorktreeJson | null>;
   dismiss(pendingId: string): void;
+}
+
+export interface RetryOptions {
+  /** Start from the last fetched oid. */
+  useLast?: boolean;
+  /** The project as it is now: its trust can have changed since the refused attempt. */
+  targetOf?: (workspaceId: string) => CreateTarget | null;
 }
 
 /** Fetch refusals after which a create still starts from the current checkout. */
@@ -246,6 +265,11 @@ const FETCH_SKIPPED: ReadonlySet<string> = new Set([
 
 /** Codes a project's pull request read answers with that describe the project, not a failed read. */
 const PULL_ANSWERS: ReadonlySet<string> = new Set(["gh_missing", "gh_signed_out", "not_github"]);
+
+/** Cleanup plans read at once: the server's plan limiter is this wide. */
+const PLAN_SLOTS = 2;
+/** Longer than the server gives one worktree of an Also in start. */
+const TREE_TIME_MS = 5 * 60_000;
 
 export const windowTimers: ProjectsTimers = {
   set: (callback, ms) => window.setTimeout(callback, ms),
@@ -281,7 +305,22 @@ export function createProjectsStore(
   let counter = 0;
   let acrossCounter = 0;
   const generations = new Map<string, number>();
+  let planQueue: string[] = [];
+  let planning = 0;
+  /** By worktree id: the head its `merged` verdict was given at, as far as health knows it. */
+  const judgedHeads = new Map<string, string>();
+  /** Creates whose answer never came, by pending id, waiting for a read to say what became of them. */
+  const unanswered = new Map<
+    string,
+    { entry: PendingCreation; since: number; resolve: (made: WorktreeJson | null) => void }
+  >();
+  /** The same for Also in starts, by group: the session whose root the server records last. */
+  const unansweredTasks = new Map<
+    string,
+    { sessionId: string; since: number; resolve: (made: WorktreeJson[] | null) => void }
+  >();
   const healthReads = new Map<string, AbortController>();
+  const gitReads = new WeakSet<AbortController>(); // health reads that follow an app git action
   const healthStarted = new Map<string, number>();
   const pullQueue: string[] = [];
   let pullRunning: { id: string; read: AbortController } | null = null;
@@ -290,7 +329,12 @@ export function createProjectsStore(
   let storageQueued = false;
   const across = new Map<
     string,
-    { targets: readonly CreateTarget[]; form: NewWorktreeForm; start: StartSession }
+    {
+      targets: readonly CreateTarget[];
+      form: NewWorktreeForm;
+      start: StartSession;
+      onUnopened: (() => void) | undefined;
+    }
   >();
 
   function commit(patch: Partial<ProjectsSnapshot>): void {
@@ -312,6 +356,8 @@ export function createProjectsStore(
       await refreshRoots(api, mine.signal);
       if (mine.signal.aborted) return;
       commit({ status: "ready" });
+      void settleUnanswered();
+      void settleTasks();
     } catch {
       if (mine.signal.aborted) return;
       commit({ status: "error" });
@@ -332,36 +378,93 @@ export function createProjectsStore(
     commit({ decisions: new Map(snapshot.decisions).set(projectId, read) });
   }
 
-  function readPlans(projectIds: readonly string[]): void {
+  function healthRowOf(read: HealthRead | undefined, worktreeId: string) {
+    const row = read?.byWorktree.get(worktreeId);
+    return row === undefined || "error" in row ? null : row;
+  }
+
+  /** `plan` without the `merged` verdicts a good health read contradicts: new changes, a conflict,
+   * a running operation or another head than the one judged. */
+  function overruled(plan: DecisionRead, health: HealthRead): DecisionRead {
+    if (health.status !== "ok") return plan;
+    const byWorktree = new Map(plan.byWorktree);
+    for (const [id, decision] of plan.byWorktree) {
+      const row = healthRowOf(health, id);
+      if (decision.reason !== "merged" || !row) continue;
+      const judged = judgedHeads.get(id) ?? row.head_oid;
+      judgedHeads.set(id, judged);
+      if (row.changes > 0 || row.conflicts > 0 || row.operation !== null || judged !== row.head_oid)
+        byWorktree.delete(id);
+    }
+    return { ...plan, byWorktree };
+  }
+
+  function readPlan(projectId: string, signal: AbortSignal): Promise<void> {
+    const generation = (generations.get(projectId) ?? 0) + 1;
+    generations.set(projectId, generation);
+    const current = () => generations.get(projectId) === generation && !signal.aborted;
+    const before = snapshot.health?.get(projectId);
+    return api.cleanup(projectId, signal).then(
+      (rows) => {
+        if (!current()) return;
+        const health = snapshot.health?.get(projectId);
+        for (const { worktree_id: id } of rows) {
+          const head = healthRowOf(before, id)?.head_oid;
+          if (head === undefined) judgedHeads.delete(id);
+          else judgedHeads.set(id, head);
+        }
+        const read: DecisionRead = {
+          status: "ok",
+          byWorktree: new Map(rows.map((row) => [row.worktree_id, row])),
+        };
+        // Health read while the plan ran may already be newer than its verdicts.
+        setDecisions(projectId, health && health !== before ? overruled(read, health) : read);
+      },
+      () => {
+        if (current())
+          setDecisions(projectId, {
+            status: "failed",
+            byWorktree: snapshot.decisions.get(projectId)?.byWorktree ?? new Map(),
+          });
+      },
+    );
+  }
+
+  function pumpPlans(): void {
     const signal = session?.signal;
-    for (const projectId of projectIds) {
-      const generation = (generations.get(projectId) ?? 0) + 1;
-      generations.set(projectId, generation);
-      const current = () => generations.get(projectId) === generation && !signal?.aborted;
-      api.cleanup(projectId, signal).then(
-        (rows) => {
-          if (current())
-            setDecisions(projectId, {
-              status: "ok",
-              byWorktree: new Map(rows.map((row) => [row.worktree_id, row])),
-            });
-        },
-        () => {
-          if (current())
-            setDecisions(projectId, {
-              status: "failed",
-              byWorktree: snapshot.decisions.get(projectId)?.byWorktree ?? new Map(),
-            });
-        },
-      );
+    if (!signal) return;
+    while (planning < PLAN_SLOTS) {
+      const projectId = planQueue.shift();
+      if (projectId === undefined) return;
+      planning += 1;
+      void readPlan(projectId, signal).finally(() => {
+        // `stop` has already counted an aborted read out.
+        if (signal.aborted) return;
+        planning -= 1;
+        pumpPlans();
+      });
     }
   }
 
-  function setHealth(projectId: string, read: HealthRead): void {
-    commit({ health: new Map(snapshot.health).set(projectId, read) });
+  function readPlans(projectIds: readonly string[]): void {
+    const listed = new Set(projectIds);
+    planQueue = planQueue.filter((id) => listed.has(id));
+    for (const id of listed) if (!planQueue.includes(id)) planQueue.push(id);
+    pumpPlans();
   }
 
-  function readHealth(projectIds: readonly string[], force: boolean): void {
+  function setHealth(projectId: string, read: HealthRead): void {
+    const health = new Map(snapshot.health).set(projectId, read);
+    const plan = snapshot.decisions.get(projectId);
+    commit({
+      health,
+      ...(plan
+        ? { decisions: new Map(snapshot.decisions).set(projectId, overruled(plan, read)) }
+        : {}),
+    });
+  }
+
+  function readHealth(projectIds: readonly string[], force: boolean, afterGit = false): void {
     if (!sync) return;
     for (const projectId of projectIds) {
       const running = healthReads.get(projectId);
@@ -373,6 +476,7 @@ export function createProjectsStore(
       running?.abort();
       const mine = new AbortController();
       healthReads.set(projectId, mine);
+      if (afterGit) gitReads.add(mine);
       healthStarted.set(projectId, at);
       const current = () => healthReads.get(projectId) === mine && !mine.signal.aborted;
       sync.health(projectId, null, mine.signal).then(
@@ -567,18 +671,124 @@ export function createProjectsStore(
       ...(base ? { base } : {}),
       ...(form.purpose ? { purpose: form.purpose } : {}),
     };
+    const since = now();
     try {
-      const made = await api.create(target.workspaceId, body);
-      noteWorktree(made);
-      commit({ pending: snapshot.pending.filter((row) => row.id !== entry.id) });
-      return made;
+      return finishCreate(entry.id, await api.create(target.workspaceId, body));
     } catch (error) {
-      patchPending(entry.id, {
-        phase: "failed",
-        error: error instanceof RootsApiError ? error.code : "unavailable",
-      });
+      const code = error instanceof RootsApiError ? error.code : "unavailable";
+      // No answer: the worktree may be made all the same.
+      if (code === "unavailable") {
+        return new Promise((resolve) => {
+          unanswered.set(entry.id, { entry, since, resolve });
+          void settleUnanswered();
+        });
+      }
+      patchPending(entry.id, { phase: "failed", error: code });
       return null;
     }
+  }
+
+  function finishCreate(pendingId: string, made: WorktreeJson): WorktreeJson {
+    noteWorktree(made);
+    commit({ pending: snapshot.pending.filter((row) => row.id !== pendingId) });
+    return made;
+  }
+
+  /** Ends each unanswered create the list can decide: made, or failed when no worktree of its
+   * name appeared. One the server is still making, or an unreadable list, keeps waiting. */
+  async function settleUnanswered(): Promise<void> {
+    if (unanswered.size === 0) return;
+    const asked = [...unanswered]; // the list says nothing of a create that joins while it is read
+    let listed: readonly WorktreeJson[];
+    try {
+      listed = (await api.worktrees()).worktrees;
+    } catch {
+      return;
+    }
+    for (const [id, waiting] of asked) {
+      if (unanswered.get(id) !== waiting) continue; // settled, or tried again since
+      const { entry, since, resolve } = waiting;
+      // An older tree of that name is not this create's; the second allows for clock grain.
+      const found = listed.find(
+        (tree) =>
+          tree.workspace_id === entry.workspaceId &&
+          tree.name === entry.form.name &&
+          Date.parse(tree.created_at) >= since - 1000,
+      );
+      if (found?.state === "creating") {
+        noteWorktree(found);
+        continue;
+      }
+      unanswered.delete(id);
+      if (found?.state === "ready") resolve(finishCreate(id, found));
+      else {
+        patchPending(id, { phase: "failed", error: "unavailable" });
+        resolve(null);
+      }
+    }
+  }
+
+  /** The same for each unanswered Also in start: made once the server lists its root. The server
+   * makes the trees one by one and records the root last, so between two of them none reads
+   * `creating`: a tree this start made keeps it waiting, for as long as one tree may take. */
+  async function settleTasks(): Promise<void> {
+    if (unansweredTasks.size === 0) return;
+    const asked = [...unansweredTasks];
+    let roots: readonly SessionRootJson[];
+    let listed: readonly WorktreeJson[];
+    try {
+      const answers = await Promise.all([api.roots(), api.worktrees()]);
+      roots = answers[0].roots;
+      listed = answers[1].worktrees;
+    } catch {
+      return;
+    }
+    for (const [group, waiting] of asked) {
+      const spec = across.get(group);
+      if (!spec || unansweredTasks.get(group) !== waiting) continue;
+      const { sessionId, since, resolve } = waiting;
+      const root = roots.find((row) => row.session_id === sessionId);
+      const making = listed.some((tree) => {
+        const created = Date.parse(tree.created_at);
+        return (
+          tree.name === spec.form.name &&
+          spec.targets.some((target) => target.workspaceId === tree.workspace_id) &&
+          (tree.state === "creating" ||
+            (!root && created >= since - 1000 && now() - created < TREE_TIME_MS))
+        );
+      });
+      if (making) continue;
+      unansweredTasks.delete(group);
+      const ids = root ? [root.worktree_id, ...(root.additional_worktree_ids ?? [])] : [];
+      const made = listed.filter((tree) => ids.includes(tree.worktree_id));
+      if (root && made.length === ids.length) {
+        noteRoot(root);
+        resolve(finishAcross(group, made));
+        spec.onUnopened?.();
+      } else resolve(failAcross(group, new RootsApiError("unavailable")));
+    }
+  }
+
+  function finishAcross(group: string, made: WorktreeJson[]): WorktreeJson[] {
+    for (const worktree of made) noteWorktree(worktree);
+    commit({ pending: snapshot.pending.filter((row) => row.group !== group) });
+    across.delete(group);
+    return made;
+  }
+
+  function failAcross(group: string, refusal: RootsApiError): null {
+    const named = refusal.workspaceId ?? null;
+    const only =
+      named !== null &&
+      across.get(group)?.targets.some((target) => target.workspaceId === named) === true;
+    commit({
+      pending: snapshot.pending
+        .filter((row) => row.group !== group || !only || row.workspaceId === named)
+        .map((row) =>
+          row.group === group ? { ...row, phase: "failed", error: refusal.code } : row,
+        ),
+    });
+    return null;
   }
 
   function setUpAcross(group: string): void {
@@ -604,11 +814,13 @@ export function createProjectsStore(
     const spec = across.get(group);
     if (!spec) return null;
     const { targets, form, start } = spec;
-    const held: { made: WorktreeJson[] | null } = { made: null };
+    const held: { made: WorktreeJson[] | null; asked: string | null } = { made: null, asked: null };
+    const since = now();
     let refusal: RootsApiError | null;
     try {
       refusal = await start(async (sessionId) => {
         if (!api.startTask) throw new RootsApiError("unavailable");
+        held.asked = sessionId;
         const answer = await api.startTask({
           session_id: sessionId,
           name: form.name,
@@ -620,26 +832,22 @@ export function createProjectsStore(
           })),
         });
         noteRoot(answer.root);
-        for (const worktree of answer.worktrees) noteWorktree(worktree);
         held.made = answer.worktrees;
       });
     } catch {
       refusal = new RootsApiError("unavailable");
     }
-    if (!refusal && held.made) {
-      commit({ pending: snapshot.pending.filter((row) => row.group !== group) });
-      across.delete(group);
-      return held.made;
-    }
+    if (!refusal && held.made) return finishAcross(group, held.made);
     const code = refusal?.code ?? "unavailable";
-    const named = refusal?.workspaceId ?? null;
-    const only = named !== null && targets.some((target) => target.workspaceId === named);
-    commit({
-      pending: snapshot.pending
-        .filter((row) => row.group !== group || !only || row.workspaceId === named)
-        .map((row) => (row.group === group ? { ...row, phase: "failed", error: code } : row)),
-    });
-    return null;
+    const sessionId = held.asked;
+    // No answer: the worktrees may be made all the same.
+    if (code === "unavailable" && sessionId !== null && held.made === null) {
+      return new Promise((resolve) => {
+        unansweredTasks.set(group, { sessionId, since, resolve });
+        void settleTasks();
+      });
+    }
+    return failAcross(group, refusal ?? new RootsApiError("unavailable"));
   }
 
   return {
@@ -666,12 +874,18 @@ export function createProjectsStore(
       request = null;
       session?.abort();
       session = null;
-      for (const read of healthReads.values()) read.abort();
+      planQueue = [];
+      planning = 0;
+      for (const [projectId, read] of healthReads) {
+        // The Work tab shows the same counts, and nothing asks again for a git action's new ones.
+        if (gitReads.has(read)) continue;
+        read.abort();
+        healthReads.delete(projectId);
+      }
       pullRunning?.read.abort();
       pullQueue.length = 0;
       storageRunning?.abort();
       storageQueued = false;
-      healthReads.clear();
       healthStarted.clear();
       disarm();
       if (snapshot.status === "loading") commit({ status: "idle" });
@@ -686,7 +900,7 @@ export function createProjectsStore(
       else void poll();
     },
     gitChanged(workspaceId) {
-      readHealth([workspaceId], true);
+      readHealth([workspaceId], true, true);
     },
     prChanged(workspaceId) {
       readPulls([workspaceId]);
@@ -711,17 +925,20 @@ export function createProjectsStore(
       commit({ pending: [...snapshot.pending, entry] });
       return run(entry);
     },
-    async createAcross(targets, form, start) {
+    async createAcross(targets, form, start, onUnopened) {
       acrossCounter += 1;
       const group = `across-${acrossCounter}`;
-      across.set(group, { targets, form, start });
+      across.set(group, { targets, form, start, onUnopened });
       setUpAcross(group);
       return runAcross(group);
     },
     async retry(pendingId, options) {
       const entry = snapshot.pending.find((row) => row.id === pendingId);
       if (entry?.phase !== "failed") return null;
+      const now = (target: CreateTarget) => options?.targetOf?.(target.workspaceId) ?? target;
       if (entry.group) {
+        const spec = across.get(entry.group);
+        if (spec) across.set(entry.group, { ...spec, targets: spec.targets.map(now) });
         setUpAcross(entry.group);
         await runAcross(entry.group);
         return null;
@@ -730,6 +947,7 @@ export function createProjectsStore(
       const startOid = options?.useLast ? (lastFetch?.oid ?? null) : null;
       const next: PendingCreation = {
         ...rest,
+        target: now(entry.target),
         phase: "setting_up",
         step: startOid === null && fetchesFirst(entry.form) ? "fetch" : "create",
         error: null,
@@ -776,6 +994,15 @@ export interface ProjectRow {
   fetch?: PendingCreation["fetch"];
 }
 
+/** Why a project is protected: `matched` a protected folder when it was added, or `chosen` by its
+ * user. Only a matched one can leave the list (the server's rule). */
+export type Protection = "matched" | "chosen";
+
+export function protectionOf(folder: WorkspaceJson): Protection | undefined {
+  if (folder.policy !== "protected") return undefined;
+  return folder.kind === "code" && folder.identity.inherits_from !== null ? "matched" : "chosen";
+}
+
 export interface ProjectGroup {
   workspaceId: string;
   name: string;
@@ -783,6 +1010,8 @@ export interface ProjectGroup {
   /** The project's folder is gone. */
   gone: boolean;
   trusted: boolean;
+  /** Set for a protected project, which can't be trusted. */
+  protection?: Protection | undefined;
   /** Whether Merged and Missing were read: "unread" before the first plan answer. */
   mergedCheck: "ok" | "failed" | "unread";
   mainChats: ChatFacts;
@@ -812,15 +1041,26 @@ export interface ProjectRowsInput {
   activeWorkspaceId?: string | null;
 }
 
-function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFacts {
-  const behind = row.base_behind ?? 0;
+/** The base's part of a row's facts. While the remote's copy is not here the server counts against
+ * the local branch, so the base goes by the local name. */
+function baseFacts(base: HealthBaseJson | null): Pick<GitFacts, "base" | "baseCopy"> {
+  if (base === null) return { base: "" };
+  if (base.remote === null) return { base: base.name, baseCopy: "local" };
+  if (base.oid !== null) return { base: base.name, baseCopy: "remote" };
+  return { base: base.name.slice(base.remote.length + 1), baseCopy: "unpushed" };
+}
+
+/** `committable` is false while a merge, rebase or the like is in progress or the change list was
+ * cut short; a fast-forward counts only for a local base the branch is not behind. */
+export function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFacts {
   const { remote } = row;
   return {
     changes: row.changes,
     committable: row.operation === null && !row.truncated,
     truncated: row.truncated,
     ahead: row.base_ahead ?? 0,
-    behind,
+    behind: row.base_behind ?? 0,
+    uncounted: row.base_ahead === null,
     conflicts: row.conflicts,
     operation: row.operation,
     upstream:
@@ -828,9 +1068,22 @@ function gitFactsOf(row: HealthWorktreeJson, base: HealthBaseJson | null): GitFa
         ? { ahead: remote.ahead, behind: remote.behind }
         : null,
     remote: remote.state === "ready",
-    fastForward: base !== null && base.remote === null && behind === 0,
-    base: base?.name ?? "",
+    fastForward: base !== null && base.remote === null && row.base_behind === 0,
+    ...baseFacts(base),
   };
+}
+
+/** "↑3 ↓1": the commits ahead of and behind the base, each only above zero; "↑? ↓?" when there was
+ * nothing to count against. */
+export function arrowWords(git: GitFacts): string {
+  if (git.uncounted) return t("projects.line.uncounted");
+  const behind = git.behind ?? 0;
+  return [
+    git.ahead > 0 ? tf("projects.line.ahead", { count: git.ahead }) : "",
+    behind > 0 ? tf("projects.line.behind", { count: behind }) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function chatFacts(
@@ -849,11 +1102,20 @@ function prFactsOfRow(
   read: PullRead,
   worktreeId: string,
   compareUrl: string | null,
+  headOid: string | null,
 ): NonNullable<ProjectFacts["pr"]> {
   if (read.refusal !== null) return prFactsOfRefusal(read.refusal, compareUrl);
   const row = read.byWorktree.get(worktreeId);
   if (row === undefined) return { read: "unread" };
-  return "error" in row ? prFactsOfRefusal(row.error, compareUrl) : prFacts(row);
+  if ("error" in row) return prFactsOfRefusal(row.error, compareUrl);
+  const facts = prFacts(row);
+  // Pull requests are read less often than Git: a commit made since is not in the merged one.
+  return headOid !== null &&
+    facts.read === "ok" &&
+    facts.pull?.state === "merged" &&
+    facts.pull.headOid !== headOid
+    ? { ...facts, pull: { ...facts.pull, headMatches: false } }
+    : facts;
 }
 
 /** `merged` is also true when the pull request is MERGED at the worktree's head. */
@@ -907,12 +1169,25 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
     .map((folder): ProjectGroup => {
       const id = folder.workspace_id;
       const trusted = folder.policy === "ordinary";
+      const protection = protectionOf(folder);
+      const isProtected = protection !== undefined;
       const plan = decisions.get(id);
       const read = health?.get(id);
       const pullRead = pulls?.get(id);
       const rows: ProjectRow[] = [];
       for (const wt of roots.worktrees) {
         if (wt.workspace_id !== id || wt.state === "removed" || wt.state === "removing") continue;
+        // The pending row already shows a worktree that is still being made or set up.
+        if (
+          (wt.state === "creating" || wt.state === "ready") &&
+          pending.some(
+            (entry) =>
+              entry.workspaceId === id &&
+              entry.phase === "setting_up" &&
+              entry.form.name === wt.name,
+          )
+        )
+          continue;
         const verdict = plan?.byWorktree.get(wt.worktree_id)?.reason;
         const listed = read?.byWorktree.get(wt.worktree_id);
         const good = read?.status === "ok" && listed && !("error" in listed) ? listed : null;
@@ -921,7 +1196,9 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
           read !== undefined &&
           (read.status === "failed" || (listed !== undefined && "error" in listed));
         const compareUrl = good?.remote.compare_url ?? null;
-        const pr = pullRead ? prFactsOfRow(pullRead, wt.worktree_id, compareUrl) : undefined;
+        const pr = pullRead
+          ? prFactsOfRow(pullRead, wt.worktree_id, compareUrl, good?.head_oid ?? null)
+          : undefined;
         const mine = chats
           .filter(
             (root) =>
@@ -957,6 +1234,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
             },
             withMerged({
               trusted,
+              protected: isProtected,
               phase: wt.state === "creating" ? "setting_up" : "made",
               missing: verdict === "missing",
               merged: verdict === "merged",
@@ -965,6 +1243,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               bot: wt.bot_copy !== undefined,
               // A Bot copy made for a Kanban card: it carries the card link too.
               card: wt.bot_copy !== undefined && wt.card != null,
+              adopted: wt.origin === "adopted",
               pr,
               branch: wt.branch,
               title: wt.purpose || (wt.name ?? wt.branch),
@@ -990,6 +1269,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
             },
             {
               trusted,
+              protected: isProtected,
               phase: entry.phase,
               missing: false,
               merged: false,
@@ -1013,6 +1293,7 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
         root: folder.root,
         gone: !folder.root_available,
         trusted,
+        protection,
         mergedCheck: plan ? (plan.status === "ok" ? "ok" : "failed") : "unread",
         mainChats: chatFacts(main, activity),
         base: read?.base?.name ?? null,
@@ -1127,6 +1408,6 @@ export function createRefusalText(code: string | null): string {
 /** Why cleanup kept a worktree, in the cleanup list's words. */
 export function keptReasonText(decision: DecisionJson): string {
   return tf(`worktrees.reason.${decision.reason}`, {
-    date: decision.eligible_at?.slice(0, 10) ?? "",
+    date: decision.eligible_at ? (fileDay(Date.parse(decision.eligible_at) / 1000) ?? "") : "",
   });
 }

@@ -23,6 +23,7 @@ from viki_agent.automation.kanban import (
     card_refusal,
     code_card,
     read_kanban,
+    shown_cards,
     waiting_cards,
     work_card,
 )
@@ -150,13 +151,40 @@ def test_a_match_beside_an_unreadable_note_is_waiting(tmp_path: Path) -> None:
     assert waiting(tmp_path) == ("kanban/b.md",)
 
 
-def test_a_partial_scan_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write(tmp_path / "kanban" / "a.md", card())
-    reader = service(tmp_path)
+def cut_the_vault_listing(reader: VaultService, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As a vault over the listing's limits: cut before it reached `kanban/`."""
     original = reader.scan
     monkeypatch.setattr(
-        reader, "scan", lambda wid: dataclasses.replace(original(wid), partial=True)
+        reader, "scan", lambda wid: dataclasses.replace(original(wid), entries=(), partial=True)
     )
+
+
+def cut_the_folder_listing(reader: VaultService, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = reader.scan_folder
+    monkeypatch.setattr(
+        reader,
+        "scan_folder",
+        lambda wid, folder: dataclasses.replace(original(wid, folder), partial=True),
+    )
+
+
+def test_a_cut_vault_listing_still_finds_the_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path / "kanban" / "a.md", card())
+    reader = service(tmp_path)
+    cut_the_vault_listing(reader, monkeypatch)
+    assert waiting_cards(reader, WID, SEAT) == ("kanban/a.md",)
+    assert card_refusal(reader, WID, "kanban/a.md", PROJECT) is None
+    read = read_kanban(reader, WID, reader.scan(WID))
+    assert ([one.ref for one in read.cards], read.complete) == (["kanban/a.md"], True)
+
+
+def test_a_cut_kanban_listing_is_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(tmp_path / "kanban" / "a.md", card())
+    reader = service(tmp_path)
+    cut_the_vault_listing(reader, monkeypatch)
+    cut_the_folder_listing(reader, monkeypatch)
     assert waiting_cards(reader, WID, SEAT) is None
 
 
@@ -236,6 +264,12 @@ def test_a_small_kanban_is_one_call(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert reads == []
 
 
+def test_shown_cards_lists_only_the_notes_directly_in_kanban(tmp_path: Path) -> None:
+    for ref in ("kanban/One.md", "kanban/old/Two.md", "90-archive/kanban/Three.md"):
+        write(tmp_path / ref, card())
+    assert shown_cards(service(tmp_path), WID) == {"kanban/One.md"}
+
+
 def test_read_kanban_reads_every_batch_in_scan_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,10 +341,13 @@ def test_read_kanban_a_failed_batch_leaves_the_rest_unread(
     assert result.unread == tuple(f"kanban/n{n:03}.md" for n in range(32, 40))
 
 
-def test_read_kanban_a_partial_scan_is_incomplete(tmp_path: Path) -> None:
+def test_read_kanban_a_partial_scan_is_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     write(tmp_path / "kanban" / "a.md", card())
     reader = service(tmp_path)
     scan = dataclasses.replace(reader.scan(WID), partial=True)
+    cut_the_folder_listing(reader, monkeypatch)
     result = read_kanban(reader, WID, scan)
     assert result.complete is False
     assert [one.ref for one in result.cards] == ["kanban/a.md"]
@@ -386,6 +423,7 @@ def test_a_card_without_frontmatter_passes(tmp_path: Path) -> None:
         "[project/other, project/viki-agent]",
         "[Project/other]",
         "[project]",
+        "[project/]",
         '["#project/other"]',
     ],
 )
@@ -478,10 +516,8 @@ def test_a_partial_scan_without_the_card_is_vault_unavailable(
 ) -> None:
     write(tmp_path / "kanban" / "b.md", card())
     reader = service(tmp_path)
-    original = reader.scan
-    monkeypatch.setattr(
-        reader, "scan", lambda wid: dataclasses.replace(original(wid), partial=True)
-    )
+    cut_the_vault_listing(reader, monkeypatch)
+    cut_the_folder_listing(reader, monkeypatch)
     assert card_refusal(reader, WID, REF, PROJECT) == "vault_unavailable"
 
 
@@ -490,10 +526,8 @@ def test_a_partial_scan_that_lists_the_card_still_checks_it(
 ) -> None:
     write(tmp_path / REF, card(tags="[project/other]"))
     reader = service(tmp_path)
-    original = reader.scan
-    monkeypatch.setattr(
-        reader, "scan", lambda wid: dataclasses.replace(original(wid), partial=True)
-    )
+    cut_the_vault_listing(reader, monkeypatch)
+    cut_the_folder_listing(reader, monkeypatch)
     assert card_refusal(reader, WID, REF, PROJECT) == "card_other_project"
 
 
@@ -669,12 +703,17 @@ def test_a_card_without_a_status_is_not_a_code_card(tmp_path: Path) -> None:
     assert code(tmp_path) == "not_code_card"
 
 
+def test_a_bare_project_tag_makes_no_code_card(tmp_path: Path) -> None:
+    write(tmp_path / REF, card(tags="[project/]"))
+    assert code(tmp_path) == "not_code_card"
+
+
 def test_a_card_of_two_projects_is_refused(tmp_path: Path) -> None:
     write(tmp_path / REF, card(tags="[project/viki-agent, project/other]"))
     assert code(tmp_path) == "several_projects"
 
 
-@pytest.mark.parametrize("tag", ["project/missing", "project/", "project/Viki-Agent"])
+@pytest.mark.parametrize("tag", ["project/missing", "project/Viki-Agent"])
 def test_a_project_tag_naming_no_project_is_refused(tmp_path: Path, tag: str) -> None:
     write(tmp_path / REF, card(tags=f"[{tag}]"))
     assert code(tmp_path) == "unknown_project"
@@ -707,3 +746,8 @@ def test_work_card_keeps_project_refusals(tmp_path: Path) -> None:
     write(tmp_path / REF, card("working", "[project/viki-agent]"))
     assert work(tmp_path) == CodeCard(ref=REF, status="working", slug="viki-agent")
     assert work(tmp_path, "kanban/none.md") == "card_not_found"
+
+
+def test_a_bare_project_tag_names_no_project(tmp_path: Path) -> None:
+    write(tmp_path / REF, card(tags="[project/]"))
+    assert work(tmp_path) == PlainCard(ref=REF, status="todo")

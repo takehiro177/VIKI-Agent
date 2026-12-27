@@ -15,10 +15,17 @@ import {
 import { createShellStore, type ShellStore } from "../../state/shell";
 import { AppStore } from "../../state/store";
 import type { FakeShellApi } from "../../testShell";
-import { FAKE_WORKSPACE_ID, fakeShellApi, inspectionFixture } from "../../testShell";
+import {
+  FAKE_WORKSPACE_ID,
+  fakeShellApi,
+  inspectionFixture,
+  listingFixture,
+  workspaceFixture,
+} from "../../testShell";
 import { FolderPickerContext } from "../Onboarding/FolderPicker";
 import { CreateVaultForm } from "./CreateVaultForm";
 import { OpenVaultForm } from "./OpenVaultForm";
+import { VaultSwitchBlocked } from "./useVaultAction";
 
 let selectedFolder = "";
 function render(view: ReactElement) {
@@ -127,6 +134,55 @@ describe("the suggestion fills only untouched fields", () => {
     expect((screen.getByLabelText("Parent folder") as HTMLInputElement).value).toBe("E:\\Mine");
   });
 
+  it("Create right after more typing sends no folder guessed for the shorter name", async () => {
+    const api = fakeShellApi();
+    const create = vi.spyOn(api, "createVault");
+    render(
+      <CreateVaultForm
+        api={api}
+        store={makeStore(api)}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        onOpenExisting={vi.fn()}
+      />,
+    );
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Trip" } });
+    act(() => void vi.advanceTimersByTime(150));
+    await flush();
+    fireEvent.change(name, { target: { value: "Trip notes" } });
+    fireEvent.click(screen.getByText("Create"));
+    await flush();
+    expect(create.mock.calls[0]?.[1]).toMatchObject({ name: "Trip notes" });
+    expect(create.mock.calls[0]?.[1]).not.toHaveProperty("folder");
+  });
+
+  it.each(["left", "unsaved"] as const)(
+    "Open does not switch the vault once the page is %s",
+    async (change) => {
+      const api = fakeShellApi();
+      const answer = await api.openVault(crypto.randomUUID(), "D:\\Notes");
+      let opened: (value: typeof answer) => void = () => {};
+      api.openVault = () => new Promise((resolve) => (opened = resolve));
+      const select = vi.spyOn(api, "selectWorkspace");
+      const props = { api, store: makeStore(api), onBack: vi.fn(), onDone: vi.fn() };
+      const page = (blocked: boolean) => (
+        <VaultSwitchBlocked.Provider value={blocked}>
+          <OpenVaultForm {...props} onGoToWorkspaces={vi.fn()} renderInspection={() => null} />
+        </VaultSwitchBlocked.Provider>
+      );
+      const view = render(page(false));
+      await chooseFolder("D:\\Notes");
+      fireEvent.click(screen.getByText("Open"));
+      if (change === "left") view.unmount();
+      else view.rerender(page(true));
+      opened(answer);
+      await flush();
+      expect(select).not.toHaveBeenCalled();
+    },
+  );
+
   it("a failed suggestion leaves the fields exactly as the user left them", async () => {
     const api = fakeShellApi();
     const store = makeStore(api);
@@ -146,6 +202,43 @@ describe("the suggestion fills only untouched fields", () => {
     await flush();
     expect((screen.getByLabelText("Parent folder") as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText("Folder name") as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("Enter pressed before the suggestion answers", () => {
+  async function submitAtOnce(refusal: ShellApiError) {
+    const api = fakeShellApi();
+    api.fail("createVault", refusal);
+    render(
+      <CreateVaultForm
+        api={api}
+        store={makeStore(api)}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        onOpenExisting={vi.fn()}
+      />,
+    );
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Trip notes" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    act(() => void vi.advanceTimersByTime(150));
+    await flush();
+    return api;
+  }
+
+  it("leaves Retry the same attempt to replay", async () => {
+    const api = await submitAtOnce(new ShellApiError(0, "network_error"));
+    fireEvent.click(screen.getByText("Retry"));
+    await flush();
+    const calls = api.calls.filter((call) => call.method === "createVault");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.args[0]).toBe(calls[0]?.args[0]);
+  });
+
+  it("shows the folder a refusal is about", async () => {
+    await submitAtOnce(new ShellApiError(409, "destination_not_empty"));
+    expect((screen.getByLabelText("Folder name") as HTMLInputElement).value).toBe("Trip notes");
   });
 });
 
@@ -455,6 +548,29 @@ describe("every backend code is a field error with a retry", () => {
     fireEvent.click(screen.getByText("Create"));
     await flush();
     screen.getByText("Not a usable name (1–256 characters).");
+  });
+
+  it("Create: a refused folder name lands on the folder field with the folder's own limits", async () => {
+    const api = fakeShellApi();
+    const store = makeStore(api);
+    api.fail("createVault", new ShellApiError(400, "invalid_name", { extra: { field: "folder" } }));
+    render(
+      <CreateVaultForm
+        api={api}
+        store={store}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        onOpenExisting={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Notes" } });
+    fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "aux" } });
+    fireEvent.click(screen.getByText("Create"));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("Not a usable folder name: 1 to 64");
+    expect(screen.getByLabelText("Folder name").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("false");
   });
 });
 
@@ -1083,6 +1199,34 @@ describe("a failed select leaves the vault registered and says how to select it"
 });
 
 describe("Open: a vault select's 409 acknowledgement_required shows the checklist", () => {
+  it("names the policy the panel below has just set", async () => {
+    const api = fakeShellApi({ inspection: inspectionFixture() });
+    const store = makeStore(api);
+    api.fail(
+      "selectWorkspace",
+      new ShellApiError(409, "acknowledgement_required", { extra: { required: ["git_present"] } }),
+    );
+    render(
+      <OpenVaultForm
+        api={api}
+        store={store}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        renderInspection={() => null}
+      />,
+    );
+    await chooseFolder("D:\\x");
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+    screen.getByText("This folder is registered as read-only."); // throws if absent
+    api.workspaces = async () => listingFixture([workspaceFixture({ policy: "protected" })]);
+    await act(async () => {
+      await store.refreshWorkspaces();
+    });
+    expect(screen.queryByText("This folder is registered as read-only.")).toBeNull();
+  });
+
   it("gates Use this folder until every item is ticked, retries with exactly the required items, and reaches done", async () => {
     const api = fakeShellApi({ inspection: inspectionFixture() });
     const store = makeStore(api);
@@ -1290,6 +1434,69 @@ describe("onCreated fires exactly once per successful create", () => {
   });
 });
 
+describe("the vault opens after its team is made", () => {
+  const selects = (api: FakeShellApi) =>
+    api.calls.filter((call) => call.method === "selectWorkspace").length;
+
+  async function createWith(onCreated: () => Promise<void>) {
+    const api = fakeShellApi();
+    const store = makeStore(api);
+    const view = render(
+      <CreateVaultForm
+        api={api}
+        store={store}
+        onBack={vi.fn()}
+        onDone={vi.fn()}
+        onGoToWorkspaces={vi.fn()}
+        onOpenExisting={vi.fn()}
+        onCreated={onCreated}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
+    fireEvent.click(screen.getByText("Create"));
+    await flush();
+    return { api, view };
+  }
+
+  it("waits for the team, says so, and then selects the vault", async () => {
+    let made: () => void = () => {};
+    const { api } = await createWith(() => new Promise((resolve) => (made = resolve)));
+    expect(selects(api)).toBe(0);
+    screen.getByText("Making your team's Bots. Your vault opens when they are ready."); // throws if absent
+    made();
+    await flush();
+    expect(selects(api)).toBe(1);
+  });
+
+  it("opens the vault although the team failed", async () => {
+    const { api } = await createWith(() => Promise.reject(new Error("refused")));
+    expect(selects(api)).toBe(1);
+  });
+
+  it("opens the vault once when the team takes longer than 20 seconds", async () => {
+    let made: () => void = () => {};
+    const { api } = await createWith(() => new Promise((resolve) => (made = resolve)));
+    act(() => void vi.advanceTimersByTime(19_999));
+    await flush();
+    expect(selects(api)).toBe(0);
+    act(() => void vi.advanceTimersByTime(1));
+    await flush();
+    expect(selects(api)).toBe(1);
+    made();
+    await flush();
+    expect(selects(api)).toBe(1);
+  });
+
+  it("does not open the vault over another page the user went to meanwhile", async () => {
+    let made: () => void = () => {};
+    const { api, view } = await createWith(() => new Promise((resolve) => (made = resolve)));
+    view.unmount();
+    made();
+    await flush();
+    expect(selects(api)).toBe(0);
+  });
+});
+
 describe("the example path and open_existing join follow the platform", () => {
   it("Create: a /home/you parent joins open_existing's path with /", async () => {
     const api = fakeShellApi();
@@ -1404,6 +1611,48 @@ describe("the example path and open_existing join follow the platform", () => {
   });
 });
 
+describe("Escape is a second way to press Back", () => {
+  it("waits while the opened vault is being chosen", async () => {
+    const api = fakeShellApi();
+    api.selectWorkspace = vi.fn(() => new Promise<never>(() => {}));
+    const props = { api, store: makeStore(api), onBack: vi.fn(), onDone: vi.fn() };
+    render(<OpenVaultForm {...props} onGoToWorkspaces={vi.fn()} renderInspection={() => null} />);
+    await chooseFolder("D:\\Notes");
+    fireEvent.click(screen.getByText("Open"));
+    await flush();
+    expect(api.selectWorkspace).toHaveBeenCalledOnce();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onBack).not.toHaveBeenCalled();
+  });
+
+  it.each(["createVault", "openVault"] as const)("waits for a running %s", async (method) => {
+    const api = fakeShellApi();
+    let refuse: (error: ShellApiError) => void = () => undefined;
+    api[method] = () => new Promise<never>((_resolve, reject) => (refuse = reject));
+    const props = { api, store: makeStore(api), onBack: vi.fn(), onDone: vi.fn() };
+    const { unmount } = render(
+      method === "createVault" ? (
+        <CreateVaultForm {...props} onGoToWorkspaces={vi.fn()} onOpenExisting={vi.fn()} />
+      ) : (
+        <OpenVaultForm {...props} onGoToWorkspaces={vi.fn()} renderInspection={() => null} />
+      ),
+    );
+    if (method === "openVault") await chooseFolder("D:\\Notes");
+    else fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip notes" } });
+    fireEvent.click(screen.getByText(method === "createVault" ? "Create" : "Open"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onBack).not.toHaveBeenCalled();
+
+    refuse(new ShellApiError(409, "destination_not_empty"));
+    await flush();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onBack).toHaveBeenCalledTimes(1);
+    unmount();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onBack).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("nothing submits natively", () => {
   // The record allows a `<form onSubmit={e => e.preventDefault()}>` whose buttons stay
   // `type="button"` (never `type="submit"`); the actual submit action always runs through an
@@ -1464,7 +1713,7 @@ describe("the starter template choice reaches createVault", () => {
     );
     expect(screen.queryByLabelText("Write portable metadata")).toBeNull();
     screen.getByText(
-      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English.",
+      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English, or in the language you write in.",
     ); // throws if absent — the preview already shows the (default) names
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });

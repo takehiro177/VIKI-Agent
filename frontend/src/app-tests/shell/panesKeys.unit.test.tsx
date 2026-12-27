@@ -231,6 +231,31 @@ test("a rail row dropped on the right edge of the one pane opens a second pane w
   expect(selectedTab()).toBe(B);
 });
 
+test("a refused chat keeps its words when another pane has the focus", async () => {
+  const socket = mount({ automatic: false });
+  await openTabs([A]);
+  const request = socket.sent.find((frame) => frame.type === "session.open");
+  await act(async () => {
+    socket.receive({
+      v: 2,
+      type: "session.open.refused",
+      session_id: A,
+      generation: "",
+      request_id: request?.request_id,
+      seq: 0,
+      data: { reason: "storage_unavailable" },
+    });
+  });
+  expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
+  stubRect(main(), 1000, 800);
+  stubRoom(1000);
+  await dropAt(main(), 990, 400, dragRow(B));
+  act(() => socket.synchronize(B));
+  await settled();
+  expect(pane(1).hasAttribute("data-focused")).toBe(true);
+  expect(within(pane(0)).getByText("This conversation is unavailable.")).toBeTruthy();
+});
+
 test("a rail row dropped in a pane's centre moves its tab into that pane", async () => {
   storeLayout(twoPanes());
   mount();
@@ -484,6 +509,16 @@ test("a backslash typed with AltGr, which Windows reports as Ctrl+Alt, stays typ
   // A German layout types "\" as AltGr+ß.
   const typed = { key: "\\", code: "Minus", ctrlKey: true, altKey: true };
   expect(press(focusedBox(), typed)).toBe(true);
+
+  expect(paneSections()).toHaveLength(0);
+});
+
+test("a held Ctrl+\\ does not split on its repeats", async () => {
+  mount();
+  await openTabs([A, B]);
+  stubRect(main(), 1000, 800);
+
+  press(focusedBox(), { key: "\\", code: "Backslash", ctrlKey: true, repeat: true });
 
   expect(paneSections()).toHaveLength(0);
 });

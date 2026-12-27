@@ -151,6 +151,7 @@ async function setup(props: Partial<RoutineEditorProps> = {}) {
   const api = (props.api as ReturnType<typeof fakeApi> | undefined) ?? fakeApi();
   const onSaved = vi.fn();
   const onCancel = vi.fn();
+  const onChanged = vi.fn();
   const view = render(
     <RoutineEditor
       api={api}
@@ -163,12 +164,13 @@ async function setup(props: Partial<RoutineEditorProps> = {}) {
       activeWorkspaceId="w2"
       timers={timers}
       onSaved={onSaved}
+      onChanged={onChanged}
       onCancel={onCancel}
       {...props}
     />,
   );
   await act(async () => {});
-  return { timers, api, onSaved, onCancel, view };
+  return { timers, api, onSaved, onChanged, onCancel, view };
 }
 
 const documentAt = (mock: ReturnType<typeof vi.fn>, call: number, arg: number): RoutineDocument =>
@@ -446,8 +448,8 @@ describe("RoutineEditor", () => {
   test("reuses the command id after a failure, and mints a new one after an edit or a success", async () => {
     const create = vi
       .fn()
-      .mockRejectedValueOnce(new RoutinesApiError(0, "unavailable"))
-      .mockRejectedValueOnce(new RoutinesApiError(0, "unavailable"))
+      .mockRejectedValueOnce(new RoutinesApiError(503, "unavailable"))
+      .mockRejectedValueOnce(new RoutinesApiError(503, "unavailable"))
       .mockResolvedValue(CHANGE);
     const { api, onSaved } = await setup({ api: fakeApi({ create }) });
     type("Name", "Daily brief");
@@ -462,6 +464,28 @@ describe("RoutineEditor", () => {
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  test("an edited save after a lost answer never makes a second routine", async () => {
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(new RoutinesApiError(0, "unavailable"))
+      .mockRejectedValueOnce(new RoutinesApiError(409, "command_conflict"))
+      .mockResolvedValue(CHANGE);
+    const { api, onSaved, onChanged } = await setup({ api: fakeApi({ create }) });
+    type("Name", "Daily brief");
+    type("Prompt", "Do it");
+    await save();
+    expect(screen.getByRole("alert").textContent).toBe(t("projects.table.no_answer"));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    type("Prompt", "Do it differently");
+    await save();
+    expect(screen.getByRole("alert").textContent).toBe(t("routines.error.already_created"));
+    expect(onSaved).not.toHaveBeenCalled();
+    await save(); // the user knows of the first one now, so this one is a new routine
+    const ids = api.create.mock.calls.map((call) => call[0] as string);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
   });
 
   test("drops the command id after a success", async () => {
@@ -887,6 +911,7 @@ describe("RoutineEditor", () => {
         activeWorkspaceId="w1"
         timers={manualTimers()}
         onSaved={vi.fn()}
+        onChanged={vi.fn()}
         onCancel={vi.fn()}
       />,
     );
@@ -936,6 +961,7 @@ describe("delayed workspace delivery causality proof", () => {
         activeWorkspaceId="w2"
         timers={timers}
         onSaved={onSaved}
+        onChanged={vi.fn()}
         onCancel={onCancel}
       />,
     );
@@ -970,6 +996,7 @@ describe("delayed workspace delivery causality proof", () => {
         activeWorkspaceId="w2"
         timers={timers}
         onSaved={onSaved}
+        onChanged={vi.fn()}
         onCancel={onCancel}
       />,
     );
@@ -995,6 +1022,7 @@ describe("delayed workspace delivery causality proof", () => {
         activeWorkspaceId="w2"
         timers={timers}
         onSaved={onSaved}
+        onChanged={vi.fn()}
         onCancel={onCancel}
       />,
     );
@@ -1029,6 +1057,7 @@ describe("delayed workspace delivery causality proof", () => {
         activeWorkspaceId="w2"
         timers={timers}
         onSaved={onSaved}
+        onChanged={vi.fn()}
         onCancel={onCancel}
       />,
     );
@@ -1054,10 +1083,41 @@ describe("delayed workspace delivery causality proof", () => {
         activeWorkspaceId="w2"
         timers={timers}
         onSaved={onSaved}
+        onChanged={vi.fn()}
         onCancel={onCancel}
       />,
     );
     expect(screen.getByLabelText("Vault")).toHaveProperty("value", "w2");
     expect(hasUnsavedWork()).toBe(false);
+  });
+});
+
+describe("what the editor reads", () => {
+  test("a failed profile read offers Retry and does not say there are none", async () => {
+    const profiles = profilesApi([{ id: "p1", name: "Prof A" }]);
+    vi.mocked(profiles.list).mockRejectedValueOnce(new Error("unavailable"));
+    await setup({ profiles });
+    expect(screen.getByRole("alert").textContent).toContain(t("routines.editor.profiles_failed"));
+    expect(screen.queryByText(t("routines.editor.no_profiles"))).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: t("routines.retry") }));
+    });
+    expect(screen.getByRole("option", { name: "Prof A" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("the conflict review names the profile and the vault, not their ids", async () => {
+    const revise = vi.fn().mockRejectedValue(new RoutinesApiError(409, "conflict"));
+    await setup({ api: fakeApi({ revise }), initial: detail() });
+    await save();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reload current revision" }));
+    });
+    const review = within(screen.getByRole("region", { name: "Current saved routine" }));
+    expect(review.getByText("Shown")).toBeTruthy();
+    expect(review.getByText("Main vault")).toBeTruthy();
+    expect(review.queryByText("p1")).toBeNull();
+    expect(review.queryByText("w1")).toBeNull();
   });
 });

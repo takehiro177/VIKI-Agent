@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandReceipt, DurableApi } from "../../clients/conversations/durableApi";
+import type { VaultExcerptPart } from "../../state/excerptApi";
 import { commandState, DraftRecovery } from "./DraftRecovery";
 
 afterEach(cleanup);
@@ -60,6 +61,19 @@ async function open(): Promise<void> {
   await screen.findByLabelText(`Restore text from send ${COMMAND_ID}`);
 }
 
+test("a restored send brings its vault excerpts", async () => {
+  const durable = api();
+  const parts = [{ kind: "vault_excerpt" }] as unknown as VaultExcerptPart[];
+  vi.mocked(durable.getSubmission).mockResolvedValue({ ...receipt(), text: "Sent text", parts });
+  const onRestore = vi.fn();
+  render(<DraftRecovery api={durable} onRestore={onRestore} />);
+  await open();
+  fireEvent.click(screen.getByLabelText(`Restore text from send ${COMMAND_ID}`));
+  await waitFor(() =>
+    expect(onRestore).toHaveBeenCalledWith("Sent text", DRAFT_ID, undefined, parts),
+  );
+});
+
 test("opening lists metadata only; each exact body requires an explicit recovery click", async () => {
   const durable = api();
   const onRestore = vi.fn();
@@ -74,7 +88,9 @@ test("opening lists metadata only; each exact body requires an explicit recovery
 
   expect(durable.listDrafts).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText(`Restore text from send ${COMMAND_ID}`));
-  await waitFor(() => expect(onRestore).toHaveBeenCalledWith("Sent text", DRAFT_ID, undefined));
+  await waitFor(() =>
+    expect(onRestore).toHaveBeenCalledWith("Sent text", DRAFT_ID, undefined, undefined),
+  );
   expect(onRestore).toHaveBeenCalledTimes(1);
   expect(durable.submitCommand).not.toHaveBeenCalled();
 });
@@ -170,7 +186,7 @@ test("status refresh changes only the chosen receipt; malicious metadata stays t
   await act(async () => {
     fireEvent.click(screen.getByLabelText(`Refresh status for send ${COMMAND_ID}`));
   });
-  expect(screen.getByText("Delivery and the execution result are unconfirmed.")).toBeTruthy();
+  expect(screen.getByText("Given to the agent. The chat shows its reply.")).toBeTruthy();
   expect(durable.getSubmission).not.toHaveBeenCalled();
   expect(durable.submitCommand).not.toHaveBeenCalled();
 });

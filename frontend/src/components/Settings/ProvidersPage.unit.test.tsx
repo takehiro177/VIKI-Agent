@@ -5,6 +5,7 @@ import { ShellApiError } from "../../clients/app/shellApi";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { capabilitiesFixture, settingsFixture } from "../../testShell";
 import { ProvidersPage } from "./ProvidersPage";
+import { READ_ONLY_NOTICE_ID } from "./ReadOnlyNotice";
 
 afterEach(cleanup);
 
@@ -57,6 +58,7 @@ function fakeStore(runCheck: ShellStore["runCheck"]): ShellStore {
     refreshCapabilities: vi.fn(async () => {}),
     refreshSettings: vi.fn(async () => {}),
     refreshWorkspaces: vi.fn(async () => {}),
+    rereadWorkspaces: vi.fn(async () => {}),
     patch: vi.fn(async () => {
       throw new Error("not used by ProvidersPage");
     }),
@@ -472,6 +474,15 @@ test("both agents share the same facts and their own checks above the Git card",
   expect(signIn).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
   expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+test("with read-only settings the default agent names the notice as its reason", () => {
+  const settings = settingsFixture({}, { read_only: true, reason: "corrupt" });
+  const snapshot = snapshotFixture({ settings, settingsStatus: "ready" });
+  render(<ProvidersPage snapshot={snapshot} store={fakeStore(vi.fn())} onOpenUrl={vi.fn()} />);
+  const select = screen.getByLabelText("Default chat agent");
+  expect(select.getAttribute("aria-disabled")).toBe("true");
+  expect(select.getAttribute("aria-describedby")).toContain(READ_ONLY_NOTICE_ID);
 });
 
 test("Providers saves the same agent key as Chat without changing model routes", async () => {

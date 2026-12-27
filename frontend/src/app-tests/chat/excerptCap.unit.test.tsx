@@ -208,3 +208,83 @@ test("70 sends with excerpts are accepted and a later refusal restores a retaine
   expect(screen.getByLabelText("Excerpts to send").textContent).toContain(NOTE_REF);
   viki.client.close();
 }, 240_000);
+
+test("a new message that holds only an excerpt keeps a Draft tab, and a reload asks first", async () => {
+  const chips = /^Excerpts (to send|in this draft)$/;
+  const { viki, socket } = fakeViki();
+  const { container } = render(
+    <App
+      viki={viki}
+      rest={fakeRest({ sessions: [sessionRow({ session_id: SELECTED, title: "Selected" })] })}
+      durable={fakeDurable()}
+      shell={fakeShellApi({
+        capabilities: capabilitiesFixture({
+          workspace: {
+            active: {
+              id: FAKE_WORKSPACE_ID,
+              kind: "vault",
+              name: "My notes",
+              policy: "ordinary",
+              layout: "unknown",
+              source: "created",
+              aliased: false,
+              root_available: true,
+            },
+            chat_only: false,
+            shared_scratch: false,
+          },
+        }),
+        settings: settingsFixture({ "onboarding.completed": true }),
+        workspaces: {
+          ...listingFixture([workspaceFixture()]),
+          active_id: FAKE_WORKSPACE_ID,
+          chat_only: false,
+        },
+      })}
+      vaultApi={excerptVaultApi()}
+      excerpts={excerpts}
+      organization={{
+        list: async () => [],
+        patch: async () => {
+          throw new Error("unused");
+        },
+        remove: async () => true,
+      }}
+    />,
+  );
+  act(() => socket.open());
+  const row = () =>
+    container.querySelector<HTMLElement>(`.sess[data-session-id="${SELECTED}"]`) as HTMLElement;
+  await waitFor(() => expect(row()).not.toBeNull());
+  vi.useFakeTimers();
+  await act(async () => {
+    fireEvent.click(within(nav()).getByRole("button", { name: "Vault" }));
+  });
+  await tick(300);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "note.md" }));
+  });
+  await tick();
+  await attachExcerpt();
+  await tick();
+  await act(async () => {
+    fireEvent.click(within(nav()).getByRole("button", { name: "Chat" }));
+  });
+  await tick();
+  expect(screen.getByLabelText(chips).textContent).toContain(NOTE_REF);
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+
+  await act(async () => {
+    fireEvent.click(row());
+  });
+  await tick();
+  expect(screen.queryByLabelText(chips)).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("tab", { name: /^Draft 1/ }));
+  });
+  await tick();
+  expect(screen.getByLabelText(chips).textContent).toContain(NOTE_REF);
+  viki.client.close();
+});

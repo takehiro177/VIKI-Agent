@@ -1175,6 +1175,31 @@ def test_set_live_ending_an_already_ended_run_is_a_noop_success(store: SessionSt
     assert row["ended_at"] == _LATER
 
 
+def test_a_reopened_older_run_is_its_cards_row(store: SessionStore) -> None:
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+    runs: list[tuple[str, str]] = []
+    for start in (_STAMP, _LATER):
+        with store._connection(write=True) as connection:
+            session_id = _binding(connection, bot)
+            run_id, _ = card_runs.bind_run(
+                connection,
+                bot_id=bot["bot_id"],
+                session_id=session_id,
+                ref="kanban/card.md",
+                kind="task",
+                thread_id=None,
+                now=start,
+            )
+            runs.append((run_id, session_id))
+            card_runs.set_live(connection, run_id, False, start)
+    first, chat = runs[0]
+    with store._connection(write=True) as connection:
+        assert card_runs.set_live(connection, first, True, _at(2))
+        (row,) = card_runs.rows_for_bot(connection, bot["bot_id"])
+    assert (row["state"], row["session_id"], row["starts"]) == ("live", chat, 2)
+
+
 def test_set_live_reopens_an_ended_run(store: SessionStore) -> None:
     with store._connection(write=True) as connection:
         bot = _bot(connection)
@@ -1462,6 +1487,31 @@ def test_rows_for_bot_caps_at_max_bot_rows(store: SessionStore) -> None:
         rows = card_runs.rows_for_bot(connection, bot["bot_id"])
     assert len(rows) == card_runs.MAX_BOT_ROWS
     assert rows[0]["ref"] == f"kanban/c{card_runs.MAX_BOT_ROWS + 2}.md"
+
+
+def test_rows_for_bot_keeps_a_card_kanban_shows_past_the_newest(store: SessionStore) -> None:
+    """One Checker serves the whole vault: a card that waits in review keeps its check however
+    many newer cards that Bot ran on, and an old card that left Kanban still drops out."""
+    with store._connection(write=True) as connection:
+        bot = _bot(connection)
+        for i in range(card_runs.MAX_BOT_ROWS + 2):
+            _seed(
+                connection,
+                bot_id=bot["bot_id"],
+                card_key=f"{i:064x}",
+                ref=f"kanban/c{i}.md",
+                kind="check",
+                review_key=f"{i:064x}",
+                state="ended",
+                started_at=_at(i),
+                ended_at=_at(i + 1),
+            )
+        rows = card_runs.rows_for_bot(
+            connection, bot["bot_id"], kanban=frozenset({"kanban/c0.md", "kanban/c9.md"})
+        )
+    assert [row["ref"] for row in rows[-2:]] == ["kanban/c2.md", "kanban/c0.md"]
+    assert len(rows) == card_runs.MAX_BOT_ROWS + 1
+    assert rows[-1]["review_key"] == "0" * 64
 
 
 def test_rows_for_bot_is_scoped_to_the_bot(store: SessionStore) -> None:

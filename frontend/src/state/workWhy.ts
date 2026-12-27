@@ -12,13 +12,19 @@ export interface WhyPull {
   decision: ReviewDecision | null;
 }
 
+// The lines that a counted or numbered one replaces: every other line names a more direct cause.
+const REPLACED = [
+  "projects.why.needs_you",
+  "projects.why.pull_failed",
+  "projects.why.pull_changes",
+] as const;
+
 /** The Work card's reason line. It differs from `whyText` in one case: Needs you with no chat
- * waiting and git not stopped, where an open pull request with failed checks or a requested change
- * is the cause the owner should read. */
+ * waiting and git not stopped, where it says how many checks failed on which pull request, or
+ * which one has a requested change. */
 export function workWhy(f: ProjectFacts, s: Stage, pull: WhyPull | null): string {
   const base = whyText(f, s);
-  // Only the plain "a card waits" answer is replaced: every other line names a more direct cause.
-  if (s !== "needs_you" || base !== t("projects.why.needs_you") || f.chats.waitingId !== null) {
+  if (s !== "needs_you" || f.chats.waitingId !== null || !REPLACED.some((key) => base === t(key))) {
     return base;
   }
   if (pull === null || pull.state !== "OPEN") return base;

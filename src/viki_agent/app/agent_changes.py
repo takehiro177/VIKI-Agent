@@ -11,7 +11,10 @@ longer listed and a decision on it gets 409 `expired`. The two Apply routes answ
 `authorized` accepts, meant to be the window token alone, and a POST needs an allowed Origin. A
 hold applies at most once: the decision marks it `applying` before its first await, and its
 apply runs in a task tracked in `workers` under `asyncio.shield`, so a client that leaves does
-not cancel it midway.
+not cancel it midway. The window still lists it meanwhile (`state` "applying"), and an apply that
+failed stays listed (`state` "failed", `error` its message, "" when it has none) until
+`{"decision": "dismiss"}`, so a window that reloaded or whose request was cut off reads how it
+ended. An applied one leaves the list and raises `seq`.
 
 A notice (`notice`) tells the window about a change a chat applied itself that the owner should
 see: a routine it added (kind `routine_added`), a Bot it made (`bot_added`), or a routine or
@@ -21,12 +24,14 @@ and has no deadline. Past `MAX_NOTICES` the oldest one that is not `routine_adde
 other changes don't push off the card that pauses an added routine; the oldest `routine_added` goes
 only when every older notice is one, and that routine then needs Apply to turn on or to change its
 work (`dropped`). `{"decision": "stop"}` on a
-notice marks its routine stopped (`stopped`), idempotently and until the app restarts, whether or
-not the notice is later dismissed: the agent surface then lets no chat test or turn on that routine
+notice marks its routine stopped (`stopped`), idempotently, whether or not the notice is later
+dismissed, until the owner turns the routine on (`resume`) or the app restarts: the agent surface
+then lets no chat test or turn on that routine
 by itself, which Pause alone can't do for a routine that is not on yet. A notice whose summary has
 no `routine_id` has nothing to stop: 400 `invalid_input`. Apply or reject on a notice
-gets 409 `not_pending`, and dismiss or stop on a hold 400 `invalid_input`. Adding, stopping or
-dismissing one raises `seq`, as an applied change does, so a window that polls sees the change.
+gets 409 `not_pending`, and dismiss or stop on any other hold 400 `invalid_input`. Adding,
+stopping or dismissing one raises `seq`, as an applied change does, so a window that polls sees
+the change.
 Holds, notices, stops, the journal and what `made` reads live in memory only.
 """
 
@@ -56,6 +61,7 @@ JOURNAL_SIZE = 64
 RECENT_SIZE = 20
 MAX_DECISION_BYTES = 1 << 10
 MAX_NOTICES = 32
+MAX_FAILED = 16
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +98,7 @@ class _Hold:
     apply: Callable[[], Awaitable[dict[str, Any]]]
     deadline: float
     entry: dict[str, Any]  # its journal entry; `state` moves on in place
+    error: str = ""  # why a `failed` one failed
 
 
 def _entry(session_id: str, operation: str, target: str, state: str) -> dict[str, Any]:
@@ -147,7 +154,7 @@ class AgentChanges:
         self._notices: deque[dict[str, Any]] = deque()
         # Routine ids whose notice the cap removed before the owner dismissed it.
         self._dropped: set[str] = set()
-        # The routine ids the window stopped from a notice; never trimmed, like `_made`.
+        # The routine ids the window stopped from a notice, until the owner turns one on.
         self._stopped: set[str] = set()
         self.seq = 0
 
@@ -193,9 +200,17 @@ class AgentChanges:
             return routine_id in self._dropped
 
     def stopped(self, routine_id: str) -> bool:
-        """Whether the window stopped `routine_id` from its notice since launch."""
+        """Whether the window stopped `routine_id` from its notice, and the owner has not turned
+        it on since (`resume`)."""
         with self._lock:
             return routine_id in self._stopped
+
+    def resume(self, routine_id: str) -> None:
+        """The owner turned `routine_id` on: an earlier stop is over."""
+        with self._lock:
+            if routine_id in self._stopped:
+                self._stopped.remove(routine_id)
+                self.seq += 1
 
     def hold(
         self,
@@ -211,8 +226,13 @@ class AgentChanges:
         with self._lock:
             now = self._clock()
             self._expire(now)
-            mine = sum(hold.entry["session_id"] == session_id for hold in self._holds.values())
-            if mine >= MAX_PENDING_PER_CHAT or len(self._holds) >= MAX_PENDING:
+            # A failed one only waits to be read, so it takes no slot.
+            sessions = [
+                hold.entry["session_id"]
+                for hold in self._holds.values()
+                if hold.entry["state"] != "failed"
+            ]
+            if sessions.count(session_id) >= MAX_PENDING_PER_CHAT or len(sessions) >= MAX_PENDING:
                 raise AgentChangeError(
                     "too_many_pending", 429, "Too many changes are waiting for Apply."
                 )
@@ -236,7 +256,11 @@ class AgentChanges:
     def for_session(self, session_id: str) -> dict[str, Any]:
         """One chat's waiting holds and its newest journal entries, newest first."""
         with self._lock:
-            pending = [view for view in self._pending() if view["session_id"] == session_id]
+            pending = [
+                view
+                for view in self._listed()
+                if view["session_id"] == session_id and "state" not in view
+            ]
             recent = [dict(entry) for entry in self._journal if entry["session_id"] == session_id]
         return {"pending": pending, "recent": recent[::-1][:RECENT_SIZE]}
 
@@ -250,26 +274,31 @@ class AgentChanges:
                 hold.entry["state"] = "expired"
                 del self._holds[change_id]
 
-    def _pending(self) -> list[dict[str, Any]]:
-        """Under the lock: the holds still waiting for a decision."""
+    def _listed(self) -> list[dict[str, Any]]:
+        """Under the lock: every hold; one that waits for a decision has no `state`."""
         now = self._clock()
         self._expire(now)
-        return [
-            {
+        views: list[dict[str, Any]] = []
+        for hold in self._holds.values():
+            view = {
                 "change_id": hold.entry["change_id"],
                 "session_id": hold.entry["session_id"],
                 "kind": hold.kind,
                 "summary": hold.summary,
-                "expires_in_s": math.ceil(hold.deadline - now),
+                "expires_in_s": max(0, math.ceil(hold.deadline - now)),
             }
-            for hold in self._holds.values()
-            if hold.entry["state"] == "pending"
-        ]
+            if hold.entry["state"] != "pending":
+                view["state"] = hold.entry["state"]
+            if hold.entry["state"] == "failed":
+                view["error"] = hold.error
+            views.append(view)
+        return views
 
     def _on_notice(self, change_id: str, decision: str) -> str | None:
-        """Dismisses the notice `change_id` or stops its routine; None when it did, else the
-        refusal's code: a hold is never dismissed or stopped, a notice about no routine is never
-        stopped, and an id neither names is unknown. A second stop changes nothing."""
+        """Dismisses the notice or failed hold `change_id`, or stops a notice's routine; None when
+        it did, else the refusal's code: any other hold is never dismissed, no hold and no notice
+        about no routine is ever stopped, and an id neither names is unknown. A second stop, or a
+        second dismiss of a failed hold, changes nothing."""
         with self._lock:
             for notice in self._notices:
                 if notice["change_id"] != change_id:
@@ -284,16 +313,21 @@ class AgentChanges:
                     self._stopped.add(routine_id)
                     self.seq += 1
                 return None
-            known = change_id in self._holds or any(
-                entry["change_id"] == change_id for entry in self._journal
-            )
-        return "invalid_input" if known else "not_found"
+            hold = self._holds.get(change_id)
+            entries = (entry for entry in self._journal if entry["change_id"] == change_id)
+            entry = hold.entry if hold is not None else next(entries, None)
+            if entry is None:
+                return "not_found"
+            if decision == "dismiss" and entry["state"] == "failed":
+                self._holds.pop(change_id, None)
+                return None
+        return "invalid_input"
 
     def _claim(self, change_id: str, state: str) -> _Hold | str:
         """Moves a waiting hold to `state` ("applying" or "rejected") and returns it, else
         the refusal's code. Atomic under the lock with no await, so of two decisions on one
-        hold only the first claims it. An `applying` hold stays until its apply ends. A notice
-        is never applied or rejected."""
+        hold only the first claims it. An `applying` hold stays until its apply ends, a failed
+        one until it is dismissed. A notice is never applied or rejected."""
         with self._lock:
             if any(notice["change_id"] == change_id for notice in self._notices):
                 return "not_pending"
@@ -317,18 +351,28 @@ class AgentChanges:
             result = await hold.apply()
             state = "applied"
             return result
-        except AgentChangeError:
+        except AgentChangeError as error:
+            hold.error = error.message
             raise
         except Exception as error:
             # Hard rule 8: the type is the whole record, never the change's values.
             logger.warning("agent change failed (%s)", type(error).__name__)
-            raise AgentChangeError("unavailable", 503, "Couldn't apply the change.") from None
+            hold.error = "Couldn't apply the change."
+            raise AgentChangeError("unavailable", 503, hold.error) from None
         finally:
             with self._lock:
                 hold.entry["state"] = state
-                del self._holds[hold.entry["change_id"]]
                 if state == "applied":
+                    del self._holds[hold.entry["change_id"]]
                     self.seq += 1
+                else:
+                    failed = [
+                        change_id
+                        for change_id, kept in self._holds.items()
+                        if kept.entry["state"] == "failed"
+                    ]
+                    for change_id in failed[:-MAX_FAILED]:
+                        del self._holds[change_id]
 
     def routes(
         self,
@@ -348,7 +392,7 @@ class AgentChanges:
             with self._lock:
                 body = {
                     "seq": self.seq,
-                    "changes": self._pending(),
+                    "changes": self._listed(),
                     "notices": [
                         {**notice, "stopped": notice["summary"].get("routine_id") in self._stopped}
                         for notice in self._notices

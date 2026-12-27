@@ -27,7 +27,7 @@ cut from each segment, as Windows stores the name.
   folders and instruction files are not refused.
 - A relative path that holds a separator is read against the hook's working folder (the
   session's own folder when the hook names none), so `memory/x` refuses there when that folder is
-  the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path (D-3).
+  the vault. A bare word (`memory`, `AGENTS.md`, `*.md`) is not read as a path.
 - `*` and `?` segments refuse when they can match such a place, read with cmd's DOS forms: a `?`
   run before a dot, a wildcard or the name's end, and a dot before a wildcard, may match nothing
   (`.claude.json???`, `.claude.json.*`), and in quotes `<` and `>` are wildcards
@@ -86,6 +86,7 @@ import functools
 import itertools
 import os
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -251,9 +252,11 @@ def _fits(name: str, glob: str) -> bool:
 
 def _segment(part: str) -> str:
     """One segment as Windows stores it: a stream name and trailing dots and spaces cut; an 8.3
-    short name read as a glob of its long names (`_short_glob`)."""
+    short name read as a glob of its long names (`_short_glob`). Composed, as macOS finds a name
+    by either Unicode spelling."""
     if part in (".", ".."):
         return part
+    part = unicodedata.normalize("NFC", part)
     cut = part.split(":", 1)[0].rstrip(". ") or part
     return _short_glob(cut) if _SHORT.search(cut) else cut
 

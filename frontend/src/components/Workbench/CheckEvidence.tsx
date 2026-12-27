@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import { type ChecksApi, ChecksApiError, type CodeCheckJson } from "../../clients/code/checksApi";
 import { outcomeWords } from "../../clients/code/checkWords";
+import { visibleTimeout } from "../../state/visibility";
+
+/** How often the list is read again while a run of it runs or waits. */
+const POLL_MS = 2000;
 
 const oid12 = (oid: string) => oid.slice(0, 12);
 
 type State =
   | { status: "loading" }
   | { status: "failed" }
-  | { status: "ready"; rows: CodeCheckJson[] };
+  | { status: "ready"; rows: CodeCheckJson[]; stale?: boolean };
 
 function lineFor(check: CodeCheckJson, headOid: string): string {
   const name = check.name ?? "";
@@ -42,7 +46,8 @@ export function CheckEvidence({
 }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [hidden, setHidden] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new head or reloadKey asks again
+  const [polls, setPolls] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new head, reloadKey or poll asks again
   useEffect(() => {
     if (!shown) return;
     const controller = new AbortController();
@@ -56,10 +61,21 @@ export function CheckEvidence({
         if (controller.signal.aborted) return;
         const code = error instanceof ChecksApiError ? error.code : "";
         if (code === "unsupported_platform" || code === "trust_required") setHidden(true);
-        else setState({ status: "failed" });
+        // The rows stay, and the new object arms the next read while one of them is live.
+        else
+          setState((now) =>
+            now.status === "ready" ? { ...now, stale: true } : { status: "failed" },
+          );
       });
     return () => controller.abort();
-  }, [api, workspaceId, worktreeId, headOid, shown, reloadKey]);
+  }, [api, workspaceId, worktreeId, headOid, shown, reloadKey, polls]);
+
+  // Each answer arms the next read, until none of the runs is live.
+  useEffect(() => {
+    if (!shown || state.status !== "ready") return;
+    if (!state.rows.some((c) => c.waiting || c.last_run?.outcome === "running")) return;
+    return visibleTimeout(() => setPolls((n) => n + 1), POLL_MS);
+  }, [state, shown]);
 
   if (hidden) return null;
   // An unreadable check has no name to show.
@@ -70,7 +86,9 @@ export function CheckEvidence({
       <p className="review-reason">
         Results of the checks saved in the Checks tab. VIKI does not require them to pass.
       </p>
-      {state.status === "failed" && <p className="review-reason">Checks could not be loaded.</p>}
+      {(state.status === "failed" || (state.status === "ready" && state.stale)) && (
+        <p className="review-reason">Checks could not be loaded.</p>
+      )}
       {state.status === "ready" && state.rows.length === 0 && (
         <p className="review-reason">No checks yet. Add them in the Checks tab.</p>
       )}
