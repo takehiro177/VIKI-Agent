@@ -442,6 +442,7 @@ async def test_ask_shows_the_card_in_every_mode_and_returns_the_owners_answer(
             tool=CARD.label,
             summary=CARD.text,
             question=CARD.question,
+            from_app=True,
         )
         assert chat.driver.pending() == ["call-1"] and chat.reply() is None
         assert not chat.driver.respond("another card", PermissionAnswer(allow=True))
