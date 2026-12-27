@@ -151,6 +151,31 @@ class HandoverDone:
 
 
 @dataclass(frozen=True, kw_only=True)
+class MessageStart:
+    """A call that sends another chat a message (conversations/chat_messages.py reads it)."""
+
+    chat: str = ""  # as the agent named it
+
+
+@dataclass(frozen=True, kw_only=True)
+class MessageDone:
+    """What that call answered; empty for an answer that could not be read."""
+
+    title: str = ""
+    chat: str = ""  # its session id
+    joined: bool = False  # it went into a reply that was running
+    refused: str = ""  # the app's code for why nothing was sent (`message_words.RefusalCode`)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChatSender:
+    """Who wrote a message that the user sent from another chat."""
+
+    agent: str
+    title: str  # of that chat, "" when it had none
+
+
+@dataclass(frozen=True, kw_only=True)
 class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
@@ -389,11 +414,21 @@ class UserMessage(Event):
     # The chat's messages that its agent had not seen; None when the message quotes none.
     earlier: tuple[continuation.Entry, ...] | None = None
     from_title: str = ""  # the title that agent gave the work
+    # Set when another chat's agent wrote it and the user sent it here from that chat.
+    sent_from: ChatSender | None = None
 
     def __post_init__(self) -> None:
         # Here, so that every producer (the live echo, both histories) shows the message alone.
-        from viki_agent.conversations.handovers import split  # it imports this module
+        # A message has one of these tails at most: what stands before it is only text.
+        from viki_agent.conversations import chat_messages  # both import this module
+        from viki_agent.conversations.handovers import split
 
+        if not self.from_agent and self.sent_from is None:
+            message, sender = chat_messages.split(self.text)
+            object.__setattr__(self, "text", message)
+            object.__setattr__(self, "sent_from", sender)
+        if self.sent_from is not None:
+            return
         if not self.from_agent:
             task, agent, title = split(self.text)
             if agent:
@@ -415,6 +450,8 @@ class UserMessage(Event):
             result["earlier"] = continuation.shown(self.earlier)
         if self.from_title:
             result["from_title"] = self.from_title
+        if self.sent_from is not None:
+            result["sent_from"] = asdict(self.sent_from)
         if self.unavailable_attachments:
             result["unavailable_attachments"] = [
                 asdict(value) for value in self.unavailable_attachments
@@ -487,6 +524,7 @@ class ToolStarted(Event):
     artifact: ArtifactStart | None = None
     command: str | None = None  # bounded source, separate from the one-line display label
     handover: HandoverStart | None = None
+    message: MessageStart | None = None
 
     def data(self) -> dict[str, Any]:
         return {key: value for key, value in asdict(self).items() if value is not None}
@@ -506,6 +544,7 @@ class ToolDone(Event):
     row: ToolRow | None = None
     command: str | None = None
     handover: HandoverDone | None = None
+    message: MessageDone | None = None
 
     def data(self) -> dict[str, Any]:
         return {key: value for key, value in asdict(self).items() if value is not None}
@@ -555,6 +594,13 @@ class SteerPending(Event):
     command: str = ""
     images: int = 0
     at: str = ""
+    sent_from: ChatSender | None = None  # as in `UserMessage`
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if self.sent_from is None:
+            del data["sent_from"]
+        return data
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -592,6 +638,8 @@ class PermissionRequested(Event):
     plan: str = ""  # markdown, for kind == "plan"
     host_command: str | None = None
     file_change: str | None = None
+    # The app's own card for one of its tools: `summary` is what one agent wrote for another.
+    from_app: bool = False
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -599,6 +647,8 @@ class PermissionRequested(Event):
             del data["host_command"]
         if self.file_change is None:
             del data["file_change"]
+        if not self.from_app:
+            del data["from_app"]
         return data
 
 

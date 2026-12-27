@@ -319,6 +319,12 @@
   height: 20px;
 }
 
+/* 32px high beside a 20px line: its words stand on that line. */
+.handback > .btn {
+  flex: none;
+  margin-block: -6px;
+}
+
 @media (forced-colors: active) {
   .handover[data-state="needs"] {
     outline: 2px solid Highlight;

@@ -310,6 +310,7 @@ async def test_ask_shows_the_card_and_returns_the_owner_s_answer(
         card = await chat.event(PermissionRequested)
         assert card.tool_use_id == "toolu_1"
         assert (card.tool, card.summary, card.question) == (CARD.label, CARD.text, CARD.question)
+        assert card.from_app
         assert "mcp__" not in str(card.data())
         assert chat.driver.pending() == ["toolu_1"]
         assert chat.driver.respond("toolu_1", PermissionAnswer(allow=allow))

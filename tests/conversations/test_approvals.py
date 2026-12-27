@@ -162,6 +162,24 @@ def test_file_change_is_only_on_the_live_card(service: ApprovalService) -> None:
     assert "file_change" not in receipt.request["data"]
 
 
+def test_what_one_agent_wrote_for_another_is_only_on_the_live_card(
+    service: ApprovalService,
+) -> None:
+    card = PermissionRequested(
+        tool_use_id=TOOL,
+        kind="tool",
+        tool="Send a message",
+        summary="synthetic text",
+        question='May I send this to "Release"?',
+        from_app=True,
+    )
+    request = {**ITEM, "type": card.TYPE, "data": card.data()}
+    service.record(dataclasses.replace(INPUT, choice=PermissionChoice(True)), request)
+    assert request["data"]["summary"] == "synthetic text"
+    kept = service.get(CID).request["data"]
+    assert "summary" not in kept and kept["question"] == card.question
+
+
 def test_no_plaintext_choice_in_files_or_hash(service: ApprovalService, tmp_path: Path) -> None:
     record, created = service.record(INPUT, ITEM)
     assert created and record.state == "recorded" and record.reason == ""

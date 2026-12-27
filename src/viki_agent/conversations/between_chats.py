@@ -8,7 +8,11 @@ user turn's injected text. All three are untrusted — another process wrote the
 fails closed: an entry that is not one of these three shapes, or whose tag does not parse exactly
 as described below, contributes nothing rather than a best guess.
 
-`received_messages` extracts every such element from one transcript's raw bytes.
+A message that the user sent from another chat with one click (`chat_messages`) stands in the same
+places without that element, or as a plain user turn: the app's own tail names the chat it came
+from, and nothing says which session that is.
+
+`received_messages` extracts every such message from one transcript's raw bytes.
 `between_chats` reads the vault's listed chats (bounded) and turns what it finds into the wire
 shape: `at`, `from_name`, `from_session_id` (resolved only against the running-sessions registry
 and the listing itself, never against a path), `to_session_id`, `text`.
@@ -25,6 +29,8 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from viki_agent.catalog import _UUID_RE, Catalog, _iter_lines, _stat_for_read, _tail_window
+from viki_agent.conversations import chat_messages
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.session import _registry
 
 # Bounds: the newest listed, non-other sessions scanned, the newest whole lines read from each
@@ -40,6 +46,8 @@ NAME_CHARS = 64
 OPEN_TAG_MAX_CHARS = 4096
 
 _MARKER = b"<cross-session-message"
+_SENT_MARKER = chat_messages.MARKER.strip().encode()
+_AGENT_NAMES: dict[str, str] = {record.id: record.name for record in PROVIDERS}
 _ENQUEUE_PREFIX = "Another Claude session sent a message:"
 _CLOSE_TAG = "</cross-session-message>"
 # The element's opening tag: space-separated `name="value"` attributes (names lowercase and
@@ -121,6 +129,31 @@ def _carrier_of(entry: dict[str, Any]) -> str | None:
     return None
 
 
+def _sent_from_chat(entry: dict[str, Any]) -> tuple[Received, str] | None:
+    """The message in `entry` that the user sent from another chat, as it is listed and whole;
+    None for any other entry."""
+    text = _carrier_of(entry)
+    if text is None and entry.get("type") == "user" and not entry.get("isSidechain"):
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict):
+            content = content[0].get("text")
+        text = content if isinstance(content, str) else None
+    body, sender = chat_messages.split(text or "")
+    at = entry.get("timestamp")
+    if sender is None or not isinstance(at, str) or not _TIMESTAMP_RE.fullmatch(at):
+        return None
+    name = _AGENT_NAMES[sender.agent]
+    first_line = next((line for line in body.split("\n") if line.strip()), "")
+    listed = Received(
+        at=at,
+        from_address=name,  # no address: it names no session
+        from_name=_clip16(sender.title, NAME_CHARS) or name,
+        text=_clip16(first_line, TEXT_CHARS),
+    )
+    return listed, body
+
+
 def received_messages(raw: bytes) -> list[Received]:
     """Every `<cross-session-message>` element `raw` (one transcript's bytes, or a tail window of
     one) carries through a recognised carrier, deduped by sender and body within these bytes (one
@@ -134,13 +167,21 @@ def received_messages(raw: bytes) -> list[Received]:
     out: list[Received] = []
     seen: set[tuple[str, str, str, str]] = set()
     for line in _iter_lines(raw):
-        if _MARKER not in line:
+        sent = _SENT_MARKER in line
+        if not sent and _MARKER not in line:
             continue
         try:
             entry = json.loads(line.decode("utf-8", errors="replace"))
         except ValueError, RecursionError:
             continue
         if not isinstance(entry, dict):
+            continue
+        if sent and (found := _sent_from_chat(entry)) is not None:
+            one, body = found
+            key = (one.from_address, one.from_name, "", body)
+            if key not in seen:
+                seen.add(key)
+                out.append(one)
             continue
         carrier = _carrier_of(entry)
         if carrier is None:
@@ -264,7 +305,7 @@ def between_chats(catalog: Catalog, newest: Mapping[str, str] | None = None) -> 
             # so this bounds the cost of a tail holding far more distinct elements than that.
             tail = (
                 tuple(heapq.nlargest(MAX_MESSAGES, received_messages(raw), key=lambda r: r.at))
-                if _MARKER in raw
+                if _MARKER in raw or _SENT_MARKER in raw
                 else ()
             )
         fresh[path] = (*key, tail)

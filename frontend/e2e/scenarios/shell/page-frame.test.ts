@@ -37,7 +37,10 @@ afterAll(async () => {
 
 /** The title's first line of text, the Back button and whether anything scrolls sideways. */
 const measure = (page: Page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
+    // The first page title on screen starts the load of its font weight. Until that has ended,
+    // the title is drawn in a stand-in font, which starts 2 px lower on Linux.
+    await document.fonts.ready;
     const view = document.querySelector<HTMLElement>("main.app-view");
     if (!view) throw new Error("no page");
     view.scrollTop = 0;

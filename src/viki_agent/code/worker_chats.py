@@ -298,6 +298,13 @@ def worker_row(store: SessionStore, session_id: str) -> WorkerChatRow | None:
     return None if found is None else WorkerChatRow(*found)
 
 
+def worker_sessions(store: SessionStore) -> set[str]:
+    """The session id of every worker chat. Blocks."""
+    with store._connection() as connection:
+        rows = connection.execute("SELECT session_id FROM worker_chats").fetchall()
+    return {session_id for (session_id,) in rows}
+
+
 class WorkerChats:
     """Worker chats over the store's `worker_chats` table. `start`, `send` and the stops run on
     the event loop and reach the store in worker threads except for actor attachment.

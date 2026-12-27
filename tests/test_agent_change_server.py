@@ -434,7 +434,11 @@ def test_with_handing_over_turned_off_the_next_agent_still_reads_the_work(stage:
         assert (entry["handover"], entry["result"]) == ("h1", DONE)
         event(app, seen, "turn.done")
         tools = json.loads((stage.data / "synthetic-tools.json").read_text(encoding="utf-8"))
-        assert [tool["name"] for tool in tools] == ["handover_result", "stop_handover"]
+        assert [tool["name"] for tool in tools] == [
+            "handover_result",
+            "stop_handover",
+            "message_chat",
+        ]
 
         stage.scripts[THIRD] = [[], [*BEGIN, *read_result(1), says("I have it."), END]]
         opened(ws, THIRD)

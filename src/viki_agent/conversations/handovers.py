@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, get_args
 
+from viki_agent.conversations import chat_messages
 from viki_agent.drivers.app_tools import PREFIX
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import PROVIDERS
@@ -105,16 +106,24 @@ def split(text: str) -> tuple[str, AgentProvider | None, str]:
 
 
 def shown_preview(text: str) -> str:
-    """`split` for a native preview, which may be flattened to one line or cut inside the tail."""
+    """`split`, and that of a message from another chat, for a native preview, which may be
+    flattened to one line or cut inside the tail."""
+    message, sender = chat_messages.split(text)
+    if sender:
+        return message
     task, agent, _ = split(text)
     if agent:
         return task
-    task, marker, tail = text.rpartition(MARKER.strip())
-    if marker:
-        tail = " ".join(tail.split())
-        for guidance in (" ".join(words.split()) for words in _GUIDANCES):
-            if tail and (tail.startswith(guidance) or guidance.startswith(tail)):
-                return task
+    for mark, guidances in (
+        (chat_messages.MARKER, (chat_messages.GUIDANCE,)),
+        (MARKER, _GUIDANCES),
+    ):
+        task, marker, tail = text.rpartition(mark.strip())
+        if marker:
+            tail = " ".join(tail.split())
+            for guidance in (" ".join(words.split()) for words in guidances):
+                if tail and (tail.startswith(guidance) or guidance.startswith(tail)):
+                    return task
     return text
 
 

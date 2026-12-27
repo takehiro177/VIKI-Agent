@@ -468,6 +468,14 @@ function newTurn(id: string, user: UserMessageData | null): Turn {
           at: user.at,
           ...(user.from_agent ? { fromAgent: user.from_agent as AgentProvider } : {}),
           ...(user.from_title ? { fromTitle: user.from_title } : {}),
+          ...(user.sent_from
+            ? {
+                sentFrom: {
+                  agent: user.sent_from.agent as AgentProvider,
+                  title: user.sent_from.title,
+                },
+              }
+            : {}),
           ...(user.attachments?.length
             ? { attachments: user.attachments.map((item) => ({ ...item })) }
             : {}),
@@ -598,7 +606,9 @@ function applyToTurns(
       return streamed(turns, "thinking", block_id, text, true, history ? null : duration_ms);
     }
     case "tool.started": {
-      const handover = item.data.parent_id ? null : handoverBlock(item.data);
+      const handover = item.data.parent_id
+        ? null
+        : (handoverBlock(item.data) ?? messageBlock(item.data));
       if (handover) return pushBlock(turns, handover);
       const row: ToolRowView = {
         id: item.data.block_id,
@@ -745,8 +755,19 @@ function handoverBlock({ block_id: id, handover }: ToolStartedData): Block | nul
   };
 }
 
+function messageBlock({ block_id: id, message }: ToolStartedData): Block | null {
+  if (!message) return null;
+  const block = { title: message.chat, childId: "", joined: false, refusal: "" };
+  return { kind: "message", id, status: "asking", ...block };
+}
+
 /** Null for any other block, so a tool row's result falls through to the row. */
 function answerHandover(block: Block, data: ToolDoneData): Block | null {
+  if (block.kind === "message") {
+    const { title = "", chat = "", joined = false, refused = "" } = data.message ?? {};
+    if (data.is_error) return { ...block, status: "refused", refusal: refused };
+    return { ...block, status: "sent", title: title || block.title, childId: chat, joined };
+  }
   if (block.kind === "handback") {
     const states = data.handover?.states ?? [];
     return {

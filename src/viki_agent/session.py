@@ -45,10 +45,11 @@ from viki_agent import winproc
 from viki_agent.accounts import ACCOUNT_REFUSALS, Account
 from viki_agent.app.agent_grants import AgentGrants
 from viki_agent.app.diagnostics import Readiness
+from viki_agent.conversations import chat_messages
 from viki_agent.conversations.continuation import Continuation
 from viki_agent.conversations.handovers import returned
 from viki_agent.conversations.stream_state import MAX_STEERS, STEER_TEXT_CHARS, StreamState
-from viki_agent.drivers.app_tools import AppTools
+from viki_agent.drivers.app_tools import AppTools, reads_results
 from viki_agent.drivers.base import (
     AgentDriver,
     Answer,
@@ -604,8 +605,8 @@ class SessionActor:
         self._sent = False
         self._attempted = False  # a text-only send began: Claude Code may have the message
         self._next_effort = ""  # picked while a process lived; the next one starts with it
-        # Whether its agent can call the app's own tools, as far as is known: its process got them,
-        # or the Codex thread did as it started.
+        # Whether its agent can read the results of work it handed over, as far as is known: its
+        # process got the tools for it, or the Codex thread did as it started.
         self.has_app_tools = True
         self._want_app_tools = False  # the next process has to start for them
         # set_effort is intentionally synchronous in v1. Detect its successful writes across
@@ -1681,7 +1682,10 @@ class SessionActor:
                 # The user's words first: the stream's clip can only eat the citations' end.
                 sent = joined_text(turn.text, blocks)
             try:
-                sent = await self._with_root_context(sent)
+                augmented = await self._with_root_context(sent)
+                if chat_messages.split(sent)[1] is None:
+                    sent = augmented
+                # Else after the folder check, and whole: the user agreed to exactly this text.
             except StateError as exc:
                 self.report_state_error(exc)
                 return CommandDispatchResult("not_dispatched", "start_failed")
@@ -1726,10 +1730,11 @@ class SessionActor:
                     self._emit(
                         SteerPending(
                             steer_id=steer_id,
-                            text=rest[:STEER_TEXT_CHARS],
+                            text=echo.text[:STEER_TEXT_CHARS],
                             command=command,
                             images=len(turn.attachments),
                             at=echo.at,
+                            sent_from=echo.sent_from,
                         )
                     )
                     entered = True
@@ -2911,7 +2916,7 @@ class SessionManager:
                     config, app_tools=self._app_tools.for_chat(launch.session_id, "claude")
                 )
             if (actor := self._actors.get(launch.session_id)) is not None:
-                actor.has_app_tools = config.app_tools is not None
+                actor.has_app_tools = reads_results(config.app_tools)
             return ClaudeDriver(
                 launch,
                 mode=prefs.mode,
@@ -3051,7 +3056,7 @@ class SessionManager:
             codex_actor.scope_changed = scope_changed
             tools = None if app_tools is None else app_tools.for_chat(session_id, "codex")
             if thread_id is None:
-                codex_actor.has_app_tools = tools is not None
+                codex_actor.has_app_tools = reads_results(tools)
             return CodexDriver(
                 cli,
                 launch.cwd,
