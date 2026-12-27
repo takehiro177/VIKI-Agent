@@ -547,6 +547,9 @@ class SessionActor:
         self._admit = admit
         self._max_live = max_live
         self._holder = holder
+        # Effort picks take no `_lock`, as one can land while a message starts the chat. This
+        # one saves them in the order they were made, and a message waits for them.
+        self._picks = asyncio.Lock()
         self._registration_pending = registration_pending
         self._stored_mode: str | None = None  # the mode this actor saved last
         self._driver: AgentDriver | None = None
@@ -905,7 +908,7 @@ class SessionActor:
             or self._profile
             or self.provider != "claude"
         ):
-            self.register(expected_model=expected_model)
+            await self.register_patiently(expected_model)
             return
         # Registration has committed. This last comparison is read-only, so give SQLite its
         # worker wait for a concurrent commit. Keep set_model out until the comparison returns.
@@ -1362,6 +1365,8 @@ class SessionActor:
             self._emit(Error(code="bad_request", message=MSG_NOT_SENT, recoverable=True))
             return False
         async with self._lock:
+            async with self._picks:
+                pass  # the effort picked before this message is saved first
             self._guard(expected_generation, current)
             if self._interrupt_revision != interrupt_revision:
                 return False
@@ -1489,6 +1494,8 @@ class SessionActor:
             )
 
         async with self._lock:
+            async with self._picks:
+                pass  # the effort picked before this message is saved first
             if expected_generation != self.generation:
                 raise CommandDispatchRejected("stale_generation")
             if self._closed:
@@ -1964,14 +1971,15 @@ class SessionActor:
         """Effort is an argv flag: it takes effect by respawning at the next send."""
         self._guard(expected_generation, current)
         self._guard_profile_controls()
-        try:
-            await patiently(self.register)
-            await patiently(self._state.remember, self.session_id, effort=effort)
-        except StateError as exc:
-            self.report_state_error(exc)
-            return False
-        self._effort_pending = self.live
-        self._configuration_revision += 1
+        async with self._picks:
+            try:
+                await patiently(self.register)
+                await patiently(self._state.remember, self.session_id, effort=effort)
+            except StateError as exc:
+                self.report_state_error(exc)
+                return False
+            self._effort_pending = self.live
+            self._configuration_revision += 1
         return True
 
     async def set_mode(
@@ -2966,11 +2974,12 @@ class SessionManager:
 
     @contextlib.contextmanager
     def _registering(self, actor: SessionActor, expected_model: object) -> Iterator[None]:
-        """Forget a new chat whose registration was refused for good."""
+        """Forget a new chat whose registration was refused, unless a window opened it while
+        it was being saved."""
         try:
             yield
         except (StateError, ProtectionError) as exc:
-            if expected_model is not MODEL_UNSPECIFIED or (
+            refused = expected_model is not MODEL_UNSPECIFIED or (
                 isinstance(exc, StateError)
                 and exc.code
                 in (
@@ -2979,7 +2988,8 @@ class SessionManager:
                     "model_choice_required",
                     "model_preview_changed",
                 )
-            ):
+            )
+            if refused and not actor._subscribers:
                 self._actors.pop(actor.session_id, None)
             raise
 

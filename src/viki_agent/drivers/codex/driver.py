@@ -91,7 +91,7 @@ APPROVAL_TIMEOUT_S = 240
 # How long a first message waits for a busy store, and how often it asks again.
 BIND_WAIT_S = 1.0
 BIND_RETRY_S = 0.05
-MSG_NOT_SAVED = "This chat couldn't be saved, so nothing was sent. Try again in a moment."
+MSG_NOT_SAVED = "This chat couldn't be saved, so nothing was sent. Try again."
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
 _WORKER_GUARD_DEADLINE_S = 20.0
@@ -1037,6 +1037,7 @@ class CodexDriver:
             if clock() >= deadline:
                 raise SendError("internal", MSG_NOT_SAVED, unsent=True)
             await asyncio.sleep(BIND_RETRY_S)
+            await self._check_access()  # its folders can change while it waits
 
     async def _check_access(self) -> None:
         try:

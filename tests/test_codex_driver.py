@@ -3749,29 +3749,47 @@ async def test_stop_during_folder_validation_prevents_turn_start_and_allows_next
         await driver.close()
 
 
-@pytest.mark.parametrize("end", ["saved", "stopped", "busy"])
+@pytest.mark.parametrize("end", ["saved", "stopped", "stopped as it saves", "busy", "moved"])
 async def test_a_first_message_waits_for_a_busy_store_and_binds_nothing_without_a_turn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end: str
 ) -> None:
-    """The thread's id is stored only right before its first turn: Codex can't resume a thread
+    """The thread's id is saved only right before its first turn: Codex can't resume a thread
     that never had one."""
-    turn = [
-        _call(5, "turn/start"),
-        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
-        _reply(5, {"turn": {"id": TURN}}),
-    ]
+    turn = {
+        "saved": [
+            _call(5, "turn/start"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+            _reply(5, {"turn": {"id": TURN}}),
+        ],
+        "stopped as it saves": [
+            _call(5, "turn/start"),
+            _reply(5, {"turn": {"id": TURN}}),
+            _call(6, "turn/interrupt"),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}),
+            _reply(6, {}),
+        ],
+    }.get(end, [])
     script = [*_setup(tmp_path), _call(4, "thread/start"), _reply(4, _start_result(tmp_path))]
-    spawner = _spawn(monkeypatch, [*script, *(turn if end == "saved" else [])], tmp_path)
+    spawner = _spawn(monkeypatch, [*script, *turn], tmp_path)
     monkeypatch.setattr(codex_driver, "BIND_RETRY_S", 0)
     monkeypatch.setattr(codex_driver, "BIND_WAIT_S", 0 if end == "busy" else HANG_GUARD_S)
     asked = asyncio.Event()
     tries: list[str] = []
+    stops: list[asyncio.Task[None]] = []
     events: list[Event] = []
 
     def save(thread_id: str) -> bool:
         tries.append(thread_id)
         asked.set()
+        if end == "stopped as it saves":
+            stops.append(asyncio.create_task(driver.interrupt()))
+            return True
         return end == "saved" and len(tries) == 3
+
+    async def check_scope() -> tuple[Path, ...]:
+        if end == "moved" and tries:
+            raise StartError("bad_request", "The folder changed during the wait.")
+        return ()
 
     driver = CodexDriver(
         tmp_path / "codex.exe",
@@ -3781,25 +3799,32 @@ async def test_a_first_message_waits_for_a_busy_store_and_binds_nothing_without_
         thread_id=None,
         save_thread=save,
         emit=events.append,
+        check_roots=check_scope,
     )
+    refused = {
+        "busy": codex_driver.MSG_NOT_SAVED,
+        "moved": "The folder changed during the wait.",
+    }.get(end)
     try:
         await driver.open()
         sending = asyncio.create_task(driver.send("hello"))
         await asyncio.wait_for(asked.wait(), HANG_GUARD_S)
         if end == "stopped":
             assert driver.busy
+            before = len(tries)
             await driver.interrupt()
-        if end == "busy":
-            with pytest.raises(SendError) as failure:
-                await sending
-            assert failure.value.unsent and failure.value.message == codex_driver.MSG_NOT_SAVED
-            assert events == [] and not driver.busy
-        else:
             await asyncio.wait_for(sending, HANG_GUARD_S)
+            assert len(tries) == before  # not one more try after Stop
+        if refused:
+            with pytest.raises(SendError) as failure:
+                await asyncio.wait_for(sending, HANG_GUARD_S)
+            assert failure.value.unsent and failure.value.message == refused
+            assert events == [] and not driver.busy and tries == [THREAD]
+        else:
+            await asyncio.wait_for(asyncio.gather(sending, *stops), HANG_GUARD_S)
             [done] = [event for event in events if isinstance(event, TurnDone)]
             assert done.status == ("success" if end == "saved" else "cancelled")
         methods = [frame["method"] for frame in spawner.children[0].process.replayer.seen]
-        assert methods.count("turn/start") == (end == "saved")
-        assert end != "saved" or tries == [THREAD] * 3
+        assert methods.count("turn/start") == bool(turn)
     finally:
         await driver.close()

@@ -4,6 +4,7 @@ store for longer than the event loop may wait (`storage.patiently`)."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +19,7 @@ from tests.profiles.test_profile_launch_api import Rig, authed, ident
 from tests.test_server import NEW, EchoDriver, recv, running
 from tests.test_server import authed as authed_window
 from viki_agent import session
+from viki_agent.events import Status
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
 
@@ -37,6 +39,35 @@ def busy_on_the_loop[**P, T](call: Callable[P, T]) -> Callable[P, T]:
     return answer
 
 
+class Held:
+    """*call* behind another commit: busy on the event loop, and in a thread it goes on only once
+    the test sets `release`. `waiting` says that a thread is there."""
+
+    def __init__(self, call: Callable[..., Any]) -> None:
+        self._call = call
+        self.waiting, self.release = threading.Event(), threading.Event()
+        self.entered = 0
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self.entered += 1
+            self.waiting.set()
+            assert self.release.wait(HANG_GUARD_S)
+            return self._call(*args, **kwargs)
+        raise StateError("busy")
+
+    async def waits(self) -> None:
+        assert await asyncio.to_thread(self.waiting.wait, HANG_GUARD_S)
+
+
+async def some_steps() -> None:
+    """Let the other tasks of the loop go as far as they can without the store."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
 def always_busy(*_args: object, **_kwargs: object) -> Any:
     raise StateError("busy")
 
@@ -46,15 +77,23 @@ def hold(monkeypatch: pytest.MonkeyPatch, owner: object, *names: str) -> None:
         monkeypatch.setattr(owner, name, busy_on_the_loop(getattr(owner, name)))
 
 
-def _opened(ws: WebSocketTestSession, **fields: Any) -> list[str]:
-    """The types of every frame until the new chat is in the window, or its opening refused."""
+def _ask(ws: WebSocketTestSession, session_id: str = NEW, **fields: Any) -> None:
     ws.send_json(
-        {"type": "session.open", "session_id": NEW, "request_id": str(uuid.uuid4()), **fields}
+        {
+            "type": "session.open",
+            "session_id": session_id,
+            "request_id": str(uuid.uuid4()),
+            **fields,
+        }
     )
-    types: list[str] = []
-    while not types or types[-1] not in ("session.synced", "session.open.refused"):
-        types.append(recv(ws, HANG_GUARD_S)["type"])
-    return types
+
+
+def _answered(ws: WebSocketTestSession) -> list[dict[str, Any]]:
+    """Every frame until the asked chat is in the window, or its opening refused."""
+    frames: list[dict[str, Any]] = []
+    while not frames or frames[-1]["type"] not in ("session.synced", "session.open.refused"):
+        frames.append(recv(ws, HANG_GUARD_S))
+    return frames
 
 
 @pytest.mark.parametrize("preview", [{}, {"expected_model": None}])
@@ -69,7 +108,8 @@ def test_a_new_chat_opens_while_the_app_saves(
 
     with running(tmp_path, make_driver=make_driver) as app, authed_window(app.client) as ws:
         hold(monkeypatch, app.manager.app_state, "remember", "launch_prefs")
-        types = _opened(ws, **preview)
+        _ask(ws, **preview)
+        types = [frame["type"] for frame in _answered(ws)]
         assert types[-1] == "session.synced" and "error" not in types
         assert len(made) == 1 and made[0].alive
         assert app.manager.app_state.ours(NEW)
@@ -176,3 +216,144 @@ async def test_a_busy_store_keeps_no_thread_id(
         assert actor.codex_history_thread == stored() == NATIVE_ID
     finally:
         await actor.close()
+
+
+@pytest.mark.parametrize("end", ["busy", "model_preview_changed"])
+def test_a_second_window_keeps_the_new_chat_the_first_was_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise StateError(end)
+
+    with (
+        running(tmp_path) as app,
+        authed_window(app.client) as first,
+        authed_window(app.client) as second,
+    ):
+        held = Held(refuse)
+        monkeypatch.setattr(app.manager.app_state, "remember", held)
+        _ask(first, expected_model=None)
+        assert held.waiting.wait(HANG_GUARD_S)
+        _ask(second)
+        assert _answered(second)[-1]["type"] == "session.synced"
+        held.release.set()
+        assert _answered(first)[-1]["data"] == {"reason": "model_review_required"}
+        assert app.manager.get(NEW) is not None
+
+
+async def test_a_message_waits_until_its_new_chat_is_saved_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drivers = Drivers()
+    manager = gated(tmp_path, drivers)
+    held = Held(manager.app_state.remember)
+    monkeypatch.setattr(manager.app_state, "remember", held)
+    creating = asyncio.create_task(manager.create_patiently(SID))
+    await held.waits()
+    actor = manager.get(SID)
+    assert actor is not None
+    sending = asyncio.create_task(actor.send("first"))
+    await some_steps()
+    assert not drivers.made
+    held.release.set()
+    assert await asyncio.wait_for(creating, HANG_GUARD_S) is actor
+    assert await asyncio.wait_for(sending, HANG_GUARD_S)
+    assert [made[0].calls[-1] for made in drivers.made] == ["send first"]
+    assert held.entered == 1
+    await actor.close()
+
+
+@pytest.mark.parametrize("typed", [False, True])
+async def test_a_message_goes_out_with_the_effort_picked_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, typed: bool
+) -> None:
+    drivers = Drivers()
+    manager = gated(tmp_path, drivers)
+    actor = manager.create(SID)
+    held = Held(manager.app_state.remember)
+    monkeypatch.setattr(manager.app_state, "remember", held)
+    picking = asyncio.create_task(actor.set_effort("max"))
+    await held.waits()
+
+    async def accept() -> str:
+        return "hello"
+
+    async def intent() -> None:
+        pass
+
+    async def send() -> object:
+        if not typed:
+            return await actor.send("hello")
+        result = await actor.send_command(
+            expected_generation=actor.generation, accept=accept, dispatch_intent=intent
+        )
+        return result.status != "not_dispatched"
+
+    sending = asyncio.create_task(send())
+    await some_steps()
+    held.release.set()
+    assert await asyncio.wait_for(picking, HANG_GUARD_S)
+    assert await asyncio.wait_for(sending, HANG_GUARD_S)
+    [(driver, _launch, prefs, _emit)] = drivers.made
+    assert prefs.effort == "max" and driver.calls[-1] == "send hello"
+    await actor.close()
+
+
+async def test_the_last_of_two_quick_effort_picks_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = gated(tmp_path, Drivers())
+    actor = manager.create(SID)
+    state = manager.app_state
+    remember = state.remember
+    held = Held(remember)
+
+    def busy_for_the_first(*args: Any, **changes: Any) -> object:
+        return (held if changes.get("effort") == "low" else remember)(*args, **changes)
+
+    monkeypatch.setattr(state, "remember", busy_for_the_first)
+    first = asyncio.create_task(actor.set_effort("low"))
+    await held.waits()
+    second = asyncio.create_task(actor.set_effort("max"))
+    await some_steps()
+    held.release.set()
+    assert await asyncio.wait_for(asyncio.gather(first, second), HANG_GUARD_S) == [True, True]
+    assert state.prefs(SID).effort == "max"
+
+
+async def test_every_other_mode_claude_code_reports_is_saved(tmp_path: Path) -> None:
+    drivers = Drivers()
+    manager = gated(tmp_path, drivers)
+    actor = manager.create(SID)
+    assert await actor.start()
+    emit = drivers.made[0][3]
+    for mode in ("auto", "plan", "auto", "manual", "plan", "auto"):
+        emit(Status(mode=mode))
+        assert manager.app_state.prefs(SID).mode == mode
+    await actor.close()
+
+
+def test_two_windows_open_one_new_codex_chat_while_the_app_saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+
+    def factory(_exe: Path, _cwd: Path, **params: Any) -> FakeCodex:
+        return FakeCodex(
+            params["model"], params["thread_id"], params["save_thread"], params["emit"]
+        )
+
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session, "CodexDriver", factory)
+    held = Held(rig.state.store.create_codex_session)
+    monkeypatch.setattr(rig.state.store, "create_codex_session", held)
+    sid = ident()
+    with _client(rig) as client, authed(client) as first, authed(client) as second:
+        for window in (first, second):
+            held.waiting.clear()
+            _ask(window, sid, provider="codex")
+            assert held.waiting.wait(HANG_GUARD_S)
+        held.release.set()
+        [one, other] = [_answered(window)[-1] for window in (first, second)]
+        assert one["type"] == other["type"] == "session.synced"
+        assert one["generation"] == other["generation"]  # both have the same chat

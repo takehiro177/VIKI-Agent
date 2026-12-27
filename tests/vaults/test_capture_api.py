@@ -373,7 +373,7 @@ def test_no_captures_and_unavailable_surface_through_suggest(harness: Harness) -
     harness.suggester.refuse = StateError("busy")
     broken = harness.client.post(harness.suggest_url, headers=POST, json={})
     assert broken.status_code == 503 and _code(broken) == "unavailable"
-    assert "The app store is busy" not in broken.text
+    assert StateError("busy").message not in broken.json()["error"]["message"]
 
 
 def test_every_response_carries_no_store(harness: Harness) -> None:

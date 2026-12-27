@@ -2481,18 +2481,27 @@ def create_app(
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
             mode = settings.codex_mode() if settings is not None else DEFAULT_CODEX_MODE
-            binding = await patiently(
-                manager.app_state.store.create_codex_session,
-                session_id,
-                scope,
-                model,
-                now_iso(),
-                effort=expected_effort,
-                mode=mode,
-            )
-            # Another command for this id can have found the new row while this one waited.
-            actor = manager.get(session_id)
-            return _attach_codex(binding) if actor is None else check_provider(actor)
+            store = manager.app_state.store
+            try:
+                binding = await patiently(
+                    store.create_codex_session,
+                    session_id,
+                    scope,
+                    model,
+                    now_iso(),
+                    effort=expected_effort,
+                    mode=mode,
+                )
+            except StateError as exc:
+                # Another window can have made this chat while this one waited.
+                binding = (
+                    await run_sync(store.codex_session, session_id)
+                    if exc.code == "conflict"
+                    else None
+                )
+                if binding is None:
+                    raise
+            return _attach_codex(binding)
         if provider not in (None, "claude"):
             _refuse_unbranched(provider)
         if exists:
