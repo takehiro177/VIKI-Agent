@@ -11,7 +11,7 @@ from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.continuation import MAX_QUOTE_BYTES
 from viki_agent.drivers.claude.chats import ClaudeChats
-from viki_agent.drivers.codex.chats import CodexChats
+from viki_agent.drivers.codex import chats as codex
 from viki_agent.events import SessionRow, SessionsResult, UserMessage
 from viki_agent.server import _joined
 from viki_agent.state import AppState, Prefs
@@ -28,6 +28,25 @@ ROW = SessionRow(
     cli_version="",
     other=False,
 )
+
+
+def CodexChats(store: SessionStore, history: CodexConversations, scope: str) -> codex.CodexChats:
+    """Build the adapter for reads with a real store and stand-ins for launch services."""
+    manager = Mock()
+    manager.app_state.store = store
+    return codex.CodexChats(
+        manager,
+        history,
+        scope,
+        home=Path("codex"),
+        workspaces=Mock(),
+        settings=None,
+        launch_root=Mock(),
+        roots=lambda: None,
+        projects=lambda: None,
+        workers=lambda: None,
+        profiles=lambda: None,
+    )
 
 
 @pytest.fixture

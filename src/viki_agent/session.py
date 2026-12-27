@@ -65,7 +65,6 @@ from viki_agent.drivers.base import (
     SteerDriver,
     SteerRefused,
     TurnInputDriver,
-    WorktreesMoved,
 )
 from viki_agent.drivers.claude.control import PERMISSION_MODES, Launch
 from viki_agent.drivers.claude.driver import (
@@ -77,7 +76,6 @@ from viki_agent.drivers.claude.driver import (
 from viki_agent.drivers.claude.no_tools import hooks as deny_every_tool
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.driver import CodexDriver, WorkerSendStopped
-from viki_agent.drivers.codex.transport import find_cli as find_codex_cli
 from viki_agent.drivers.codex.transport import model_option
 from viki_agent.events import (
     AgentProvider,
@@ -112,7 +110,7 @@ from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
-from viki_agent.storage import CodexSessionRow, StateError, decode_codex_effort, patiently
+from viki_agent.storage import StateError, patiently
 from viki_agent.turn_input import (
     MAX_TEXT_BYTES,
     Attachment,
@@ -460,18 +458,6 @@ _EXCERPT_REASONS: Mapping[str, DispatchReason] = {
     "excerpt_unavailable": "excerpt_unavailable",
     "excerpts_too_large": "excerpts_too_large",
 }
-
-
-@dataclass(frozen=True)
-class CodexScope:
-    """The registered folders and worktree identities for one Codex process."""
-
-    cwd: Path
-    additional: tuple[Path, ...]
-    fingerprint: str
-    folders: str  # the fingerprint of the folders alone, without the worktrees inside them
-    worktree_ids: tuple[str, ...]
-    excluded: tuple[Path, ...]
 
 
 class SessionActor:
@@ -2918,162 +2904,27 @@ class SessionManager:
     def get(self, session_id: str) -> SessionActor | None:
         return self._actors.get(session_id)
 
-    def open_codex(
+    @property
+    def app_tools(self) -> AppToolSource | None:
+        return self._app_tools
+
+    def attach(
         self,
-        binding: CodexSessionRow,
+        session_id: str,
+        provider: AgentProvider,
+        make_driver: DriverFactory,
         *,
         root: RootResolver,
-        home: Path,
-        folders: FolderResolver | None = None,
-        mode: str = DEFAULT_CODEX_MODE,
-        resolve_scope: Callable[[str], Awaitable[CodexScope]] | None = None,
-        profile: bool = False,
-        worker: bool = False,
-        reader: bool = False,
+        context: RootContextResolver,
+        folders: FolderResolver | None,
+        native_id: str | None,
+        mode: str,
+        worker: bool,
+        profile: bool,
+        app_tools: AppToolSource | None,
     ) -> SessionActor:
-        """Attach a committed Codex binding with its own admitted root and driver. `reader`: a
-        worker that only reads, whose `root` puts its copy in place before each start and turn."""
-        session_id = binding["session_id"]
-        actor = self._actors.get(session_id)
-        if actor is not None:
-            if (
-                actor.provider != "codex"
-                or actor._profile != profile
-                or actor.codex_worker != worker
-            ):
-                raise StateError("conflict")
-            return actor
-        app_tools = None if profile or worker else self._app_tools
-
-        # The actor lock serializes starts and preference changes. Prepare fresh inputs
-        # off the event loop before checking roots, so a brief SQLite lock can clear
-        # without an await between admission and attaching the driver.
-        pending: tuple[str | None, str | None, str | None, WriteFence | None] | None = None
-
-        def read_launch() -> tuple[str | None, str | None, str | None]:
-            record = self._state.store.codex_session(session_id)
-            if record is None:
-                raise StartError("bad_request", "This Codex chat is unavailable.")
-            if profile:
-                # The driver must use the same snapshot that passed the profile guard.
-                return record["thread_id"], None, None
-            return record["thread_id"], *self._state.store.codex_preferences(session_id)
-
-        async def prepare_launch(target: str) -> Path | None:
-            nonlocal pending
-            pending = None
-            inputs = await asyncio.to_thread(read_launch)
-            fence = None
-            if profile:
-                # Approve for me also needs the fence to record external sources.
-                try:
-                    fence = await self._resolve_bot_fence(session_id)
-                except StartError, StateError:
-                    raise
-                except Exception:
-                    fence = None
-                if fence is None:
-                    raise StartError(
-                        "bad_request",
-                        "This Bot's safety checks couldn't start. "
-                        "Restart VIKI Agent and try again.",
-                    )
-            cwd = await root(target)
-            pending = (*inputs, fence)
-            return cwd
-
-        def make_driver(launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> AgentDriver:
-            nonlocal pending
-            if pending is None or launch.cwd is None:
-                raise StartError("bad_request", "This Codex chat is unavailable.")
-            thread_id, model, effort, fence = pending
-            pending = None
-            cwd = launch.cwd
-            cli = find_codex_cli()
-            if cli is None:
-                raise StartError("bad_request", "Install Codex CLI and check Settings › Providers.")
-            if profile:
-                if (
-                    not launch.append_system_prompt
-                    or codex_actor.codex_mode not in CODEX_MODES
-                    or prefs.mode != codex_actor.codex_mode
-                ):
-                    raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
-                model, effort = prefs.model, decode_codex_effort(prefs.effort)
-            pinned: CodexScope | None = None
-            moved = False  # the last difference was only a worktree inside a folder
-
-            async def same_scope() -> bool:
-                # Keep one fingerprint for the process, including across a pending review.
-                nonlocal pinned, moved
-                moved = False
-                if resolve_scope is None:
-                    return await root(session_id) == cwd and (
-                        folders is None
-                        or tuple(map(str, await folders(session_id))) == launch.add_dirs
-                    )
-                current = await resolve_scope(session_id)
-                if current.cwd != cwd or tuple(map(str, current.additional)) != launch.add_dirs:
-                    return False
-                if pinned is not None and current != pinned:
-                    moved = current.folders == pinned.folders
-                    return False
-                pinned = current
-                return True
-
-            async def check_roots() -> tuple[Path, ...]:
-                if not await same_scope():
-                    raise (WorktreesMoved if moved else StartError)(
-                        "bad_request", "This chat's trusted folders changed. Reopen the chat."
-                    )
-                return () if pinned is None else pinned.excluded
-
-            async def scope_changed() -> bool:
-                try:
-                    return not await same_scope()
-                except StartError:
-                    return False  # no longer allowed: the driver refuses the send and says why
-
-            codex_actor.scope_changed = scope_changed
-            tools = None if app_tools is None else app_tools.for_chat(session_id, "codex")
-            if thread_id is None:
-                codex_actor.has_app_tools = tools is not None
-            return CodexDriver(
-                cli,
-                launch.cwd,
-                home=home,
-                model=model,
-                effort=effort,
-                thread_id=thread_id,
-                save_thread=save_thread,
-                emit=emit,
-                mode=codex_actor.codex_mode,
-                worker=worker,
-                reader=reader,
-                bot_prompt=launch.append_system_prompt if profile else None,
-                additional_roots=launch.add_dirs,
-                check_roots=check_roots,
-                app_tools=tools,
-                **({"guard": fence} if fence is not None else {}),
-            )
-
-        async def check_root(target: str) -> None:
-            await root(target)
-
-        def save_thread(thread_id: str) -> bool:
-            """False when another commit holds the store: nothing is saved yet."""
-            try:
-                self._state.store.bind_codex_thread(
-                    session_id, thread_id, app_tools=codex_actor.has_app_tools
-                )
-            except StateError as exc:
-                if exc.code == "busy":
-                    return False
-                raise
-            codex_actor.codex_history_thread = thread_id
-            return True
-
-        codex_actor = SessionActor(
+        """Hold a chat whose provider builds its own driver (`drivers/<id>/chats.py`)."""
+        actor = SessionActor(
             session_id,
             Launch(session_id),
             state=self._state,
@@ -3081,13 +2932,13 @@ class SessionManager:
             admit=lambda actor: actor.live or len(self.live()) < self._max_live(),
             max_live=lambda: self._max_live(),
             holder=self._find_holder,
-            root_resolver=prepare_launch,
+            root_resolver=root,
             folder_resolver=folders,
-            root_context=check_root,
+            root_context=context,
             excerpt_vault=self._excerpt_vault,
             active_vault_id=self._active_vault_id,
-            provider="codex",
-            codex_history_thread=binding["thread_id"],
+            provider=provider,
+            codex_history_thread=native_id,
             codex_mode=mode,
             codex_worker=worker,
             profile=profile,
@@ -3096,11 +2947,9 @@ class SessionManager:
             bot_prompt_resolver=self._resolve_bot_prompt if profile else None,
             app_tools=app_tools,
         )
-        if binding["thread_id"] is not None:
-            codex_actor.has_app_tools = binding["app_tools"]
-        codex_actor._observer = self._observer
-        self._actors[session_id] = codex_actor
-        return codex_actor
+        actor._observer = self._observer
+        self._actors[session_id] = actor
+        return actor
 
     def open(
         self, session_id: str, *, profile: bool | None = None, agent_cli: bool = False

@@ -27,8 +27,8 @@ from viki_agent.drivers.base import (
     SteerDriver,
     SteerRefused,
 )
+from viki_agent.drivers.codex import chats, transport
 from viki_agent.drivers.codex import driver as codex_driver
-from viki_agent.drivers.codex import transport
 from viki_agent.drivers.codex.driver import CodexDriver, history_events
 from viki_agent.drivers.codex.transport import (
     CHUNK,
@@ -1949,7 +1949,7 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
     binding = manager._state.store.create_codex_session(
         SID, draft_scope(tmp_path), None, "2000-01-01", mode="ask"
     )
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(
         monkeypatch,
         [
@@ -1974,8 +1974,8 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
                 raise StartError("bad_request", "The worktree changed.")
         return tmp_path
 
-    actor = manager.open_codex(
-        binding, root=root, home=tmp_path / "data" / "codex", mode="ask", worker=True
+    actor = chats.open_codex(
+        manager, binding, root=root, home=tmp_path / "data" / "codex", mode="ask", worker=True
     )
     events = watch(actor)
     try:

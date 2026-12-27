@@ -11,11 +11,11 @@ import pytest
 from tests.conversations.test_codex_sessions import NATIVE_ID, _client, _mutate, _open
 from tests.profiles.test_profile_launch_api import AUTH, HANG_GUARD_S, WRITE, Rig, authed, ident
 from tests.test_codex_driver import _call, _hello, _notify, _reply, _setup, _spawn, _start_result
-from viki_agent import session
 from viki_agent.conversations import codex
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.inventory_api import sanitize
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex import chats
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.codex.inventory import read_inventory
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError
@@ -309,7 +309,7 @@ def test_live_codex_inventory_and_control_routes(
         store = rig.state.store
         store.create_codex_session(sid, draft_scope(rig.vault), None, "2000-01-01")
         store.bind_codex_thread(sid, NATIVE_ID)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     start = 5 if resume else 4
     server = {
         "name": "viki_vault",

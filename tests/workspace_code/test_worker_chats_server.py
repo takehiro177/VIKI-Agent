@@ -38,7 +38,7 @@ from tests.workspace_code.test_roots_server import (
     needs_git,
 )
 from tests.workspace_code.test_worktree_card_server import READING, _vault_active
-from viki_agent import server, session
+from viki_agent import server
 from viki_agent.app import codex_login
 from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.app.codex_login import CodexLogin
@@ -50,6 +50,7 @@ from viki_agent.config import Config
 from viki_agent.conversations import codex
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.codex import chats
 from viki_agent.drivers.codex.transport import CodexRPC
 from viki_agent.events import Event
 from viki_agent.messaging.bot_fence import GUARD_MATCHER, MCP_MATCHER, WRITE_MATCHER, WriteFence
@@ -495,7 +496,7 @@ def test_codex_worker_stays_in_its_tree_on_read_reopen_and_stop(
             }
         raise AssertionError(method)
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: Path("fake"))
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: Path("fake"))
     monkeypatch.setattr(codex, "find_cli", lambda: Path("fake"))
     monkeypatch.setattr(codex_login, "find_cli", lambda: Path("fake"))
     monkeypatch.setattr(CodexRPC, "open", fake_open)

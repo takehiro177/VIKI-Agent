@@ -21,6 +21,7 @@ from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.terminals import TerminalService
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex import chats
 from viki_agent.events import GitChip, Rails, SessionRow, SessionsResult, VaultCounts
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
@@ -201,8 +202,8 @@ def test_chat_launch_rechecks_the_protected_vaults_current_location(
 
     # Exercise the same scope callback as the driver, without starting a provider.
     manager = rig.manager()
-    capture = Mock(wraps=manager.open_codex)
-    monkeypatch.setattr(manager, "open_codex", capture)
+    capture = Mock(wraps=chats.open_codex)
+    monkeypatch.setattr(chats, "open_codex", capture)
     monkeypatch.setattr(rig, "manager", lambda: manager)
     with _client(rig) as client, authed(client) as ws:
         _open(ws, sid, provider="codex")

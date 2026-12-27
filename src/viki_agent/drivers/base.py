@@ -50,6 +50,10 @@ class StartError(Exception):
         self.message = message
 
 
+class SessionTargetUnavailable(Exception):
+    """A window target lacks a current transcript or eligible prepared profile binding."""
+
+
 class WorktreesMoved(StartError):
     """The chat's folders are the same and still trusted, but a worktree inside one came or went."""
 

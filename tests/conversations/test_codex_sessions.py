@@ -48,6 +48,7 @@ from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer, StartError
+from viki_agent.drivers.codex import chats
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
 from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_usage import BotUsage
@@ -79,9 +80,9 @@ async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
             params["model"], params["thread_id"], params["save_thread"], params["emit"]
         )
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
-    actor = manager.open_codex(binding, root=root, home=rig.data / "codex")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
+    actor = chats.open_codex(manager, binding, root=root, home=rig.data / "codex")
     received = watch(actor)
 
     async def intent() -> None:
@@ -329,7 +330,7 @@ def test_full_access_launch_is_native_in_every_chat_location(
         rig.workspaces.set_policy(ident(), rig.workspace_id, 1, location, [])
     active = rig.workspaces.resolve_active()
     assert active.chat_only if location == "chat_only" else active.workspace.policy == location
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     started = _spawn(
         monkeypatch,
         [
@@ -361,7 +362,7 @@ def test_protected_codex_refuses_a_replaced_vault(
 ) -> None:
     rig = Rig(tmp_path)
     rig.workspaces.set_policy(ident(), rig.workspace_id, 1, "protected", [])
-    monkeypatch.setattr(session, "find_codex_cli", lambda: pytest.fail("launched a replaced vault"))
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: pytest.fail("launched a replaced vault"))
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
@@ -397,7 +398,7 @@ def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
             "created_at": session.now_iso(),
         }
     )
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["mode"] == "ask"
@@ -635,7 +636,7 @@ def test_codex_bot_refuses_to_start_or_resume_without_its_fence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, error: Exception | None
 ) -> None:
     rig, bot_id = Rig(tmp_path), ident()
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(monkeypatch, [], tmp_path)
     with _client(rig) as client:
         sid, request = _create_codex_bot(client, rig, bot_id)
@@ -668,7 +669,7 @@ def test_removed_bot_cannot_send_on_a_live_codex_thread_but_keeps_history(
 ) -> None:
     rig = Rig(tmp_path)
     bot_id = ident()
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     path = f"/api/v2/bots/{bot_id}"
     with _client(rig) as client, authed(client) as ws:
         sid, request = _create_codex_bot(client, rig, bot_id)
@@ -715,7 +716,7 @@ def test_an_ordinary_codex_chat_gets_the_apps_tools_and_a_bot_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bot: bool
 ) -> None:
     rig = Rig(tmp_path)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     start = _start_result(rig.vault)
     inventory = [
         _call(5, "mcpServerStatus/list"),
@@ -768,7 +769,7 @@ def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig, bot_id = Rig(tmp_path), ident()
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     path = f"/api/v2/bots/{bot_id}/chat"
     with _client(rig) as client:
         sid, request = _create_codex_bot(client, rig, bot_id)
@@ -840,8 +841,8 @@ def test_bot_chat_keeps_codex_after_changing_agent_and_restarting(
         assert "Review the change and cite concrete evidence." in params["bot_prompt"]
         return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
     path = f"/api/v2/bots/{bot_id}/chat"
     with _client(rig) as client, authed(client) as ws:
         sid, request = _create_codex_bot(client, rig, bot_id)
@@ -912,8 +913,8 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
         return lookup
 
     monkeypatch.setattr(session.SessionManager, "_resolve_bot_fence", record_fence)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
     with _client(rig) as client, authed(client) as ws:
         if bot:
             bot_id = ident()
@@ -998,8 +999,8 @@ def test_window_selects_codex_and_reopens_the_same_thread(
             "nextCursor": "opaque-page",
         }
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
     monkeypatch.setattr(CodexConversations, "_read", read)
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
@@ -1285,7 +1286,7 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = Rig(tmp_path)
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     monkeypatch.setattr(codex_login, "find_cli", lambda: tmp_path / "codex.exe")
     models = [
         {
@@ -1453,7 +1454,7 @@ def test_protected_chat_reviews_only_the_pinned_shared_checkout(
                     expect({"id": path.name, "result": {"decision": "decline"}}),
                 ]
             )
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
@@ -1546,7 +1547,7 @@ def test_a_new_worktree_in_a_shared_project_does_not_stop_the_next_message(
     service = ProjectService(rig.state.store, rig.workspaces, configured=rig.settings.work_home)
     home, _ = service.place(service.ensure(folder.workspace_id))
     _ready_tree(rig, folder.workspace_id, home / "first")
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
 
     def turn(call_id: int) -> list[Any]:
         return [
@@ -1622,7 +1623,7 @@ def test_multi_project_chat_keeps_permissions_and_rechecks_roots(
         # A missing secondary registration or tree must block the whole launch.
         secondary.rename(tmp_path / "previous")
         launch = AsyncMock()
-        monkeypatch.setattr(session, "CodexDriver", launch)
+        monkeypatch.setattr(chats, "CodexDriver", launch)
         refused = _mutate(ws, opened, "turn.send", text="Inspect both projects")
         assert refused[-1]["data"]["status"] == "rejected"
         launch.assert_not_called()
@@ -1664,8 +1665,8 @@ def test_a_vault_chat_starts_without_a_shared_project_that_is_gone(
         monkeypatch.setattr(driver, "open", checked_open)
         return driver
 
-    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(session, "CodexDriver", factory)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(chats, "CodexDriver", factory)
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, ident(), provider="codex")
         sent = _mutate(ws, opened, "turn.send", text="Hello")

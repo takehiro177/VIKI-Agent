@@ -289,6 +289,12 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+MSG_WORKERS_UNAVAILABLE = (
+    "Worker chats aren't available in this launch, so this worker chat can't start. "
+    "Restart VIKI Agent, then open it again."
+)
+
+
 def worker_row(store: SessionStore, session_id: str) -> WorkerChatRow | None:
     """Also used when attaching a chat from the window, including after a stop."""
     with store._connection() as connection:

@@ -141,7 +141,12 @@ from viki_agent.code.storage_api import storage_routes
 from viki_agent.code.storage_sizes import StorageReport, StorageSizes
 from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
-from viki_agent.code.worker_chats import CodexWorkers, WorkerChats, WorkerError, worker_row
+from viki_agent.code.worker_chats import (
+    MSG_WORKERS_UNAVAILABLE,
+    CodexWorkers,
+    WorkerChats,
+    worker_row,
+)
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktree_reclaim import Reclaimer
 from viki_agent.code.worktrees import SWEEP_INTERVAL_S, WorktreeService, worktree_area
@@ -214,10 +219,10 @@ from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
-from viki_agent.drivers.base import ChatProvider, StartError, StartFacts
+from viki_agent.drivers.base import ChatProvider, SessionTargetUnavailable, StartError, StartFacts
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
-from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
+from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.chats import CodexChats
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
 from viki_agent.drivers.provider import CHAT_AGENTS
@@ -286,7 +291,6 @@ from viki_agent.profiles.provider_catalogs import ProviderCatalogService
 from viki_agent.profiles.service import ProfileError, ProfileService
 from viki_agent.protection import ProtectionError
 from viki_agent.session import (
-    CodexScope,
     CommandDispatchRejected,
     Envelope,
     ReaderLaunch,
@@ -555,10 +559,6 @@ def _log_dropped(raw: Any) -> None:
     # a bad message from killing the socket.
     shown = type_ if isinstance(type_, str) and type_ in events.CLIENT_MESSAGES else "?"
     logger.warning("dropped invalid client message: type=%s", shown)
-
-
-class SessionTargetUnavailable(Exception):
-    """A window target lacks a current transcript or eligible prepared profile binding."""
 
 
 def _refuse_unbranched(provider: Never) -> Never:
@@ -934,10 +934,6 @@ PROFILE_WAY_ON = (
     "Check its profile in Bot settings on the Bots page, then start a new conversation from the "
     "Bot. For a profile without a Bot, choose Use as Bot there first."
 )
-MSG_WORKERS_UNAVAILABLE = (
-    "Worker chats aren't available in this launch, so this worker chat can't start. "
-    "Restart VIKI Agent, then open it again."
-)
 
 
 def worker_row_refuses(store: SessionStore, session_id: str) -> None:
@@ -1213,7 +1209,21 @@ def create_app(
 
     claude_chats = ClaudeChats(catalog)
     codex_chats = (
-        CodexChats(manager.app_state.store, codex_history, scope) if codex_enabled else None
+        CodexChats(
+            manager,
+            codex_history,
+            scope,
+            home=config.data_dir / "codex",
+            workspaces=workspaces,
+            settings=settings,
+            launch_root=lambda service: launch_root(service),
+            roots=lambda: session_roots,
+            projects=lambda: project_service,
+            workers=lambda: worker_chats,
+            profiles=lambda: profile_launch,
+        )
+        if codex_enabled and workspaces is not None
+        else None
     )
 
     def chats_of(agent: events.AgentProvider) -> ChatProvider:
@@ -2268,259 +2278,9 @@ def create_app(
         raise StartError("bad_request", "This Codex chat's folder is unavailable.")
 
     def _attach_codex(binding: CodexSessionRow) -> SessionActor:
-        if not codex_enabled or workspaces is None or binding["scope"] != scope:
+        if codex_chats is None:
             raise SessionTargetUnavailable
-        workspace_service = workspaces
-        active_workspace = workspace_service.resolve_active()
-        registered = active_workspace.workspace
-        prefs = manager.app_state.store.get(binding["session_id"])
-        if prefs is None:
-            raise SessionTargetUnavailable
-        # Old Claude-style modes and grants don't imply consent to unrestricted execution.
-        mode = prefs["mode"] if prefs["mode"] in CODEX_MODES else "ask"
-
-        profile = manager.app_state.store.session_origin(binding["session_id"]) == "profile"
-        worker = worker_row(manager.app_state.store, binding["session_id"])
-        if worker is not None and (
-            worker_chats is None
-            or profile
-            or (not binding["rooted"] and worker.worktree_id is not None)
-            or prefs["mode"] not in ("ask", "auto_review")
-        ):
-            raise SessionTargetUnavailable
-        reader = worker is not None and worker.role == "review"
-        own_tree = None if worker is None else worker.worktree_id
-        if profile and (
-            profile_launch is None or binding["rooted"] or prefs["mode"] not in CODEX_MODES
-        ):
-            raise SessionTargetUnavailable
-
-        async def folders(session_id: str) -> tuple[Path, ...]:
-            if profile or reader or own_tree is not None or session_roots is None:
-                return ()
-            return await session_roots.codex_folders(session_id)
-
-        async def resolve(session_id: str) -> Path:
-            if reader:
-                if worker_chats is None:
-                    raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
-                return await worker_chats.reading(session_id)
-            if not binding["rooted"]:
-                return await asyncio.to_thread(launch_root, workspace_service)
-            if session_roots is not None:
-                row = await run_sync(manager.app_state.store.get_session_root, session_id)
-                if row is not None:
-                    root = await session_roots.resolve(session_id)
-                    if root is not None:
-                        return root
-            raise StartError("bad_request", "Codex needs this chat's trusted project or worktree.")
-
-        def fingerprint(session_id: str, cwd: Path, extra: tuple[Path, ...]) -> CodexScope:
-            # Resolve registrations independently of the launch paths. A path list alone misses
-            # a replaced checkout, an in-place policy change, or a changed share at the same path.
-            store = manager.app_state.store
-            record = store.codex_session(session_id)
-            row = store.get_session_root(session_id)
-            if (
-                record is None
-                or record["scope"] != scope
-                or record["rooted"] != binding["rooted"]
-                or binding["rooted"] != (row is not None)
-            ):
-                raise StartError("bad_request", "This Codex chat's roots have changed.")
-            if worker is not None:
-                # One handed work gets the folders of the chat that asked, or the one that chat
-                # named for it. One in a worktree of its own gets that alone.
-                if worker_chats is None or (
-                    own_tree is not None
-                    and (row is None or row.get("worktree_id") != own_tree or extra)
-                ):
-                    raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
-                worker_chats.check_codex(worker, mode)
-            places = workspace_service.protected_places()
-            pins: list[tuple[object, ...]] = []
-            inside: list[tuple[object, ...]] = []  # the worktrees within a shared folder
-            admitted: list[Path] = []
-            worktree_ids: list[str] = []
-            excluded: list[Path] = []
-
-            def pin(
-                workspace: Workspace,
-                path: Path,
-                tree_id: str | None = None,
-                *,
-                work_home: bool = False,
-                nested: bool = False,
-            ) -> None:
-                folder = workspace_service.canonicalise(str(path))
-                if (
-                    workspace.policy != "ordinary"
-                    or not workspace.persistent
-                    or workspace.bootstrap == "pending"
-                    or workspace_service.current_root(workspace) != workspace.root
-                    or folder.aliased
-                    or Path(folder.display) != path
-                    or (tree_id is None and not work_home and folder != workspace.root)
-                ):
-                    raise StartError(
-                        "bad_request", "This Codex chat's folder is no longer trusted."
-                    )
-                try:
-                    workspace_service.refuse_protected_overlap(
-                        folder.key, physical_id=folder.physical_id, search=path, places=places
-                    )
-                except WorkspaceError as exc:
-                    raise StartError(
-                        "bad_request",
-                        exc.message
-                        if exc.code == "protected_unresolved"
-                        else "The folder overlaps a protected vault.",
-                    ) from None
-                created = None
-                if tree_id is not None:
-                    tree = store.get_worktree(tree_id)
-                    if (
-                        tree is None
-                        or tree["state"] != "ready"
-                        or tree["workspace_id"] != workspace.workspace_id
-                        or Path(tree["path"]) != path
-                    ):
-                        raise StartError(
-                            "bad_request", "This Codex chat's worktree is unavailable."
-                        )
-                    created = tree["created_at"]
-                    worktree_ids.append(tree_id)
-                if not nested:
-                    admitted.append(path)
-                (inside if nested else pins).append(
-                    (
-                        workspace.workspace_id,
-                        workspace.root.key,
-                        workspace.root.physical_id,
-                        workspace.created_at,
-                        workspace.policy_revision,
-                        folder.key,
-                        folder.physical_id,
-                        tree_id,
-                        created,
-                    )
-                )
-
-            if reader:
-                # Its own copy and nothing else: no workspace, no share, no protected place. A
-                # root only names the folder that is copied.
-                info = cwd.stat()
-                admitted.append(cwd)
-                pins.append((str(cwd), info.st_dev, info.st_ino))
-            elif row is not None:
-                # SessionRoots checks the recorded identities and removal holds for the
-                # whole selection. Check each worktree against the actual launch as well.
-                entries = (row, *row.get("additional_roots", []))
-                if len(entries) != 1 + len(extra) or Path(row["display_root"]) != cwd:
-                    raise StartError("bad_request", "This Codex chat's roots have changed.")
-                for entry, path in zip(entries, (cwd, *extra), strict=True):
-                    project = workspace_service.get(entry["workspace_id"], kind="code")
-                    pin(project, path, entry.get("worktree_id"))
-            else:
-                # launch_root already verified the active vault or private chat-only folder.
-                current = (
-                    workspace_service.get(registered.workspace_id, kind="vault")
-                    if registered.persistent
-                    else registered
-                )
-                if current.root != registered.root or current.bootstrap == "pending":
-                    raise StartError("bad_request", "This Codex chat's folder has changed.")
-                admitted.append(cwd)
-                pins.append(
-                    (current.workspace_id, current.root.physical_id, current.policy_revision)
-                )
-                # A project shares its registered root and, when admitted by ProjectService,
-                # its work-home folder. Pin ready checkouts inside it without adding any
-                # folder to the launch. A replacement invalidates a pending review.
-                shared = settings is not None and not profile and own_tree is None
-                selected = settings.workspace_ids() if shared and settings is not None else ()
-                # The launch leaves out a share that is gone or no longer trusted (`folders`).
-                shares = map(session_roots.share, selected) if session_roots is not None else ()
-                homes: list[tuple[Workspace, Path]] = []
-                for project in shares:
-                    if project is None:
-                        continue
-                    pin(project, Path(project.root.display))
-                    home = (
-                        project_service.shared_folder(project.workspace_id)
-                        if project_service
-                        else None
-                    )
-                    if home is not None:
-                        pin(project, home, work_home=True)
-                        homes.append((project, home))
-                if homes:
-                    for tree in store.worktrees_in_states(
-                        ("creating", "ready", "removing", "kept")
-                    ):
-                        path = Path(tree["path"])
-                        for project, home in homes:
-                            if not path.is_relative_to(home):
-                                continue
-                            # An unrelated, unavailable or kept checkout must neither
-                            # inherit this share nor prevent review in its ready siblings.
-                            tree_id = tree["worktree_id"]
-                            if (
-                                tree["workspace_id"] == project.workspace_id
-                                and tree["state"] == "ready"
-                            ):
-                                try:
-                                    pin(project, path, tree_id, nested=True)
-                                    continue
-                                except WorkspaceError, StartError:
-                                    pass
-                            excluded.append(path)
-                            inside.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
-            if admitted != [cwd, *extra]:
-                raise StartError("bad_request", "This Codex chat's trusted folders have changed.")
-            if profile:
-                assert profile_launch is not None
-                try:
-                    owner = profile_launch.codex_bot_owner(session_id, registered.workspace_id)
-                except ProfileError, ProtectionError:
-                    raise StartError("bad_request", "This Codex Bot is unavailable.") from None
-                pins.append((owner,))
-            return CodexScope(
-                cwd,
-                extra,
-                hashlib.sha256(_dumps([pins, inside]).encode()).hexdigest(),
-                hashlib.sha256(_dumps(pins).encode()).hexdigest(),
-                tuple(worktree_ids),
-                tuple(excluded),
-            )
-
-        async def resolve_scope(session_id: str) -> CodexScope:
-            try:
-                cwd = await resolve(session_id)
-                extra = await folders(session_id)
-                candidate = await asyncio.to_thread(fingerprint, session_id, cwd, extra)
-                # A removal takes this hold on the event loop before changing the row.
-                if session_roots is not None and any(
-                    session_roots.blocked(tree_id) for tree_id in candidate.worktree_ids
-                ):
-                    raise StartError("bad_request", "This Codex chat's worktree is unavailable.")
-                return candidate
-            except StateError, WorkspaceError, WorkerError, OSError:
-                raise StartError(
-                    "bad_request", "This Codex chat's folder is unavailable."
-                ) from None
-
-        return manager.open_codex(
-            binding,
-            root=resolve,
-            home=config.data_dir / "codex",
-            folders=folders,
-            mode=mode,
-            resolve_scope=resolve_scope,
-            profile=profile,
-            worker=worker is not None,
-            reader=reader,
-        )
+        return codex_chats.attach_row(binding)
 
     async def _actor_for(
         session_id: str,
