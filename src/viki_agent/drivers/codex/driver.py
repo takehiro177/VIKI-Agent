@@ -88,6 +88,10 @@ _USAGE_LIMIT = "usageLimitExceeded"
 _WINDOW_KINDS = {300: "five_hour", 10080: "seven_day"}  # by length in minutes
 _MAX_RESET_S = 253402300799  # the last second of year 9999
 APPROVAL_TIMEOUT_S = 240
+# How long a first message waits for a busy store, and how often it asks again.
+BIND_WAIT_S = 1.0
+BIND_RETRY_S = 0.05
+MSG_NOT_SAVED = "This chat couldn't be saved, so nothing was sent. Try again in a moment."
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
 _WORKER_GUARD_DEADLINE_S = 20.0
@@ -551,7 +555,7 @@ class CodexDriver:
         home: Path,
         model: str | None,
         thread_id: str | None,
-        save_thread: Callable[[str], None],
+        save_thread: Callable[[str], bool | None],
         emit: Callable[[Event], None],
         mode: str = DEFAULT_CODEX_MODE,
         effort: str | None = None,
@@ -965,6 +969,8 @@ class CodexDriver:
             await self._check_access()
             if resolve_skills:
                 text = await self._turn_text(turn, text)
+            if not self._saved:
+                await self._bind_thread(turn, self._thread_id)
         except SendError as exc:
             # Stop wins only for an unsent worker turn. The next send checks access anew.
             if not (self._worker and turn.stopping and exc.unsent):
@@ -979,15 +985,6 @@ class CodexDriver:
             return
         if not self.alive or self._closing:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
-        if not self._saved:
-            # Codex does not materialize an empty thread; only bind the ID once a send is due.
-            try:
-                self._save_thread(self._thread_id)
-            except Exception:
-                raise SendError(
-                    "internal", "Could not save the Codex chat identity.", unsent=True
-                ) from None
-            self._saved = True
         self._turn = turn
         params: Object = {
             "threadId": self._thread_id,
@@ -1023,6 +1020,23 @@ class CodexDriver:
                 )
             except CodexRPCError as exc:
                 log.warning("Codex did not name the handed-over chat: %s", type(exc).__name__)
+
+    async def _bind_thread(self, turn: _Turn, thread_id: str) -> None:
+        """Save the thread's id now that a send is due: Codex does not materialize an empty
+        thread. A busy store is asked again for a while. Nothing is awaited once it has
+        saved, so Stop never leaves an id whose thread Codex can't resume."""
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + BIND_WAIT_S
+        while not turn.stopping and self.alive and not self._closing:
+            try:
+                self._saved = self._save_thread(thread_id) is not False
+            except Exception:
+                raise SendError("internal", MSG_NOT_SAVED, unsent=True) from None
+            if self._saved:
+                return
+            if clock() >= deadline:
+                raise SendError("internal", MSG_NOT_SAVED, unsent=True)
+            await asyncio.sleep(BIND_RETRY_S)
 
     async def _check_access(self) -> None:
         try:

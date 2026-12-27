@@ -83,7 +83,7 @@ async def test_profile_session_refuses_model_and_effort_changes(tmp_path: Path) 
         await actor.set_model("other-model")
     assert model_failure.value.code == "profile_locked"
     with pytest.raises(CommandDispatchRejected, match="profile_locked") as effort_failure:
-        actor.set_effort("low")
+        await actor.set_effort("low")
     assert effort_failure.value.code == "profile_locked"
     assert manager.app_state.prefs(session_id) == prefs
 

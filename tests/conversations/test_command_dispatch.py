@@ -360,7 +360,7 @@ async def test_runtime_changes_during_durable_callback_never_reach_native(
     )
     await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
     if change == "effort":
-        actor.set_effort("max")
+        await actor.set_effort("max")
     elif change == "drop":
         driver.alive = False
         drivers.made[0][3](Error(code="crashed", message="synthetic loss", recoverable=False))
@@ -398,7 +398,7 @@ async def test_effort_changed_before_command_prepares_one_new_runtime(tmp_path: 
     drivers = Drivers()
     actor = gated(tmp_path, drivers).open(SID)
     assert await actor.start()
-    actor.set_effort("max")
+    await actor.set_effort("max")
     result = await actor.send_command(
         expected_generation=actor.generation, accept=_accept, dispatch_intent=_intent
     )
@@ -417,7 +417,7 @@ async def test_cancellation_during_effort_retirement_keeps_cleanup_owned(tmp_pat
     driver = drivers.made[0][0]
     driver.pid = 12345
     driver.close_gate.clear()
-    actor.set_effort("max")
+    await actor.set_effort("max")
     task = asyncio.create_task(
         actor.send_command(
             expected_generation=actor.generation, accept=_accept, dispatch_intent=_intent
@@ -456,7 +456,7 @@ async def test_configuration_change_during_open_stops_before_intent(tmp_path: Pa
         )
     )
     await asyncio.wait_for(drivers.created.wait(), HANG_GUARD_S)
-    actor.set_effort("max")
+    await actor.set_effort("max")
     drivers.made[0][0].release.set()
     result = await asyncio.wait_for(task, HANG_GUARD_S)
     assert result == CommandDispatchResult("not_dispatched", "runtime_changed")

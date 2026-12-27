@@ -292,7 +292,7 @@ from viki_agent.session import (
 )
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
-from viki_agent.storage import CodexSessionRow, SessionStore, StateError, check_file
+from viki_agent.storage import CodexSessionRow, SessionStore, StateError, check_file, patiently
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.capture_api import capture_routes
 from viki_agent.vaults.capture_suggest import CaptureSuggester
@@ -2441,7 +2441,7 @@ def create_app(
         # An id with any label row (pinned, titled, archived, or an all-default row left by an
         # unpin) whose transcript is gone is a missing source, not a new chat: starting a fresh
         # process under it would fabricate a conversation the label never described. Read before
-        # the re-check below, so no await separates that re-check from manager.create().
+        # the re-check below, so no await separates that re-check from the new actor.
         labelled = (
             not exists
             and await asyncio.to_thread(
@@ -2481,7 +2481,8 @@ def create_app(
             if model and model.startswith(PREFIX):
                 raise SessionTargetUnavailable
             mode = settings.codex_mode() if settings is not None else DEFAULT_CODEX_MODE
-            binding = manager.app_state.store.create_codex_session(
+            binding = await patiently(
+                manager.app_state.store.create_codex_session,
                 session_id,
                 scope,
                 model,
@@ -2489,7 +2490,9 @@ def create_app(
                 effort=expected_effort,
                 mode=mode,
             )
-            return _attach_codex(binding)
+            # Another command for this id can have found the new row while this one waited.
+            actor = manager.get(session_id)
+            return _attach_codex(binding) if actor is None else check_provider(actor)
         if provider not in (None, "claude"):
             _refuse_unbranched(provider)
         if exists:
@@ -2498,10 +2501,8 @@ def create_app(
             # A resume actor that never starts here: its history answers transcript_missing,
             # and a send reaches the CLI's own "no conversation found".
             return manager.open(session_id, profile=False, agent_cli=True)
-        actor = (
-            manager.create(session_id, agent_cli=True)
-            if expected_model is MODEL_UNSPECIFIED
-            else manager.create(session_id, expected_model=expected_model, agent_cli=True)
+        actor = await manager.create_patiently(
+            session_id, expected_model=expected_model, agent_cli=True
         )
         if start_if_new:
             await actor.start()
@@ -2946,7 +2947,7 @@ def create_app(
             if kind == "session.set_effort":
                 if msg["effort"] not in EFFORTS:
                     return receipt(msg, "rejected", "invalid_effort")
-                saved = actor.set_effort(msg["effort"], **guard)
+                saved = await actor.set_effort(msg["effort"], **guard)
                 return receipt(
                     msg, "applied" if saved else "unknown", "" if saved else "storage_unavailable"
                 )

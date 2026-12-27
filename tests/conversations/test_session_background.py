@@ -37,7 +37,7 @@ async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -
         emit(BackgroundChanged(agents=1))  # a count this driver never clears
         assert actor.background
         if drop == "respawn":
-            assert actor.set_effort("high")
+            assert await actor.set_effort("high")
             await actor.send("synthetic")  # the effort change replaces the process first
             assert len(drivers.made) == 2 and "session.started" in seen.types
         elif drop == "crash":
@@ -88,7 +88,7 @@ async def test_a_drop_with_shells_only_sends_the_clearing_frame(tmp_path: Path, 
         )  # shells only: the count stays 0
         assert actor.recovery(None, 0)[0]["data"]["state"]["shells"] == [SHELL]
         if drop == "respawn":
-            assert actor.set_effort("high")
+            assert await actor.set_effort("high")
             await actor.send("synthetic")
         elif drop == "crash":
             driver.alive = False

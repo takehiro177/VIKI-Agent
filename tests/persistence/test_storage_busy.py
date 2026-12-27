@@ -9,6 +9,7 @@ time while the store waits in another thread.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import itertools
 import json
@@ -25,7 +26,7 @@ import pytest
 
 from viki_agent import storage
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import StateError
+from viki_agent.storage import StateError, patiently
 
 SID = "00000000-0000-4000-8000-000000000001"
 # On the fake clock below a 3.5 s budget allows 4 attempts: the 4th failure reads 4.0.
@@ -377,3 +378,31 @@ def test_t12_the_budget_lengthens_a_statements_wait_and_never_shortens_it(
     monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 30)
     read()
     assert [sql for sql in sent if "busy_timeout" in sql] == []
+
+
+async def test_patiently_lets_the_loop_run_while_a_thread_waits_for_the_lock(
+    state: AppState, blocker: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", 0.001)
+    monkeypatch.setattr(storage, "BUSY_WAIT_S", HANG_GUARD_S)
+    blocker.execute("BEGIN IMMEDIATE")
+    saving = asyncio.create_task(patiently(state.remember, SID, mode="auto"))
+    await asyncio.sleep(0)  # the loop's own try has met the lock; a thread waits for it now
+    assert not saving.done()
+    blocker.execute("ROLLBACK")
+    assert (await asyncio.wait_for(saving, HANG_GUARD_S)).mode == "auto"
+    assert state.prefs(SID).mode == "auto"
+
+
+@pytest.mark.parametrize("code,calls", [("busy", 2), ("unavailable", 1)])
+async def test_patiently_asks_twice_only_after_busy(code: str, calls: int) -> None:
+    made: list[int] = []
+
+    def refuse() -> None:
+        made.append(threading.get_ident())
+        raise StateError(code)
+
+    with pytest.raises(StateError) as failure:
+        await patiently(refuse)
+    assert failure.value.code == code
+    assert len(set(made)) == len(made) == calls and made[0] == threading.get_ident()

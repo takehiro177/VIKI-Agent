@@ -506,9 +506,7 @@ async def test_all_guarded_mutations_refuse_stale_generation_before_native_effec
         else []
     )
     with pytest.raises(CommandDispatchRejected, match="stale_generation"):
-        result = getattr(actor, action)(*args, expected_generation=OTHER)
-        if action != "set_effort":
-            await result
+        await getattr(actor, action)(*args, expected_generation=OTHER)
     assert drivers.made == []
     assert actor.seq == 0
 

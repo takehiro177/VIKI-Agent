@@ -58,6 +58,7 @@
 - **Bot profiles.** Before you archive a profile, see which Bots use it and how many routines it affects.
 - **New Bots.** A notice tells you when a chat adds a Bot.
 - **Shared Bot threads.** Each vault can keep up to 20 shared threads.
+- **New chats on a busy computer.** A new chat, its first message and the model, effort or mode you pick wait while VIKI Agent saves other changes, instead of failing with "The app store is busy".
 - **Permission changes.** If you send while the mode changes, your message waits for the change and stays in the box if it fails.
 - **Fork drafts.** Return to a fork to finish the first message you were writing, even after opening another chat.
 - **Links in replies.** When the words on a link name a different site, the reply shows where the link goes.

@@ -980,7 +980,10 @@ _STAGE_NAME = re.compile(r"\.viki-migration-[A-Za-z0-9_]+\.sqlite3(?:-journal|-w
 _COPY_CHUNK = 1 << 20
 _log = logging.getLogger(__name__)
 _MESSAGES = {
-    "busy": "The app store is busy. Close the other app that has it open, then try again.",
+    "busy": (
+        "VIKI Agent is still saving other changes. Try again in a moment. "
+        "If this keeps happening, close any other program that has the app's data open."
+    ),
     "not_found": "Record not found.",
     "unavailable": (
         "Couldn't read or write the data. "
@@ -1032,6 +1035,17 @@ class StateError(RuntimeError):
         self.code = code
         self.message = _MESSAGES[code]
         super().__init__(self.message)
+
+
+async def patiently[**P, T](call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Make one store call from the event loop. When another commit holds the store, make it
+    again in a thread, where it may wait (`BUSY_WAIT_S`): a call answered "busy" saved nothing."""
+    try:
+        return call(*args, **kwargs)
+    except StateError as exc:
+        if exc.code != "busy":
+            raise
+    return await asyncio.to_thread(call, *args, **kwargs)
 
 
 SessionRecord = dict[str, Any]

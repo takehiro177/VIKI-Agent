@@ -3747,3 +3747,59 @@ async def test_stop_during_folder_validation_prevents_turn_start_and_allows_next
     finally:
         release.set()
         await driver.close()
+
+
+@pytest.mark.parametrize("end", ["saved", "stopped", "busy"])
+async def test_a_first_message_waits_for_a_busy_store_and_binds_nothing_without_a_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end: str
+) -> None:
+    """The thread's id is stored only right before its first turn: Codex can't resume a thread
+    that never had one."""
+    turn = [
+        _call(5, "turn/start"),
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        _reply(5, {"turn": {"id": TURN}}),
+    ]
+    script = [*_setup(tmp_path), _call(4, "thread/start"), _reply(4, _start_result(tmp_path))]
+    spawner = _spawn(monkeypatch, [*script, *(turn if end == "saved" else [])], tmp_path)
+    monkeypatch.setattr(codex_driver, "BIND_RETRY_S", 0)
+    monkeypatch.setattr(codex_driver, "BIND_WAIT_S", 0 if end == "busy" else HANG_GUARD_S)
+    asked = asyncio.Event()
+    tries: list[str] = []
+    events: list[Event] = []
+
+    def save(thread_id: str) -> bool:
+        tries.append(thread_id)
+        asked.set()
+        return end == "saved" and len(tries) == 3
+
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model="gpt-x",
+        thread_id=None,
+        save_thread=save,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        sending = asyncio.create_task(driver.send("hello"))
+        await asyncio.wait_for(asked.wait(), HANG_GUARD_S)
+        if end == "stopped":
+            assert driver.busy
+            await driver.interrupt()
+        if end == "busy":
+            with pytest.raises(SendError) as failure:
+                await sending
+            assert failure.value.unsent and failure.value.message == codex_driver.MSG_NOT_SAVED
+            assert events == [] and not driver.busy
+        else:
+            await asyncio.wait_for(sending, HANG_GUARD_S)
+            [done] = [event for event in events if isinstance(event, TurnDone)]
+            assert done.status == ("success" if end == "saved" else "cancelled")
+        methods = [frame["method"] for frame in spawner.children[0].process.replayer.seen]
+        assert methods.count("turn/start") == (end == "saved")
+        assert end != "saved" or tries == [THREAD] * 3
+    finally:
+        await driver.close()
