@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
+- **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. It can change what your chat can, shared projects included, or just the one project or worktree your chat gives it. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
 - **One chat, two agents.** Change between Claude Code and Codex as often as you like: it stays one chat with one row, a line shows where the agent changed, and the agent you go back to learns only what it missed. Work the chat handed over goes along.
 - **A second look.** Ask a chat to have its change checked by the agent that did not write it, for example "Have Codex check my change". That agent reads a copy of the folder with the change as one diff, and can change nothing.
 - **See who works for which chat.** A chat that was handed work stands under the chat that asked, in the left sidebar and beside the subagents on the right, with its agent's logo and its state. Type `@` in the message box to name an agent.
@@ -58,6 +58,7 @@
 - **Bot profiles.** Before you archive a profile, see which Bots use it and how many routines it affects.
 - **New Bots.** A notice tells you when a chat adds a Bot.
 - **Shared Bot threads.** Each vault can keep up to 20 shared threads.
+- **Chats on a busy computer.** A chat that opens, its first message, the model, effort or mode you pick and work handed to another agent wait while VIKI Agent saves other changes, instead of failing.
 - **Permission changes.** If you send while the mode changes, your message waits for the change and stays in the box if it fails.
 - **Fork drafts.** Return to a fork to finish the first message you were writing, even after opening another chat.
 - **Links in replies.** When the words on a link name a different site, the reply shows where the link goes.

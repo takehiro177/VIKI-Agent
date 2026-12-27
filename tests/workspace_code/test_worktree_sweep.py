@@ -133,6 +133,7 @@ def _rig(
     enabled: Callable[[], bool] = lambda: True,
     actor: Callable[[str], LiveActor | None] = lambda _session_id: None,
     pr_index: Callable[[], PrIndex] = NoPrIndex,
+    **more: Any,
 ) -> Rig:
     repo = _committed(tmp_path)
     store = store_at(tmp_path)
@@ -149,7 +150,7 @@ def _rig(
     area = worktree_area(tmp_path / "data")
     service = WorktreeService(
         store, workspaces, git, coordinator, resolver, roots,
-        area=area, now=now, in_use=in_use, enabled=enabled, pr_index=pr_index,
+        area=area, now=now, in_use=in_use, enabled=enabled, pr_index=pr_index, **more,
     )  # fmt: skip
     return Rig(
         store, workspaces, git, coordinator, resolver, roots, service, workspace_id, repo, area

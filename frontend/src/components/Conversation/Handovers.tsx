@@ -101,6 +101,7 @@ export const handoversAsText: RenderHandovers = (blocks, turn, asker) => {
         title: block.title,
         model: block.model,
         ...(block.review ? { review: true } : {}),
+        ...(block.folder ? { folder: block.folder } : {}),
         nowMs: 0,
       });
   }
@@ -283,6 +284,7 @@ function Live({
       model: block.model,
       nowMs: now,
       ...(review ? { review, moved } : {}),
+      ...(block.folder ? { folder: block.folder } : {}),
       ...(work?.files && !review ? { files: work.files } : {}),
       ...(request
         ? {

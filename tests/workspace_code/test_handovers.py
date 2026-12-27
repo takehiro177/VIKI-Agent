@@ -29,7 +29,9 @@ from tests.workspace_code.test_worker_chats import (
 from viki_agent import storage
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
 from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
+from viki_agent.code.session_roots import NamedFolder
 from viki_agent.code.worker_chats import (
+    MSG_WORKER_FOLDER_LOST,
     CodexWorkers,
     Role,
     WorkerChats,
@@ -41,9 +43,9 @@ from viki_agent.drivers.base import StartError
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.messaging.bot_fence import fence_reason
-from viki_agent.session import WorkerLaunch
+from viki_agent.session import FolderLost, WorkerLaunch
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import CodexSessionRow, SessionStore, StateError
+from viki_agent.storage import CodexSessionRow, SessionRootRow, SessionStore, StateError
 
 HANG_GUARD_S = 30.0  # a guard on waits that end in milliseconds, not a work bound
 
@@ -123,6 +125,7 @@ class Chats(Rig):
         model: str | None = None,
         effort: str | None = None,
         role: Role = "work",
+        folder: str | None = None,
     ) -> HandoverView:
         self.calls += 1
         return await self.handovers.start(
@@ -133,6 +136,7 @@ class Chats(Rig):
             model=model,
             effort=effort,
             role=role,
+            folder=folder,
         )
 
     async def follow_up(self, number: int = 1, caller: str = CALLER) -> HandoverView:
@@ -468,7 +472,7 @@ async def test_three_that_ended_in_an_earlier_run_make_room(chats: Chats, caller
         chats.actor(child).agents = 1
     assert await chats.refusal(chats.ask(caller=caller)) == "full"
     chats.actor(children[1]).agents = 0
-    assert not await chats.handovers.check(caller, agent="claude", task="Look.")
+    assert not (await chats.handovers.check(caller, agent="claude", task="Look.")).must_ask
     await chats.ask(caller=caller)
     assert [chats.host.get(child) is None for child in children] == [False, True, False]
 
@@ -604,7 +608,8 @@ async def test_the_owner_agrees_to_a_start_unless_the_chat_itself_runs_in_auto(
 ) -> None:
     chats.settings.worker_mode = setting
     chats.mode(mode)
-    assert await chats.handovers.check(CALLER, agent="codex", task="Look.") is asks
+    cleared = await chats.handovers.check(CALLER, agent="codex", task="Look.")
+    assert cleared == (asks, None)
     assert not chats.host.actors
 
 
@@ -626,7 +631,7 @@ async def test_a_codex_chat_hands_on_no_more_than_its_own_mode(
 ) -> None:
     chats.settings.worker_mode = setting
     caller = chats.in_codex(mode)
-    assert await chats.handovers.check(caller, agent=agent, task="Look.") is asks
+    assert (await chats.handovers.check(caller, agent=agent, task="Look.")).must_ask is asks
     child = (await chats.ask(agent, caller=caller)).child
     stored = chats.store.get(child)
     assert (stored["mode"] if stored else chats.state.modes[child]) == given
@@ -642,7 +647,7 @@ async def test_a_start_that_finds_no_room_is_refused_before_the_owner_is_asked(
     assert await chats.refusal(check) == "full"
     chats.turn(first.child, "Done.")
     await chats.settle()
-    assert not await chats.handovers.check(CALLER, agent="claude", task="Look.")
+    assert not (await chats.handovers.check(CALLER, agent="claude", task="Look.")).must_ask
     assert chats.actor(first.child)  # room is made by the start, not by the question
 
 
@@ -676,8 +681,8 @@ async def test_before_claude_code_reported_its_plan_a_codex_chat_asks_the_owner(
 ) -> None:
     caller = chats.in_codex("auto_review")
     chats.plan_known, chats.plan_held = False, True  # no reading yet holds
-    assert await chats.handovers.check(caller, agent="claude", task="Look.")
-    assert not await chats.handovers.check(caller, agent="codex", task="Look.")
+    assert (await chats.handovers.check(caller, agent="claude", task="Look.")).must_ask
+    assert not (await chats.handovers.check(caller, agent="codex", task="Look.")).must_ask
     child = (await chats.ask(caller=caller)).child
     chats.turn(child, "Done.")
     await chats.settle()
@@ -982,9 +987,9 @@ def _rooted(chats: Chats, *, lost: bool = False) -> Path:
             "created_at": STAMP,
         }
     )
+    chats.roots.folders[str(root)] = NamedFolder(PROJECT, None, root)
 
-    async def continue_in(source_id: str, target_id: str, *, primary: bool = False) -> object:
-        assert primary  # not the asking chat's additional folders
+    async def continue_in(source_id: str, target_id: str) -> object:
         source = chats.store.get_session_root(source_id)
         if lost or source is None:
             raise OSError("synthetic missing folder")
@@ -992,6 +997,28 @@ def _rooted(chats: Chats, *, lost: bool = False) -> Path:
 
     chats.roots.continue_in = continue_in
     return root
+
+
+def _runs_in(chats: Chats, child: str, tree: str, *beside: str) -> None:
+    """Record the worktree a chat runs in, and the others of a task across folders."""
+    row: SessionRootRow = {
+        "session_id": child,
+        "workspace_id": PROJECT,
+        "worktree_id": tree,
+        "display_root": str(chats.tmp_path / tree),
+        "created_at": STAMP,
+    }
+    if beside:
+        row["additional_roots"] = [
+            {
+                "workspace_id": uid(900 + n),
+                "display_root": str(chats.tmp_path / other),
+                "physical_id": "synthetic",
+                "worktree_id": other,
+            }
+            for n, other in enumerate(beside)
+        ]
+    chats.store.put_session_root(row)
 
 
 async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> None:
@@ -1006,6 +1033,138 @@ async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> N
     with pytest.raises(StartError):
         chats.service.check_codex(worker, "auto_review")
     assert row_view(worker, chats.actor(child), None)["worktree_id"] is None
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+async def test_the_other_chat_gets_the_asking_chats_other_folders(
+    chats: Chats, agent: AgentProvider
+) -> None:
+    chats.roots.others = (chats.tmp_path / "shared",)
+    launch = chats.service.spawn_guard((await chats.ask(agent)).child)
+    assert isinstance(launch, WorkerLaunch)
+    assert (launch.fence.roots.cwd, launch.fence.roots.beside) == (
+        chats.vaults.root,
+        chats.roots.others,
+    )
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+async def test_work_for_one_folder_is_recorded_there(chats: Chats, agent: AgentProvider) -> None:
+    tree = NamedFolder(PROJECT, tree_id(1), chats.tmp_path / "tree")
+    found = str(tree.path)
+    chats.roots.folders = {"in the tree": tree, found: tree, "vault": None}
+    check = chats.handovers.check
+    checked = await check(CALLER, agent=agent, task="Look.", folder="in the tree")
+    assert checked.folder == tree.path
+    assert (await check(CALLER, agent=agent, task="Look.", folder="vault")).folder is None
+    child = (await chats.ask(agent, folder=found)).child
+    assert ("prepare", child, PROJECT, tree_id(1)) in chats.order
+
+
+@pytest.mark.parametrize("now", [None, NamedFolder(PROJECT, None, Path("project"))])
+async def test_a_folder_that_went_after_the_owner_agreed_starts_nothing(
+    chats: Chats, now: NamedFolder | None
+) -> None:
+    """The worktree was removed meanwhile: its path now lies in the project, or in the vault."""
+    agreed = str(chats.tmp_path / "tree")
+    chats.roots.folders = {agreed: now}
+    assert await chats.refusal(chats.ask("codex", folder=agreed)) == "unknown_folder"
+    assert chats.handovers.views(CALLER) == [] and rows(chats.store) == []
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("now", [None, NamedFolder(PROJECT, None, Path("project"))])
+async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked(
+    chats: Chats, agent: AgentProvider, now: NamedFolder | None
+) -> None:
+    """Its project is no longer shared, say; or that path is now part of another folder."""
+    path = str(chats.tmp_path / tree_id(1))
+    tree = NamedFolder(PROJECT, tree_id(1), Path(path))
+    chats.roots.folders = {path: tree}
+    child = (await chats.ask(agent, folder=path)).child
+    if agent == "codex":
+        chats.store.bind_codex_thread(child, "thread")
+    _runs_in(chats, child, tree_id(1))
+    [worker] = rows(chats.store)
+    checks = [
+        lambda: chats.service.spawn_guard(child),
+        lambda: chats.service.check_codex(worker, "auto_review"),
+    ]
+    for check in checks:
+        check()
+    chats.turn(child, "Done.")
+    await chats.settle()
+    chats.roots.folders = {} if now is None else {path: now}
+    for check in checks:
+        with pytest.raises(FolderLost, match=MSG_WORKER_FOLDER_LOST):
+            check()
+    actor = chats.actor(child)
+    assert await chats.refusal(chats.follow_up(1)) == "folder_lost"
+    assert len(actor.sent) == 1
+    assert chats.host.get(child) is None  # its process could still change the folder
+    chats.roots.folders = {path: tree}
+    assert (await chats.follow_up(1)).state == "working"
+
+
+async def test_a_folder_the_asking_chat_cannot_change_is_refused(chats: Chats) -> None:
+    check = chats.handovers.check(CALLER, agent="codex", task="Look.", folder="elsewhere")
+    assert await chats.refusal(check) == "unknown_folder"
+    assert await chats.refusal(chats.ask("codex", folder="elsewhere")) == "unknown_folder"
+    assert chats.handovers.views(CALLER) == [] and rows(chats.store) == []
+
+
+async def test_a_handover_says_whether_it_works_in_a_folder(chats: Chats) -> None:
+    root = _rooted(chats)
+    chats.roots.folders = {
+        "project": NamedFolder(PROJECT, None, root),
+        "tree": NamedFolder(PROJECT, tree_id(1), chats.tmp_path / "tree"),
+    }
+    await chats.ask()
+    assert await chats.handovers.works_in(CALLER, 1, "project")
+    assert not await chats.handovers.works_in(CALLER, 1, "tree")
+    assert await chats.refusal(chats.handovers.works_in(CALLER, 1, "x")) == "unknown_folder"
+    assert await chats.refusal(chats.handovers.works_in(CALLER, 2, "tree")) == "unknown_handover"
+
+
+async def test_a_worktree_that_is_about_to_go_loses_the_chats_that_are_done_there(
+    chats: Chats, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not one that still works there, nor a worker that chat started in a worktree of its own."""
+    done, works = [(await chats.ask()).child for _ in range(2)]
+    worker = (await chats.start(1)).session_id
+    for child in (done, worker):
+        chats.turn(child, "Done.")
+    await chats.settle()
+    for child in (done, works, worker, CALLER):
+        _runs_in(chats, child, tree_id(1))
+    await chats.service.leave(tree_id(2))
+
+    def busy(worktree_id: str) -> list[str]:
+        raise StateError("busy")
+
+    with monkeypatch.context() as store:
+        store.setattr(chats.store, "sessions_using_worktree", busy)
+        await chats.service.leave(tree_id(1))
+    assert all(chats.host.get(child) for child in (done, works, worker))
+    await chats.service.leave(tree_id(1))
+    left = [chats.host.get(child) is None for child in (done, works, worker)]
+    assert left == [True, False, False]
+
+
+@pytest.mark.parametrize("how", ["stopped", "across folders"])
+async def test_every_chat_that_is_done_leaves_the_worktree(chats: Chats, how: str) -> None:
+    """One the owner stopped keeps its process, and a task has worktrees beside its own."""
+    child = (await chats.ask()).child
+    if how == "stopped":
+        _runs_in(chats, child, tree_id(1))
+        assert await chats.service.stop_owner(child)
+    else:
+        _runs_in(chats, child, tree_id(2), tree_id(1))
+    chats.emit(child, "turn.done", status="cancelled" if how == "stopped" else "success")
+    await chats.settle()
+    assert chats.actor(child).live
+    await chats.service.leave(tree_id(1))
+    assert chats.host.get(child) is None
 
 
 async def test_in_the_vault_the_other_chat_writes_notes_and_no_protected_place(

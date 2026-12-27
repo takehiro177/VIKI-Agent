@@ -60,6 +60,13 @@ def _rows_of(connection: sqlite3.Connection, session_id: str) -> tuple[_Row, ...
     return tuple(_Row(*row) for row in found)
 
 
+def sessions_of(store: SessionStore, session_id: str) -> frozenset[str]:
+    """Blocks. Every session of the chat that has this one."""
+    with store._connection() as connection:
+        rows = _rows_of(connection, session_id)
+    return frozenset((session_id, *(row.session_id for row in rows)))
+
+
 def _alone(connection: sqlite3.Connection, session_id: str) -> ChatPart:
     """A session by itself. Only Claude Code keeps chats that this app has no binding for."""
     codex = connection.execute("SELECT 1 FROM codex_sessions WHERE session_id=?", (session_id,))

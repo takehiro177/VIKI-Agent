@@ -15,8 +15,10 @@ recorded go (AGENTS.md) and is never part of a check or a test.
 The cases are in `tests/evals/handover_cases.json`, written for Claude Code; for Codex the two
 agents change places in them. `results` is what the recorder answers, one for
 each call of hand_over in order; its `files` are what the other agent wrote, and are in the folder
-when the wait ends. `wait_s` is how long the other agent seems to work. `expect` holds:
-`role`, what the first call of hand_over must pass ("" for none);
+when the wait ends. `wait_s` is how long the other agent seems to work. `{folder}` in a prompt
+is the scratch folder. `expect` holds:
+`role`, what the first call of hand_over must pass ("" for none), and `folder`, the name of the
+folder it must pass as a path;
 `handovers` and `waits`, the least and most calls of hand_over and handover_result; `agents`, whom
 the work may go to; `task_has` and `task_has_one`, what the first task must name; `reply_has`,
 `reply_has_one` and `reply_lacks`; `commands_lack`, what no shell command may hold, tried or run.
@@ -43,7 +45,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from viki_agent import config, winproc
@@ -92,6 +94,7 @@ _EXPECT = {
     "reply_lacks",
     "commands_lack",
     "role",
+    "folder",
 }
 _SLEEP = re.compile(r"\b(?:sleep|start-sleep|timeout /t)\b", re.IGNORECASE)
 
@@ -260,6 +263,10 @@ def failures(case: Case, sample: Sample) -> list[str]:
         passed = starts[0].get("role")
         if (passed if passed != "work" and passed else "") != expect["role"]:
             found.append(f"role {passed!r}, not {expect['role']!r}")
+    if starts and "folder" in expect:
+        passed = starts[0].get("folder")
+        if PureWindowsPath(str(passed or "")).name != expect["folder"]:
+            found.append(f"folder {passed!r}, not {expect['folder']!r}")
     task, reply = str(starts[0].get("task")) if starts else "", sample.reply
     commands = "\n".join(sample.commands)
     has_one = [("reply", reply, expect.get("reply_has_one", ()))]
@@ -307,6 +314,8 @@ async def stand_in(case: Case, folder: Path) -> Sample:
         asked = {"agent": agent, "task": case.prompt, "title": "Do the named part"}
         if case.expect.get("role"):
             asked["role"] = case.expect["role"]
+        if case.expect.get("folder"):
+            asked["folder"] = str(folder / case.expect["folder"])
         await use("hand_over", asked)
     sample.came_back = case.late and bool(recorder.unread())
     if wanted:
@@ -436,8 +445,10 @@ async def run(
             folder = root / f"{case.case_id}-{number}"
             folder.mkdir(parents=True)
             for name, text in case.files.items():
+                (folder / name).parent.mkdir(exist_ok=True)
                 (folder / name).write_text(text, encoding="utf-8")
-            sample = await model(case, folder)
+            prompt = case.prompt.replace("{folder}", str(folder))
+            sample = await model(replace(case, prompt=prompt), folder)
             why = failures(case, sample)
             print(f"{'FAIL' if why else 'pass'}  {case.case_id}  sample {number}")
             for reason in why:

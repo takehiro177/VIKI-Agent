@@ -491,6 +491,11 @@ async def test_a_chat_that_reads_a_copy_is_looked_up_at_its_copy(
     assert [roots.root_of(chat) for chat in (SESSION, reads, works)] == [*found.values(), None]
     assert roots.roots_for([SESSION, reads, works]) == found
     assert roots.transcript_roots_page() == (found, False)
+    # A root of its own names only the folder that is copied.
+    await roots.prepare(reads, workspace_id, None)
+    assert roots.root_of(reads) == copies / reads
+    assert roots.roots_for([SESSION, reads, works]) == found
+    assert roots.transcript_roots_page() == (found, False)
     monkeypatch.setattr(session_roots, "MAX_ROOT_ROWS", 0)
     assert roots.transcript_roots_page()[1]
 

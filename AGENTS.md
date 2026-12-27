@@ -120,14 +120,15 @@ excerpts only to build the run's prompt.
   under its native permissions. No Claude settings, VIKI CLI keys or local project trust.
   Supply fixed guidance to check applicable instructions. Keep file text out of developer
   instructions.
-- Handovers run as workers in the asking folder under worker limits. Only eligible ordinary
+- Handovers run as workers under worker limits, in the asking chat's folders or only in the
+  project or worktree it names (`SessionRoots.named`), never in more. Only eligible ordinary
   chats get app tools. Deny app tools to subagents. Preserve the once-only, capped return
   and stop, close, launch, window, failure, mode and plan checks in `code/handover_returns.py`.
 - A check (role `review` in `worker_chats.role`) is a handover that only reads. Run it in a
-  frozen copy of the asking folder, `<data>/review-runs/<session id>`, made before each ask
-  (`code/review_copy.py`, `code/review_folders.py`). Write nothing in the asking folder or its
-  `.git`. Let nothing there that an agent takes as settings or orders reach the copy as the
-  change left it.
+  frozen copy of the asking folder or the named one, `<data>/review-runs/<session id>`, made
+  before each ask (`code/review_copy.py`, `code/review_folders.py`). Write nothing in the copied
+  folder or its `.git`. Let nothing there that an agent takes as settings or orders reach the
+  copy as the change left it.
 - An ordinary chat can go on with the other agent and back. Keep it one chat made of parts
   (`conversations/chat_parts.py`). Send the conversation text that agent has not seen only with
   the next explicit message.
@@ -242,8 +243,9 @@ Violations block review.
    per-process CLI keys. Check worker status before every writable non-profile spawn and
    fail closed until bound. Exclude workers even when reopened, profiles, Bots and routines.
    Exclude missions, suggestions and bridges while the app drives them. A worker runs at
-   its assigned root with hooks, without extra directories, app MCP, a system prompt or CLI
-   authority. This limits access without sandboxing the user's account.
+   its assigned root with hooks, without app MCP, a system prompt or CLI authority. Its only
+   extra directories are the asking chat's, for handed-over work without a named folder. This
+   limits access without sandboxing the user's account.
    Isolate and clean up per-process temporary folders. Keep upstream keys in the server.
    Preserve native sign-in methods unless explicitly disabled or unreadable. Apply subscription
    billing checks in those cases and refuse gateway billing conflicts.
@@ -255,7 +257,7 @@ Violations block review.
    Only Bot sessions, workers and Decision ideas get SDK hooks. Preserve Bot write fencing,
    taint checks (including refusal without marking for app card runs), per-call MCP switches
    and push protection. Workers get write fencing, all MCP off and push protection without
-   taint. Restrict worker writes to their own work area and session scratch. Protect vault
+   taint. Restrict worker writes to their assigned folders and session scratch. Protect vault
    records, Claude homes and app data outside scratch. Deny recognized pushes, unsafe Git
    transports, non-read-only GitHub CLI commands and commands naming protected locations.
    Check off the event loop and deny on deadline or error. The shell guard sees command text

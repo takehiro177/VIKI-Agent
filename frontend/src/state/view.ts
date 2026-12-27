@@ -99,6 +99,8 @@ export interface HandoverBlock {
   followUpTo: string;
   /** Set for a check: the other agent reads a copy and changes nothing. */
   review?: boolean;
+  /** The one project or worktree it was given, when the asking agent named one. */
+  folder?: string;
   /** "h1" once started; "" before the answer and after a refusal. */
   handover: string;
   childId: string;

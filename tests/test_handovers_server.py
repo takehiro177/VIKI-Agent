@@ -7,6 +7,7 @@ The scripted Claude Code calls the app's tools as the real one does and gets the
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
@@ -34,10 +35,14 @@ from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.code import handover_returns
+from viki_agent.code.worker_chats import MSG_WORKER_FOLDER_LOST
 from viki_agent.config import Config
+from viki_agent.conversations.chat_parts import PartChange
 from viki_agent.conversations.handovers import GUIDANCE
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.provider import CHAT_AGENTS
+from viki_agent.events import ChatPart
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -97,6 +102,11 @@ def read_result(number: int = 2) -> list[Entry]:
     return [*tool_call(number, "handover_result", {}), *answered(number)]
 
 
+def added(process: FakeChild) -> list[str]:
+    """The folders a Claude Code process was given besides its own."""
+    return [arg for arg in process.argv if arg.startswith("--add-dir=")]
+
+
 FULL_TURN = [*BEGIN, *hand_over(), *read_result(), says("The other agent ran the tests."), END]
 CHILD_TURN = [user_in(), out(init_frame()), says("Claude Code did it."), out(result_frame())] * 2
 
@@ -132,12 +142,32 @@ class Stage:
 
     def in_worktree(self) -> Path:
         """The asking chat's root: a ready worktree of a trusted project."""
+        code_id, tree_id, tree = self.with_project()
+        self.state().store.put_session_root(
+            {
+                "session_id": ASKING,
+                "workspace_id": code_id,
+                "worktree_id": tree_id,
+                "display_root": str(tree),
+                "created_at": now_iso(),
+            }
+        )
+        return tree
+
+    def with_project(self, made_by: str | None = None) -> tuple[str, str, Path]:
+        """A trusted project, `code`, and a ready worktree of it, made by that chat or in the
+        window: both ids and the worktree's folder."""
         state = self.state()
         project = self.root / "code"
         project.mkdir()
         code_id = trusted(service_at(self.root, state.store), project)
-        tree = self.home / "viki-work" / "code" / "chat-tree"
-        tree.mkdir(parents=True)
+        state.store.ensure_project(code_id, ["code"], now_iso())
+        home = self.home / "viki-work"
+        self.home.mkdir(exist_ok=True)
+        for folder in (home, home / "code"):
+            protection.create_private_directory(folder)
+        tree = home / "code" / "chat-tree"
+        tree.mkdir()
         (tree / ".git").write_text("gitdir: synthetic", encoding="utf-8")
         tree_id, stamp = str(uuid.uuid4()), now_iso()
         state.store.insert_worktree(
@@ -152,18 +182,16 @@ class Stage:
                 "updated_at": stamp,
             },
             limit=16,
+            detail={
+                "name": "chat-tree",
+                "origin": "cli" if made_by else "ui",
+                "owner_session": made_by,
+                "purpose": "",
+                "pinned": False,
+            },
         )
         state.store.update_worktree_state(tree_id, "creating", "ready", stamp)
-        state.store.put_session_root(
-            {
-                "session_id": ASKING,
-                "workspace_id": code_id,
-                "worktree_id": tree_id,
-                "display_root": str(tree),
-                "created_at": stamp,
-            }
-        )
-        return tree
+        return code_id, tree_id, tree
 
     @contextmanager
     def launch(
@@ -293,6 +321,28 @@ class App:
 
         return self.on_loop(respond)
 
+    def share_projects(self, *workspace_ids: str) -> None:
+        """The owner ticks the projects that every chat may change."""
+        revision = self.settings.read().document.revision
+        ticked = {"chat.workspace_ids": json.dumps(workspace_ids)}
+        self.settings.patch(str(uuid.uuid4()), revision, ticked)
+
+    def write(self, session_id: str, text: str, *, allow: bool | None = None) -> None:
+        """The owner writes in a chat that is open, and it replies; `allow` answers the one card it
+        asks with."""
+
+        async def send() -> Seen:
+            seen = watch(self.actor(session_id))
+            assert await self.actor(session_id).send(text)
+            if allow is not None:
+                await seen.until("permission.requested", 1, HANG_GUARD_S)
+            return seen
+
+        seen = self.on_loop(send)
+        if allow is not None:
+            self.answer(session_id, allow=allow)
+        self.on_loop(lambda: seen.until("turn.done", 1, HANG_GUARD_S))
+
     def allow_start(self) -> None:
         card = self.event("permission.requested")
         assert card["question"].startswith("May I hand this work to ")
@@ -417,6 +467,36 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         assert env[ENV_KEY] not in turn + json.dumps(asking.process.replayer.seen)
 
 
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_work_starts_while_the_app_saves(
+    auto_stage: Stage, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    met: set[str] = set()
+
+    def busy_at_first(owner: object, name: str) -> None:
+        """Another commit holds the store as the event loop first asks this of the new chat."""
+        call = getattr(owner, name)
+
+        def answer(session_id: str, *args: Any, **kwargs: Any) -> Any:
+            if session_id != ASKING and name not in met and asyncio._get_running_loop():
+                met.add(name)
+                raise StateError("busy")
+            return call(session_id, *args, **kwargs)
+
+        monkeypatch.setattr(owner, name, answer)
+
+    with auto_stage.launch("auto") as app:
+        busy_at_first(app.state, "remember")
+        busy_at_first(app.state.store, "create_codex_session")
+        busy_at_first(app.state.store, "session_origin")
+        app.ask([*BEGIN, *hand_over(agent=agent, task="Look around"), *read_result(), END])
+        [entry] = json.loads(app.tool_answer(2))["handovers"]
+        assert entry["state"] == "finished"
+        assert met >= (
+            {"remember"} if agent == "claude" else {"create_codex_session", "session_origin"}
+        )
+
+
 @pytest.mark.parametrize("place", ["vault", "worktree"])
 def test_another_claude_code_works_in_the_same_folder(stage: Stage, place: str) -> None:
     folder = stage.in_worktree() if place == "worktree" else stage.vault
@@ -434,16 +514,190 @@ def test_another_claude_code_works_in_the_same_folder(stage: Stage, place: str) 
         assert process.argv[process.argv.index("--permission-mode") + 1] == "manual"
 
 
-def test_the_projects_every_chat_may_edit_stay_out_of_codex(auto_stage: Stage) -> None:
-    project = auto_stage.root / "shared"
-    project.mkdir()
-    shared = trusted(service_at(auto_stage.root, auto_stage.state().store), project)
+def test_codex_can_change_the_projects_that_the_asking_chat_shares(stage: Stage) -> None:
+    """The asking chat runs in the vault and works on a shared project in a worktree of it."""
+    code_id, _, tree = stage.with_project()
+    project, outside = stage.root / "code", stage.root / "elsewhere.txt"
+    writes = [tree / "a.txt", project / "b.txt", stage.vault / "c.txt", outside]
+    task = "\n".join(f"WRITE {path}" for path in writes)
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask([*BEGIN, *hand_over(task=task), *read_result(), END])
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        # Only the last write is outside of what the asking chat may change.
+        child = app.until("needs_user")["session_id"]
+        assert app.answer(child, allow=False)
+        [entry] = json.loads(app.tool_answer(2))["handovers"]
+        assert (entry["state"], entry["result"]) == (
+            "finished",
+            "written\nwritten\nwritten\nrefused",
+        )
+        assert [path.is_file() for path in writes] == [True, True, True, False]
+
+
+def test_codex_works_only_in_the_folder_the_chat_names(stage: Stage) -> None:
+    code_id, _, tree = stage.with_project()
+    beside = [stage.root / "code" / "b.txt", stage.vault / "c.txt"]
+    task = "\n".join(["WRITE a.txt", *(f"WRITE {path}" for path in beside)])
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask([*BEGIN, *hand_over(task=task, folder=tree.as_posix()), *read_result(), END])
+        card = app.event("permission.requested")
+        assert card["summary"].endswith(f"Folder: {tree}")
+        app.answer(ASKING, allow=True)
+        for _ in beside:
+            child = app.until("needs_user")["session_id"]
+            assert app.answer(child, allow=False)
+        [entry] = json.loads(app.tool_answer(2))["handovers"]
+        assert entry["result"] == "written\nrefused\nrefused"
+        assert (tree / "a.txt").is_file() and not any(path.exists() for path in beside)
+
+
+@pytest.mark.parametrize("share", [True, False])
+def test_a_folder_that_the_chat_cannot_change_starts_nothing(stage: Stage, share: bool) -> None:
+    code_id, _, tree = stage.with_project()
+    with stage.launch() as app:
+        if share:
+            app.share_projects(code_id)
+        folder = str(stage.root if share else tree)
+        app.ask([*BEGIN, *hand_over(folder=folder), END])
+        assert app.tool_answer(1).startswith("Not started (unknown_folder): folder is not the ")
+        assert "permission.requested" not in app.seen[ASKING].types
+        assert app.handovers() == []
+
+
+def test_another_claude_code_gets_the_same_folders(stage: Stage) -> None:
+    code_id, _, tree = stage.with_project()
+    script = [
+        *BEGIN,
+        *hand_over(agent="claude"),
+        *read_result(),
+        *hand_over(3, agent="claude", folder=str(tree)),
+        *read_result(4),
+        END,
+    ]
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask(script)
+        for number in (1, 2):
+            app.event("permission.requested", number)
+            app.answer(ASKING, allow=True)
+            app.tool_answer(number * 2)
+        (_, asking, *_), (_, first, cwd, _), (_, second, there, _) = stage.children
+        shared = [f"--add-dir={stage.root / 'code'}", f"--add-dir={tree.parent}"]
+        assert (added(asking), added(first), added(second)) == (shared, shared, [])
+        assert (cwd, there) == (stage.vault, tree)
+
+
+def test_a_project_that_is_no_longer_shared_is_gone_from_the_next_message(stage: Stage) -> None:
+    code_id, _, _ = stage.with_project()
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask([*BEGIN, *hand_over(agent="claude"), *read_result(), END])
+        app.allow_start()
+        app.tool_answer(2)
+        app.event("turn.done")
+        child = app.handovers()[0]["session_id"]
+        app.share_projects()
+        app.write(child, "Go on")
+        assert [added(process) != [] for _, process, *_ in stage.children] == [True, True, False]
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_a_chat_that_is_done_does_not_hold_the_worktree_it_worked_in(
+    auto_stage: Stage, agent: str
+) -> None:
+    _, tree_id, tree = auto_stage.with_project(made_by=ASKING)
+    asked = hand_over(agent=agent, task="Look around", folder=str(tree))
     with auto_stage.launch("auto") as app:
-        revision = app.settings.read().document.revision
-        ticked = {"chat.workspace_ids": json.dumps([shared])}
-        app.settings.patch(str(uuid.uuid4()), revision, ticked)
-        app.ask([*BEGIN, *hand_over(task="Look around"), *read_result(), END])
+        app.ask([*BEGIN, *asked, *read_result(), END])
         assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        child = app.handovers()[0]["session_id"]
+        assert app.actor(child).live
+        key = auto_stage.children[0][3]
+        done = app.client.post(
+            f"{key['VIKI_AGENT_URL']}/worktrees/{tree_id}/done",
+            headers={"authorization": f"Bearer {key[ENV_KEY]}"},
+        )
+        # Git knows nothing of this made-up worktree, so it stays; what matters is why.
+        assert done.status_code == 409 and "worktree_in_use" not in done.text, done.text
+        assert app.manager.get(child) is None
+
+
+def test_codex_too_loses_a_project_that_is_no_longer_shared(stage: Stage) -> None:
+    code_id, _, tree = stage.with_project()
+    first, later = tree / "a.txt", tree / "b.txt"
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask([*BEGIN, *hand_over(task=f"WRITE {first}"), *read_result(), END])
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        [entry] = json.loads(app.tool_answer(2))["handovers"]
+        assert entry["result"] == "written"
+        app.event("turn.done")
+        child = app.handovers()[0]["session_id"]
+        app.share_projects()
+        app.write(child, f"WRITE {later}", allow=False)
+        assert first.is_file() and not later.exists()
+
+
+@pytest.mark.parametrize("place", ["project", "worktree"])
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_work_for_one_folder_ends_with_the_share_of_its_project(
+    stage: Stage, agent: str, place: str
+) -> None:
+    code_id, _, tree = stage.with_project()
+    folder = tree if place == "worktree" else stage.root / "code"
+    later = folder / "b.txt"
+    work = hand_over(agent=agent, task=f"WRITE {folder / 'a.txt'}", folder=str(folder))
+    more = hand_over(3, agent=agent, task=f"WRITE {later}", follow_up_to="h1")
+    script = [*BEGIN, *work, *read_result(), END, user_in(), out(init_frame()), *more, END]
+    with stage.launch() as app:
+        app.share_projects(code_id)
+        app.ask(script)
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        app.event("turn.done")
+        child = app.handovers()[0]["session_id"]
+        app.share_projects()
+
+        async def write() -> str:
+            seen = watch(app.actor(child))
+            assert not await app.actor(child).send(f"WRITE {later}")
+            return (await seen.until("error", 1, HANG_GUARD_S))["data"]["message"]
+
+        assert app.on_loop(write) == MSG_WORKER_FOLDER_LOST and not later.exists()
+        app.share_projects(code_id)
+        app.write(child, f"WRITE {later}")
+        assert later.exists() == (agent == "codex")  # the scripted Claude Code writes nothing
+        app.share_projects()
+        app.write(ASKING, "Go on")
+        assert app.tool_answer(3).startswith("Not sent (folder_lost): this chat can no longer ")
+        assert app.manager.get(child) is None
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_work_goes_on_in_a_worktree_of_the_chat_when_the_chat_changes_its_agent(
+    stage: Stage, agent: str
+) -> None:
+    """The chat made that worktree itself, of a project it does not share."""
+    _, _, tree = stage.with_project(made_by=ASKING)
+    work = hand_over(agent=agent, task=f"WRITE {tree / 'a.txt'}", folder=str(tree))
+    with stage.launch() as app:
+        app.ask([*BEGIN, *work, *read_result(), END])
+        app.event("permission.requested")
+        app.answer(ASKING, allow=True)
+        assert json.loads(app.tool_answer(2))["handovers"][0]["state"] == "finished"
+        child = app.handovers()[0]["session_id"]
+        before = ChatPart(session_id=ASKING, provider="claude", model=None)
+        after = ChatPart(session_id=str(uuid.uuid4()), provider="codex", model=None)
+        change = PartChange(scope="scope", before=(before,), target=after, seen=())
+        with app.state.store._connection(write=True) as connection:  # pyright: ignore[reportPrivateUsage]
+            change.record(connection, str(uuid.uuid4()), now_iso())
+        app.write(child, f"WRITE {tree / 'b.txt'}")
+        assert (tree / "b.txt").exists() == (agent == "codex")
 
 
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:
