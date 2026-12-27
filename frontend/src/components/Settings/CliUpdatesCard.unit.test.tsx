@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CliAgent, CliStatus, CliUpdatesApi } from "../../clients/app/cliUpdatesApi";
-import type { AgentAccount } from "../../state/agentAccount";
 import type { ShellStore } from "../../state/shell";
 import { capabilitiesFixture } from "../../testShell";
 import { CliUpdatesCard } from "./CliUpdatesCard";
@@ -48,7 +47,9 @@ function setup(api: Partial<CliUpdatesApi>, source: "installed" | "bundled" = "i
       api={full}
       store={{ refreshCapabilities } as unknown as ShellStore}
       provider={capabilitiesFixture({ provider: { source, version: "2.1.358" } }).provider.claude}
-      codexAccount={{ check } as unknown as AgentAccount}
+      accounts={{
+        codex: { check, status: null, error: null, busy: false, signIn: vi.fn(), cancel: vi.fn() },
+      }}
     />,
   );
   return { ...view, api: full, refreshCapabilities, check };

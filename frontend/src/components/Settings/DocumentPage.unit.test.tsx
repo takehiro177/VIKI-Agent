@@ -802,24 +802,26 @@ test("Chat saves the default agent and clears stale effort when switching Codex 
       readOnlyNoticeId={null}
       patch={patch}
       onConflict={vi.fn()}
-      codexModels={[
-        {
-          value: "a",
-          label: "A",
-          description: "",
-          is_default: true,
-          reasoning_efforts: ["low", "high"],
-          default_reasoning_effort: "low",
-        },
-        {
-          value: "b",
-          label: "B",
-          description: "",
-          is_default: false,
-          reasoning_efforts: ["low"],
-          default_reasoning_effort: "low",
-        },
-      ]}
+      models={{
+        codex: [
+          {
+            value: "a",
+            label: "A",
+            description: "",
+            is_default: true,
+            reasoning_efforts: ["low", "high"],
+            default_reasoning_effort: "low",
+          },
+          {
+            value: "b",
+            label: "B",
+            description: "",
+            is_default: false,
+            reasoning_efforts: ["low"],
+            default_reasoning_effort: "low",
+          },
+        ],
+      }}
     />,
   );
   const select = (name: string) => screen.getByRole("combobox", { name });
@@ -942,7 +944,7 @@ test("no Codex effort is offered while a new Codex model is saving", async () =>
       readOnlyNoticeId={null}
       patch={() => new Promise<SettingsPatchResult>(() => {})}
       onConflict={vi.fn()}
-      codexModels={[model("a", true), model("b", false)]}
+      models={{ codex: [model("a", true), model("b", false)] }}
     />,
   );
   const effort = screen.getByRole<HTMLSelectElement>("combobox", { name: "Codex effort" });

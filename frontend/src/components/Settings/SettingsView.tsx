@@ -20,6 +20,7 @@ import type { AccountApi } from "../../clients/app/accountApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { Navigation, SettingsPage } from "../../commands";
 import { errorText, t } from "../../i18n/t";
+import type { ChatAgent } from "../../state/chatAgents";
 import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
 import { Loading } from "../Loading/Loading";
@@ -35,7 +36,9 @@ import "./Settings.css";
 export const SETTINGS_PANEL_CLASS = "settings-panel";
 
 export interface SettingsViewProps {
-  codexModels?: readonly import("../../protocol").CodexModelOption[];
+  models?: Readonly<
+    Partial<Record<ChatAgent, readonly import("../../protocol").CodexModelOption[]>>
+  >;
   store: ShellStore;
   page: SettingsPage;
   onPage: (page: SettingsPage) => void;
@@ -63,7 +66,7 @@ interface Conflict {
 }
 
 export function SettingsView({
-  codexModels = [],
+  models = {},
   store,
   page,
   onPage,
@@ -133,7 +136,7 @@ export function SettingsView({
       );
     return (
       <DocumentPage
-        codexModels={codexModels}
+        models={models}
         page={page}
         settings={settings}
         headingId={pageHeadingId}

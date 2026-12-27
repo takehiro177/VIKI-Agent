@@ -1,7 +1,12 @@
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import { t, tf } from "../../i18n/t";
 import type { AgentAccount } from "../../state/agentAccount";
-import { type AccountAgent, agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
+import {
+  type AccountAgent,
+  agentLabel,
+  CHAT_CAPABILITIES,
+  type ChatAgent,
+} from "../../state/chatAgents";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import {
   AccountCheckButton,
@@ -9,6 +14,36 @@ import {
   AccountMessage,
   needsCli,
 } from "../Cards/AccountSignIn";
+
+export function AccountCard({
+  agent,
+  pill,
+  check,
+  facts,
+  children,
+}: {
+  agent: ChatAgent;
+  pill: ReactNode;
+  check: ReactNode;
+  facts: ReactNode;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  return (
+    <section className="settings-card" aria-labelledby={titleId}>
+      <div className="settings-card-head">
+        <h3 id={titleId} className="settings-card-title">
+          <AgentIcon agent={agent} size={20} />
+          {agentLabel(agent)}
+        </h3>
+        {pill}
+        <div className="settings-actions">{check}</div>
+      </div>
+      {facts && <dl className="settings-facts">{facts}</dl>}
+      {children}
+    </section>
+  );
+}
 
 export function AgentAccountCard({
   agent,
@@ -19,7 +54,6 @@ export function AgentAccountCard({
   account: AgentAccount;
   onOpenUrl: (url: string) => void;
 }) {
-  const titleId = useId();
   const state = account.status?.state;
   const pending = account.status?.login_pending;
   const notify = account.status?.reason === "notify";
@@ -33,12 +67,9 @@ export function AgentAccountCard({
   const login = state === "ready" ? "signed_in" : state === "signed_out" ? "signed_out" : "unknown";
   const version = account.status?.version;
   return (
-    <section className="settings-card" aria-labelledby={titleId}>
-      <div className="settings-card-head">
-        <h3 id={titleId} className="settings-card-title">
-          <AgentIcon agent={agent} size={20} />
-          {agentLabel(agent)}
-        </h3>
+    <AccountCard
+      agent={agent}
+      pill={
         <span
           className="settings-pill"
           data-tone={
@@ -48,30 +79,31 @@ export function AgentAccountCard({
         >
           {status}
         </span>
-        <div className="settings-actions">
-          <AccountCheckButton agent={agent} account={account} className="btn alt sm" />
-        </div>
-      </div>
-      <dl className="settings-facts">
-        <div>
-          <dt>{t("workspaces.provider.version")}</dt>
-          <dd className="mono">{version || "—"}</dd>
-        </div>
-        <div>
-          <dt>{t("providers.source")}</dt>
-          <dd>
-            {version || state === "ready" || state === "signed_out"
-              ? t("providers.source.installed")
-              : "—"}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("workspaces.provider.login")}</dt>
-          <dd>
-            {pending ? t("chat.agent.account.pending") : t(`workspaces.provider.login.${login}`)}
-          </dd>
-        </div>
-      </dl>
+      }
+      check={<AccountCheckButton agent={agent} account={account} className="btn alt sm" />}
+      facts={
+        <>
+          <div>
+            <dt>{t("workspaces.provider.version")}</dt>
+            <dd className="mono">{version || "—"}</dd>
+          </div>
+          <div>
+            <dt>{t("providers.source")}</dt>
+            <dd>
+              {version || state === "ready" || state === "signed_out"
+                ? t("providers.source.installed")
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>{t("workspaces.provider.login")}</dt>
+            <dd>
+              {pending ? t("chat.agent.account.pending") : t(`workspaces.provider.login.${login}`)}
+            </dd>
+          </div>
+        </>
+      }
+    >
       <p className="provider-profile">{t(`chat.agent.account.about.${agent}`)}</p>
       {Boolean(pending || account.error || needsCli(account) || notify) && (
         <p>
@@ -90,6 +122,6 @@ export function AgentAccountCard({
           </button>
         )}
       </div>
-    </section>
+    </AccountCard>
   );
 }

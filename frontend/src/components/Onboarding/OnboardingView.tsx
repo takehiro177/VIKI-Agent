@@ -6,17 +6,20 @@
  * component's concern).
  */
 import { type ReactElement, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import type { AccountApi, AskedAccountApi } from "../../clients/app/accountApi";
+import type { AccountApis } from "../../clients/app/accountApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
 import type { CreateVaultResult, PolicyInspection, ShellApi } from "../../clients/app/shellApi";
 import { type CommandState, commandFor, type Navigation } from "../../commands";
 import { t, tf } from "../../i18n/t";
 import { type AgentAccount, useAgentAccount } from "../../state/agentAccount";
 import {
+  ACCOUNT_AGENTS,
+  type AccountAgent,
   agentLabel,
   CHAT_CAPABILITIES,
   type ChatAgent,
   defaultChatAgent,
+  hasOwnAccount,
 } from "../../state/chatAgents";
 import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
@@ -47,9 +50,8 @@ export interface OnboardingViewProps {
   renderInspection: (inspection: PolicyInspection, workspaceId: string) => ReactNode;
   /** Opens a link through the app's `open.url` path; absent: the setup-guide link is not shown. */
   onOpenUrl?: (url: string) => void;
-  /** Claude Code's sign-in; absent: step 2 shows no Sign in button. */
-  signIn?: AccountApi;
-  codexProviderApi?: AskedAccountApi;
+  /** Without Claude Code's client, its step 2 shows no Sign in button. */
+  accountApis?: AccountApis;
 }
 
 const OPTIONAL_KEYS = [
@@ -71,8 +73,7 @@ export function OnboardingView({
   onNavigate,
   renderInspection,
   onOpenUrl,
-  signIn,
-  codexProviderApi,
+  accountApis,
 }: OnboardingViewProps): ReactElement {
   const snapshot = useSnapshot(store);
   const modelConnections = useContext(ModelConnectionsContext);
@@ -80,8 +81,9 @@ export function OnboardingView({
   const [openPrefill, setOpenPrefill] = useState<string | undefined>(undefined);
   const [choice, setAgent] = useState<ChatAgent>();
   const agent = choice ?? defaultChatAgent(snapshot.settings?.effective["chat.default_agent"]);
-  const choosingCodex = agent === "codex" && codexProviderApi !== undefined;
-  const codex = useAgentAccount(codexProviderApi, mode === "choose" && choosingCodex);
+  const signIn = accountApis?.claude;
+  const client = hasOwnAccount(agent) ? accountApis?.[agent] : undefined;
+  const account = useAgentAccount(client, mode === "choose" && client !== undefined);
 
   // The effect body never reads `mode`; the dependency is deliberate so the h1 refocuses on
   // every entry to this view, including a swap between the cards and a form.
@@ -106,7 +108,7 @@ export function OnboardingView({
   const defaultModel = snapshot.settings?.effective["chat.default_model"];
   const connectionDefault =
     typeof defaultModel === "string" && defaultModel.startsWith("viki-llm/");
-  const connections = useConnectionLabels(!choosingCodex && connectionDefault, defaultModel);
+  const connections = useConnectionLabels(!client && connectionDefault, defaultModel);
   const steps = setupSteps(snapshot, connections);
   const goToProviders = (): void => onNavigate({ view: "settings", page: "providers" });
   const providerSetup = (
@@ -123,12 +125,16 @@ export function OnboardingView({
       {mode === "choose" ? (
         <>
           <p className="onboarding-lead">{t("onboarding.guide.lead")}</p>
-          {codexProviderApi && (
+          {ACCOUNT_AGENTS.some((id) => accountApis?.[id]) && (
             <AgentChip agent={agent} draft carriesContext={false} onChoose={chooseAgent} />
           )}
           <ol className="setup-steps" aria-label={t("onboarding.guide.steps")}>
-            {choosingCodex ? (
-              <CodexSetupSteps account={codex} {...(onOpenUrl ? { onOpenUrl } : {})} />
+            {hasOwnAccount(agent) && client ? (
+              <AccountSetupSteps
+                agent={agent}
+                account={account}
+                {...(onOpenUrl ? { onOpenUrl } : {})}
+              />
             ) : (
               <>
                 <SetupStep
@@ -352,10 +358,12 @@ function SetupStep({ id, number, title, state, body, children }: SetupStepProps)
   );
 }
 
-function CodexSetupSteps({
+function AccountSetupSteps({
+  agent,
   account,
   onOpenUrl,
 }: {
+  agent: AccountAgent;
   account: AgentAccount;
   onOpenUrl?: (url: string) => void;
 }): ReactElement {
@@ -368,28 +376,28 @@ function CodexSetupSteps({
   return (
     <>
       <SetupStep
-        id="setup-step-codex"
+        id={`setup-step-${agent}`}
         number={1}
-        title={t("onboarding.guide.codex.title")}
+        title={t(`onboarding.guide.${agent}.title`)}
         state={
           installed ? "done" : account.busy ? "checking" : account.status ? "needed" : "unchecked"
         }
-        body={t("onboarding.guide.codex.body")}
+        body={t(`onboarding.guide.${agent}.body`)}
       >
         {!installed && onOpenUrl && (
           <button
             type="button"
             className="btn alt sm"
-            onClick={() => onOpenUrl(CHAT_CAPABILITIES.codex.setupUrl)}
+            onClick={() => onOpenUrl(CHAT_CAPABILITIES[agent].setupUrl)}
           >
-            {tf("chat.agent.account.guide", { agent: agentLabel("codex") })}
+            {tf("chat.agent.account.guide", { agent: agentLabel(agent) })}
           </button>
         )}
       </SetupStep>
       <SetupStep
-        id="setup-step-codex-account"
+        id={`setup-step-${agent}-account`}
         number={2}
-        title={t("onboarding.guide.codex.account.title")}
+        title={t(`onboarding.guide.${agent}.account.title`)}
         state={
           signedIn
             ? "done"
@@ -399,12 +407,12 @@ function CodexSetupSteps({
                 ? "needed"
                 : "waiting"
         }
-        body={t("onboarding.guide.codex.account.body")}
+        body={t(`onboarding.guide.${agent}.account.body`)}
       >
         <p>
-          <AccountMessage agent="codex" account={account} />
+          <AccountMessage agent={agent} account={account} />
         </p>
-        <AccountControls agent="codex" account={account} />
+        <AccountControls agent={agent} account={account} />
       </SetupStep>
     </>
   );

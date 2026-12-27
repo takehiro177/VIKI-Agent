@@ -133,6 +133,13 @@ describe("the first run is a three-step setup guide", () => {
     screen.getByText(/^Set up the agent you want to chat with/);
   });
 
+  it("hides the agent chip with just Claude Code's client", async () => {
+    const { store, api } = await readyStore();
+    renderView(store, api, { accountApis: { claude: { limits: vi.fn(), startLogin: vi.fn() } } });
+    expect(screen.queryByRole("button", { name: "Agent: Claude Code" })).toBeNull();
+    expect(stepNamed("Install Claude Code")).toBeTruthy();
+  });
+
   it("can set up Codex with Claude Code missing and keeps the vault step", async () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),
@@ -154,8 +161,10 @@ describe("the first run is a three-step setup guide", () => {
     };
     const claudeLogin = vi.fn();
     renderView(store, api, {
-      signIn: { limits: async () => null, startLogin: claudeLogin },
-      codexProviderApi,
+      accountApis: {
+        claude: { limits: async () => null, startLogin: claudeLogin },
+        codex: codexProviderApi,
+      },
     });
     expect(stepNamed("Install Claude Code").getAttribute("data-state")).toBe("needed");
     expect(codexProviderApi.status).not.toHaveBeenCalled();
@@ -192,7 +201,7 @@ describe("the first run is a three-step setup guide", () => {
       }),
       cancelLogin: vi.fn(async () => {}),
     };
-    renderView(store, api, { onOpenUrl: vi.fn(), codexProviderApi });
+    renderView(store, api, { onOpenUrl: vi.fn(), accountApis: { codex: codexProviderApi } });
     fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
     const signInButton = await screen.findByRole("button", { name: "Sign in with ChatGPT" });
@@ -209,7 +218,7 @@ describe("the first run is a three-step setup guide", () => {
     });
     const onOpenUrl = vi.fn();
     const signIn = { limits: async () => null, startLogin: vi.fn() };
-    const { onNavigate } = renderView(store, api, { onOpenUrl, signIn });
+    const { onNavigate } = renderView(store, api, { onOpenUrl, accountApis: { claude: signIn } });
     const claude = stepNamed("Install Claude Code");
     expect(claude.getAttribute("data-state")).toBe("needed");
     within(claude).getByText("Needed");
@@ -248,7 +257,7 @@ describe("the first run is a three-step setup guide", () => {
       capabilities: capabilitiesFixture({ provider: { login: "unknown" } }),
     });
     const signIn = { limits: async () => null, startLogin: vi.fn().mockResolvedValue(undefined) };
-    const { onNavigate } = renderView(store, api, { signIn });
+    const { onNavigate } = renderView(store, api, { accountApis: { claude: signIn } });
     const model = stepNamed("Sign in to Claude, or connect a model");
     expect(model.getAttribute("data-state")).toBe("unchecked");
     within(model).getByText("Not checked yet");
@@ -296,7 +305,9 @@ describe("the first run is a three-step setup guide", () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { billing: "blocked", problems: ["x"] } }),
     });
-    renderView(store, api, { signIn: { limits: async () => null, startLogin: vi.fn() } });
+    renderView(store, api, {
+      accountApis: { claude: { limits: async () => null, startLogin: vi.fn() } },
+    });
     const model = stepNamed("Sign in to Claude, or connect a model");
     expect(model.getAttribute("data-state")).toBe("needed");
     within(model).getByText("Needed");
@@ -314,7 +325,7 @@ describe("the first run is a three-step setup guide", () => {
     renderView(
       store,
       api,
-      { signIn: { limits: async () => null, startLogin: vi.fn() } },
+      { accountApis: { claude: { limits: async () => null, startLogin: vi.fn() } } },
       connectionsApi(["viki-llm/abc/model"]),
     );
     await act(async () => {});

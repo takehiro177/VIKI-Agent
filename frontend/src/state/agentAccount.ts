@@ -17,8 +17,13 @@ export function useAgentAccount(
   active: boolean | "limit",
   refreshOn?: object | null,
 ): AgentAccount {
-  const [status, setStatus] = useState<AccountStatus | null>(null);
-  const [error, setError] = useState<Action | null>(null);
+  const [lastStatus, setStatus] = useState<{ api: AskedAccountApi; value: AccountStatus } | null>(
+    null,
+  );
+  const [lastError, setError] = useState<{ api: AskedAccountApi; value: Action } | null>(null);
+  // A disabled client keeps its last answer. A replacement must supply its own.
+  const status = lastStatus && (!api || lastStatus.api === api) ? lastStatus.value : null;
+  const error = lastError && (!api || lastError.api === api) ? lastError.value : null;
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const watchingLogin = useRef(false);
@@ -36,24 +41,24 @@ export function useAgentAccount(
           await api.startLogin(signal);
           if (signal.aborted) return;
           watchingLogin.current = true;
-          setStatus({ state: "signed_out", models: [], login_pending: true });
+          setStatus({ api, value: { state: "signed_out", models: [], login_pending: true } });
         } else if (action === "cancel") {
           await api.cancelLogin(signal);
           if (signal.aborted) return;
           watchingLogin.current = false;
-          setStatus({ state: "signed_out", models: [], login_pending: false });
+          setStatus({ api, value: { state: "signed_out", models: [], login_pending: false } });
         }
         const next = await api.status(signal);
         if (signal.aborted) return;
         // Show a failed attempt once in windows that started or observed it.
-        if (watchingLogin.current && next.login_failed) setError("sign_in");
+        if (watchingLogin.current && next.login_failed) setError({ api, value: "sign_in" });
         watchingLogin.current = next.login_pending;
-        setStatus(next);
+        setStatus({ api, value: next });
       } catch {
         if (signal.aborted) return;
         // A sign-in under way is watched on: its status is what keeps the next check coming.
         if (action === "check" && !watchingLogin.current) setStatus(null);
-        setError(action);
+        setError({ api, value: action });
       } finally {
         if (request.current === controller) {
           request.current = null;

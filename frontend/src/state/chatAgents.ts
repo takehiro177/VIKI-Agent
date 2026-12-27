@@ -21,6 +21,11 @@ export const CHAT_CAPABILITIES = {
   claude: {
     setupUrl: "https://code.claude.com/docs/en/setup",
     ownAccount: false,
+    defaults: {
+      mode: "chat.default_mode",
+      model: "chat.default_model",
+      effort: "chat.default_effort",
+    },
     images: true,
     transcriptSearch: true,
     connectedModels: true,
@@ -32,6 +37,11 @@ export const CHAT_CAPABILITIES = {
   codex: {
     setupUrl: "https://developers.openai.com/codex/cli",
     ownAccount: true,
+    defaults: {
+      mode: "chat.codex_mode",
+      model: "chat.codex_model",
+      effort: "chat.codex_effort",
+    },
     images: false,
     transcriptSearch: false,
     connectedModels: false,
@@ -45,6 +55,7 @@ export const CHAT_CAPABILITIES = {
   {
     setupUrl: string;
     ownAccount: boolean;
+    defaults: { mode: string; model: string; effort: string };
     images: boolean;
     transcriptSearch: boolean;
     connectedModels: boolean;

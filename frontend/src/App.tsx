@@ -452,6 +452,7 @@ import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
 import type { AccountAgent } from "./state/chatAgents";
 import {
+  ACCOUNT_AGENTS,
   agentLabel,
   CHAT_AGENTS,
   CHAT_CAPABILITIES,
@@ -461,6 +462,7 @@ import {
   codexModelOption,
   continuationPlace,
   defaultChatAgent,
+  hasOwnAccount,
   sessionAgent,
   unreachableAgent,
   useAgentDrafts,
@@ -2852,8 +2854,6 @@ export function App({
     [previewsApi],
   );
   // The not-signed-in card's own Sign in strip, on every OS; the server refuses where it cannot open a console.
-  const signIn = accountApis?.claude;
-  const codexProviderApi = accountApis?.codex;
 
   // Sessions with a missing-source Remove in flight: disables that record's own button while
   // its Remove runs, so no click reaches a disabled button's handler twice.
@@ -3594,8 +3594,14 @@ export function App({
   const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   const [mcpTrigger, setMcpTrigger] = useState<HTMLButtonElement | null>(null);
   const [mcpRevision, setMcpRevision] = useState(0);
-  const codexEnabled =
-    codexProviderApi !== undefined && shellSnapshot.capabilities?.features.codex === true;
+  function accountApi<A extends ChatAgent>(agent: A) {
+    if (hasOwnAccount(agent) && shellSnapshot.capabilities?.features[agent] !== true)
+      return undefined;
+    return accountApis?.[agent];
+  }
+  const signIn = accountApi("claude");
+  const codexProviderApi = accountApi("codex");
+  const codexEnabled = codexProviderApi !== undefined;
   const codexWorkspaceReady =
     codexEnabled &&
     shellSnapshot.capabilities?.storage.state === "ready" &&
@@ -3607,41 +3613,63 @@ export function App({
   function chatUsesCodex(id: string): boolean {
     return chatAgentOf(id) === "codex";
   }
-  const selectedCodex = selectedId
-    ? chatUsesCodex(selectedId)
-    : agentDrafts.agent(newEditorId) === "codex";
-  const codexAuthError = selectedCodex
-    ? (selectedView?.turns
+  const selectedAgent = selectedId ? chatAgentOf(selectedId) : agentDrafts.agent(newEditorId);
+  const selectedCodex = selectedAgent === "codex";
+  function authError(agent: AccountAgent) {
+    if (selectedAgent !== agent) return undefined;
+    return (
+      selectedView?.turns
         .at(-1)
         ?.blocks.findLast(
           (block) =>
             block.kind === "notice" && block.tone === "error" && block.subject === "not_logged_in",
-        ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined))
-    : undefined;
-  // The `@` menu says whether Codex is signed in, so the account is read while it is up.
+        ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined)
+    );
+  }
+  // The @ menu says whether an agent is signed in, so its account is read while it is up.
   const [mentioning, setMentioning] = useState(false);
+  function watchAccount(agent: AccountAgent, bots = false) {
+    return (
+      (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
+      bots ||
+      (nav.view === "chat" && mentioning) ||
+      (nav.view === "chat" &&
+        (selectedAgent === agent ||
+          (selectedId !== null && nextAgents.get(selectedId)?.agent === agent) ||
+          // A stopped chat's card offers an agent only once its account is known, in the pane beside
+          // too. Its own reason, so that going on to that agent's chat still checks again.
+          (Object.values(appSnapshot.sessions).some(
+            (session) => session.rateLimit?.status === "rejected",
+          ) &&
+            "limit")))
+    );
+  }
   const accounts = {
     codex: useAgentAccount(
-      codexEnabled ? codexProviderApi : undefined,
-      (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
-        (((nav.view === "settings" && nav.page === "bots") ||
+      codexProviderApi,
+      watchAccount(
+        "codex",
+        ((nav.view === "settings" && nav.page === "bots") ||
           (nav.view === "bots" && botsSection === "profiles")) &&
           shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
-          !!shellSnapshot.settings?.keys["bots.codex"]) ||
-        (nav.view === "chat" && mentioning) ||
-        (nav.view === "chat" &&
-          (selectedCodex ||
-            (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
-            // A stopped chat's card offers Codex only once its account is known, in the pane beside
-            // too. Its own reason, so that going on to a Codex chat still checks again.
-            (Object.values(appSnapshot.sessions).some(
-              (session) => session.rateLimit?.status === "rejected",
-            ) &&
-              "limit"))),
-      codexAuthError,
+          !!shellSnapshot.settings?.keys["bots.codex"],
+      ),
+      authError("codex"),
     ),
   } satisfies Record<AccountAgent, AgentAccount>;
   const codexAccount = accounts.codex;
+  const enabledApis: AccountApis = signIn ? { claude: signIn } : {};
+  const enabledAccounts: Partial<Record<AccountAgent, AgentAccount>> = {};
+  const accountModels: Partial<
+    Record<AccountAgent, readonly import("./protocol").CodexModelOption[]>
+  > = {};
+  for (const agent of ACCOUNT_AGENTS) {
+    const api = accountApi(agent);
+    if (!api) continue;
+    enabledApis[agent] = api;
+    enabledAccounts[agent] = accounts[agent];
+    accountModels[agent] = accounts[agent].status?.models ?? [];
+  }
   const botAgents = useBotAgents(
     shellStore,
     shellSnapshot,
@@ -9604,7 +9632,7 @@ export function App({
             store={shellStore}
             snapshot={shellSnapshot}
             onOpenUrl={viki.actions.openUrl}
-            codexAccount={codexEnabled ? codexAccount : undefined}
+            accounts={enabledAccounts}
             cliUpdatesApi={cliUpdatesApi}
           />
         );
@@ -11607,8 +11635,7 @@ export function App({
             : {})}
           onNavigate={navigate}
           onOpenUrl={viki.actions.openUrl}
-          {...(signIn ? { signIn } : {})}
-          {...(codexEnabled && codexProviderApi ? { codexProviderApi } : {})}
+          accountApis={enabledApis}
           renderInspection={(inspection, workspaceId) => (
             <PolicyPanel
               workspaceId={workspaceId}
@@ -11626,7 +11653,7 @@ export function App({
     if (view === "settings")
       return (
         <SettingsView
-          codexModels={codexAccount.status?.models ?? []}
+          models={accountModels}
           renderBack={renderBack}
           store={shellStore}
           page={nav.page}

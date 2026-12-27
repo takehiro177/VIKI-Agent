@@ -440,13 +440,15 @@ test("both agents share the same facts and their own checks above the Git card",
       store={fakeStore(vi.fn())}
       snapshot={snapshotFixture()}
       onOpenUrl={vi.fn()}
-      codexAccount={{
-        status: { state: "ready", models: [], login_pending: false, version: "0.166.0" },
-        busy: false,
-        error: null,
-        check,
-        signIn,
-        cancel: vi.fn(),
+      accounts={{
+        codex: {
+          status: { state: "ready", models: [], login_pending: false, version: "0.166.0" },
+          busy: false,
+          error: null,
+          check,
+          signIn,
+          cancel: vi.fn(),
+        },
       }}
     />,
   );

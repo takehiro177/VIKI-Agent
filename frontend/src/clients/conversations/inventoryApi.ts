@@ -1,6 +1,7 @@
 /** Bounded, read-only client for chat skills and live tool inventory (server: src/viki_agent/conversations/inventory_api.py). */
 
 import type { AgentProvider } from "../../protocol";
+import { hasOwnAccount, isChatAgent } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
 
 type InventoryPart =
@@ -302,10 +303,10 @@ export function createInventoryApi(token: string, fetchImpl: typeof fetch = fetc
     get: (sessionId, signal) => request(sessionId, "", signal),
     async skills({ sessionId, agent, projectId, account }, signal) {
       if (
-        (agent !== "claude" && agent !== "codex") ||
+        !isChatAgent(agent) ||
         (projectId !== undefined && !UUID.test(projectId)) ||
         (account !== undefined &&
-          (agent !== "claude" || (account !== "default" && !UUID.test(account))))
+          (hasOwnAccount(agent) || (account !== "default" && !UUID.test(account))))
       )
         throw new InventoryApiError(0, "invalid_input");
       const project = projectId ? `&project_id=${projectId}` : "";

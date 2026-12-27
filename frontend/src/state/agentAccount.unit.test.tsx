@@ -138,3 +138,32 @@ test.each(["disabled", "replaced", "active"])(
     expect(result.current.busy).toBe(change === "active");
   },
 );
+
+test("the last status and error survive disabling but never belong to a second client", async () => {
+  const ready: AccountStatus = { state: "ready", models: [], login_pending: false };
+  const first: AskedAccountApi = {
+    status: async () => ready,
+    limits: vi.fn(),
+    startLogin: vi.fn().mockRejectedValue(new Error("unavailable")),
+    cancelLogin: vi.fn(),
+  };
+  const answer = Promise.withResolvers<AccountStatus>();
+  const second = { ...first, status: () => answer.promise };
+  const initialProps: { api?: AskedAccountApi } = { api: first };
+  const { result, rerender } = renderHook(
+    ({ api }: { api?: AskedAccountApi }) => useAgentAccount(api, true),
+    { initialProps },
+  );
+  await act(async () => {});
+  await act(async () => result.current.signIn());
+  rerender({});
+  expect(result.current.status).toEqual(ready);
+  expect(result.current.error).toBe("sign_in");
+  rerender({ api: second });
+  expect(result.current.status).toBeNull();
+  expect(result.current.error).toBeNull();
+  const signedOut: AccountStatus = { ...ready, state: "signed_out" };
+  await act(async () => answer.resolve(signedOut));
+  expect(result.current.status).toEqual(signedOut);
+  expect(result.current.error).toBeNull();
+});
