@@ -174,6 +174,7 @@ test("Escape while recording cancels dictation and does not stop the turn", asyn
   await t.record();
   fireEvent.keyDown(t.box, { key: "Escape" });
   expect(t.log.at(-1)).toBe(`cancel ${t.id()}`);
+  fireEvent.keyDown(t.box, { key: "Escape", repeat: true }); // the same press, still held
   expect(t.onStop).not.toHaveBeenCalled();
   // Cancelling is no longer dictating: the next Escape reaches the running turn.
   fireEvent.keyDown(t.box, { key: "Escape" });
@@ -189,6 +190,28 @@ test("after done, Enter sends the dictated text once", async () => {
   await enter(t.box);
   expect(t.onSend).toHaveBeenCalledTimes(1);
   expect(t.onSend).toHaveBeenCalledWith("note: buy milk");
+});
+
+test("done takes the focus to the box, but not out of another field being typed in", async () => {
+  const t = await mount();
+  await t.record();
+  await t.final("first words");
+  await t.done();
+  expect(document.activeElement).toBe(t.box);
+
+  const other = document.createElement("textarea");
+  document.body.append(other);
+  try {
+    const next = await mount();
+    await next.record();
+    other.focus();
+    await next.final("more words");
+    await next.done();
+    expect(next.box.value).toBe("more words");
+    expect(document.activeElement).toBe(other);
+  } finally {
+    other.remove();
+  }
 });
 
 test("a final after cancel leaves the box alone", async () => {
@@ -229,4 +252,23 @@ test("a dictated final is an edit: a send still in flight does not clear it", as
     finish(true);
   });
   expect(t.box.value).toBe("first second");
+});
+
+test("a final cut at maxLength does not leave half an emoji", async () => {
+  const t = await mount({ maxLength: 7 });
+  t.type("hello", 5);
+  await t.record();
+  await t.final("\u{1F600}\u{1F600}");
+  expect(t.box.value).toBe("hello\u{1F600}");
+});
+
+test("a final past maxLength puts in what fits, keeps the draft whole and says so", async () => {
+  const t = await mount({ maxLength: 15 });
+  t.type("hello world", 5);
+  await t.record();
+  await t.final("there");
+  expect(t.box.value).toBe("hello the world");
+  expect(t.container.querySelector(".composer-blocked")?.textContent).toBe(
+    "Only 15 characters fit in this message. The end of the added text was left out.",
+  );
 });

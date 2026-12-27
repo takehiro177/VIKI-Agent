@@ -368,6 +368,17 @@ def test_routines_add_weekly_without_at_exits_1() -> None:
     assert "--weekly needs --at" in err
 
 
+def test_routines_add_with_a_timezone_but_no_repeat_exits_1() -> None:
+    calls: list[Any] = []
+    flags = ["--name", "Now and then", "--prompt", "Go.", "--profile", "p1", "--workspace", "w1"]
+    code, _out, err = _run(
+        ["routines", "add", *flags, "--timezone", "Asia/Tokyo"], _unused_send(calls)
+    )
+    assert code == 1
+    assert calls == []
+    assert "A manual routine has no timezone." in err
+
+
 def test_routines_add_prompt_file_is_read_as_utf8(tmp_path: Path) -> None:
     prompt_file = tmp_path / "prompt.txt"
     prompt_file.write_text("日次レビューをお願い。", encoding="utf-8")
@@ -1222,6 +1233,22 @@ def test_worktree_refusals_carry_their_own_fixes() -> None:
         ("low_disk", 507, "Free some disk space, or ask the owner to, then run it again."),
         ("trust_required", 409, "Ask the owner to trust this project in VIKI Agent."),
         ("ref_not_found", 404, "Check --from with git branch or git log, then run it again."),
+        (
+            "invalid_base",
+            400,
+            "Pass --from a commit ID instead: git rev-parse <branch> prints it. Or use a branch "
+            "whose name has only letters, numbers and . _ - /",
+        ),
+        (
+            "adopted",
+            409,
+            "Ask the owner to remove it in the VIKI Agent window: Projects, Remove worktree.",
+        ),
+        (
+            "git_settings_changed",
+            409,
+            "The project's Git settings changed; ask the owner to review them in the window.",
+        ),
         ("pinned", 409, "Unpin it first: viki-agent worktree set <id> --unpin"),
         (
             "worktree_in_use",
@@ -1501,7 +1528,7 @@ SYNC_FIXES = {
     ),
     "abort_failed": "Run git status in the worktree, then git merge --abort there.",
     "checkout_busy": (
-        "Another chat's turn is running in this worktree; run it again once that turn ends."
+        "Another chat or its agents are working in this worktree; run it again once they stop."
     ),
     "stale_review": "The worktree moved since its head was read; run the command again.",
     "in_progress": (

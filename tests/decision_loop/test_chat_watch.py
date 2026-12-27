@@ -128,6 +128,11 @@ SEQUENCES = [
         "working",
     ),
     ("done_by_turn", (STARTED, TURN, done()), "done"),
+    (
+        "error_inside_a_turn_that_ends_well",
+        (STARTED, TURN, env("error", code="bad_request", message="m", recoverable=False), done()),
+        "done",
+    ),
     ("cancelled_turn_ready", (STARTED, TURN, done("cancelled")), "ready"),
     ("own_card_ends_with_turn", (TURN, ask(), done()), "done"),
     ("agent_card_kept", (TURN, permit(agent="helper"), ask("q2"), done()), "needs"),
@@ -167,7 +172,6 @@ def test_facts_follow_the_events() -> None:
     (facts,) = watch.snapshot()
     assert facts == ChatFacts(
         session_id="c1",
-        read_only=False,
         state="needs",
         card_kind="permission",
         card_since=102.0,
@@ -464,6 +468,7 @@ LOOPS = [
     pytest.param((TURN, *fails(4), *ok(10)), None, id="success-clears"),
     pytest.param((TURN, *fails(4), *ok(10, **CAT)), (at(9), at(9)), id="other-success-keeps"),
     pytest.param((TURN, *fails(2), *fails(2, first=10, tool="PowerShell")), None, id="other-shell"),
+    pytest.param((TURN, *fails(4, tool="Shell")), (at(9), at(9)), id="codex-shell"),
     pytest.param((TURN, *fails(3), *call(10, "true")), None, id="is-error-not-bool"),
     pytest.param((TURN, *fails(3), fail(10)[1]), None, id="result-without-start"),
 ]
@@ -528,5 +533,5 @@ def test_no_command_text_is_kept() -> None:
 def test_the_loop_limits_follow_the_mapper_and_the_catalog() -> None:
     assert chat_watch.ROW_LIMIT == mapper.ROW_REST_LIMIT
     assert set(chat_watch._EDITS) == catalog.WRITE_TOOLS
-    assert chat_watch._SHELLS == ("Bash", "PowerShell")
+    assert chat_watch._SHELLS == ("Bash", "PowerShell", "Shell")
     assert (picture.LOOP_REPEATS, picture.LOOP_FRESH_S) == (4, 600)

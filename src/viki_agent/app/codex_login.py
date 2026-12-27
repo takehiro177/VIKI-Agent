@@ -49,12 +49,13 @@ _REFUSALS = {
     "incompatible": (409, f"Update Codex CLI to {MIN_VERSION} or later."),
     "overloaded": (429, "A Codex account operation is already running."),
     "start_failed": (503, "Couldn't start Codex sign-in."),
+    "limits_unread": (503, "Couldn't read Codex usage."),
 }
 
 
 @dataclass(frozen=True)
 class CodexStatus:
-    state: Literal["missing", "signed_out", "ready", "unavailable"]
+    state: Literal["missing", "outdated", "signed_out", "ready", "unavailable"]
     models: list[ModelOption] = field(default_factory=list)
     login_pending: bool = False
     version: str | None = None
@@ -184,7 +185,7 @@ class CodexLogin:
     def __init__(self, data_dir: Path) -> None:
         self._cwd = data_dir.absolute()
         self._probe: asyncio.Task[CodexStatus] | None = None
-        self._limits_probes: dict[int, asyncio.Task[CodexLimits | None]] = {}
+        self._limits_probes: dict[int, asyncio.Task[CodexLimits | Literal["unread"] | None]] = {}
         self._account_revision = 0
         self._attempt: _SignIn | None = None
         self._login_failed = False
@@ -224,6 +225,8 @@ class CodexLogin:
                     return CodexStatus("signed_out", version=rpc.version)
                 return CodexStatus("ready", await list_models(rpc), version=rpc.version)
         except CodexRPCError as exc:
+            if exc.reason == "incompatible":
+                return CodexStatus("outdated")
             config = self._cwd / "codex" / "config.toml"
             if exc.notify_path == config:
                 return _NotifyStatus("unavailable", config_path=str(config))
@@ -234,7 +237,8 @@ class CodexLogin:
             if rpc is not None:
                 await rpc.close()
 
-    async def limits(self) -> CodexLimits | None:
+    async def limits(self) -> CodexLimits | Literal["unread"] | None:
+        """This account's usage: None when it has none, "unread" when Codex gave no answer."""
         if self._closed or self._attempt is not None:
             return None
         revision = self._account_revision
@@ -243,7 +247,7 @@ class CodexLogin:
             probe = asyncio.create_task(self._check_limits())
             self._limits_probes[revision] = probe
 
-            def remove(done: asyncio.Task[CodexLimits | None]) -> None:
+            def remove(done: asyncio.Task[CodexLimits | Literal["unread"] | None]) -> None:
                 if self._limits_probes.get(revision) is done:
                     del self._limits_probes[revision]
 
@@ -252,10 +256,11 @@ class CodexLogin:
         # Another VIKI window can start sign-in while the old account's read is in flight.
         if self._closed or revision != self._account_revision:
             return None
-        self.known_limits = limit or self.known_limits
+        if isinstance(limit, CodexLimits):
+            self.known_limits = limit
         return limit
 
-    async def _check_limits(self) -> CodexLimits | None:
+    async def _check_limits(self) -> CodexLimits | Literal["unread"] | None:
         rpc: CodexRPC | None = None
         changed = False
 
@@ -282,7 +287,12 @@ class CodexLogin:
                     "account/rateLimits/read", {"excludeResetCreditDetails": True}
                 )
                 return None if changed else _limits(usage)
-        except CodexRPCError, OSError, protection.ProtectionError, TimeoutError:
+        except CodexRPCError as exc:
+            lost = exc.reason in ("closed", "timeout", "protocol")
+            return "unread" if lost and not changed else None
+        except TimeoutError:
+            return None if changed else "unread"
+        except OSError, protection.ProtectionError:
             return None
         finally:
             if rpc is not None:
@@ -398,7 +408,10 @@ def codex_login_routes(
         elif request.url.query:
             code = "invalid_query"
         elif request.url.path == f"{_ACCOUNT_PATH}/limits":
-            return json_response(asdict(await login.limits() or CodexLimits()))
+            limits = await login.limits()
+            if limits != "unread":
+                return json_response(asdict(limits or CodexLimits()))
+            code = "limits_unread"
         elif request.method == "GET":
             return json_response(asdict(await login.status()))
         elif request.method == "DELETE":

@@ -10,6 +10,7 @@ import {
   type AppSearchHit,
   appHitSource,
   currentAppHit,
+  MAX_APP_HITS,
   searchAppTurns,
 } from "../../state/conversationSearch";
 import type { SessionView } from "../../state/view";
@@ -39,6 +40,7 @@ export function RevisionSearch({ api, view, onNativePage, onJump }: RevisionSear
   const [composing, setComposing] = useState(false);
   const [native, setNative] = useState<ConversationSearchResult | null>(null);
   const [local, setLocal] = useState<AppSearchHit[]>([]);
+  const [moreLocal, setMoreLocal] = useState(false);
   const [appHitSettled, setAppHitSettled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -78,6 +80,7 @@ export function RevisionSearch({ api, view, onNativePage, onJump }: RevisionSear
     if (!query.trim() || composing) {
       setNative(null);
       setBusy(false);
+      setError(false);
       return;
     }
     setBusy(true);
@@ -145,7 +148,8 @@ export function RevisionSearch({ api, view, onNativePage, onJump }: RevisionSear
       void searchAppTurns(latest.current, query).then(
         (hits) => {
           if (appHitToken.current === token) {
-            setLocal(hits);
+            setLocal(hits.slice(-MAX_APP_HITS));
+            setMoreLocal(hits.length > MAX_APP_HITS);
             setAppHitSettled(true);
           }
         },
@@ -247,6 +251,9 @@ export function RevisionSearch({ api, view, onNativePage, onJump }: RevisionSear
       {error || native?.state === "error" ? (
         <p role="status">Some history could not be searched.</p>
       ) : null}
+      {local.length > 0 && moreLocal && native?.reason !== "response_budget" ? (
+        <p role="status">More matches exist than this search can display.</p>
+      ) : null}
       {native?.state === "partial" ? (
         <p role="status">
           {native.reason === "time_budget"
@@ -268,6 +275,11 @@ export function RevisionSearch({ api, view, onNativePage, onJump }: RevisionSear
       !native.hits.length &&
       !local.length ? (
         <p role="status">No matches.</p>
+      ) : null}
+      {query.trim() && !busy && !error && native?.state === "ready" && view.truncated ? (
+        <p role="status">
+          Some older messages are not kept in this window, so they weren't searched.
+        </p>
       ) : null}
       <ul>
         {native?.hits.map((hit) => (

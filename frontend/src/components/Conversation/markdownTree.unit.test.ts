@@ -54,6 +54,59 @@ describe("parseMarkdown", () => {
     );
   });
 
+  it.each([
+    [
+      "詳細は https://a.example/guide。次に開く",
+      ["https://a.example/guide"],
+      "詳細は ｜。次に開く",
+    ],
+    ["（https://a.example/x）を見て", ["https://a.example/x"], "（｜）を見て"],
+    ["https://a.example。次", ["https://a.example"], "｜。次"],
+    ["www.a.example/x、次", ["http://www.a.example/x"], "｜、次"],
+    ["「www.a.example」です", ["http://www.a.example"], "「｜」です"],
+    [
+      "（www.a.example/x）と（www.b.example）",
+      ["http://www.a.example/x", "http://www.b.example"],
+      "（｜）と（｜）",
+    ],
+    ["[注 https://a.example/x。次", ["https://a.example/x"], "[注 ｜。次"],
+    [
+      "https://a.example/x、https://b.example/y。両方",
+      ["https://a.example/x", "https://b.example/y"],
+      "｜、｜。両方",
+    ],
+    ["サイト(https://a.example/x)。", ["https://a.example/x"], "サイト(｜)。"],
+    ["https://a.example/x_(y)。次", ["https://a.example/x_(y)"], "｜。次"],
+    ["https://a.example/東京 を見て", ["https://a.example/%E6%9D%B1%E4%BA%AC"], "｜ を見て"],
+    ["[名前](https://a.example/x。y)", ["https://a.example/x%E3%80%82y"], "｜"],
+    ["<https://a.example/x。y>", ["https://a.example/x%E3%80%82y"], "｜"],
+  ])("ends a bare address at full-width punctuation: %s", (text, hrefs, around) => {
+    const paragraph = treeOf(text).children[0] as HastNode;
+    const isLink = (node: HastNode) => node.tagName === "a";
+    const links = (paragraph.children ?? []).filter(isLink);
+    expect(links.map((node) => (node.properties as { href: string }).href)).toEqual(hrefs);
+    expect(
+      (paragraph.children ?? []).map((node) => (isLink(node) ? "｜" : node.value)).join(""),
+    ).toBe(around);
+  });
+
+  it("reads the Markdown after and around an address that full-width punctuation ends", () => {
+    const text =
+      "**https://a.example/x**。**重要 です**と[手順](https://b.example/y)、`https://c/。`";
+    const paragraph = treeOf(text).children[0] as HastNode;
+    const shape = (node: HastNode): unknown =>
+      node.type === "text" ? node.value : [node.tagName, ...(node.children ?? []).map(shape)];
+    expect((paragraph.children ?? []).map(shape)).toEqual([
+      ["strong", ["a", "https://a.example/x"]],
+      "。",
+      ["strong", "重要 です"],
+      "と",
+      ["a", "手順"],
+      "、",
+      ["code", "https://c/。"],
+    ]);
+  });
+
   it("turns raw HTML into text, never an element", () => {
     const nodes = allNodes(treeOf("<script>x</script>"));
     expect(nodes.some((node) => node.type === "raw")).toBe(false);

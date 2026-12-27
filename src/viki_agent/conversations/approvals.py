@@ -34,7 +34,7 @@ from viki_agent.storage import ApprovalRow, StateError
 
 MAX_APPROVALS = 4096
 MAX_SCOPE_BYTES = 64 << 20  # ciphertext per scope; no plaintext size exists to count
-MAX_CHOICE_BYTES = 64 << 10  # the choice JSON alone
+MAX_CHOICE_BYTES = 64 << 10  # the choice JSON alone, in UTF-8
 MAX_RECORD_BYTES = (1 << 20) + (128 << 10)  # the padded document: card, choice, framing, padding
 MAX_CIPHERTEXT_BYTES = MAX_RECORD_BYTES + (64 << 10)
 MAX_TOOL_USE_CHARS = 256
@@ -53,9 +53,6 @@ _REASONS_FOR: dict[str, frozenset[str]] = {
     ),
     "unknown": frozenset({"interrupted", "owner_changed", "internal"}),
 }
-# The frozen public name, derived so that adding a reason to one of them cannot leave the
-# other behind: only the table above decides what a state may carry.
-REASONS = frozenset().union(*_REASONS_FOR.values()) - {""}
 _NONTERMINAL = frozenset({"recorded", "delivering"})
 _IDENTITY = (
     "choice_id",
@@ -261,8 +258,10 @@ def _input(value: ChoiceInput) -> ChoiceInput:
     ):
         _uuid(part)
     _tool_use_id(value.tool_use_id)
-    if len(_canonical(choice_to_json(value.choice))) > MAX_CHOICE_BYTES:
-        raise ApprovalError("invalid_choice")
+    # In UTF-8, as the window measures it: the escaped form is twice the size for Japanese text.
+    text = json.dumps(choice_to_json(value.choice), ensure_ascii=False, separators=(",", ":"))
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_CHOICE_BYTES:
+        raise ApprovalError("too_large")
     return value
 
 

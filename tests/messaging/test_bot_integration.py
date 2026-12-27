@@ -38,6 +38,7 @@ from viki_agent.conversations.session_metadata import SessionMetadataService
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import (
+    BackgroundChanged,
     Event,
     PermissionRequested,
     Question,
@@ -54,12 +55,15 @@ from viki_agent.events import (
 from viki_agent.messaging import mattermost_bot
 from viki_agent.messaging.bot_memory import instruction_excludes
 from viki_agent.messaging.bot_memory_rule import bot_system_prompt
+from viki_agent.messaging.bots import BotService
 from viki_agent.messaging.mattermost_bot import MattermostBot
 from viki_agent.messaging.messaging_store import MessagingConfigStore
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionManager
 from viki_agent.state import Prefs
+from viki_agent.storage import StateError
+from viki_agent.turn_input import AttachmentUnavailable
 
 NOW = datetime(2026, 10, 14, tzinfo=UTC)
 
@@ -307,6 +311,34 @@ async def test_session_listing_marks_bot_history_without_opening_it(
     assert not stack.rig.drivers
 
 
+async def test_a_locked_store_keeps_the_session_listing_an_answer(
+    integration: Integration, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def locked(_service: BotService) -> None:
+        raise StateError("busy")
+
+    row = SessionRow(
+        session_id=ident(),
+        title="Regular chat",
+        first_prompt="Regular chat",
+        entrypoint="viki-agent",
+        modified=stamp(NOW),
+        cli_version="2.1.281",
+        other=False,
+    )
+    monkeypatch.setattr(
+        integration.rig.catalog,
+        "list_sessions",
+        lambda: SessionsResult(sessions=[row], state="ready"),
+    )
+    monkeypatch.setattr(BotService, "session_owners", locked)
+    response = await integration.client.get("/api/sessions", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    assert [row["title"] for row in body["sessions"]] == ["Regular chat"]
+    assert (body["state"], body["reason"]) == ("error", "read_failed")
+
+
 async def test_run_delivers_final_output_and_keeps_canonical_chat(integration: Integration) -> None:
     stack = integration
     bot = await stack.enable(await stack.create())
@@ -376,7 +408,9 @@ async def test_schedule_uses_bot_hooks_without_opening_its_chat(integration: Int
     )
     assert (await stack.run(routine_id))["outcome"] == "succeeded"
     row = await asyncio.to_thread(stack.app.state.routines.get, routine_id)
-    stack.app.state.routines.enable(routine_id, ident(), row["state_revision"])
+    await asyncio.to_thread(
+        stack.app.state.routines.enable, routine_id, ident(), row["state_revision"]
+    )
     bot = await stack.enable(bot)
     entered = asyncio.Event()
 
@@ -526,7 +560,7 @@ async def test_off_delivery_keeps_local_execution_outcome(
     if outcome == "failed":
         stack.script = (TurnDone(status="error", usage=Usage()),)
     elif outcome == "blocked":
-        stack.script = (RateLimit(status="rejected"), TurnDone(status="success", usage=Usage()))
+        stack.script = (RateLimit(status="rejected"), TurnDone(status="error", usage=Usage()))
     run = await stack.run(stack.routine())
     assert run["outcome"] == outcome and stack.http.sent.empty()
     latest = (await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"]))["latest_delivery"]
@@ -543,7 +577,7 @@ async def test_failure_notice_is_generic_and_preserves_local_outcome(
     stack.script = (
         TextDone(block_id="sensitive", text="Synthetic private failure details"),
         *((RateLimit(status="rejected"),) if outcome == "blocked" else ()),
-        TurnDone(status="success" if outcome == "blocked" else "error", usage=Usage()),
+        TurnDone(status="error", usage=Usage()),
     )
     run = await stack.run(stack.routine())
     assert run["outcome"] == outcome
@@ -707,6 +741,24 @@ async def test_new_chat_refuses_busy_current_actor(integration: Integration) -> 
     current = await asyncio.to_thread(stack.app.state.bots.get, bot["bot_id"])
     assert current["chat_session_id"] == actor.session_id
     stack.rig.drivers[-1].busy = False
+
+
+async def test_new_chat_waits_for_the_agents_the_current_chat_started(
+    integration: Integration,
+) -> None:
+    stack = integration
+    bot = await stack.create()
+    await stack.action(bot, "chat")
+    actor = stack.manager.get(bot["chat_session_id"])
+    assert actor is not None and await actor.send("Synthetic owner message")
+    driver = stack.rig.drivers[-1]
+    driver.emit(BackgroundChanged(agents=1))
+    assert not actor.busy
+    response = await stack.action(bot, "new-chat")
+    assert response.status_code == 409 and response.json()["error"]["code"] == "busy"
+    driver.emit(BackgroundChanged(agents=0))
+    response = await stack.action(bot, "new-chat")
+    assert response.status_code == 200, response.text
 
 
 async def test_other_workspace_is_unavailable_for_startup_bridge(integration: Integration) -> None:
@@ -987,3 +1039,32 @@ async def test_last_window_reconnect_preserves_local_chat_but_revokes_remote_con
         )
         assert not stack.app.state.bot_runtime.delivery_status(bot)["enabled"]
         stack.rig.drivers[-1].busy = False
+
+
+async def test_a_bot_chat_whose_first_message_was_never_written_opens_again(
+    integration: Integration,
+) -> None:
+    stack = integration
+    bot = await stack.create()
+    sid = (await stack.action(bot, "chat")).json()["preview"]["session_id"]
+    actor = stack.manager.get(sid)
+    assert actor is not None
+
+    async def refused() -> None:  # as the driver does: before anything reaches Claude Code
+        raise AttachmentUnavailable
+
+    async def accept() -> str:
+        return "Synthetic owner message"
+
+    async def intent() -> None:
+        pass
+
+    stack.before_send = refused
+    result = await actor.send_command(
+        expected_generation=actor.generation, accept=accept, dispatch_intent=intent
+    )
+    assert result.reason == "attachment_unavailable"
+    assert not stack.rig.catalog.exists(sid)
+    await stack.manager.close(sid)
+    reopened = await stack.action(bot, "chat")
+    assert reopened.status_code == 200, reopened.text

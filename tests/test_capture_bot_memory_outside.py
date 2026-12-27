@@ -230,6 +230,30 @@ def _shape(argv: list[str], cli: Path) -> list[str]:
     return out
 
 
+@pytest.mark.parametrize(
+    ("pattern", "allowed"),
+    [
+        ("**/*.md", True),
+        ("{a,b}/*.md", True),
+        ("../*", False),
+        ("a/../../*", False),
+        ("/etc/*", False),
+        ("{a,/etc}/*", False),
+        ("C:\\Windows\\*", False),
+        ("~/*", False),
+    ],
+)
+def test_41_allows_a_glob_only_when_its_pattern_stays_in_the_folder(
+    tmp_path: Path, pattern: str, allowed: bool
+) -> None:
+    asks: list[dict[str, Any]] = []
+    answer = capture._answer_41(tmp_path, tmp_path, frozenset({"Glob"}), asks)
+    answer(
+        cast(Any, SimpleNamespace(tool="Glob", input={"path": str(tmp_path), "pattern": pattern}))
+    )
+    assert asks == [{"tool": "Glob", "inside_folder": allowed, "allowed": allowed}]
+
+
 def test_41_is_named_only() -> None:
     assert "41" in capture.SCENARIOS
     assert "41" in capture.NAMED_ONLY
@@ -268,8 +292,8 @@ async def test_41_settings_name_an_app_folder_outside_the_working_folder_before_
     document = json.loads(settings.read_text(encoding="ascii"))
     # The memory is outside the working folder, whose instruction files are named all the same.
     assert document["claudeMdExcludes"] == instruction_excludes(root)
-    assert set(document) == {"autoMemoryDirectory", "autoMemoryEnabled", "claudeMdExcludes"}
-    assert document["autoMemoryEnabled"] is False
+    # What the scenario measures needs Claude Code's own memory, which a Bot chat turns off.
+    assert set(document) == {"autoMemoryDirectory", "claudeMdExcludes"}
     folder = Path(document["autoMemoryDirectory"])
     assert folder == app_memory_directory(data, folder.parent.name, folder.name)
     assert not folder.is_relative_to(root) and not data.is_relative_to(root)

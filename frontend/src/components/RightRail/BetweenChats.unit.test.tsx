@@ -165,6 +165,17 @@ test("partial with messages shows the list and the partial sentence under it", a
   expect(screen.getByText("Some chats could not be read.")).toBeTruthy();
 });
 
+test("chats that could not be read are not called empty", async () => {
+  const { api, pending } = fakeApi();
+  render(<BetweenChats api={api} labelOf={labelOf} onOpen={vi.fn()} nowMs={0} />);
+  open();
+  await settle();
+  pending[0]?.resolve({ messages: [], partial: true });
+  await settle();
+  expect(screen.getByText("Some chats could not be read.")).toBeTruthy();
+  expect(screen.queryByText("No messages between chats.")).toBeNull();
+});
+
 test("hostile markup and a URL in a message's text render literally: no img or anchor is created", async () => {
   const { api, pending } = fakeApi();
   const { container } = render(

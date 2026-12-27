@@ -1,8 +1,11 @@
 import { type BotRow, BotsApiError } from "../../clients/messaging/botsApi";
+import { problemText } from "../Profiles/profileCopy";
 import { reasonText } from "./botReasons";
 import "./BotsView.css";
 
-export function botErrorText(error: unknown): string {
+/** The words for a failed Bot request. `full` says which store a `capacity` refusal is about: the
+ * conversations, or, for a request that makes a Bot, the Bots. */
+export function botErrorText(error: unknown, full: "chats" | "bots" = "chats"): string {
   if (!(error instanceof BotsApiError)) return "Bots are unavailable.";
   switch (error.code) {
     case "conflict":
@@ -10,7 +13,7 @@ export function botErrorText(error: unknown): string {
     case "profile_changed":
       return "This Bot changed. Try again.";
     case "busy":
-      return "This conversation is busy. Wait or stop its current turn before trying again.";
+      return "This Bot is working. Wait, or stop its current turn, before trying again.";
     case "workspace_restart_required":
       return "Restart VIKI Agent to use this Bot's vault.";
     case "transcript_missing":
@@ -22,9 +25,19 @@ export function botErrorText(error: unknown): string {
     case "delivery_unavailable":
       return "Mattermost delivery is unavailable. Check Messaging.";
     case "capacity":
-      return "The Bot limit was reached. Remove a Bot before creating another.";
+      return full === "bots"
+        ? "The Bot limit was reached. Remove a Bot before creating another."
+        : "VIKI Agent can't store another conversation.";
     case "intake_timeout":
       return "The request timed out. Try again.";
+    case "provider_unavailable":
+    case "workspace_missing":
+    case "workspace_unavailable":
+    case "profile_blocked":
+    case "session_exists":
+    case "app_closing":
+    case "corrupt":
+      return problemText(error.code);
     default:
       return "Bots are unavailable.";
   }
@@ -35,15 +48,15 @@ export function BotConversationHelp() {
     <details className="bots-context-help">
       <summary>Conversation history and context</summary>
       <p>
-        Saved history can exceed the model's active context. Claude manages compaction when enabled
-        as context fills and may lose earlier details.
+        Saved history can exceed the model's active context. The chat's agent compacts it as context
+        fills and may lose earlier details.
       </p>
       <p>
-        Profile instructions and VIKI Agent's memory rule and Bot rules go to Claude Code as its
-        system prompt each time the chat starts, so compaction does not drop them. Memory is
-        separate from history and uses context when loaded. In every vault each Bot has its own
-        memory folder: under bot-memory/ in an ordinary vault, otherwise in VIKI Agent's data folder
-        on this computer.
+        Profile instructions and VIKI Agent's Bot rules go to the agent each time the chat starts,
+        so compaction does not drop them. Claude Code also gets the memory rule. Memory is separate
+        from history and uses context when loaded. In every vault each Bot has its own memory
+        folder: under bot-memory/ in an ordinary vault, otherwise in VIKI Agent's data folder on
+        this computer.
       </p>
     </details>
   );

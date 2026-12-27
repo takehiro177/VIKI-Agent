@@ -156,16 +156,20 @@ export function ExportPanel({ api, renderPathField, headingRef }: ExportPanelPro
     )
       return;
     writingRef.current = true;
+    const mine = generation.current;
     const commandId = commandIdFor(preview.preview_id, destination);
     setWriteStatus("loading");
     setWriteError(null);
     api
       .exportWrite(commandId, preview.preview_id, destination)
       .then((value) => {
+        // The choices changed meanwhile: the answer is not about the preview shown now.
+        if (mine !== generation.current) return setWriteStatus("idle");
         setWriteResult(value);
         setWriteStatus("ready");
       })
       .catch((error: unknown) => {
+        if (mine !== generation.current) return setWriteStatus("idle");
         setWriteStatus("error");
         setWriteError(error as ShellApiError);
         // A stale preview cannot be retried as-is; the user runs Preview again with the same
@@ -186,7 +190,7 @@ export function ExportPanel({ api, renderPathField, headingRef }: ExportPanelPro
     writeError && writeError.code !== "invalid_path" ? (
       <p role="alert">
         {dataErrorText(writeError)}
-        {writeError.code === "exists" && <span className="mono"> {destination}</span>}
+        {writeError.code === "exists" && <span className="mono"> {writeCommand?.destination}</span>}
       </p>
     ) : null;
 
@@ -283,7 +287,10 @@ export function ExportPanel({ api, renderPathField, headingRef }: ExportPanelPro
             id: "export-destination",
             label: t("data.export.result.path"),
             value: destination,
-            onChange: setDestination,
+            onChange: (value) => {
+              setDestination(value);
+              setWriteError(null);
+            },
             error: destinationFieldError,
             onSubmit: runWrite,
           })}
@@ -296,7 +303,6 @@ export function ExportPanel({ api, renderPathField, headingRef }: ExportPanelPro
             {t("data.button.export_write")}
           </button>
           {writeStatus === "loading" && <Loading>{t("common.state.loading")}</Loading>}
-          {panelWriteError}
           {writeStatus === "ready" && writeResult && (
             <>
               <p role="status">
@@ -314,6 +320,7 @@ export function ExportPanel({ api, renderPathField, headingRef }: ExportPanelPro
           )}
         </div>
       )}
+      {panelWriteError}
     </section>
   );
 }

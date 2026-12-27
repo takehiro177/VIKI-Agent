@@ -383,13 +383,13 @@ test("agents() resolves null at once when the send fails", async () => {
   expect(await terminals.agents()).toBeNull();
 });
 
-test("a pending start() resolves { code: 'unavailable' } at once on disconnect", async () => {
+test("a pending start() resolves { code: 'no_answer' } at once on disconnect", async () => {
   const { client, socket } = connected();
   const terminals = createTerminals(client, { timeoutMs: 10_000 });
   socket.open();
   const promise = terminals.start(START_ARGS);
   socket.onclose?.({ code: 1006 });
-  expect(await promise).toEqual({ code: "unavailable" });
+  expect(await promise).toEqual({ code: "no_answer" });
 });
 
 test("a pending agents() resolves null at once on disconnect", async () => {

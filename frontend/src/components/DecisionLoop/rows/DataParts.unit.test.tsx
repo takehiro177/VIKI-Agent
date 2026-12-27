@@ -102,11 +102,11 @@ test("activity chart shows localized summary, full 30-day window, totals, and ta
 
   const summary = tf("decision_page.data.activity.summary", {
     range: t("decision_page.data.range.30"),
-    decisions: 6,
+    decisions: "6 decisions",
     held: 1,
     listed: 2,
     attention: 3,
-    reports: 4,
+    reports: "4 reports",
   });
   expect(screen.getByRole("img", { name: summary })).toBeTruthy();
   expect(screen.getByText("Held back: 1")).toBeTruthy();
@@ -165,11 +165,11 @@ test.each([
         screen.getByRole("img", {
           name: tf("decision_page.data.activity.summary", {
             range: t("decision_page.data.range.90"),
-            decisions: 5,
+            decisions: "5 decisions",
             held: 0,
             listed: 2,
             attention: 3,
-            reports: 0,
+            reports: "0 reports",
           }),
         }),
       ).toBeTruthy();
@@ -342,7 +342,7 @@ test("topic table preserves order, scales hidden bars, expands all topics, and s
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: tf("decision_page.data.topics.show_all", { n: 2 }),
+      name: tf("decision_page.data.topics.show_all", { n: 10 }),
     }),
   );
   const allRows = within(table).getAllByRole("row").slice(1);

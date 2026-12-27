@@ -518,7 +518,7 @@ STATUS = {
         "unsupported_platform",
         413: "too_large",
         429: "overloaded",
-        503: "start_failed browser_missing unavailable",
+        503: "start_failed window_failed browser_missing unavailable",
     }.items()
     for code in codes.split()
 }
@@ -526,14 +526,15 @@ MESSAGES = {
     "invalid_command": "Write the command on one line, up to 8,000 characters.",
     "invalid_port": "Use a port from 1024 to 65535.",
     "port_reserved": "Port 8765 is VIKI's own. Choose another.",
-    "port_in_use": "Another preview uses this port.",
+    "port_in_use": "Another preview, here or in another project, uses this port.",
     "port_taken": "Another program uses this port, so VIKI does not open it.",
-    "preview_limit": "Two previews are running. Stop one first.",
+    "preview_limit": "Two previews are running in all your projects. Stop one first.",
     "window_limit": "Four preview windows are open. Close one first.",
     "not_listening": "Nothing listens on this port yet. Wait for the server, then try again.",
     "preview_running": "Stop the preview first.",
     "unknown_preview": "This preview no longer exists. Refresh the list.",
     "unsupported_platform": "Previews work on Windows in this version.",
+    "window_failed": "The preview window could not open. The command still runs. Try again.",
     "browser_missing": "No browser for preview windows was found.",
     "start_failed": "The command could not start. Check that the folder still exists.",
 }

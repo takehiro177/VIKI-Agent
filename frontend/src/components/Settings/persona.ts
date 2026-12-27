@@ -1,6 +1,7 @@
 /** Parses the fixed-grammar Persona section in a starter vault's AGENTS.md. It fails closed on
- * edited or malformed content: the app does not edit a vault's AGENTS.md once it exists (its note
- * saves refuse that name), so the user edits the source file directly. */
+ * edited or malformed content: the form never rewrites the file itself, so the user edits the
+ * source. */
+import { fenceFor } from "../Decisions/handoff";
 
 export const PERSONA_OPEN = "<!-- viki:persona -->";
 export const PERSONA_CLOSE = "<!-- /viki:persona -->";
@@ -501,22 +502,6 @@ export function personaDiff(before: string, after: string): DiffEntry[] {
     j++;
   }
   return result;
-}
-
-/** The longest run of consecutive backticks in `text`, plus one, floored at 3: a fence this long
- * can never be closed early by anything already inside the text. */
-export function fenceFor(text: string): string {
-  let longest = 0;
-  let current = 0;
-  for (const char of text) {
-    if (char === "`") {
-      current++;
-      if (current > longest) longest = current;
-    } else {
-      current = 0;
-    }
-  }
-  return "`".repeat(Math.max(3, longest + 1));
 }
 
 /** The chat message the Persona page's "Draft the change in a new chat" button hands off:

@@ -32,6 +32,9 @@ import { READINESS_TEXT, type TeamReadiness } from "./teamReadiness";
 afterEach(() => {
   cleanup();
 });
+/** `ProfileApi.list` as the server answers it: the active profiles, or only the archived ones. */
+const listed = (rows: ProfileSummary[]) => async (archived: boolean) =>
+  rows.filter((row) => row.archived === archived);
 const botProfile = {
   revision: 2,
   archived: false,
@@ -152,7 +155,7 @@ function setup(over: Partial<BotsViewProps> = {}) {
   } satisfies BotsApi;
   const all: BotsViewProps = {
     api,
-    profiles: { list: vi.fn().mockResolvedValue([profile]) } as unknown as ProfileApi,
+    profiles: { list: vi.fn(listed([profile])) } as unknown as ProfileApi,
     workspaces,
     activeWorkspaceId: "w1",
     selectedId: null,
@@ -495,7 +498,6 @@ describe("BotsView", () => {
       memoryApi: { entries: vi.fn(), note: vi.fn(), metadata: vi.fn() } as never,
       launch: { prepare: vi.fn() } as unknown as ProfileLaunchApi,
       onOpenThread: vi.fn(),
-      onAskInMainChat: vi.fn().mockResolvedValue(undefined),
       routines: routineProps(),
       ...over,
     });
@@ -541,39 +543,7 @@ describe("BotsView", () => {
     expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
   });
 
-  it("keeps a memory edit and reports no draft when the leave guard is declined, then places it on retry", async () => {
-    const workspaceId = "11111111-1111-4111-8111-111111111111";
-    const botId = "22222222-2222-4222-8222-222222222222";
-    const ref = `bot-memory/${botId}/MEMORY.md`;
-    const uuidBot = { ...bot, bot_id: botId, workspace_id: workspaceId };
-    const memoryApi = {
-      entries: vi.fn().mockResolvedValue({
-        entries: [{ ref, title: "MEMORY.md", modified: 1 }],
-        partial: false,
-        partial_reasons: [],
-        omitted: 0,
-      }),
-      metadata: vi.fn().mockResolvedValue({
-        items: [],
-        partial: false,
-        partial_reasons: [],
-        read_bytes: 0,
-        omitted: 0,
-      }),
-      note: vi.fn().mockResolvedValue({
-        note: {
-          ref,
-          title: "MEMORY.md",
-          text: "old line",
-          source: "old line",
-          byte_size: 8,
-          sha256: "a".repeat(64),
-          frontmatter: {},
-          frontmatter_error: null,
-        },
-        resolved_links: [],
-      }),
-    };
+  it("asks the unsaved-work guard before a review request leaves the page", async () => {
     const launch = {
       prepare: vi.fn(async (profileId, _command, sessionId, revision, workspace) => ({
         ...prepared,
@@ -581,90 +551,32 @@ describe("BotsView", () => {
         profile_id: profileId,
         profile_revision: revision,
         workspace_id: workspace,
-        bot_memory: { bot_id: botId, ref: `bot-memory/${botId}`, routine: false },
+        bot_memory: { bot_id: "b1", ref: "bot-memory/b1", routine: false },
       })),
     } as unknown as ProfileLaunchApi;
     const onOpenThread = vi.fn(async (_preview: unknown, _bot: unknown, _request?: string) => true);
-    const { api, all } = memorySetup({
-      selectedId: botId,
-      activeWorkspaceId: workspaceId,
-      workspaces: [
-        {
-          workspace_id: workspaceId,
-          name: "Main vault",
-          kind: "vault",
-          persistent: true,
-          root_available: true,
-          policy: "ordinary",
-        },
-      ] as WorkspaceJson[],
-      memoryApi: memoryApi as never,
-      launch,
-      onOpenThread,
-    });
-    api.list.mockResolvedValue({
-      bots: [uuidBot],
-      scheduler: { state: "running", attended: true, paused: false },
-    });
-    api.get.mockResolvedValue(detail(uuidBot));
-    await refocusBots();
-    await act(async () => {});
-    await click("New routine");
-    fireEvent.change(screen.getByLabelText("Name", { exact: true }), {
-      target: { value: "Unsaved routine draft" },
-    });
-    await click(t("bots.memory.view"));
-    await act(async () => {});
-    const dialog = screen.getByRole("dialog", { name: "Bot memory" });
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Edit" })));
-    fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-      target: { value: "new line" },
-    });
-    (all.confirm as Mock).mockReturnValueOnce(false);
-
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Save" })));
-    await act(async () => {});
-    expect(all.confirm).toHaveBeenCalledWith("Discard the unsaved routine draft?");
-    expect(onOpenThread).not.toHaveBeenCalled();
-    expect(within(dialog).getByText(/Nothing was changed/)).toBeTruthy();
-    expect(within(dialog).queryByText(/unsent draft for/)).toBeNull();
-    expect(
-      (
-        within(dialog).getByRole("textbox", {
-          name: "New text of this file",
-        }) as HTMLTextAreaElement
-      ).value,
-    ).toBe("new line");
-
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Save" })));
-    await act(async () => {});
-    expect(onOpenThread).toHaveBeenCalledTimes(1);
-    expect(onOpenThread.mock.calls[0]?.[2]).toContain("new line");
-    expect(within(dialog).getByText(/unsent draft for/)).toBeTruthy();
-  });
-
-  it("asks the unsaved-work guard before Ask in main chat leaves the page", async () => {
-    const { all } = memorySetup();
+    const { all } = memorySetup({ launch, onOpenThread });
     await act(async () => {});
     await click("New routine");
     const name = screen.getByLabelText("Name", { exact: true });
     fireEvent.change(name, { target: { value: "Unsaved routine draft" } });
     (all.confirm as Mock).mockReturnValueOnce(false);
 
-    await click("Ask Planner to change…");
+    await click("Ask to review");
 
     expect(all.confirm).toHaveBeenCalledWith("Discard the unsaved routine draft?");
-    expect(all.onAskInMainChat).not.toHaveBeenCalled();
+    expect(onOpenThread).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Name", { exact: true })).toBe(name);
     expect(name).toHaveProperty("value", "Unsaved routine draft");
 
-    await click("Ask Planner to change…");
-    expect(all.onAskInMainChat).toHaveBeenCalledTimes(1);
+    await click("Ask to review");
+    expect(onOpenThread).toHaveBeenCalledTimes(1);
+    expect(onOpenThread.mock.calls[0]?.[2]).toContain("bot-memory/b1/");
   });
 
   it("keeps a remounted memory card disabled while its earlier request is pending", async () => {
-    let finish!: () => void;
-    const onAskInMainChat = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    let fail!: (reason: Error) => void;
+    const prepare = vi.fn(() => new Promise<never>((_resolve, reject) => (fail = reject)));
     const other: BotRow = {
       ...bot,
       bot_id: "b2",
@@ -672,27 +584,25 @@ describe("BotsView", () => {
       chat_session_id: "s2",
       profile: { ...botProfile, identity: { ...botProfile.identity, name: "Researcher" } },
     };
-    const { api } = memorySetup({ onAskInMainChat });
+    const { api } = memorySetup({ launch: { prepare } as unknown as ProfileLaunchApi });
     api.list.mockResolvedValue({
       bots: [bot, other],
       scheduler: { state: "running", attended: true, paused: false },
     });
     await refocusBots();
-    const ask = (botName: string) =>
-      screen.getByRole("button", { name: `Ask ${botName} to change…` });
-    await click("Ask Planner to change…");
-    expect(onAskInMainChat).toHaveBeenCalledTimes(1);
+    const review = () => screen.getByRole("button", { name: "Ask to review" });
+    await click("Ask to review");
+    expect(prepare).toHaveBeenCalledTimes(1);
 
     await click("Researcher");
     await click("Planner");
 
-    expect(ask("Planner")).toHaveProperty("disabled", true);
-    expect(screen.getByRole("button", { name: "Ask to review" })).toHaveProperty("disabled", true);
-    await click("Ask Planner to change…");
-    expect(onAskInMainChat).toHaveBeenCalledTimes(1);
+    expect(review()).toHaveProperty("disabled", true);
+    await click("Ask to review");
+    expect(prepare).toHaveBeenCalledTimes(1);
 
-    await act(async () => finish());
-    expect(ask("Planner")).toHaveProperty("disabled", false);
+    await act(async () => fail(new Error("late")));
+    expect(review()).toHaveProperty("disabled", false);
   });
 
   it("waits for current-scope Bot detail before reading memory after a workspace roundtrip", async () => {
@@ -848,7 +758,7 @@ describe("BotsView", () => {
     });
     await refocusBots();
     expect(
-      screen.getByText("The Bot chat is archived. Create a new chat to continue."),
+      screen.getByText("The Bot chat is archived. Unarchive it, or start a new conversation."),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open conversation" })).toHaveProperty(
       "disabled",
@@ -1505,8 +1415,137 @@ describe("BotsView", () => {
     await act(async () => {});
     api.setDelivery.mockRejectedValue(new BotsApiError(409, "conflict"));
     await click("Enable Mattermost delivery for this launch");
-    expect(screen.getByRole("alert").textContent).toContain("Try again.");
+    expect(screen.getByRole("alert").textContent).toBe(t("bots.changedElsewhere"));
     expect(api.setDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a Bot that changed elsewhere again, so the next press is sent for what it is now", async () => {
+    const { api } = setup({ selectedId: "b1" });
+    await act(async () => {});
+    api.setDelivery.mockRejectedValueOnce(new BotsApiError(409, "conflict"));
+    api.get.mockResolvedValue(detail({ ...bot, state_revision: 2 }));
+    await click("Enable Mattermost delivery for this launch");
+    await act(async () => {});
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.setDelivery).toHaveBeenCalledTimes(1);
+    await click("Enable Mattermost delivery for this launch");
+    expect(api.setDelivery).toHaveBeenLastCalledWith("b1", 2, true, expect.any(AbortSignal));
+  });
+
+  it.each([
+    ["a dropped connection", new BotsApiError(0, "unavailable")],
+    ["the time limit", new BotsApiError(408, "intake_timeout")],
+  ])("reads a Bot again after %s, so the next press is not refused", async (_name, lost) => {
+    const { api } = setup({ selectedId: "b1" });
+    await act(async () => {});
+    api.setDelivery.mockRejectedValueOnce(lost);
+    api.get.mockResolvedValue(detail({ ...bot, state_revision: 2 }));
+    await click("Enable Mattermost delivery for this launch");
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toBe(t("bots.learning.noAnswer"));
+    expect(api.get).toHaveBeenCalledTimes(2);
+    await click("Enable Mattermost delivery for this launch");
+    expect(api.setDelivery).toHaveBeenLastCalledWith("b1", 2, true, expect.any(AbortSignal));
+  });
+
+  it("offers the active profiles for a New Bot, and no archived one", async () => {
+    const old = { ...profile, profile_id: "p8", archived: true };
+    setup({ profiles: { list: vi.fn(listed([profile, old])) } as unknown as ProfileApi });
+    await act(async () => {});
+    await click("New Bot");
+    const options = [...document.querySelectorAll("option")].map((option) => option.value);
+    expect(options).toContain(profile.profile_id);
+    expect(options).not.toContain("p8");
+  });
+
+  it("reads the profiles again when New Bot finds its profile changed", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce([{ ...profile, profile_id: "p9" }])
+      .mockResolvedValue([{ ...profile, profile_id: "p9", current_revision: 3 }]);
+    const { api } = setup({ profiles: { list } as unknown as ProfileApi });
+    await act(async () => {});
+    api.create.mockRejectedValueOnce(new BotsApiError(409, "profile_changed"));
+    await click("New Bot");
+    await click("Create Bot");
+    expect(screen.getByRole("alert").textContent).toBe(t("bots.changedElsewhere"));
+    expect(api.create).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+    await click("Create Bot");
+    expect(api.create.mock.calls.map((call) => call[2])).toEqual([2, 3]);
+  });
+
+  it("names the store that is full: the conversations for a chat, the Bots for New Bot", async () => {
+    const { api } = setup({
+      selectedId: "b1",
+      profiles: {
+        list: vi.fn().mockResolvedValue([{ ...profile, profile_id: "p9" }]),
+      } as unknown as ProfileApi,
+    });
+    await act(async () => {});
+    api.chat.mockRejectedValue(new BotsApiError(429, "capacity"));
+    await click("Open conversation");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "VIKI Agent can't store another conversation.",
+    );
+    api.create.mockRejectedValue(new BotsApiError(429, "capacity"));
+    await click("New Bot");
+    await click("Create Bot");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The Bot limit was reached. Remove a Bot before creating another.",
+    );
+  });
+
+  it("says in New conversation that delivery turns off, only while it is on", async () => {
+    const { api } = setup({ selectedId: "b1" });
+    await act(async () => {});
+    await click("New conversation");
+    let dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).not.toContain(t("bots.newChat.deliveryOff"));
+    await click2(dialog, "Cancel");
+    api.get.mockResolvedValue(
+      detail({ ...bot, delivery: { enabled: true, available: true, reason: "ready" } }),
+    );
+    await refocusBots();
+    await click("New conversation");
+    dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain(t("bots.newChat.deliveryOff"));
+  });
+
+  it("says in Remove and Reset that waiting lessons and facts are deleted, with their number once known", async () => {
+    const waiting = (proposal_id: string, bot_id: string) => ({
+      proposal_id,
+      bot_id,
+      state: "open",
+      op: "fact_add",
+      claim: "A fact",
+      target_claim: "",
+      why: "",
+      evidence: [],
+    });
+    const answer = {
+      workspace_id: "w1",
+      proposals: [waiting("x1", "b1"), waiting("x2", "b1"), waiting("x3", "b2")],
+    };
+    const openAll = vi.fn().mockResolvedValue(answer);
+    setup({
+      selectedId: "b1",
+      learningApi: { openAll } as unknown as BotLearningApi,
+    });
+    await act(async () => {});
+    let settle!: (value: typeof answer) => void;
+    openAll.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+    await click("Remove Bot");
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("Lessons and facts still waiting for you are deleted.");
+    await act(async () => settle(answer));
+    expect(dialog.textContent).toContain("2 lessons and facts still waiting for you are deleted.");
+    await click2(dialog, "Cancel");
+    await click("Reset Bots in this vault");
+    await act(async () => {});
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "3 lessons and facts still waiting for you are deleted.",
+    );
   });
 
   it("explains New conversation and Remove/Reset consequences in a dialog before mutations", async () => {
@@ -1869,7 +1908,6 @@ function team(over: Partial<TeamLive> = {}, readiness: TeamReadiness = "ready") 
       sessions: {},
       others: [],
       routines: { status: "ready", items: [], scheduler: null, error: null },
-      checker: "listed",
       sessionRows: [],
       nowMs: 0,
       ...over,
@@ -1891,7 +1929,7 @@ function described(name: string): string {
 }
 function seatProfiles(rows: ProfileSummary[] = []) {
   return {
-    list: vi.fn().mockResolvedValue(rows),
+    list: vi.fn(listed(rows)),
     create: vi.fn().mockResolvedValue({}),
   } as unknown as ProfileApi & { list: Mock; create: Mock };
 }
@@ -1955,7 +1993,7 @@ describe("BotsView team", () => {
     await click("Open conversation");
     await act(async () => {});
     expect(screen.getByRole("alert").textContent).toBe(
-      "VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead.",
+      "VIKI Agent already has 64 active profiles, the most it can. Archive one you don't use in Bot settings, then try again.",
     );
     expect(all.onOpenChat).not.toHaveBeenCalled();
   });
@@ -2138,13 +2176,13 @@ describe("BotsView team", () => {
     await click("Remove Bot");
     let dialog = screen.getByRole("alertdialog");
     expect(dialog.querySelector("p")?.textContent).toMatch(
-      / Chief stays in your team as Not started; opening it again starts a new conversation with the same profile\.$/,
+      / Chief stays in your team as Not started; opening it again starts a new conversation with the same profile\./,
     );
     await click2(dialog, "Cancel");
     await click("Reset Bots in this vault");
     dialog = screen.getByRole("alertdialog");
     expect(dialog.querySelector("p")?.textContent).toMatch(
-      / Your team's seats stay listed as Not started\.$/,
+      / Your team's seats stay listed as Not started\./,
     );
   });
 
@@ -2222,20 +2260,35 @@ describe("BotsView team", () => {
     expect(onRecheckTeam).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the scheduled-routines note for a Bot whose vault is not ordinary", async () => {
+  it.each([
+    ["existing_readonly", 1],
+    ["protected", 0],
+    ["ordinary", 0],
+  ])("shows the scheduled-routines note only where they can't run: %s", async (policy, notes) => {
     const { api } = setup({ selectedId: "b1", team: team() });
     api.get.mockResolvedValue(
-      detail({
-        ...bot,
-        workspace: { name: "Main vault", policy: "existing_readonly", active: true },
-      }),
+      detail({ ...bot, workspace: { name: "Main vault", policy, active: true } } as BotRow),
     );
     await refocusBots();
-    expect(
-      screen.getByText(
-        "Scheduled routines need a vault whose policy is Ordinary in Settings → Vault; this conversation still works here.",
-      ),
-    ).toBeTruthy();
+    expect(screen.queryAllByText(/Scheduled routines don't run in a read-only vault/)).toHaveLength(
+      notes,
+    );
+  });
+
+  it("says that the conversations are full when a seat's Bot was made and its chat was refused", async () => {
+    const { api } = setup({ team: team(), profiles: seatProfiles(), initialSeat: "chief" });
+    api.create.mockRejectedValueOnce(new BotsApiError(429, "capacity"));
+    await act(async () => {});
+    await click("Open conversation");
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toContain("The Bot limit was reached.");
+    api.create.mockResolvedValue({ bot: chiefBot, replayed: false });
+    api.chat.mockRejectedValue(new BotsApiError(429, "capacity"));
+    await click("Open conversation");
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toBe(
+      "VIKI Agent can't store another conversation.",
+    );
   });
 
   it("forgets the seat once a Bot is selected from outside", async () => {
@@ -2275,6 +2328,40 @@ function listOf(bots: BotRow[]) {
   return { bots, scheduler: { state: "running", attended: true, paused: false } };
 }
 const addButton = () => screen.getByRole("button", { name: "Add missing Bots" });
+
+it("shows the Bot once the open seat desk's seat is filled", async () => {
+  const { api, all } = setup({ team: team(), profiles: seatProfiles(), initialSeat: "chief" });
+  await act(async () => {});
+  api.list.mockResolvedValue({
+    bots: [chiefBot],
+    scheduler: { state: "running", attended: true, paused: false },
+  });
+  await click("Add missing Bots");
+  await act(async () => {});
+  expect(all.onSelect).toHaveBeenCalledWith("bc");
+});
+
+it("knows that a seat's profile is archived", async () => {
+  const archived = { ...profile, profile_id: CHIEF_ID, archived: true };
+  setup({ team: team(), profiles: seatProfiles([archived]), initialSeat: "chief" });
+  await act(async () => {});
+  expect(screen.getByText(/^Chief's profile is archived\./)).toBeTruthy();
+});
+
+it("starts New Bot on the open vault, also when the page came before the vault list", async () => {
+  const view = setup({ activeWorkspaceId: "", workspaces: [] });
+  await act(async () => {});
+  view.rerender({
+    activeWorkspaceId: "w2",
+    workspaces: [
+      ...workspaces,
+      { workspace_id: "w2", name: "Second", kind: "vault", persistent: true } as WorkspaceJson,
+    ],
+  });
+  await act(async () => {});
+  await click("New Bot");
+  expect(screen.getAllByRole<HTMLSelectElement>("combobox")[1]?.value).toBe("w2");
+});
 
 describe("BotsView Add missing Bots", () => {
   it("creates all seven seats for an empty team and names them", async () => {
@@ -2322,8 +2409,20 @@ describe("BotsView Add missing Bots", () => {
     expect(note).toMatch(/^Added Chief, .* Checker\./);
     expect(note).not.toMatch(/Added[^.]*Writer/);
     expect(note).toContain(
-      "Writer was not added: VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead.",
+      "Writer was not added: VIKI Agent already has 64 active profiles, the most it can. Archive one you don't use in Bot settings, then try again.",
     );
+  });
+
+  it("does not say that a seat was not added when no answer came", async () => {
+    const profiles = seatProfiles();
+    const { api } = setup({ team: team(), profiles });
+    await act(async () => {});
+    api.create.mockRejectedValueOnce(new BotsApiError(0, "unavailable"));
+    await click("Add missing Bots");
+    await act(async () => {});
+    const note = screen.getByRole("status").textContent ?? "";
+    expect(note).toContain("No answer came for Chief. The list shows whether it was added.");
+    expect(note).not.toContain("was not added");
   });
 
   it("says every seat already has a Bot when a run finds nothing to add", async () => {

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
 import type { AssetsApi } from "../../clients/media/assetsApi";
+import type { DecisionsApi } from "../../state/decisionsApi";
 import type { VaultApi } from "../../state/vaultApi";
 import type { VaultKnowledgeApi } from "../../state/vaultKnowledgeApi";
 import type { VaultOpsApi } from "../../state/vaultOpsApi";
@@ -98,14 +99,33 @@ const assetsApi = (): AssetsApi => ({
 
 type Workspace = Parameters<typeof workspaceFixture>[0] & { noPhysicalId?: boolean };
 
-function mount(platform: string, overrides: Workspace = {}, ops: VaultOpsApi = opsApi()) {
+function mount(
+  platform: string,
+  overrides: Workspace = {},
+  ops: VaultOpsApi = opsApi(),
+  decisions?: DecisionsApi,
+) {
   Object.defineProperty(window.navigator, "platform", { value: platform, configurable: true });
   const { noPhysicalId, ...rest } = overrides;
   const workspace = workspaceFixture({ root_physical_id: "12:34", ...rest });
   if (noPhysicalId) delete workspace.root_physical_id;
   const { viki } = fakeViki();
   const shell = fakeShellApi({
-    capabilities: capabilitiesFixture({}),
+    capabilities: capabilitiesFixture({
+      workspace: {
+        active: {
+          id: FAKE_WORKSPACE_ID,
+          kind: "vault",
+          name: "My notes",
+          policy: rest.policy ?? "ordinary",
+          layout: "unknown",
+          source: "registered",
+          aliased: false,
+          root_available: rest.root_available ?? true,
+        },
+        shared_scratch: false,
+      },
+    }),
     settings: settingsFixture({ "onboarding.completed": true }),
     workspaces: {
       ...listingFixture([workspace]),
@@ -124,6 +144,7 @@ function mount(platform: string, overrides: Workspace = {}, ops: VaultOpsApi = o
       vaultApi={vaultApi()}
       vaultOpsApi={ops}
       vaultKnowledgeApi={knowledgeApi()}
+      {...(decisions ? { decisions } : {})}
     />,
   );
   return assets;
@@ -229,6 +250,19 @@ describe("vault write surfaces follow the Save gate", () => {
       expect(create()).toBeNull();
     }
   });
+});
+
+it("a proposal from the Vault view is read into Needs you at once", async () => {
+  const read = vi.fn(async () => []);
+  const decisions = { decisions: read } as unknown as DecisionsApi;
+  mount("Win32", { policy: "protected" }, opsApi(), decisions);
+  await openNote();
+  fireEvent.change(screen.getByRole("textbox", { name: "Content" }), { target: { value: "x" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Review" })));
+  const before = read.mock.calls.length;
+  expect(before).toBeGreaterThan(0);
+  await act(async () => fireEvent.click(propose() as HTMLElement));
+  await waitFor(() => expect(read.mock.calls.length).toBe(before + 1));
 });
 
 // A save or operation row left for a vault whose folder is gone freezes every registration change,

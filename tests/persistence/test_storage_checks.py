@@ -250,6 +250,21 @@ def test_a_settle_trims_its_checks_finished_runs_to_keep(tmp_path: Path) -> None
     assert _ids(store) == [_id(3), _id(2)]
 
 
+def test_runs_in_worktrees_never_push_out_the_folders_own_newest_run(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.insert_check(_check(), limit=32)
+    for run in (1, 2):
+        store.insert_check_run(_run(run), keep=20)
+        assert _finish(store, run) is True
+    for run in (3, 4, 5):
+        store.insert_check_run(_run(run, worktree_id=_TREE_A), keep=2)
+        assert _finish(store, run, keep=2) is True
+    assert _ids(store) == [_id(5), _id(4), _id(2)]
+    store.insert_check_run(_run(6, worktree_id=_TREE_A), keep=2)
+    assert store.interrupt_check_runs(_ENDED, keep=2) == 1
+    assert _ids(store) == [_id(6), _id(5), _id(2)]
+
+
 def test_a_settle_that_does_not_set_trims_nothing(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.insert_check(_check(), limit=32)

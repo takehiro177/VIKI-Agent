@@ -1,14 +1,24 @@
 /**
  * The Apply card: pending settings, routine, Bot or profile changes a chat's agent CLI asked the
- * window to make, awaiting Apply or Reject, and notices of the ones it made at once. Lists on mount and polls every `pollMs` while the document is
- * visible; a `not_found` from the surface (it is gone) stops polling for good. Renders only its
- * empty, unseen status line while there is nothing pending and no decision error to dismiss.
+ * window to make, awaiting Apply or Reject, and notices of the ones it made at once. The server's
+ * list says which are under way and which failed, so a reload or a second window shows the same.
+ * Lists on mount and polls every `pollMs` while the document is visible; a `not_found` from the
+ * surface (it is gone) stops polling for good. Renders only its empty, unseen status line while
+ * there is nothing pending and no decision error to dismiss.
  *
  * The chat wrote what it asks for, so the card shows all of it: a setting's current and new
  * value whole, a routine's whole prompt, each in a box of its own that scrolls past a few lines,
  * and every hidden or text-reordering character written out as its code (`visibleText.ts`).
  */
-import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type AgentChange,
   type AgentChangesApi,
@@ -27,6 +37,7 @@ import { en, type Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import { DecisionNotes, DecisionText, useOverflowing } from "../Cards/DecisionText";
 import { visibleLine, visibleText } from "../Cards/visibleText";
+import { Loading } from "../Loading/Loading";
 import "./Banners.css";
 
 export interface AgentChangesProps {
@@ -70,6 +81,27 @@ function scheduleText(schedule: ScheduleSummary): string {
   const timezone = schedule.timezone ? `, ${schedule.timezone}` : "";
   const label = schedule.kind === "daily" ? "Daily" : dayList(schedule.days) || "Weekly";
   return `${label}${at}${timezone}`;
+}
+
+/** The dates a schedule runs between, one line each, for those that are set. */
+function dateLines({ start_date, end_date }: ScheduleSummary): string[] {
+  return [
+    ...(start_date
+      ? [tf("shell.agent_changes.starts", { start_date: visibleLine(start_date) })]
+      : []),
+    ...(end_date ? [tf("shell.agent_changes.ends", { end_date: visibleLine(end_date) })] : []),
+  ];
+}
+
+function ScheduleLines({ schedule }: { schedule: ScheduleSummary }): ReactElement {
+  return (
+    <>
+      <p>{tf("shell.agent_changes.schedule", { when: scheduleText(schedule) })}</p>
+      {dateLines(schedule).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </>
+  );
 }
 
 /** The one sentence for a change, worded by its kind and, for a setting, whether it resets. A
@@ -216,12 +248,11 @@ function worktreeChangeDetail(summary: WorktreeChangeSummary): ReactElement {
  * malformed field (`agentChangesApi.ts`'s `parseChange` already dropped it), falls back to no
  * extra line rather than throwing. Null when none of the four parsed. */
 function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
-  const when = summary.schedule ? scheduleText(summary.schedule) : null;
-  const { profile, workspace, cards_seat, prompt } = summary;
-  if (when === null && !profile && !workspace && !cards_seat && prompt === undefined) return null;
+  const { schedule, profile, workspace, cards_seat, prompt } = summary;
+  if (!schedule && !profile && !workspace && !cards_seat && prompt === undefined) return null;
   return (
     <div className="agent-changes-detail">
-      {when !== null ? <p>{tf("shell.agent_changes.schedule", { when })}</p> : null}
+      {schedule ? <ScheduleLines schedule={schedule} /> : null}
       {profile ? (
         <p>{tf("shell.agent_changes.profile", { name: visibleLine(profile.name) })}</p>
       ) : null}
@@ -241,7 +272,7 @@ function routineDetail(summary: RoutineEnableSummary): ReactElement | null {
 function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
   return (
     <div className="agent-changes-detail">
-      <p>{tf("shell.agent_changes.schedule", { when: scheduleText(summary.schedule) })}</p>
+      <ScheduleLines schedule={summary.schedule} />
       <p>{tf("shell.agent_changes.profile", { name: visibleLine(summary.profile.name) })}</p>
       <p>{tf("shell.agent_changes.workspace", { name: visibleLine(summary.workspace.name) })}</p>
       {summary.runs_as_bot ? <p>{t("shell.agent_changes.runs_as_bot")}</p> : null}
@@ -253,14 +284,53 @@ function noticeDetail(summary: RoutineAddedNotice["summary"]): ReactElement {
   );
 }
 
-function failureText(error: unknown): string {
+/** The server's own refusal, with its words; false when no answer, or none we can read, came. */
+function refused(error: unknown): error is AgentChangesApiError {
+  return error instanceof AgentChangesApiError && !!error.message && error.message !== error.code;
+}
+
+function failureText(
+  error: unknown,
+  fallback:
+    | "shell.agent_changes.failed"
+    | "shell.agent_changes.unread" = "shell.agent_changes.failed",
+): string {
   if (error instanceof RoutinesApiError) {
     const key = `routines.error.${error.code}`;
     if (Object.hasOwn(en, key)) return t(key as Key);
   }
-  if (error instanceof AgentChangesApiError && error.message && error.message !== error.code)
-    return error.message;
-  return t("shell.agent_changes.failed");
+  return refused(error) ? error.message : t(fallback);
+}
+
+/** What is left of a change that ended without being applied: its sentence, why, and Dismiss. */
+function EndedCard({
+  label,
+  message,
+  notApplied,
+  busy = false,
+  onDismiss,
+}: {
+  label: string;
+  message: string;
+  notApplied: boolean;
+  busy?: boolean;
+  onDismiss: () => void;
+}): ReactElement {
+  const words = t("shell.agent_changes.not_applied");
+  return (
+    <div className="readiness-banner agent-changes-card" tabIndex={-1}>
+      <span>{label}</span>
+      {notApplied && message !== words ? <p>{words}</p> : null}
+      <p role="alert">{message}</p>
+      <button type="button" className="btn alt sm" disabled={busy} onClick={onDismiss}>
+        {t("shell.agent_changes.dismiss")}
+      </button>
+    </div>
+  );
+}
+
+function without(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  return new Set([...ids].filter((other) => other !== id));
 }
 
 interface CardFailure {
@@ -293,10 +363,15 @@ function scheduleValue(value: unknown): string | null {
     !(timezone === null || typeof timezone === "string")
   )
     return null;
-  const lines = [scheduleText({ kind, times, days, timezone })];
-  if (typeof start_date === "string") lines.push(tf("shell.agent_changes.starts", { start_date }));
-  if (typeof end_date === "string") lines.push(tf("shell.agent_changes.ends", { end_date }));
-  return lines.join("\n");
+  const schedule: ScheduleSummary = {
+    kind,
+    times,
+    days,
+    timezone,
+    ...(typeof start_date === "string" ? { start_date } : {}),
+    ...(typeof end_date === "string" ? { end_date } : {}),
+  };
+  return [scheduleText(schedule), ...dateLines(schedule)].join("\n");
 }
 
 /** A changed value as the owner reads it: text as it is, anything structured as whole JSON. */
@@ -381,7 +456,6 @@ export function AgentChanges({
   const [changes, setChanges] = useState<readonly AgentChange[]>([]);
   const [notices, setNotices] = useState<readonly AgentNotice[]>([]);
   const [pausedIds, setPausedIds] = useState<ReadonlySet<string>>(new Set());
-  const [stoppedIds, setStoppedIds] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [listError, setListError] = useState<string | null>(null);
   const [failures, setFailures] = useState<ReadonlyMap<string, CardFailure>>(new Map());
@@ -398,15 +472,79 @@ export function AgentChanges({
   // poll tick below, so a request still in flight when the component unmounts resolves into
   // nothing rather than setting state after that.
   const abortRef = useRef<AbortController | null>(null);
+  // Reads and decisions, numbered as they happen. A read older than the last one shown, or than
+  // the last decision, still holds the card that decision took away.
+  const step = useRef(0);
+  const shown = useRef(0);
+  // Applies whose answer never came, by id with their sentence: the next read says how they stand.
+  const unanswered = useRef(new Map<string, string>());
+  // Rejects, dismisses and removes whose answer never came: a card gone from the next read was
+  // answered after all.
+  const unansweredEnds = useRef(new Set<string>());
+  // The `seq` of the last read that listed a change as under way. A finished apply raises `seq`, and
+  // a restarted server starts it again from 0, so a higher one with the change gone means applied.
+  const workingAt = useRef(new Map<string, number>());
+  const pausedRef = useRef(pausedIds);
+  pausedRef.current = pausedIds;
+  const routinesRef = useRef(routinesApi);
+  routinesRef.current = routinesApi;
+  const region = useRef<HTMLElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  // The card that holds the keyboard focus while its button works, and its place among the cards.
+  const leaving = useRef<{ card: Element; index: number } | null>(null);
+
+  // "Paused" goes once the owner turned the routine on again elsewhere.
+  const recheckPaused = useCallback(async (notice: AgentNotice, signal?: AbortSignal) => {
+    const routineId = routineOf(notice);
+    if (routineId === undefined || !pausedRef.current.has(notice.change_id)) return;
+    const routine = await routinesRef.current?.get(routineId).catch(() => null);
+    if (signal?.aborted || routine?.state !== "enabled") return;
+    setPausedIds((current) => without(current, notice.change_id));
+  }, []);
+
+  const settle = useCallback(
+    (listed: readonly AgentChange[], seq: number, made: readonly AgentNotice[] = []) => {
+      for (const change of listed)
+        if (change.state === "applying") workingAt.current.set(change.change_id, seq);
+      for (const [id, label] of unanswered.current) {
+        const change = listed.find((item) => item.change_id === id);
+        if (change?.state === "applying") continue;
+        unanswered.current.delete(id);
+        setPending((current) => without(current, id));
+        const applied = !change && seq > (workingAt.current.get(id) ?? Number.POSITIVE_INFINITY);
+        if (applied || change?.state === "failed") continue;
+        const message = t(
+          change ? "shell.agent_changes.still_waiting" : "shell.agent_changes.unknown",
+        );
+        setFailures((current) => new Map(current).set(id, { label, message, apply: false }));
+      }
+      // The listed result replaces the one this window got as its own answer.
+      const told = new Set(listed.filter((item) => item.state).map((item) => item.change_id));
+      for (const id of unansweredEnds.current)
+        if (![...listed, ...made].some((item) => item.change_id === id)) told.add(id);
+      unansweredEnds.current.clear();
+      setFailures((current) =>
+        [...current.keys()].some((id) => told.has(id))
+          ? new Map([...current].filter(([id]) => !told.has(id)))
+          : current,
+      );
+    },
+    [],
+  );
 
   const list = useCallback(
     async (signal?: AbortSignal) => {
+      const read = ++step.current;
       try {
         const result = await api.list(signal);
-        if (signal?.aborted) return;
+        if (signal?.aborted || read < shown.current) return;
+        shown.current = read;
         setChanges(result.changes);
         // An older server (or a test double) sends no notices.
-        setNotices(result.notices ?? []);
+        const made = result.notices ?? [];
+        settle(result.changes, result.seq, made);
+        setNotices(made);
+        for (const notice of made) void recheckPaused(notice, signal);
         setListError(null);
         if (lastSeq.current !== null && lastSeq.current !== result.seq) {
           onChangedRef.current();
@@ -414,19 +552,31 @@ export function AgentChanges({
         }
         lastSeq.current = result.seq;
       } catch (err) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || read < shown.current) return;
         if (err instanceof AgentChangesApiError && err.code === "not_found") {
           setStopped(true);
           setChanges([]);
+          settle([], 0);
           setNotices([]);
           setListError(null);
           return;
         }
-        setListError(failureText(err));
+        setListError(failureText(err, "shell.agent_changes.unread"));
       }
     },
-    [api],
+    [api, recheckPaused, settle],
   );
+
+  // A card that leaves takes the focused button with it: the next card gets the focus, or with
+  // none left the status line, unless the user has moved on.
+  useLayoutEffect(() => {
+    const left = leaving.current;
+    if (!left || left.card.isConnected) return;
+    leaving.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const cards = region.current?.querySelectorAll<HTMLElement>(".agent-changes-card") ?? [];
+    (cards[Math.min(left.index, cards.length - 1)] ?? status.current)?.focus();
+  });
 
   // Mount: one read regardless of visibility, on the controller every later poll tick reuses.
   useEffect(() => {
@@ -464,10 +614,14 @@ export function AgentChanges({
   async function onCard(
     card: AgentChange | AgentNotice,
     run: () => Promise<void>,
-    apply = false,
+    decision: "apply" | "reject" | "dismiss" | null = null,
   ): Promise<void> {
+    const apply = decision === "apply";
     const id = card.change_id;
     clearFailure(id);
+    const focused = document.activeElement?.closest(".agent-changes-card");
+    const cards = [...(region.current?.querySelectorAll(".agent-changes-card") ?? [])];
+    leaving.current = focused ? { card: focused, index: cards.indexOf(focused) } : null;
     setPending((current) => new Set(current).add(id));
     try {
       await run();
@@ -476,18 +630,26 @@ export function AgentChanges({
         card.kind === "routine_added" || card.kind === "bot_added" || card.kind === "managed"
           ? noticeText(card, titleOf)
           : changeText(card, titleOf);
+      if (apply && !refused(err)) {
+        // The server may still be at work. Only a read that starts from here on can tell.
+        unanswered.current.set(id, label);
+        shown.current = ++step.current;
+        if (abortRef.current) void list(abortRef.current.signal);
+        return;
+      }
       const message = failureText(err);
       // Another window may have successfully applied the change already.
       const decided = err instanceof AgentChangesApiError && err.code === "not_pending";
       setFailures((current) =>
         new Map(current).set(id, { label, message, apply: apply && !decided }),
       );
+      if (decision !== null && !refused(err)) {
+        unansweredEnds.current.add(id);
+        shown.current = ++step.current;
+        if (abortRef.current) void list(abortRef.current.signal);
+      }
     } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(id);
-        return next;
-      });
+      if (!unanswered.current.has(id)) setPending((current) => without(current, id));
     }
   }
 
@@ -498,18 +660,26 @@ export function AgentChanges({
         const { state } = await api.decide(change.change_id, decision);
         if (state !== (decision === "apply" ? "applied" : "rejected"))
           throw new AgentChangesApiError("failed", t("shell.agent_changes.not_applied"));
+        shown.current = ++step.current;
         setChanges((current) => current.filter((item) => item.change_id !== change.change_id));
         if (decision === "apply") {
           onChangedRef.current();
           onRoutinesChangedRef.current?.();
         }
       },
-      decision === "apply",
+      decision,
     );
+  }
+
+  async function dismissFailed(change: AgentChange): Promise<void> {
+    await api.decide(change.change_id, "dismiss");
+    shown.current = ++step.current;
+    setChanges((current) => current.filter((item) => item.change_id !== change.change_id));
   }
 
   async function dismiss(notice: AgentNotice): Promise<void> {
     await api.decide(notice.change_id, "dismiss");
+    shown.current = ++step.current;
     setNotices((current) => current.filter((item) => item.change_id !== notice.change_id));
   }
 
@@ -519,7 +689,13 @@ export function AgentChanges({
   // already sent, and a retry sends it again (idempotent).
   async function pause(notice: AgentNotice, routineId: string): Promise<void> {
     await api.decide(notice.change_id, "stop");
-    setStoppedIds((current) => new Set(current).add(notice.change_id));
+    // Shown until the next read, which says whether the stop still holds.
+    shown.current = ++step.current;
+    setNotices((current) =>
+      current.map((item) =>
+        item.change_id === notice.change_id ? { ...item, stopped: true } : item,
+      ),
+    );
     if (!routinesApi) return;
     const routine = await routinesApi.get(routineId);
     if (routine.state === "enabled") {
@@ -549,12 +725,13 @@ export function AgentChanges({
   // screen readers skip text in a live region inserted along with it. Each card reads sentence,
   // values, then Apply and Reject, so the keyboard and a screen reader reach the values before the
   // buttons that decide them.
+  const undecided = changes.filter((change) => !change.state).length;
   const waitingChanges =
-    changes.length === 0
+    undecided === 0
       ? ""
-      : changes.length === 1
+      : undecided === 1
         ? t("shell.agent_changes.waiting_one")
-        : tf("shell.agent_changes.waiting_other", { count: changes.length });
+        : tf("shell.agent_changes.waiting_other", { count: undecided });
   const kind = notices.every((notice) => notice.kind === "routine_added") ? "added" : "made";
   const madeChanges =
     notices.length === 0
@@ -566,16 +743,32 @@ export function AgentChanges({
   const listed = new Set([...changes, ...notices].map((item) => item.change_id));
   return (
     <>
-      <p className="sr-only" role="status">
+      <p ref={status} className="sr-only" role="status" tabIndex={-1}>
         {waiting}
       </p>
       {listed.size === 0 && failures.size === 0 ? null : (
-        <section aria-label={t("shell.agent_changes.region")}>
+        <section ref={region} aria-label={t("shell.agent_changes.region")}>
           {changes.map((change) => {
-            const busy = pending.has(change.change_id);
+            const busy = pending.has(change.change_id) || change.state === "applying";
             const failure = failures.get(change.change_id);
+            // Its own key: the working card then counts as gone, and the focus moves to this one.
+            if (change.state === "failed")
+              return (
+                <EndedCard
+                  key={`${change.change_id}-ended`}
+                  label={changeText(change, titleOf)}
+                  message={failure?.message || change.error || t("shell.agent_changes.not_applied")}
+                  notApplied
+                  busy={busy}
+                  onDismiss={() => void onCard(change, () => dismissFailed(change), "dismiss")}
+                />
+              );
             return (
-              <div key={change.change_id} className="readiness-banner agent-changes-card">
+              <div
+                key={change.change_id}
+                className="readiness-banner agent-changes-card"
+                tabIndex={-1}
+              >
                 <span>{changeText(change, titleOf)}</span>
                 {change.kind === "manage"
                   ? manageDetail(change.summary)
@@ -587,6 +780,7 @@ export function AgentChanges({
                         ? routineDetail(change.summary)
                         : settingDetail(change.summary)}
                 {failure ? <p role="alert">{failure.message}</p> : null}
+                {busy ? <Loading>{t("shell.agent_changes.working")}</Loading> : null}
                 <div className="chat-only-banner-actions">
                   <button
                     type="button"
@@ -612,10 +806,14 @@ export function AgentChanges({
             const busy = pending.has(notice.change_id);
             const failure = failures.get(notice.change_id);
             const paused = pausedIds.has(notice.change_id);
-            const stopped = notice.stopped || stoppedIds.has(notice.change_id);
+            const { stopped } = notice;
             const routineId = routineOf(notice);
             return (
-              <div key={notice.change_id} className="readiness-banner agent-changes-card">
+              <div
+                key={notice.change_id}
+                className="readiness-banner agent-changes-card"
+                tabIndex={-1}
+              >
                 <span>{noticeText(notice, titleOf)}</span>
                 {notice.kind === "routine_added" ? (
                   noticeDetail(notice.summary)
@@ -649,7 +847,9 @@ export function AgentChanges({
                       type="button"
                       className="btn alt sm"
                       disabled={busy}
-                      onClick={() => void onCard(notice, () => remove(notice, routinesApi))}
+                      onClick={() =>
+                        void onCard(notice, () => remove(notice, routinesApi), "dismiss")
+                      }
                     >
                       {t("shell.agent_changes.remove")}
                     </button>
@@ -658,7 +858,7 @@ export function AgentChanges({
                     type="button"
                     className="btn alt sm"
                     disabled={busy}
-                    onClick={() => void onCard(notice, () => dismiss(notice))}
+                    onClick={() => void onCard(notice, () => dismiss(notice), "dismiss")}
                   >
                     {t("shell.agent_changes.dismiss")}
                   </button>
@@ -668,16 +868,13 @@ export function AgentChanges({
           })}
           {[...failures].map(([id, failure]) =>
             listed.has(id) ? null : (
-              <div key={id} className="readiness-banner agent-changes-card">
-                <span>{failure.label}</span>
-                {failure.apply && failure.message !== t("shell.agent_changes.not_applied") ? (
-                  <p>{t("shell.agent_changes.not_applied")}</p>
-                ) : null}
-                <p role="alert">{failure.message}</p>
-                <button type="button" className="btn alt sm" onClick={() => clearFailure(id)}>
-                  {t("shell.agent_changes.dismiss")}
-                </button>
-              </div>
+              <EndedCard
+                key={id}
+                label={failure.label}
+                message={failure.message}
+                notApplied={failure.apply}
+                onDismiss={() => clearFailure(id)}
+              />
             ),
           )}
           {listError !== null ? <p role="alert">{listError}</p> : null}

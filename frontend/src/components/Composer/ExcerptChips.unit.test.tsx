@@ -261,7 +261,9 @@ test.each(["removal", "unmount"])(
     expect(onRefresh).not.toHaveBeenCalled();
     if (change === "removal") {
       expect(screen.getAllByText(/To be sent to Claude/)).toHaveLength(1);
-      expect(screen.queryByText("Could not check this excerpt.")).toBeNull();
+      expect(
+        screen.queryByText("Could not check this excerpt. Refresh or remove it before sending."),
+      ).toBeNull();
     }
   },
 );
@@ -288,7 +290,20 @@ test("a note that cannot be read is missing; any other failure is unknown", asyn
   await calls[0]?.settle(new Error("not_found"));
   expect(screen.getByText("This note cannot be read. Remove the excerpt.")).toBeTruthy();
   await calls[1]?.settle(new Error("overloaded"));
-  expect(screen.getByText("Could not check this excerpt.")).toBeTruthy();
+  expect(
+    screen.getByText("Could not check this excerpt. Refresh or remove it before sending."),
+  ).toBeTruthy();
+  // Only the chip that was not checked offers another read.
+  expect(screen.getAllByRole("button", { name: "Refresh" })).toHaveLength(1);
+});
+
+test("a note cut above the excerpt's lines is not called unreadable", async () => {
+  const { api, calls } = manualApi();
+  mount([part(1)], api);
+  await calls[0]?.settle(new Error("invalid_range"));
+  expect(
+    screen.getByText("The note is shorter now and these lines are gone. Remove the excerpt."),
+  ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
 });
 
@@ -455,4 +470,22 @@ test("excerpt actions preserve a Japanese ref without displaying quoted content"
   fireEvent.click(remove);
   expect(onRemove).toHaveBeenCalledTimes(1);
   expect(onRemove).toHaveBeenCalledWith(0);
+});
+
+test.each([
+  {
+    name: "the same text makes the chip fresh",
+    sha: "a".repeat(64),
+    after: /To be sent to Claude/,
+  },
+  { name: "a changed note still asks for Refresh", sha: "b".repeat(64), after: /has changed/ },
+])("an excerpt that could not be checked is read again: $name", async ({ sha, after }) => {
+  const { api, calls } = manualApi();
+  const target = part(1);
+  const { onRefresh } = mount([target], api);
+  await calls[0]?.settle(new Error("overloaded"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await calls[1]?.settle(answer(target, 100, sha));
+  expect(screen.getByText(after)).toBeTruthy();
+  expect(onRefresh).not.toHaveBeenCalled();
 });

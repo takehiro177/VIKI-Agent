@@ -244,7 +244,7 @@ def code_routes(
         ),
         Route(
             f"{base}/diff",
-            handler(b"path", required=True, call=lambda id_, ref: diff(git, files, id_, ref)),
+            handler(b"path", required=True, call=lambda id_, ref: diff(git, id_, ref)),
             methods=["GET"],
         ),
     ]

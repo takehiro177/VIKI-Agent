@@ -123,7 +123,7 @@ def test_eof_without_h1_has_exact_value_correlation(text, state):
     [
         "```lang\n# Hidden\n```\n# Visible",
         "  ~~~~opaque\n# Hidden\n   ~~~~~ \t\n# Visible",
-        "```opaque`info\n# Hidden\n```\n# Visible",
+        "~~~opaque`info\n# Hidden\n~~~\n# Visible",
         "````\n# Hidden\n```\n# Still hidden\n````\n# Visible",
         "~~~\n# Hidden\n```\n# Still hidden\n~~~\n# Visible",
         "```\n# Hidden\n```tail\n# Still hidden\n```\n# Visible",
@@ -133,6 +133,10 @@ def test_eof_without_h1_has_exact_value_correlation(text, state):
 def test_fence_contents_and_unqualified_closers_never_become_labels(text):
     result = project(text)
     assert (result.heading_state, result.display_title) == ("ready", "Visible")
+
+
+def test_backticks_with_another_backtick_after_them_open_no_fence():
+    assert project("```code` text\n# Visible").display_title == "Visible"
 
 
 @pytest.mark.parametrize("fence", ["```", "~~~"])
@@ -167,3 +171,8 @@ def test_final_eof_line_and_byte_line_caps_have_honest_heading_coverage():
 def test_invalid_encoding_cannot_supply_a_heading_or_hide_after_one(source):
     with pytest.raises(UnicodeDecodeError):
         extract_display(source, complete=True)
+
+
+def test_a_code_span_of_three_backticks_opens_no_fence():
+    result = project("```npm test``` is the check.\n\n# Title\n")
+    assert result.display_title == "Title" and result.heading_state == "ready"

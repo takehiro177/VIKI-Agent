@@ -819,6 +819,17 @@ test("resize and restore publish nominal preference; collapse, reflow and rollba
   );
 });
 
+test("a width saved in another window leaves a collapsed rail closed", () => {
+  withSizedShell({ railWidths: { left: 300, right: null } }, (view, resize) => {
+    resize(1440);
+    fireEvent.keyDown(rail("left"), { key: "Enter" });
+    view.rerender(<Shell {...railSlots} railWidths={{ left: 360, right: null }} />);
+    expect(rail("left").getAttribute("aria-valuenow")).toBe("0");
+    fireEvent.keyDown(rail("left"), { key: "Enter" });
+    expect(rail("left").getAttribute("aria-valuenow")).toBe("360");
+  });
+});
+
 test.each([
   [80, 340],
   [100, 320],

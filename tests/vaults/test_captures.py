@@ -23,6 +23,7 @@ from viki_agent.vaults import captures
 from viki_agent.vaults.captures import (
     MAX_CAPTURE_BYTES,
     MAX_CAPTURES,
+    MAX_PROJECTS,
     MAX_READ_BYTES,
     PREVIEW_CHARS,
     CaptureError,
@@ -156,6 +157,20 @@ def test_captures_are_ordered_by_ref_and_previews_strip_frontmatter(harness: Har
     assert listing.partial is False and listing.omitted == 0
 
 
+def test_a_captured_line_below_a_block_list_a_blank_line_or_a_comment_counts(
+    harness: Harness,
+) -> None:
+    harness.note(
+        "00-inbox/tags-first.md",
+        "---\ntags:\n  - idea\n- https://a.example\n- https://b.example\n\n# when\n"
+        "captured: 2026-10-09T08:00:00Z\n---\nbody\n",
+    )
+
+    [capture] = harness.service.list(harness.wid).captures
+
+    assert capture.captured == "2026-10-09T08:00:00Z"
+
+
 def test_a_long_preview_is_cut_at_the_character_limit(harness: Harness) -> None:
     long_body = "x" * (PREVIEW_CHARS + 50)
     harness.note("00-inbox/long.md", BASE_FRONTMATTER + long_body)
@@ -189,6 +204,14 @@ def test_captured_value_accepts_only_one_to_sixty_four_characters() -> None:
     assert _captured_value({"captured": ""}) is None
     assert _captured_value({"captured": "x" * 65}) is None
     assert _captured_value({}) is None
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_captured_value_is_shown_without_its_yaml_quotes(quote: str) -> None:
+    quoted = f"{quote}2026-12-25 09:00{quote}"
+    assert _captured_value({"captured": quoted}) == "2026-12-25 09:00"
+    assert _captured_value({"captured": quote * 2}) is None
+    assert _captured_value({"captured": quote}) == quote
 
 
 def test_modified_stamp_clamps_past_year_9999_and_before_year_1() -> None:
@@ -267,6 +290,19 @@ def test_projects_are_unique_slugs_at_least_three_parts_deep(harness: Harness) -
     listing = harness.service.list(harness.wid)
 
     assert listing.projects == ("alpha", "beta")
+
+
+def test_projects_past_the_limit_are_counted_and_no_file_counts_as_unread(
+    harness: Harness,
+) -> None:
+    for index in range(MAX_PROJECTS):
+        harness.note(f"10-projects/p{index:03}/tasks.md", "tasks\n")
+    listing = harness.service.list(harness.wid)
+    assert (len(listing.projects), listing.omitted_projects) == (MAX_PROJECTS, 0)
+    harness.note("10-projects/zz/tasks.md", "tasks\n")
+    listing = harness.service.list(harness.wid)
+    assert (len(listing.projects), listing.omitted_projects) == (MAX_PROJECTS, 1)
+    assert listing.partial is False
 
 
 def test_a_hundred_and_one_captures_lists_a_hundred(harness: Harness) -> None:

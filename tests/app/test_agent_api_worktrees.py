@@ -348,6 +348,7 @@ def test_new_refuses_a_low_disk_with_the_folders_made_and_no_tree(
         ("invalid_name", 400),
         ("invalid_branch", 400),
         ("invalid_purpose", 400),
+        ("invalid_base", 400),
         ("ref_not_found", 404),
         ("name_taken", 409),
         ("branch_exists", 409),
@@ -611,6 +612,13 @@ def test_done_on_a_tree_that_is_not_ready_is_refused_not_held(tmp_path: Path, st
     assert fake.calls == [] and rig.held() == [] and rig.journal() == []
 
 
+def test_done_on_an_adopted_tree_is_refused_not_held(tmp_path: Path) -> None:
+    theirs = tree("theirs", ident(), origin="adopted")
+    rig, fake, _workspace_id, _work = trusted_rig(tmp_path, Trees([theirs]))
+    assert code(post(rig, f"worktrees/{theirs.worktree_id}/done")) == (409, "adopted")
+    assert fake.calls == [] and rig.held() == [] and rig.journal() == []
+
+
 def test_a_second_done_of_a_finished_tree_is_refused(tmp_path: Path) -> None:
     mine = tree("mine", ident(), owner=SESSION)
     rig, fake, _workspace_id, _work = trusted_rig(tmp_path, Trees([mine]))
@@ -771,6 +779,7 @@ def test_restore_of_an_unknown_tree_is_a_404(tmp_path: Path) -> None:
     ("raised", "status"),
     [
         ("no_archive", 409),
+        ("home_changed", 409),
         ("branch_moved", 409),
         ("branch_in_use", 409),
         ("worktree_limit", 409),
@@ -791,6 +800,20 @@ def test_restore_keeps_each_service_refusal_its_status_and_fixed_message(
     assert code(response) == (status, raised)
     assert response.json()["error"]["message"] == agent_api._TREE_MESSAGES[raised]
     assert rig.journal() == []
+
+
+def test_a_restore_names_the_branch_in_its_way(tmp_path: Path) -> None:
+    rig, fake, workspace_id, _work = trusted_rig(tmp_path)
+    gone = tree("gone", workspace_id, owner=SESSION, state="removed")
+    fake.rows = [gone]
+    fake.failing["restore"] = WorktreeError("branch_exists")
+    response = post(rig, f"worktrees/{gone.worktree_id}/restore")
+    assert code(response) == (409, "branch_exists")
+    assert "Rename or delete that branch" in response.json()["error"]["message"]
+
+
+def test_a_kept_tree_with_a_vault_inside_says_to_move_it_out() -> None:
+    assert "Move that folder out" in agent_api._TREE_MESSAGES["protected_inside"]
 
 
 def test_each_change_is_a_post_of_its_own_shape_only(tmp_path: Path) -> None:

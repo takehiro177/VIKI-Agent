@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import posixpath
 import re
 import time
 import zipfile
@@ -20,15 +21,17 @@ _MAX_PDF_TOKENS = 400_000
 _XML_CHUNK = 64 * 1024
 _PARSE_SECONDS = 5
 _CHECK_INTERVAL = 4096
-_SLIDE = re.compile(r"ppt/slides/slide([1-9][0-9]{0,5})\.xml")
+# Word's older copy of a text box, and the place a tracked move took text from.
+_REPEATED = frozenset({"Fallback", "moveFrom"})
 
 
 class _Budget:
-    """Count XML events or PDF tokens across every part of one document."""
+    """Count XML events and elements or PDF tokens across every part of one document."""
 
     def __init__(self) -> None:
         self.deadline = time.monotonic() + _PARSE_SECONDS
         self.count = 0
+        self.elements = 0
 
     def advance(self) -> None:
         self.count += 1
@@ -40,33 +43,63 @@ class _Budget:
             raise ValueError
 
 
-def _xml_events(xml: bytes) -> Iterator[tuple[str, ElementTree.Element]]:
+def _xml_events(xml: bytes, budget: _Budget) -> Iterator[tuple[str, ElementTree.Element]]:
+    """One part's elements as they open and close, within the document's limits."""
     parser = ElementTree.XMLPullParser(events=("start", "end"))
+    depth = 0
     for offset in range(0, len(xml), _XML_CHUNK):
         parser.feed(xml[offset : offset + _XML_CHUNK])
         # Only start and end events are enabled, so every event has an element.
-        yield from cast(Iterator[tuple[str, ElementTree.Element]], parser.read_events())
+        for event, node in cast(Iterator[tuple[str, ElementTree.Element]], parser.read_events()):
+            budget.advance()
+            if event == "start":
+                depth += 1
+                budget.elements += 1
+                if depth > _MAX_DEPTH or budget.elements > _MAX_ELEMENTS:
+                    raise ValueError
+            else:
+                depth -= 1
+            yield event, node
     parser.close()
+
+
+def _main_part(links: bytes, budget: _Budget) -> list[str]:
+    """The document part the package names, which need not be `word/document.xml`."""
+    return [
+        posixpath.normpath(posixpath.join("/", node.get("Target", ""))).lstrip("/")
+        for event, node in _xml_events(links, budget)
+        if event == "start" and node.get("Type", "").endswith("/officeDocument")
+    ][:1]
+
+
+def _slides(deck: bytes, links: bytes, budget: _Budget) -> list[str]:
+    """The slide parts in the deck's own order, which their file numbers need not follow."""
+    targets = {
+        node.get("Id"): node.get("Target", "")
+        for event, node in _xml_events(links, budget)
+        if event == "start"
+    }
+    parts: list[str] = []
+    for event, node in _xml_events(deck, budget):
+        if event == "start" and node.tag.rsplit("}", 1)[-1] == "sldId":
+            # The relationship id is `r:id`; a plain `id` is the slide's number.
+            for name, value in node.items():
+                if name.endswith("}id"):
+                    path = posixpath.normpath(posixpath.join("/ppt", targets[value]))
+                    parts.append(path.lstrip("/"))
+    return parts
 
 
 def _office(data: bytes, suffix: str) -> str:
     budget = _Budget()
-    elements = 0
     paragraphs: list[str] = []
     room = _MAX_EXPANDED
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if len(archive.infolist()) > 2048:
             raise ValueError
-        if suffix == ".docx":
-            parts = ["word/document.xml"]
-        else:
-            slides = [
-                (int(match[1]), name)
-                for name in archive.namelist()
-                if (match := _SLIDE.fullmatch(name))
-            ]
-            parts = [name for _, name in sorted(slides)]
-        for name in parts:
+
+        def part(name: str) -> bytes:
+            nonlocal room
             info = archive.getinfo(name)
             if (
                 info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
@@ -78,26 +111,46 @@ def _office(data: bytes, suffix: str) -> str:
             room -= len(xml)
             if b"<!" in xml or b"\x00" in xml:
                 raise ValueError
+            return xml
+
+        if suffix == ".docx":
+            parts = ["word/document.xml"]
+            if "_rels/.rels" in archive.namelist():
+                parts = _main_part(part("_rels/.rels"), budget) or parts
+        else:
+            deck, links = part("ppt/presentation.xml"), part("ppt/_rels/presentation.xml.rels")
+            parts = _slides(deck, links, budget)
+        for name in parts:
+            xml = part(name)
             # Read text runs only. Document properties, notes, relationship targets and
             # deleted text are not part of this preview.
             lines: list[str] = []
             runs: list[str] = []
+            repeated = 0
             stack: list[tuple[ElementTree.Element, str]] = []
-            for event, node in _xml_events(xml):
-                budget.advance()
+            for event, node in _xml_events(xml, budget):
                 if event == "start":
-                    elements += 1
-                    if elements > _MAX_ELEMENTS or len(stack) >= _MAX_DEPTH:
-                        raise ValueError
-                    stack.append((node, node.tag.rsplit("}", 1)[-1]))
+                    tag = node.tag.rsplit("}", 1)[-1]
+                    repeated += tag in _REPEATED
+                    stack.append((node, tag))
                     continue
                 _, tag = stack.pop()
                 if stack:
                     stack[-1][0].remove(node)
-                if tag == "t" and node.text:
+                if tag in _REPEATED:
+                    repeated -= 1
+                elif repeated:
+                    pass
+                elif tag == "t" and node.text:
                     runs.append(node.text)
-                elif tag == "br":
+                elif tag in ("br", "cr"):
                     runs.append("\n")
+                elif tag == "noBreakHyphen":
+                    runs.append("-")
+                # Word: a character of a symbol font, such as one for "at least". In a slide the
+                # same name stands in a run's properties and only names a font.
+                elif tag == "sym" and stack and stack[-1][1] == "r":
+                    runs.append("\ufffd")
                 elif tag == "tab" and stack and stack[-1][1] == "r":
                     runs.append("\t")
                 elif tag == "p" and runs:
@@ -111,9 +164,24 @@ def _office(data: bytes, suffix: str) -> str:
 
 
 # Text objects in plain or Flate-compressed PDF streams. This is an excerpt,
-# not a renderer. Skip images and refuse encrypted documents and custom glyph codes.
+# not a renderer. Skip images and font programs. Refuse encrypted documents and custom glyph
+# codes: a composite (Type0) font's strings number its glyphs, so they would read as nonsense,
+# and leaving only them out would hide the gap.
+_NOT_CONTENT = re.compile(
+    rb"/Subtype\s*/(?:Image|Type1C|CIDFontType0C|OpenType)(?![A-Za-z0-9])|/Length1(?![0-9])"
+)
+# The third form is a word gap: between two strings of a `TJ` array, LaTeX and others write a
+# number of thousandths of the font size to move on by. A kern inside a word is a small one.
+# A string's own parentheses may stand unescaped where they balance; two levels are read.
+_PLAIN = rb"\\.|[^()\\]"
+_NESTED = rb"\((?:" + _PLAIN + rb"|\((?:" + _PLAIN + rb")*+\))*+\)"
+# A stream begins with this word right after its dictionary; a link or a title may hold it too.
+_STREAM = re.compile(rb">>\s*stream(?=\r?\n)")
 _OPERAND = re.compile(
-    rb"\((?:\\.|[^()\\])*+\)|<[0-9a-fA-F\s]++>|(?<![A-Za-z])(?:BT|ET|Tj|TJ|Td|TD|Tm|T\*)(?![A-Za-z])",
+    rb"\((?:" + _PLAIN + rb"|" + _NESTED + rb")*+\)"
+    rb"|<[0-9a-fA-F\s]++>"
+    rb"|(?<=[)>\s])-(?:[2-9][0-9]{2}|[1-9][0-9]{3,})(?:\.[0-9]*)?(?=\s*+[(<])"
+    rb"|(?<![A-Za-z])(?:BT|ET|Tj|TJ|Td|TD|Tm|T\*)(?![A-Za-z])",
     re.DOTALL,
 )
 _ESCAPE = re.compile(rb"\\([0-7]{1,3}|\r\n|.)", re.DOTALL)
@@ -145,6 +213,9 @@ def _pdf_lines(stream: bytes, budget: _Budget) -> list[str]:
                 runs.clear()
         elif active and value == b"ET":
             active = False
+        elif active and value.startswith(b"-"):
+            if runs and not runs[-1].endswith(" "):
+                runs.append(" ")
         elif active and value.startswith((b"(", b"<")):
             raw = (
                 _ESCAPE.sub(_unescape, value[1:-1])
@@ -160,23 +231,30 @@ def _pdf_lines(stream: bytes, budget: _Budget) -> list[str]:
 
 def _pdf(data: bytes) -> str:
     budget = _Budget()
-    if not data.startswith(b"%PDF-") or b"/Encrypt" in data or b"%%EOF" not in data[-1024:]:
+    if (
+        not data.startswith(b"%PDF-")
+        or b"/Encrypt" in data
+        or b"/Type0" in data
+        or b"%%EOF" not in data[-1024:]
+    ):
         raise ValueError
     room = _MAX_EXPANDED
     lines: list[str] = []
     offset = 0
     for _ in range(2048):
-        start = data.find(b"stream", offset)
-        if start < 0:
+        opener = _STREAM.search(data, offset)
+        if opener is None:
             return "\n".join(lines)
-        header = data[max(offset, start - 2048) : start]
-        offset = start + 6
+        start = opener.start()
+        # The stream's own dictionary: the objects before it are not about it.
+        header = data[max(offset, start - 2048) : start].rpartition(b"obj")[2]
+        offset = opener.end()
         end = data.find(b"endstream", offset)
         if end < 0:
             raise ValueError
         body = data[offset:end].lstrip(b"\r\n")
         offset = end + 9
-        if b"/Image" in header or b"/FontFile" in header:
+        if _NOT_CONTENT.search(header):
             continue
         if b"/Filter" in header:
             if b"/FlateDecode" not in header:
@@ -187,6 +265,8 @@ def _pdf(data: bytes) -> str:
                 raise ValueError
         room -= len(body)
         if room < 0:
+            raise ValueError
+        if b"/ObjStm" in header and b"/Type0" in body:
             raise ValueError
         if b"BT" in body:
             lines.extend(_pdf_lines(body, budget))

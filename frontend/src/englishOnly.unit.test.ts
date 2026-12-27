@@ -139,6 +139,19 @@ describe("frontend English-only guard", () => {
   });
 });
 
+describe("dates and numbers are written in English", () => {
+  // A call that names no language follows the computer's, and prints it inside an English page.
+  const UNNAMED =
+    /(?:\.toLocale(?:Date|Time)?String|\bIntl\.(?:DateTimeFormat|NumberFormat))\((?!\s*"en-US")/;
+  /** Reads the time zone only; nothing it formats is shown. */
+  const EXEMPT = "./components/Routines/RoutineEditor.tsx";
+
+  it('names "en-US" in every production call', () => {
+    const files = Object.entries(SOURCES).filter(([file]) => file !== EXEMPT);
+    expect(files.filter(([, code]) => UNNAMED.test(code)).map(([file]) => file)).toEqual([]);
+  });
+});
+
 describe("avatar and code-folder trust copy", () => {
   it("pins the approved catalog wording", () => {
     expect(settingsCatalog.en).toMatchObject({
@@ -182,12 +195,10 @@ describe("Bot memory copy", () => {
       "metadata.unreadable",
       "metadata.unknown",
       "metadata.notRead",
-      "askChange",
-      "askChangeHint",
-      "changeRequest",
+      "requests",
+      "change",
       "openVault",
       "unavailable",
-      "noBinding",
     ] as const;
     for (const key of keys) {
       const name = `bots.memory.${key}` as keyof typeof botsCatalog.en;
@@ -202,28 +213,16 @@ describe("Bot memory copy", () => {
     expect(botsCatalog.en["bots.memory.how"]).toBe("How Bot memory works");
   });
 
-  it("states that native recall is off, main-chat drafting, and exact review or forget targets", () => {
+  it("states that native recall is off, the exact review target and how to change an old note", () => {
     const catalog = botsCatalog.en;
     expect(catalog["bots.memory.help"]).toContain("autoMemoryEnabled off");
     expect(catalog["bots.memory.help"]).toContain("autoMemoryDirectory");
-    expect(catalog["bots.memory.askChangeHint"]).toMatch(/unsent/);
     expect(catalog["bots.memory.reviewRequest"]).toContain("{ref}/");
-    expect(catalog["bots.memory.forgetRequest"]).toContain("{ref}/");
     expect(catalog["bots.memory.reviewRequest"]).toMatch(/exact source path/);
-    expect(catalog["bots.memory.forgetRequest"]).toMatch(/exact source path/);
     expect(catalog["bots.memory.reviewRequest"]).not.toMatch(/approval card|permission card/i);
-    expect(catalog["bots.memory.forgetRequest"]).not.toMatch(/approval card|permission card/i);
-    expect(botsCatalog.en["bots.memory.forgetRequest"]).toContain(
-      "confirm the listed files before changing or deleting anything.",
-    );
-    expect(botsCatalog.en["bots.memory.forgetRequest"]).toContain(
-      "Delete only the confirmed files, within this folder.",
-    );
-    expect(botsCatalog.en["bots.memory.changeRequest"].endsWith("Requested change: ")).toBe(true);
     expect(botsCatalog.en["bots.memory.openVault"]).toBe(
       "Open this Bot's vault to view its memory.",
     );
-    expect(botsCatalog.en["bots.memory.noBinding"]).toContain("started before Bot memory");
     expect(botsCatalog.en["bots.memory.help"]).toContain(
       "Bots don't keep Claude Code's auto memory",
     );
@@ -231,14 +230,10 @@ describe("Bot memory copy", () => {
       "memory records you approved, under Learning",
     );
     expect(botsCatalog.en["bots.memory.help"]).toContain("Import them on the Learning card");
-    expect(botsCatalog.en["bots.memory.askChange"]).toBe("Ask {name} to change…");
-    expect(botsCatalog.en["bots.memory.askChangeHint"]).toBe(
-      "This opens an unsent draft in the Bot’s main chat.",
-    );
     expect(botsCatalog.en["bots.memory.review"]).toBe("Ask to review");
-    expect(botsCatalog.en["bots.memory.forget"]).toBe("Ask to forget all…");
+    expect(catalog["bots.memory.change"]).toContain("Import earlier memory");
     expect(vaultCatalog.en["vault.reader.bot_memory_read_only"]).toBe(
-      "Bot memory is read-only in Vault. Ask the Bot to change it from its page.",
+      "Bot memory is read-only in Vault. Change it in your own editor.",
     );
   });
 });

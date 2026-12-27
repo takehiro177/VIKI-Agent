@@ -4,6 +4,7 @@ state-selected reads, all against real repositories in `tmp_path`."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
@@ -92,6 +93,11 @@ class Rig:
 
     def folders(self) -> list[Path]:
         return sorted(self.area.iterdir()) if self.area.exists() else []
+
+
+async def deleted(service: WorktreeService) -> None:
+    """Wait for the folders this service's answered removals renamed aside to be deleted."""
+    await asyncio.gather(*service._deleting)
 
 
 def _rig(tmp_path: Path, root: Path, *, trust: bool = True) -> Rig:
@@ -410,6 +416,55 @@ async def test_a_failed_add_keeps_a_left_folder_or_drops_the_row(
 
 
 @needs_git
+async def test_a_create_whose_checkout_failed_can_be_tried_again(tmp_path: Path) -> None:
+    root = _committed(tmp_path)
+    (root / ".gitattributes").write_text("*.bin filter=store\n", encoding="utf-8")
+    (root / "x.bin").write_text("pointer\n", encoding="utf-8")
+    _commit(root, "filtered")
+    _git(root, "config", "filter.store.clean", "cat")
+    _git(root, "config", "filter.store.smudge", "false")  # as Git LFS without its server
+    _git(root, "config", "filter.store.required", "true")
+    rig = _rig(tmp_path, root)
+
+    assert await rig.refusal() == "git_failed"
+
+    assert rig.rows() == [] and rig.folders() == []
+    assert "refs/heads/" + BRANCH not in _git(root, "for-each-ref")
+    _git(root, "config", "filter.store.smudge", "cat")
+    assert (await rig.create()).state == "ready"
+
+
+@needs_git
+@pytest.mark.parametrize("moved", [False, True])
+async def test_a_create_stopped_at_its_time_limit_leaves_nothing_but_a_branch_that_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
+) -> None:
+    """Git stopped during its checkout leaves a half-written tree, still locked."""
+    root = _committed(tmp_path)
+    rig = _rig(tmp_path, root)
+    real = rig.git.git
+
+    def stopped(where: Path, *args: str, **kwargs: Any) -> str:
+        answer = real(where, *args, **kwargs)
+        if ("worktree", "add") in zip(args, args[1:], strict=False):
+            tree = Path(args[-2])  # `... -b <branch> <path> <base>`
+            (tree / "a.txt").unlink()
+            _git(root, "worktree", "lock", "--reason=initializing", str(tree))
+            if moved:
+                _git(tree, "commit", "-q", "--allow-empty", "-m", "someone else's")
+            raise TimeoutError
+        return answer
+
+    monkeypatch.setattr(rig.git, "git", stopped)
+
+    assert await rig.refusal() == "git_failed"
+
+    assert rig.rows() == [] and rig.folders() == []
+    assert _git(root, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert ("refs/heads/" + BRANCH in _git(root, "for-each-ref")) is moved
+
+
+@needs_git
 async def test_a_repository_fsmonitor_hook_never_runs(tmp_path: Path) -> None:
     root = _committed(tmp_path)
     rig = _rig(tmp_path, root)
@@ -593,12 +648,12 @@ async def test_changed_settings_after_the_lease_wait_refuse_removal_and_keep_the
 
 
 @needs_git
-@pytest.mark.parametrize(("phase", "state"), [("lease", "removed"), ("checkout", "kept")])
+@pytest.mark.parametrize("phase", ["lease", "checkout"])
 async def test_changed_settings_refuse_restore_and_keep_the_archive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, state: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
-    """Changed under the lease, nothing is added and the row stays `removed`; changed after
-    the add, before the new tree's checkout, the tree stays `kept`; the archive stays."""
+    """Changed under the lease, nothing is added; changed after the add, before the new tree's
+    checkout, the tree is taken back. Either way the row is `removed` and the archive stays."""
     root = _committed(tmp_path)
     rig = _rig(tmp_path, root)
     worktree = await rig.create()
@@ -639,8 +694,8 @@ async def test_changed_settings_refuse_restore_and_keep_the_archive(
         )
 
     assert refused.value.code == "git_settings_changed"
-    assert _state(rig, worktree.worktree_id) == state
-    assert tree.exists() is (state == "kept")
+    assert _state(rig, worktree.worktree_id) == "removed"
+    assert not tree.exists()
     assert _git(root, "for-each-ref", worktree_archive.PREFIX + worktree.worktree_id)
 
 

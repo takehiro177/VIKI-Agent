@@ -15,6 +15,9 @@ export const catalog = defineCatalog({
     "chat.agent.limit.title": "{agent} has reached its usage limit",
     "chat.agent.limit.title_model": "{agent} has reached its usage limit for {model}",
     "chat.agent.limit.kept": "What it did so far is kept.",
+    "chat.agent.limit.paid":
+      "You reached your plan's limit, so this chat goes on with paid extra usage.",
+    "chat.agent.limit.paid_title": "Using paid extra usage",
     "chat.agent.limit.too": "{agent} is at its usage limit too.",
     "chat.agent.limit.too_until": "{agent} is at its usage limit too, until {time}.",
     "chat.agent.limit.draft": "Continue where this chat stopped.",

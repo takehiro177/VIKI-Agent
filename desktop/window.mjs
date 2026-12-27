@@ -65,16 +65,44 @@ export function askToLeave(win) {
 }
 
 /**
+ * Asks what to do with a window whose page process died.
+ * @param {import("electron").BrowserWindow} win
+ * @returns {Promise<boolean>} true for Reload; Close, Escape and closing the box close the window
+ */
+export async function askToReload(win) {
+  const { response } = await dialog.showMessageBox(win, {
+    type: "warning",
+    buttons: ["Reload", "Close"],
+    defaultId: 0,
+    cancelId: 1,
+    title: "VIKI Agent",
+    message: "This window stopped working.",
+    detail: "Reload it to go on. Running chats keep running.",
+  });
+  return response === 0;
+}
+
+/**
  * Opens a hardened window on `url`: no new windows, no webviews, and no navigation or redirect
  * off `origin`.
  * @param {string} url - may carry the launch token in its fragment: do not print it
  * @param {{ origin: string, icon?: string, devTools: boolean, spellcheck: boolean,
- *   confirmLeave?: (win: import("electron").BrowserWindow) => boolean }} options
+ *   confirmLeave?: (win: import("electron").BrowserWindow) => boolean,
+ *   confirmReload?: (win: import("electron").BrowserWindow) => Promise<boolean>,
+ *   isQuitting?: () => boolean }} options
  * @returns {import("electron").BrowserWindow}
  */
 export function createWindow(
   url,
-  { origin, icon, devTools, spellcheck, confirmLeave = askToLeave },
+  {
+    origin,
+    icon,
+    devTools,
+    spellcheck,
+    confirmLeave = askToLeave,
+    confirmReload = askToReload,
+    isQuitting = () => false,
+  },
 ) {
   const win = new BrowserWindow(windowOptions({ icon, devTools, spellcheck }));
   win.accessibleTitle = "VIKI Agent";
@@ -91,6 +119,13 @@ export function createWindow(
   // Here preventDefault overrides the page's beforeunload handler: the page unloads.
   contents.on("will-prevent-unload", (event) => {
     if (confirmLeave(win)) event.preventDefault();
+  });
+  contents.on("render-process-gone", async (_event, { reason }) => {
+    if (reason === "clean-exit" || isQuitting() || win.isDestroyed()) return;
+    const reload = await confirmReload(win);
+    if (win.isDestroyed()) return;
+    if (reload) contents.reload();
+    else win.close();
   });
   contents.on("context-menu", (_event, params) => {
     const template = contextMenuTemplate(params, (suggestion) =>

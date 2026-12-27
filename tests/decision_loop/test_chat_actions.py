@@ -240,11 +240,10 @@ def test_the_failed_action_offers_open_then_a_carry_on_draft() -> None:
     ]
 
 
-def test_the_context_action_offers_the_handoff_draft_first_and_it_is_the_one_in_templates() -> None:
-    assert action_registry._HANDOFF == templates._HANDOFF_DRAFT
+def test_the_context_action_offers_the_handoff_draft_first() -> None:
     body = _render(NEARLY_FULL, "context_full", ONE_HOUR)
     assert [(a.type, a.label, a.text) for a in body.actions] == [
-        ("draft_chat", "Draft a handoff", templates._HANDOFF_DRAFT),
+        ("draft_chat", "Draft a handoff", action_registry.DRAFTS["handoff"]),
         ("open_chat", "Open the chat", None),
     ]
 

@@ -494,6 +494,14 @@ async function pageEscape(
   return event;
 }
 
+test("a held Escape goes back one level, not one per repeat", async () => {
+  const control = await escapeSettings();
+  const nativeClick = vi.spyOn(control, "click");
+  const event = await pageEscape(control, { repeat: true });
+  expect(nativeClick).not.toHaveBeenCalled();
+  expect(event.defaultPrevented).toBe(false);
+});
+
 test("page Escape clicks the mounted Back once and restores its actual Projects opener", async () => {
   const control = await escapeSettings();
   const nativeClick = vi.spyOn(control, "click");

@@ -255,7 +255,11 @@ class CaptureSuggester:
             # below: an Open chat reaching `_actor_for(start_if_new=True)` in a gap after that
             # would otherwise make its own normal-tools actor, later orphaned when this run's own
             # create replaced it.
-            session = self._host.create(session_id, read_only_tools=True)
+            try:
+                session = self._host.create(session_id, read_only_tools=True)
+            except Exception:
+                await self._save(workspace_id)  # the vault's earlier run, over one that never began
+                raise
             self._runs[workspace_id] = run
             task = asyncio.create_task(self._drive(run, session, listing))
             self._tasks.add(task)
@@ -279,11 +283,12 @@ class CaptureSuggester:
         finally:
             if unsubscribe is not None:
                 unsubscribe()
+            # Before the close, which a shutdown can cancel.
+            await self._save(run.workspace_id)
             try:
                 await self._host.close(session_id)
             except Exception as exc:
                 log.warning("capture suggestion session close failed: %s", type(exc).__name__)
-            await self._save(run.workspace_id)
 
     async def _outcome(
         self,

@@ -326,8 +326,9 @@ function headerLines({ version, platform, homepage }) {
  * Renders every section in `SECTION_TITLES` order, then "Licence texts" once at the end: every
  * text any entry names, deduplicated by content (so two components naming the same shared text,
  * for example two rows both citing the table's "mpl-2.0" id, print it once, not once per
- * component), each preceded by `---- <title> ----`, titled after its first occurrence. LF only,
- * exactly one trailing newline, no timestamp. An entry with no licence (`null`) prints
+ * component), each preceded by `---- <title> ----`, titled after its first occurrence. The text's
+ * own lines end in LF and a licence keeps its own line ends; exactly one trailing newline, no
+ * timestamp. An entry with no licence (`null`) prints
  * `==== <name>[ <version>]` with no trailing ` - <licence>` at all, never ` - UNKNOWN`: for a
  * package component that is already a `reviewProblems` gap that refuses the build before this
  * text ships (`dist.mjs`); for an `extra:` row reviewed through its `note` instead of a licence

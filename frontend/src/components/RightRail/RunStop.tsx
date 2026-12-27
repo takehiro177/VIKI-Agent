@@ -22,7 +22,8 @@
  * autofocuses Keep running; backing out of confirm (Keep running or Escape) or dismissing a
  * failed attempt both autofocus the idle Stop button they return to; sending autofocuses its
  * own `tabIndex=-1` "Stopping…" status, carried through to "sent" since it is the same element,
- * and Try again — from a stale "sent" or from failed — returns focus to that same status. A
+ * and Try again — from a stale "sent" or from failed — returns focus to that same status. A stop
+ * that fails while its status holds focus hands it to Try again. A
  * one-shot ref flag, set by RunStop's own handlers and read by a `useLayoutEffect` keyed on the
  * phase kind, gates every one of these moves, so a row that remounts with a phase already under
  * way — e.g. moved to another group after Keep running or Stop run — starts with the
@@ -199,14 +200,24 @@ export function RunStop({
   const stopRef = useRef<HTMLButtonElement | null>(null);
   const keepRunningRef = useRef<HTMLButtonElement | null>(null);
   const statusRef = useRef<HTMLParagraphElement | null>(null);
+  const tryAgainRef = useRef<HTMLButtonElement | null>(null);
+  // React takes a ref back before it removes the element, so whether focus was in the status can
+  // still be read here, and not in the layout effect of the phase that replaced it.
+  const holdStatus = useCallback((element: HTMLParagraphElement | null) => {
+    if (element === null && statusRef.current?.contains(document.activeElement))
+      focusPendingRef.current = true;
+    statusRef.current = element;
+  }, []);
 
+  const kind = phase?.kind ?? "idle";
   useLayoutEffect(() => {
     if (!focusPendingRef.current) return;
     focusPendingRef.current = false;
-    if (phase?.kind === "idle") stopRef.current?.focus();
-    else if (phase?.kind === "confirm") keepRunningRef.current?.focus();
-    else if (phase?.kind === "sending" || phase?.kind === "sent") statusRef.current?.focus();
-  }, [phase?.kind]);
+    if (kind === "idle") stopRef.current?.focus();
+    else if (kind === "confirm") keepRunningRef.current?.focus();
+    else if (kind === "failed") tryAgainRef.current?.focus();
+    else statusRef.current?.focus();
+  }, [kind]);
 
   const ownerActed = (): void => {
     focusPendingRef.current = true;
@@ -270,7 +281,7 @@ export function RunStop({
   if (phase.kind === "sending" || phase.kind === "sent") {
     const stale = phase.kind === "sent" && nowMs - phase.at >= STOP_CONFIRM_MS;
     return (
-      <p role="status" className="run-stop-status" tabIndex={-1} ref={statusRef}>
+      <p role="status" className="run-stop-status" tabIndex={-1} ref={holdStatus}>
         {stale ? "Stop sent; Claude Code has not confirmed it yet." : "Stopping…"}
         {stale ? (
           <button
@@ -294,6 +305,7 @@ export function RunStop({
       <button
         type="button"
         className="run-stop-retry"
+        ref={tryAgainRef}
         onClick={() => {
           ownerActed();
           onSend();

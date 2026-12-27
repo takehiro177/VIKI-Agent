@@ -63,7 +63,7 @@ test.each([
   await act(async () => void fireEvent.click(action));
   await act(async () => void fireEvent.click(action));
   expect(request).toHaveBeenCalledExactlyOnceWith(item.item_key, work);
-  expect(action.disabled).toBe(true);
+  expect(action.getAttribute("aria-disabled")).toBe("true");
   await act(async () => first.resolve());
   expect(api.requests).toContainEqual({ method: "observe", args: ["acted", [item.item_key]] });
   expect(dialog.queryByRole("alert")).toBeNull();

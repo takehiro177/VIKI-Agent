@@ -132,3 +132,26 @@ test("an effort revert through the real chip notes pending-saved on an applied r
     expect(note()?.getAttribute("data-kind")).toBe("failed");
   });
 });
+
+test("an effort another window picked is noted beside the chip and can be taken back here", async () => {
+  const rest = fakeRest();
+  const { viki, socket } = fakeViki();
+  const { container } = render(<App durable={fakeDurable()} viki={viki} rest={rest} />);
+  act(() => socket.open());
+  await waitFor(() => expect(rest.calls).toContain("rails"));
+
+  fireEvent.click(screen.getByText("New session"));
+  const opened = socket.sent.find((f) => f.type === "session.open") as { session_id: string };
+  const sessionId = opened.session_id;
+  act(() => socket.receive(started(sessionId, 1, "sonnet"))); // effort: "low" runs
+  act(() =>
+    socket.receive(frame(sessionId, 2, "status", { state: "", mode: "", next_effort: "max" })),
+  );
+  expect(container.querySelector(".chip-note")?.textContent).toBe("max from your next message");
+
+  fireEvent.click(container.querySelector(".model-chip") as HTMLElement);
+  fireEvent.click(within(screen.getByRole("menu")).getByText("low"));
+  const sent = socket.sent.filter((m) => m.type === "session.set_effort");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ session_id: sessionId, effort: "low" });
+});

@@ -307,7 +307,7 @@ async def test_bad_hello_never_calls_cutoff(api: Any, hello: Any) -> None:
         ("event", "subtype", "bot_message"),
         ("event", "edited", {}),
         ("event", "thread_ts", EVENT["ts"]),
-        ("event", "attachments", []),
+        ("event", "attachments", [{"text": "Not a preview"}]),
         ("event", "ts", "1791853323.999999"),
     ],
 )
@@ -374,12 +374,12 @@ def test_preallocation_limits_precede_json_parse(
         calls.append(True)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(api.json, "loads", parse)
+    monkeypatch.setattr(json, "loads", parse)
     if bad == "{}":
-        assert api._object(bad) == {} and calls == [True]
+        assert api.json_frame(bad) == {} and calls == [True]
     else:
         with pytest.raises(ValueError):
-            api._object(bad)
+            api.json_frame(bad)
         assert calls == []
 
 

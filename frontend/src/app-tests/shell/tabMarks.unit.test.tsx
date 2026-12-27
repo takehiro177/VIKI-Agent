@@ -36,6 +36,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     mount(): void {}
     unmount(): void {}
     focus(): void {}
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -416,7 +417,12 @@ test("a terminal tab still leads with the terminal icon", async () => {
     start: async () => ({ code: "unavailable" }),
     close: () => true,
   };
-  const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+  const streams: TerminalStreams = {
+    attach: () => () => {},
+    input: () => {},
+    resize: () => {},
+    claim: () => {},
+  };
   const layout = openTerminal(openTab(singlePane(), PLAIN), TERMINAL);
   if (!layout) throw new Error("no room for the terminal tab");
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(layout, PLAIN)));

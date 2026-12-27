@@ -365,6 +365,7 @@ async def test_authenticated_receive_cutoff_and_normalized_post_reach_engine_bou
     else:
         assert bridge.socket.sent[0]["d"]["token"] == bridge.config.bot_token
     await bridge.iterator.aclose()
+    await bridge.channel.close()
     assert bridge.socket.closed.is_set() and bridge.transport.closes == 1
     assert not bridge.timer.sleepers
 
@@ -707,6 +708,61 @@ async def test_known_failure_denies_confirmed_allow_before_cleanup_and_preserves
         for bridge in bridges.values():
             assert bridge.socket.closed.is_set() and bridge.transport.closes == 1
             assert not bridge.timer.sleepers
+
+
+def _hang_up(bridge: Harness) -> None:
+    """The service asks for a new connection, which both do routinely."""
+    bridge.socket.put(
+        {"type": "disconnect", "reason": "refresh_requested"}
+        if bridge.provider == "slack"
+        else {"op": 7, "d": None}
+    )
+
+
+async def test_an_ended_stream_leaves_the_channel_open_for_the_stop_line(bridge: Harness) -> None:
+    pending = await bridge.listen()
+    _hang_up(bridge)
+    with pytest.raises(RuntimeError, match="_transport_failed$"):
+        await asyncio.wait_for(pending, 30)
+    assert bridge.socket.closed.is_set() and bridge.transport.closes == 0
+    await bridge.channel.send("Synthetic stop line")
+    await bridge.channel.close()
+    assert _posted_texts(bridge) == ["Synthetic stop line"] and bridge.transport.closes == 1
+
+
+@pytest.mark.parametrize("ending", ["hang-up", "first-connection", "app-closing"])
+async def test_every_ending_closes_the_client_once(
+    bridge: Harness, tmp_path: Path, ending: str
+) -> None:
+    from tests.messaging.test_mattermost_bot import Rig
+
+    if ending == "first-connection":
+        bridge.socket.frames = asyncio.Queue()
+        _hang_up(bridge)  # In place of the service's greeting.
+    rig = Rig(tmp_path)
+    bot = RemoteBot(bridge.channel, rig.manager, rig.approvals, create_actor=rig.create)
+    running = asyncio.create_task(bot.run())
+    try:
+        if ending != "first-connection":
+            await asyncio.wait_for(bridge.sent.wait(), 30)
+            await settle()
+            assert bot.state == "connected"
+        if ending == "hang-up":
+            _hang_up(bridge)
+        elif ending == "app-closing":
+            bot.disarm("app_closing")
+        await asyncio.wait_for(running, 30)
+    finally:
+        await bot.close()
+        await rig.approvals.close()
+        await rig.manager.close_all()
+    assert bridge.socket.closed.is_set() and bridge.transport.closes == 1
+    lines = [text for text in _posted_texts(bridge) if "stopped this bot" in text]
+    if ending == "first-connection":
+        assert lines == []
+    else:
+        why = "connection to this chat service was lost" if ending == "hang-up" else "window was"
+        assert len(lines) == 1 and why in lines[0]
 
 
 def _posted_texts(harness: Harness) -> list[str]:

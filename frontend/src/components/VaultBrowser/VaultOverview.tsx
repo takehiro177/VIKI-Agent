@@ -43,23 +43,23 @@ export interface VaultOverviewProps {
   listing?: readonly VaultEntry[];
   listingReady?: boolean;
   listingPartial?: boolean;
-  bookmarks?: readonly VaultBookmark[];
+  /** Null until they are read, which is not "no bookmarks". */
+  bookmarks?: readonly VaultBookmark[] | null;
   inboxCount: number;
   /** Changes after a note operation, so the inbox section reads the captures again. */
   inboxRefresh?: number;
   /** Removes a bookmark; the row of a note that is gone offers it. */
   onRemoveBookmark?: (ref: string) => void;
-  onOpen: (ref: string, kind: "recent" | "map", origin: HTMLElement) => void;
-  onOpenCard?: (ref: string, kind: NoteCardKind, origin: HTMLElement) => void;
+  onOpen: (ref: string, kind: NoteCardKind, origin: HTMLElement) => void;
   onTag?: (tag: string) => void;
   onBrowse: (folder: string) => void;
   onTriage?: () => void;
   onReload: () => void;
 }
 
-/** `text`'s first line, capped at `max` code points (an ellipsis marks real truncation only). */
+/** `text`'s first line that is not blank, capped at `max` code points (an ellipsis marks real truncation only). */
 function firstLine(text: string, max: number): string {
-  const line = text.split("\n")[0] ?? "";
+  const line = text.split("\n").find((each) => each.trim() !== "") ?? "";
   const codePoints = [...line];
   return codePoints.length <= max ? line : `${codePoints.slice(0, max).join("")}…`;
 }
@@ -67,7 +67,7 @@ function firstLine(text: string, max: number): string {
 /** The Monday `week.start` names, for the bars' sr-only text. Constructed from the raw ms rather
  * than a local y/m/d triple so the result never depends on the host's time zone. */
 function weekLabel(start: number): string {
-  return new Date(start * DAY_MS).toLocaleDateString(undefined, {
+  return new Date(start * DAY_MS).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -153,6 +153,8 @@ function InboxSection({
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [items, setItems] = useState<readonly Capture[]>([]);
   const [omitted, setOmitted] = useState(0);
+  // False when the listing left files out, so an empty one does not say the inbox is clear.
+  const [complete, setComplete] = useState(true);
 
   useEffect(() => {
     if (!captures) return;
@@ -166,6 +168,7 @@ function InboxSection({
         if (!active) return;
         setItems(listing.captures);
         setOmitted(listing.omitted);
+        setComplete(!listing.partial && listing.omitted === 0);
         setPhase("ready");
       },
       () => {
@@ -194,9 +197,7 @@ function InboxSection({
   // Nothing to triage or browse on a clear inbox, so no button. While the listing is
   // still loading or failed its count is unknown, so the button stays shown — the user may
   // still want to open triage or browse.
-  const showAction = captures
-    ? phase !== "ready" || items.length > 0 || omitted > 0
-    : inboxCount > 0;
+  const showAction = captures ? phase !== "ready" || items.length > 0 || !complete : inboxCount > 0;
 
   return (
     <div className="vo-inbox">
@@ -209,17 +210,25 @@ function InboxSection({
             </Loading>
           )}
           {phase === "error" && <p className="vo-quiet">Couldn't read the inbox.</p>}
-          {phase === "ready" && items.length === 0 && <p className="vo-quiet">Inbox is clear.</p>}
+          {phase === "ready" && items.length === 0 && (
+            <p className="vo-quiet">
+              {complete ? "No notes wait in the inbox." : "Some files in the inbox were not read."}
+            </p>
+          )}
           {phase === "ready" && items.length > 0 && (
             <>
-              <p>{items.length === 1 ? "1 capture waiting" : `${items.length} captures waiting`}</p>
+              <p>
+                {items.length + omitted === 1
+                  ? "1 capture waiting"
+                  : `${items.length + omitted} captures waiting`}
+              </p>
               <ul className="vo-captures">
                 {newest.map((capture, captureIndex) => {
                   const age = ageText(capture.captured, capture.modified, today);
                   const refId = `${idBase}-capture-${captureIndex}`;
                   return (
                     <li key={capture.ref} className="vo-capture" aria-describedby={refId}>
-                      {capture.preview !== null && (
+                      {capture.preview?.trim() && (
                         <p className="vo-summary">
                           {firstLine(capture.preview, CAPTURE_PREVIEW_MAX)}
                         </p>
@@ -232,14 +241,18 @@ function InboxSection({
                   );
                 })}
               </ul>
-              {omitted > 0 && <p className="vo-quiet">+{omitted} more not listed</p>}
+              {omitted > 0 && (
+                <p className="vo-quiet">
+                  Only {items.length} of them were read, so the newest may be missing here.
+                </p>
+              )}
             </>
           )}
         </>
       ) : (
         <p className="vo-quiet">
           {inboxCount === 0
-            ? "Inbox is clear."
+            ? "No notes wait in the inbox."
             : inboxCount === 1
               ? "1 note in the inbox"
               : `${inboxCount} notes in the inbox`}
@@ -256,6 +269,7 @@ function InboxSection({
 
 function RecentSection({
   groups,
+  featured,
   hasMore,
   listingByRef,
   overviewRows,
@@ -264,6 +278,8 @@ function RecentSection({
   onOpenCard,
 }: {
   groups: readonly RecentGroup[];
+  /** Featured holds a dated note, which this list leaves out. */
+  featured: boolean;
   hasMore: boolean;
   listingByRef: ReadonlyMap<string, VaultEntry>;
   overviewRows: readonly OverviewNote[];
@@ -276,26 +292,26 @@ function RecentSection({
       <h2 className="lbl vo-h2">{t("vault.block.latest")}</h2>
       {coverageLine(partial)}
       {groups.length === 0 ? (
-        <p className="vo-quiet">No dated notes yet.</p>
+        <p className="vo-quiet">
+          {t(featured ? "vault.empty.latest_other" : "vault.empty.latest")}
+        </p>
       ) : (
         <div className="vo-groups">
           {groups.map((group) => (
             <div key={group.day}>
               <h3 className="lbl vo-h3">{group.label}</h3>
               <ul className="vo-items">
-                {group.items.map((item) => {
-                  return (
-                    <li key={item.row.ref} className="vo-item">
-                      <NoteCard
-                        noteRef={item.row.ref}
-                        {...cardData(item.row.ref, listingByRef, overviewRows)}
-                        variant="card"
-                        kind="recent"
-                        onOpen={onOpenCard}
-                      />
-                    </li>
-                  );
-                })}
+                {group.items.map((row) => (
+                  <li key={row.ref} className="vo-item">
+                    <NoteCard
+                      noteRef={row.ref}
+                      {...cardData(row.ref, listingByRef, overviewRows)}
+                      variant="card"
+                      kind="recent"
+                      onOpen={onOpenCard}
+                    />
+                  </li>
+                ))}
               </ul>
             </div>
           ))}
@@ -321,7 +337,9 @@ function GrowthSection({ growth, partial }: { growth: Growth; partial: boolean }
       <h2 className="lbl vo-h2">{t("vault.block.week")}</h2>
       <ul className="vo-cards">
         <li className="vo-card">
-          <p>{growth.knowledge.total} knowledge notes</p>
+          <p>
+            {growth.knowledge.total} knowledge {growth.knowledge.total === 1 ? "note" : "notes"}
+          </p>
           <div className="vo-meter" aria-hidden="true">
             {nonZeroStatus.map((entry) => (
               <span
@@ -344,7 +362,9 @@ function GrowthSection({ growth, partial }: { growth: Growth; partial: boolean }
           </p>
         </li>
         <li className="vo-card">
-          <p>{growth.sources.total} sources</p>
+          <p>
+            {growth.sources.total} {growth.sources.total === 1 ? "source" : "sources"}
+          </p>
           <div className="vo-meter" aria-hidden="true">
             {nonZeroSources.map((entry) => (
               <span
@@ -435,11 +455,14 @@ function FeaturedSection({
 function RediscoverSection({
   rows,
   listingByRef,
+  listingReady,
   overviewRows,
   onOpenCard,
 }: {
   rows: readonly ListingNote[];
   listingByRef: ReadonlyMap<string, VaultEntry>;
+  /** False while the files are not read, when no rows does not mean none are old. */
+  listingReady: boolean;
   overviewRows: readonly OverviewNote[];
   onOpenCard: (ref: string, kind: NoteCardKind, origin: HTMLElement) => void;
 }) {
@@ -461,9 +484,9 @@ function RediscoverSection({
             </li>
           ))}
         </ul>
-      ) : (
+      ) : listingReady ? (
         <p className="vo-quiet">{t("vault.empty.rediscover")}</p>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -477,7 +500,7 @@ function BookmarksSection({
   onOpenCard,
   onRemoveBookmark,
 }: {
-  bookmarks: readonly VaultBookmark[];
+  bookmarks: readonly VaultBookmark[] | null;
   listingByRef: ReadonlyMap<string, VaultEntry>;
   listingReady: boolean;
   listingPartial: boolean;
@@ -485,7 +508,7 @@ function BookmarksSection({
   onOpenCard: (ref: string, kind: NoteCardKind, origin: HTMLElement) => void;
   onRemoveBookmark: ((ref: string) => void) | undefined;
 }) {
-  const newest = bookmarks
+  const newest = (bookmarks ?? [])
     .filter((item) => Number.isFinite(Date.parse(item.created_at)))
     .sort(
       (a, b) =>
@@ -496,7 +519,7 @@ function BookmarksSection({
   return (
     <div className="vo-bookmarks">
       <h2 className="lbl vo-h2">{t("vault.block.bookmarks")}</h2>
-      {newest.length === 0 ? (
+      {bookmarks === null ? null : newest.length === 0 ? (
         <p className="vo-quiet">{t("vault.bookmark.empty")}</p>
       ) : (
         <ul className="vo-items">
@@ -577,7 +600,8 @@ function TopicsSection({
               />
               <p className="vo-meta">
                 {row.links ?? 0}
-                {row.complete ? "" : "+"} notes linked
+                {row.complete ? "" : "+"} {row.complete && row.links === 1 ? "note" : "notes"}{" "}
+                linked
               </p>
             </li>
           ))}
@@ -619,7 +643,6 @@ export function VaultOverview({
   inboxRefresh,
   onRemoveBookmark,
   onOpen,
-  onOpenCard,
   onTag,
   onBrowse,
   onTriage,
@@ -642,7 +665,7 @@ export function VaultOverview({
   }, [heldForFocus, overview, shown.overview, shown.workspaceId, workspaceId]);
 
   const listingByRef = useMemo(() => new Map(listing.map((row) => [row.ref, row])), [listing]);
-  const lead = useMemo(() => leadOf(shownOverview.notes), [shownOverview]);
+  const lead = useMemo(() => leadOf(shownOverview.notes, todayNum), [shownOverview, todayNum]);
   const latestNotes = useMemo(
     () => shownOverview.notes.filter((row) => row.ref !== lead?.ref),
     [lead, shownOverview],
@@ -658,10 +681,6 @@ export function VaultOverview({
   const maps = useMemo(() => mapsOf(shownOverview.notes), [shownOverview]);
   const tags = useMemo(() => topTags(shownOverview.notes), [shownOverview]);
   const rediscoverRows = useMemo(() => rediscover(listing, today), [listing, today]);
-  const openCard = (ref: string, kind: NoteCardKind, origin: HTMLElement) => {
-    if (onOpenCard) onOpenCard(ref, kind, origin);
-    else onOpen(ref, kind === "map" ? "map" : "recent", origin);
-  };
   const readFailure = shownOverview.partial_reasons.some(
     (reason) => reason === "unreadable" || reason === "changed",
   );
@@ -680,7 +699,8 @@ export function VaultOverview({
       {shownOverview.partial && (
         <div className="vo-quiet">
           <p>
-            Read {shownOverview.notes.length} notes; {shownOverview.omitted} more were not read, so
+            Read {shownOverview.notes.length} {shownOverview.notes.length === 1 ? "note" : "notes"};{" "}
+            {shownOverview.omitted} more {shownOverview.omitted === 1 ? "was" : "were"} not read, so
             counts are partial.
           </p>
           <button type="button" className="btn txt sm" onClick={onReload}>
@@ -694,16 +714,17 @@ export function VaultOverview({
           note={lead}
           listingByRef={listingByRef}
           partial={shownOverview.partial}
-          onOpenCard={openCard}
+          onOpenCard={onOpen}
         />
         <RecentSection
           groups={groups}
+          featured={lead !== null}
           hasMore={latestLimit < totalDated}
           listingByRef={listingByRef}
           overviewRows={shownOverview.notes}
           partial={shownOverview.partial}
           onShowMore={() => setLimit({ workspaceId, value: latestLimit + RECENT_STEP })}
-          onOpenCard={openCard}
+          onOpenCard={onOpen}
         />
         {/* One wrapper so the wide layout is a plain two-column, one-row grid: Recent and this
             side column each size to their own content, instead of Recent spanning rows next to
@@ -723,8 +744,9 @@ export function VaultOverview({
           <RediscoverSection
             rows={rediscoverRows}
             listingByRef={listingByRef}
+            listingReady={listingReady}
             overviewRows={shownOverview.notes}
-            onOpenCard={openCard}
+            onOpenCard={onOpen}
           />
           <BookmarksSection
             bookmarks={bookmarks}
@@ -732,7 +754,7 @@ export function VaultOverview({
             listingReady={listingReady}
             listingPartial={listingPartial}
             overviewRows={shownOverview.notes}
-            onOpenCard={openCard}
+            onOpenCard={onOpen}
             onRemoveBookmark={onRemoveBookmark}
           />
           <GrowthSection growth={growth} partial={shownOverview.partial} />
@@ -742,7 +764,7 @@ export function VaultOverview({
             partial={shownOverview.partial}
             listingByRef={listingByRef}
             overviewRows={shownOverview.notes}
-            onOpenCard={openCard}
+            onOpenCard={onOpen}
             onTag={onTag}
           />
         </div>
@@ -753,12 +775,9 @@ export function VaultOverview({
 
 /**
  * Shown by `VaultBrowser` while `useHeld` holds a first, dataless overview load. Reuses the real
- * layout's own classes (`.vo-grid`, `.vo-featured`, `.vo-recent`, `.vo-side`, `.vo-inbox`,
- * `.vo-rediscover`, `.vo-bookmarks`, `.vo-growth`, `.vo-topics`, `.vo-groups`, `.vo-items`, `.vo-item`) so the container query that switches
- * between the wide and narrow layout (VaultOverview.css) applies to the skeleton exactly as it
- * does to the loaded page; only the filler rectangles (`.skel`, the loading kit) and their sizes
- * (`.vo-skel-*`, VaultOverview.css) are new. `.vo-grid` is `aria-hidden`: the one thing
- * assistive tech needs is the sr-only line that sits above it.
+ * layout's own classes so the container query that switches between the wide and narrow layout
+ * (VaultOverview.css) applies to the skeleton exactly as it does to the loaded page. `.vo-grid` is
+ * `aria-hidden`: the one thing assistive tech needs is the sr-only line that sits above it.
  */
 export function VaultOverviewSkeleton() {
   return (

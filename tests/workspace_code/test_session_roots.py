@@ -14,6 +14,7 @@ from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent.catalog import RootLookup
 from viki_agent.code import session_roots
 from viki_agent.code.session_roots import (
+    MSG_LAUNCH_FOLDER,
     MSG_ROOT_MISSING,
     MSG_ROOT_UNTRUSTED,
     MSG_WORKTREE_UNAVAILABLE,
@@ -279,6 +280,25 @@ async def test_resolve_without_a_row_in_a_vault_writes_nothing(env: Env) -> None
     assert env.roots.list() == ([], False)
 
 
+async def test_resolve_without_a_row_refuses_a_vault_folder_replaced_since_the_launch(
+    env: Env,
+) -> None:
+    notes = env.tmp_path / "notes"
+    notes.mkdir()
+    vault, _ = env.service.register_existing(COMMAND, str(notes))
+    env.service.select(COMMAND, vault.workspace_id)
+    roots = env.roots
+    assert await roots.resolve(SESSION) is None
+    old = notes.rename(env.tmp_path / "old")
+    notes.mkdir()
+    with pytest.raises(StartError) as refused:
+        await roots.resolve(SESSION)
+    assert refused.value.message == MSG_LAUNCH_FOLDER
+    notes.rmdir()
+    old.rename(notes)
+    assert await roots.resolve(SESSION) is None
+
+
 async def test_resolve_without_a_row_after_a_stored_code_selection_writes_nothing(
     env: Env,
 ) -> None:
@@ -416,7 +436,7 @@ async def test_bot_users_are_live_without_becoming_session_roots(env: Env, threa
     assert await roots.live_in(WORKTREE)
     assert not await roots.live_in(OTHER_WORKTREE)
     assert roots.sessions_in(WORKTREE) == []
-    assert roots.root_of(live_id) is None and roots.transcript_roots() == {}
+    assert roots.root_of(live_id) is None and roots.transcript_roots_page()[0] == {}
     assert roots.list() == ([], False)
     assert await roots.resolve(live_id) is None
     assert await roots.context(live_id) is None
@@ -440,7 +460,7 @@ async def test_root_of_and_transcript_roots_give_the_spawn_cwd(env: Env) -> None
     assert roots.root_of(SESSION) == folder == Path(env.display(workspace_id))
     assert roots.root_of(FORK) == path
     assert roots.root_of(str(uuid.uuid4())) is None
-    assert roots.transcript_roots() == {SESSION: folder, FORK: path}
+    assert roots.transcript_roots_page()[0] == {SESSION: folder, FORK: path}
 
 
 async def test_a_chat_that_reads_a_copy_is_looked_up_at_its_copy(
@@ -470,7 +490,7 @@ async def test_a_chat_that_reads_a_copy_is_looked_up_at_its_copy(
     assert not copies.exists()
     assert [roots.root_of(chat) for chat in (SESSION, reads, works)] == [*found.values(), None]
     assert roots.roots_for([SESSION, reads, works]) == found
-    assert roots.transcript_roots() == found and roots.transcript_roots_page() == (found, False)
+    assert roots.transcript_roots_page() == (found, False)
     monkeypatch.setattr(session_roots, "MAX_ROOT_ROWS", 0)
     assert roots.transcript_roots_page()[1]
 
@@ -484,7 +504,7 @@ def test_lookup_store_failures_answer_nothing_and_log_no_id(
     with caplog.at_level(logging.WARNING, logger="viki_agent.code.session_roots"):
         assert roots.root_of(SESSION) is None
         with pytest.raises(StateError):
-            roots.transcript_roots()
+            roots.transcript_roots_page()
     assert len(caplog.records) == 1
     assert all(SESSION not in record.getMessage() for record in caplog.records)
 

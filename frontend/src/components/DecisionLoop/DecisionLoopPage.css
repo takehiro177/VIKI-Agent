@@ -274,7 +274,7 @@ html[data-motion="reduce"] .dloop-switch-track::after {
   }
 }
 
-/* A label paired with a `Switch` outside a row's own heading (the watch row's six items, and
+/* A label paired with a `Switch` outside a row's own heading (the watch row's items, and
    the reach row's Alerts and in-context switches): the label on the left, the switch on the
    right, each pair its own line. */
 .dloop-switch-row {

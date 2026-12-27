@@ -110,6 +110,36 @@ it("leaves a card or a routine to its chat's row while that chat is listed, what
   ]);
 });
 
+it.each([
+  ["the blocked run's chat is listed", "s-older", []],
+  ["only the newer run's chat is listed", "s-newer", ["routine:cards"]],
+])("one slot's older run is blocked, the newer ended well: %s", (_name, listed, keys) => {
+  const base = routine("cards", null, null);
+  const ended = (session_id: string, outcome: string) =>
+    ({ recorded_at: AT, attempt: { outcome, reason: null, session_id } }) as unknown as RoutineRun;
+  const newer = ended("s-newer", "succeeded");
+  const item = { ...base, last_attempt: newer, last_batch: [newer, ended("s-older", "blocked")] };
+  const rows = waitingRows({
+    ...sources(),
+    needs: [],
+    cards: [],
+    routines: [item],
+    listed: new Set([listed]),
+  });
+  expect(rows.map((row) => row.key)).toEqual(keys);
+});
+
+it("counts a routine's wait from the end of the run that waits, not from its start", () => {
+  const end = "2026-12-25T10:40:00.000Z";
+  const item = routine("failed", "blocked", "needs_decision");
+  const attempt = { ...item.last_attempt?.attempt, finished_at: end };
+  const done = { ...item, last_attempt: { ...item.last_attempt, attempt } } as RoutineItem;
+  const since = (one: RoutineItem) =>
+    waitingRows({ ...sources(), needs: [], cards: [], routines: [one] })[0]?.since;
+  expect(since(done)).toBe(end);
+  expect(since(item)).toBe(AT);
+});
+
 it("says a blocked card's own question, and fixed words until the card is read", () => {
   const line = (need: CardNeed) =>
     waitingRows({ ...sources(), needs: [], routines: [], cards: [need] })[0]?.line;

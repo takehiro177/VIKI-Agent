@@ -8,7 +8,7 @@ import type {
   DataRecordsView,
   DataRecordView,
 } from "../../../clients/decisionLoop/types";
-import { t } from "../../../i18n/t";
+import { t, tf } from "../../../i18n/t";
 import { localClock } from "../wording";
 import { localDate } from "./DataParts";
 import { DataRecords } from "./DataRecords";
@@ -253,6 +253,33 @@ test("matching delete retains confirmed filter and cutoff after props change", a
   });
 });
 
+test("the limit line goes once fewer than 50 rows are selected", async () => {
+  const fake = createFakeDecisionLoopApi();
+  const [row] = fake.data.data_calls.rows;
+  if (!row) throw new Error("the example calls lack rows");
+  fake.data.data_calls.rows = Array.from({ length: 51 }, (_, n) => ({ ...row, id: `call-${n}` }));
+  render(
+    <DataRecords
+      api={fake}
+      asOf={AS_OF}
+      kind="calls"
+      onKind={vi.fn()}
+      topic={null}
+      onTopic={vi.fn()}
+      writable
+      onDeleted={vi.fn()}
+      onOpenContext={vi.fn()}
+    />,
+  );
+  await screen.findByText(/model calls match/);
+  const boxes = document.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+  expect(boxes).toHaveLength(51);
+  for (const box of boxes) fireEvent.click(box);
+  expect(screen.getByRole("alert").textContent).toBe("You can select up to 50 at a time.");
+  fireEvent.click(boxes[0] as HTMLElement);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("a period at the cutoff skips request", async () => {
   const { fake, rerender } = setup();
   await screen.findByText(/decisions match/);
@@ -313,7 +340,34 @@ test("decision delete shows Removing, then deleted, kept, and gone parts", async
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
   expect(screen.getByText(t("decision_page.data.removing"))).toBeTruthy();
   await act(async () => finish({ deleted: 1, kept: 1 }));
-  expect(screen.getByText("Deleted 1. Kept 1 still in use. 1 were already gone.")).toBeTruthy();
+  expect(screen.getByText("Deleted 1. Kept 1 still in use. 1 was already gone.")).toBeTruthy();
+});
+
+test("Retry after a failed next page asks for that page and keeps the rows and ticks", async () => {
+  const fake = createFakeDecisionLoopApi();
+  render(
+    <DataRecords
+      api={fake}
+      asOf={AS_OF}
+      kind="decisions"
+      onKind={vi.fn()}
+      topic={null}
+      onTopic={vi.fn()}
+      writable
+      onDeleted={vi.fn()}
+      onOpenContext={vi.fn()}
+    />,
+  );
+  await screen.findByText(/decisions match/);
+  const tick = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+  fireEvent.click(tick);
+  fake.fail("dataRecords", "busy");
+  fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+  await screen.findByText(t("decision_page.data.busy"));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByText(t("decision_page.data.busy"))).toBeNull());
+  expect(lastQuery(fake).before).toEqual(fake.data.data_decisions.next);
+  expect(tick.isConnected && tick.checked).toBe(true);
 });
 
 test("busy list offers Retry", async () => {
@@ -366,6 +420,15 @@ test("details show decision evidence ref, suggestion what, and call answers", as
     }
     view.unmount();
   }
+});
+
+test("details of a failed model call say why it failed", async () => {
+  const { fake } = setup("calls");
+  await screen.findByText(/model calls match/);
+  Object.assign(fake.data.call_detail, { outcome: "failed", failure: "refused", version: "" });
+  fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0] as HTMLElement);
+  expect(await screen.findByText("The Decision model refused the request.")).toBeTruthy();
+  expect(screen.queryByText(t("decision_page.data.detail.version"))).toBeNull();
 });
 
 test("late response from an older kind cannot replace current rows", async () => {
@@ -511,6 +574,17 @@ test("delete refusal keeps confirmation open with busy error", async () => {
   expect(screen.getByRole("alertdialog")).toBeTruthy();
 });
 
+test("a delete that finds nothing left says that none were deleted", async () => {
+  const { fake } = setup("suggestions");
+  await screen.findByText(/suggestions match/);
+  fireEvent.change(screen.getByRole("combobox", { name: "State" }), { target: { value: "done" } });
+  await waitFor(() => expect(lastQuery(fake).state).toBe("done"));
+  fake.deleteData = vi.fn().mockResolvedValue({ deleted: 0, kept: 0 });
+  fireEvent.click(screen.getByRole("button", { name: /^Delete all \d+ matching/ }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText(tf("decision_page.data.deleted", { n: 0 }))).toBeTruthy();
+});
+
 test("a lost delete response reloads the list and leaves its error in the confirmation", async () => {
   const { fake, onDeleted } = setup("calls");
   await screen.findByText(/model calls match/);
@@ -520,10 +594,10 @@ test("a lost delete response reloads the list and leaves its error in the confir
   fireEvent.click(screen.getByRole("button", { name: "Delete selected (1)" }));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
   expect((await within(screen.getByRole("alertdialog")).findByRole("alert")).textContent).toBe(
-    t("decision_page.data.delete.failed"),
+    t("decision_page.data.delete.unanswered"),
   );
   expect(reads).toHaveBeenCalledTimes(1);
-  expect(onDeleted).not.toHaveBeenCalled();
+  expect(onDeleted).toHaveBeenCalledOnce(); // the counts above the list are read again too
 });
 
 test("losing write access while confirming prevents the delete", async () => {

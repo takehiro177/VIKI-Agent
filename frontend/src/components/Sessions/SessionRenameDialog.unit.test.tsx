@@ -175,3 +175,30 @@ test("a given failure line replaces the generic one but not the conflict line", 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
   expect(screen.getByRole("alert").textContent).toContain("changed elsewhere");
 });
+
+test("a Reload that finds the typed name saved takes the failure away", async () => {
+  const { props, rerender } = mount({ onSave: vi.fn(async () => null) });
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "Mine" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  const reloaded = { ...session, revision: 4, title: "Mine" };
+  rerender(<SessionRenameDialog {...props} session={reloaded} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("This name is saved.");
+  // Typing on: the name on disk is this window's own, not one from another window.
+  fireEvent.change(input, { target: { value: "Mine 2" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("after a conflict and Reload the newer name is shown and the typed text stays", async () => {
+  const { props, rerender } = mount({ onSave: vi.fn(async () => null), errorCode: "conflict" });
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "Mine" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  const newer = { ...session, revision: 4, title: "Theirs" };
+  rerender(<SessionRenameDialog {...props} session={newer} errorCode={null} />);
+  expect(screen.getByRole("alert").textContent).toContain("Now named “Theirs” in another window.");
+  expect(input.value).toBe("Mine");
+});

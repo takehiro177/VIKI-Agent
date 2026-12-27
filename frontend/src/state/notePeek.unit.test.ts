@@ -46,6 +46,11 @@ test("summary: stops at next heading with ## prefix", () => {
   expect(result.summary).toBe("Line 1 Line 2");
 });
 
+test("summary: a line that starts with a tag is text, not a heading", () => {
+  const text = "## Summary\n#pharma launch plan\n#oncology first\n\nLine 3";
+  expect(peekNote(text, {}, "Title").summary).toBe("#pharma launch plan #oncology first");
+});
+
 test("summary: stops at blank line", () => {
   const text = "## Summary\nLine 1\nLine 2\n\nLine 3";
   const result = peekNote(text, {}, "Title");
@@ -230,4 +235,9 @@ test("summary: exactly 280 astral characters are not cut", () => {
   expect(result.summary).toBe(content);
   expect(result.summary?.includes("…")).toBe(false);
   expect(Array.from(result.summary ?? "").length).toBe(280);
+});
+
+test("summary: reads as the note's card does, without Markdown marks", () => {
+  const text = "## Summary\n**A** see [[Long note|the note]] and [[B]].";
+  expect(peekNote(text, {}, "Title").summary).toBe("A see the note and B.");
 });

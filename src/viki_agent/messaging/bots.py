@@ -13,6 +13,7 @@ from typing import Any, get_args
 
 from viki_agent.app.settings import SettingsError, forget_codex_bots
 from viki_agent.automation.routines import (
+    LISTED_ROUTINES,
     MAX_ROUTINES,
     RoutineError,
     RoutineService,
@@ -29,6 +30,7 @@ from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileServic
 from viki_agent.profiles.service import _id as profile_id
 from viki_agent.profiles.service import _revision as profile_revision
 from viki_agent.storage import SessionStore
+from viki_agent.vaults.vault import VaultError
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 _LOGGER = logging.getLogger(__name__)
@@ -175,6 +177,7 @@ class BotService:
         self._auto_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
         self._published_cards: Callable[[], frozenset[tuple[str, str]]] | None = None
         self._launch_check: Callable[[str], dict[str, str | None] | None] | None = None
+        self._read_kanban: Callable[[str], frozenset[str]] | None = None
 
     def bind_launch_check(self, check: Callable[[str], dict[str, str | None] | None]) -> None:
         """Give each Bots-list row `launch`: `check(bot_id)` (`ProfileLaunchService.launch_check`,
@@ -204,6 +207,19 @@ class BotService:
         try:
             return frozenset(self._auto_cards())
         except Exception:
+            return frozenset()
+
+    def bind_kanban(self, read: Callable[[str], frozenset[str]]) -> None:
+        """Give `list(kanban=True)` the card refs Kanban shows for a workspace id."""
+        self._read_kanban = read
+
+    def _kanban_refs(self, workspace_id: str | None) -> frozenset[str]:
+        """The vault's card refs; none while unbound, or unreadable, as Kanban is then."""
+        if self._read_kanban is None or workspace_id is None:
+            return frozenset()
+        try:
+            return self._read_kanban(workspace_id)
+        except VaultError:
             return frozenset()
 
     def bind_published_cards(self, read: Callable[[], frozenset[tuple[str, str]]]) -> None:
@@ -272,7 +288,8 @@ class BotService:
             "SELECT r.routine_id,r.state,r.current_revision,r.state_revision,v.revision,v.format,"
             "v.schedule,v.body,v.body_bytes,v.body_sha256 FROM routines r "
             "LEFT JOIN routine_revisions v ON v.routine_id=r.routine_id "
-            "AND v.revision=r.current_revision ORDER BY r.created_at,r.routine_id LIMIT 65"
+            f"AND v.revision=r.current_revision WHERE {LISTED_ROUTINES} "
+            "ORDER BY r.created_at,r.routine_id LIMIT 65"
         ).fetchall()
         if len(rows) > MAX_ROUTINES:
             raise BotError("corrupt")
@@ -291,7 +308,7 @@ class BotService:
             result.append(current)
         return result
 
-    def _project(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _project(self, rows: list[dict[str, Any]], *, kanban: bool = False) -> list[dict[str, Any]]:
         if not rows:
             return []
         try:
@@ -301,6 +318,7 @@ class BotService:
         with self.store._connection() as connection:
             connection.row_factory = sqlite3.Row
             routines = self._routine_rows(connection)
+        refs = self._kanban_refs(active_id) if kanban else frozenset()
         result = []
         for row in rows:
             try:
@@ -326,7 +344,11 @@ class BotService:
                 chat = self._chat(connection, row, workspace)
                 latest = self._latest(connection, row["bot_id"])
                 runs = rows_for_bot(
-                    connection, row["bot_id"], auto=self._auto(), published=self._published()
+                    connection,
+                    row["bot_id"],
+                    auto=self._auto(),
+                    published=self._published(),
+                    kanban=refs if row["workspace_id"] == active_id else frozenset(),
                 )
             pair = (row["profile_id"], row["workspace_id"])
             launch: dict[str, Any] = {}
@@ -354,7 +376,7 @@ class BotService:
                     ],
                     "delivery": {"enabled": False, "available": False, "reason": "off"},
                     "latest_delivery": latest,
-                    # This Bot's newest run per Kanban card, newest first, at most 16.
+                    # This Bot's newest run per Kanban card, newest first (`rows_for_bot`).
                     "card_runs": runs,
                     **launch,
                 }
@@ -404,13 +426,15 @@ class BotService:
             row = self._one(connection, _id(bot_id))
         return self._project([row])[0]
 
-    def list(self) -> list[dict[str, Any]]:
+    def list(self, *, kanban: bool = False) -> list[dict[str, Any]]:
+        """Every Bot. `kanban`: an active-vault Bot's `card_runs` also hold its run on every card
+        Kanban shows, past the newest `MAX_BOT_ROWS`."""
         require_private_store(self.store)
         with self.store.shared_read():
             with self.store._connection() as connection:
                 connection.row_factory = sqlite3.Row
                 rows = self._registry(connection)
-            return self._project(rows)
+            return self._project(rows, kanban=kanban)
 
     def projects(self) -> list[dict[str, str]]:
         """Every registered project's folder id and slug, by slug, at most
@@ -669,8 +693,7 @@ class BotService:
                 "WHERE bot_id=? AND state='bound' AND session_id IS NOT NULL",
                 (row["bot_id"],),
             )
-            # A code folder grant an older app recorded: nothing reads it, but its foreign key
-            # to `bots` would refuse the Bot's deletion.
+            # A code folder grant an older app recorded: nothing reads it.
             connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (row["bot_id"],))
             end_removed_bot(connection, row["bot_id"], now)
             # What the Bot learned from and the proposals it left; approved records stay notes.

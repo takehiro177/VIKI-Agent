@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -326,7 +327,7 @@ def test_relative_links_backlinks_and_search_offsets_share_one_scan(tmp_path: Pa
     assert len(hits) == 1
     assert (hits[0].start, hits[0].end, hits[0].exact) == (0, 5, "Alpha")
     backlinks = vault.backlinks("w", "target.md")
-    assert [(item.source, item.line) for item in backlinks] == [("docs/source.md", 2)]
+    assert [item.source for item in backlinks] == ["docs/source.md"]
 
 
 def test_scan_and_search_report_typed_limits(
@@ -383,6 +384,50 @@ def test_a_large_synthetic_vault_lists_every_note_with_nothing_omitted(tmp_path:
     assert len(result.entries) == 3_000
     assert not result.partial
     assert result.omitted == 0
+
+
+def test_a_listing_that_stops_early_has_every_folder_above_a_large_deep_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deep = tmp_path / "aaa" / "deep"
+    deep.mkdir(parents=True)
+    for index in range(20):
+        (deep / f"{index}.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "zzz").mkdir()
+    (tmp_path / "zzz" / "note.md").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(vault_module, "MAX_VISITED_ITEMS", 10)
+    result = service(tmp_path).scan("w")
+    assert [entry.ref for entry in result.entries] == ["zzz/note.md"]
+    assert result.partial_reasons == ("item_limit",)
+
+
+@pytest.mark.parametrize("method", ["search", "backlinks"])
+def test_notes_are_read_after_a_listing_that_took_all_its_time_under_one_open_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    for index in range(12):
+        (tmp_path / f"n{index:02}.md").write_text("[[target]] word", encoding="utf-8")
+    (tmp_path / "target.md").write_text("x", encoding="utf-8")
+    vault = service(tmp_path)
+    listed, opened = VaultService._scan_root, []
+
+    def slow(self: VaultService, root: CanonicalRoot, expires_at: float) -> object:
+        result = listed(self, root, expires_at)
+        monkeypatch.setattr(vault_module.time, "monotonic", lambda: expires_at)
+        return result
+
+    name = "_open_registered_root" if sys.platform == "win32" else "_open_root_fd"
+    original = getattr(vault_module, name)
+
+    def counted(*args: object, **kwargs: object) -> object:
+        opened.append(name)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(VaultService, "_scan_root", slow)
+    monkeypatch.setattr(vault_module, name, counted)
+    found = vault.search("w", "word") if method == "search" else vault.backlinks("w", "target.md")
+    assert len(found) == 12 and not found.partial
+    assert len(opened) == 2  # the listing, then every read
 
 
 @pytest.mark.parametrize("png_at", range(6))
@@ -565,11 +610,16 @@ def test_every_link_class_stops_at_the_delimiters_that_keep_extraction_linear() 
     for cls in text_classes:
         assert all(re.fullmatch(cls, ch) is None for ch in "[]"), cls
     assert all(re.fullmatch(vault_module.LINK_TARGET, ch) is None for ch in "()[] \t\n")
+    # Each of these stops at the character that opens it, so the next unclosed one ends the scan.
+    assert all(re.fullmatch(vault_module.LINK_ANGLED, ch) is None for ch in "<>\n")
+    titles = vault_module.LINK_TITLES
+    assert [re.fullmatch(cls, ch) for cls, ch in zip(titles, "\"'", strict=True)] == [None, None]
+    link_classes = {vault_module.LINK_TARGET, vault_module.LINK_ANGLED, *titles}
     # The patterns are built only from those classes, so neither can reintroduce backtracking.
     negated = re.compile(r"\[\^(?:\\.|[^\]\\])*\]")
     for pattern in (vault_module.WIKI, vault_module.MARKDOWN_LINK):
         classes = negated.findall(pattern.pattern)
-        assert classes and set(classes) <= {*text_classes, vault_module.LINK_TARGET}, classes
+        assert classes and set(classes) <= {*text_classes, *link_classes}, classes
 
 
 def test_link_patterns_have_no_wildcards() -> None:
@@ -585,6 +635,9 @@ def test_link_patterns_have_no_wildcards() -> None:
         "[" * 65536,
         "\x1b[32mok\x1b[0m line\n" * 3856,
         "[a](b" * 13107,
+        "[a](<b" * 13107,
+        '[a](b "' * 13107,
+        "[a](b '" * 13107,
         "[" + "a\n" * 32768,
         "[[a|" + "x\n" * 32768,
     ],
@@ -592,25 +645,63 @@ def test_link_patterns_have_no_wildcards() -> None:
         "brackets",
         "ansi_log",
         "unclosed_links",
+        "unclosed_angled_links",
+        "unclosed_double_titles",
+        "unclosed_single_titles",
         "unclosed_bracket_newlines",
         "unclosed_wiki_alias_newlines",
     ],
 )
 def test_pathological_link_text_yields_no_targets(text: str) -> None:
-    assert vault_module._link_targets(text) == ()
+    assert tuple(vault_module._link_targets(text)) == ()
 
 
 def test_ordinary_links_keep_their_targets() -> None:
     text = "[[a#b|c]] [x](<a.md>) [![i](img.png)](u.md) [[t]]\n[y](d/e.md#h) [[p|q]]"
-    assert vault_module._link_targets(text) == ("a", "t", "p", "a.md", "img.png", "d/e.md")
+    assert tuple(vault_module._link_targets(text)) == ("a", "t", "p", "a.md", "img.png", "d/e.md")
 
 
 def test_markdown_link_text_may_span_a_newline() -> None:
-    assert vault_module._link_targets("[long\ntext](note.md)") == ("note.md",)
+    assert tuple(vault_module._link_targets("[long\ntext](note.md)")) == ("note.md",)
+
+
+@pytest.mark.parametrize(
+    ("text", "targets"),
+    [
+        ("| [[B\\|the b note]] |", ("B",)),
+        ("| [[B#Part\\|the b note]] |", ("B",)),
+        ("[[B\\]]", ("B\\",)),
+        ("[b](<my note.md>)", ("my note.md",)),
+        ("[b](<my note.md> 'Mine')", ("my note.md",)),
+        ('[b](b.md "The b note")', ("b.md",)),
+        ("[b](b.md and more)", ()),
+        ("```sh\nif [[ -f x ]]; then\n[y](y.md)\n```\n[[After]]", ("After",)),
+        ("~~~\n[[In]]\n```\n[[In]]\n~~~\n[[After]]", ("After",)),
+        ("`[[In]]` [[After]] ``a ` [[In]]``", ("After",)),
+        ("a ` lone backtick [[After]]", ("After",)),
+        ("```npm test``` is green.\n[[After]]", ("After",)),
+        ("````\n```\n[[In]]\n````\n[[After]]", ("After",)),
+        ("```\n```yaml\n[[In]]\n```\n[[After]]", ("After",)),
+        ("[[x|see\n```js\n]]\n```\n", ()),
+        ("[`b`](b.md) `[c](c.md)`", ("b.md",)),
+    ],
+)
+def test_links_are_read_as_an_editor_writes_them_and_never_from_code(
+    text: str, targets: tuple[str, ...]
+) -> None:
+    assert tuple(vault_module._link_targets(text)) == targets
+
+
+def test_backtick_runs_of_many_lengths_are_paired_in_one_pass() -> None:
+    # None of the longer runs has a partner: a search along the line for each takes a minute.
+    line = " ".join("`" * length for length in range(2, 1200)) + " `" * 300_001
+    started = time.perf_counter()
+    assert tuple(vault_module._link_targets(f"{line}\n[[After]]")) == ("After",)
+    assert time.perf_counter() - started < 10
 
 
 def test_wiki_alias_may_span_a_newline() -> None:
-    assert vault_module._link_targets("[[n|al\nias]]") == ("n",)
+    assert tuple(vault_module._link_targets("[[n|al\nias]]")) == ("n",)
 
 
 def test_predicate_flags_control_characters_and_lone_surrogates() -> None:
@@ -928,6 +1019,7 @@ def test_selected_projection_uses_existing_read_bytes(
         "sha256": digest,
         "frontmatter": {"title": '"SKILL"', "tags": '["One", "two"]', "type": "reference"},
         "links": ("target",),
+        "links_cut": False,
         "frontmatter_error": None,
     }
     assert note.source.encode() == path.read_bytes() == raw

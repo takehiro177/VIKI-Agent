@@ -7,7 +7,7 @@ import type { ChatAgent } from "../../state/chatAgents";
 import type { ExcerptApi, VaultExcerpt, VaultExcerptPart } from "../../state/excerptApi";
 import "./ExcerptChips.css";
 
-type ChipState = "checking" | "fresh" | "stale" | "missing" | "unknown";
+type ChipState = "checking" | "fresh" | "stale" | "missing" | "shorter" | "unknown";
 interface Check {
   state: Exclude<ChipState, "checking">;
   result?: VaultExcerpt;
@@ -25,7 +25,7 @@ export interface ExcerptChipsProps {
   onFreshChange?: (allFresh: boolean) => void;
 }
 
-const MISSING_CODES = new Set(["not_found", "forbidden", "invalid_range"]);
+const MISSING_CODES = new Set(["not_found", "forbidden"]);
 
 /** How many excerpts one turn carries: the service's `turn_parts.EXCERPTS_PER_TURN`, which
  * `durableApi`'s own `MAX_PARTS` reads a saved draft against. */
@@ -60,9 +60,9 @@ export function withExcerpt(
 }
 
 function failure(error: unknown): Check {
-  return {
-    state: error instanceof Error && MISSING_CODES.has(error.message) ? "missing" : "unknown",
-  };
+  const code = error instanceof Error ? error.message : "";
+  if (code === "invalid_range") return { state: "shorter" };
+  return { state: MISSING_CODES.has(code) ? "missing" : "unknown" };
 }
 
 function compare(part: VaultExcerptPart, result: VaultExcerpt): Check {
@@ -188,6 +188,11 @@ export function ExcerptChips({
         pending.controller.signal,
       );
       if (refreshRef.current !== pending) return;
+      // A check that never answered is only run again: a changed note still waits for Refresh.
+      if (checks[partKey(part)]?.state === "unknown") {
+        setChecks((previous) => ({ ...previous, [partKey(part)]: compare(part, result) }));
+        return;
+      }
       // The new part is already known fresh: seeding it saves the check a second request.
       setChecks((previous) => ({
         ...previous,
@@ -227,7 +232,7 @@ export function ExcerptChips({
               <span className="excerpt-chip-label" id={id}>
                 {`${part.ref} (lines ${part.start_line}–${part.end_line})`}
               </span>
-              {state === "stale" && (
+              {(state === "stale" || state === "unknown") && (
                 <button
                   type="button"
                   className="excerpt-chip-action"
@@ -254,7 +259,10 @@ export function ExcerptChips({
                 {state === "stale" &&
                   "The note has changed. Refresh or remove this excerpt before sending."}
                 {state === "missing" && "This note cannot be read. Remove the excerpt."}
-                {state === "unknown" && "Could not check this excerpt."}
+                {state === "shorter" &&
+                  "The note is shorter now and these lines are gone. Remove the excerpt."}
+                {state === "unknown" &&
+                  "Could not check this excerpt. Refresh or remove it before sending."}
               </span>
               {state === "fresh" && check?.result ? (
                 <details className="excerpt-chip-details">

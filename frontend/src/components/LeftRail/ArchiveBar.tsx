@@ -18,8 +18,8 @@ export interface ArchiveBarProps {
 }
 
 const RETENTION_NOTE =
-  "Archiving closes an open chat and hides it from this list. Claude Code still deletes each transcript 30 days " +
-  "after its last activity by default (cleanupPeriodDays).";
+  "Archiving closes an open chat and hides it from this list. Claude Code deletes the transcripts of its own chats 30 days " +
+  "after their last activity by default (cleanupPeriodDays).";
 
 export function ArchiveBar({
   showArchived,

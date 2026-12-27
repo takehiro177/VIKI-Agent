@@ -27,6 +27,12 @@ test("the arc sits 8px outside the button with a 3px border; its top colour is u
   expect(rule).toMatch(/border-top-color:\s*rgb\(var\(--or-rgb\) \/ 0\.9\)/);
 });
 
+test("in forced colours the resting ring and the arc's undrawn part take the page's colour", () => {
+  const forced = narrowBlock(css, "@media (forced-colors: active)");
+  expect(ruleIn(forced, ".dloop-launcher-ring,\n  .dloop-launcher-arc")).toMatch(/Canvas/);
+  expect(ruleIn(forced, ".dloop-launcher-look-alert .dloop-launcher-ring")).toMatch(/Highlight/);
+});
+
 test("the badge grows to 24px, 2px inside the top-right corner, with bigger text", () => {
   const rule = ruleIn(css, ".dloop-launcher-badge");
   expect(rule).toMatch(/top:\s*2px/);

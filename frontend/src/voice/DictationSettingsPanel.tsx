@@ -6,12 +6,15 @@
  * When `DictationApi.setup` exists, the panel also offers to install whichever `IN_APP_MODELS`
  * row is not yet installed: a sized Install button,
  * a progress bar and Cancel while one downloads, and Resume or Try again on a paused or failed
- * download — the same shape as the natural-voices pack card (`VoiceEngineField.tsx`). A row that
- * finishes installing calls `onRefresh` so the caller re-reads `GET /api/v2/voice`, and a non-
- * `small-q8_0` model also calls `onChooseModel` so dictation switches to the model just installed.
+ * download — the same shape as the natural-voices pack card (`VoiceEngineField.tsx`). An installed
+ * row offers Repair, the same install again: it checks the files and downloads a damaged one. A row
+ * that finishes installing calls `onRefresh` so the caller re-reads `GET /api/v2/voice`, and a non-
+ * `small-q8_0` model also calls `onChooseModel` so dictation switches to the model just installed
+ * (not after a repair).
  */
 
 import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import { visibleInterval } from "../state/visibility";
 import { DictationApiError } from "./dictationApi";
 import {
   type DictationApi,
@@ -25,6 +28,11 @@ import {
 import "../components/Settings/VoiceEngineField.css";
 
 const SMALL_MODEL = "small-q8_0";
+const POLL_MS = 5_000;
+const INSTALLING_POLL_MS = 1_000;
+
+const installing = (setup: DictationSetup) =>
+  setup.models.some((row) => row.state === "installing");
 
 const WORDS = {
   title: "Dictation",
@@ -146,6 +154,10 @@ function setupActionErrorSentence(code: string): string {
 
 const UNSET = "";
 
+// The models under repair. Kept outside the card: leaving Settings and coming back while one runs
+// must not make its end look like a first install, which chooses the model.
+const repairs = new Set<string>();
+
 export function DictationSettingsPanel({
   api,
   status,
@@ -185,9 +197,12 @@ export function DictationSettingsPanel({
     const prev = modelStates.current;
     for (const row of next.models) {
       const was = prev.get(row.model);
+      if (row.state === "installing" && was === "installed") repairs.add(row.model);
+      const repaired = repairs.has(row.model);
+      if (row.state === "installed" || row.state === "not_installed") repairs.delete(row.model);
       if (row.state === "installed" && was !== undefined && was !== "installed") {
         onRefreshRef.current();
-        if (row.model !== SMALL_MODEL) onChooseModelRef.current?.(row.model);
+        if (row.model !== SMALL_MODEL && !repaired) onChooseModelRef.current?.(row.model);
       }
     }
     modelStates.current = new Map(next.models.map((row) => [row.model, row.state]));
@@ -224,23 +239,25 @@ export function DictationSettingsPanel({
     };
   }, [api, applySetup]);
 
-  // While any row is installing, re-read every second; a fresh read with nothing installing lets
-  // this stop on its own (the effect's own condition fails on the next run).
+  // Re-read every second during an install, and every five at rest: another window or
+  // `viki-agent dictation install` can start or finish one.
   useEffect(() => {
-    if (!api.setup || setup === null || !setup.models.some((row) => row.state === "installing"))
-      return;
+    if (!api.setup || setup === null) return;
     let live = true;
-    const id = setInterval(() => {
-      api.setup?.status().then(
-        (next) => {
-          if (live) applySetup(next);
-        },
-        () => {},
-      );
-    }, 1000);
+    const stop = visibleInterval(
+      () => {
+        api.setup?.status().then(
+          (next) => {
+            if (live) applySetup(next);
+          },
+          () => {},
+        );
+      },
+      installing(setup) ? INSTALLING_POLL_MS : POLL_MS,
+    );
     return () => {
       live = false;
-      clearInterval(id);
+      stop();
     };
   }, [api, setup, applySetup]);
 
@@ -252,7 +269,12 @@ export function DictationSettingsPanel({
   function installModel(model: string): void {
     if (!api.setup) return;
     setSetupError(null);
-    api.setup.install(model).then(applySetup, (err) => {
+    const { setup: setupApi } = api;
+    setupApi.install(model).then(applySetup, async (err) => {
+      // Refused because an install already runs, the row shows that one instead of an error.
+      const next = await setupApi.status().catch(() => null);
+      if (next) applySetup(next);
+      if (next && installing(next)) return;
       setSetupError(err instanceof DictationApiError ? err.code : "unavailable");
     });
   }
@@ -272,6 +294,14 @@ export function DictationSettingsPanel({
   }
 
   function setupRow(row: DictationSetupModel): ReactElement {
+    if (row.state === "installed")
+      return (
+        <div key={row.model} className="voice-pack-actions">
+          <button type="button" className="btn txt sm" onClick={() => installModel(row.model)}>
+            Repair {row.model}
+          </button>
+        </div>
+      );
     const turbo = row.model !== SMALL_MODEL;
     if (row.state === "not_installed")
       return (
@@ -329,11 +359,9 @@ export function DictationSettingsPanel({
     );
   }
 
-  const installableRows =
-    setup === null ? [] : setup.models.filter((row) => row.state !== "installed");
-
+  const rows = setup?.models ?? [];
   const canInstall =
-    !!api.setup && !setupReadError && installableRows.some((row) => row.state === "not_installed");
+    !!api.setup && !setupReadError && rows.some((row) => row.state === "not_installed");
   return (
     <div className="settings-row" data-setting-key="voice.status">
       <div className="settings-row-label">
@@ -353,14 +381,14 @@ export function DictationSettingsPanel({
                 </button>
               </p>
             )}
-            {installableRows.length > 0 && (
+            {rows.length > 0 && (
               <div className="voice-pack-card">
                 {setupError !== null && (
                   <p className="settings-error" role="alert">
                     {setupActionErrorSentence(setupError)}
                   </p>
                 )}
-                {installableRows.map((row) => setupRow(row))}
+                {rows.map((row) => setupRow(row))}
               </div>
             )}
             {status.fallback !== null && (

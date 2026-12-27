@@ -84,7 +84,7 @@ const openItem = (...ids: string[]): RoutineItem => {
   return item({ active_run: runs[0] ?? null, active_runs: runs });
 };
 
-const WITH_CARD = { s1: { cards: [{}] } } as never;
+const WITH_CARD = { s1: { cards: [{ data: { tool_use_id: "t1" } }] } } as never;
 const NO_CARD = { s1: { cards: [] } } as never;
 
 const ready = (...items: RoutineItem[]): RoutinesSnapshot => ({
@@ -119,7 +119,7 @@ describe("noticesFor", () => {
   test("a new waiting attempt, a new finished attempt, and nothing for what was already there", () => {
     const before = signalsOf([item()], NO_CARD);
     expect(noticesFor(before, signalsOf([running("a2")], WITH_CARD))).toEqual([
-      { kind: "waiting", routineId: "r1", tag: "viki-routine-a2-waiting" },
+      { kind: "waiting", routineId: "r1", tag: "viki-routine-a2-waiting-t1" },
     ]);
     expect(noticesFor(before, signalsOf([finished("a2", "failed")], NO_CARD))).toEqual([
       { kind: "not_done", routineId: "r1", tag: "viki-routine-a2-done" },
@@ -158,12 +158,49 @@ describe("noticesFor", () => {
     ]);
   });
 
+  test("each run of a slot that ends or starts waiting gives one notice", () => {
+    const cards = (...ids: string[]) =>
+      Object.fromEntries(
+        ids.map((id) => [`s-${id}`, { cards: [{ data: { tool_use_id: "t1" } }] }]),
+      ) as never;
+    const waiting = signalsOf([openItem("a3", "a2", "a1")], cards("a1"));
+    const both = signalsOf([openItem("a3", "a2", "a1")], cards("a1", "a2"));
+    expect(noticesFor(waiting, both)).toEqual([
+      { kind: "waiting", routineId: "r1", tag: "viki-routine-a2-waiting-t1" },
+    ]);
+    const ended = (id: string, outcome: string | null) =>
+      run({ attempt: attempt({ attempt_id: id, outcome }) });
+    const batch = (...runs: RoutineRun[]) =>
+      signalsOf([item({ last_attempt: runs[0] ?? null, last_batch: runs })], NO_CARD);
+    const first = batch(ended("a3", null), ended("a2", null), ended("a1", "blocked"));
+    expect(noticesFor(both, first)).toEqual([
+      { kind: "not_done", routineId: "r1", tag: "viki-routine-a1-done" },
+    ]);
+    const all = batch(ended("a3", "succeeded"), ended("a2", "failed"), ended("a1", "blocked"));
+    expect(noticesFor(first, all)).toEqual([
+      { kind: "done", routineId: "r1", tag: "viki-routine-a3-done" },
+      { kind: "not_done", routineId: "r1", tag: "viki-routine-a2-done" },
+    ]);
+    expect(noticesFor(all, all)).toEqual([]);
+  });
+
+  test("a run's second card has a tag of its own", () => {
+    const cardOf = (call: string) =>
+      ({ "s-a1": { cards: [{ data: { tool_use_id: call } }] } }) as never;
+    const items = [openItem("a1")];
+    const tags = ["t1", "t2"].map(
+      (call) => noticesFor(signalsOf(items, NO_CARD), signalsOf(items, cardOf(call)))[0]?.tag,
+    );
+    expect(tags).toEqual(["viki-routine-a1-waiting-t1", "viki-routine-a1-waiting-t2"]);
+  });
+
   test("a newer run starting while an older one waits raises no new notice", () => {
-    const cardOn = (id: string) => ({ [`s-${id}`]: { cards: [{}] } }) as never;
+    const cardOn = (id: string) =>
+      ({ [`s-${id}`]: { cards: [{ data: { tool_use_id: "t1" } }] } }) as never;
     const before = signalsOf([openItem("a2", "a1")], NO_CARD);
     const olderWaiting = signalsOf([openItem("a2", "a1")], cardOn("a1"));
     expect(noticesFor(before, olderWaiting)).toEqual([
-      { kind: "waiting", routineId: "r1", tag: "viki-routine-a1-waiting" },
+      { kind: "waiting", routineId: "r1", tag: "viki-routine-a1-waiting-t1" },
     ]);
     // a3 starts while a1 still holds the only card; a1, not a3, stays the waiting attempt.
     const thirdStarted = signalsOf([openItem("a3", "a2", "a1")], cardOn("a1"));
@@ -232,14 +269,14 @@ describe("useRoutineNotifications", () => {
     expect(shown[0]).toMatchObject({
       title: "VIKI",
       body: "A routine is waiting for confirmation",
-      tag: "viki-routine-a1-waiting",
+      tag: "viki-routine-a1-waiting-t1",
     });
   });
 
   test("the card appearing in an attempt already running is the waiting transition", () => {
     const { shown, update } = mount({ snapshot: ready(running("a1")), sessions: NO_CARD });
     update({ snapshot: ready(running("a1")), sessions: WITH_CARD });
-    expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a1-waiting"]);
+    expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a1-waiting-t1"]);
   });
 
   test("a new finished attempt notifies as done or not done", () => {
@@ -258,7 +295,7 @@ describe("useRoutineNotifications", () => {
     update({ snapshot: ready(running("a1")), sessions: WITH_CARD });
     update({ snapshot: ready(finished("a1", "succeeded")) });
     update({ snapshot: ready(finished("a1", "succeeded")) });
-    expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a1-waiting", "viki-routine-a1-done"]);
+    expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a1-waiting-t1", "viki-routine-a1-done"]);
   });
 
   test("a routine first seen after the baseline is silent", () => {
@@ -267,7 +304,7 @@ describe("useRoutineNotifications", () => {
     update({ snapshot: ready(item(), other("a5")), sessions: WITH_CARD });
     expect(shown).toEqual([]);
     update({ snapshot: ready(item(), other("a6")), sessions: WITH_CARD });
-    expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a6-waiting"]);
+    expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a6-waiting-t1"]);
   });
 
   describe.each([
@@ -292,7 +329,7 @@ describe("useRoutineNotifications", () => {
         expect(shown).toEqual([]);
         // a genuinely new attempt after the hold notifies
         update({ snapshot: ready(running("a2")), sessions: WITH_CARD });
-        expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a2-waiting"]);
+        expect(shown.map((s) => s.tag)).toEqual(["viki-routine-a2-waiting-t1"]);
       });
     },
   );

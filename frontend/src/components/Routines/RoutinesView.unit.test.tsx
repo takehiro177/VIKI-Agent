@@ -338,6 +338,17 @@ describe("RoutinesView", () => {
     expect(document.querySelector("i")).toBeNull();
   });
 
+  test("opening the selected routine from outside leaves the form for its detail", () => {
+    const { view, all } = setup(snap([item()]), { selectedId: "r1", visit: 1 });
+    const form = () => document.querySelector(".routine-editor form");
+    fireEvent.click(screen.getByRole("button", { name: "New routine" }));
+    expect(form()).toBeTruthy();
+    view.rerender(<RoutinesView {...all} />);
+    expect(form()).toBeTruthy();
+    view.rerender(<RoutinesView {...all} visit={2} />);
+    expect(form()).toBeNull();
+  });
+
   test("groups attention and supplied occurrences, preserving order and keeping archived last", () => {
     const active_run = {
       attempt_id: "a1",

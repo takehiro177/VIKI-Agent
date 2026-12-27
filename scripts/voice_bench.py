@@ -8,9 +8,12 @@
 Dev tooling: the server never imports it. It starts one `VoiceEngine` on `<data>/voice/` (so
 `VIKI_DATA_DIR` picks the folder), feeds fixtures as 20 ms frames, and prints one JSON report:
 start time, worker memory, GPU memory, and per language the error and the latency percentiles. A
+fallback to the CPU is named on stderr, and it fails a `--smoke` of a named `--backend`. A
 miss counts as +infinity in a percentile and prints as null. Texts print only with `--show-text`;
 the only file written is `--out`. An item whose language the model does not list is fed as "auto"
-(the row's `fed_language` says so) and still scored in its own language.
+(the row's `fed_language` says so) and still scored in its own language. Each row names the model
+and backend that served it, and the report lists them under `mixed` when there was more than one.
+A run where no speech item finished exits 1; `--languages` that match no speech item exit 2.
 
 Fixtures are `<dir>/manifest.json` with `{"items": [{"wav", "language", "reference", "kind"}]}` and
 16 kHz mono s16le WAVs beside it.
@@ -508,6 +511,24 @@ def measure(
     }
 
 
+class _NoSpeech(Exception):
+    pass
+
+
+def _fallback(engine: voice_engine.VoiceEngine) -> dict[str, Any] | None:
+    return dataclasses.asdict(engine.fallback) if engine.fallback else None
+
+
+def _pair(engine: voice_engine.VoiceEngine) -> dict[str, Any]:
+    """What serves a capture now: a restart after a failed one can change all of it."""
+    return {
+        "model": engine.model_id,
+        "backend": engine.backend,
+        "device": engine.device,
+        "fallback": _fallback(engine),
+    }
+
+
 async def run_items(
     engine: voice_engine.VoiceEngine, directory: Path, items: Sequence[dict[str, Any]], args: Any
 ) -> tuple[list[dict[str, Any]], list[float], int]:
@@ -525,6 +546,7 @@ async def run_items(
                 + [bytes(FRAME_BYTES)] * LEAD_FRAMES
             )
             error = None
+            pair = _pair(engine)
             # a language the model does not list can only be fed as "auto"
             allowed = voice_models.MODELS[engine.model_id or ""].languages
             fed_language = item["language"] if item["language"] in allowed else "auto"
@@ -538,7 +560,7 @@ async def run_items(
                 )
             except VoiceError as exc:
                 capture, error = Capture(), exc.code
-            row = measure(item, pcm, capture, error)
+            row = measure(item, pcm, capture, error) | pair
             row["pass"] = number
             row["fed_language"] = fed_language
             rows.append(row)
@@ -612,8 +634,8 @@ async def _bench(
         else voice_models.MODELS[engine.model_id].languages
     )
     items = select_items(manifest["items"], languages, args.per_language)
-    if not items:
-        raise SystemExit("no fixture matches --languages")
+    if not any(item["kind"] == "speech" for item in items):
+        raise _NoSpeech("no speech item in the fixtures matches --languages")
     busy = [
         await winproc.spawn(
             [sys.executable, "-c", "while True: pass"],
@@ -635,7 +657,11 @@ async def _bench(
         "contention": args.contention,
         "working_set_mib_after_each_capture": working_sets,
         **summarize(rows, latency=not args.fast),
+        **{key: rows[-1][key] for key in ("model", "backend", "device")},
     }
+    used = sorted({f"{row['backend']} {row['model']}" for row in rows})
+    if len(used) > 1:
+        report["mixed"] = used
     if not args.show_text:
         for row in rows:
             del row["hypothesis"], row["reference"]
@@ -673,10 +699,7 @@ async def _run(args: argparse.Namespace, data: Path) -> int:
         report = {
             "engine": voice_models.ENGINE,
             "version": voice_models.ENGINE_VERSION,
-            "model": engine.model_id,
-            "backend": engine.backend,
-            "device": engine.device,
-            "fallback": dataclasses.asdict(engine.fallback) if engine.fallback else None,
+            **_pair(engine),
             "start_s": round(time.perf_counter() - started, 3),
             "hash_s": round(await asyncio.to_thread(hash_seconds, data, engine), 3),
         }
@@ -685,12 +708,16 @@ async def _run(args: argparse.Namespace, data: Path) -> int:
         else:
             extra, rows = await _bench(engine, args)
             report |= extra
+        report["fallback"] = _fallback(engine)
         if engine.pid is not None:
             report["worker_memory"] = worker_memory(engine.pid)
         on_cuda = engine.backend == "cuda"
     except VoiceError as exc:
         print(f"error: {exc.code} {exc.detail or ''}".rstrip())
         return 1
+    except _NoSpeech as error:
+        print(error, file=sys.stderr)
+        return 2
     finally:
         await engine.close()
         gpu_report = await gpu.stop() if gpu is not None else None
@@ -702,15 +729,26 @@ async def _run(args: argparse.Namespace, data: Path) -> int:
         report["tcp_poll"] = {"polls": watch.polls, "rows_for_worker": len(watch.rows)}
     if (rss := children_peak_rss_mib()) is not None:
         report["peak_rss_children_mib"] = rss
-    print(json.dumps(report, indent=2))
-    if args.show_text:
-        for row in rows:
-            print(row["wav"], "|", row["reference"], "|", row["hypothesis"])
     if args.out is not None:
         args.out.write_text(
             json.dumps({"report": report, "rows": rows}, indent=2), encoding="utf-8"
         )
-    return 1 if args.smoke and not report["done_within_final_timeout"] else 0
+    print(json.dumps(report, indent=2))
+    if args.show_text:
+        # A redirected Windows console may not hold every language's characters.
+        encoding = sys.stdout.encoding
+        for row in rows:
+            line = f"{row['wav']} | {row['reference']} | {row['hypothesis']}"
+            print(line.encode(encoding, "backslashreplace").decode(encoding))
+    fell_back = engine.fallback
+    if fell_back is not None:
+        reason = f"{fell_back.code} {fell_back.detail or ''}".rstrip()
+        print(f"{fell_back.backend} failed ({reason}): used the CPU instead", file=sys.stderr)
+    if not args.smoke:
+        finished = any(r["kind"] == "speech" and not r["capture_error"] for r in rows)
+        return 0 if finished else 1
+    missed = fell_back is not None and args.backend != "auto"
+    return 1 if missed or not report["done_within_final_timeout"] else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -718,7 +756,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.smoke == (args.fixtures is not None):
         parser.error("give --smoke or a fixtures folder, not both and not neither")
-    if args.repeat < 1 or args.contention < 0 or (args.per_language or 1) < 1:
+    too_few = args.per_language is not None and args.per_language < 1
+    if args.repeat < 1 or args.contention < 0 or too_few:
         parser.error("--repeat and --per-language must be at least 1, --contention at least 0")
     if args.tcp_poll and sys.platform != "win32":
         parser.error("--tcp-poll reads the Windows TCP table")

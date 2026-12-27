@@ -8,7 +8,7 @@ import {
   IssuesApiError,
 } from "../../clients/code/issuesApi";
 import type { RootsApi, WorktreeJson } from "../../clients/code/rootsApi";
-import { refreshRoots, resetRoots } from "../../state/sessionRoots";
+import { noteWorktree, refreshRoots, resetRoots } from "../../state/sessionRoots";
 import { GH_INSTALL_URL, Issues, issueRefusal } from "./Issues";
 
 const A = "00000000-0000-4000-8000-00000000000a";
@@ -351,4 +351,29 @@ test("without a session starter there is no New worktree from issue", async () =
   mountIssues(issuesApi());
   await settled();
   expect(screen.queryByRole("button", { name: /New worktree from issue/ })).toBeNull();
+});
+
+test("a chosen worktree that goes away is said under the picker", async () => {
+  const worktree: WorktreeJson = {
+    worktree_id: TREE,
+    workspace_id: A,
+    branch: "viki/a",
+    base_oid: "a".repeat(40),
+    path: "area/a",
+    state: "ready",
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+  };
+  act(() => noteWorktree(worktree));
+  mountIssues(issuesApi());
+  await settled();
+  fireEvent.change(screen.getByRole("combobox", { name: "Checkout" }), {
+    target: { value: TREE },
+  });
+  await settled();
+  act(() => noteWorktree({ ...worktree, state: "removed" }));
+  await settled();
+  expect(
+    screen.getByText("The worktree viki/a is gone. This folder is selected now."),
+  ).toBeTruthy();
 });

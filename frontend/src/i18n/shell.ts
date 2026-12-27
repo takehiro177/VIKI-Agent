@@ -44,6 +44,12 @@ export const catalog = defineCatalog({
     "shell.agent_changes.added_other": "{count} routines were added by chats.",
     "shell.agent_changes.failed": "Couldn't finish this. Try again.",
     "shell.agent_changes.not_applied": "The change did not apply.",
+    "shell.agent_changes.working": "Working…",
+    "shell.agent_changes.unread": "Couldn't read the changes chats ask for.",
+    "shell.agent_changes.still_waiting":
+      "VIKI Agent didn't answer. The change has not started and still waits for you.",
+    "shell.agent_changes.unknown":
+      "VIKI Agent didn't say how this ended. Check whether it was done before you ask for it again.",
     "shell.agent_changes.made_one": "1 change was made by a chat.",
     "shell.agent_changes.made_other": "{count} changes were made by chats.",
     "shell.agent_changes.ask_routine_edit": "Chat “{title}” asks to change routine “{name}”.",
@@ -69,10 +75,10 @@ export const catalog = defineCatalog({
     "shell.agent_changes.note_bot_create":
       "In a vault where Bots work on their own, it can act without asking.",
     "shell.agent_changes.note_bot_delete":
-      "Pauses its routines and deletes what it learned. Its chats, memory files and profile stay. This can't be undone.",
+      "Pauses its routines and deletes the lessons and facts that wait for you. Its chats, memory files, approved records and profile stay. This can't be undone.",
     "shell.agent_changes.note_profile_create": "Bots and routines run with what this profile says.",
     "shell.agent_changes.note_profile_edit":
-      "Routines use this on their next run; a Bot's main chat uses it after New chat.",
+      "Routines use this on their next run; a Bot's main chat uses it after New conversation.",
     "shell.agent_changes.fact_profile": "Profile: {value}.",
     "shell.agent_changes.fact_vault": "Vault: {value}.",
     "shell.agent_changes.fact_state": "State: {value}.",
@@ -115,7 +121,7 @@ export const catalog = defineCatalog({
       "Moves the folder into the work home under this name.",
     "shell.agent_changes.worktree_remove": "Remove outside worktree {name}",
     "shell.agent_changes.worktree_remove_note":
-      "Removes it if it is clean; otherwise archives it for 30 days and keeps its branch.",
+      "Removes it and its local branch if its work is proven merged; keeps it while its pull request is open; otherwise archives it for 30 days and keeps its branch. If its folder is gone, Git only forgets it.",
     "shell.agent_changes.worktree_setup": "Set up worktree {name}",
     "shell.agent_changes.worktree_setup_note":
       "Apply runs your check in this worktree as it is now, with your account's rights.",
@@ -160,9 +166,11 @@ export const catalog = defineCatalog({
       "Sign in to Claude Code to keep chatting: VIKI Agent opens Claude Code's own sign-in in your desktop's terminal, and your browser shows the Claude sign-in page.",
     "shell.signin.button": "Sign in",
     "shell.signin.opening": "Opening…",
-    "shell.signin.opened": "Finish signing in in your browser, then send your message again.",
+    "shell.signin.opened": "Use your browser to finish signing in, then send your message again.",
     "shell.signin.provider":
       "VIKI Agent can't start Claude Code right now. See Settings → Providers.",
+    "shell.signin.no_answer":
+      "No answer came. The sign-in window may still open; if it does not, select Sign in again.",
     "shell.signin.failed":
       "The sign-in window could not open. In a terminal, run claude auth login.",
 
@@ -194,6 +202,24 @@ export const catalog = defineCatalog({
     "shell.chat_only.pick_vault": "The selected folder is a project. Pick a vault to launch in.",
     "shell.new_chat_here.worktree": "New chat in this worktree",
     "shell.new_chat_here.main": "New chat in main checkout",
+    "shell.sessions.conflict":
+      "Your change was not saved: this chat was changed in another window. Check the list, then try again.",
+    "shell.close_failed": "This session could not be closed.",
+    "shell.close_unheard": "No answer came, so this session may already be closed.",
+    "shell.send_left":
+      "This message was not sent, because you left it while the app was getting its chat ready. Send it again.",
+    "shell.drafts_full":
+      "Your text is still here but not saved: this vault's draft storage is full. It holds up to 100 unsent messages or 16 MB. Send or clear a message in another chat, or reset Drafts in Data locations, which deletes every saved draft. Then retry.",
+    "shell.send_history_full":
+      "Not sent: this vault's send history is full. Your text is saved. Reset Send history in Data locations, then send again.",
+    "shell.history_gap": "Newer saved messages after this point are not shown.",
+    "shell.return_to_latest": "Return to latest",
+    "shell.files_left":
+      "{names} were not attached: the message box closed before they were ready. Add them again.",
+    "shell.files_left.one":
+      "{names} was not attached: the message box closed before it was ready. Add it again.",
+    "shell.message_cut":
+      "Only {max} characters fit in this message. The end of the added text was left out.",
 
     "shell.limit.raise": "Or raise the limit in Settings.",
     "shell.limit.change": "Change limit",

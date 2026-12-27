@@ -16,7 +16,8 @@
  * `parse_presence` requires exactly these keys and those exact bounds).
  *
  * The body stays within the server's 4,096-byte cap: `fitDrafts` drops the `sources` part, then
- * the `context` part, before `fitSecondLook` trims the second look's refs.
+ * the `context` and `skill` parts and the first of the skills already used, before `fitSecondLook`
+ * trims the second look's refs.
  *
  * At most one request is in flight at a time: a slow answer delays the next post rather than
  * racing it, and only the latest body stays queued behind it (it never stacks). Presence is best
@@ -105,9 +106,8 @@ function bodyBytes(body: PresenceBody): number {
 }
 
 /** `body` with its second-look part kept only while the whole body fits `MAX_BODY_BYTES`: refs go
- * from the end first, then the part itself (the server refuses a part with no ref). A body over the
- * cap without the part is left as it was built, and so is a part whose chat or turn id is not a
- * canonical UUID, which the server would refuse whole. */
+ * from the end first, then the part itself (the server refuses a part with no ref). A part whose
+ * chat or turn id is not a canonical UUID goes too: the server would refuse the whole report. */
 function fitSecondLook(body: PresenceBody): PresenceBody {
   const page = body.page;
   const look = page?.second_look;
@@ -124,7 +124,9 @@ function fitSecondLook(body: PresenceBody): PresenceBody {
 /** `body` with its context and sources parts kept only while they can be accepted: a part whose
  * chat or turn id is not a canonical UUID goes (the server would refuse the whole report), then,
  * while the body is over `MAX_BODY_BYTES`, `sources` and then `context`. Runs before
- * `fitSecondLook`, so these two small parts yield first and the second look keeps its refs. */
+ * `fitSecondLook`, so these two small parts yield first and the second look keeps its refs. What
+ * would be over even without a second look loses `skill`, then the oldest names in `suggest.used`,
+ * then `suggest`; the rest always fits. */
 function fitDrafts(body: PresenceBody): PresenceBody {
   const page = body.page;
   if (!page) return body;
@@ -138,6 +140,12 @@ function fitDrafts(body: PresenceBody): PresenceBody {
   const over = (candidate: PageFacts) => bodyBytes({ ...body, page: candidate }) > MAX_BODY_BYTES;
   if (over(fitted)) fitted.sources = null;
   if (over(fitted)) fitted.context = null;
+  const bare = () => over({ ...fitted, second_look: null });
+  if (bare()) fitted.skill = null;
+  while (fitted.suggest && bare()) {
+    const { used } = fitted.suggest;
+    fitted.suggest = used.length > 0 ? { ...fitted.suggest, used: used.slice(1) } : null;
+  }
   return { ...body, page: fitted };
 }
 

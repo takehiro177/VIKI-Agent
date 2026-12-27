@@ -33,7 +33,7 @@ test("open names the account it signs in for in the query", async () => {
 });
 
 test("only exactly {opened: true} is an answer", async () => {
-  for (const body of [{}, { opened: false }, { opened: "true" }, { opened: true, extra: 1 }, []]) {
+  for (const body of [{}, { opened: false }, { opened: "true" }, { opened: true, extra: 1 }]) {
     expect(await code(createProviderLoginApi("tok", reply(body)).open())).toBe("unavailable");
   }
 });
@@ -44,7 +44,8 @@ test("a refusal carries its code, else unavailable", async () => {
   expect(await code(createProviderLoginApi("tok", reply({}, 500)).open())).toBe("unavailable");
 });
 
-test("an answer over 64 KiB is unavailable", async () => {
+test("an answer that is no object or over 64 KiB leaves the outcome open, with no refusal code", async () => {
+  expect(await code(createProviderLoginApi("tok", reply([])).open())).toBe("other");
   // Padded with trailing whitespace, not a second key: an otherwise-valid {opened: true} body
   // that JSON.parse would still accept as a 1-key success shape if the cap let it through, so
   // this only fails for the byte cap, never for the exact-shape check.
@@ -52,7 +53,7 @@ test("an answer over 64 KiB is unavailable", async () => {
     async () =>
       new Response(`${JSON.stringify({ opened: true })}${" ".repeat(70 * 1024)}`, { status: 200 }),
   ) as typeof fetch;
-  expect(await code(createProviderLoginApi("tok", big).open())).toBe("unavailable");
+  expect(await code(createProviderLoginApi("tok", big).open())).toBe("other");
 });
 
 test("the request aborts at the 15 s timeout, not before", async () => {

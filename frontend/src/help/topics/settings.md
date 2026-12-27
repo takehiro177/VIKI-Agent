@@ -11,14 +11,14 @@ Select **Settings** from the gear (**App menu**) at the bottom of the left sideb
 Settings opens on these pages, in this order:
 
 - **General**: names and avatars, and **Projects** settings: code font size, line wrap, idle-worktree cleanup, **Work home** and **Work home budget (GB)**.
-- **Appearance and Accessibility**: theme, display size, spacing and motion.
+- **Appearance and Accessibility**: theme, display size, spacing and animations.
 - **Chat**: defaults for new chats, voice input and reading replies aloud.
 - **Providers**: Claude Code setup, Codex sign-in, Magpie routing and chat models.
 - **Vault**: the folder of what your organization knows and decided, your other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
 - **Bots**: choose Claude Code or Codex for each Bot's new chats. Edit profiles, review team instructions and check project routing.
-- **Instructions and Persona**: shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: **Save** replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown. Select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
+- **Instructions and Persona**: shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: its **Save** button replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown. Select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
 - **Privacy and Storage**: folder paths in diagnostics.
-- **Diagnostics and About**: the app's version, where your data goes, and a diagnostics report.
+- **Diagnostics and About**: the app's version, update checks, where your data goes, and a diagnostics report.
 
 ## Finding a setting
 
@@ -31,6 +31,8 @@ the matching controls.
 Changes on **General**, **Chat** and **Privacy and Storage** save automatically. Text fields
 save when you leave the field or press Enter. On **Appearance and Accessibility**, changes
 preview immediately; select **Apply** to keep them or **Cancel** to return to the saved values.
+
+If these pages can't read your saved settings, select **Refresh**.
 
 ## Proactive suggestions and automation
 
@@ -50,17 +52,17 @@ Choose **Default chat agent** on **Chat** or **Providers** to start new vault an
 - Runs of a routine set to **Only when a card is waiting**, one per card.
 - Task threads sent from a list in its chat or opened for a Kanban answer while its main chat is busy.
 
-Under **Worker chats**, choose **Claude Code** (the default) or **Codex** as the **Worker agent** for new workers. Existing workers keep their agent. An ordinary Claude Code chat can start up to 3 workers at once in worktrees it created.
+Under **Worker chats**, choose **Claude Code** (the default) or **Codex** as the **Worker agent** for new workers. Existing workers keep their agent. An ordinary Claude Code chat can start workers in worktrees it created. Up to 3 workers run at once across all chats, and one chat can start 12 in all.
 
 **Hand work to other agents** sets what a chat may start: these workers, and work it hands to another agent in the chat itself. **Ask** (the default) sends the other agent's approval requests to you, and handed-over work waits for your **Allow once** before it starts. **Auto** starts it without a card when the chat itself is in **Auto**, **Approve for me** or **Full access**, and lets auto mode or Codex review requests. **Off** blocks starts and follow-up messages from the calling chat. Claude Code workers use Manual or auto mode. Codex workers can make local edits in either mode and don't inherit **Full access**.
 
-**Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
+**Claude accounts** lists the Claude subscriptions VIKI Agent can run on (up to 8). Select **Add account**, restart VIKI Agent, then sign in. Each account needs a folder of its own: the default account's folder can't be added. Pick one per vault in **Vault**, per project in **Projects**, per Bot in **Bot settings**, or per new chat.
 
 ## Codex sign-in
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
-In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. The status bar shows weekly usage for Claude Code and Codex, with local reset times when available. A dash means the agent has no current figure for that window.
+In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. In a chat, the status bar shows that chat's agent's weekly usage, with the local reset time when available. A dash means the agent has no current figure.
 
 ## Connecting your own model
 
@@ -87,7 +89,7 @@ Adding a model does not change your default. Select **Use for new chats** beside
 or choose it under **Default model** on **Chat**. New Claude Code chats use that default, including chats
 started by automation.
 Before starting a chat, its model menu also offers saved connections for that chat alone.
-Inbox suggestions and chats started with **Try it in a chat** in Agents › Profiles use Claude Code's native models. In
+Inbox suggestions use Claude Code's native models. In
 **Bot settings** on the Bots page (**Manage Bots** under **Add or manage Bots** in the left sidebar), a Bot can pin a saved connection for its Claude Code chats, task threads and
 Bot-thread turns. Its routine runs use the native default. The endpoint can receive the prompts, attachments, earlier
 replies, recalled Bot memory records, project instructions, skills, tool results and files a chat reads. Changing
@@ -104,7 +106,8 @@ return to Claude Code's own sign-in. Its conversation history remains,
 but a chat using that connection cannot continue after its process closes. A failed or removed
 connection does not fall back to a different provider. Choose a model with tool-calling support;
 image input and reasoning controls also depend on the endpoint and model.
-A failed or interrupted connection blocks further requests until you close and reopen the chat.
+A failed or interrupted connection blocks further requests until you close and reopen the chat. So
+does a model that sends nothing for 5 minutes. A reply that keeps arriving has no time limit.
 If a prior subscription billing error is shown, you can open a new session and choose a custom
 connection; provider or authentication settings conflicts must be repaired first.
 

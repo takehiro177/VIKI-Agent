@@ -11,7 +11,10 @@ import { MediaContext } from "../../context/mediaContext";
 import { AvatarEditor, headerPixels } from "./AvatarEditor";
 import { DEFAULT_IDENTITY, IdentityContext } from "./identity";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.documentElement.style.removeProperty("--font-scale");
+});
 
 const SOURCE_ID = "11111111-2222-4333-8444-555555555555";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -201,6 +204,17 @@ describe("AvatarEditor", () => {
     fireEvent.pointerDown(group, { pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerMove(group, { pointerId: 1, clientX: 116, clientY: 100 });
     await screen.findByText("75, 0, 300");
+  });
+
+  it("a pointer drag follows the pointer at a larger text size", async () => {
+    document.documentElement.style.setProperty("--font-scale", "1.5");
+    await openWithBitmap(400, 300);
+    await screen.findByText("50, 0, 300");
+
+    const group = overlay();
+    fireEvent.pointerDown(group, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(group, { pointerId: 1, clientX: 116, clientY: 100 });
+    await screen.findByText("67, 0, 300"); // 16 px over 0.64 times 1.5
   });
 
   it("a pointercancel ends the drag; a later pointermove moves nothing", async () => {
@@ -589,15 +603,16 @@ function clients() {
 
 type Clients = ReturnType<typeof clients>;
 
-function editor(c: Clients, onSaved: (id: string) => void, onCancel = vi.fn()): ReactElement {
+function editor(
+  c: Clients,
+  onSaved: (id: string) => void,
+  onCancel = vi.fn(),
+  decode: (file: File) => Promise<ImageBitmap> = fakeDecode([new FakeBitmap(400, 300)]),
+): ReactElement {
   return (
     <MediaContext.Provider value={c.assets}>
       <IdentityContext.Provider value={{ ...DEFAULT_IDENTITY, avatars: c.avatars }}>
-        <AvatarEditor
-          onSaved={onSaved}
-          onCancel={onCancel}
-          decode={fakeDecode([new FakeBitmap(400, 300)])}
-        />
+        <AvatarEditor onSaved={onSaved} onCancel={onCancel} decode={decode} />
       </IdentityContext.Provider>
     </MediaContext.Provider>
   );
@@ -640,6 +655,29 @@ describe("AvatarEditor save", () => {
       rotation: 90,
     });
     expect(onSaved).toHaveBeenCalledWith(request?.avatar_id);
+  });
+
+  it("waits for a file that is still read, so it never saves the picture that file replaces", async () => {
+    const next = deferred<ImageBitmap>();
+    const decode = vi
+      .fn<(file: File) => Promise<ImageBitmap>>()
+      .mockResolvedValueOnce(new FakeBitmap(400, 300) as unknown as ImageBitmap)
+      .mockReturnValueOnce(next.promise);
+    render(editor(clients(), vi.fn(), vi.fn(), decode));
+    fireEvent.change(chooseInput(), { target: { files: [pngFile("a.png")] } });
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+
+    fireEvent.change(chooseInput(), { target: { files: [pngFile("b.png")] } });
+    expect(saveButton().disabled).toBe(true);
+    next.resolve(new FakeBitmap(200, 200) as unknown as ImageBitmap);
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    screen.getByText("0, 0, 200");
+
+    // A refused file leaves the picture on screen, and that one can still be saved.
+    const big = pngFile("big.png");
+    Object.defineProperty(big, "size", { value: 5 * 1024 * 1024 + 1 });
+    fireEvent.change(chooseInput(), { target: { files: [big] } });
+    expect(saveButton().disabled).toBe(false);
   });
 
   it("a retry after a failure reuses the id and the uploaded source", async () => {
@@ -836,7 +874,7 @@ describe("AvatarEditor save", () => {
     expect(saveButton().disabled).toBe(false);
   });
 
-  const INSTALL_FIX = /Quit VIKI and run uv sync/;
+  const INSTALL_FIX = /run its installer again, or uv sync in a source checkout/;
 
   it.each([
     [

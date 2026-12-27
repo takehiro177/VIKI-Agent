@@ -6,6 +6,7 @@
  * already resolved when it listed the note's links.
  */
 import { NOTE_LINK_PREFIX } from "../Conversation/Markdown";
+import { fenceAfter } from "../Kanban/kanbanBody";
 
 // Same character classes as the server's WIKI_NAME, WIKI_HEADING and LINK_TEXT: each negated
 // class already excludes the delimiters, so a failed match stops at the next `[` instead of
@@ -90,28 +91,20 @@ function codeSpansOnLine(line: string): Range[] {
   return spans;
 }
 
-// Ranges (absolute offsets into `text`) a wikilink match must not overlap: fenced code blocks (a
-// line whose trimmed start is ``` or ~~~, open until a line with the same fence closes it) and,
-// outside those, inline code spans. Returned in source order, so `linkWikilinks` can walk them
-// with one advancing index instead of rescanning all of them for every match.
+// Ranges (absolute offsets into `text`) a wikilink match must not overlap: fenced code blocks
+// and, outside those, inline code spans, as `_code_ranges` of vault.py. Returned in source order,
+// so `linkWikilinks` can walk them with one advancing index instead of rescanning all of them for
+// every match.
 function excludedRanges(text: string): Range[] {
   const ranges: Range[] = [];
-  let fence: "`" | "~" | null = null;
+  let fence = "";
   let offset = 0;
   for (const line of text.split("\n")) {
     const lineEnd = offset + line.length;
-    const trimmed = line.trim();
-    if (fence) {
+    const before = fence;
+    fence = fenceAfter(fence, line, true);
+    if (before || fence) {
       ranges.push({ start: offset, end: lineEnd });
-      if (
-        (fence === "`" && trimmed.startsWith("```")) ||
-        (fence === "~" && trimmed.startsWith("~~~"))
-      ) {
-        fence = null;
-      }
-    } else if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      ranges.push({ start: offset, end: lineEnd });
-      fence = trimmed.startsWith("```") ? "`" : "~";
     } else {
       for (const span of codeSpansOnLine(line)) {
         ranges.push({ start: offset + span.start, end: offset + span.end });
@@ -136,10 +129,10 @@ function backslashesBefore(text: string, index: number): number {
 }
 
 // An alias that reads as an address (`https://…`, `mailto:…`, `www.…`) would show one place and
-// open another, so a note link shows the note's name instead.
+// open another, so a note link shows the note's name instead. A colon alone ("Project: VIKI") is
+// no address.
 function looksLikeAddress(label: string): boolean {
-  const text = label.trim();
-  return /^[a-z][a-z0-9+.-]*:/i.test(text) || /^www\./i.test(text);
+  return /^(?:[a-z][a-z0-9+.-]*:\/\/|https?:|mailto:|tel:|www\.)/i.test(label.trim());
 }
 
 /** Rewrites each `[[name(#heading)?(|alias)?]]` into a markdown link the Markdown component
@@ -176,8 +169,9 @@ export function linkWikilinks(text: string, linkable: (target: string) => boolea
     if (isEmbed || isEscaped || hasNewline || isExcluded) {
       result += match[0];
     } else {
-      const name = match[1] ?? "";
       const alias = match[2];
+      // In a table the pipe before an alias is written `\|`; that backslash is not the name's.
+      const name = alias === undefined ? (match[1] ?? "") : (match[1] ?? "").replace(/\\$/, "");
       const label = (alias ?? name).trim();
       const target = wikiTarget(name);
       const linkLabel = alias !== undefined && looksLikeAddress(alias) ? target : label;

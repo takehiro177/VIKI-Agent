@@ -31,7 +31,7 @@ import { t, tf } from "../../i18n/t";
 import { draftFits } from "../../state/editors";
 import { type PrimaryAction, primaryAction } from "../../state/primaryAction";
 import { actionLabel, keptReasonText, type ProjectRow } from "../../state/projects";
-import { useRoots } from "../../state/sessionRoots";
+import { refreshRoots, useRoots } from "../../state/sessionRoots";
 import { type GitOperation, stage } from "../../state/stage";
 import {
   runSyncAction,
@@ -55,38 +55,18 @@ import {
 import { Review } from "../Workbench/Review";
 import { StageMark } from "./StageMark";
 import { baseBranch, keptWords, useHealth, WorktreeFacts, whyText } from "./WorktreeFacts";
+import { doneRefusalText } from "./WorktreeTable";
 import "./WorktreePage.css";
-
-/** The server's refusal code for a keep reason, back to the reason the cleanup list words. */
-const KEEP_REASON: Record<string, DecisionJson["reason"]> = {
-  worktree_in_use: "live",
-  trust_required: "untrusted",
-};
-
-/** The words for a `done` refusal: a keep reason's own words, else the generic failure. */
-function doneRefusalText(error: unknown): string {
-  const code = error instanceof RootsApiError ? error.code : "";
-  const reason = KEEP_REASON[code] ?? code;
-  if (reason !== "" && Object.hasOwn(en, `worktrees.reason.${reason}`))
-    return keptWords({
-      worktree_id: "",
-      action: "keep",
-      reason: reason as DecisionJson["reason"],
-      idle_since: null,
-      eligible_at: null,
-      bytes: null,
-    });
-  return t("projects.done.failed");
-}
 
 /** Refusal codes the sync routes answer that share another code's words. */
 const SYNC_ALIASES: Readonly<Record<string, string>> = {
-  checkout_busy: "worktree_in_use",
   workspace_changed: "folder_changed",
 };
 
-/** The words for a refused git action: the catalog's row for its code, else the generic failure. */
-function syncRefusalText(code: string): string {
+/** The words for a refused git action: the catalog's row for its code, else `other`. With no answer
+ * the server may have carried the action out, or still be at it. */
+function syncRefusalText(code: string, other = t("projects.sync.failed")): string {
+  if (code === "unavailable") return t("projects.sync.no_answer");
   const name = code.startsWith("git_")
     ? "git"
     : Object.hasOwn(SYNC_ALIASES, code)
@@ -95,17 +75,20 @@ function syncRefusalText(code: string): string {
   const key = `projects.refusal.${name}`;
   if (name !== "other" && name !== "generic" && Object.hasOwn(en, key))
     return t(key as keyof typeof en);
-  return t("projects.sync.failed");
+  return other;
 }
 
 /** The words for what a git action did. `count` is the commits a push carried. */
 function syncOutcomeText(result: SyncResult, count: number): { text: string; refusal: boolean } {
   if (!result.ok && result.kind === "sync" && result.step === "push") {
+    const source = result.update?.source ?? "";
+    // The pull changed the worktree, so the reason must not say that nothing changed.
+    const reason = syncRefusalText(result.code, t("projects.refusal.generic"));
     return {
-      text: tf("projects.sync.pushed_failed_after_pull", {
-        source: result.update?.source ?? "",
-        reason: syncRefusalText(result.code),
-      }),
+      text:
+        result.code === "unavailable"
+          ? tf("projects.sync.pulled_then", { source, result: reason })
+          : tf("projects.sync.pushed_failed_after_pull", { source, reason }),
       refusal: true,
     };
   }
@@ -122,6 +105,8 @@ function syncOutcomeText(result: SyncResult, count: number): { text: string; ref
   if (result.push?.outcome === "unknown")
     return { text: t("projects.sync.push_unknown"), refusal: true };
   const source = update?.source ?? "";
+  // The fetch failed (offline, or a refused sign-in): the answer rests on the last fetched copy.
+  const stale = update?.fetched === false;
   const words = ((): string => {
     switch (result.kind) {
       case "abort":
@@ -135,18 +120,16 @@ function syncOutcomeText(result: SyncResult, count: number): { text: string; ref
       case "sync":
         return result.push?.outcome === "pushed" ? tf("projects.sync.synced", { source }) : "";
       case "pull":
-        return update?.outcome === "up_to_date"
-          ? t("projects.sync.up_to_date")
-          : tf("projects.sync.pulled", { source });
       case "update":
-        return update?.outcome === "up_to_date"
-          ? t("projects.sync.up_to_date")
-          : tf(
-              update?.fetched === false ? "projects.sync.merged_offline" : "projects.sync.merged",
-              {
-                source,
-              },
-            );
+        if (update?.outcome === "up_to_date") {
+          return stale
+            ? tf("projects.sync.up_to_date_unfetched", { source })
+            : t("projects.sync.up_to_date");
+        }
+        if (result.kind === "pull") {
+          return tf(stale ? "projects.sync.pulled_unfetched" : "projects.sync.pulled", { source });
+        }
+        return tf(stale ? "projects.sync.merged_unfetched" : "projects.sync.merged", { source });
     }
   })();
   return words === ""
@@ -163,6 +146,9 @@ function buttonLabel(action: PrimaryAction): string {
   }
   return actionLabel(action);
 }
+
+/** Going back and forth between two programs reads Git once in this time, as the project list does. */
+const RETURN_GAP_MS = 10_000;
 
 /** The git actions that change the tree; Fix conflicts in chat only opens a chat. */
 const GIT_KINDS: readonly PrimaryAction["kind"][] = ["update_from_base", "sync", "pull", "push"];
@@ -207,7 +193,7 @@ function prRefusalText(error: unknown): string {
   if (code === "not_repository") return t("projects.pr.not_repository");
   if (code === "unsupported_branch") return t("projects.pr.unsupported_branch");
   const key = `projects.refusal.${Object.hasOwn(PR_ALIASES, code) ? PR_ALIASES[code] : code}`;
-  if (code !== "" && code !== "other" && Object.hasOwn(en, key)) return t(key as keyof typeof en);
+  if (code !== "other" && Object.hasOwn(en, key)) return t(key as keyof typeof en);
   return t("projects.refusal.generic");
 }
 
@@ -356,13 +342,35 @@ export function WorktreePage({
   const whole = row.kind === "worktree" && row.worktreeId !== null;
   const readable = whole && facts.phase === "made" && !facts.missing && facts.trusted;
   const running = facts.chats.runningId !== null;
+  // Git may have moved while the user was in another program.
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last < RETURN_GAP_MS) return;
+      last = Date.now();
+      setReturns((n) => n + 1);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
   const git = useHealth(
     sync,
     row.workspaceId,
     row.worktreeId ?? "",
     readable,
-    `${refresh}:${running}`,
+    `${refresh}:${running}:${returns}`,
   );
+  // Changes reads its files again only when Git really moved meanwhile: a read clears the ticks.
+  const gitSeen = useRef<{ returns: number; now: string | null }>({ returns, now: null });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per answer, a same one too.
+  useEffect(() => {
+    if (!git.health) return;
+    const seen = gitSeen.current;
+    const now = `${git.health.head_oid}:${git.health.changes}`;
+    gitSeen.current = { returns, now };
+    if (seen.now !== null && seen.now !== now && seen.returns !== returns) setGitRuns((n) => n + 1);
+  }, [git.health]);
   const withGit = { ...facts, git: git.facts };
   const shownStage = stage(withGit);
   const action = primaryAction(withGit);
@@ -418,6 +426,7 @@ export function WorktreePage({
       setConfirm(null);
       setCleaning(false);
       setChoosing(null);
+      setAborting(false);
     }
   }, [running]);
 
@@ -709,6 +718,8 @@ export function WorktreePage({
       }
     } catch (error) {
       setOutcome({ text: doneRefusalText(error), refusal: true });
+      // No answer: it may be gone by now, and then the view shows its project instead.
+      if (!(error instanceof RootsApiError)) void refreshRoots(api).catch(() => {});
     }
     setBusy(null);
   }
@@ -1000,7 +1011,7 @@ export function WorktreePage({
       </div>
       {readable && row.worktreeId !== null ? (
         <>
-          <div role="tablist" className="worktree-tabs">
+          <div role="tablist" className="worktree-tabs" aria-label={t("projects.tab.list")}>
             {tabs.map(({ id, word }) => (
               <button
                 key={id}
@@ -1030,6 +1041,12 @@ export function WorktreePage({
                 initialWorktree={row.worktreeId}
                 shown={tab === "changes"}
                 reloadKey={gitRuns}
+                paused={running}
+                // Review reads itself again, so only the facts around it are asked for.
+                onChanged={() => {
+                  setRefresh((n) => n + 1);
+                  onGitChanged?.(row.workspaceId);
+                }}
                 onOpenUrl={review.onOpenUrl}
                 {...(checks ? { checks: checks.api } : {})}
                 {...(pulls ? { pulls } : {})}

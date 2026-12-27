@@ -401,7 +401,8 @@ async def test_a_saved_plan_reports_only_its_failures(store: SessionStore) -> No
     after = Rig(store, clock=FakeClock(WALL + timedelta(hours=1)))
     assert await after.service.reconcile() == 2
     assert [(m.mission_id, m.state, m.reason) for m in await after.service.poll(WALL)] == [
-        (plain.mission_id, "unknown", "app_closed")
+        (erred.mission_id, "failed", "not_logged_in"),  # no cycle has listed it yet
+        (plain.mission_id, "unknown", "app_closed"),
     ]
     assert {row["mission_id"]: row["reason"] for row in rows(store) if row["state"] == "unknown"}[
         kept.mission_id

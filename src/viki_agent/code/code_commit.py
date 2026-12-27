@@ -16,6 +16,7 @@ a failing Git call is logged by its subcommand and exception type only.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,14 +27,13 @@ from viki_agent.code.code_checkout import (
     busy_in,
     checkout,
     held,
-    hooks_off,
     in_progress,
     is_bot_copy,
     keep_settings_change,
 )
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import CodeGit
-from viki_agent.code.code_range import MODE, OID, TreeEntry, nul_fields, tree_entries
+from viki_agent.code.code_git import CodeGit, hooks_off
+from viki_agent.code.code_range import MODE, OID, TreeEntry, _fields, tree_entries
 from viki_agent.code.code_review import CodeReview
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault_mutation import (
@@ -87,13 +87,6 @@ def _approval(paths: Sequence[tuple[str, str]]) -> dict[str, str]:
         except MutationError as refused:
             raise CodeError(_PATH_CODES[refused.code]) from None
     return approval
-
-
-def _fields(raw: str) -> list[str]:
-    try:
-        return nul_fields(raw)
-    except ValueError:
-        raise CodeError("git_failed") from None
 
 
 def _blob(entry: TreeEntry | None) -> tuple[str, str] | None:
@@ -168,7 +161,8 @@ class CodeCommitter:
                 row = self._store.get_worktree(work.worktree_id)
                 if row is None or row["state"] != "ready" or not Path(row["path"]).is_dir():
                     raise CodeError("worktree_not_ready")
-            with hooks_off(is_bot_copy(self._store, work.worktree_id)) as hooks:
+            bot_copy = is_bot_copy(self._store, work.worktree_id)
+            with hooks_off(CodeError("git_unavailable"), bot_copy) as hooks:
                 return self._land(work, branch, head_oid, message, approval, hooks)
 
     def _land(
@@ -193,7 +187,11 @@ class CodeCommitter:
         self._require_reviewed(work, approval, not_text="unsupported_path")
 
         paths = list(approval)
-        self._git.output(root, *hooks, "add", "--", *paths, timeout=ADD_TIMEOUT_S)
+        # Git refuses an add that names a path gone from both the folder and the index: a deletion
+        # staged already, by the chat or by an earlier try that a hook refused.
+        gone = self._staged(root) - self._staged_blobs(root, paths).keys()
+        if to_add := [p for p in paths if p not in gone or os.path.lexists(root / p)]:
+            self._git.output(root, *hooks, "add", "--", *to_add, timeout=ADD_TIMEOUT_S)
         # The staged modes and blobs are taken first, so a stage by a hook, or by another program
         # after the checks below, shows in `hook_changed`: those checks cannot see one that lands
         # after them, and one that lands before them is `stale_review`. From here a refusal leaves

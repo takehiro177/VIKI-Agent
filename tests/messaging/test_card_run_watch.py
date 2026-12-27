@@ -838,6 +838,41 @@ async def test_a_before_end_that_outlasts_its_wait_runs_on_to_its_end(
     await watch.close()
 
 
+async def test_a_run_end_is_handed_on_again_once_a_slow_before_end_is_through(
+    store: SessionStore,
+) -> None:
+    """The server's release of the card is refused while the session still closes, so the run's
+    end is handed on a second time after that close; a close in time hands it on once."""
+    card_copy(store)
+    run_id, session = seed(store)
+    hook = Hook(store, run_id, gated=True)
+    handed: list[tuple[str, bool]] = []
+    again = asyncio.Event()
+
+    async def after_end(ended: str) -> None:
+        handed.append((ended, hook.finished.is_set()))
+        if len(handed) == 2:
+            again.set()
+
+    watch = CardRunWatch(
+        store,
+        notify=Notes(),
+        now=lambda: STAMP,
+        before_end=hook,
+        before_end_s=TINY_S,
+        after_end=after_end,
+    )
+    watch.track(session, run_id=run_id, workspace_id=WORKSPACE, kind="task")
+    feed(watch, session, "turn.started", "turn.done")
+    await drained(watch)
+    assert handed == [(run_id, False)]
+    hook.release.set()
+    async with asyncio.timeout(HANG_GUARD_S):
+        await again.wait()
+    assert handed == [(run_id, False), (run_id, True)]
+    await watch.close()
+
+
 async def test_close_gives_a_running_before_end_its_bound_then_cancels_it(
     store: SessionStore,
 ) -> None:

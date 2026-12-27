@@ -73,3 +73,52 @@ test("without onRaiseLimit, neither the sentence nor the button renders", () => 
   expect(screen.queryByText("Or raise the limit in Settings.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Change limit" })).toBeNull();
 });
+
+test("Escape in a message box closes the toast and reaches nothing else", () => {
+  const onDismiss = vi.fn();
+  const stop = vi.fn();
+  const { container } = render(
+    <>
+      <textarea onKeyDown={stop} />
+      <SessionLimitToast live={liveRows(3)} onClose={vi.fn()} onDismiss={onDismiss} />
+    </>,
+  );
+
+  fireEvent.keyDown(container.querySelector("textarea") as HTMLElement, { key: "Escape" });
+
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test("Escape in a terminal is left to it", () => {
+  const onDismiss = vi.fn();
+  const typed = vi.fn();
+  const { container } = render(
+    <>
+      <textarea className="xterm-helper-textarea" onKeyDown={typed} />
+      <SessionLimitToast live={liveRows(3)} onClose={vi.fn()} onDismiss={onDismiss} />
+    </>,
+  );
+
+  fireEvent.keyDown(container.querySelector("textarea") as HTMLElement, { key: "Escape" });
+
+  expect(typed).toHaveBeenCalledTimes(1);
+  expect(onDismiss).not.toHaveBeenCalled();
+});
+
+test.each([{ role: "menu" }, { "aria-modal": true }, { className: "menu menu-panel" }])(
+  "with %o open, Escape is left to it",
+  (surface) => {
+    const onDismiss = vi.fn();
+    render(
+      <>
+        <div {...surface} />
+        <SessionLimitToast live={liveRows(3)} onClose={vi.fn()} onDismiss={onDismiss} />
+      </>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(onDismiss).not.toHaveBeenCalled();
+  },
+);

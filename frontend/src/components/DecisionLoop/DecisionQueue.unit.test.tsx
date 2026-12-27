@@ -69,11 +69,15 @@ function idea(key: string, what: string): ItemView {
   return { ...base, item_key: key, what, why: `why ${key}`, created_at: ago(8), evidence: [] };
 }
 
-function store(items: ItemView[] | null = [], extra: Partial<LauncherItems> = {}) {
-  const launcher = createLauncherItems();
+function store(
+  items: ItemView[] | null = [],
+  extra: Partial<LauncherItems> = {},
+  launcher = createLauncherItems(),
+) {
   launcher.set({
     items,
     error: null,
+    pending: new Set(),
     act: vi.fn(),
     feedback: vi.fn(),
     shown: vi.fn(),
@@ -532,7 +536,8 @@ test("suggestions count as seen once, together, when most of an entry or of the 
   );
   const shown = vi.fn();
   const ideas = ["i1", "i2", "i3"].map((key) => idea(key, `what ${key}`));
-  mount({ launcher: store(ideas, { shown }) });
+  const launcher = store(ideas, { shown });
+  mount({ launcher });
   await waitFor(() => expect(observed).toHaveLength(4), { timeout: HANG_GUARD_MS });
   expect(options?.threshold).toBe(0.6);
   expect(shown).not.toHaveBeenCalled();
@@ -549,6 +554,17 @@ test("suggestions count as seen once, together, when most of an entry or of the 
   see(0.7, 1, 0, 1);
   see(1, 1, 0.6, 1);
   expect(shown.mock.calls).toEqual([[["i1", "i2"]], [["i3"]]]);
+
+  // Decided again while the page stays open: the new decision is seen once too.
+  observed.length = 0;
+  const [first, ...others] = ideas as [ItemView, ...ItemView[]];
+  act(() => {
+    store([{ ...first, episode_id: "another" }, ...others], { shown }, launcher);
+  });
+  await waitFor(() => expect(observed).toHaveLength(4), { timeout: HANG_GUARD_MS });
+  see(1, 1, 1, 1);
+  see(1, 1, 1, 1);
+  expect(shown.mock.calls.slice(2)).toEqual([[["i1"]]]);
 });
 
 test("a suggestion that opens after an answer takes no click until it can be read", async () => {

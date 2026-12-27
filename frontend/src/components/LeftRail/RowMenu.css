@@ -18,9 +18,7 @@
    outline suppression focus-visible needs. They are restated rather than shared because
    base.css's `.menu-panel` note keeps row highlighting with each component on purpose: a
    `.mi:hover` in base.css would light a second row in the slash menu (already highlighted by
-   keyboard position) and in the model chip (by current selection). HeaderMenu.css carries the
-   same declarations for the one other menu that highlights on hover; one rule covering both
-   would have to live in base.css beside `.menu-panel`, not in either component. */
+   keyboard position) and in the model chip (by current selection). */
 .row-menu .mi:hover,
 .row-menu .mi:focus-visible {
   background: var(--fill-hi);

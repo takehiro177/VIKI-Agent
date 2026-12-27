@@ -17,6 +17,10 @@
   color: var(--t2);
 }
 
+.pack-voice-notes .settings-error {
+  color: var(--err);
+}
+
 .pack-voice-notes .pack-voice-warning {
   color: var(--t1);
   padding-left: 8px;

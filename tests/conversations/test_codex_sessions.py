@@ -1517,6 +1517,49 @@ def test_protected_chat_reviews_only_the_pinned_shared_checkout(
         assert _open(ws, sid, existing_only=True)["data"]["mode"] == "ask"
 
 
+def test_a_new_worktree_in_a_shared_project_does_not_stop_the_next_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
+    rig.workspaces.set_policy(ident(), folder.workspace_id, folder.policy_revision, "ordinary", [])
+    rig.settings.patch(ident(), 0, {"chat.workspace_ids": json.dumps([folder.workspace_id])})
+    service = ProjectService(rig.state.store, rig.workspaces, configured=rig.settings.work_home)
+    home, _ = service.place(service.ensure(folder.workspace_id))
+    _ready_tree(rig, folder.workspace_id, home / "first")
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+
+    def turn(call_id: int) -> list[Any]:
+        return [
+            _call(call_id, "turn/start"),
+            _notify("turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}),
+            _reply(call_id, {"turn": {"id": TURN}}),
+        ]
+
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        start = [_call(4, "thread/start"), _reply(4, _start_result(rig.vault))]
+        first = _spawn(monkeypatch, [*_setup(tmp_path), *start, *turn(5)], tmp_path)
+        sent = _mutate(ws, opened, "turn.send", text="First")
+        assert sent[-1]["data"]["status"] == "applied"
+        _ready_tree(rig, folder.workspace_id, home / "second")
+        resume = [
+            _call(4, "thread/read"),
+            _reply(4, {"thread": {"id": NATIVE_ID, "cwd": str(rig.vault)}}),
+            _call(5, "thread/resume"),
+            _reply(5, _start_result(rig.vault)),
+        ]
+        second = _spawn(monkeypatch, [*_setup(tmp_path), *resume, *turn(6)], tmp_path)
+        sent = _mutate(ws, opened, "turn.send", text="Second")
+        assert sent[-1]["data"]["status"] == "applied"
+        assert not any(frame["type"] == "error" for frame in sent)
+    for spawner in (first, second):
+        seen = spawner.children[0].process.replayer.seen
+        assert [f["method"] for f in seen if f.get("method") == "turn/start"] == ["turn/start"]
+
+
 @pytest.mark.parametrize("worktrees", [False, True])
 def test_multi_project_chat_keeps_permissions_and_rechecks_roots(
     tmp_path: Path, worktrees: bool, monkeypatch: pytest.MonkeyPatch
@@ -1566,3 +1609,66 @@ def test_multi_project_chat_keeps_permissions_and_rechecks_roots(
         refused = _mutate(ws, opened, "turn.send", text="Inspect both projects")
         assert refused[-1]["data"]["status"] == "rejected"
         launch.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["present", "removed", "missing", "untrusted"])
+def test_a_vault_chat_starts_without_a_shared_project_that_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    rig = Rig(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    folder, _ = rig.workspaces.register_existing(ident(), str(project), kind="code")
+    trusted = rig.workspaces.set_policy(
+        ident(), folder.workspace_id, folder.policy_revision, "ordinary", []
+    )
+    rig.settings.patch(ident(), 0, {"chat.workspace_ids": json.dumps([folder.workspace_id])})
+    if state == "removed":
+        rig.workspaces.remove(folder.workspace_id)
+    elif state == "missing":
+        project.rename(tmp_path / "moved")
+    elif state == "untrusted":
+        rig.workspaces.set_policy(
+            ident(), folder.workspace_id, trusted.policy_revision, "existing_readonly", []
+        )
+    roots: list[tuple[str, ...]] = []
+
+    def factory(
+        _exe: Path, _cwd: Path, *, model: Any, thread_id: Any, save_thread: Any, emit: Any, **p: Any
+    ) -> FakeCodex:
+        roots.append(tuple(p["additional_roots"]))
+        driver = FakeCodex(model, thread_id, save_thread, emit)
+        ready = driver.open
+
+        async def checked_open() -> Any:
+            await p["check_roots"]()  # as CodexDriver.open does first
+            return await ready()
+
+        monkeypatch.setattr(driver, "open", checked_open)
+        return driver
+
+    monkeypatch.setattr(session, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(session, "CodexDriver", factory)
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        sent = _mutate(ws, opened, "turn.send", text="Hello")
+        assert sent[-1]["data"]["status"] == "applied"
+        assert [f for f in sent if f["type"] == "error"] == []
+    assert roots == [(str(project),) if state == "present" else ()]
+
+
+def test_a_new_chat_is_refused_with_an_answer_when_the_store_is_busy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    with _client(rig) as client, authed(client) as ws:
+
+        def busy(*_args: Any) -> None:
+            raise StateError("busy")
+
+        monkeypatch.setattr(rig.state.store, "get_session_metadata", busy)
+        request = ident()
+        ws.send_json({"type": "session.open", "session_id": ident(), "request_id": request})
+        answer = recv(ws, HANG_GUARD_S)
+    assert (answer["type"], answer["request_id"]) == ("session.open.refused", request)
+    assert answer["data"]["reason"] == "storage_unavailable"

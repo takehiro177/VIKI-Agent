@@ -24,13 +24,14 @@ from tests.test_driver_reports import initialize
 from tests.test_server import BASE, BEARER, ORIGIN, TOKEN, EchoDriver
 from tests.test_server_v2 import connected, subscribe
 from viki_agent import server
-from viki_agent.accounts import MSG_ACCOUNT_GONE, ClaudeAccounts
+from viki_agent.accounts import ACCOUNT_REFUSALS, MSG_ACCOUNT_GONE, ClaudeAccounts
 from viki_agent.app.diagnostics import ProviderChecks, Readiness
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.config import Config
+from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
-from viki_agent.events import Event
+from viki_agent.events import Error, ErrorCode, Event, SessionStarted
 from viki_agent.session import MAX_CHOSEN_ACCOUNTS, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
 
@@ -196,6 +197,66 @@ async def test_an_account_that_is_gone_refuses_the_start_and_spawns_nothing(
     assert stack.spawned == []
 
 
+def _last_error(stack: Stack, session_id: str) -> dict[str, Any]:
+    """The chat's error as sent, which the snapshot a reload or a second window reads repeats."""
+    actor = stack.manager.get(session_id)
+    assert actor is not None
+    sent = [e["data"] for e in actor.events_after(0) if e["type"] == "error"][-1]
+    assert actor._stream.snapshot()["state"]["error"] == sent
+    return sent
+
+
+@pytest.mark.parametrize("code", ["not_logged_in", "billing", "crashed"])
+async def test_a_refused_start_names_the_extra_account_it_is_about(
+    tmp_path: Path, code: ErrorCode
+) -> None:
+    class Refused(EchoDriver):
+        async def open(self) -> SessionStarted:
+            raise StartError(code, "The default account's words.")
+
+    stack = _stack(tmp_path)
+    stack.manager._make_driver = lambda launch, _prefs, emit: Refused(launch, emit)
+    resumed, chosen, forked, plain = ident(), ident(), ident(), ident()
+    _transcript(project_dir(stack.work, stack.vault), resumed)
+    stack.manager.choose_account(chosen, WORK)
+    assert not await stack.manager.create(chosen).start()
+    assert not await stack.manager.open(resumed).start()
+    assert not await stack.manager.fork(resumed, forked).start()
+    assert not await stack.manager.create(plain).start()
+
+    default = {
+        "code": code,
+        "message": "The default account's words.",
+        "recoverable": code != "billing",
+    }
+    assert _last_error(stack, plain) == default
+    words = ACCOUNT_REFUSALS.get(code)
+    extra = (
+        default
+        if words is None
+        else default | {"message": words.format(label="Work"), "account": WORK}
+    )
+    assert [_last_error(stack, each) for each in (chosen, resumed, forked)] == [extra] * 3
+
+
+async def test_a_sign_out_in_the_middle_of_a_chat_names_its_extra_account(tmp_path: Path) -> None:
+    stack = _stack(tmp_path)
+    emits: list[Callable[[Event], None]] = []
+
+    def make(launch: Launch, _prefs: Prefs, emit: Callable[[Event], None]) -> EchoDriver:
+        emits.append(emit)
+        return EchoDriver(launch, emit)
+
+    stack.manager._make_driver = make
+    chosen, plain = ident(), ident()
+    stack.manager.choose_account(chosen, WORK)
+    for session_id in (chosen, plain):
+        assert await stack.manager.create(session_id).start()
+        emits[-1](Error(code="not_logged_in", message="Signed out.", recoverable=True))
+    assert _last_error(stack, chosen)["account"] == WORK
+    assert "account" not in _last_error(stack, plain)
+
+
 async def test_a_resumed_chat_and_a_fork_run_on_the_home_holding_the_transcript(
     tmp_path: Path,
 ) -> None:
@@ -330,6 +391,19 @@ def test_a_retry_cannot_overtake_an_account_save_still_running_after_a_timeout(
         assert client.patch(path, json=retry, headers=WRITE).status_code == 200
         subscribe(ws, session_id)
         assert [launch.claude_config_dir for launch in stack.spawned] == [None]
+
+
+def test_the_agent_library_shows_a_run_from_an_extra_account(tmp_path: Path) -> None:
+    stack = _stack(tmp_path)
+    agents = stack.vault / ".claude" / "agents"
+    agents.mkdir(parents=True)
+    (agents / "curator.md").write_text("---\nname: curator\n---\n", encoding="utf-8")
+    runs = project_dir(stack.work, stack.vault) / ident() / "subagents"
+    runs.mkdir(parents=True)
+    (runs / "a.meta.json").write_text('{"agentType": "curator"}', encoding="utf-8")
+    with _client(stack) as client:
+        (curator,) = client.get("/api/rails", headers=BEARER).json()["agents"]
+    assert curator["name"] == "curator" and curator["last_run"]
 
 
 def test_the_capabilities_list_the_accounts_without_paths(tmp_path: Path) -> None:

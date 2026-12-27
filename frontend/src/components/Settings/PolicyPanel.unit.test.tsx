@@ -159,6 +159,17 @@ test("ordinary offers exactly existing_readonly and protected", () => {
   expect(screen.queryByRole("button", { name: "Ordinary" })).toBeNull();
 });
 
+test("choosing Protected says it is final before Apply, and Read-only does not", () => {
+  const api = fakeShellApi();
+  const inspection = inspectionFixture({ policy: "ordinary" });
+  render(<PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={api} inspection={inspection} />);
+  const final = /You can't change its policy again or remove it from the list/;
+  fireEvent.click(screen.getByRole("button", { name: "Read-only (existing folder)" }));
+  expect(screen.queryByText(final)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Protected" }));
+  expect(screen.getByText(final)).toBeTruthy();
+});
+
 test("existing_readonly offers exactly ordinary and protected", () => {
   const api = fakeShellApi();
   const inspection = inspectionFixture({ policy: "existing_readonly" });
@@ -479,6 +490,36 @@ test("a stale revision offers a retry that re-fetches the inspection", async () 
   );
 });
 
+test("a policy change with no answer reads the policy again, so a retry is not refused", async () => {
+  const api = fakeShellApi();
+  const onChanged = vi.fn();
+  api.data.inspection = inspectionFixture({
+    policy: "ordinary",
+    policy_revision: 5,
+    acknowledgements_required: [],
+  });
+  api.fail("setPolicy", new ShellApiError(0, "timeout"));
+  render(
+    <PolicyPanel
+      workspaceId={FAKE_WORKSPACE_ID}
+      api={api}
+      inspection={inspectionFixture({ policy: "existing_readonly", acknowledgements_required: [] })}
+      onChanged={onChanged}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ordinary" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No answer came."));
+  expect(onChanged).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Ordinary" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Protected" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() =>
+    expect(api.calls.filter((call) => call.method === "setPolicy")).toHaveLength(2),
+  );
+  expect(api.calls.filter((call) => call.method === "setPolicy")[1]?.args[2]).toBe(5);
+});
+
 test("an instruction with no head renders no <pre>; a hostile head renders as text", () => {
   const api = fakeShellApi();
   const hostile = "<script>evil()</script>";
@@ -501,6 +542,21 @@ test("an instruction with no head renders no <pre>; a hostile head renders as te
   expect(pres.length).toBe(1);
   expect(pres[0]?.textContent).toBe(hostile);
   expect(container.querySelector("script")).toBeNull();
+});
+
+test("a preview that is cut says how much of the file it shows", () => {
+  const file = { sha256: null, head: "x", too_large: false };
+  const inspection = inspectionFixture({
+    instructions: [
+      { ...file, path: "D:\\Vault\\long.md", bytes: 4097 },
+      { ...file, path: "D:\\Vault\\short.md", bytes: 4096 },
+    ],
+  });
+  render(
+    <PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={fakeShellApi()} inspection={inspection} />,
+  );
+  expect(screen.getByText("Preview the first 4 KB of D:\\Vault\\long.md")).toBeTruthy();
+  expect(screen.getByText("Preview D:\\Vault\\short.md")).toBeTruthy();
 });
 
 test("without a seeded inspection the panel fetches policy(id) itself", async () => {
@@ -544,18 +600,21 @@ test("with api null the panel never throws and shows nothing to fetch with", () 
   expect(screen.getByText("A protected vault's policy cannot be changed.")).toBeTruthy();
 });
 
-test("a 403 protected_root submit error renders the catalog sentence", async () => {
+test.each([
+  [403, "protected_root", "A protected vault's policy cannot be changed."],
+  [
+    409,
+    "unfinished_save",
+    "A vault or project has an unfinished save or note operation, so this can't change yet. Resolve it under Recovery in that vault's Vault view, or under Stopped saves when you edit a file of that project, then try again.",
+  ],
+])("a %s %s submit error renders the catalog sentence", async (status, code, sentence) => {
   const api = fakeShellApi();
   const inspection = inspectionFixture({ policy: "ordinary", acknowledgements_required: [] });
-  api.fail("setPolicy", new ShellApiError(403, "protected_root"));
+  api.fail("setPolicy", new ShellApiError(status, code));
   render(<PolicyPanel workspaceId={FAKE_WORKSPACE_ID} api={api} inspection={inspection} />);
   fireEvent.click(screen.getByRole("button", { name: "Protected" }));
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-  await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toBe(
-      "A protected vault's policy cannot be changed.",
-    ),
-  );
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(sentence));
 });
 
 test("identity renders present/absent, never the raw boolean", () => {

@@ -43,6 +43,7 @@ export function createProviderLoginApi(
         if (response.ok && answer && answer.opened === true && Object.keys(answer).length === 1) {
           return;
         }
+        if (response.ok && answer === null) throw new Error("unreadable answer");
         // A refusal carries {error: {code, message}}; the code alone is acted on.
         const error = record(answer?.error);
         throw typeof error?.code === "string" && error.code

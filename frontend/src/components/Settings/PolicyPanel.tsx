@@ -21,6 +21,7 @@ import type {
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
+import { formatBytes } from "../Data/formatBytes";
 import { Icon } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
 import "./Pages.css";
@@ -57,6 +58,9 @@ function registrationRef(id: string, workspaces: readonly WorkspaceJson[] | unde
   );
 }
 
+// `mcp_json` (`.mcp.json` only — `.claude/` is the separate `claude_dir` marker) applies to
+// every workspace kind: the backend's own inspect_policy lists it for a vault as well as a
+// code folder, and a vault's own `claude_config_present` acknowledgement reads the same marker.
 const MARKER_KEYS = [
   "claude_md",
   "agents_md",
@@ -73,8 +77,8 @@ const TRANSITIONS: Readonly<Record<PolicyKind, readonly PolicyKind[]>> = {
   protected: [],
 };
 
-/** A short label for one of the three acknowledgement item codes (`instructions_present`,
- * `hooks_present`, `git_present`) — never the raw snake_case name, including in a 409
+/** A short label for an acknowledgement item code (`instructions_present`, `hooks_present`,
+ * `git_present`, `claude_config_present`) — never the raw snake_case name, including in a 409
  * `acknowledgement_required`'s `extra.required` list. An unrecognised value (a future backend
  * addition) falls back to the catalog's own visible fallback, the dotted key itself, rather than
  * the raw code, so the text stays a translation, never a wire-format identifier on screen. */
@@ -94,15 +98,6 @@ function admitsNoteWrites(
   workspaces: readonly WorkspaceJson[] | undefined,
 ): boolean {
   if (policy !== "ordinary") return false;
-  return rowAdmitsNoteWrites(workspaceId, workspaces);
-}
-
-/** Whether the listing row is persistent and bootstrap-complete: the case an ordinary workspace
- * admits note writes in. Used by `admitsNoteWrites`. */
-function rowAdmitsNoteWrites(
-  workspaceId: string,
-  workspaces: readonly WorkspaceJson[] | undefined,
-): boolean {
   const row = workspaces?.find((workspace) => workspace.workspace_id === workspaceId);
   return row?.persistent === true && row.bootstrap === "complete";
 }
@@ -128,18 +123,25 @@ function targetAdmissible(
   return { ok: true, reason: null };
 }
 
+/** The server's preview holds this many bytes of a file at most (`workspaces.HEAD_BYTES`). */
+const HEAD_BYTES = 4096;
+
 function InstructionRow({ file }: { file: InstructionFile }) {
   return (
     <li className="policy-instruction">
       <span className="mono">{file.path}</span>
-      <span className="policy-instruction-bytes">{file.bytes}</span>
+      <span className="policy-instruction-bytes">{formatBytes(file.bytes)}</span>
       {file.too_large ? (
         <span className="chip dim">{t("workspaces.instruction.too_large")}</span>
       ) : null}
       {file.sha256 !== null ? <span className="mono">{file.sha256.slice(0, 12)}</span> : null}
       {file.head !== null ? (
         <details>
-          <summary>Preview {file.path}</summary>
+          <summary>
+            {file.bytes > HEAD_BYTES
+              ? `Preview the first 4 KB of ${file.path}`
+              : `Preview ${file.path}`}
+          </summary>
           <pre className="policy-instruction-head mono">{file.head}</pre>
         </details>
       ) : null}
@@ -231,10 +233,6 @@ export function PolicyPanel({
   }
 
   const isCode = workspaces?.find((row) => row.workspace_id === workspaceId)?.kind === "code";
-  // `mcp_json` (`.mcp.json` only — `.claude/` is the separate `claude_dir` marker) applies to
-  // every workspace kind: the backend's own inspect_policy lists it for a vault as well as a
-  // code folder, and a vault's own `claude_config_present` acknowledgement reads the same marker.
-  const markerKeys = MARKER_KEYS;
   // A code folder has only the trust pair: Protected is a vault target with no way back.
   const targets = isCode
     ? TRANSITIONS[inspection.policy].filter((kind) => kind !== "protected")
@@ -291,10 +289,13 @@ export function PolicyPanel({
       setChecked(new Set());
       reload();
     } catch (error) {
-      if (generation.current !== mine) return;
       const failure = error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
+      // With no answer the change may be made, and a retry on the old revision would be refused.
+      const unheard = failure.status === 0;
+      if (unheard) onChanged?.();
+      if (generation.current !== mine) return;
       setSubmitError(failure);
-      if (failure.code === "stale_inspection") reload();
+      if (unheard || failure.code === "stale_inspection") reload();
     } finally {
       if (generation.current === mine) {
         applying.current = false;
@@ -313,7 +314,9 @@ export function PolicyPanel({
             ? tf("error.acknowledgement_required", {
                 required: submitError.extra.required.map(ackItemLabel).join(", "),
               })
-            : errorText(submitError)}
+            : submitError.status === 0
+              ? t("error.no_answer")
+              : errorText(submitError)}
           {submitError.code === "stale_revision" && loadError === null ? (
             <button
               type="button"
@@ -330,7 +333,7 @@ export function PolicyPanel({
       ) : null}
 
       <ul className="policy-markers">
-        {markerKeys.map((key) => {
+        {MARKER_KEYS.map((key) => {
           const present = inspection.markers[key] === true;
           return (
             <li key={key} data-present={present}>
@@ -430,7 +433,10 @@ export function PolicyPanel({
       ) : null}
 
       {inspection.policy === "protected" ? (
-        <p>{t("workspaces.policy.protected_locked")}</p>
+        // A project's Settings tab says why above this panel.
+        isCode ? null : (
+          <p>{t("workspaces.policy.protected_locked")}</p>
+        )
       ) : (
         <fieldset className="policy-form">
           <legend>{t("workspaces.policy.form_title")}</legend>
@@ -473,6 +479,7 @@ export function PolicyPanel({
 
           {target !== null ? (
             <div className="policy-acknowledgements">
+              {target === "protected" ? <p>{t("workspaces.policy.protected_final")}</p> : null}
               {required.map((item) => (
                 <label key={item}>
                   <input

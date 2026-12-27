@@ -408,6 +408,18 @@ def test_a_key_whose_id_differs_from_the_record_fails_closed(
     assert protection._keyring == "unavailable"
 
 
+def test_the_record_a_stopped_launch_left_empty_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keychain = FakeKeychain()
+    keychain.item = _HEX
+    _record(tmp_path).touch()
+    monkeypatch.setattr(winproc, "run", keychain)
+
+    assert protection._keychain_source(tmp_path, "linux")() == _KEY
+    assert _record(tmp_path).read_text(encoding="ascii") == _KEY_ID
+
+
 def test_a_record_that_cannot_be_written_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

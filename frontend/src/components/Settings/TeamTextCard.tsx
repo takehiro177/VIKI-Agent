@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { ProfileApi, ProfileDefinition } from "../../clients/profiles/profileApi";
 import { ProfileApiError } from "../../clients/profiles/profileApi";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { botName, TEAM } from "../Bots/team";
 
 interface Row {
@@ -17,6 +17,10 @@ interface Row {
   starter: { purpose: string; instructions: string };
   read: ProfileDefinition;
 }
+
+/** Whether a profile already has its starter's purpose and instructions. */
+const hasText = ({ document }: ProfileDefinition, starter: Row["starter"]) =>
+  document.identity.purpose === starter.purpose && document.instructions === starter.instructions;
 
 export interface TeamTextCardProps {
   bots: readonly BotRow[];
@@ -49,14 +53,7 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
     ).then(
       (reads) => {
         if (!live) return;
-        setRows(
-          reads.filter(
-            ({ starter, read }) =>
-              !read.archived &&
-              (read.document.identity.purpose !== starter.purpose ||
-                read.document.instructions !== starter.instructions),
-          ),
-        );
+        setRows(reads.filter(({ starter, read }) => !read.archived && !hasText(read, starter)));
       },
       () => {
         if (live) setRows([]);
@@ -89,6 +86,16 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
           });
           saved += 1;
         } catch (error) {
+          if (
+            error instanceof ProfileApiError &&
+            (error.status === 0 || error.code === "intake_timeout")
+          ) {
+            // No answer came: the profile says whether the text was saved.
+            const now = await profileApi.get(bot.profile_id).catch(() => null);
+            if (now && hasText(now, starter)) saved += 1;
+            else said.push(tf("settings.bots.team_text_unanswered", { bot: botName(bot) }));
+            continue;
+          }
           said.push(
             error instanceof ProfileApiError && error.code === "conflict"
               ? changed
@@ -96,7 +103,7 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
           );
         }
       }
-      setNotes([...said, tf("settings.bots.team_text_done", { count: saved })]);
+      setNotes([...said, tn("settings.bots.team_text_done", saved, { count: saved })]);
       if (onUpdated) onUpdated();
       else setReload((n) => n + 1);
     } finally {
@@ -113,7 +120,7 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
       {rows.length === 0 ? null : (
         <>
           <p className="settings-note">
-            {tf("settings.bots.team_text_ready", { count: rows.length })}
+            {tn("settings.bots.team_text_ready", rows.length, { count: rows.length })}
           </p>
           <p className="settings-note">{t("settings.bots.team_text_help")}</p>
           {rows.map(({ bot }) => (

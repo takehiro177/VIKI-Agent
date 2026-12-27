@@ -44,6 +44,7 @@ from tests.decision_loop.test_service import (
     check_item,
     filed,
     filed_episode,
+    key_of,
     label,
     observation,
     pretty,
@@ -78,7 +79,7 @@ FOREIGN = "https://evil.invalid"
 JSON_TYPE = {"Content-Type": "application/json"}
 CAPACITY = 4  # requests served at once
 ID = "00000000-0000-4000-8000-0000000000e1"
-ITEM = item_key("tasks_due", TASKS, "Repot the basil")
+ITEM = key_of("Repot the basil")
 
 PRESENCE: dict[str, Any] = {
     "window": WINDOW,
@@ -640,7 +641,7 @@ async def test_a_body_past_the_cap_of_a_route_without_parameters_is_413(case: Ca
 
 async def test_an_observe_body_naming_the_launchers_most_items_fits_its_cap() -> None:
     # The client observes the items the launcher lists, at most MAX_OPEN_ITEMS of them.
-    keys = [item_key("tasks_due", TASKS, f"Task {n}") for n in range(MAX_OPEN_ITEMS)]
+    keys = [key_of(f"Task {n}") for n in range(MAX_OPEN_ITEMS)]
     stub = Stub()
     async with opened(stub) as client:
         observed = await call(client, "POST", "observe", {"event": "opened", "item_keys": keys})
@@ -922,7 +923,7 @@ async def test_data_routes_round_trip_over_the_real_service(rig: Rig) -> None:
 
 async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> None:
     examples = wire.example_views()
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     rig.observation = observation(task(SEEDLINGS), inbox=1)
     async with opened(rig.service) as client:
         view = answered(await call(client, "GET", "launcher"))
@@ -950,7 +951,8 @@ async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> N
         assert [(row["candidate"], row["feedback_source"]) for row in reports] == [
             ("unwatched", "page")
         ]
-        assert rig.store.review_seen_at(SCOPE) == WALL
+        stored = {row["name"]: row["value"] for row in rig.rows("decision_preferences")}
+        assert stored["review_seen"] == stamp(WALL)
         assert set(answered(await call(client, "GET", "page"))) == set(examples["page"])
 
         page = answered(await call(client, "POST", "key", {"key": KEY}))
@@ -1008,7 +1010,7 @@ async def test_every_route_answers_its_view_over_the_real_service(rig: Rig) -> N
 
 
 async def test_the_real_services_refusals_answer_their_codes(rig: Rig) -> None:
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     start = {"item_key": listed, "work": "prepare"}
     rig.observation = observation(task(SEEDLINGS))
     async with opened(rig.service) as client:
@@ -1030,7 +1032,7 @@ async def test_the_real_services_refusals_answer_their_codes(rig: Rig) -> None:
         assert busy == (429, refusal("busy"))
         answered(await call(client, "POST", "missions/stop"))
 
-        unknown = {**FEEDBACK, "item_key": item_key("tasks_due", TASKS, "Not a task")}
+        unknown = {**FEEDBACK, "item_key": key_of("Not a task")}
         assert await refused("POST", "feedback", unknown) == (404, refusal("unknown_item"))
         answered(await call(client, "POST", "feedback", {**FEEDBACK, "item_key": listed}))
         closed = await refused("POST", "feedback", {**FEEDBACK, "item_key": listed})
@@ -1430,7 +1432,7 @@ async def test_no_response_carries_the_key(
     rig: Rig, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = KEY.encode()
-    listed = item_key("tasks_due", TASKS, SEEDLINGS)
+    listed = key_of(SEEDLINGS)
     rig.observation = observation(task(SEEDLINGS))
     rig.model.answers = dict(STRONG)
     responses: list[httpx.Response] = []

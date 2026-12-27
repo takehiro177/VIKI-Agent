@@ -386,8 +386,7 @@ button.projects-row-name {
 }
 
 @media not all and (min-width: 800px) {
-  .projects-view,
-  .projects-view[data-page="open"] {
+  .projects-view {
     grid-template-columns: minmax(0, 1fr);
     padding: 16px;
   }

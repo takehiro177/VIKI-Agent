@@ -334,8 +334,13 @@ export function BotUsage({ api, onOpenSession }: BotUsageProps) {
             <DailyTable
               dates={summary.dates}
               series={[
-                { label: ALL_BOTS_LABEL, values: charts.allBots.map((slot) => slot.tokens) },
+                {
+                  key: "all-bots",
+                  label: ALL_BOTS_LABEL,
+                  values: charts.allBots.map((slot) => slot.tokens),
+                },
                 ...charts.panels.map((panel) => ({
+                  key: panel.key,
                   label: panel.title,
                   values: panel.series.map((slot) => slot.tokens),
                 })),

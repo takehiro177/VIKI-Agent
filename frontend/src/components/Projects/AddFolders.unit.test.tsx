@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, test, vi } from "vitest";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
+import { t } from "../../i18n/t";
 import { fakeShellApi, workspaceFixture } from "../../testShell";
 import { FolderPickerProvider } from "../Onboarding/FolderPicker";
 import { AddFolders } from "./AddFolders";
@@ -92,6 +93,25 @@ test("each picked folder registers", async () => {
   expect(onAdded).toHaveBeenCalledTimes(1);
 });
 
+test("a folder protected by a match says why and offers Remove, never Trust", async () => {
+  const workspace = codeFolder({
+    policy: "protected",
+    identity: { established: false, git_root_oids: 0, inherits_from: "vault-1", probed_at: "" },
+  });
+  const api = fakeShellApi({ picked: ["D:\\Code\\match"], workspace });
+  const { onTrust } = renderAdd(api);
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
+  await flush();
+
+  const row = within(screen.getByRole("status")).getByRole("listitem");
+  expect(row.textContent).toContain("Added · Protected");
+  expect(row.textContent).toContain(t("projects.why.protected_match"));
+  expect(within(row).queryByRole("button", { name: "Trust…" })).toBeNull();
+  // The project's Settings tab holds the removal and its confirmation.
+  fireEvent.click(within(row).getByRole("button", { name: "Remove from list…" }));
+  expect(onTrust).toHaveBeenCalledWith(workspace.workspace_id);
+});
+
 test("an unavailable dialog shows the reason and allows another native attempt", async () => {
   // fakeShellApi()'s own default picker is unavailable with reason "unsupported".
   const api = fakeShellApi();
@@ -120,8 +140,9 @@ test.each([
     403,
     "denied_location",
     { extra: { denied: "temp" } },
-    "Not allowed here (temporary, system, cloud-synced or app folder).",
+    "Not allowed here (a whole drive, your home folder, or a temporary, system, cloud-synced or app folder). A folder inside a drive or your home folder is fine.",
   ],
+  [409, "unfinished_save", {}, "Resolve it under Recovery in that vault's Vault view"],
 ] as const)(
   "a refused selection (%s) gives the reason for that folder",
   async (status, code, detail, expected) => {
@@ -192,4 +213,13 @@ test("the head actions carry the disabled reason when the command is refused", a
   fireEvent.click(addButton);
   expect(screen.queryByLabelText("Project folder path")).toBeNull();
   expect(api.calls.some((call) => call.method === "openCodeFolder")).toBe(false);
+});
+
+test("a refused whole drive is named in full", async () => {
+  const api = fakeShellApi({ picked: ["D:\\"] });
+  api.fail("openCodeFolder", new ShellApiError(403, "denied_location", { extra: {} }));
+  renderAdd(api);
+  fireEvent.click(await screen.findByRole("button", { name: "Add project…" }));
+  await flush();
+  expect(screen.getByRole("status").textContent).toContain("D:\\ Not added: Not allowed here");
 });

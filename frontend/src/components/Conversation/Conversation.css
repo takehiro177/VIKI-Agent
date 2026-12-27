@@ -606,8 +606,7 @@ html[data-motion="reduce"] .thought--running .tool-icon {
 }
 
 /* --- notice row -----------------------------------------------------------------------------
-   Lives inside the shared `.tools mono` panel (never on its own — see Conversation.tsx's
-   "Grouped tool/notice panels"), so it takes that panel's font-size/line-height/color and only
+   Lives inside the shared `.tools mono` panel, so it takes that panel's font-size/line-height/color and only
    overrides what the design calls out on top of them. The headline's own colour, between --t2
    and --t3, is the tokens.css role token --t-head, so each theme sets its own. */
 
@@ -644,17 +643,10 @@ html[data-motion="reduce"] .thought--running .tool-icon {
 }
 
 /* The tab strip stands in for the title (ConversationHeader's `tabs` prop): it shrinks and
-   scrolls inside the 52px row before the chips do. */
+   scrolls inside the row before the chips do. */
 .conversation-header .session-tabs {
   flex: 0 1 auto;
   padding: 0;
-}
-
-/* When used as the title, the selected or active (unfocused) tab reads in full up to 480px. */
-.conversation-header .session-tab[data-selected="true"],
-.conversation-header .session-tab[data-active="true"] {
-  flex: 0 0 auto;
-  max-width: min(380px, 100%);
 }
 
 .md {

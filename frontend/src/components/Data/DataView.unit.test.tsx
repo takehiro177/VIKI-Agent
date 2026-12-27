@@ -1,5 +1,5 @@
 /**
- * `DataView`: the four panels render together, `nav.panel` moves DOM focus to
+ * `DataView`: its panels render together, `nav.panel` moves DOM focus to
  * that panel's own heading (or, with no panel named, to the view's own `<h1>`), and
  * "Back to chat" asks `onNavigate` for chat.
  */
@@ -16,7 +16,7 @@ import { DataView } from "./DataView";
 
 afterEach(cleanup);
 
-function mount(panel?: DataPanel, onReset?: (result: ResetResult) => void) {
+function mount(panel?: DataPanel, onReset?: (result: ResetResult, retried: boolean) => void) {
   const api = fakeShellApi();
   const store = createShellStore(api, new AppStore());
   const onNavigate = vi.fn();
@@ -56,7 +56,7 @@ test.each(["done", "partial"] as const)(
         screen.getByRole("alertdialog").querySelector("button.btn.go") as HTMLElement,
       );
     });
-    expect(onReset).toHaveBeenCalledExactlyOnceWith(api.data.reset);
+    expect(onReset).toHaveBeenCalledExactlyOnceWith(api.data.reset, false);
   },
 );
 
@@ -66,7 +66,7 @@ async function flush(): Promise<void> {
   });
 }
 
-test("all four panels render together, not as a tab switch", async () => {
+test("the panels render together, not as a tab switch", async () => {
   mount("locations");
   await flush();
   expect(screen.getByRole("heading", { name: "Locations" })).toBeTruthy();
@@ -98,6 +98,31 @@ test("the Backup panel appears only when a knowledge client is given", async () 
 test("nav.panel moves focus to that panel's own heading on entry", async () => {
   mount("export");
   await flush();
+  expect(document.activeElement?.textContent).toBe("Export");
+});
+
+test("asking for the panel shown last again returns to its heading", async () => {
+  const api = fakeShellApi();
+  const store = createShellStore(api, new AppStore());
+  const view = (visit: object) => (
+    <DataView
+      store={store}
+      api={api}
+      panel="export"
+      visit={visit}
+      onNavigate={vi.fn()}
+      renderPathField={() => <div />}
+      renderConflict={() => <div />}
+    />
+  );
+  const first = {};
+  const { rerender } = render(view(first));
+  await flush();
+  const back = screen.getByRole("button", { name: "Back to chat" });
+  back.focus();
+  rerender(view(first));
+  expect(document.activeElement).toBe(back);
+  rerender(view({}));
   expect(document.activeElement?.textContent).toBe("Export");
 });
 

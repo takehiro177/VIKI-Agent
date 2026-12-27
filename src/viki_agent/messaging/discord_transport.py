@@ -17,26 +17,24 @@ from typing import Any
 
 from websockets.exceptions import ConnectionClosed
 
-from viki_agent.api_json import unique_object
 from viki_agent.messaging.discord_http import (
     DiscordHttp,
     DiscordHttpError,
     GatewayInfo,
     normalize_post,
 )
-from viki_agent.messaging.mattermost_http import _constant, _float
 from viki_agent.messaging.mattermost_transport import (
     _QUIET_LOGGER,
+    FRAME_LIMIT,
     _failure_callback,
     _NoRedirectConnect,
+    json_frame,
 )
 from viki_agent.messaging.messaging_channel import RemoteBinding, RemotePost
 from viki_agent.messaging.messaging_config import valid_discord_id
 
 OPEN_DEADLINE_S = AUTH_DEADLINE_S = SEND_DEADLINE_S = 5.0
 CLOSE_DEADLINE_S = 1.0
-_FRAME_LIMIT = 128 * 1024
-_DEPTH_LIMIT = 32
 _SEQUENCE_LIMIT = 2**53 - 1
 _DEDUP_LIMIT = 4096
 _URL = "wss://gateway.discord.gg/?v=10&encoding=json"
@@ -69,42 +67,6 @@ def _integer(value: str) -> int | _Oversized:
     return result if abs(result) <= _SEQUENCE_LIMIT else _OVERSIZED
 
 
-def _object(raw: object) -> dict[str, Any]:
-    if (
-        not isinstance(raw, str)
-        or len(raw) > _FRAME_LIMIT
-        or len(raw.encode("utf-8")) > _FRAME_LIMIT
-    ):
-        raise ValueError("invalid_frame")
-    depth, quoted, escaped = 0, False, False
-    for char in raw:
-        if quoted:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quoted = False
-        elif char == '"':
-            quoted = True
-        elif char in "[{":
-            depth += 1
-            if depth > _DEPTH_LIMIT:
-                raise ValueError("invalid_frame")
-        elif char in "]}":
-            depth -= 1
-    result = json.loads(
-        raw,
-        object_pairs_hook=unique_object,
-        parse_constant=_constant,
-        parse_float=_float,
-        parse_int=_integer,
-    )
-    if not isinstance(result, dict):
-        raise ValueError("invalid_frame")
-    return result
-
-
 def _encoded(value: dict[str, Any]) -> str:
     raw = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     if len(raw.encode("utf-8")) > 4096:
@@ -126,7 +88,7 @@ class _State:
 
 
 def _frame(raw: object, state: _State) -> dict[str, Any]:
-    value = _object(raw)
+    value = json_frame(raw, parse_int=_integer)
     op = value.get("op")
     if type(op) is not int or op not in (0, 1, 7, 9, 10, 11):
         raise ValueError("invalid_opcode")
@@ -242,7 +204,7 @@ async def _consume(
             if post is not None:
                 if post.id in state.seen:
                     return None
-                while len(state.seen) >= max(_DEDUP_LIMIT, 1):
+                while len(state.seen) >= _DEDUP_LIMIT:
                     del state.seen[next(iter(state.seen))]
                 state.seen[post.id] = None
                 if state.cutoff is not None and post.created_ms >= state.cutoff:
@@ -380,7 +342,7 @@ async def _connection(
         compression=None,
         ping_interval=None,
         user_agent_header=None,
-        max_size=_FRAME_LIMIT,
+        max_size=FRAME_LIMIT,
         max_queue=4,
         open_timeout=OPEN_DEADLINE_S,
         close_timeout=CLOSE_DEADLINE_S,

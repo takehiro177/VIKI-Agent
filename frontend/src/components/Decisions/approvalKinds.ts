@@ -1,11 +1,7 @@
 /**
  * The approval action registry: given one decision item, which of approve, edit and reject it
- * offers, in that order, each with its label, hint and optional note kind. Pure — no React, no
- * I/O. It covers the vault proposal, the `skill_proposal` item kind and two more.
- * `question_proposal`: approve while open, reject relabelled Undo once it is in use (approved),
- * never edit or later. `change_proposal`: approve while open or
- * approved (approved relabels it Draft again and answers the same draft again, with no write),
- * reject only while open; never edit or later, since the app never writes the vault itself.
+ * offers, in that order, each with its label, hint, whether it asks for a reason and whether it
+ * is enabled. Pure: no React, no I/O.
  */
 import type { NativeDecision } from "../../state/decisions";
 import type {
@@ -19,13 +15,13 @@ import type {
 } from "../../state/decisionsApi";
 import type { SkillProposalItem, SkillState } from "../../state/skillProposalsApi";
 
-export type ApprovalAction = "approve" | "edit" | "reject" | "later";
+export type ApprovalAction = "approve" | "edit" | "reject";
 
 export interface ApprovalActionSpec {
   action: ApprovalAction;
   label: string;
   hint: string;
-  note: "reason" | "edit" | null;
+  note: "reason" | null;
   enabled: boolean;
 }
 
@@ -110,7 +106,7 @@ function vaultActions(item: VaultProposalItem, active: boolean): readonly Approv
 // gated by their own state set, all three disabled together (the other-vault hint) when inactive.
 // Unlike a vault proposal, edit and reject are not gated by `active` alone: SkillProposalActions
 // rules each of them out in a few more states too, so they get the same wrong-state hint approve
-// already needed. Never offers later.
+// already needed.
 function skillActions(item: SkillProposalItem, active: boolean): readonly ApprovalActionSpec[] {
   const canApprove = active && SKILL_APPROVABLE.has(item.state);
   const canEdit = active && item.state !== "applied";
@@ -144,8 +140,7 @@ function skillActions(item: SkillProposalItem, active: boolean): readonly Approv
 
 // Row 7: a question-wording proposal. Approve only while open; reject sends the same action
 // whether it reads "Reject" (open — nothing is in use yet) or "Undo" (approved — goes back to
-// the wording before it). A replaced or rejected proposal is closed to both. Never offers edit
-// or later.
+// the wording before it). A replaced or rejected proposal is closed to both. Never offers edit.
 function questionActions(
   item: QuestionProposalItem,
   active: boolean,
@@ -178,7 +173,7 @@ function questionActions(
 // Row 8: a vault-change proposal. Approve opens a
 // draft asking VIKI to make the change; once approved it relabels to Draft again and answers the
 // same draft once more, with no further write. Reject (optional reason) fits only the open row:
-// nothing in the vault changes either way. Never offers edit or later.
+// nothing in the vault changes either way. Never offers edit.
 function changeActions(item: ChangeProposalItem, active: boolean): readonly ApprovalActionSpec[] {
   const canApprove = active && CHANGE_APPROVABLE.has(item.state);
   const canReject = active && item.state === "open";

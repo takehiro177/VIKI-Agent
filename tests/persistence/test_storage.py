@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import threading
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast, get_args
@@ -84,6 +85,20 @@ def _insert_profile_binding(connection: sqlite3.Connection, session_id: str = SI
             "2026-09-21T00:00:00.000Z",
         ),
     )
+
+
+def _set_asset_refs(
+    store: SessionStore,
+    scope: str,
+    owner_kind: str,
+    owner_id: str,
+    refs: tuple[tuple[str, str], ...],
+    created_at: str,
+) -> None:
+    with store._connection(write=True) as connection:
+        store._replace_asset_refs(
+            connection, scope, owner_kind, owner_id, refs, created_at=created_at
+        )
 
 
 def test_session_origin_is_durable_and_binding_mismatches_fail_closed(tmp_path: Path) -> None:
@@ -253,7 +268,7 @@ def test_database_and_sidecar_hardlinks_are_refused(tmp_path: Path, suffix: str)
 def test_a_sidecar_disappearing_at_commit_is_checked_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after: int | None
 ) -> None:
-    """Linux can see zero links on the regular file SQLite is removing, even twice in a row."""
+    """Linux and Windows can see zero links on the file SQLite is removing, even twice in a row."""
     from types import SimpleNamespace
 
     journal = tmp_path / "app.sqlite3-journal"
@@ -271,7 +286,6 @@ def test_a_sidecar_disappearing_at_commit_is_checked_again(
             raise FileNotFoundError
         return SimpleNamespace(st_mode=info.st_mode, st_nlink=count)
 
-    monkeypatch.setattr(storage, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(storage, "time", SimpleNamespace(sleep=delays.append))
     monkeypatch.setattr(Path, "lstat", during_commit)
     if after in (0, 2):
@@ -281,6 +295,37 @@ def test_a_sidecar_disappearing_at_commit_is_checked_again(
     else:
         assert storage.check_file(journal) is (after == 1)
     assert len(delays) == 2
+
+
+def test_a_chat_prepared_while_its_origin_is_read_is_not_damage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    store = AppState(tmp_path / "state.json", Prefs()).store
+    real = store._connection
+
+    @contextlib.contextmanager
+    def connection() -> Iterator[Any]:
+        with real() as own:
+
+            def execute(sql: str, args: tuple[str, ...]) -> Any:
+                row = own.execute(sql, args).fetchone()
+                with real(write=True) as other:  # another request prepares the chat right after
+                    other.execute(
+                        "INSERT OR IGNORE INTO sessions(session_id,mode,effort,origin) "
+                        "VALUES (?,'default','high','profile')",
+                        (SID,),
+                    )
+                    if other.execute("SELECT changes()").fetchone() == (1,):
+                        _insert_profile_binding(other)
+                return SimpleNamespace(fetchone=lambda: row)
+
+            yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(store, "_connection", connection)
+    assert store.session_origin(SID) is None
+    assert store.session_origin(SID) == "profile"
 
 
 def test_orphan_journal_is_preserved_instead_of_initializing_a_database(tmp_path: Path) -> None:
@@ -3725,42 +3770,6 @@ def test_update_settings_prune_never_deletes_the_receipt_just_inserted(tmp_path:
         ).fetchone() == (0,)  # the oldest of the tied "others" is the one actually pruned
 
 
-def test_delete_settings_guard_refuses_before_any_write(tmp_path: Path) -> None:
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    store.update_settings(
-        "00000000-0000-4000-8000-00000000bbbb", lambda current, existing: (_settings(1), "d" * 64)
-    )
-
-    def refuse(current: Any) -> None:
-        assert current == _settings(1)
-        raise RuntimeError("read-only document")
-
-    with pytest.raises(RuntimeError):
-        store.delete_settings(refuse)
-    assert store.get_settings() == _settings(1)
-    store.delete_settings(lambda current: None)
-    assert store.get_settings() is None
-
-
-def test_delete_settings_clears_setting_commands_so_a_stale_command_id_applies_fresh(
-    tmp_path: Path,
-) -> None:
-    store = AppState(tmp_path / "state.json", Prefs()).store
-    command = "00000000-0000-4000-8000-00000000eeee"
-    store.update_settings(command, lambda current, existing: (_settings(1), "f" * 64))
-    store.delete_settings(lambda current: None)
-
-    seen: list[Any] = []
-
-    def fresh(current: Any, existing: Any) -> tuple[dict[str, Any], str]:
-        seen.append(existing)
-        return _settings(1), "f" * 64
-
-    row, receipt = store.update_settings(command, fresh)
-    assert seen == [None]  # not answered from the receipt the deleted document left behind
-    assert row == _settings(1) and receipt["revision"] == 1
-
-
 def test_update_workspace_callback_sees_every_row_and_none_deletes(tmp_path: Path) -> None:
     store = AppState(tmp_path / "state.json", Prefs()).store
     store.update_workspace(SID, lambda current, rows: _workspace(SID))
@@ -3957,7 +3966,8 @@ def test_select_workspace_survives_an_unknown_id_instead_of_clearing_selection(
     store = AppState(tmp_path / "state.json", Prefs()).store
     store.update_workspace(SID, lambda current, rows: _workspace(SID, active=1))
     ghost = "00000000-0000-4000-8000-00000000ffff"  # well-formed, but never registered
-    store.select_workspace(ghost)
+    assert store.select_workspace(ghost) is False
+    assert store.select_workspace(SID, "1:another-folder") is False
     assert [row["workspace_id"] for row in store.list_workspaces() if row["active"]] == [SID]
 
 
@@ -4013,7 +4023,7 @@ def test_delete_scope_rows_returns_the_count_and_touches_one_scope(tmp_path: Pat
             ],
         )
         connection.commit()
-    state.store.replace_asset_refs(_SCOPE, "draft", "a", ((asset_id, "attachment.0"),), _STAMP)
+    _set_asset_refs(state.store, _SCOPE, "draft", "a", ((asset_id, "attachment.0"),), _STAMP)
     assert state.store.delete_scope_rows("drafts", _SCOPE, OURS) == (2, 0)
     assert state.store.delete_scope_rows("drafts", _SCOPE, OURS) == (0, 0)
     assert len(state.store.list_drafts(_OTHER_SCOPE, "", 10)) == 2
@@ -4108,7 +4118,8 @@ def test_delete_scope_rows_keeps_commands_whose_turn_is_unfinished(tmp_path: Pat
         )
     # The first row is live for this launch, while the third and fifth rows are reset-deleted.
     for index, asset_id in ((1, asset_ids[0]), (3, asset_ids[1]), (5, asset_ids[2])):
-        state.store.replace_asset_refs(
+        _set_asset_refs(
+            state.store,
             _SCOPE,
             "command",
             f"00000000-0000-4000-8000-{index:012d}",
@@ -4146,19 +4157,17 @@ def test_asset_command_retention_tombstones_only_old_command_owned_blobs(tmp_pat
     )
     first = "00000000-0000-4000-8000-000000000081"
     second = "00000000-0000-4000-8000-000000000082"
-    state.store.replace_asset_refs(
-        _SCOPE, "command", first, ((asset_id, "attachment.0"),), _stamp(2)
-    )
+    _set_asset_refs(state.store, _SCOPE, "command", first, ((asset_id, "attachment.0"),), _stamp(2))
     assert [
         row["asset_id"] for row in state.store.list_stored_command_assets(_SCOPE, _stamp(3), 10)
     ] == [asset_id]
     # A draft still owns the blob, so completed-command retention may not expire it.
-    state.store.replace_asset_refs(_SCOPE, "draft", SID, ((asset_id, "attachment.0"),), _stamp(2))
+    _set_asset_refs(state.store, _SCOPE, "draft", SID, ((asset_id, "attachment.0"),), _stamp(2))
     assert not state.store.expire_asset_if_due(_SCOPE, asset_id, _stamp(3), _stamp(4))
-    state.store.replace_asset_refs(_SCOPE, "draft", SID, (), _stamp(3))
+    _set_asset_refs(state.store, _SCOPE, "draft", SID, (), _stamp(3))
     # A newer admitted command resets the eligible age for the complete asset set.
-    state.store.replace_asset_refs(
-        _SCOPE, "command", second, ((asset_id, "attachment.0"),), _stamp(3)
+    _set_asset_refs(
+        state.store, _SCOPE, "command", second, ((asset_id, "attachment.0"),), _stamp(3)
     )
     assert not state.store.expire_asset_if_due(_SCOPE, asset_id, _stamp(3), _stamp(4))
     assert state.store.expire_asset_if_due(_SCOPE, asset_id, _stamp(4), _stamp(5))
@@ -4771,8 +4780,8 @@ def test_reclaim_commands_skips_this_launch_s_rows_and_rows_with_attachments(
     )
     asset = _asset(_SCOPE, 1)
     state.store.put_asset(asset)
-    state.store.replace_asset_refs(
-        _SCOPE, "command", _send_id(2), ((asset["asset_id"], "attachment.0"),), _STAMP
+    _set_asset_refs(
+        state.store, _SCOPE, "command", _send_id(2), ((asset["asset_id"], "attachment.0"),), _STAMP
     )
     assert (
         state.store.reclaim_commands(_SCOPE, OURS, max_rows=4, max_bytes=1 << 20, incoming_bytes=1)
@@ -5026,8 +5035,8 @@ def test_reclaim_drafts_skips_a_row_that_is_not_empty_or_has_sent(
     if protection == "attachment":
         asset = _asset(_SCOPE, 1)
         state.store.put_asset(asset)
-        state.store.replace_asset_refs(
-            _SCOPE, "draft", key, ((asset["asset_id"], "attachment.0"),), _STAMP
+        _set_asset_refs(
+            state.store, _SCOPE, "draft", key, ((asset["asset_id"], "attachment.0"),), _STAMP
         )
     assert state.store.reclaim_drafts(_SCOPE, max_keys=1) == 1
     assert _draft_keys(state.database_path) == [key]

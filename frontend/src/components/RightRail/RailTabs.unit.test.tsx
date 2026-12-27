@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { readCss, ruleIn } from "../../testing/css";
 import { FilesTab } from "./FilesTab";
 import { HomeTab } from "./HomeTab";
+import { NeedsMark } from "./NeedsMark";
 import { RAIL_TABS, type RailTabId, RailTabs } from "./RailTabs";
 import { WorkTab } from "./WorkTab";
 
@@ -59,6 +60,24 @@ describe("RailTabs", () => {
     });
     expect(paths.every(Boolean)).toBe(true);
     expect(new Set(paths).size).toBe(RAIL_TABS.length);
+  });
+
+  test("a marked tab keeps its name and is described by its mark", () => {
+    render(
+      <RailTabs
+        id="r"
+        selected="home"
+        onSelect={() => {}}
+        home={null}
+        work={null}
+        overview={null}
+        connectors={null}
+        files={null}
+        marks={{ work: <NeedsMark /> }}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "Work", description: "Needs you" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Home" }).hasAttribute("aria-describedby")).toBe(false);
   });
 
   test("aria-selected and tabIndex follow selected", () => {

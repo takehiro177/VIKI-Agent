@@ -19,6 +19,7 @@ import { type DecisionsApi, DecisionsApiError } from "../../state/decisionsApi";
 import type { ExcerptApi, VaultExcerpt, VaultExcerptPart } from "../../state/excerptApi";
 import { clampResize } from "../../state/layout";
 import { type DisplayMetadata, parseDisplayMetadata } from "../../state/noteMetadata";
+import { plainSummary } from "../../state/plainSummary";
 import { useReportUnsavedWork } from "../../state/unsavedWork";
 import {
   type VaultBookmark,
@@ -33,16 +34,23 @@ import {
 import type { VaultKnowledgeApi } from "../../state/vaultKnowledgeApi";
 import type { VaultOpsApi } from "../../state/vaultOpsApi";
 import { useVaultOverview } from "../../state/vaultOverview";
-import { otherFolders, sectionOf } from "../../state/vaultOverviewStats";
+import {
+  fileDay,
+  genericTitle,
+  otherFolders,
+  parentTitle,
+  sectionOf,
+} from "../../state/vaultOverviewStats";
 import { clearBlockedWrite, setBlockedWrite, useBlockedWrites } from "../../state/vaultWriteLocks";
 import { MAX_MARKDOWN_BYTES, Markdown } from "../Conversation/Markdown";
+import { unanswered } from "../Decisions/approvalExecutor";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { Icon } from "../Icon/Icon";
 import { CardReader, isKanbanCard } from "../Kanban/CardReader";
 import { BusyLabel, Loading, useHeld } from "../Loading/Loading";
 import { ResizeHandle } from "../Shell/ResizeHandle";
 import { PagedText } from "../Workbench/PagedText";
-import { MemoryPanel } from "./MemoryPanel";
+import { MemoryPanel, PROPOSALS_FULL } from "./MemoryPanel";
 import { NoteActions } from "./NoteActions";
 import { statusTone } from "./NoteCard";
 import { RecoveryPanel } from "./RecoveryPanel";
@@ -104,6 +112,8 @@ export interface VaultNavigationHandle {
   snapshot(): VaultNavigationSnapshot;
   open(ref: string, origin?: HTMLElement): boolean;
   canLeave(origin?: HTMLElement): boolean;
+  /** Shows a folder in All notes. An open note, its unsaved edit included, stays open. */
+  browse(folder: string): void;
 }
 type Marks = {
   api: VaultBookmarkApi;
@@ -123,7 +133,7 @@ export type Note = {
   displayMetadata?: DisplayMetadata;
   links: Link[];
 };
-type Backlink = { source: string; line: number };
+type Backlink = { source: string };
 type Commit = { short: string; date: string; subject: string };
 type History = { phase: "loading" | "ready" | "unknown" | "error"; commits: Commit[] };
 type Selection = { ref: string; workspaceId: string; api: VaultReadApi; pageGeneration?: number };
@@ -173,6 +183,7 @@ const PARTIAL_REASONS = new Set([
   "unreadable",
   "changed",
   "hit_limit",
+  "link_limit",
 ]);
 const LINK_STATES = new Set(["resolved", "missing", "ambiguous", "external", "unsafe"]);
 const FRONTMATTER_ERRORS = new Set([
@@ -183,7 +194,8 @@ const FRONTMATTER_ERRORS = new Set([
 ]);
 const ERRORS: Record<string, string> = {
   invalid_workspace: "This vault cannot be read.",
-  invalid_query: "Check the search text.",
+  invalid_query:
+    "Type at least 2 letters, or 1 Japanese character. A very long search text must be shorter.",
   cancelled: "The read was cancelled.",
   forbidden: "This vault is not available to this window.",
   not_found: "The requested note or vault was not found.",
@@ -200,12 +212,10 @@ const CODE_COPY: Record<string, string> = {
   invalid_encoding: "This note is not in a format the app can read.",
   overloaded: "The vault is busy. Wait a moment and try again.",
   unsafe_parent: "This note's folder is missing, or is a link or file the app cannot save through.",
-  // Recovery only attempts the row at the app's next start; a post-`prepared` conflict, a
-  // blocked row, or a lasting OSError still stays after that attempt, so a plain "try again" is
-  // not true, and neither is "finishes it".
-  // The caller also locks the ref (see `save()`).
+  // The next save clears up after one that only kept its old copy; one that stopped partway
+  // needs a choice in Recovery.
   publication_busy:
-    "Another save to this note has not finished. Check recovery status; the app tries again at its next start.",
+    "An earlier save of this note has not finished. Save again in a moment. If this stays, open Recovery.",
   workspace_changed: "This vault has changed. Reopen it and try again.",
   invalid_ref: "This note reference is invalid.",
   excluded_path: "This file cannot be edited in the app.",
@@ -244,6 +254,7 @@ const BOOKMARK_COPY: Record<string, string> = {
   forbidden: "This window can't do that.",
 };
 const BOOKMARK_FALLBACK = "Couldn't process the bookmark.";
+const BOOKMARK_UNHEARD = "No answer came, so the bookmark may have changed. Try again.";
 // Copy for the History section. An `unknown` answer also covers a repository with no commits, so
 // its line claims nothing about the vault.
 const HISTORY_COPY = {
@@ -260,12 +271,12 @@ const EXCERPT_COPY = {
   close: "Close",
   start: "First line",
   end: "Last line",
-  notice: "This content is attached after your message and sent to Claude.",
+  notice: "This content is attached after your message and sent with it.",
   attach: "Attach",
   fallback: "Couldn't load the excerpt.",
 };
 const EXCERPT_ERRORS: Record<string, string> = {
-  invalid_range: "Check the line range.",
+  invalid_range: "Check the line range. An excerpt holds at most 200 lines.",
   excerpt_too_large: "The selected range is too large.",
   not_active_vault: "This isn't the open vault.",
 };
@@ -280,14 +291,17 @@ const excerptBackdrop: CSSProperties = {
 const excerptPanel: CSSProperties = {
   boxSizing: "border-box",
   width: "min(640px, 100%)",
-  maxHeight: "90vh",
+  maxHeight: "calc(90vh / var(--font-scale, 1))",
   overflow: "auto",
   padding: 16,
   border: "1px solid var(--line)",
   borderRadius: 6,
   background: "var(--g1)",
 };
-const excerptPreview: CSSProperties = { maxHeight: "40vh", overflow: "auto" };
+const excerptPreview: CSSProperties = {
+  maxHeight: "calc(40vh / var(--font-scale, 1))",
+  overflow: "auto",
+};
 // Copy for the note editor's guards: the version on disk after a conflict, the sentence when
 // writing stops being allowed under an open draft, and the control-character line.
 const EDITOR_COPY = {
@@ -309,7 +323,7 @@ const editorColumn: CSSProperties = { flex: "1 1 280px", minWidth: 0 };
 const diskText: CSSProperties = {
   margin: "0 0 8px",
   padding: "8px 12px",
-  maxHeight: "50vh",
+  maxHeight: "calc(50vh / var(--font-scale, 1))",
   overflow: "auto",
   whiteSpace: "pre-wrap",
   overflowWrap: "anywhere",
@@ -328,12 +342,14 @@ const PROPOSAL_COPY = {
   replayed: "The same proposal already exists.",
   reload: "Reload",
   unavailable: "Can't process the proposal.",
+  unheard:
+    "VIKI Agent did not hear back. If the proposal was recorded, it waits under Needs you in the Chat view's right panel.",
 };
 const PROPOSAL_ERRORS: Record<string, string> = {
   stale_revision: "The note has changed. Reload it.",
   no_change: "This is identical to the current note.",
   proposal_conflict: "This note already has another proposal. Withdraw it first.",
-  proposals_full: "Proposals are full. Withdraw one you no longer need, then try again.",
+  proposals_full: PROPOSALS_FULL,
   too_large: "The proposal is too large.",
 };
 const MAX_BOOKMARKS = 200;
@@ -469,16 +485,29 @@ function bookmarkItems(raw: Record<string, unknown>): VaultBookmark[] {
   return items;
 }
 
+// The server's slots are few and shared by every window, so `overloaded` is asked again.
+const BUSY_RETRY_MS = 1000;
+const BUSY_RETRIES = 5;
+
+async function whenNotBusy<T>(ask: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (let retries = 0; ; retries += 1) {
+    try {
+      return await ask();
+    } catch (error) {
+      const busy = error instanceof Error && error.message === "overloaded";
+      if (!busy || retries === BUSY_RETRIES) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, BUSY_RETRY_MS));
+      if (signal.aborted) throw error;
+    }
+  }
+}
+
 // A listing row's folder is its first path component; a note at the vault root has none.
 const folderOf = (ref: string): string | null =>
   ref.includes("/") ? ref.slice(0, ref.indexOf("/")) : null;
 
 export function displayTitle(note: { ref: string; title: string }): string {
-  if (!/^(skill|readme|index)(?:\.(?:md|markdown))?$/i.test(note.title)) return note.title;
-  const parts = note.ref.split("/");
-  const filename = parts.pop() ?? note.ref;
-  const parent = parts.pop();
-  return parent ? `${parent} / ${filename}` : filename;
+  return genericTitle(note.title) ? parentTitle(note.ref) : note.title;
 }
 
 export function noteResult(
@@ -591,7 +620,9 @@ function NoteChips({
           )}
         </li>
       ))}
-      {tags.length > 6 ? <li>{`+${tags.length - 6} more tags`}</li> : null}
+      {tags.length > 6 ? (
+        <li>{`+${tags.length - 6} more ${tags.length === 7 ? "tag" : "tags"}`}</li>
+      ) : null}
     </ul>
   );
 }
@@ -604,9 +635,8 @@ function backlinkResult(raw: Record<string, unknown>): {
     throw new Error("invalid_response");
   const backlinks = raw.backlinks.map((item) => {
     const row = object(item);
-    if (!row || !safeRef(row.source) || !Number.isSafeInteger(row.line) || (row.line as number) < 1)
-      throw new Error("invalid_response");
-    return { source: row.source, line: row.line as number };
+    if (!row || !safeRef(row.source)) throw new Error("invalid_response");
+    return { source: row.source };
   });
   if (new Set(backlinks.map((link) => link.source)).size !== backlinks.length)
     throw new Error("invalid_response");
@@ -641,7 +671,11 @@ function historyResult(raw: Record<string, unknown>): History {
       !Number.isFinite(when)
     )
       throw new Error("invalid_response");
-    return { short: row.short, date: new Date(when).toLocaleDateString(), subject: row.subject };
+    return {
+      short: row.short,
+      date: new Date(when).toLocaleDateString("en-US"),
+      subject: row.subject,
+    };
   });
   return { phase: raw.state, commits };
 }
@@ -863,13 +897,18 @@ export function PagedNote({
 }
 
 // Names the rule a disabled Create note is refusing. While the path is still being
-// typed or its leaf has no ".md", that is the commonest cause, so say so; only a complete
+// typed or its leaf has no ".md", that is the commonest cause, so say so, after a character no
+// note path can hold; only a complete
 // ".md" leaf the writer still refuses (CLAUDE.md, a reserved device name, ...) keeps the
 // generic line.
 function createDisabledReason(ref: string): string {
   const leaf = ref.split("/").pop() ?? "";
+  if (/[\\:*?"<>|]/.test(ref))
+    return "A note path can't hold \\ : * ? \" < > or |. Put / between folders.";
   return /\.md$/i.test(leaf) ? "This file is not edited in the app." : "Note paths end in .md.";
 }
+
+const EDIT_CONFLICT = "This note changed elsewhere. Your draft is still here.";
 
 // Shared by both places a recovery lock is shown: a `recovery_required` answer, and a
 // `conflict` outcome whose `cleanup_pending` flag keeps its row locked the same way.
@@ -992,8 +1031,19 @@ function State({ value }: { value: Coverage }): ReactElement | null {
   if (value.phase !== "partial") return null;
   return (
     <p role="status">
-      Results may be incomplete ({value.reasons.join(", ")}
-      {value.omitted > 0 ? `; at least ${value.omitted} omitted` : ""}).
+      Results may be incomplete (
+      {value.reasons
+        .map((reason) =>
+          reason === "link_limit" || reason === "hit_limit"
+            ? t(`vault.coverage.${reason}`)
+            : reason,
+        )
+        .join(", ")}
+      {/* A search that stopped at its last match counts the notes after it, read or not. */}
+      {value.omitted > 0 && !value.reasons.includes("hit_limit")
+        ? `; at least ${value.omitted} omitted`
+        : ""}
+      ).
     </p>
   );
 }
@@ -1005,6 +1055,7 @@ export function VaultBrowser({
   recoveryOnly,
   memory,
   proposalApi,
+  onProposed,
   onOpenUrl,
   onBack,
   renderBack,
@@ -1031,6 +1082,8 @@ export function VaultBrowser({
    * wins if both are given.
    */
   proposalApi?: Pick<DecisionsApi, "createProposal">;
+  /** After each try to propose, a lost answer included: the lists of proposals are out of date. */
+  onProposed?: (() => void) | undefined;
   onOpenUrl: (url: string) => void;
   /** "Back to chat", the way out every non-chat view offers. */
   onBack?: () => void;
@@ -1038,8 +1091,10 @@ export function VaultBrowser({
   /** The folder the select starts on; it applies once the listing has that folder. */
   initialFolder?: string;
   /**
-   * The note to open; it applies once, to the first listing, and only if that listing holds it.
-   * It then moves the folder select to the note's own folder, so it wins over `initialFolder`.
+   * The note to open; it applies once, to the first listing that is read, even one that no longer
+   * holds it (its own read then says so). A note opened or a draft begun before then uses it up.
+   * It moves the folder select to the note's own folder, so it wins over `initialFolder`, unless a
+   * whole listing lacks the note.
    */
   initialRef?: string;
   /** Seeds the New note editor once, as `{mode: "create", ...initialDraft}`; applies only when
@@ -1119,6 +1174,12 @@ export function VaultBrowser({
   const [view, setView] = useState<View>(startView);
   const [section, setSection] = useState<VaultSectionKey | null>(startSection);
   const [folderControlFocused, setFolderControlFocused] = useState(false);
+  // React sends no blur for a focused select it removes, as a reload of the list does.
+  const bindFolderControl = useCallback((node: HTMLSelectElement | null) => {
+    if (!node) setFolderControlFocused(false);
+  }, []);
+  // Below 800px an open note hides the list; a tab press or a search shows it above the note.
+  const [listShown, setListShown] = useState(false);
   const [overviewRefresh, setOverviewRefresh] = useState(0);
   const overviewState = useVaultOverview(api, workspaceId, overviewRefresh);
   const [folder, setFolder] = useState(location.current.folder);
@@ -1145,6 +1206,8 @@ export function VaultBrowser({
     write && initialDraft ? { mode: "create", ...initialDraft } : null,
   );
   const [draft, setDraft] = useState<Draft | null>(seededDraft.current);
+  // True until `initialRef` is used up, so no later listing opens it over what the owner has begun.
+  const refPending = useRef(!initialRestore.current && initialRef !== undefined);
   const [excerptRef, setExcerptRef] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<
     "idle" | "saving" | "checking" | "saved" | "recovery" | "error" | "stale"
@@ -1166,10 +1229,17 @@ export function VaultBrowser({
   const recoveryListApi = write?.api ?? recoveryOnly?.api;
   const recoveryOpsApi = opsApi ?? recoveryOnly?.ops;
   const [publications, setPublications] = useState<VaultRecoveryStatus[]>([]);
+  const [publicationsFailed, setPublicationsFailed] = useState(false);
   const [recoveryRefresh, setRecoveryRefresh] = useState(0);
   const [recoveryCount, setRecoveryCount] = useState(0);
   const recoveryDetailsRef = useRef<HTMLDetailsElement>(null);
   const recoverySummaryRef = useRef<HTMLElement>(null);
+  // Opens when something first needs attention; only the owner closes it, so the outcome of
+  // the last record's button stays in view.
+  const needsRecovery = recoveryCount > 0;
+  useEffect(() => {
+    if (needsRecovery && recoveryDetailsRef.current) recoveryDetailsRef.current.open = true;
+  }, [needsRecovery]);
   function openRecovery(): void {
     if (recoveryDetailsRef.current) recoveryDetailsRef.current.open = true;
     recoverySummaryRef.current?.focus();
@@ -1189,6 +1259,16 @@ export function VaultBrowser({
     editorRef.current?.focus();
     setFocusEditor(false);
   }, [focusEditor]);
+  // After Save or Cancel the editor's buttons are gone: focus goes to the note's Edit button, once
+  // the note is read again, unless the owner has moved it elsewhere meanwhile.
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const [focusEdit, setFocusEdit] = useState(false);
+  useEffect(() => {
+    if (!focusEdit || noteState.phase === "loading") return;
+    if (document.activeElement === document.body)
+      (editButtonRef.current ?? headingRef.current)?.focus();
+    setFocusEdit(false);
+  }, [focusEdit, noteState.phase]);
 
   // Entry focus is the view's own, as in every non-chat view.
   useEffect(() => {
@@ -1219,7 +1299,10 @@ export function VaultBrowser({
     setListing(emptyCoverage("loading"));
     setListOwner({ api, key });
     const timer = window.setTimeout(() => {
-      api.entries(workspaceId, query.trim() || undefined, controller.signal).then(
+      whenNotBusy(
+        () => api.entries(workspaceId, query.trim() || undefined, controller.signal),
+        controller.signal,
+      ).then(
         (raw) => {
           if (mine !== listGeneration.current || key !== currentListKey.current) return;
           try {
@@ -1248,17 +1331,20 @@ export function VaultBrowser({
   }, [api, listKey, query, workspaceId, listRefresh]);
 
   // The recovery panel's save records: read on mount and after each operation. A failed read keeps
-  // the last list, since the panel itself says nothing it could not know.
+  // the last list, and the panel says so and offers a retry.
   useEffect(() => {
     void recoveryRefresh;
     if (!recoveryListApi || !recoveryOpsApi) return;
     const controller = new AbortController();
     recoveryListApi.recovery(controller.signal).then(
       (list) => {
-        if (!controller.signal.aborted)
-          setPublications(list.filter((row) => row.workspace_id === workspaceId));
+        if (controller.signal.aborted) return;
+        setPublications(list.filter((row) => row.workspace_id === workspaceId));
+        setPublicationsFailed(false);
       },
-      () => {},
+      () => {
+        if (!controller.signal.aborted) setPublicationsFailed(true);
+      },
     );
     return () => controller.abort();
   }, [recoveryListApi, recoveryOpsApi, workspaceId, recoveryRefresh]);
@@ -1297,31 +1383,40 @@ export function VaultBrowser({
   async function toggleMark(ref: string, marked: boolean): Promise<void> {
     const current = () =>
       api === currentScope.current.api && workspaceId === currentScope.current.workspaceId;
+    const readMarked = async () => {
+      const items = bookmarkItems(await api.bookmarks(workspaceId));
+      if (!current()) return null;
+      setMarks({ api, workspaceId, refs: new Set(items.map((item) => item.ref)), items });
+      setMarksFailed(false);
+      setMarkError("");
+      return items.some((item) => item.ref === ref);
+    };
     setMarking(true);
+    let asked: boolean | null = null;
     try {
-      let isMarked = marked;
-      if (markedRefs === null) {
-        // The first read failed: read again, so the toggle acts on what the vault holds.
-        const items = bookmarkItems(await api.bookmarks(workspaceId));
-        if (!current()) return;
-        setMarks({ api, workspaceId, refs: new Set(items.map((item) => item.ref)), items });
-        setMarksFailed(false);
-        setMarkError("");
-        isMarked = items.some((item) => item.ref === ref);
-      }
+      // After a failed first read, read again, so the toggle acts on what the vault holds.
+      const isMarked = markedRefs === null ? await readMarked() : marked;
+      if (isMarked === null) return;
+      asked = !isMarked;
       if (isMarked) await api.removeBookmark(workspaceId, ref);
       else await api.addBookmark(workspaceId, ref);
       if (current()) setMarkRefresh((tick) => tick + 1);
     } catch (error) {
-      if (current()) setMarkError(bookmarkMessage(error));
+      if (!current()) return;
+      const words = bookmarkMessage(error);
+      setMarkError(words);
+      if (asked === null || words !== BOOKMARK_FALLBACK) return;
+      // The change may be stored though no answer came: what the vault holds now decides.
+      const held = await readMarked().catch(() => null);
+      if (current() && held !== asked) setMarkError(held === null ? BOOKMARK_UNHEARD : words);
     } finally {
       setMarking(false);
     }
   }
 
-  // The previous run's own identity, so this effect can tell a real change (clear the draft, as
-  // before) from this effect's first run and a StrictMode re-invocation of it (same deps both
-  // times) — neither of which must touch the draft the useState initializer above already seeded.
+  // The previous run's own identity, so this effect can tell a real change (clear the draft) from
+  // its first run and a StrictMode re-invocation (same deps both times), neither of which may
+  // touch the draft the useState initializer above already seeded.
   // Only a change of vault or of the window's read client resets the view. A change of the write
   // scope under it (policy revision, root id, write client) keeps the open note and the draft:
   // Save then uses the new scope, or is disabled when writing is no longer allowed.
@@ -1360,7 +1455,19 @@ export function VaultBrowser({
   }, [api, workspaceId]);
 
   function open(ref: string): void {
+    refPending.current = false;
     location.current = { ...location.current, ref };
+    setListShown(false);
+    ++saveGeneration.current;
+    setDraft(null);
+    setExcerptRef(null);
+    setSaveState("idle");
+    setSaveMessage("");
+    readNote(ref);
+  }
+
+  /** Reads `ref` into the reader; a draft, and a save on its way, stay as they are. */
+  function readNote(ref: string): void {
     const mine = ++detailGeneration.current;
     const workspace = workspaceId;
     detailController.current?.abort();
@@ -1368,15 +1475,7 @@ export function VaultBrowser({
     detailController.current = controller;
     setSelection({ ref, workspaceId: workspace, api });
     setNote(null);
-    setBacklinks([]);
     setNoteState(emptyCoverage("loading"));
-    setBacklinkState(emptyCoverage("loading"));
-    setHistory({ phase: "loading", commits: [] });
-    ++saveGeneration.current;
-    setDraft(null);
-    setExcerptRef(null);
-    setSaveState("idle");
-    setSaveMessage("");
     const current = () =>
       mine === detailGeneration.current &&
       workspace === currentScope.current.workspaceId &&
@@ -1402,7 +1501,16 @@ export function VaultBrowser({
         } else setNoteState({ ...emptyCoverage("error"), error: message(error) });
       },
     );
-    api.backlinks(workspace, ref, controller.signal).then(
+    readBacklinks(ref, controller.signal);
+    readHistory(ref, controller.signal);
+  }
+
+  // `signal` is the open note's own: it aborts when that note is left, which ends the reads.
+  function readBacklinks(ref: string, signal: AbortSignal): void {
+    const current = () => !signal.aborted && api === currentScope.current.api;
+    setBacklinks([]);
+    setBacklinkState(emptyCoverage("loading"));
+    whenNotBusy(() => api.backlinks(workspaceId, ref, signal), signal).then(
       (raw) => {
         if (!current()) return;
         try {
@@ -1414,11 +1522,15 @@ export function VaultBrowser({
         }
       },
       (error) => {
-        if (!controller.signal.aborted && current())
-          setBacklinkState({ ...emptyCoverage("error"), error: message(error) });
+        if (current()) setBacklinkState({ ...emptyCoverage("error"), error: message(error) });
       },
     );
-    api.history(workspace, ref, controller.signal).then(
+  }
+
+  function readHistory(ref: string, signal: AbortSignal): void {
+    const current = () => !signal.aborted && api === currentScope.current.api;
+    setHistory({ phase: "loading", commits: [] });
+    whenNotBusy(() => api.history(workspaceId, ref, signal), signal).then(
       (raw) => {
         if (!current()) return;
         try {
@@ -1428,7 +1540,7 @@ export function VaultBrowser({
         }
       },
       () => {
-        if (!controller.signal.aborted && current()) setHistory({ phase: "error", commits: [] });
+        if (current()) setHistory({ phase: "error", commits: [] });
       },
     );
   }
@@ -1455,6 +1567,14 @@ export function VaultBrowser({
       pendingWrites.current.delete(pending);
     };
   }
+  /** `beginPending` for the memory panel, whose write in a protected vault is a proposal. */
+  function beginMemoryWrite(): () => void {
+    const release = beginPending();
+    return () => {
+      release();
+      if (memory?.protected) onProposed?.();
+    };
+  }
   function refreshAfterOperation(): void {
     if (!mounted.current || currentMutationOwner.current !== mutationOwner) return;
     setListRefresh((tick) => tick + 1);
@@ -1474,6 +1594,14 @@ export function VaultBrowser({
     noteTrail.current = [];
     closeNote();
     setFocusHeading(true);
+  }
+
+  function cancelDraft(): void {
+    ++saveGeneration.current;
+    setFocusEdit(true);
+    setDraft(null);
+    setSaveState("idle");
+    setSaveMessage("");
   }
 
   async function save(): Promise<void> {
@@ -1500,6 +1628,74 @@ export function VaultBrowser({
     setSaveState("saving");
     setSaveMessage("");
     const content = base ? withOriginalEndings(base.source, draft.content) : draft.content;
+    function showSaved(status: "saved" | "no_change", cleanupPending: boolean): void {
+      if (!draft) return;
+      const savedRef = draft.ref;
+      // A created note is a step in the window's history, as a clicked one is.
+      if (draft.mode === "create") {
+        const previous = { ...snapshot(), opener: { kind: "row" as const, ref: savedRef } };
+        if (onNavigation)
+          onNavigation(previous, { ...previous, ref: savedRef }, navigationHandle.current);
+        else noteTrail.current = [...noteTrail.current.slice(-39), previous];
+      }
+      open(savedRef);
+      setFocusEdit(true);
+      // The list is not read again after an edit, so its row takes the new file time here.
+      if (status === "saved") {
+        const modified = Date.now() / 1000;
+        setRows((current) =>
+          current.map((row) => (row.ref === savedRef ? { ...row, modified } : row)),
+        );
+      }
+      if (draft.mode === "create") setListRefresh((tick) => tick + 1);
+      setOverviewRefresh((tick) => tick + 1);
+      setSaveState("saved");
+      setSaveMessage(
+        // No lock: the next save of this note tries the cleanup again first.
+        cleanupPending ? "Saved. Recovery will finish cleaning up the previous version." : "Saved.",
+      );
+    }
+    // The note on disk decides after a conflict or a lost answer: a save whose answer was lost may
+    // have landed, and the next one then conflicts with the user's own text.
+    async function readBack(lost: boolean): Promise<void> {
+      if (!draft) return;
+      // The state stays "saving", so the editor takes no text that a landed save would drop.
+      setSaveMessage(lost ? "Checking whether the note was saved." : EDIT_CONFLICT);
+      let result: ReturnType<typeof noteResult> | null = null;
+      let absent = false;
+      try {
+        result = noteResult(await api.note(workspaceId, draft.ref), draft.ref);
+      } catch (error) {
+        absent = error instanceof Error && error.message === "not_found";
+      }
+      if (mine !== saveGeneration.current) return;
+      if (result?.note.source === content) {
+        showSaved("saved", false);
+        return;
+      }
+      setSaveState("error");
+      if (lost && (absent || (result && result.note.sha256 === base?.sha256))) {
+        setSaveMessage("The note was not saved. Your draft is still here. Try again.");
+      } else if (lost && !result) {
+        setSaveMessage(
+          "The app can't tell whether the note was saved. Your draft is still here. Save again.",
+        );
+      } else if (draft.mode === "create") {
+        setSaveMessage("A note already exists at this path.");
+      } else {
+        // The draft stays based on the version it started from, so a Save before the owner
+        // chooses conflicts again instead of overwriting the version shown.
+        setSaveMessage(EDIT_CONFLICT);
+        if (!result) return;
+        setNote(result.note);
+        setNoteState(result.coverage);
+        const disk: Version = { sha256: result.note.sha256, source: result.note.source };
+        if (disk.sha256 !== base?.sha256)
+          setDraft((current) =>
+            current?.mode === "edit" && current.ref === draft.ref ? { ...current, disk } : current,
+          );
+      }
+    }
     try {
       const outcome =
         draft.mode === "create"
@@ -1526,6 +1722,8 @@ export function VaultBrowser({
           operationId: outcome.operation_id,
           state: "recovery",
         });
+      // The message sends the owner to Recovery, which must list the record this save left.
+      if (outcome.cleanup_pending) setRecoveryRefresh((tick) => tick + 1);
       if (mine !== saveGeneration.current) return;
       if (outcome.status === "conflict") {
         // A collision after `prepared` (step 6) keeps its row and answers with
@@ -1537,71 +1735,49 @@ export function VaultBrowser({
           return;
         }
         // The server discards the stage and journal row on every other conflict, so
-        // there is nothing pending to lock. Keep the draft; for an edit, read the note again and
-        // show that version beside the draft. The draft stays based on the version it started
-        // from, so a Save before the owner chooses conflicts again instead of overwriting it.
-        if (draft.mode === "create") {
+        // there is nothing pending to lock.
+        const renamedTo = outcome.renamed_to;
+        if (renamedTo !== undefined) {
+          // Every save under the old spelling conflicts, so the note and its draft take the name on
+          // disk. The base stays: if the text changed too, the next Save conflicts and shows it.
+          location.current = { ...location.current, ref: renamedTo };
+          setSelection({ ref: renamedTo, workspaceId, api });
+          setNote((current) => current && { ...current, ref: renamedTo });
+          setDraft((current) => current && { ...current, ref: renamedTo });
+          setListRefresh((tick) => tick + 1);
+          setOverviewRefresh((tick) => tick + 1);
           setSaveState("error");
-          setSaveMessage("A note already exists at this path.");
+          setSaveMessage(tf("vault.editor.renamed", { name: renamedTo }));
           return;
         }
-        setSaveState("checking");
-        setSaveMessage("This note changed elsewhere. Your draft is still here.");
-        try {
-          const raw = await api.note(workspaceId, draft.ref);
-          if (mine !== saveGeneration.current) return;
-          const result = noteResult(raw, draft.ref);
-          setNote(result.note);
-          setNoteState(result.coverage);
-          const disk: Version = { sha256: result.note.sha256, source: result.note.source };
-          if (disk.sha256 !== base?.sha256)
-            setDraft((current) =>
-              current?.mode === "edit" && current.ref === draft.ref
-                ? { ...current, disk }
-                : current,
-            );
-        } catch {
-          // Keep the draft and the conflict message; a retry still sends the hash the draft was
-          // based on, so it conflicts again.
-        }
-        if (mine === saveGeneration.current) setSaveState("error");
+        await readBack(false);
         return;
       }
-      const savedRef = draft.ref;
-      const wasCreate = draft.mode === "create";
-      setDraft(null);
-      open(savedRef);
-      if (wasCreate) setListRefresh((tick) => tick + 1);
-      setOverviewRefresh((tick) => tick + 1);
-      setSaveState("saved");
-      setSaveMessage(
-        // A `saved` with cleanup_pending leaves no lock here. The row the user's own
-        // save just made only blocks a later save to the *same* ref, which
-        // will get a `publication_busy` answer and lock there; adding a second lock path for
-        // one already-open draft is not worth the extra state to track.
-        outcome.cleanup_pending
-          ? "Saved. Recovery will finish cleaning up the previous version."
-          : "Saved.",
-      );
+      showSaved(outcome.status, outcome.cleanup_pending);
     } catch (error) {
       // The lock is recorded even for a generation the user has already moved past (Cancel,
-      // or another note), so a slow answer still blocks the ref it names. A
-      // publication_busy answer holds a row until the app's next start, so it locks
-      // the same way, with no operation id to poll for.
+      // or another note), so a slow answer still blocks the ref it names.
+      if (error instanceof VaultWriteError && error.code === "recovery_required")
+        setBlockedWrite(workspaceId, draft.ref, {
+          operationId: error.operationId,
+          state: "recovery",
+        });
       if (
         error instanceof VaultWriteError &&
         (error.code === "recovery_required" || error.code === "publication_busy")
       )
-        setBlockedWrite(workspaceId, draft.ref, {
-          operationId: error.code === "recovery_required" ? error.operationId : null,
-          state: "recovery",
-        });
+        setRecoveryRefresh((tick) => tick + 1);
       if (mine !== saveGeneration.current) return;
+      const lost = ["invalid_response", "unavailable"];
+      if (!(error instanceof VaultWriteError) || lost.includes(error.code)) {
+        await readBack(true);
+        return;
+      }
       setSaveState("error");
-      if (error instanceof VaultWriteError && error.code === "recovery_required") {
+      if (error.code === "recovery_required") {
         setSaveState("recovery");
         setSaveMessage(lockedMessage(error.operationId));
-      } else if (error instanceof VaultWriteError && CODE_COPY[error.code]) {
+      } else if (CODE_COPY[error.code]) {
         const text =
           error.code === "read_only_target" && platformKind() !== "windows"
             ? POSIX_READ_ONLY_TARGET
@@ -1637,14 +1813,20 @@ export function VaultBrowser({
       );
       if (mine !== saveGeneration.current) return;
       setDraft(null);
+      setFocusEdit(true);
       setSaveState("saved");
       setSaveMessage(outcome.replayed ? PROPOSAL_COPY.replayed : PROPOSAL_COPY.recorded);
     } catch (error) {
       if (mine !== saveGeneration.current) return;
       const code = error instanceof DecisionsApiError ? error.code : "";
       setSaveState(code === "stale_revision" ? "stale" : "error");
-      setSaveMessage(PROPOSAL_ERRORS[code] ?? PROPOSAL_COPY.unavailable);
+      setSaveMessage(
+        unanswered(error)
+          ? PROPOSAL_COPY.unheard
+          : (PROPOSAL_ERRORS[code] ?? PROPOSAL_COPY.unavailable),
+      );
     } finally {
+      onProposed?.();
       release();
     }
   }
@@ -1703,7 +1885,9 @@ export function VaultBrowser({
     (draft.mode === "create"
       ? draft.ref !== "" || draft.content !== ""
       : lf(draft.content) !== lf(draft.base?.source ?? note?.source ?? draft.content));
-  useReportUnsavedWork("vault", dirty);
+  // One report for the view: a second one under "vault" would overwrite the first.
+  const [memoryDirty, setMemoryDirty] = useState(false);
+  useReportUnsavedWork("vault", dirty || memoryDirty);
   dirtyNow.current = dirty;
   const draftText = draft?.content ?? "";
   const draftControls = useMemo(() => controlCount(draftText), [draftText]);
@@ -1752,7 +1936,16 @@ export function VaultBrowser({
 
   function requestOpen(ref: string, kind: OpenerKind = "row", origin?: HTMLElement): boolean {
     if (!mounted.current || !safeRef(ref)) return false;
-    if (location.current.ref === ref) return true;
+    if (location.current.ref === ref) {
+      setListShown(false);
+      const signal = detailController.current?.signal;
+      if (noteState.phase === "error") readNote(ref);
+      else if (signal) {
+        if (backlinkState.phase === "error") readBacklinks(ref, signal);
+        if (history.phase === "error") readHistory(ref, signal);
+      }
+      return true;
+    }
     if (!confirmDiscard(origin)) return false;
     const previous = { ...snapshot(), opener: { kind, ref } };
     if (onNavigation) {
@@ -1818,8 +2011,9 @@ export function VaultBrowser({
   }
 
   const openFromApp = (ref: string, origin?: HTMLElement) => requestOpen(ref, "row", origin);
-  const navigationHandle = useRef<VaultNavigationHandle>({ snapshot, open: openFromApp, canLeave });
-  Object.assign(navigationHandle.current, { snapshot, open: openFromApp, canLeave });
+  const handle = { snapshot, open: openFromApp, canLeave, browse: browseFromApp };
+  const navigationHandle = useRef<VaultNavigationHandle>(handle);
+  Object.assign(navigationHandle.current, handle);
   useLayoutEffect(() => {
     void api;
     void workspaceId;
@@ -1861,6 +2055,18 @@ export function VaultBrowser({
   // prevent), and one answered before 300 ms must not show it at all.
   const overviewRefreshing = useHeld(overviewPhase === "loading" && overviewData !== null);
   const overviewCount = overviewData?.notes.length ?? 0;
+  // The overview holds every note; the list holds only the hits during a search. An archive the
+  // vault has wins; the starter's own is empty at first, so its other folders name it.
+  const archiveFolder = useMemo(() => {
+    const refs = (overviewData?.notes ?? visibleRows).map((row) => row.ref);
+    if (refs.some((ref) => ref.startsWith("90-archive/"))) return "90-archive";
+    if (refs.some((ref) => ref.startsWith("archive/"))) return "archive";
+    return refs.some((ref) =>
+      /^(?:00-inbox|10-projects|30-knowledge|40-sources|60-calendar)\//.test(ref),
+    )
+      ? "90-archive"
+      : "archive";
+  }, [overviewData, visibleRows]);
   const overviewRows = useMemo(
     () => new Map((overviewData?.notes ?? []).map((row) => [row.ref, row])),
     [overviewData],
@@ -1911,12 +2117,14 @@ export function VaultBrowser({
     () => [...new Set(visibleRows.flatMap((row) => folderOf(row.ref) ?? []))].sort(),
     [visibleRows],
   );
-  const activeFolder = folders.includes(folder) ? folder : "";
+  // A search or a changed folder can open a folder inside a folder; the menu lists the first level.
+  const activeFolder =
+    folder !== "" && visibleRows.some((row) => row.ref.startsWith(`${folder}/`)) ? folder : "";
   const shownRows = useMemo(() => {
     if (searching) return visibleRows;
     const kept = visibleRows.filter(
       (row) =>
-        (activeFolder === "" || folderOf(row.ref) === activeFolder) &&
+        (activeFolder === "" || row.ref.startsWith(`${activeFolder}/`)) &&
         (!onlyMarked || markedRefs?.has(row.ref)) &&
         (!tag || overviewRows.get(row.ref)?.tags?.includes(tag)),
     );
@@ -1985,6 +2193,7 @@ export function VaultBrowser({
   function changeView(next: View): void {
     cancelInitialSection();
     restoreFocus.current = null;
+    setListShown(true);
     location.current = {
       ...location.current,
       view: next,
@@ -1995,27 +2204,38 @@ export function VaultBrowser({
   function changeSection(next: VaultSectionKey): void {
     cancelInitialSection();
     restoreFocus.current = null;
+    setListShown(true);
     location.current = { ...location.current, view: "section", section: next };
     setSection(next);
     setView("section");
   }
   // The overview's Browse inbox: All notes on that folder. The overview, and the button with it,
-  // unmounts, so focus goes to the heading.
+  // unmounts, so focus goes to the heading. A filter left on could hide every note of the folder.
   function browseFolder(next: string): void {
-    location.current = { ...location.current, folder: next };
+    location.current = withTag({ ...location.current, folder: next, onlyMarked: false }, undefined);
     changePage(0);
     changeView("notes");
     setFolder(next);
+    setTag(null);
+    setOnlyMarked(false);
     setFocusHeading(true);
   }
-  // The Topics section's tag chips: the same jump into a filtered All notes, scoped to that tag
-  // instead of a folder.
+  // A search left on would hide the folder the app asked for.
+  function browseFromApp(next: string): void {
+    location.current = { ...location.current, query: "" };
+    setQuery("");
+    browseFolder(next);
+  }
+  // The Topics section's and the reader's tag chips: the same jump into a filtered All notes,
+  // scoped to that tag instead of a folder. A search left on would ignore the tag.
   function filterByTag(next: string): void {
-    location.current = { ...location.current, tag: next, folder: "" };
+    location.current = { ...location.current, query: "", tag: next, folder: "", onlyMarked: false };
     changePage(0);
     changeView("notes");
+    setQuery("");
     setFolder("");
     setTag(next);
+    setOnlyMarked(false);
     setFocusHeading(true);
   }
   function clearTag(): void {
@@ -2097,20 +2317,24 @@ export function VaultBrowser({
     }
   });
 
-  // Consumed by the first finished listing, found or not, so a later listing (a search, a refresh
-  // after a create) never opens the note behind the user's back.
-  const refPending = useRef(!initialRestore.current && initialRef !== undefined);
+  // Consumed by the first finished listing, so a later listing (a search, a refresh after a
+  // create) never opens the note behind the user's back.
   useEffect(() => {
     if (!refPending.current || !ownedList) return;
     if (visibleListing.phase !== "ready" && visibleListing.phase !== "partial") return;
     refPending.current = false;
-    if (!initialRef || !visibleRows.some((row) => row.ref === initialRef)) return;
-    location.current = { ...location.current, folder: folderOf(initialRef) ?? "" };
-    setFolder(folderOf(initialRef) ?? "");
+    if (!initialRef || dirtyNow.current) return;
+    // A note a whole listing no longer holds opens too, so its own read says it is gone; the
+    // folder select stays. A partial listing may only have left it out.
+    if (visibleListing.phase === "partial" || visibleRows.some((row) => row.ref === initialRef)) {
+      location.current = { ...location.current, folder: folderOf(initialRef) ?? "" };
+      setFolder(folderOf(initialRef) ?? "");
+    }
     open(initialRef);
   });
 
-  const splitReady = selected !== null && (effectiveView === "overview" || shownRows.length > 0);
+  // Only All notes lists `shownRows`; its filters do not cut a section page.
+  const splitReady = selected !== null && (effectiveView !== "notes" || shownRows.length > 0);
   const [splitBox, setSplitBox] = useState({ width: 0, top: 0, height: 0, wide: false });
   const [splitWanted, setSplitWanted] = useState<number | null>(null);
   const [splitPreview, setSplitPreview] = useState<number | null>(null);
@@ -2184,24 +2408,20 @@ export function VaultBrowser({
     readerOverview?.created &&
     (!readerOverview.modified || readerOverview.created >= readerOverview.modified);
   const authoredDate = addedDate ? readerOverview?.created : readerOverview?.modified;
-  const changedTime = readerListing?.modified;
-  const changedValue = changedTime !== undefined ? new Date(changedTime * 1000) : null;
-  const changedDate =
-    changedTime !== undefined &&
-    changedTime > 0 &&
-    changedValue &&
-    !Number.isNaN(changedValue.getTime())
-      ? changedValue.toISOString().slice(0, 10)
-      : null;
+  const changedDate = fileDay(readerListing?.modified);
   const date = authoredDate ?? changedDate;
   const dateLabel = authoredDate
     ? tf(addedDate ? "vault.time.added" : "vault.time.updated", { date: authoredDate })
     : changedDate
       ? tf("vault.time.changed", { date: changedDate })
       : null;
+  // A search lists its hits only; the open note's links keep the names and dates listed before it.
+  const plainListing = useRef(sectionListing);
+  if (!searching) plainListing.current = sectionListing;
+  const relatedRows = plainListing.current;
   const relatedListing = useMemo(
-    () => new Map(sectionListing.map((row) => [row.ref, row])),
-    [sectionListing],
+    () => new Map(relatedRows.map((row) => [row.ref, row])),
+    [relatedRows],
   );
   // Recomputed only when the note's own text or links change, or the title the stripped body
   // depends on — never on an unrelated re-render (every search keystroke), since `linkWikilinks`
@@ -2223,6 +2443,24 @@ export function VaultBrowser({
     );
     return new TextEncoder().encode(linked).byteLength > MAX_MARKDOWN_BYTES ? body : linked;
   }, [note?.text, note?.links, readerTitle]);
+  const listingStatus = (
+    <>
+      <State value={visibleListing} />
+      {visibleListing.phase === "error" && visibleListing.error !== ERRORS.invalid_query ? (
+        <button
+          type="button"
+          className="btn txt sm"
+          onClick={() => {
+            setListRefresh((tick) => tick + 1);
+            // This button leaves while the list is read again.
+            setFocusHeading(true);
+          }}
+        >
+          {t("vault.action.try_again")}
+        </button>
+      ) : null}
+    </>
+  );
   const editingThisNote = draft?.mode === "edit" && note !== null && draft.ref === note.ref;
   const excerptReady = Boolean(note && onAttachExcerpt && api.excerpt && lineCount(note.text) > 0);
   return (
@@ -2237,6 +2475,7 @@ export function VaultBrowser({
           : undefined
       }
       data-open={selected ? "" : undefined}
+      data-list={listShown ? "" : undefined}
       data-view={effectiveView}
     >
       {onBack
@@ -2276,6 +2515,7 @@ export function VaultBrowser({
             value={query}
             onChange={(event) => {
               cancelInitialSection();
+              setListShown(true);
               location.current = { ...location.current, query: event.target.value.slice(0, 256) };
               changePage(0);
               setQuery(location.current.query);
@@ -2351,6 +2591,7 @@ export function VaultBrowser({
               className="btn alt sm vault-new-note"
               onClick={() => {
                 if (!confirmDiscard()) return;
+                refPending.current = false;
                 ++saveGeneration.current;
                 setDraft({ mode: "create", ref: "", content: "" });
                 setSaveState("idle");
@@ -2382,7 +2623,7 @@ export function VaultBrowser({
               setFocusHeading(true);
             }}
           >
-            Try again
+            {t("vault.action.try_again")}
           </button>
         </p>
       ) : null}
@@ -2395,7 +2636,14 @@ export function VaultBrowser({
               value={draft.ref}
               readOnly={saveState === "saving"}
               maxLength={MAX_REF_CHARS}
-              onChange={(event) => setDraft({ ...draft, ref: event.target.value })}
+              onChange={(event) => {
+                setDraft({ ...draft, ref: event.target.value });
+                // The stopped save holds its own path only, which `blockedWrites` remembers.
+                if (saveState === "recovery") {
+                  setSaveState("idle");
+                  setSaveMessage("");
+                }
+              }}
             />
           </label>
           <label>
@@ -2431,7 +2679,7 @@ export function VaultBrowser({
               Create note
             </BusyLabel>
           </button>
-          <button type="button" onClick={() => setDraft(null)}>
+          <button type="button" disabled={savesInFlight > 0} onClick={cancelDraft}>
             Cancel
           </button>
         </section>
@@ -2455,6 +2703,8 @@ export function VaultBrowser({
       <div className="vault-panes">
         {effectiveView === "overview" ? (
           <div className="vault-list vault-overview-host" id={`${noteListId}-navigation`}>
+            {/* The overview is read apart from the listing, so it can load while this one fails. */}
+            {visibleListing.phase === "error" ? listingStatus : null}
             {overviewWaiting ? (
               <VaultOverviewSkeleton />
             ) : overviewData && overviewCount > 0 ? (
@@ -2474,7 +2724,7 @@ export function VaultBrowser({
                         setFocusHeading(true);
                       }}
                     >
-                      Try again
+                      {t("vault.action.try_again")}
                     </button>
                   </p>
                 ) : null}
@@ -2486,19 +2736,20 @@ export function VaultBrowser({
                   listingReady={listingReady}
                   listingPartial={visibleListing.phase === "partial"}
                   bookmarks={
-                    marks?.api === api && marks.workspaceId === workspaceId ? marks.items : []
+                    marks?.api === api && marks.workspaceId === workspaceId ? marks.items : null
                   }
                   inboxCount={visibleRows.filter((row) => row.ref.startsWith("00-inbox/")).length}
                   inboxRefresh={overviewRefresh}
                   onRemoveBookmark={(ref) => void toggleMark(ref, true)}
                   // The title button is no modal origin: `requestOpen` would refuse it (`canLeave`).
-                  onOpen={(ref, kind) => {
-                    requestOpen(ref, kind);
-                  }}
-                  onOpenCard={(ref, kind) => requestOpen(ref, kind)}
+                  onOpen={(ref, kind) => requestOpen(ref, kind)}
                   onTag={filterByTag}
                   onBrowse={browseFolder}
-                  onReload={reloadOverview}
+                  onReload={() => {
+                    reloadOverview();
+                    // Focus on this button would hold the old page, as it does for a focused card.
+                    setFocusHeading(true);
+                  }}
                   {...(captures ? { captures } : {})}
                   {...(onTriage ? { onTriage } : {})}
                 />
@@ -2517,7 +2768,7 @@ export function VaultBrowser({
               listingPartial={visibleListing.phase === "partial"}
               // The rows are empty on every reload and after a failed read, which is not "no notes".
               listingReady={listingReady}
-              listingStatus={<State value={visibleListing} />}
+              listingStatus={listingStatus}
               onOpen={(ref, kind) => requestOpen(ref, kind)}
               onBrowse={browseFolder}
             />
@@ -2539,6 +2790,7 @@ export function VaultBrowser({
                 <label>
                   Folder{" "}
                   <select
+                    ref={bindFolderControl}
                     value={activeFolder}
                     onFocus={() => setFolderControlFocused(true)}
                     onBlur={() => setFolderControlFocused(false)}
@@ -2550,7 +2802,10 @@ export function VaultBrowser({
                     }}
                   >
                     <option value="">All</option>
-                    {folders.map((name) => (
+                    {(activeFolder === "" || folders.includes(activeFolder)
+                      ? folders
+                      : [activeFolder, ...folders]
+                    ).map((name) => (
                       <option key={name} value={name}>
                         {name}
                       </option>
@@ -2606,7 +2861,7 @@ export function VaultBrowser({
                 ) : null}
               </fieldset>
             ) : null}
-            <State value={visibleListing} />
+            {listingStatus}
             {!searching &&
             folder !== "" &&
             activeFolder === "" &&
@@ -2669,7 +2924,7 @@ export function VaultBrowser({
                           </p>
                         ) : null}
                         {known?.summary ? (
-                          <p className="vault-row-summary">{known.summary}</p>
+                          <p className="vault-row-summary">{plainSummary(known.summary)}</p>
                         ) : null}
                         <small id={`${noteListId}-${index}`} className="vault-ref">
                           {row.ref}
@@ -2790,8 +3045,10 @@ export function VaultBrowser({
                       validWriteRef(note.ref) ? (
                         <button
                           type="button"
+                          ref={editButtonRef}
                           onClick={() => {
                             if (draft?.mode === "create" && !confirmDiscard()) return;
+                            setFocusEditor(true);
                             setDraft({
                               mode: "edit",
                               ref: note.ref,
@@ -2832,6 +3089,7 @@ export function VaultBrowser({
                             : { policyRevision: 0, rootPhysicalId: "" }
                         }
                         api={validWriteRef(note.ref) ? write?.ops : undefined}
+                        archiveFolder={archiveFolder}
                         {...(excerptReady
                           ? {
                               extra: [
@@ -2939,12 +3197,7 @@ export function VaultBrowser({
                       // A save in flight writes the note whatever the view shows, so Cancel waits
                       // for its answer; a proposal writes nothing and may be dropped.
                       disabled={savesInFlight > 0}
-                      onClick={() => {
-                        ++saveGeneration.current;
-                        setDraft(null);
-                        setSaveState("idle");
-                        setSaveMessage("");
-                      }}
+                      onClick={cancelDraft}
                     >
                       Cancel
                     </button>
@@ -2980,6 +3233,7 @@ export function VaultBrowser({
             ) : null}
             <RelatedNotes
               links={note?.links ?? []}
+              partial={noteState.phase === "partial"}
               backlinks={backlinks}
               backlinkPhase={backlinkState.phase}
               backlinkStatus={<State value={backlinkState} />}
@@ -3077,11 +3331,7 @@ export function VaultBrowser({
         </div>
       )}
       {write?.ops ? (
-        <details
-          ref={recoveryDetailsRef}
-          className="vault-more"
-          open={recoveryCount > 0 || undefined}
-        >
+        <details ref={recoveryDetailsRef} className="vault-more">
           <summary ref={recoverySummaryRef}>Recovery</summary>
           <RecoveryPanel
             api={write.ops}
@@ -3089,6 +3339,8 @@ export function VaultBrowser({
             policyRevision={write.policyRevision}
             rootPhysicalId={write.rootPhysicalId}
             publications={publications}
+            publicationsFailed={publicationsFailed}
+            onRetryPublications={() => setRecoveryRefresh((tick) => tick + 1)}
             refreshKey={recoveryRefresh}
             onDone={refreshAfterOperation}
             onPending={beginPending}
@@ -3096,17 +3348,15 @@ export function VaultBrowser({
           />
         </details>
       ) : recoveryOnly ? (
-        <details
-          ref={recoveryDetailsRef}
-          className="vault-more"
-          open={recoveryCount > 0 || undefined}
-        >
+        <details ref={recoveryDetailsRef} className="vault-more">
           <summary ref={recoverySummaryRef}>Recovery</summary>
           <RecoveryPanel
             forgetOnly
             api={recoveryOnly.ops}
             workspaceId={workspaceId}
             publications={publications}
+            publicationsFailed={publicationsFailed}
+            onRetryPublications={() => setRecoveryRefresh((tick) => tick + 1)}
             refreshKey={recoveryRefresh}
             onDone={refreshAfterOperation}
             onPending={beginPending}
@@ -3118,6 +3368,7 @@ export function VaultBrowser({
         <details className="vault-more">
           <summary>Memory</summary>
           <MemoryPanel
+            onDirty={setMemoryDirty}
             api={memory.api}
             workspaceId={workspaceId}
             revision={{
@@ -3126,7 +3377,7 @@ export function VaultBrowser({
             }}
             protected={memory.protected}
             onDone={refreshAfterOperation}
-            onPending={beginPending}
+            onPending={beginMemoryWrite}
           />
         </details>
       ) : null}

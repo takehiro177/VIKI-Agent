@@ -7,8 +7,8 @@ import { expect, test, vi } from "vitest";
 import { FakeSocket, GENERATION, snapshotData } from "../accept/m3b/fakes";
 import { createViki, readToken } from "./viki";
 
-function connected() {
-  const socket = new FakeSocket();
+function connected(automatic = true) {
+  const socket = new FakeSocket(automatic);
   const viki = createViki({
     url: "ws://127.0.0.1:8765/ws",
     token: "tok",
@@ -571,15 +571,48 @@ test("loadOlder does not resend a busy later page; reloadHistory does", () => {
 
   viki.actions.reloadHistory("a"); // the note's own button does
   expect(viki.store.getSnapshot().sessions.a?.historyError).toBeNull();
-  expect(socket.sent).toEqual([
-    {
-      type: "history.more",
-      session_id: "a",
-      generation: expect.any(String),
-      request_id: expect.any(String),
-      before_uuid: "cursor-1",
-    },
-  ]);
+  const again = {
+    type: "history.more",
+    session_id: "a",
+    generation: expect.any(String),
+    request_id: expect.any(String),
+    before_uuid: "cursor-1",
+  };
+  expect(socket.sent).toEqual([again]);
+
+  const third = socket.sent[0] as { generation: string; request_id: string };
+  socket.receive({
+    v: 2,
+    generation: third.generation,
+    request_id: third.request_id,
+    type: "history.page",
+    session_id: "a",
+    seq: 3,
+    data: { events: [], next_before_uuid: null, error: "unavailable" },
+  });
+  expect(viki.store.getSnapshot().sessions.a?.historyCursor).toBeNull();
+  socket.sent.length = 0;
+  viki.actions.reloadHistory("a"); // the page that failed, not the newest one
+  expect(socket.sent).toEqual([again]);
+});
+
+test("a restored tab asks for a running chat's history again, since its reopen drops the page under way", () => {
+  const { viki, socket } = connected(false);
+  const id = "0b1f3c52-5a6e-4d0e-9a53-6b1c1b6f0a11";
+  const frame = { v: 2, session_id: id, generation: GENERATION, seq: 0 };
+  const asked = (type: string) => socket.sent.filter((message) => message.type === type);
+  viki.actions.openSession(id);
+  const first = asked("session.open").at(-1)?.request_id;
+  socket.receive({ ...frame, request_id: first, type: "session.snapshot", data: snapshotData() });
+  socket.receive({ ...frame, request_id: first, type: "session.synced", data: {} });
+  expect(asked("history.more")).toHaveLength(1);
+
+  viki.actions.openExistingSession(id);
+  const second = asked("session.open").at(-1)?.request_id;
+  expect(second).not.toBe(first);
+  socket.receive({ ...frame, request_id: second, type: "session.synced", data: {} });
+
+  expect(asked("history.more")).toHaveLength(2);
 });
 
 test("reconnect and replay retain the limit while stale snapshots cannot change it", () => {
@@ -670,4 +703,35 @@ test("kanban.changed reaches the store even with no tracked session (routed befo
     data: { workspace_id: "w1" },
   });
   expect(viki.store.getSnapshot().kanban).toEqual({ w1: 1 });
+});
+
+test("a new chat the busy store refused says so, and is asked for again as a new one", () => {
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://synthetic",
+    token: "synthetic",
+    createSocket: () => socket,
+  });
+  try {
+    viki.client.connect();
+    socket.open();
+    viki.actions.newSession("a");
+    const first = socket.sent.at(-1);
+    socket.receive({
+      v: 2,
+      type: "session.open.refused",
+      session_id: "a",
+      request_id: viki.client.subscriptionId("a"),
+      generation: "",
+      seq: 0,
+      data: { reason: "storage_unavailable" },
+    });
+    expect(viki.store.getSnapshot().sessions.a?.openRefused).toBe("storage_unavailable");
+    viki.actions.openExistingSession("a");
+    const again = socket.sent.at(-1);
+    expect(again).toEqual({ ...first, request_id: viki.client.subscriptionId("a") });
+    expect(viki.store.getSnapshot().sessions.a?.openRefused).toBeNull();
+  } finally {
+    viki.client.close();
+  }
 });

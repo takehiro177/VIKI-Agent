@@ -94,6 +94,11 @@ class PackTarget(Protocol):
         ...
 
 
+def _pack_model_size(model: str) -> str | None:
+    """Kokoro has one size, so a request for it names none."""
+    return None if model == "kokoro" else voice_pack.MODEL_SIZE
+
+
 def _speech_answer(code: int, data: bytes) -> bytes:
     """WAV bytes from one `/generate/stream` answer, or a VoiceboxError with its code."""
     if code == 200 and data.startswith(b"RIFF") and data[8:12] == b"WAVE":
@@ -275,7 +280,7 @@ class Voicebox:
                     "text": text,
                     "language": language,
                     "engine": None,
-                    "model_size": None if model == "kokoro" else voice_pack.MODEL_SIZE,
+                    "model_size": _pack_model_size(model),
                 }
             ).encode()
             started = time.monotonic()
@@ -290,8 +295,10 @@ class Voicebox:
         return answer
 
     async def warm(self) -> None:
-        """Pre-starts the pack server and its "en" profile, so the first real pack speech request
-        does not pay that cold-start cost. A no-op outside the "pack" engine, and skipped
+        """Pre-starts the pack server and the profile an answer will most likely use, so the first
+        real pack speech request does not pay that cold-start cost: the dictation language's,
+        else English's, else that of the first language not left to a system voice.
+        `voicebox_profile_missing` with none. A no-op outside the "pack" engine, and skipped
         entirely while a real synthesis already holds the lock: unlike `_pack_speech`, this never
         bumps `_latest`, so it can never be the reason a waiting real request sees
         `voicebox_busy`."""
@@ -299,18 +306,25 @@ class Voicebox:
         if self.engine() != "pack" or pack is None or self._lock.locked():
             return
         async with self._lock:
-            voice = pack_voices.voice_for(self._settings(), "en", await pack.kokoro_ready())
-            if voice is None:
+            settings = self._settings()
+            kokoro = await pack.kokoro_ready()
+            for language in (settings.get("voice.dictation_language"), "en", *voice_pack.LANGUAGES):
+                if not isinstance(language, str) or language not in voice_pack.LANGUAGES:
+                    continue  # unset, "auto", or a language the pack does not speak
+                voice = pack_voices.voice_for(settings, language, kokoro)
+                if voice is not None:
+                    break
+            else:
                 raise VoiceboxError("voicebox_profile_missing")
             address = await pack.address()
-            profile = await pack.profile("en", voice)
+            profile = await pack.profile(language, voice)
             body = json.dumps(
                 {
                     "profile_id": profile,
                     "text": "Ready.",
-                    "language": "en",
+                    "language": language,
                     "engine": None,
-                    "model_size": voice_pack.MODEL_SIZE,
+                    "model_size": _pack_model_size(pack_voices.model_of(voice) or "qwen"),
                 }
             ).encode()
             await self._call(

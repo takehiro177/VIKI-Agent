@@ -63,8 +63,8 @@ function CommandButton({
  * has not been read, or no longer lists the selected id. Mirrors `_resolve_active`'s own
  * predicate in workspaces.py (`bootstrap != "pending" and current_root(...) is not None`) so a
  * fresh "Open a folder" registration -- `bootstrap: "none"`, never "complete" -- is never
- * misread as broken. It also mirrors the `_untrusted_code` skip: an untrusted code folder is
- * never activated. */
+ * misread as broken. That predicate's `kind == "vault"` part is the banner's own check: it answers
+ * a code folder before it asks here. */
 export function selectedRow(snapshot: ShellSnapshot): WorkspaceJson | undefined {
   const id = snapshot.capabilities?.workspace.selected_id;
   if (id === null || id === undefined) return undefined;

@@ -59,9 +59,14 @@ const rows: [string, Partial<ProjectFacts>, Stage][] = [
   ["row 3 creation failed", { phase: "failed" }, "needs_you"],
   ["row 4 merged", { merged: true }, "merged"],
   [
-    "row 4 beats a waiting card",
+    "a waiting card beats merged",
     { merged: true, chats: { count: 1, waitingId: "a", runningId: null } },
-    "merged",
+    "needs_you",
+  ],
+  [
+    "a running reply beats merged",
+    { merged: true, chats: { count: 1, waitingId: null, runningId: "b" } },
+    "working",
   ],
   ["row 5 a card waits", { chats: { count: 1, waitingId: "a", runningId: null } }, "needs_you"],
   ["row 5 beats running", { chats: { count: 2, waitingId: "a", runningId: "b" } }, "needs_you"],
@@ -78,9 +83,9 @@ const rows: [string, Partial<ProjectFacts>, Stage][] = [
   ["row 10 no operation, no conflicts", { git: { ...git, conflicts: 0, operation: null } }, "idle"],
   ["row 4 a MERGED pull request at the head", withPr({ state: "merged" }), "merged"],
   [
-    "row 4 a MERGED pull request beats a waiting card",
+    "a waiting card beats a MERGED pull request",
     withPr({ state: "merged" }, { chats: { count: 1, waitingId: "a", runningId: null } }),
-    "merged",
+    "needs_you",
   ],
   [
     "a MERGED pull request not at the head is not merged",

@@ -26,6 +26,7 @@ from viki_agent.messaging.messaging_config import (
 )
 
 _BASE = "https://discord.com/api/v10"
+_GATEWAY = "wss://gateway.discord.gg/"
 _EPOCH_MS = 1420070400000
 _MAX_COOLDOWN = 86400
 _MAX_POST_BYTES = 12 * 1024
@@ -117,9 +118,9 @@ def _message(
         or type(value.get("flags", 0)) is not int
         or value.get("flags", 0) != flags
         or any(key in value for key in _FORBIDDEN)
-        or any(
-            value.get(key) != [] for key in ("attachments", "embeds", "mentions", "mention_roles")
-        )
+        or any(value.get(key) != [] for key in ("attachments", "mentions", "mention_roles"))
+        # The only embed a person's message can carry is Discord's preview of a link in it.
+        or (bot and value.get("embeds") != [])
         or any(
             value.get(key, []) != []
             for key in ("components", "reactions", "mention_channels", "sticker_items", "stickers")
@@ -493,8 +494,7 @@ class DiscordHttp:
         if _user(me, binding.bot_user_id, bot=True) is None:
             raise DiscordHttpError("discord_freshness_failed")
         date = server_date(headers)
-        if date is None:
-            raise DiscordHttpError("discord_freshness_failed")
+        assert date is not None  # `_request` refuses an answer without one.
         self._cutoff = date + 1000
         return self._cutoff
 
@@ -504,7 +504,8 @@ class DiscordHttp:
         value, _ = await self._request("GET", "/gateway/bot")
         if (
             not isinstance(value, dict)
-            or value.get("url") != "wss://gateway.discord.gg/"
+            # Discord sends this address without its last slash; its documentation shows it with.
+            or value.get("url") not in (_GATEWAY, _GATEWAY.removesuffix("/"))
             or type(value.get("shards")) is not int
             or value["shards"] != 1
             or not isinstance(value.get("session_start_limit"), dict)
@@ -528,7 +529,7 @@ class DiscordHttp:
             )
             raise DiscordHttpError("discord_cooldown")
         return GatewayInfo(
-            value["url"],
+            _GATEWAY,
             1,
             limits["total"],
             limits["remaining"],

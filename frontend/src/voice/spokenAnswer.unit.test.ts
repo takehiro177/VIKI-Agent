@@ -37,6 +37,14 @@ describe("the request", () => {
     expect(withoutSpokenAnswerRequest(sent)).toBe(`buy milk\n${block("a.md")}`);
   });
 
+  test("is also recognised before the folders the app names, their block kept", () => {
+    const folders =
+      '\nSelected projects for this conversation:\n{"primary_cwd":"C:\\\\a","additional_folders":["C:\\\\b"]}\nNative permissions govern access to these folders.';
+    expect(withoutSpokenAnswerRequest(withSpokenAnswerRequest("Hi") + folders)).toBe(
+      `Hi${folders}`,
+    );
+  });
+
   test("keeps every block when more than one is attached", () => {
     const sent = `${withSpokenAnswerRequest("buy milk")}\n${block("a.md")}\n${block("b.md")}`;
     expect(withoutSpokenAnswerRequest(sent)).toBe(`buy milk\n${block("a.md")}\n${block("b.md")}`);

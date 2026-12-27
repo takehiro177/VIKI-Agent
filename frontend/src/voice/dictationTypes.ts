@@ -1,7 +1,6 @@
 export const MICROPHONE_KEY = "viki.voice.microphone";
 export const PRESTART_AUDIO_BYTES = 320_000; // 10 s before `capturing`
 export const MAX_CAPTURE_BYTES = 3_840_000; // voice_engine.MAX_CAPTURE_BYTES
-export const MAX_AUDIO_FRAME_BYTES = 16_384; // voice_socket.MAX_AUDIO_BYTES
 export type VoiceState = "ready" | "setup_needed" | "backend_missing" | "engine_unavailable";
 export type HandsFreeReportEvent = "dropped" | "failed" | "fallback" | "silent";
 export interface VoiceFallback {
@@ -112,7 +111,8 @@ export interface DictationView {
   elapsedMs: number;
   notice: string | null;
   fallback: VoiceFallback | null;
-  toggled: boolean;
+  /** The last capture ran in Auto: its model lacks the saved language. */
+  languageUnavailable?: boolean;
 }
 export interface DictationControls {
   press(): void;

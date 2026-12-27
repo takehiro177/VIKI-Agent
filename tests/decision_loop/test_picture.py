@@ -8,11 +8,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from viki_agent.automation.brief import InboxFacts, TaskFacts, TaskItem, VaultFacts
+from tests.decision_loop.test_vault_watch import WID
+from tests.decision_loop.test_vault_watch import service as vault_service
+from viki_agent.automation.brief import (
+    InboxFacts,
+    TaskFacts,
+    TaskItem,
+    VaultFacts,
+    read_vault_facts,
+)
 from viki_agent.automation.card_body import CardFacts
 from viki_agent.automation.kanban import Card, KanbanRead
 from viki_agent.code.worktrees import WorktreeView
@@ -54,7 +63,6 @@ def chat(session_id: str = "c1", **changes: Any) -> ChatFacts:
     """A quiet, idle chat: no card, no turn, nothing flagged."""
     base = ChatFacts(
         session_id=session_id,
-        read_only=False,
         state="ready",
         card_kind=None,
         card_since=None,
@@ -79,7 +87,13 @@ def observation(**changes: Any) -> Observation:
 def vault_with(*items: TaskItem) -> VaultFacts:
     inbox = InboxFacts(count=0, oldest=None, checked=0, undated=0, partial=False)
     tasks = TaskFacts(
-        overdue=0, today=0, soon=0, items=items, files=1, files_key="k", partial=False
+        overdue=sum(item.due < TODAY for item in items),
+        today=sum(item.due == TODAY for item in items),
+        soon=sum(item.due > TODAY for item in items),
+        items=items,
+        files=1,
+        files_key="k",
+        partial=False,
     )
     return VaultFacts(inbox=inbox, tasks=tasks)
 
@@ -351,10 +365,9 @@ def test_a_done_chat_without_a_turn_end_is_not_unopened() -> None:
     assert pic((chat(state="done", turn_ended=None),)).lines == ()
 
 
-def test_read_only_chats_and_own_chats_are_left_out_of_lines_and_count() -> None:
+def test_own_chats_are_left_out_of_lines_and_count() -> None:
     chats = (
         waiting(700),
-        replace(waiting(700), session_id="ro", read_only=True),
         replace(waiting(700), session_id="mine"),
     )
     result = pic(chats, own=frozenset({"mine"}))
@@ -526,6 +539,15 @@ def test_tasks_and_approvals_off_leave_an_overdue_task_unseen() -> None:
     result = pic(obs=obs, watch_tasks=False, watch_approvals=False)
     assert (result.counts["tasks"], result.counts["approvals"]) == (0, 0)
     assert result.lines == ()
+
+
+def test_the_picture_says_when_some_task_lists_were_not_read() -> None:
+    vault = vault_with()
+    unread = observation(vault=replace(vault, tasks=replace(vault.tasks, partial=True)))
+    assert pic(obs=unread).tasks_partial is True
+    assert pic(obs=unread, watch_tasks=False).tasks_partial is False
+    assert pic(obs=observation(vault=vault)).tasks_partial is False
+    assert pic().tasks_partial is False
 
 
 def test_missing_parts_count_zero_and_never_raise() -> None:
@@ -877,3 +899,14 @@ def test_the_new_limits_have_their_starting_values() -> None:
     assert (picture.LOOP_REPEATS, picture.LOOP_FRESH_S) == (4, 600)
     # A looping chat's newest event is at most 600 s old, a stalled one's at least 1800 s.
     assert picture.LOOP_FRESH_S < picture.STALL_LIMIT_S
+
+
+def test_the_task_row_counts_every_dated_task_and_lists_five(tmp_path: Path) -> None:
+    due = TODAY - timedelta(days=2)
+    tasks = "".join(f"- [ ] Task {name} \U0001f4c5 {due}\n" for name in "abcdefgh")
+    (tmp_path / "10-projects" / "p").mkdir(parents=True)
+    (tmp_path / "10-projects" / "p" / "tasks.md").write_text(tasks, encoding="utf-8")
+    vault = read_vault_facts(vault_service(tmp_path), WID, TODAY)
+    seen = pic(obs=replace(observation(), vault=vault))
+    lines = [line for line in seen.lines if line.kind == "task"]
+    assert (seen.counts["tasks"], len(lines)) == (8, 5)

@@ -11,12 +11,7 @@ import {
 import type { TextPage } from "../../clients/textPage";
 import { dirtyRefs, dropBuffer, getBuffer, noteSaved, putBuffer } from "../../state/codeBuffers";
 import { CodePreview, type CodePreviewProps } from "./CodePreview";
-import {
-  type CodeOpenRequest,
-  CodeSidebar,
-  type CodeSidebarProps,
-  codeFolderKey,
-} from "./CodeSidebar";
+import { type CodeOpenRequest, CodeSidebar, codeFolderKey } from "./CodeSidebar";
 import type { EditorHandle, EditorOptions } from "./codemirror";
 
 const loader = vi.hoisted(() => ({ create: vi.fn() }));
@@ -25,8 +20,13 @@ vi.mock("./codemirror", async (importOriginal) => ({
   createEditor: loader.create,
 }));
 
-type HarnessProps = Pick<CodeSidebarProps, "api" | "folders" | "activeId"> &
-  Pick<CodePreviewProps, "onQuote" | "fontSize" | "lineWrap" | "onKeep">;
+type HarnessProps = Pick<
+  CodePreviewProps,
+  "api" | "folders" | "activeId" | "onQuote" | "fontSize" | "lineWrap" | "onKeep"
+> & {
+  /** The project whose page is open: its Files tab lists the files. Alpha unless given. */
+  project?: string;
+};
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -146,18 +146,20 @@ function setup(over: Partial<CodeApi> = {}, extra: Partial<HarnessProps> = {}) {
   return { props, ...view };
 }
 
-function PreviewHarness(props: HarnessProps) {
+function PreviewHarness({ project = A, ...props }: HarnessProps) {
   const [request, setRequest] = useState<CodeOpenRequest | null>(null);
+  const open = props.folders.find((row) => row.workspace_id === project);
   return (
     <>
-      <CodeSidebar
-        api={props.api}
-        folders={props.folders}
-        activeId={props.activeId}
-        selected={request}
-        onOpen={setRequest}
-        onOpenProjects={() => {}}
-      />
+      {open ? (
+        <CodeSidebar
+          key={open.workspace_id}
+          api={props.api}
+          folder={open}
+          selected={request}
+          onOpen={setRequest}
+        />
+      ) : null}
       {request ? (
         <CodePreview {...props} request={request} onClose={() => setRequest(null)} />
       ) : null}
@@ -166,10 +168,6 @@ function PreviewHarness(props: HarnessProps) {
 }
 
 const settle = () => act(async () => {});
-const selectFolder = (id: string) =>
-  fireEvent.change(screen.getByRole("combobox", { name: "Project" }), {
-    target: { value: id },
-  });
 const content = () => screen.getByRole("region", { name: "Code content" });
 const fileTexts = (root: ParentNode = document.body) =>
   [...root.querySelectorAll(".code-text")].map((line) => line.textContent);
@@ -185,20 +183,9 @@ async function openChange() {
   await settle();
 }
 
-test("only the selected registered code folder is read, on demand, without stealing focus", async () => {
-  const { props, container } = setup(
-    {},
-    {
-      activeId: B,
-      folders: [folder(A, "Alpha"), folder(B, "Beta"), folder("vault", "Vault", { kind: "vault" })],
-    },
-  );
+test("only the open project's folder is read, on demand, without stealing focus", async () => {
+  const { props, container } = setup({}, { project: B });
   await settle();
-  expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe(B);
-  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-    "Alpha",
-    "Beta",
-  ]);
   expect(props.api.tree).toHaveBeenCalledTimes(1);
   expect(vi.mocked(props.api.tree).mock.calls[0]?.slice(0, 2)).toEqual([B, ""]);
   for (const method of [
@@ -214,10 +201,8 @@ test("only the selected registered code folder is read, on demand, without steal
   expect(screen.queryByRole("button", { name: /^(Edit|Save|Terminal)$/ })).toBeNull();
 });
 
-test("empty folders and unavailable roots show the settings path without a read", async () => {
-  const { props, rerender } = setup({}, { folders: [] });
-  expect(screen.getByText("No projects yet. Add one in Projects.")).toBeTruthy();
-  rerender(<PreviewHarness {...props} folders={[folder(A, "Alpha", { root_available: false })]} />);
+test("an unavailable root says so without a read", async () => {
+  const { props } = setup({}, { folders: [folder(A, "Alpha", { root_available: false })] });
   await settle();
   expect(screen.getByRole("alert").textContent).toBe("The folder is not where it was registered.");
   expect(props.api.tree).not.toHaveBeenCalled();
@@ -290,12 +275,10 @@ test("test_old_folder_reply_cannot_replace_current_file_or_diff", async () => {
   const diff = vi.fn<CodeApi["diff"]>((id, path) =>
     id === A ? oldDiff.promise : Promise.resolve({ path, text: "+Beta diff", reason: null }),
   );
-  setup({ file: read, diff });
+  const { props, rerender } = setup({ file: read, diff });
   await openChange();
-  selectFolder(B);
-  await settle();
-  fireEvent.click(screen.getByRole("button", { name: ".M a.ts" }));
-  await settle();
+  rerender(<PreviewHarness {...props} project={B} />);
+  await openChange();
   expect(read.mock.calls[0]?.[2]?.aborted).toBe(true);
   expect(diff.mock.calls[0]?.[2]?.aborted).toBe(true);
   expect(within(content()).getByText("+Beta diff")).toBeTruthy();
@@ -427,10 +410,8 @@ test("deleted files retain a readable diff but private refusals do not show it",
   expect(within(content()).getByText("+current diff")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Quote in chat" })).toBeNull();
   read.mockRejectedValue(new CodeApiError("private_path"));
-  rerender(<PreviewHarness {...props} folders={[folder(B, "Beta")]} />);
-  await settle();
-  fireEvent.click(screen.getByRole("button", { name: ".M a.ts" }));
-  await settle();
+  rerender(<PreviewHarness {...props} folders={[folder(B, "Beta")]} project={B} />);
+  await openChange();
   expect(within(content()).getByRole("alert").textContent).toBe(
     "This file is private and is not shown.",
   );
@@ -503,9 +484,9 @@ test("a late page cannot replace the same path in another folder", async () => {
   const filePage = vi.fn<NonNullable<CodeApi["filePage"]>>(async (id) =>
     id === A ? pending.promise : tail,
   );
-  setup({ file: vi.fn().mockResolvedValue(large), filePage });
+  const { props, rerender } = setup({ file: vi.fn().mockResolvedValue(large), filePage });
   await openFile();
-  selectFolder(B);
+  rerender(<PreviewHarness {...props} project={B} />);
   await openFile();
   expect(filePage.mock.calls[0]?.[3]?.aborted).toBe(true);
   expect(filePage).toHaveBeenLastCalledWith(B, "a.ts", undefined, expect.any(AbortSignal));

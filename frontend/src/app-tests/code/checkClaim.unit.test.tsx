@@ -89,6 +89,39 @@ function teamList() {
   });
 }
 
+test("the Checker's thread opens on its profile as it is now, not as the list read it", async () => {
+  const list = teamList();
+  const checker = (await list()).bots[1];
+  const app = setup(
+    {
+      vaultApi: vault(),
+      shell: writableKanbanShell(true, { "bots.max_tasks": 5, "decision.enabled": true }),
+      durable: fakeDurable(),
+    },
+    (bots) => {
+      bots.list = list;
+      bots.get = vi.fn().mockResolvedValue({
+        bot: { ...checker, profile: { ...checker.profile, revision: 2 } },
+        chat_status: { state: "prepared", blockers: [] },
+      });
+      bots.cardRun = vi.fn().mockResolvedValue({
+        run_id: "44444444-4444-4444-8444-444444444444",
+        replayed: false,
+      });
+    },
+  );
+  app.launch.prepare = vi.fn(async (profileId, _command, sessionId) => ({
+    ...prepared,
+    profile_id: profileId,
+    profile_revision: 2,
+    session_id: sessionId,
+    draft: { ...prepared.draft, key: sessionId },
+  }));
+  await settled();
+  await waitFor(() => expect(app.launch.prepare).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(app.launch.prepare).mock.calls[0]?.[3]).toBe(2);
+});
+
 test.each(["blocked", "throws", "started"] as const)(
   "a Checker claim is given back only if its task thread did not start (%s)",
   async (outcome) => {

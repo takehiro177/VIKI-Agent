@@ -120,8 +120,12 @@ export const catalog = defineCatalog({
       "{title} changed since Kanban read it, so nothing was saved. Kanban is reading it again.",
     "kanban.notice.failed":
       "Kanban couldn't save {title}, so nothing changed. Open the card to answer there.",
+    "kanban.notice.save_unknown":
+      "Kanban couldn't tell whether your answer on {title} was saved. Open the card to check.",
+    "kanban.notice.missed": "{title}: {ending}",
     "kanban.notice.undone": "Undone: {title} is back as it was.",
-    "kanban.notice.undo_refused": "Undo did nothing: {title} changed again or couldn't be saved.",
+    "kanban.notice.undo_refused":
+      "Undo did nothing: {title} changed again or couldn't be saved. Your answer stands.",
     "kanban.notice.woke": "Sent your answer to {bot}.",
     "kanban.notice.busy": "{bot} is busy; the answer waits on the card.",
     "kanban.notice.thread": "{bot} was busy, so your answer went to a new task thread of {bot}.",
@@ -129,6 +133,8 @@ export const catalog = defineCatalog({
     "kanban.notice.no_bot": "No Bot works owner/{seat}; the answer waits on the card.",
     "kanban.notice.no_owner": "This card names no owner; the answer waits on the card.",
     "kanban.notice.wake_failed": "Couldn't reach {bot}; the answer waits on the card.",
+    "kanban.notice.wake_unknown":
+      "Kanban couldn't tell whether {bot} got your answer. Open its chat to check.",
     "kanban.notice.resumed": "{bot} picked up {title} again in a new task thread.",
     "kanban.notice.resume_full":
       "{bot} is full (Tasks at once per Bot); Resume again when one of its tasks ends.",
@@ -277,7 +283,7 @@ export const catalog = defineCatalog({
     "kanban.refusal.limit":
       "VIKI Agent keeps at most 32 worktrees. Remove one in Projects, then Start again.",
     "kanban.refusal.untrusted":
-      "This card's project is no longer trusted or was removed. Trust it again in Settings.",
+      "This card's project is no longer trusted or was removed. Trust it on its page in Projects, or add it again.",
     "kanban.refusal.missing":
       "This card's project isn't where it was registered. Put the folder back, then Start again.",
     "kanban.refusal.folder_busy":
@@ -306,7 +312,6 @@ export const catalog = defineCatalog({
     "kanban.refusal.vault_locked": "The folder is in use. Wait a moment, then try again.",
     "kanban.refusal.unknown_workspace": "Can't find the project.",
     "kanban.refusal.root_unavailable": "Can't read the project's folder. Check its location.",
-    "kanban.refusal.checkout_busy": "A chat is working in this folder. Try again once it stops.",
     "kanban.refusal.stale_base":
       "The folder's branch moved since you reviewed it. Review it again.",
     "kanban.refusal.unsupported_branch": "VIKI can't use this branch name.",
@@ -317,6 +322,8 @@ export const catalog = defineCatalog({
     "kanban.refusal.gh_invalid_output":
       "The GitHub CLI (gh) gave an answer VIKI Agent can't read. Refresh to see whether it went through.",
     "kanban.refusal.other": "That did not work. Try again.",
+    "kanban.refusal.no_answer":
+      "No answer came, so it may have gone through. Refresh the card to see before you try again.",
     // Window-side card-line words: a Start with no task room, the check launcher's grant
     // refusal, and a card copy's Open card for a card of another vault.
     "kanban.refusal.tasks_full":

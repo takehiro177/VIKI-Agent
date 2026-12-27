@@ -428,6 +428,19 @@ def test_program_ended_keeps_a_sticky_error_record() -> None:
     assert rig.failed is True
 
 
+def test_the_next_report_after_an_error_ends_the_failure() -> None:
+    rig, _clock = _tracker()
+    _output(rig, n_bytes=5, reports=["state=error"])
+    assert rig.failed is True
+    rig.input()
+    for state in ("working", "done"):
+        _output(rig, n_bytes=5, reports=[f"state={state}"])
+        assert rig.failed is False, state
+    _output(rig, n_bytes=5, reports=["state=error"])
+    _output(rig, n_bytes=5, reports=["state=clear"])
+    assert rig.failed is True
+
+
 def test_zero_command_done_does_not_set_failed() -> None:
     rig, _clock = _tracker()
     _output(rig, n_bytes=1, command_done=0)
@@ -461,6 +474,16 @@ def test_the_prompt_after_a_failure_keeps_it_and_a_second_prompt_clears_it() -> 
     assert rig.failed is True
     _output(rig, n_bytes=1, prompt=True)
     assert rig.failed is False
+
+
+def test_an_agent_started_after_a_failed_command_has_not_failed() -> None:
+    rig, _clock = _tracker()
+    _output(rig, n_bytes=1, command_done=1)
+    _output(rig, n_bytes=1, prompt=True)
+    _output(rig, n_bytes=1, title="⠂ Fix the test")
+    assert (rig.activity, rig.failed) == ("working", False)
+    _output(rig, n_bytes=1, title="✳ Fix the test")
+    assert (rig.activity, rig.failed) == ("idle", False)
 
 
 def test_a_prompt_in_the_scan_after_a_failure_is_its_own_prompt_too() -> None:

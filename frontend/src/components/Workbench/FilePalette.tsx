@@ -23,7 +23,6 @@ export function FilePalette({
   trusted,
   onPick,
   onClose,
-  restoreFocusOnPick = true,
 }: {
   api: CodeApi;
   workspaceId: string;
@@ -31,14 +30,12 @@ export function FilePalette({
   trusted: boolean;
   onPick: (ref: string) => void;
   onClose: () => void;
-  /** False when `onPick` moves the focus itself; Escape and the backdrop still restore it. */
-  restoreFocusOnPick?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  // With `restoreFocusOnPick` off, a pick hands the focus to what it opened (the new file tab), so
-  // the close that follows it must not take the focus back to where it was.
+  // A pick hands the focus to what it opened (the new file tab), so the close that follows it must
+  // not take the focus back to where it was.
   const picked = useRef(false);
 
   // Focus moves in on open and back on close, except after a pick; an untrusted folder has a
@@ -105,7 +102,7 @@ export function FilePalette({
           workspaceId={workspaceId}
           enabled={trusted}
           onSelectFile={(ref) => {
-            picked.current = !restoreFocusOnPick;
+            picked.current = true;
             onPick(ref);
             onClose();
           }}

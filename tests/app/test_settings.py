@@ -461,7 +461,7 @@ def test_two_writers_the_second_commit_gets_409(tmp_path: Path) -> None:
     )
 
 
-def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path) -> None:
+def test_newer_or_corrupt_document_refuses_patch_and_reset(tmp_path: Path) -> None:
     store = _store(tmp_path)
     service = _service(store)
     with sqlite_connection(store) as connection:
@@ -478,8 +478,6 @@ def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path
         with pytest.raises(SettingsError) as failure:
             outcome()
         assert failure.value.code == "read_only"
-    with pytest.raises(StateError):
-        store.delete_settings(_refuse_if_read_only)
     read_back = service.read()
     assert read_back.document.read_only is True
     assert read_back.document.reason == "newer_version"
@@ -501,8 +499,6 @@ def test_newer_or_corrupt_document_refuses_patch_reset_and_delete(tmp_path: Path
     with pytest.raises(SettingsError) as failure:
         service.patch(CID_B, 1, {"appearance.theme": "dark"})
     assert failure.value.code == "read_only"
-    with pytest.raises(StateError):
-        store.delete_settings(_refuse_if_read_only)
     corrupt = service.read()
     assert corrupt.document.read_only is True
     assert corrupt.document.reason == "corrupt"
@@ -650,8 +646,8 @@ def test_command_conflict_when_same_command_id_carries_different_changes(tmp_pat
 
 
 def test_orphan_receipt_falls_through_to_a_fresh_apply(tmp_path: Path) -> None:
-    """A receipt with no settings row (only reachable from data older than the delete_settings
-    fix that clears both tables together) must not be reported as corrupt: it reapplies fresh."""
+    """A receipt with no settings row, as an older version's reset could leave it, must not be
+    reported as corrupt: it reapplies fresh."""
     store = _store(tmp_path)
     patch_hash = settings_module._patch_hash(0, {"appearance.theme": "dark"})
     with sqlite_connection(store) as connection:
@@ -1264,12 +1260,6 @@ def test_locked_or_full_store_keeps_last_good(
     after = service.read()
     assert after.document.revision == before.document.revision
     assert after.effective["appearance.theme"] == "dark"
-
-
-def _refuse_if_read_only(row: Any) -> None:
-    _values, read_only, _reason = settings_module._parse_row(row)
-    if read_only:
-        raise StateError("recovery_required")
 
 
 class sqlite_connection:
@@ -2072,7 +2062,7 @@ def test_a_stored_tag_that_no_longer_reads_keeps_decision_from_sending(tmp_path:
 
 def test_decision_never_send_accepts_a_symbol_tag(tmp_path: Path) -> None:
     service = _service(_store(tmp_path))
-    entries = ["#" + chr(0x1F4CC), "#work" + chr(0x1F4CC) + "/notes"]
+    entries = ["#" + chr(0x1F4CC), "#work" + chr(0x1F4CC) + "/notes", "#a+b", "#\u5bb6\u30fb\u5e84"]
     saved, _ = service.patch(ident(), 0, {"decision.never_send": json.dumps(entries)})
     assert json.loads(str(saved.effective["decision.never_send"])) == entries
 
@@ -2100,6 +2090,8 @@ def test_decision_never_send_keeps_non_ascii_entries_literal(tmp_path: Path) -> 
         ('["#health "]', "not_allowed"),
         ('["#1984"]', "not_allowed"),  # a bare number is an issue reference
         ('["#work.team"]', "not_allowed"),  # inline tags stop at a full stop
+        ('["#work#team"]', "not_allowed"),  # two tags
+        ('["#work(team"]', "not_allowed"),
         ('["a\\u0007/"]', "not_allowed"),  # a control character once JSON-decoded
         (json.dumps([f"f{index}/" for index in range(33)]), "not_allowed"),  # 33 entries
         (json.dumps(["a" * 128 + "/"]), "not_allowed"),  # 129-character entry
@@ -2163,6 +2155,9 @@ def test_code_work_home_saves_reads_back_and_resets(tmp_path: Path) -> None:
     saved, _replayed = service.patch(ident(), 0, {"code.work_home": home})
     assert saved.effective["code.work_home"] == home
     assert service.work_home() == home
+    japanese = _ABS_HOME + "\u3000仕事"
+    saved, _replayed = service.patch(ident(), saved.document.revision, {"code.work_home": japanese})
+    assert saved.effective["code.work_home"] == japanese
     reset, _replayed = service.patch(ident(), saved.document.revision, {"code.work_home": None})
     assert reset.effective["code.work_home"] == ""
     assert service.work_home() == ""
@@ -2909,3 +2904,42 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
             CID_B, 1, {"chat.default_agent": "missing", "chat.codex_model": "viki-llm/x"}
         )
     assert reopened.read().effective["chat.default_agent"] == "codex"
+
+
+def test_names_and_default_models_are_stored_without_outer_spaces(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    saved, _ = service.patch(
+        CID_A,
+        0,
+        {"identity.assistant_name": " Aria\u3000", "chat.default_model": "opus "},
+    )
+    assert saved.document.values == {
+        "identity.assistant_name": "Aria",
+        "chat.default_model": "opus",
+    }
+    assert service.chat_defaults().model == "opus"
+    for blank in (" ", "\u3000"):
+        with pytest.raises(SettingsError) as failure:
+            service.patch(CID_B, saved.document.revision, {"identity.assistant_name": blank})
+        assert failure.value.fields == {"identity.assistant_name": "too_long"}
+
+
+def test_a_stored_blank_name_or_padded_model_still_reads(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    document = json.dumps({"identity.assistant_name": " ", "chat.default_model": "opus "})
+    store.update_settings(
+        CID_A,
+        lambda _row, _receipt: (
+            {
+                "version": 1,
+                "revision": 1,
+                "document": document,
+                "updated_at": "2026-01-01T00:00:00.000Z",
+            },
+            "0" * 64,
+        ),
+    )
+    read = _service(store).read()
+    assert read.effective["identity.assistant_name"] == "VIKI"
+    assert read.effective["chat.default_model"] == "opus"
+    assert not read.document.read_only

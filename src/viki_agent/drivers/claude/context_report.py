@@ -31,12 +31,13 @@ def _count(value: object) -> int | None:
 
 
 def _percentage(value: object) -> int | float | None:
-    """An int or a finite float in 0..100, else None. Never a `bool`."""
+    """An int or a finite float from 0 up, else None: a chat over its window reads above 100.
+    Never a `bool`."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     if isinstance(value, float) and not math.isfinite(value):
         return None
-    return value if 0 <= value <= 100 else None
+    return value if 0 <= value <= MAX_COUNT else None
 
 
 def _rows(

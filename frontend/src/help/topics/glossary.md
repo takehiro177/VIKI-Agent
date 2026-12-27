@@ -6,7 +6,7 @@ Plain definitions for the words VIKI Agent uses throughout the app.
 
 ### Approvals
 Where permission requests and questions from a running chat wait for you. Open it with
-**Open Approvals** on the **Decision** page, then choose **Allow once** or **Deny**.
+**Open Approvals** on the **Decision** page. A tool permission can be answered there with **Allow once** or **Deny**; a plan or a question is answered on the **Decision** page or in its chat.
 
 ### Archive
 Hides a chat from the active list. Each agent keeps its own transcript.
@@ -18,7 +18,7 @@ A folded section of the right sidebar's **Home** tab, a read-only list of messag
 ### Kanban
 Each note directly in a vault's `kanban/` folder is a card. **Kanban** groups cards by
 status. **Needs you** lists the ones that need your attention. VIKI's launcher also lists
-these cards when **Kanban** is on.
+these cards when **Kanban** is on under **What VIKI watches** in **Decision**.
 
 ### Bot
 An agent with a saved profile and its own Claude Code or Codex conversation. With the Kanban
@@ -90,7 +90,7 @@ diff. You decide whether it is applied.
 
 ### Routine
 A job VIKI runs on a schedule while the app is open. Open **Routines** in the left
-sidebar; a count shows when one needs you.
+sidebar; one that needs you is also a row under **Needs you** there.
 
 ### Seat
 A Bot's role on Kanban, such as `research`, named in its profile's instructions and in its

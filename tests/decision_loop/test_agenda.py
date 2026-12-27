@@ -538,6 +538,80 @@ def test_close_missing_makes_absent_open_items_stale(
     refused("invalid_request", agenda.close_missing, SCOPE, ["0" * 63], NOW)
 
 
+@pytest.mark.parametrize("closed", ["acted", "dismissed"])
+@pytest.mark.parametrize(
+    "kind", ["approvals", "agent_runs", "uncommitted", "card_needs_you", "card_stale"]
+)
+def test_the_next_of_a_kind_that_comes_again_opens_a_closed_one(
+    agenda: DecisionAgenda, store: SessionStore, kind: str, closed: str
+) -> None:
+    listed = write(item_key=item_key(kind, SCOPE), candidate=kind)
+    agenda.upsert(SCOPE, listed, NOW)
+    for event in ("shown", "opened"):
+        agenda.mark(SCOPE, [listed.item_key], event, NOW)
+    agenda.set_state(SCOPE, listed.item_key, closed, NOW)
+
+    # Still there, or not read: the user's answer stands.
+    assert agenda.close_missing(SCOPE, [listed.item_key], NOW) == 0
+    assert agenda.close_missing(SCOPE, [], NOW, (kind,)) == 0
+    assert agenda.close_missing(SCOPE, [], NOW, (), [listed.item_key]) == 0
+    assert agenda.upsert(SCOPE, listed, NOW).state == closed
+
+    assert agenda.close_missing(SCOPE, [], NOW) == 1
+    (row,) = rows(store, "decision_items")
+    assert (row["state"], row["state_hash"]) == ("stale", None)
+    later = NOW + timedelta(days=3)
+    assert agenda.upsert(SCOPE, listed, later).state == "open"
+    # The next one is new: Data lists it under the day it was raised, not the first one's.
+    (row,) = rows(store, "decision_items")
+    assert (row["created_at"], row["shown_at"], row["opened_at"]) == (stamp(later), None, None)
+
+
+def test_an_open_item_keeps_its_hash_unless_what_it_named_is_over(
+    agenda: DecisionAgenda, store: SessionStore
+) -> None:
+    kinds = ("approvals", "agent_runs", "uncommitted", "tasks_due")
+    for n, kind in enumerate(kinds):
+        agenda.upsert(SCOPE, write(n, candidate=kind), NOW)
+    # The first is over; the second's kind was not read; the third's fact holds; the last kind has
+    # a row for each fact, so its absence can be brief.
+    assert agenda.close_missing(SCOPE, [], NOW, ("agent_runs",), [key(2)]) == 4
+    kept = {
+        row["candidate"]: row["state_hash"] is not None for row in rows(store, "decision_items")
+    }
+    assert kept == {
+        "approvals": False,
+        "agent_runs": True,
+        "uncommitted": True,
+        "tasks_due": True,
+    }
+
+
+@pytest.mark.parametrize("closed", ["acted", "dismissed", "done"])
+def test_an_answered_item_outlives_the_prune_while_its_fact_holds(
+    agenda: DecisionAgenda, closed: str
+) -> None:
+    for n in range(3):
+        agenda.upsert(SCOPE, write(n), NOW)
+        agenda.set_state(SCOPE, key(n), closed, NOW)
+    assert agenda.answered_keys(SCOPE) == {key(0), key(1), key(2)}
+    assert agenda.answered_keys(OTHER) == frozenset()
+
+    much_later = NOW + timedelta(days=CLOSED_KEEP_DAYS + 1)
+    agenda.upsert(SCOPE, write(item_key=key(5), candidate="card_stale"), NOW)
+    agenda.set_state(SCOPE, key(5), closed, NOW)
+    # The last one's kind was not read, as with its switch off: its fact may still hold.
+    assert agenda.close_missing(SCOPE, [key(0)], much_later, ("card_stale",), [key(1)]) == 0
+    agenda.prune(SCOPE, much_later)
+    assert agenda.answered_keys(SCOPE) == {key(0), key(1), key(5)}
+
+
+def test_an_open_item_goes_stale_though_its_fact_still_holds(agenda: DecisionAgenda) -> None:
+    agenda.upsert(SCOPE, write(1), NOW)
+    assert agenda.answered_keys(SCOPE) == frozenset()
+    assert agenda.close_missing(SCOPE, [], NOW, (), [key(1)]) == 1
+
+
 def test_prune_deletes_closed_items_after_thirty_days(
     agenda: DecisionAgenda, store: SessionStore
 ) -> None:
@@ -704,6 +778,21 @@ def test_item_records_filters_pages_and_opens_bodies_after_read(
     assert agenda.item_records(SCOPE, before=(tied["next"]["at"], tied["next"]["id"]), limit=1)[
         "rows"
     ][0]["id"] == min(key(5), key(6))
+
+
+def test_a_check_that_renews_rows_moves_none_out_of_the_listed_range(
+    agenda: DecisionAgenda,
+) -> None:
+    for n in (1, 2):
+        agenda.upsert(SCOPE, write(n), NOW)
+        agenda.set_state(SCOPE, key(n), "dismissed", NOW)
+    listed = NOW + timedelta(minutes=1)
+    agenda.close_missing(SCOPE, {key(1), key(2)}, NOW + timedelta(minutes=2))
+    page = agenda.item_records(SCOPE, until=listed, limit=1)
+    assert page["total"] == 2
+    before = (page["next"]["at"], page["next"]["id"])
+    assert len(agenda.item_records(SCOPE, until=listed, before=before, limit=1)["rows"]) == 1
+    assert agenda.delete_items(SCOPE, state="dismissed", until=listed) == (2, 0)
 
 
 def test_item_detail_kept_and_unreadable_body(agenda: DecisionAgenda, store: SessionStore) -> None:
@@ -908,6 +997,7 @@ def test_record_call_refuses_a_bad_write(
 OPERATIONS: dict[str, Callable[[DecisionAgenda, str], object]] = {
     "upsert": lambda agenda, _call: agenda.upsert(SCOPE, write(2), NOW),
     "open_items": lambda agenda, _call: agenda.open_items(SCOPE),
+    "answered_keys": lambda agenda, _call: agenda.answered_keys(SCOPE),
     "item": lambda agenda, _call: agenda.item(SCOPE, key(1)),
     "item_records": lambda agenda, _call: agenda.item_records(SCOPE, limit=1),
     "item_detail": lambda agenda, _call: agenda.item_detail(SCOPE, key(1)),

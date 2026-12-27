@@ -494,7 +494,9 @@ test("a non-UTF-8 .txt is offered, then refused only once the insert is attempte
     await flush();
   });
   expect(screen.queryByRole("button", { name: "Insert into message" })).toBeNull();
-  expect(screen.getByRole("alert").textContent).toContain("bad.txt");
+  expect(screen.getByRole("alert").textContent).toContain(
+    '"bad.txt" isn\'t UTF-8 text. Save it as UTF-8, then add it again.',
+  );
 });
 
 test("a 101 KiB .md file is refused outright, never offered as a document", async () => {
@@ -508,7 +510,7 @@ test("a 101 KiB .md file is refused outright, never offered as a document", asyn
   });
   expect(screen.queryByRole("button", { name: "Insert into message" })).toBeNull();
   expect(screen.getByRole("alert").textContent).toContain(
-    '"big.md" is a text file over 100 KB. Paste the part you need into the message.',
+    '"big.md" is too large (100 KiB per text file). Paste the part you need',
   );
 });
 
@@ -657,6 +659,22 @@ test("blockedReason shows the failed-chip reason on a blocked Enter", async () =
   });
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
   expect(screen.getByText("Remove or retry the attachments that failed.")).toBeTruthy();
+});
+
+test("blockedReason names a cancelled attachment on a blocked Enter", async () => {
+  const api: AssetsApi = {
+    upload: vi.fn(() => new Promise<never>(() => {})),
+    read: vi.fn(async () => new Blob()),
+  };
+  render(<Parent api={api} />);
+  const input = document.querySelector("input[type=file]") as HTMLInputElement;
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [file(1)] } });
+    await flush();
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Cancel/ }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+  expect(screen.getByText("Remove the attachments you cancelled.")).toBeTruthy();
 });
 
 test("blockedReason shows the outside-limits reason on a blocked Enter", async () => {
@@ -848,4 +866,105 @@ test("removing a document cancels insertion of a late extraction", async () => {
   await act(async () => done("discarded"));
   expect(box).toHaveProperty("value", "Keep me");
   expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
+});
+
+test("a document that does not fit the box's limit keeps its offer and says so", async () => {
+  const api: AssetsApi = { upload: vi.fn(), read: vi.fn(async () => new Blob()) };
+  const document = deferredDocument("a".repeat(41));
+  const onEdit = vi.fn();
+  render(
+    <MediaComposer
+      api={api}
+      attachments={[]}
+      onAttachments={vi.fn()}
+      destinationLabel="Bot"
+      editorKey="t-1"
+      maxLength={40}
+      value=""
+      onEdit={onEdit}
+      running={false}
+      onStop={vi.fn()}
+      onSend={async () => true}
+    />,
+  );
+  const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [document.file] } });
+  fireEvent.click(screen.getByRole("button", { name: "Insert into message" }));
+  await act(async () => document.resolve());
+  expect(onEdit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain('"notes.md" would exceed');
+  expect(screen.getByRole("button", { name: "Insert into message" })).toBeTruthy();
+});
+
+function leaving(api: AssetsApi, onLeftBehind: (note: string) => void) {
+  return render(
+    <MediaComposer
+      api={api}
+      attachments={[]}
+      onAttachments={vi.fn()}
+      destinationLabel="Session"
+      editorKey="s-1"
+      running={false}
+      onStop={vi.fn()}
+      onSend={async () => true}
+      onLeftBehind={onLeftBehind}
+    />,
+  );
+}
+
+test("closing the box names the uploads and document offers it drops", async () => {
+  const upload = vi.fn(() => new Promise<UploadedAttachment>(() => {}));
+  const onLeftBehind = vi.fn();
+  const view = leaving({ upload, read: vi.fn(async () => new Blob()) }, onLeftBehind);
+  const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
+  await act(async () => {
+    fireEvent.change(input, {
+      target: { files: [file(1), deferredDocument().file] },
+    });
+  });
+  view.unmount();
+  expect(onLeftBehind).toHaveBeenCalledExactlyOnceWith(
+    "“file-1.png”, “notes.md” were not attached: the message box closed before they were ready. Add them again.",
+  );
+});
+
+test.each([
+  { name: "an upload that finished", upload: async () => uploaded(1) },
+  {
+    name: "an upload whose failure is on screen",
+    upload: async (): Promise<UploadedAttachment> => {
+      throw new AssetsApiError(422, "decode_failed");
+    },
+  },
+])("closing the box says nothing about $name", async ({ upload }) => {
+  const onLeftBehind = vi.fn();
+  const view = leaving({ upload, read: vi.fn(async () => new Blob()) }, onLeftBehind);
+  const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [file(1)] } });
+    await flush();
+  });
+  view.unmount();
+  expect(onLeftBehind).not.toHaveBeenCalled();
+});
+
+test("adding an image after the limits could not be read reads them again", async () => {
+  const capabilities = vi.fn(async () => {
+    throw new Error("offline");
+  });
+  const api = {
+    upload: vi.fn(),
+    read: vi.fn(async () => new Blob()),
+    capabilities,
+    documentText: vi.fn(),
+  } as unknown as AssetsApi;
+  leaving(api, vi.fn());
+  await act(flush);
+  const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [file(1)] } });
+    await flush();
+  });
+  expect(capabilities).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("alert").textContent).toContain("Checking the image limits");
 });

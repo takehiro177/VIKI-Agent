@@ -8,14 +8,14 @@ left out, so VIKI offers only what the user ran before.
 
 A look reads the folder's HEAD through `code_checkout.checkout` (the trust check comes first) and
 `in_progress` (a merge, rebase, cherry-pick or revert lists nothing), then, per runnable check, its
-kept runs (`KEEP_RUNS` and the live one): the newest run in the folder itself that named that
-commit. Checks with none are pending. An earlier run at the same commit counts, so a HEAD that
-returns to a commit a kept run named reads as run. In a `read`, the cycle's view, a check with no
-run at that commit that VIKI's own start was refused for there (`_refused`) is not pending but
-unfinished, so the item stops offering a run VIKI will not make and the checks that ran still
-report; `folder`, the user's fresh look, still lists it pending. The phase follows the runs:
-running, else waiting while any check is pending, else failed, else stopped (a run cancelled or
-interrupted, or a refused check), else passed.
+kept runs (the newest `check_runs.KEEP_RUNS`, the newest in the folder itself and the live one):
+the newest run in the folder itself that named that commit. Checks with none are pending. An
+earlier run at the same commit counts, so a HEAD that returns to a commit a kept run named reads
+as run. In a `read`, the cycle's view, a check with no run at that commit that VIKI's own start
+was refused for there (`_refused`) is not pending but unfinished, so the item stops offering a run
+VIKI will not make and the checks that ran still report; `folder`, the user's fresh look, still
+lists it pending. The phase follows the runs: running, else waiting while any check is pending, else
+failed, else stopped (a run cancelled or interrupted, or a refused check), else passed.
 
 Cost: two store queries per eligible folder per read, and for the one folder looked at, four Git
 calls and one more run query. The run queries (`SessionStore.check_run_states`) read where each run
@@ -87,7 +87,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from viki_agent.code import code_checks
-from viki_agent.code.check_runs import KEEP_RUNS, CheckRunner
+from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.code_checkout import checkout, in_progress
 from viki_agent.code.code_checks import CodeRunError
 from viki_agent.code.code_files import CodeError
@@ -383,7 +383,10 @@ class SavedCheckHost:
         for key in ids:
             if key not in self._memo:
                 return key
-        stale = [key for key in ids if now - self._memo[key].read_at >= self._every]
+        # A stamp later than now is a clock set back: due, not fresh until that time comes round.
+        stale = [
+            key for key in ids if not timedelta(0) <= now - self._memo[key].read_at < self._every
+        ]
         return min(stale, key=lambda key: self._memo[key].read_at, default=None)
 
     def _look_at(
@@ -403,7 +406,10 @@ class SavedCheckHost:
                 return _Seen(now, None, now, "", (), False)
             _warn(exc)
             return _Seen(now, None, now, "", (), True)
-        since = before.since if before is not None and before.head == head else now
+        # A stamp later than now is from before the clock was set back.
+        since = now
+        if before is not None and before.head == head and before.since <= now:
+            since = before.since
         return _Seen(now, head, since, phase, pending, False)
 
     def _head(self, workspace_id: str) -> str | None:
@@ -418,10 +424,11 @@ class SavedCheckHost:
         """The phase at `head` and the checks pending there, from one run query. With
         `refusals` (the cycle's read), a check refused to VIKI's own start at `head` that has no
         run there is not pending but unfinished."""
-        kept: dict[str, list[CheckRunState]] = {}
+        kept: dict[str, CheckRunState] = {}  # each check's newest run in the folder at `head`
         for run in self._store.check_run_states(workspace_id):  # newest first
-            kept.setdefault(run["check_id"], []).append(run)
-        runs = [_run_at(kept.get(check_id, [])[: KEEP_RUNS + 1], head) for check_id in ids]
+            if run["worktree_id"] is None and run["head_oid"] == head:
+                kept.setdefault(run["check_id"], run)
+        runs = [kept.get(check_id) for check_id in ids]
         unrun = [check_id for check_id, run in zip(ids, runs, strict=True) if run is None]
         with self._runs_lock:
             refused = {c for c in unrun if refusals and self._refused.get(c) == head}
@@ -452,13 +459,6 @@ class SavedCheckHost:
         )
         failed = any(seen.failed for seen in self._memo.values())
         return CheckLook(folders, ("checks_partial",) if failed else ())
-
-
-def _run_at(runs: Sequence[CheckRunState], head: str) -> CheckRunState | None:
-    """The newest of a check's kept runs (newest first) in the folder itself that named `head`."""
-    return next(
-        (run for run in runs if run["worktree_id"] is None and run["head_oid"] == head), None
-    )
 
 
 def _warn(exc: Exception) -> None:

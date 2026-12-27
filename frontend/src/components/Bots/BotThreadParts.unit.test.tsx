@@ -85,6 +85,25 @@ it("matches unique, enabled names and leaves the message intact after the addres
   });
 });
 
+it.each([
+  ["@Betaこのカードを確認して 急ぎです", "このカードを確認して 急ぎです"],
+  ["@beta、確認して", "確認して"],
+  ["@Beta: check this", "check this"],
+])("ends a name where Japanese text or a mark begins: %s", (text, body) => {
+  const b = bot("b", "Beta");
+  expect(botMention(text, [b])).toMatchObject({ target: b, body, rest: body });
+});
+
+it("keeps the words after an unknown address written without a space", () => {
+  expect(botMention("@Gammaこの件を確認して 急ぎ", [bot("b", "Beta")])).toMatchObject({
+    incomplete: true,
+    rest: "この件を確認して 急ぎ",
+  });
+  expect(botMention("@開発者 この件を確認して", [bot("b", "Beta")]).rest).toBe("この件を確認して");
+  expect(botMention("@開発者に確認", [bot("b", "Beta")]).rest).toBe("開発者に確認");
+  expect(botMention("@開発者に確認", [bot("d", "開発")])).toMatchObject({ target: undefined });
+});
+
 it("colours the recipient by the chosen Bot's hue and opens the chooser on click", () => {
   const onPick = vi.fn();
   const { container } = render(

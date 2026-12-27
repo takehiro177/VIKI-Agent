@@ -65,7 +65,7 @@ test("retry flags Codex commands and MCP calls without marking read-only actions
   const turn = view([
     userMessage("check the project"),
     turnStarted,
-    toolStarted("a", "Command", { head: "Command", rest: "npm run build" }),
+    toolStarted("a", "Shell", { head: "Shell", rest: "npm run build" }),
     toolStarted("b", "MCP", { head: "MCP", rest: "docs/lookup" }),
     toolStarted("c", "List", { head: "List", rest: "src" }),
     toolStarted("d", "Search", { head: "Search", rest: "config" }),
@@ -73,7 +73,7 @@ test("retry flags Codex commands and MCP calls without marking read-only actions
   ]).turns[0];
   if (!turn) throw new Error("no turn");
   expect(retryFlags(turn).map((row) => [row.tool, row.flag])).toEqual([
-    ["Command", "write"],
+    ["Shell", "write"],
     ["MCP", "mcp"],
     ["List", null],
     ["Search", null],
@@ -482,17 +482,17 @@ test("escape dismisses the review through useModalFocus, the same as Close", () 
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-test("a WebFetch row carries the web flag", () => {
+test.each(["WebFetch", "Artifact"])("a %s row carries the web flag", (tool) => {
   const v = view([
     userMessage("fetch it"),
     turnStarted,
-    toolStarted("f1", "WebFetch", { head: "fetch", rest: "" }),
+    toolStarted("f1", tool, { head: "fetch", rest: "" }),
     toolDone("f1", { summary: "fetched" }),
     turnDone("error"),
   ]);
   const turn = v.turns.at(-1);
   if (!turn) throw new Error("no turn");
-  expect(retryFlags(turn)).toEqual([{ tool: "WebFetch", summary: "fetched", flag: "web" }]);
+  expect(retryFlags(turn)).toEqual([{ tool, summary: "fetched", flag: "web" }]);
 });
 
 // jsdom applies no CSS from stylesheets (only inline styles), so the fixed, scrollable layout

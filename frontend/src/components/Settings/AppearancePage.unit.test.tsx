@@ -4,7 +4,7 @@
  * itself, so asserting against `document.documentElement` proves the whole wiring, not just that
  * a callback fired.
  */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type SettingsView, ShellApiError } from "../../clients/app/shellApi";
 import { createShellStore, type ShellStore } from "../../state/shell";
@@ -445,4 +445,32 @@ describe("loading (this page is reachable with settings still null)", () => {
     render(<AppearancePage store={store} onPreview={() => {}} />);
     expect(screen.getByRole("status").textContent).toBe("Loading…");
   });
+});
+
+test("a pending preview follows an untouched key that changes elsewhere", async () => {
+  const { store } = await readyStore();
+  const committed = appearanceFromSettings(store.getSnapshot().settings);
+  const { onPreview, calls } = trackedPreview(committed);
+  render(<AppearancePage store={store} onPreview={onPreview} />);
+
+  act(() => change(fontScaleSelect(), "1.3"));
+  act(() => {
+    store.adoptSettings(settingsFixture({ "appearance.density": "compact" }, { revision: 9 }));
+  });
+
+  expect(densitySelect().value).toBe("compact");
+  expect(calls.at(-1)).toEqual({ ...committed, font_scale: 1.3, density: "compact" });
+});
+
+test("a failed first read offers Refresh", async () => {
+  const api = fakeShellApi();
+  api.fail("settings", new ShellApiError(503, "unavailable"));
+  const store = createShellStore(api, new AppStore());
+  await act(async () => {
+    await store.refreshSettings();
+  });
+  const refresh = vi.spyOn(store, "refreshSettings");
+  render(<AppearancePage store={store} onPreview={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(refresh).toHaveBeenCalledOnce();
 });

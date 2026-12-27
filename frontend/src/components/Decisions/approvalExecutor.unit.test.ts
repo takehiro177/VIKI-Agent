@@ -2,17 +2,22 @@
  * createApprovalExecutor's branches — vault approve/reject, skill approve/reject,
  * question-proposal approve/reject (relabelled Undo once in use), change-proposal approve/reject
  * (relabelled Draft again once approved) — the other-vault and
- * not-supported guards — plus call order and the changed contract.
+ * not-supported guards — plus call order, refused and unanswered sends and the changed contract.
  */
 import { expect, test, vi } from "vitest";
-import type { ChangeActResult, DecisionLoopApi } from "../../clients/decisionLoop/types";
-import type {
-  ActionProposalItem,
-  ChangeProposalItem,
-  DecisionsApi,
-  ProposalDetail,
-  QuestionProposalItem,
-  VaultProposalItem,
+import {
+  type ChangeActResult,
+  type DecisionLoopApi,
+  DecisionLoopApiError,
+} from "../../clients/decisionLoop/types";
+import {
+  type ActionProposalItem,
+  type ChangeProposalItem,
+  type DecisionsApi,
+  DecisionsApiError,
+  type ProposalDetail,
+  type QuestionProposalItem,
+  type VaultProposalItem,
 } from "../../state/decisionsApi";
 import {
   type SkillProposalDetail,
@@ -256,14 +261,40 @@ test("vault approve reads the detail, records the hand-off, then opens the draft
   expect(h.openDraft).toHaveBeenCalledWith(proposalHandoffText(detail));
 });
 
-test("vault approve throws changed when the fetched detail's revision differs, without acting", async () => {
-  const row = vaultRow({ revision: HASH_A });
-  const detail = detailFor(row, { revision: HASH_B });
-  const h = harness({ detail });
+test.each([
+  ["stale", "The note changed after this was proposed"],
+  ["applied", "The note already holds this change."],
+  ["source_missing", "The original note can't be found."],
+  ["unknown", "VIKI Agent couldn't do this just now."],
+] as const)("vault approve of a %s proposal says why, without acting", async (state, words) => {
+  const row = vaultRow();
+  const h = harness({ detail: detailFor(row, { state }) });
   await expect(h.run(row, "approve", "")).rejects.toMatchObject({
-    code: "changed",
-  } satisfies Partial<ApprovalActionError>);
+    ownerText: expect.stringContaining(words),
+  });
   expect(h.order).toEqual(["proposalDetail", "changed"]);
+});
+
+test.each([
+  ["stale_proposal", "The note changed after this was proposed"],
+  ["already_applied", "The note already holds this change."],
+  ["unknown_proposal", "already answered or withdrawn"],
+])("a hand-off refused as %s says so", async (code, words) => {
+  const h = harness({ proposalActError: new DecisionsApiError(code) });
+  await expect(h.run(vaultRow(), "approve", "")).rejects.toMatchObject({
+    ownerText: expect.stringContaining(words),
+  });
+  expect(h.openDraft).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["not_applicable", "changed or was already answered"],
+  ["unknown_item", "This proposal is gone."],
+])("a change refused as %s says so", async (code, words) => {
+  const h = harness({ changeActError: new DecisionLoopApiError(code, 409) });
+  await expect(h.run(changeRow(), "approve", "")).rejects.toMatchObject({
+    ownerText: expect.stringContaining(words),
+  });
 });
 
 test("vault approve throws editor_full after the hand-off is recorded when the draft has no room", async () => {
@@ -278,12 +309,14 @@ test("vault approve throws editor_full after the hand-off is recorded when the d
   expect(h.order).toEqual(["proposalDetail", "proposalAct:handoff", "openDraft", "changed"]);
 });
 
-test("a failed vault hand-off call propagates without opening the draft", async () => {
+const UNANSWERED =
+  "VIKI Agent did not hear back, so it can't tell whether this was recorded. The list shows what was recorded.";
+
+test("a vault hand-off with no answer says so and opens no draft", async () => {
   const row = vaultRow();
   const detail = detailFor(row);
-  const boom = new Error("network down");
-  const h = harness({ detail, proposalActError: boom });
-  await expect(h.run(row, "approve", "")).rejects.toBe(boom);
+  const h = harness({ detail, proposalActError: new Error("network down") });
+  await expect(h.run(row, "approve", "")).rejects.toMatchObject({ ownerText: UNANSWERED });
   expect(h.order).toEqual(["proposalDetail", "proposalAct:handoff", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
@@ -294,6 +327,49 @@ test("vault reject withdraws, then opens the reject draft", async () => {
   await h.run(row, "reject", "stale info");
   expect(h.order).toEqual(["proposalAct:withdraw", "openDraft", "changed"]);
   expect(h.openDraft).toHaveBeenCalledWith(proposalRejectText(row, "stale info"));
+});
+
+/** A withdraw whose answer is lost, then the proposal as the read after it finds it. */
+function lostWithdraw(read: () => Promise<ProposalDetail>) {
+  const openDraft = vi.fn((_text: string) => true);
+  const run = createApprovalExecutor({
+    api: {
+      proposalAct: async () => {
+        throw new DOMException("aborted", "AbortError");
+      },
+      proposalDetail: read,
+    } as unknown as DecisionsApi,
+    activeWorkspaceId: "ws-1",
+    openDraft,
+    changed: () => {},
+  });
+  return { run, openDraft };
+}
+
+test("a reject whose answer was lost opens the draft once the proposal is gone", async () => {
+  const row = vaultRow();
+  const h = lostWithdraw(async () => {
+    throw new DecisionsApiError("unknown_proposal");
+  });
+  await h.run(row, "reject", "a duplicate");
+  expect(h.openDraft).toHaveBeenCalledWith(proposalRejectText(row, "a duplicate"));
+});
+
+test.each([
+  ["still there", async () => detailFor(vaultRow()), "The proposal is still waiting. Try again."],
+  [
+    "unreadable",
+    async (): Promise<ProposalDetail> => {
+      throw new TypeError("Failed to fetch");
+    },
+    UNANSWERED,
+  ],
+])("a lost reject whose proposal is %s opens no draft", async (_name, read, words) => {
+  const h = lostWithdraw(read);
+  await expect(h.run(vaultRow(), "reject", "a duplicate")).rejects.toMatchObject({
+    ownerText: words,
+  });
+  expect(h.openDraft).not.toHaveBeenCalled();
 });
 
 test("vault reject throws editor_full after the withdrawal when the draft has no room", async () => {
@@ -308,7 +384,7 @@ test("vault reject throws editor_full after the withdrawal when the draft has no
 
 test("vault actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = vaultRow({ origin: { workspace_id: "ws-2", session_id: null } });
-  for (const action of ["approve", "edit", "reject", "later"] as const) {
+  for (const action of ["approve", "edit", "reject"] as const) {
     const h = harness({ activeWorkspaceId: "ws-1" });
     await expect(h.run(row, action, "")).rejects.toMatchObject({
       code: "other_vault",
@@ -317,15 +393,12 @@ test("vault actions throw other_vault before any call when the proposal is for a
   }
 });
 
-test("vault edit and later throw not_supported without any call", async () => {
-  const row = vaultRow();
-  for (const action of ["edit", "later"] as const) {
-    const h = harness();
-    await expect(h.run(row, action, "")).rejects.toMatchObject({
-      code: "not_supported",
-    } satisfies Partial<ApprovalActionError>);
-    expect(h.order).toEqual(["changed"]);
-  }
+test("vault edit throws not_supported without any call", async () => {
+  const h = harness();
+  await expect(h.run(vaultRow(), "edit", "")).rejects.toMatchObject({
+    code: "not_supported",
+  } satisfies Partial<ApprovalActionError>);
+  expect(h.order).toEqual(["changed"]);
 });
 
 test("skill approve reads the detail, then acts with the detail's revision, then opens the draft", async () => {
@@ -413,15 +486,12 @@ test("skill actions throw other_vault before any call when the proposal is for a
   }
 });
 
-test("skill edit and later throw not_supported without any call", async () => {
-  const row = skillRow();
-  for (const action of ["edit", "later"] as const) {
-    const h = harness();
-    await expect(h.run(row, action, "")).rejects.toMatchObject({
-      code: "not_supported",
-    } satisfies Partial<ApprovalActionError>);
-    expect(h.order).toEqual(["changed"]);
-  }
+test("skill edit throws not_supported without any call", async () => {
+  const h = harness();
+  await expect(h.run(skillRow(), "edit", "")).rejects.toMatchObject({
+    code: "not_supported",
+  } satisfies Partial<ApprovalActionError>);
+  expect(h.order).toEqual(["changed"]);
 });
 
 test("no skills api gives not_supported for a skill row, before any call", async () => {
@@ -442,11 +512,11 @@ test("question approve calls actProposal with the row's revision, opens no draft
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
-test("a failed question approve call propagates without opening the draft", async () => {
+test("a question approve with no answer says so and opens no draft", async () => {
   const row = questionRow();
   const boom = new Error("network down");
   const h = harness({ questionActError: boom });
-  await expect(h.run(row, "approve", "")).rejects.toBe(boom);
+  await expect(h.run(row, "approve", "")).rejects.toMatchObject({ ownerText: UNANSWERED });
   expect(h.order).toEqual(["actProposal", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
@@ -468,18 +538,18 @@ test("question reject (undoing an approved wording) without a note passes no rea
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
-test("a failed question reject call propagates without opening the draft", async () => {
+test("a question reject with no answer says so and opens no draft", async () => {
   const row = questionRow({ state: "approved" });
   const boom = new Error("stale revision");
   const h = harness({ questionActError: boom });
-  await expect(h.run(row, "reject", "")).rejects.toBe(boom);
+  await expect(h.run(row, "reject", "")).rejects.toMatchObject({ ownerText: UNANSWERED });
   expect(h.order).toEqual(["actProposal", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
 test("question actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = questionRow({ origin: { workspace_id: "ws-2", session_id: null } });
-  for (const action of ["approve", "reject", "edit", "later"] as const) {
+  for (const action of ["approve", "reject", "edit"] as const) {
     const h = harness({ activeWorkspaceId: "ws-1" });
     await expect(h.run(row, action, "")).rejects.toMatchObject({
       code: "other_vault",
@@ -488,15 +558,12 @@ test("question actions throw other_vault before any call when the proposal is fo
   }
 });
 
-test("question edit and later throw not_supported without any call", async () => {
-  const row = questionRow();
-  for (const action of ["edit", "later"] as const) {
-    const h = harness();
-    await expect(h.run(row, action, "")).rejects.toMatchObject({
-      code: "not_supported",
-    } satisfies Partial<ApprovalActionError>);
-    expect(h.order).toEqual(["changed"]);
-  }
+test("question edit throws not_supported without any call", async () => {
+  const h = harness();
+  await expect(h.run(questionRow(), "edit", "")).rejects.toMatchObject({
+    code: "not_supported",
+  } satisfies Partial<ApprovalActionError>);
+  expect(h.order).toEqual(["changed"]);
 });
 
 test("no questions api gives not_supported for a question row, before any call", async () => {
@@ -538,11 +605,11 @@ test("change approve throws editor_full after the act is recorded when the draft
   expect(h.order).toEqual(["actChange", "openDraft", "changed"]);
 });
 
-test("a failed change approve call propagates without opening the draft", async () => {
+test("a change approve with no answer says so and opens no draft", async () => {
   const row = changeRow();
   const boom = new Error("network down");
   const h = harness({ changeActError: boom });
-  await expect(h.run(row, "approve", "")).rejects.toBe(boom);
+  await expect(h.run(row, "approve", "")).rejects.toMatchObject({ ownerText: UNANSWERED });
   expect(h.order).toEqual(["actChange", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
@@ -564,18 +631,18 @@ test("change reject without a reason passes none, and opens no draft", async () 
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
-test("a failed change reject call propagates without opening the draft", async () => {
+test("a change reject with no answer says so and opens no draft", async () => {
   const row = changeRow({ state: "open" });
   const boom = new Error("stale revision");
   const h = harness({ changeActError: boom });
-  await expect(h.run(row, "reject", "")).rejects.toBe(boom);
+  await expect(h.run(row, "reject", "")).rejects.toMatchObject({ ownerText: UNANSWERED });
   expect(h.order).toEqual(["actChange", "changed"]);
   expect(h.openDraft).not.toHaveBeenCalled();
 });
 
 test("change actions throw other_vault before any call when the proposal is for another vault", async () => {
   const row = changeRow({ origin: { workspace_id: "ws-2", session_id: null } });
-  for (const action of ["approve", "reject", "edit", "later"] as const) {
+  for (const action of ["approve", "reject", "edit"] as const) {
     const h = harness({ activeWorkspaceId: "ws-1" });
     await expect(h.run(row, action, "")).rejects.toMatchObject({
       code: "other_vault",
@@ -584,15 +651,12 @@ test("change actions throw other_vault before any call when the proposal is for 
   }
 });
 
-test("change edit and later throw not_supported without any call", async () => {
-  const row = changeRow();
-  for (const action of ["edit", "later"] as const) {
-    const h = harness();
-    await expect(h.run(row, action, "")).rejects.toMatchObject({
-      code: "not_supported",
-    } satisfies Partial<ApprovalActionError>);
-    expect(h.order).toEqual(["changed"]);
-  }
+test("change edit throws not_supported without any call", async () => {
+  const h = harness();
+  await expect(h.run(changeRow(), "edit", "")).rejects.toMatchObject({
+    code: "not_supported",
+  } satisfies Partial<ApprovalActionError>);
+  expect(h.order).toEqual(["changed"]);
 });
 
 test("no questions api gives not_supported for a change row, before any call", async () => {
@@ -656,7 +720,7 @@ test.each(["approve", "reject"] as const)(
   },
 );
 
-test("action edit and later are not supported, with no call", async () => {
+test("action edit is not supported, with no call", async () => {
   const h = harness();
   await expect(h.run(actionRow(), "edit", "")).rejects.toMatchObject({ code: "not_supported" });
   expect(h.actProposal).not.toHaveBeenCalled();

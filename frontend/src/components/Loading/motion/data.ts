@@ -3,9 +3,8 @@ import { randomSequence, shuffledIndices } from "./math";
 import sphere from "./sphere.txt?raw";
 import { GENERATIONS } from "./timeline";
 
-// Read the retired showcase film's sphere in its original order.
-// sphere.txt stores the first five fields per tile as integers: x,y,w,h in 1/10000
-// of the radius and the angle in milliradians. Whitespace separates points.
+// sphere.txt lists the sphere's tiles, five integers each: x,y,w,h in 1/10000 of the radius and
+// the angle in milliradians. Keep their order: the seeded random values in `build` follow it.
 function sphereTargets() {
   return sphere
     .trim()
@@ -25,7 +24,7 @@ function sphereTargets() {
     });
 }
 
-// Match the showcase's four-place cap units; each solid run of columns is one letter.
+// Cap units rounded to four places; each solid run of columns is one letter.
 function lettering() {
   const positions: [number, number][] = [];
   const letters: number[] = [];

@@ -47,6 +47,7 @@ export interface LearnedRecord {
   helpful: number;
   harmful: number;
   last_used_at: string | null;
+  no_room?: boolean;
 }
 export interface LearningOverview {
   bot_id: string;
@@ -184,6 +185,7 @@ export function parseOverview(value: unknown): LearningOverview {
         helpful: count(entry.helpful),
         harmful: count(entry.harmful),
         last_used_at: nullableText(entry.last_used_at),
+        no_room: entry.no_room === true,
       };
     }),
     tainted_sessions: list(row.tainted_sessions).map((item) => {

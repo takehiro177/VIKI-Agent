@@ -8,8 +8,7 @@ using this folder" check the sweep's act phase runs before it renames a tree asi
 
 New modules import neither `worktrees` nor `code_checkout` (an import cycle), so the in-progress
 markers `code_checkout._IN_PROGRESS` names are duplicated here as `_IN_PROGRESS`; a test imports
-`code_checkout` to check the two stay equal. `worktree_archive.LONG_PATHS` is passed before the
-subcommand of every Git call here that reads the work tree or its index.
+`code_checkout` to check the two stay equal.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ import re
 import stat
 import sys
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -28,8 +28,9 @@ from typing import Literal
 from viki_agent import osfs, winproc
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, StatusRecord, chunks, status_records
-from viki_agent.code.worktree_archive import LONG_PATHS, tracked_differences
+from viki_agent.code.worktree_archive import tracked_differences
 from viki_agent.code.worktree_rules import MAX_WALK_ENTRIES, WALK_TIMEOUT_S, Facts
+from viki_agent.workspaces import _reparse
 
 # `code_checkout._IN_PROGRESS`, duplicated to avoid importing a module that imports `worktrees`.
 _IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
@@ -62,7 +63,6 @@ def _inspect(git: CodeGit, tree: Path) -> Facts:
     headers, records = status_records(
         git.output(
             tree,
-            *LONG_PATHS,
             "status",
             "--porcelain=v2",
             "-z",
@@ -93,7 +93,7 @@ def _inspect(git: CodeGit, tree: Path) -> Facts:
             submodule = True
 
     if not submodule:
-        staged = git.output(tree, *LONG_PATHS, "ls-files", "-z", "--stage")
+        staged = git.output(tree, "ls-files", "-z", "--stage")
         submodule = any(entry.startswith("160000 ") for entry in staged.split("\0") if entry)
 
     hidden = _hidden(git, tree)
@@ -163,7 +163,7 @@ def _oid(raw: str | None) -> str | None:
 def _hidden(git: CodeGit, tree: Path) -> bool:
     """Whether `ls-files -v` shows an assume-unchanged (lowercase tag) or skip-worktree (`S`)
     entry."""
-    raw = git.output(tree, *LONG_PATHS, "ls-files", "-z", "-v")
+    raw = git.output(tree, "ls-files", "-z", "-v")
     hidden = False
     for record in raw.split("\0"):
         if not record:
@@ -176,21 +176,22 @@ def _hidden(git: CodeGit, tree: Path) -> bool:
 
 
 def git_keep(
-    git: CodeGit, tree: Path, *, detached: bool
+    git: CodeGit, tree: Path, code_root: Path, *, detached: bool
 ) -> Literal["in_progress", "hidden_changes", "worktree_refs", "unpushed"] | None:
     """Why a clean tree still holds work `git status` does not show, from Git's answers alone
     (no walk, so a sparse checkout stays cheap and removable), or None: the first of
     `in_progress` (a merge, rebase, cherry-pick or revert marker), `hidden_changes` (an
-    assume-unchanged entry, or a skip-worktree one whose file is on disk: one that is not is a
-    sparse checkout), `worktree_refs` (a per-worktree, bisect or rewritten ref, which lives in
-    the admin folder Git deletes with the tree) and, only for a `detached` HEAD, `unpushed`
-    (commits on it no branch, tag or remote-tracking ref holds). Malformed output raises
+    assume-unchanged entry, a skip-worktree one whose file is on disk: one that is not is a sparse
+    checkout, or a file with other contents than its commit's,
+    `worktree_archive.tracked_differences`), `worktree_refs` (a per-worktree, bisect or rewritten
+    ref, which lives in the admin folder Git deletes with the tree) and, only for a `detached` HEAD,
+    `unpushed` (commits on it no branch, tag or remote-tracking ref holds). Malformed output raises
     `ValueError`; Git's refusals propagate."""
     markers = _git_paths(git, tree)[-len(_IN_PROGRESS) :]
     if any(os.path.lexists(tree / marker) for marker in markers):
         return "in_progress"
     sparse: set[str] = set()
-    raw = git.output(tree, *LONG_PATHS, "ls-files", "-z", "-v")
+    raw = git.output(tree, "ls-files", "-z", "-v")
     for record in raw.split("\0"):
         if not record:
             continue
@@ -209,7 +210,7 @@ def git_keep(
         return "worktree_refs"
     if detached and _unpushed(git, tree, None) > 0:
         return "unpushed"
-    if tracked_differences(git, tree, "HEAD") - sparse:
+    if tracked_differences(git, tree, "HEAD", code_root) - sparse:
         return "hidden_changes"
     return None
 
@@ -252,15 +253,6 @@ def _unpushed(git: CodeGit, tree: Path, branch: str | None) -> int:
     if len(lines) != 1 or not lines[0].isdigit():
         raise ValueError("malformed rev-list count")
     return int(lines[0])
-
-
-def _reparse(info: os.stat_result) -> bool:
-    """Whether `info` (an `lstat`-style result) is a symlink or a Windows reparse point (a
-    junction included), from the one `stat()` the walk already took, no extra call."""
-    return bool(
-        stat.S_ISLNK(info.st_mode)
-        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
 
 
 _long = osfs.long_path
@@ -311,9 +303,10 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
                 except OSError:
                     complete = False  # unlistable by stat, same as an unlistable folder
                     break
-                moment = datetime.fromtimestamp(info.st_mtime, tz=UTC)
-                if moment > activity:
-                    activity = moment
+                # Compared as a number: Windows cannot convert a time as old as 1601, which a file
+                # copied without its times can carry.
+                if info.st_mtime > activity.timestamp():
+                    activity = datetime.fromtimestamp(info.st_mtime, tz=UTC)
                 if _reparse(info):
                     continue
                 if stat.S_ISDIR(info.st_mode):
@@ -324,6 +317,29 @@ def _walk(root: Path) -> tuple[int | None, datetime, bool]:
                 elif stat.S_ISREG(info.st_mode):
                     total += info.st_size
     return (total if complete else None), activity, embedded
+
+
+def repository_in(tree: Path, ignored: Iterable[str]) -> str | None:
+    """The first folder, relative to `tree`, that holds a `.git` (a repository or another
+    worktree) among its `ignored` entries as `git status --ignored=matching` lists them: an
+    ignored folder is one entry, ending in `/`, and Git says nothing of what is inside. Links
+    and junctions are not entered. It reads folder listings only, no file. Raises `OSError` when
+    a folder cannot be listed, or past `MAX_WALK_ENTRIES` entries or `WALK_TIMEOUT_S`."""
+    start = time.monotonic()
+    seen = 0
+    stack = [name.rstrip("/") for name in ignored if name.endswith("/")]
+    while stack:
+        folder = stack.pop()
+        with os.scandir(_long(tree / folder)) as entries:
+            for entry in entries:
+                seen += 1
+                if seen > MAX_WALK_ENTRIES or time.monotonic() - start > WALK_TIMEOUT_S:
+                    raise OSError(errno.E2BIG, "too many ignored entries")
+                if entry.name.casefold() == ".git":
+                    return folder
+                if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
+                    stack.append(f"{folder}/{entry.name}")
+    return None
 
 
 def tree_bytes(root: Path) -> int | None:

@@ -12,6 +12,7 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import { localClock } from "../Context/localClock";
 import { type BotMcpRowState, botMcpStateText } from "./botMcpRows";
 import "./AgentsView.css";
 import "./CapabilityContext.css";
@@ -207,7 +208,7 @@ export function ToolsInventory({ api, chats }: ToolsInventoryProps): ReactElemen
             <p className="capability-context-ref">
               {inventory.observed_at === null
                 ? "Observation time not reported"
-                : `Observed: ${inventory.observed_at}`}
+                : `Observed: ${localClock(inventory.observed_at)}`}
             </p>
           </section>
           <section className="tools-server-list">

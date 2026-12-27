@@ -12,14 +12,12 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
 import stat
 import threading
-from collections.abc import Callable
 from pathlib import Path
 from secrets import token_hex
 
-from viki_agent import protection
+from viki_agent import osfs, protection
 from viki_agent.protection import ProtectionError
 
 ENV = "CLAUDE_CODE_TMPDIR"
@@ -39,20 +37,13 @@ def _plain_folder(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and not reparse
 
 
-def _writable_again(function: Callable[..., object], path: str, _exc: BaseException) -> None:
-    """`shutil.rmtree`'s `onexc`: Windows refuses to delete a read-only entry, so make it
-    writable, without following a link, and retry that step once."""
-    os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IWRITE, follow_symlinks=False)
-    function(path)
-
-
 def _remove(path: Path) -> None:
     """Delete a plain folder with its contents; a link inside goes as a link, its target kept.
     A folder that turned into a link, or a failure, stays and is logged by type."""
     if not _plain_folder(path):
         return
     try:
-        shutil.rmtree(path, onexc=_writable_again)
+        osfs.remove_tree(path)
     except Exception as exc:  # OSError, or whatever the retry raised
         log.warning("session temp: folder not deleted (%s)", type(exc).__name__)
 

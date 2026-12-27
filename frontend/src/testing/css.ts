@@ -2,16 +2,15 @@
  * Reading a component's own stylesheet from a test.
  *
  * jsdom applies no CSS from stylesheets — only inline styles — so a layout rule can only be
- * pinned by checking the source text. Nine test files were doing that by building the path from
- * `process.cwd()`, which silently means "wherever vitest happened to be invoked from": run the
- * suite with `--root` elsewhere, or copy a file into a probe directory to check whether a fix
- * really bites, and every one of them dies with an unrelated ENOENT (G3B-9).
+ * pinned by checking the source text. A path built from `process.cwd()` would mean "wherever vitest
+ * happened to be invoked from": with `--root` elsewhere, or a file copied into a probe directory,
+ * the test would die with an unrelated ENOENT.
  *
  * `here` is the caller's own `import.meta.url`, so the path is anchored to the test file itself.
  * It must arrive as a variable: `new URL("...", import.meta.url)` written inline is Vite's own
  * asset-URL pattern, rewritten at build time into a dev-server URL rather than a real path.
  *
- * Node's modules are imported once, here, rather than in nine files: this tsconfig is
+ * Node's modules are imported once, here: this tsconfig is
  * browser-facing and carries no @types/node, though Node itself is present because Vitest runs
  * tests through it. Nothing outside a test imports this file, so it never reaches the bundle.
  */
@@ -31,7 +30,7 @@ export function readCss(here: string, name: string): string {
  * `(min-width: 800px)` cannot disagree about a fractional width: an 879px window at 110% zoom
  * reports about 799.1 CSS px, where `max-width: 799px` is false and `min-width: 800px` is false
  * too — the rails would be drawers while the tabs, the wide gutters, the composer's decoration
- * and the 50px card indent all stayed. `not all and (...)` rather than Level 4's bare `not (...)`
+ * and the card indent all stayed. `not all and (...)` rather than Level 4's bare `not (...)`
  * for the same reason the rest of this app avoids new syntax: it is the form every engine has
  * parsed for twenty years. */
 export const NARROW_QUERY = "@media not all and (min-width: 800px)";

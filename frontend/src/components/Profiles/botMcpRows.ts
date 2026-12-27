@@ -49,8 +49,16 @@ function byName(a: BotMcpRow, b: BotMcpRow): number {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
-function isOwn(name: string, own: ReadonlySet<string>): boolean {
-  return name.startsWith(OWN_PREFIX) && own.has(name.slice(OWN_PREFIX.length));
+/** `source` "dynamic" is what an app's own `--mcp-config` file gives a server. */
+function isLiveOwn(server: McpServerRow): boolean {
+  return server.source === "dynamic" && server.name.startsWith(OWN_PREFIX);
+}
+
+function isOwn(server: McpServerRow, own: ReadonlySet<string>): boolean {
+  return (
+    isLiveOwn(server) ||
+    (server.name.startsWith(OWN_PREFIX) && own.has(server.name.slice(OWN_PREFIX.length)))
+  );
 }
 
 const STATUS_STATES: Readonly<Record<McpServerStatus, BotMcpRowState>> = {
@@ -65,15 +73,14 @@ const STATUS_STATES: Readonly<Record<McpServerStatus, BotMcpRowState>> = {
  * `source` is "dynamic" and whose name starts with `viki_`. For a caller that has the live chat but
  * not the Bot's profile; the Composer dialog's `isAppServer` is the same check. */
 export function liveOwnNames(servers: readonly McpServerRow[]): string[] {
-  return servers
-    .filter((server) => server.source === "dynamic" && server.name.startsWith(OWN_PREFIX))
-    .map((server) => server.name.slice(OWN_PREFIX.length));
+  return servers.filter(isLiveOwn).map((server) => server.name.slice(OWN_PREFIX.length));
 }
 
 /** The "From your Claude Code" rows. `servers` is null when no live chat was read: then only the
- * names the Bot switched off show, so a switch is never hidden. A live `viki_<name>` server whose
- * `<name>` is in `own` is the Bot's own and not listed here; any other `viki_` server is an
- * ordinary row. Sorted by name, never by state, so a row keeps its place when its state changes. */
+ * names the Bot switched off show, so a switch is never hidden. The Bot's own servers are not listed
+ * here: a live `viki_<name>` server that a running chat got from the app, even when it was removed
+ * or renamed since, and one whose `<name>` is in `own`. Any other `viki_` server is an ordinary
+ * row. Sorted by name, never by state, so a row keeps its place when its state changes. */
 export function claudeCodeRows(
   servers: readonly McpServerRow[] | null,
   off: BotMcpOff,
@@ -83,7 +90,7 @@ export function claudeCodeRows(
   const stored = new Set(off.off);
   const rows = new Map<string, BotMcpRow>();
   for (const server of servers ?? []) {
-    if (isOwn(server.name, ownNames)) continue;
+    if (isOwn(server, ownNames)) continue;
     const botOff = off.all || stored.has(server.name);
     const state = botOff ? "off" : STATUS_STATES[server.status];
     rows.set(server.name, {

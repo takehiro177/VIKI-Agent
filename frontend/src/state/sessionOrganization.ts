@@ -9,26 +9,6 @@ export function orderTabs(ids: readonly string[], pinned: Iterable<string>): str
   return [...ids.filter((id) => pins.has(id)), ...ids.filter((id) => !pins.has(id))];
 }
 
-/** Swap a tab with its neighbour inside its own group (pinned or not). */
-export function moveTab(
-  ids: readonly string[],
-  id: string,
-  delta: -1 | 1,
-  pinned: Iterable<string>,
-): string[] {
-  const pins = new Set(pinned);
-  const group = pins.has(id);
-  const slots = ids.flatMap((item, index) => (pins.has(item) === group ? [index] : []));
-  const at = slots.findIndex((index) => ids[index] === id);
-  const from = slots[at];
-  const to = slots[at + delta];
-  const next = [...ids];
-  if (at < 0 || from === undefined || to === undefined) return next;
-  next[from] = ids[to] as string;
-  next[to] = id;
-  return next;
-}
-
 /** Move a tab before `beforeId` (null: to the end of its group), within its own group only. */
 export function moveTabTo(
   ids: readonly string[],

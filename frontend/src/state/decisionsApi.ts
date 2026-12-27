@@ -318,7 +318,8 @@ export function isChangeProposalItem(value: unknown): value is ChangeProposalIte
   );
 }
 
-/** Exactly `ACTION_PROPOSAL_KEYS`, and the record, buttons and accepts held to §4's limits. */
+/** Exactly `ACTION_PROPOSAL_KEYS`, and the record, buttons and accepts held to the server's
+ * limits. */
 export function isActionProposalItem(value: unknown): value is ActionProposalItem {
   return (
     exactKeys(value, ACTION_PROPOSAL_KEYS) &&

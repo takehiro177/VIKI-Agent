@@ -1,5 +1,5 @@
 import type { PrFacts, PrPull } from "./pullFacts";
-import { isMerged, type ProjectFacts } from "./stage";
+import { type GitFacts, isMerged, type ProjectFacts } from "./stage";
 
 export type PrimaryAction =
   | { kind: "trust" }
@@ -30,8 +30,9 @@ export type PrimaryAction =
   | { kind: "merge"; number: number; headOid: string };
 
 /** What the main button reads: a worktree's facts plus whether its Bot copy was made for a Kanban
- * card. `card` counts only together with `bot`; a card link on a plain worktree changes nothing. */
-export type ActionFacts = ProjectFacts & { card?: boolean };
+ * card, and whether the user adopted it. `card` counts only together with `bot`; a card link on a
+ * plain worktree changes nothing. */
+export type ActionFacts = ProjectFacts & { card?: boolean; adopted?: boolean };
 
 /** How a draft pull request is opened: through `gh` with what its confirm shows, or, when `gh` is
  * missing or signed out, on GitHub's compare page. */
@@ -48,6 +49,16 @@ function openPr(f: ProjectFacts, base: string, pr: PrFacts | undefined): OpenPr 
   }
   if (pr?.read !== "ok" || !f.branch || !f.title) return null;
   return { via: "gh", branch: f.branch, base, title: f.title };
+}
+
+/** Whether GitHub may have no such base branch: only a copy from the remote shows that it does. */
+const baseUnseen = (g: GitFacts): boolean => (g.baseCopy ?? "remote") !== "remote";
+
+/** Whether commits wait here for a pull request that cannot open until the base is pushed. */
+export function waitsForBase(f: ActionFacts): boolean {
+  const g = f.git;
+  if (g === null || f.bot || !g.remote || g.ahead === 0 || !baseUnseen(g)) return false;
+  return f.pr?.read === "ok" && (f.pr.pull === null || f.pr.pull.state === "merged");
 }
 
 /** Rows 20 to 26 for a pull request that is not merged at this head. A card's copy is fixed and
@@ -75,11 +86,14 @@ function pullAction(p: PrPull, cardCopy: boolean): PrimaryAction {
  * either (rows 15, 19 and 20-26). A card's copy (`bot` and `card`) gets rows 23-26, and rows 15, 19
  * and 20-22 read Open card: Publish, the fixes and the removal live on the Kanban card. */
 export function primaryAction(f: ActionFacts): PrimaryAction {
-  if (!f.trusted) return { kind: "trust" };
+  if (!f.trusted) return f.protected ? { kind: "none" } : { kind: "trust" };
   if (f.phase === "setting_up") return { kind: "none" };
   if (f.phase === "failed") return { kind: "retry" };
   if (f.missing) return { kind: "remove_from_list" };
-  if (isMerged(f)) return { kind: "clean_up" };
+  // A chat that waits or runs there comes first. The server cleans up only the worktrees VIKI
+  // Agent made.
+  const busy = f.chats.waitingId !== null || f.chats.runningId !== null;
+  if (!busy && isMerged(f)) return { kind: f.adopted ? "remove_worktree" : "clean_up" };
   const g = f.git;
   const midOperation = g !== null && ((g.conflicts ?? 0) > 0 || (g.operation ?? null) !== null);
   if (!f.bot && midOperation) return { kind: "fix_conflicts" };
@@ -94,16 +108,22 @@ export function primaryAction(f: ActionFacts): PrimaryAction {
   const readPull = pr?.read === "ok" ? pr.pull : null;
   const pull = readPull !== null && readPull.state !== "merged" ? readPull : null;
   const up = g.upstream ?? null;
-  if (pull === null && g.ahead === 0 && (up?.behind ?? 0) === 0) return chat;
+  const level = up === null || (up.ahead === 0 && up.behind === 0);
+  if (pull === null && g.ahead === 0 && level) return chat;
+  // After an update the merge waits here, and GitHub keeps its old answer until it is pushed.
+  const updated = (g.behind ?? 0) === 0 && up !== null && up.ahead > 0;
   if (
     pull?.state === "open" &&
+    !updated &&
     (pull.mergeable === "conflicting" || pull.mergeState === "behind")
   ) {
     return f.bot ? chat : { kind: "update_from_base" };
   }
   if (!g.remote) {
     if (g.fastForward) return { kind: "integrate", base: g.base };
-    return (g.behind ?? 0) > 0 && !f.bot ? { kind: "update_from_base" } : chat;
+    // An update merges the remote's copy of the base, and an unpushed one has none.
+    const updates = (g.behind ?? 0) > 0 && g.baseCopy !== "unpushed";
+    return updates && !f.bot ? { kind: "update_from_base" } : chat;
   }
   if (up !== null && (up.ahead > 0 || up.behind > 0)) {
     if (f.bot) return chat;
@@ -118,5 +138,7 @@ export function primaryAction(f: ActionFacts): PrimaryAction {
   const open = openPr(f, g.base, pr);
   if (open === null) return chat;
   if (cardCopy) return { kind: "open_card" };
+  // The compare page's link is null already when the server saw no copy of the base.
+  if (open.via === "gh" && baseUnseen(g)) return chat;
   return { kind: g.upstream === null ? "publish" : "open_draft", ...open };
 }

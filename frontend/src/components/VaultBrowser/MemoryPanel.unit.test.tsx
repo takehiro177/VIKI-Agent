@@ -6,7 +6,7 @@ import {
   type MemoryListing,
   type VaultKnowledgeApi,
 } from "../../state/vaultKnowledgeApi";
-import { MemoryPanel, STATE_EXPLANATION } from "./MemoryPanel";
+import { MEMORY_COPY, MemoryPanel, STATE_EXPLANATION } from "./MemoryPanel";
 
 const W = "00000000-0000-4000-8000-000000000001";
 const ID = "00000000-0000-4000-8000-0000000000aa";
@@ -134,7 +134,7 @@ describe("MemoryPanel listing", () => {
     const invalid = [
       {
         ref: "memory/bad.md",
-        reason: "bad_grammar",
+        reason: "bad_line",
         text: "<i>raw</i>",
         state: "invalid" as const,
       },
@@ -142,7 +142,9 @@ describe("MemoryPanel listing", () => {
     ];
     mount(fakeApi({ memories: vi.fn(async () => listing([], { invalid })) }));
     expect(await screen.findByText("<i>raw</i>")).toBeTruthy();
-    expect(screen.getByText(/bad_grammar/)).toBeTruthy();
+    expect(
+      screen.getByText("Reason: A line in the block of fields isn't in the expected form."),
+    ).toBeTruthy();
     expect(screen.getByText(/reading it was refused/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Retire" })).toBeNull();
@@ -270,7 +272,13 @@ describe("MemoryPanel actions in an ordinary vault", () => {
 
   // The server saves the replacement first, then retires the old record, and refuses a second
   // replacement with `already_corrected`. Only that refusal closes the dialog.
-  it.each(["vault_locked", "workspace_changed", "invalid_transition", "target_busy"])(
+  it.each([
+    "vault_locked",
+    "workspace_changed",
+    "invalid_transition",
+    "listing_incomplete",
+    "target_busy",
+  ])(
     "a correction refused as %s keeps the dialog and the typed text, and reloads the list",
     async (code) => {
       const memories = vi.fn(async () => listing([item()]));
@@ -288,7 +296,9 @@ describe("MemoryPanel actions in an ordinary vault", () => {
       expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe(
         "edited claim text",
       );
-      expect(screen.getByRole("alert").textContent).toMatch(/\S/);
+      expect(screen.getByRole("alert").textContent).toContain(
+        MEMORY_COPY[code] ?? "Couldn't complete the action.",
+      );
     },
   );
 
@@ -347,6 +357,7 @@ describe("MemoryPanel actions in an ordinary vault", () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>("New content").value).toBe("possibly saved");
     expect(screen.getByRole("alert").textContent).toContain("Finish correction");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     click("Cancel");
     click("Finish correction");
     await act(async () => click("Apply"));
@@ -460,6 +471,7 @@ describe("MemoryPanel actions in an ordinary vault", () => {
       expect(content.disabled).toBe(false);
       expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
       expect(patchMemory).toHaveBeenCalledTimes(1);
+      vi.spyOn(window, "confirm").mockReturnValueOnce(true);
       click("Cancel");
       expect(screen.queryByRole("dialog")).toBeNull();
     },
@@ -561,6 +573,119 @@ describe("MemoryPanel actions in an ordinary vault", () => {
   });
 });
 
+describe("MemoryPanel shows the server's state after an action", () => {
+  const active = item({ state: "active", fields: { status: "approved" } });
+  const unapproved = item({ state: "pending", fields: { status: "approved" } });
+  const retired = item({ sha256: H2, state: "retired", fields: { status: "retired" } });
+
+  it("reads the list again when Retire is refused, since the approval was withdrawn first", async () => {
+    let onServer: MemoryItem = active;
+    const patchMemory = vi.fn(async () => {
+      onServer = unapproved;
+      throw new KnowledgeError("target_busy");
+    });
+    mount(fakeApi({ memories: vi.fn(async () => listing([onServer])), patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Retire");
+    click("Apply");
+    await screen.findByText(STATE_EXPLANATION.pending);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(STATE_EXPLANATION.active)).toBeNull();
+  });
+
+  it("reads the list again and tells the host when the dialog was dismissed while Retire ran", async () => {
+    let onServer: MemoryItem = active;
+    const held = holdMemory<Awaited<ReturnType<VaultKnowledgeApi["patchMemory"]>>>();
+    const onDone = mount(
+      fakeApi({
+        memories: vi.fn(async () => listing([onServer])),
+        patchMemory: vi.fn(() => held.promise),
+      }),
+    );
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Retire");
+    click("Apply");
+    click("Cancel");
+    onServer = retired;
+    await act(async () => held.resolve(WRITTEN));
+    expect(screen.getByText(STATE_EXPLANATION.retired)).toBeTruthy();
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("never lets a slow older list replace a newer one", async () => {
+    const reads: ((value: MemoryListing) => void)[] = [];
+    const memories = vi.fn(() => new Promise<MemoryListing>((done) => reads.push(done)));
+    mount(fakeApi({ memories }));
+    await act(async () => reads[0]?.(listing([unapproved])));
+    click("Approve");
+    click("Apply");
+    await waitFor(() => expect(reads.length).toBe(2));
+    click("Retire");
+    click("Apply");
+    await waitFor(() => expect(reads.length).toBe(3));
+    await act(async () => reads[2]?.(listing([retired])));
+    await act(async () => reads[1]?.(listing([active])));
+    expect(screen.getByText(STATE_EXPLANATION.retired)).toBeTruthy();
+  });
+
+  it("reads the list again when a create's reply is lost", async () => {
+    const memories = vi.fn(async () => listing([]));
+    const createMemory = vi.fn(async () => {
+      throw new TypeError("offline");
+    });
+    mount(fakeApi({ memories, createMemory }));
+    await screen.findByText("There are no memories yet.");
+    type("Content", "x");
+    click("Review");
+    await screen.findByRole("button", { name: "Create" });
+    memories.mockResolvedValue(listing([unapproved]));
+    click("Create");
+    expect(await screen.findByText(STATE_EXPLANATION.pending)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("No answer came");
+  });
+
+  it.each([
+    ["Retire", active, retired],
+    ["Approve", unapproved, active],
+    [
+      "Narrow scope",
+      item({ state: "active", fields: { status: "approved", scope: "personal" } }),
+      active,
+    ],
+  ])(
+    "closes after %s when the list shows it done although no answer came",
+    async (name, was, now) => {
+      let onServer: MemoryItem = was;
+      const patchMemory = vi.fn(async () => {
+        onServer = now;
+        throw new TypeError("Failed to fetch");
+      });
+      const onDone = mount(
+        fakeApi({ memories: vi.fn(async () => listing([onServer])), patchMemory }),
+      );
+      await screen.findByText(STATE_EXPLANATION[was.state]);
+      click(name);
+      click("Apply");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(onDone).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("says no answer came when the list does not show the action done", async () => {
+    const patchMemory = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const onDone = mount(fakeApi({ memories: vi.fn(async () => listing([active])), patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.active);
+    click("Retire");
+    click("Apply");
+    expect((await screen.findByRole("alert")).textContent).toContain("No answer came");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
 describe("MemoryPanel in a protected vault", () => {
   it("offers no Approve, Retire, Correct or Narrow scope, only Propose after the preview", async () => {
     const createMemory = vi.fn(async () => ({
@@ -588,6 +713,50 @@ describe("MemoryPanel in a protected vault", () => {
     ).toBeTruthy();
     expect(api.createMemory).toHaveBeenCalledTimes(1);
   });
+
+  it("a Propose with no answer names where the proposal would wait", async () => {
+    const createMemory = vi.fn().mockRejectedValue(new KnowledgeError("unavailable"));
+    mount(fakeApi({ createMemory }), true);
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    type("Content", "content to propose");
+    click("Review");
+    await screen.findByText(/Nothing is written to the vault/);
+    click("Propose");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/waits under Needs you/);
+  });
+});
+
+it("a protected vault offers Approve alone, for a record already approved elsewhere", async () => {
+  const pending = item({
+    state: "pending",
+    superseded_by: "00000000-0000-4000-8000-0000000000bb",
+    fields: { status: "approved", scope: "personal" },
+  });
+  const api = fakeApi({ memories: vi.fn(async () => listing([pending])) });
+  mount(api, true);
+  await screen.findByText(STATE_EXPLANATION.pending);
+  for (const name of ["Retire", "Correct", "Narrow scope", "Finish correction"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  click("Approve");
+  expect(screen.getByText(/^Nothing is written to the vault\./)).toBeTruthy();
+  click("Apply");
+  await waitFor(() =>
+    expect(api.patchMemory).toHaveBeenCalledWith(
+      W,
+      ID,
+      expect.objectContaining({ action: "approve", sha256: H1 }),
+    ),
+  );
+});
+
+it("a protected vault offers nothing for an approved inference, whose approval is written", async () => {
+  const inferred = item({
+    state: "pending",
+    fields: { status: "approved", kind: "inference" },
+  });
+  mount(fakeApi({ memories: vi.fn(async () => listing([inferred])) }), true);
+  await screen.findByText(STATE_EXPLANATION.pending);
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
 describe("MemoryPanel new memory", () => {
@@ -992,15 +1161,67 @@ it.each([false, true])(
     expect(firstRelease).toHaveBeenCalledTimes(1);
     expect(laterRelease).not.toHaveBeenCalled();
     expect(leases.tokens.size).toBe(1);
-    expect(done).not.toHaveBeenCalled();
+    // A finished patch is reported although its dialog was canceled; a refused one is not.
+    const reported = rejection ? 0 : 1;
+    expect(done).toHaveBeenCalledTimes(reported);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply" }).disabled).toBe(true);
     await act(async () => later.resolve(WRITTEN));
     expect(laterRelease).toHaveBeenCalledTimes(1);
     expect(leases.tokens.size).toBe(0);
-    expect(done).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(reported + 1);
     expect(held.api.patchMemory).toHaveBeenCalledTimes(2);
     expect(vi.mocked(held.api.patchMemory).mock.calls[0]).toEqual(
       vi.mocked(held.api.patchMemory).mock.calls[1],
     );
   },
 );
+
+it("says in words why a file is not a memory, never by its code", async () => {
+  const invalid = [{ ref: "memory/x.md", reason: "bad_id", text: "body", state: "invalid" }];
+  mount(
+    fakeApi({ memories: vi.fn(async () => listing([], { invalid } as Partial<MemoryListing>)) }),
+  );
+  expect(
+    await screen.findByText("Reason: Its id isn't valid or doesn't match the file name."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/bad_id/)).toBeNull();
+});
+
+describe("a memory's text", () => {
+  it.each([
+    "target_busy",
+    "parent_busy",
+    "stage_busy",
+    "publication_busy",
+    "read_only_target",
+    "path_too_long",
+    "overloaded",
+    "proposals_full",
+  ])("has its own sentence for a %s refusal", async (code) => {
+    const patchMemory = vi.fn(async () => {
+      throw new KnowledgeError(code);
+    });
+    mount(fakeApi({ patchMemory }));
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Approve");
+    await act(async () => click("Apply"));
+    expect(screen.getByRole("alert").textContent).toBe(MEMORY_COPY[code]);
+    expect(MEMORY_COPY[code]).toBeTruthy();
+  });
+
+  it("asks before Correct drops changed text", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    mount(fakeApi());
+    await screen.findByText(STATE_EXPLANATION.candidate);
+    click("Correct");
+    type("New content", "changed text");
+    click("Cancel");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes to this memory?");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    confirm.mockReturnValue(true);
+    click("Cancel");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    confirm.mockRestore();
+  });
+});

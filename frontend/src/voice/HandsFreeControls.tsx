@@ -35,8 +35,12 @@ const PHASE_KEY: Record<Exclude<HandsFreePhase, "off">, Parameters<typeof t>[0]>
 const NOTICE_KEY: Record<NoticeReason, Parameters<typeof t>[0]> = {
   dictation_unavailable: "handsfree.notice.dictation_unavailable",
   no_voice: "handsfree.notice.no_voice",
+  busy: "handsfree.notice.busy",
+  other_window: "handsfree.notice.other_window",
   nothing_heard: "handsfree.notice.nothing_heard",
+  capture_failed: "handsfree.notice.capture_failed",
   send_blocked: "handsfree.notice.send_blocked",
+  draft_kept: "handsfree.notice.draft_kept",
   turn_failed: "handsfree.notice.turn_failed",
   turn_stopped: "handsfree.notice.turn_stopped",
   speech_failed: "handsfree.notice.speech_failed",
@@ -51,17 +55,16 @@ const NOTE_KEY: Record<HandsFreeNote, Parameters<typeof t>[0]> = {
   no_voice_for: "handsfree.note.no_voice_for",
 };
 
-/** The OS steps for installing a voice (`ReadAloud.tsx`'s own `STEPS`, not exported: this is the
- * same three rows). Shown beside `no_voice` (Enter refused) and the `no_voice_for` note (an
- * answer's language had none installed). */
+/** The OS steps for installing a voice. Shown beside `no_voice` (Enter refused) and the
+ * `no_voice_for` note (an answer's language had none installed). */
 const STEPS_KEY: Record<PlatformKind, Parameters<typeof t>[0]> = {
   windows: "readaloud.how.windows",
   mac: "readaloud.how.mac",
   linux: "readaloud.how.linux",
 };
 
-/** The OS steps plus, on Windows with a `VoicePackContext` wired up, the same "Open Windows voice
- * settings" route `ReadAloud.tsx`'s own no-voice note offers. */
+/** The OS steps plus, on Windows with a `VoicePackContext` wired up, an "Open Windows voice
+ * settings" button. */
 function NoVoiceHelp({ pack }: { pack: VoicePackServices | null }): ReactElement {
   return (
     <>
@@ -130,8 +133,8 @@ export function HandsFreeToggle({
 }
 
 /** The tip's suffix after " — ". `pack` is this window's own read of the installed voice pack
- * (read-only, never starts it); `voiceboxStatus` is the user's own Voicebox app, named only once
- * a `VoiceMenu` open has checked it (never on its own). */
+ * (read-only, never starts it); `voiceboxStatus` is the user's own Voicebox app, named only while
+ * an open `VoiceMenu` has checked it (never on its own). */
 function tipSuffix(
   engine: SpeechEngine,
   pack: VoicePackStatus | null,
@@ -145,12 +148,10 @@ function tipSuffix(
     if (pack === null || packFilesInstalled(pack)) return "natural voice";
     return "system voice (natural voices aren't installed)";
   }
+  if (profile === null) return "system voice (no Voicebox voice is chosen)";
   if (voiceboxStatus === null) return "Voicebox app, if it's running";
   if (voiceboxStatus.state !== "ready") return "system voice (Voicebox isn't running)";
-  const named =
-    profile !== null
-      ? voiceboxStatus.profiles.find((candidate) => candidate.id === profile)
-      : undefined;
+  const named = voiceboxStatus.profiles.find((candidate) => candidate.id === profile);
   return named ? `Voicebox · ${named.name}` : "system voice (the chosen Voicebox voice is gone)";
 }
 
@@ -221,6 +222,8 @@ export function VoiceControl({
         onStatus={setVoiceboxStatus}
         onOpenChange={(open) => {
           if (open) loadPack();
+          // The app may start or stop after this, and only an open menu asks it again.
+          else setVoiceboxStatus(null);
         }}
         {...(packServices ? { openUrl: packServices.openUrl } : {})}
         {...(api !== undefined ? { api } : {})}
@@ -232,15 +235,14 @@ export function VoiceControl({
 export function HandsFreeNotice({ handsFree }: { handsFree: UseHandsFree }): ReactElement | null {
   const { noticeOpen } = handsFree.state;
   const confirmRef = useRef<HTMLButtonElement | null>(null);
-  // The notice is a step to take, not a quiet line: its confirm takes focus on open, as
-  // ReadAloud.tsx's own first-use notice does.
+  // The notice is a step to take, not a quiet line: its confirm takes focus on open.
   useEffect(() => {
     if (noticeOpen) confirmRef.current?.focus();
   }, [noticeOpen]);
   if (!noticeOpen) return null;
   const noticeId = "hands-free-notice-text";
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border, padding and legend this note does not want (ReadAloud.tsx's own notice makes the same choice).
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset brings a border, padding and legend this note does not want
     <div className="hands-free-notice" role="group" aria-labelledby={noticeId}>
       <span id={noticeId}>
         {t("readaloud.notice")} {t("handsfree.notice.mic")}
@@ -264,7 +266,7 @@ export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): Reac
   const { state } = handsFree;
   const pack = useContext(VoicePackContext);
   if (state.phase === "off") {
-    // Enter refused (dictation_unavailable, no_voice) or an exit mid-loop (every other
+    // Enter refused (dictation_unavailable, no_voice, busy, other_window) or an exit mid-loop (every other
     // reason) left nothing on screen — the toggle looked dead. Shown where the strip would be.
     if (state.notice === null) return null;
     return (
@@ -287,7 +289,9 @@ export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): Reac
     );
   }
   const preparingVoice = state.phase === "thinking" && handsFree.preparing === true;
-  let phaseKey = PHASE_KEY[state.phase];
+  // "Speak while VIKI writes" sounds before the turn ends.
+  const speaking = state.phase === "speaking" || handsFree.sounding === true;
+  let phaseKey = PHASE_KEY[speaking ? "speaking" : state.phase];
   if (preparingVoice) phaseKey = "handsfree.phase.preparing";
   else if (state.phase === "listening" && handsFree.transcribing === true) {
     phaseKey = "handsfree.phase.transcribing";
@@ -302,7 +306,7 @@ export function HandsFreeStrip({ handsFree }: { handsFree: UseHandsFree }): Reac
           {handsFree.note === "no_voice_for" ? <NoVoiceHelp pack={pack} /> : null}
         </>
       ) : null}
-      {state.phase === "speaking" || preparingVoice ? (
+      {speaking || preparingVoice ? (
         <button type="button" className="hands-free-interrupt" onClick={handsFree.interrupt}>
           {t("handsfree.hint.interrupt")}
         </button>

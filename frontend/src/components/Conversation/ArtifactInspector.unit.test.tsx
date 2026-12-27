@@ -70,14 +70,14 @@ test("path is hidden unless the backend marks it workspace_relative", () => {
   const artifactRow = row({
     artifactStart: {
       artifact_id: "art-2",
-      kind: "test",
-      operation: "test",
+      kind: "file",
+      operation: "read",
       path: "tests",
       path_state: "unknown",
     },
   });
   const artifact = artifactFromToolRow(artifactRow);
-  expect(artifact.kind).toBe("test");
+  expect(artifact.kind).toBe("file");
   expect(artifact.status).toBe("unknown");
   expect(artifact.path).toBeNull();
   render(<ArtifactInspector row={artifactRow} />);

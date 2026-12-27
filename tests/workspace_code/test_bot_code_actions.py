@@ -40,6 +40,7 @@ from viki_agent.code.code_review import CodeReview
 from viki_agent.code.integration_api import integration_routes
 from viki_agent.code.roots_api import MAX_ROOT_REQUESTS, root_routes
 from viki_agent.code.worktrees import WorktreeError
+from viki_agent.workspaces import root_key
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not available")
 HOOKS = ("pre-commit", "post-commit", "post-merge", "pre-push")
@@ -626,6 +627,30 @@ def test_the_routes_refuse_before_any_git_or_store_change(
     _refused(rig, crossed, 409, "workspace_changed")
     assert not _read_settings(runs)
     assert _saved(rig) == saved
+
+
+@needs_git
+def test_a_renamed_project_with_a_baseline_works_again_after_one_confirm(tmp_path: Path) -> None:
+    """The baseline names files by path, so the move asks for one confirmation, and settings
+    changed along with it are never taken over unseen."""
+    rig, _marker = _guarded(tmp_path)
+    saved = _saved(rig)
+    moved = rig.folder.with_name("renamed")
+    rig.folder.rename(moved)
+    workspace, created = rig.workspaces.register_existing(
+        str(uuid.uuid4()), str(moved), kind="code"
+    )
+    assert (workspace.workspace_id, created) == (rig.workspace_id, False)
+    rig.workspaces.inspect_policy(rig.workspace_id)
+    stored = rig.workspaces.get(rig.workspace_id, kind="code")
+    assert stored.identity.git_common_dir == root_key(moved / ".git")
+
+    changes = f"/api/v2/code/{rig.workspace_id}/changes"
+    with TestClient(_app(rig)) as client:
+        _refused(rig, client.get(changes, headers=AUTH), 409, "git_settings_changed")
+        confirmed = client.post(_settings_url(rig), content=_confirm_body(rig, saved), headers=JSON)
+        assert confirmed.status_code == 200, confirmed.text
+        assert client.get(changes, headers=AUTH).is_success
 
 
 @needs_git

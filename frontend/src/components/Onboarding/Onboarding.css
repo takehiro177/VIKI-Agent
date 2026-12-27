@@ -221,12 +221,6 @@
   border-color: var(--err);
 }
 
-.path-example {
-  margin: 0;
-  font-size: 12px;
-  color: var(--t3);
-}
-
 /* Scoped to this view's own field wrapper: other stylesheets define their own `.field-error`,
    and a bare global class name would let the two collide. */
 .path-form-field .field-error {
@@ -328,6 +322,10 @@
 @media not all and (min-width: 800px) {
   .onboarding-view {
     padding: 16px;
+  }
+
+  .page-back:has(+ .onboarding-view) {
+    padding-inline: 16px;
   }
 
   .path-form-field input,

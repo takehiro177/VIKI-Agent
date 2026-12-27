@@ -602,10 +602,9 @@ def test_a_superseded_search_stops_between_sessions(
     assert (result.scanned, result.total) == (1, 3)
 
     # And when the deadline falls due at the same boundary, `cancelled` still wins. It has to:
-    # only `cancelled` means "they are not waiting for this any more", and only that reason
-    # reaches the browser as `superseded`. A deadline here would hand the palette a partial
-    # result with stale hits to paint under a query that no longer exists.
-    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    # only `cancelled` means "they are not waiting for this any more". A deadline here would hand
+    # back a partial result with stale hits for a query that no longer exists.
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.07)
     flags = iter([False, True, True, True])
     both = reader.run_search(NEEDLE, cancelled=lambda: next(flags), clock=_ticking(0.02))
 
@@ -629,7 +628,7 @@ def test_search_budgets_yield_partial_with_the_stopping_reason(
     assert (whole.state, whole.reason) == ("ready", "")
     assert len(whole.hits) > 2 and (whole.scanned, whole.total) == (3, 3)
 
-    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.07)
     slow = reader.run_search(NEEDLE, clock=_ticking(0.02))
     assert (slow.state, slow.reason) == ("partial", "time_budget")
     assert (slow.scanned, slow.total) == (1, 3)
@@ -645,7 +644,7 @@ def test_search_budgets_yield_partial_with_the_stopping_reason(
     # the byte budget. It is the reason the user can act on — the byte budget would tell them
     # the vault is too big when in fact this search was simply slow.
     monkeypatch.setattr(catalog_module, "SEARCH_SCAN_BYTES", 1)
-    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.07)
     first = reader.run_search(NEEDLE, clock=_ticking(0.05))
     assert (first.state, first.reason) == ("partial", "time_budget")
     assert (first.scanned, first.hits) == (0, [])
@@ -677,7 +676,7 @@ def test_search_inherits_window_and_listing_partiality(
     assert (windowed.state, windowed.reason) == ("partial", "file_budget")
     assert (windowed.scanned, windowed.total) == (2, 2)
 
-    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.07)
     both = reader.run_search(NEEDLE, clock=_ticking(0.02))
     assert (both.state, both.reason) == ("partial", "time_budget")  # the stopper outranks the rest
     monkeypatch.undo()
@@ -805,7 +804,7 @@ def test_read_failed_is_the_last_reason_and_every_stronger_one_outranks_it(
     monkeypatch.setattr(catalog_module, "SEARCH_RESPONSE_BYTES", 256 * 1024)
 
     # And the budgets that stop the scan outright outrank it too.
-    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.05)
+    monkeypatch.setattr(catalog_module, "SEARCH_DEADLINE_S", 0.07)
     assert reader.run_search(NEEDLE, clock=_ticking(0.02)).reason == "time_budget"
 
 

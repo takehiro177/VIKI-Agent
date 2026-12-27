@@ -16,27 +16,25 @@ OS failure is `ArchiveError("git_failed")`, logged by subcommand and exception t
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import logging
 import os
 import re
-import sys
+import shutil
+import stat
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from viki_agent import osfs
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import GIT_TIMEOUT_S, CodeGit
+from viki_agent.code.code_git import GIT_TIMEOUT_S, CodeGit, chunks, hooks_off
 from viki_agent.code.git_guard import git_operation
 
 PREFIX = "refs/viki/archive/"
 FILES_TIMEOUT_S = 120.0  # `add -A` and `checkout-index -a`, which read or write every file
-# Passed before the subcommand of every Git call here, and in `worktree_probe`, that reads or
-# writes the work tree or its index: Git for Windows skips a path past MAX_PATH otherwise.
-LONG_PATHS: tuple[str, ...] = ("-c", "core.longpaths=true") if sys.platform == "win32" else ()
 
 _LOGGER = logging.getLogger(__name__)
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -107,67 +105,76 @@ def _old_value(oid: str) -> None:
         raise ValueError("not an object id")
 
 
-@contextmanager
-def _hooks_off() -> Iterator[tuple[str, ...]]:
-    """`-c core.hooksPath=<an empty private folder>`, so no repository hook runs. An `OSError`
-    making that folder (no usable temp folder, a full disk) is `ArchiveError("git_failed")`,
-    like every other failure here."""
-    try:
-        tmp = tempfile.TemporaryDirectory(prefix="viki-archive-", ignore_cleanup_errors=True)
-    except OSError:
-        raise ArchiveError("git_failed") from None
-    with tmp as folder:
-        yield ("-c", f"core.hooksPath={folder}")
-
-
 def _copy_index(source: Path, target: Path) -> str | None:
     """Copy the index file `source` to `target` with its mtime, and answer the sha256 of the
     bytes copied; None when there is no index. Git compares an entry's content, not only its
     stat data, while the entry is as new as the index file, so the copy keeps the original's
     mtime, read before the bytes and so no newer than they are."""
     try:
-        stat = source.stat()
+        info = source.stat()
         data = source.read_bytes()
     except FileNotFoundError:
         return None
     target.write_bytes(data)
-    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
     return hashlib.sha256(data).hexdigest()
 
 
-@git_operation
-def tracked_differences(git: CodeGit, tree: Path, expected: str) -> set[str]:
-    """Tracked files whose contents on disk differ from the expected Git tree.
+def _same_bytes(one: Path, other: Path) -> bool:
+    """Whether both are plain files holding the same bytes; False when either cannot be read."""
+    try:
+        paths = [osfs.long_path(path) for path in (one, other)]
+        if any(not stat.S_ISREG(os.lstat(path).st_mode) for path in paths):
+            return False
+        return filecmp.cmp(*paths, shallow=False)
+    except OSError:
+        return False
 
-    A writer can keep a file's size and modification time. Start with a fresh index so
-    Git has no cached file stats and must compare the contents, with the same line-ending
-    and attribute rules as the worktree. The worktree's own index stays untouched.
+
+@git_operation
+def tracked_differences(git: CodeGit, tree: Path, expected: str, code_root: Path) -> set[str]:
+    """Tracked files of `tree` that are not what a checkout of the Git tree `expected` writes.
+
+    A writer can keep a file's size and modification time, so a fresh index, which holds no
+    file stats, makes Git compare the contents. That alone also names a file nobody touched
+    whose bytes do not convert back to its blob (committed with CRLF before `.gitattributes`
+    said `text`, or raw under a filter), so each file it names is written out again and compared
+    byte for byte. A Bot copy's commands run without a filter that rewrites files on checkout,
+    which wrote the copy's files all the same: there `code_root`'s settings write them. The
+    worktree's own index stays untouched.
     """
     try:
         tmp = tempfile.TemporaryDirectory(prefix="viki-compare-", ignore_cleanup_errors=True)
     except OSError:
         raise ArchiveError("git_failed") from None
     with tmp as folder:
-        index = Path(folder) / "index"
-        config = (*LONG_PATHS, "-c", "core.ignoreStat=false")
-        _run(git, tree, "read-tree", expected, index=index, config=config)
+        private, written = Path(folder) / "index", Path(folder) / "files"
+        private.mkdir()  # `index=` points Git's hooks at the folder that holds the index
+        index = private / "index"
+        fresh = ("-c", "core.ignoreStat=false")
+        _run(git, tree, "read-tree", expected, index=index, config=fresh)
         raw = _run(
-            git,
-            tree,
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "--name-only",
-            "-z",
-            expected,
-            "--",
-            timeout=FILES_TIMEOUT_S,
-            index=index,
-            config=config,
-        )
-    return {path for path in raw.split("\0") if path}
+            git, tree, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+            "--ignore-submodules=all", "--raw", "--no-abbrev", "-z", expected, "--",
+            timeout=FILES_TIMEOUT_S, index=index, config=fresh,
+        )  # fmt: skip
+        fields = raw.split("\0")[:-1]
+        differing = set(fields[1::2])
+        # `:<mode> <mode> <blob> <blob> <status>`: only the same kind of file can be untouched.
+        same_kind = [
+            path
+            for entry, path in zip(fields[::2], fields[1::2], strict=True)
+            if entry[1:7] == entry[8:14]
+        ]
+        writer = code_root if git.unfiltered(tree)[1] else tree
+        for paths in chunks(same_kind):
+            _run(
+                git, writer, "checkout-index", f"--prefix={written.as_posix()}/", "--", *paths,
+                timeout=FILES_TIMEOUT_S, index=index,
+            )  # fmt: skip
+        same = {path for path in same_kind if _same_bytes(tree / path, written / path)}
+        shutil.rmtree(osfs.long_path(written), ignore_errors=True)  # past MAX_PATH too
+        return differing - same
 
 
 @git_operation
@@ -191,14 +198,14 @@ def snapshot(git: CodeGit, tree: Path) -> Snapshot:
         except OSError:
             raise ArchiveError("git_failed") from None
         if digest is None:
-            _run(git, tree, "read-tree", head, index=index, config=LONG_PATHS)
-        staged = _run(git, tree, "ls-files", "-z", "--stage", index=index, config=LONG_PATHS)
+            _run(git, tree, "read-tree", head, index=index)
+        staged = _run(git, tree, "ls-files", "-z", "--stage", index=index)
         if any(entry.startswith("160000 ") for entry in staged.split("\0")):
             raise ArchiveError("git_failed")
         index_tree = _oid(_run(git, tree, "write-tree", index=index))
-        _run(git, tree, "add", "-A", timeout=FILES_TIMEOUT_S, index=index, config=LONG_PATHS)
+        _run(git, tree, "add", "-A", timeout=FILES_TIMEOUT_S, index=index)
         files_tree = _oid(_run(git, tree, "write-tree", index=index))
-    if tracked_differences(git, tree, files_tree):
+    if tracked_differences(git, tree, files_tree, tree):
         raise ArchiveError("changed")
     return Snapshot(head, digest, index_tree, files_tree)
 
@@ -211,7 +218,7 @@ def save(
     moving the ref only from the value read here (zeros when it is absent). Answers the
     archive commit."""
     ref = PREFIX + worktree_id
-    with _hooks_off() as hooks:
+    with hooks_off(ArchiveError("git_failed")) as hooks:
         config = (*hooks, *_IDENTITY)
         index_commit = _oid(
             _run(
@@ -252,13 +259,25 @@ def save(
 
 
 @git_operation
+def matches(git: CodeGit, tree: Path, oid: str) -> bool:
+    """Whether `tree` still is what the archive `oid` was saved from: the same HEAD, staged
+    changes and files. `ArchiveError` when either cannot be read."""
+    saved = _run(
+        git, tree, "rev-parse", f"{oid}^1", f"{oid}^2^{{tree}}", f"{oid}^{{tree}}",
+        config=("--no-replace-objects",),
+    ).splitlines()  # fmt: skip
+    snap = snapshot(git, tree)
+    return saved == [snap.head, snap.index_tree, snap.tree]
+
+
+@git_operation
 def restore_files(git: CodeGit, tree: Path, oid: str) -> None:
     """Check the archive `oid` out into `tree`, a fresh `--no-checkout` worktree: the archive's
     tree into the index and onto disk, then the index commit's tree into the index, so the
     staged, unstaged and untracked changes come back as a checkout writes them. Every read is
     `--no-replace-objects`, so a replace ref cannot swap the archive commit's own content."""
-    with _hooks_off() as hooks:
-        config = ("--no-replace-objects", *hooks, *LONG_PATHS)
+    with hooks_off(ArchiveError("git_failed")) as hooks:
+        config = ("--no-replace-objects", *hooks)
         _run(git, tree, "read-tree", f"{oid}^{{tree}}", config=config)
         _run(git, tree, "checkout-index", "-a", config=config, timeout=FILES_TIMEOUT_S)
         _run(git, tree, "read-tree", f"{oid}^2^{{tree}}", config=config)
@@ -338,7 +357,7 @@ def list_archives(git: CodeGit, code_root: Path) -> list[Archive]:
 def drop(git: CodeGit, code_root: Path, ref: str, oid: str) -> None:
     """Delete the archive ref `ref` only while it names `oid`."""
     _old_value(oid)
-    with _hooks_off() as hooks:
+    with hooks_off(ArchiveError("git_failed")) as hooks:
         _run(git, code_root, "update-ref", "--no-deref", "-d", ref, oid, config=hooks)
 
 
@@ -378,7 +397,7 @@ def delete_branch(
         found = _run(git, code_root, "for-each-ref", "--format=%(refname)%00%(objectname)", base[0])
         if found != f"{base[0]}\0{base[1]}\n":
             return False  # the base moved since the proof: its commits may be the branch's alone
-    with _hooks_off() as hooks:
+    with hooks_off(ArchiveError("git_failed")) as hooks:
         _run(
             git,
             code_root,

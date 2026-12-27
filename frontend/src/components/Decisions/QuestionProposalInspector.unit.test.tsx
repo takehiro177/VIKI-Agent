@@ -7,6 +7,7 @@ import {
   type TrialRate,
 } from "../../clients/decisionLoop/types";
 import type { QuestionProposalItem } from "../../state/decisionsApi";
+import { UNANSWERED } from "./approvalExecutor";
 import { QuestionProposalInspector } from "./QuestionProposalInspector";
 
 afterEach(cleanup);
@@ -101,6 +102,16 @@ test("shows the tried count and agreement, with the few-decisions note below 20"
   await settled();
   expect(screen.getByText("Tried on 19 decisions · same answer on 10")).toBeTruthy();
   expect(screen.getByText("Few decisions so far; the numbers may move.")).toBeTruthy();
+});
+
+test("one tried decision reads in the singular", async () => {
+  setup(
+    proposalView({
+      tried: { decisions: 1, agree: 1, labels: 0, live: NO_TRIAL, trial: NO_TRIAL },
+    }),
+  );
+  await settled();
+  expect(screen.getByText("Tried on 1 decision · same answer on 1")).toBeTruthy();
 });
 
 test("drops the few-decisions note once 20 decisions have been tried", async () => {
@@ -258,6 +269,19 @@ test("Approve reports success and keeps the wording when the refresh fails", asy
   expect(screen.getByRole("status").textContent).toBe("Done. Couldn't refresh this view.");
   expect(screen.getByText("New wording")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+test("an action whose answer never came says so and reads the list and the proposal again", async () => {
+  const { actFn, proposalFn, onChanged } = setup(proposalView(), "w1");
+  actFn.mockRejectedValue(new DecisionLoopApiError("network", 0));
+  await settled();
+  proposalFn.mockResolvedValue(proposalView({ proposal: questionItem({ state: "approved" }) }));
+  fireEvent.click(button("Approve"));
+  await settled();
+  expect(screen.getByRole("status").textContent).toBe(UNANSWERED);
+  expect(onChanged).toHaveBeenCalledOnce();
+  expect(proposalFn).toHaveBeenCalledTimes(2);
+  expect(button("Approve").disabled).toBe(true);
 });
 
 test("a failed action shows a status message", async () => {

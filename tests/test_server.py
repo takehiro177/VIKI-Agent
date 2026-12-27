@@ -56,8 +56,9 @@ from viki_agent.events import (
 )
 from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION
 from viki_agent.session import SessionManager
+from viki_agent.session_temp import SessionTemp
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import StateError
+from viki_agent.storage import SessionStore, StateError
 from viki_agent.turn_input import TurnInput
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.workspaces import WorkspaceService
@@ -73,6 +74,7 @@ ORIGIN = "http://127.0.0.1:8765"
 # TestClient.websocket_connect ignores base_url (Host "testserver"); name the real host.
 WS_HEADERS = {"host": "127.0.0.1:8765", "origin": ORIGIN}
 BEARER = {"authorization": f"Bearer {TOKEN}"}
+HANG_GUARD_S = 30  # a guard on events that normally fire in milliseconds
 
 
 class EchoDriver:
@@ -243,6 +245,25 @@ def running(
     )
     with TestClient(app, base_url=BASE, raise_server_exceptions=raise_server_exceptions) as client:
         yield App(client, manager, vault, home, opened)
+
+
+def test_a_close_does_not_wait_for_an_earlier_launchs_temp_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, release, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def purge(_temp: SessionTemp) -> None:
+        entered.set()
+        release.wait(HANG_GUARD_S)
+        ended.set()
+
+    monkeypatch.setattr(SessionTemp, "purge_leftovers", purge)
+    try:
+        with running(tmp_path):
+            assert entered.wait(HANG_GUARD_S)
+        assert not ended.is_set()
+    finally:
+        release.set()
 
 
 async def _next_message(ws: WebSocketTestSession, timeout: float) -> Message:
@@ -637,6 +658,24 @@ def test_a_fork_reads_its_source_origin_off_the_loop(
         assert _receipt_v2(ws, command)["data"]["status"] == "applied"
         assert app.manager.get(fork_id) is not None
     assert on_loop == []
+
+
+def test_a_fork_refused_for_want_of_a_model_says_why_on_its_source(tmp_path: Path) -> None:
+    class OneChatCatalog(EmptyCatalog):
+        def exists(self, session_id: str) -> bool:
+            return session_id == NEW
+
+    catalog = OneChatCatalog(tmp_path / "home", tmp_path / "vault")
+    with running(tmp_path, catalog=catalog) as app, authed(app.client) as ws:
+        app.manager.app_state.set_defaults(Prefs(model="viki-llm/synthetic"))
+        _, source = _open_v2(ws)
+        fork_id = str(uuid.uuid4())
+        command = _mutate_v2(ws, source, "session.fork", fork_id=fork_id)
+        error = recv(ws)
+        assert (error["type"], error["session_id"]) == ("error", NEW)
+        assert error["data"]["message"] == storage.StateError("model_choice_required").message
+        assert _receipt_v2(ws, command)["data"]["status"] == "unknown"
+        assert app.manager.get(fork_id) is None
 
 
 def test_a_running_command_outlives_its_socket_disconnecting(tmp_path: Path) -> None:
@@ -1048,6 +1087,29 @@ def test_sessions_route_returns_the_listing_observation(tmp_path: Path) -> None:
             assert response.status_code == 200, listing.state
             assert response.json() == body
             assert response.content.isascii()  # the one encoder, on the observed body too
+
+
+def test_sessions_marks_the_chats_nobody_started_by_hand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = SessionRow(
+        session_id=str(uuid.uuid4()),
+        title="Morning brief",
+        first_prompt="Write the brief",
+        entrypoint="viki-agent",
+        modified="2026-10-17T03:21:04.512Z",
+        cli_version="2.1.281",
+        other=False,
+    )
+    own = replace(row, session_id=str(uuid.uuid4()))
+    listing = SessionsResult(sessions=[row, own], state="ready")
+    monkeypatch.setattr(
+        SessionStore, "automatic_sessions", lambda _self: frozenset({row.session_id})
+    )
+    catalog = ListingCatalog(tmp_path / "home", tmp_path / "vault", listing)
+    with running(tmp_path, catalog=catalog) as app:
+        body = app.client.get("/api/sessions", headers=BEARER).json()
+    assert [entry["automatic"] for entry in body["sessions"]] == [True, False]
 
 
 def test_search_refuses_an_overlong_query_before_reading(tmp_path: Path) -> None:
@@ -2074,3 +2136,32 @@ def test_rails_route_reports_the_actual_count_call_outcome(
             "sources": 0,
             "inbox": 0,
         }
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_search_uses_the_saved_chat_names_and_works_without_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    seen: list[object] = []
+
+    class NamedCatalog(EmptyCatalog):
+        def run_search(self, query: str, **kwargs: Any) -> SearchResult:
+            seen.append(kwargs["titles"])
+            return SearchResult(hits=[], state="ready")
+
+    catalog = NamedCatalog(tmp_path / "home", tmp_path / "vault")
+    with running(tmp_path, catalog=catalog) as app:
+        named = app.client.patch(
+            f"/api/v2/session-metadata/{NEW}",
+            headers={**BEARER, "origin": BASE},
+            json={"expected_revision": 0, "patch": {"title": "Quarterly budget"}},
+        )
+        assert named.status_code == 200, named.text
+        if not readable:
+
+            def broken(scope_: str) -> list[dict[str, Any]]:
+                raise StateError("corrupt")
+
+            monkeypatch.setattr(app.manager.app_state.store, "list_session_metadata", broken)
+        assert app.client.get("/api/search?q=budget", headers=BEARER).status_code == 200
+    assert seen == [{NEW: "Quarterly budget"} if readable else {}]

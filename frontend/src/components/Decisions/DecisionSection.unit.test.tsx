@@ -147,12 +147,14 @@ function fakeApi(
     const inbox: Inbox = { items };
     decisions.mockResolvedValueOnce(inbox);
   }
+  // A read past the given lists answers the last one again.
+  decisions.mockResolvedValue({ items: lists.at(-1) ?? [] });
   return { decisions } as unknown as DecisionsApi & { decisions: typeof decisions };
 }
 
 type Props = Parameters<typeof DecisionSection>[0];
 
-// The section now reads useDecisionQueue (approve/later/edit/reject all enqueue through it), so
+// The section now reads useDecisionQueue (approve and reject enqueue through it), so
 // every render and rerender needs the provider as an ancestor, not just the section itself.
 function withQueue(ui: ReactElement): ReactElement {
   return <DecisionQueueProvider>{ui}</DecisionQueueProvider>;
@@ -259,7 +261,7 @@ test.each(["history", "filtered", "removed"] as const)(
     const { props, rerender } = mount(api);
     await settled();
     if (destination === "filtered")
-      fireEvent.change(screen.getByLabelText("Status"), { target: { value: "open" } });
+      fireEvent.change(screen.getByLabelText("Status"), { target: { value: "Proposed" } });
     const row = document.querySelector<HTMLElement>('[data-id="focused"]') as HTMLElement;
     row.focus();
     rerender(withQueue(<DecisionSection {...props} refreshKey={1} />));
@@ -503,7 +505,7 @@ test("returned-proposal filter counts appear only once a filter is set", async (
   expect(screen.getByText("1 of 2 returned proposals match these filters.")).toBeTruthy();
 });
 
-test("status filters use readable labels, retain raw values and preserve missing selections", async () => {
+test("status filters key by their readable labels and preserve missing selections", async () => {
   const ref = "notes/<b>exact</b>.md";
   const api = fakeApi(
     [
@@ -520,12 +522,12 @@ test("status filters use readable labels, retain raw values and preserve missing
   expect(
     within(status).getByRole<HTMLOptionElement>("option", { name: "File matches the proposal" })
       .value,
-  ).toBe("applied");
+  ).toBe("File matches the proposal");
   expect(
     within(status).getByRole<HTMLOptionElement>("option", { name: "All statuses" }).value,
   ).toBe("");
   fireEvent.change(sources, { target: { value: ref } });
-  fireEvent.change(status, { target: { value: "applied" } });
+  fireEvent.change(status, { target: { value: "File matches the proposal" } });
   expect(screen.getByText("1 of 2 returned proposals match these filters.")).toBeTruthy();
   expect(document.querySelector("[data-approval-row]")).toBeNull();
   expect(
@@ -533,15 +535,15 @@ test("status filters use readable labels, retain raw values and preserve missing
   ).toBe("false");
   rerender(withQueue(<DecisionSection {...props} refreshKey={1} />));
   await settled();
-  expect(status.value).toBe("applied");
+  expect(status.value).toBe("File matches the proposal");
   expect(sources.value).toBe(ref);
   expect(
     within(status).getByRole<HTMLOptionElement>("option", {
       name: "File matches the proposal (not returned)",
     }).value,
-  ).toBe("applied");
+  ).toBe("File matches the proposal");
   expect(within(sources).getByRole("option", { name: `${ref} (not returned)` })).toBeTruthy();
-  expect(screen.getByText("0 of 1 returned proposals match these filters.")).toBeTruthy();
+  expect(screen.getByText("0 of 1 returned proposal matches these filters.")).toBeTruthy();
   expect(document.querySelector("b")).toBeNull();
 });
 
@@ -1123,4 +1125,136 @@ test("an open action proposal's Approve enqueues directly with the row", async (
     vi.useRealTimers();
   }
   expect(onAct).toHaveBeenCalledExactlyOnceWith(item, "approve", "");
+});
+
+test("the Proposed filter still shows its proposal after a wording proposal arrives", async () => {
+  const note = proposal({ id: "note" });
+  const { props, rerender } = mount(fakeApi([note], [note, question({ id: "wording" })]));
+  await settled();
+  const status = screen.getByLabelText<HTMLSelectElement>("Status");
+  fireEvent.change(status, { target: { value: "Proposed" } });
+  rerender(withQueue(<DecisionSection {...props} refreshKey={1} />));
+  await settled();
+  expect(document.querySelector('[data-id="note"]')).not.toBeNull();
+  expect(screen.queryByRole("option", { name: "Proposed (not returned)" })).toBeNull();
+});
+
+/** The section inside the panel, whose UndoBar and key handler it needs. */
+function mountPanel(api: DecisionsApi, onAct: NonNullable<Props["onAct"]>) {
+  render(
+    <DecisionInbox
+      items={[]}
+      sessionLabel={() => "Chat"}
+      workspaceName={null}
+      renderAnswer={() => null}
+      onOpenConversation={vi.fn()}
+      onClose={vi.fn()}
+    >
+      <DecisionSection
+        api={api}
+        refreshKey={0}
+        onInspect={vi.fn()}
+        activeWorkspaceId="w1"
+        onAct={onAct}
+      />
+    </DecisionInbox>,
+  );
+}
+
+const press = (name: string) => {
+  const button = screen.getByRole("button", { name });
+  button.focus();
+  fireEvent.click(button);
+};
+const pastUndo = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+const rowOf = (id: string) => document.querySelector(`[data-id="${id}"]`) as HTMLElement;
+
+test.each(["Approve", "Reject"])("%s by its button leaves focus on the row", async (name) => {
+  mountPanel(fakeApi([proposal({ id: "only" })]), async () => {});
+  await settled();
+  press(name);
+  const reason = screen.queryByLabelText("Reason (optional)");
+  if (reason) fireEvent.keyDown(reason, { key: "Enter" });
+  // A browser drops focus from a disabled control; jsdom does not, so it must be on the row.
+  expect(document.activeElement).toBe(rowOf("only"));
+});
+
+test("Undo puts focus back on its row", async () => {
+  mountPanel(fakeApi([proposal({ id: "first" }), proposal({ id: "only" })]), async () => {});
+  await settled();
+  fireEvent.click(within(rowOf("only")).getByRole("button", { name: "Approve" }));
+  press("Undo Approve · proposal only");
+  expect(document.activeElement).toBe(rowOf("only"));
+});
+
+test("an offer's Reject asks for no reason it could not send", async () => {
+  vi.useFakeTimers();
+  try {
+    const onAct = vi.fn(async () => {});
+    const offer = action({ id: "offer" });
+    mount(fakeApi([offer]), { onAct, activeWorkspaceId: "w1" });
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(screen.queryByLabelText("Reason (optional)")).toBeNull();
+    await pastUndo();
+    expect(onAct).toHaveBeenCalledExactlyOnceWith(offer, "reject", "");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["undone", "failed"] as const)(
+  "a typed reason is still there after the reject is %s",
+  async (end) => {
+    vi.useFakeTimers();
+    try {
+      mountPanel(fakeApi([proposal({ id: "p" })]), () => Promise.reject(new Error("offline")));
+      await settled();
+      press("Reject");
+      const reason = screen.getByLabelText<HTMLInputElement>("Reason (optional)");
+      fireEvent.change(reason, { target: { value: "a duplicate" } });
+      fireEvent.keyDown(reason, { key: "Enter" });
+      if (end === "undone") press("Undo Reject · proposal p");
+      else await pastUndo();
+      press("Reject");
+      expect(screen.getByLabelText<HTMLInputElement>("Reason (optional)").value).toBe(
+        "a duplicate",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("an approved row stays off until a list read after the send arrives", async () => {
+  vi.useFakeTimers();
+  try {
+    const item = proposal({ id: "p" });
+    let answer: (inbox: Inbox) => void = () => {};
+    const decisions = vi
+      .fn<DecisionsApi["decisions"]>()
+      .mockResolvedValueOnce({ items: [item] })
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+    mount({ decisions } as unknown as DecisionsApi, {
+      onAct: async () => {},
+      activeWorkspaceId: "w1",
+    });
+    await settled();
+    const approve = () => screen.getByRole<HTMLButtonElement>("button", { name: "Approve" });
+    fireEvent.click(approve());
+    await pastUndo();
+    expect(approve().disabled).toBe(true);
+    await act(async () => answer({ items: [{ ...item, state: "handed" }] }));
+    expect(approve().disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -41,14 +41,14 @@ export function BotIconDialog({
   const mounted = useRef(true);
   const busy = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const firstRadioRef = useRef<HTMLInputElement>(null);
+  const checkedRadioRef = useRef<HTMLInputElement>(null);
   const radioRefs = useRef<Array<HTMLInputElement | null>>([]);
   const headingId = useId();
 
   useModalFocus({
     active: true,
     dialogRef,
-    initialFocusRef: firstRadioRef,
+    initialFocusRef: checkedRadioRef,
     onDismiss: dismiss,
   });
 
@@ -143,7 +143,7 @@ export function BotIconDialog({
                 <input
                   ref={(element) => {
                     radioRefs.current[index] = element;
-                    if (index === 0) firstRadioRef.current = element;
+                    if (option === icon) checkedRadioRef.current = element;
                   }}
                   type="radio"
                   name={`bot-icon-${profileId}`}

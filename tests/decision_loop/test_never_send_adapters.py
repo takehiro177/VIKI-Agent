@@ -256,10 +256,9 @@ async def test_a_cycle_asks_nothing_for_cards_under_a_tag_rule_and_commits_them_
     cards = _cards()
     settings = DecisionSettings(enabled=True, never_send=("#unrelated",))
 
-    model, agenda, result = await _run(tmp_path, HERE, settings, *cards)
+    model, agenda, _ = await _run(tmp_path, HERE, settings, *cards)
 
     assert model.requests == []
-    assert result.asked == 0
     for card in cards:
         record = agenda.item(SCOPE, card.item_key)
         assert record is not None and record.level == "list"

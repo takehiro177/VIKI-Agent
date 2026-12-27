@@ -13,6 +13,8 @@ interface FileViewProps {
 
 interface Selection {
   path: string;
+  /** The text the lines were selected on. */
+  sha256: string | null;
   anchor: number;
   focus: number;
   start: number;
@@ -68,15 +70,17 @@ const CodeLine = memo(function CodeLine(props: {
 
 const copy = {
   newline: { lf: "LF", crlf: "CRLF", cr: "CR", mixed: "Mixed", none: "None" },
-  size: (n: number) => `${n} bytes`,
+  size: (n: number) => (n === 1 ? "1 byte" : `${n} bytes`),
   quote: "Quote in chat",
   notQuotable: "Only files in the active project can be quoted",
   noSelection: "Select the lines to quote first",
-  reasons: {
-    binary: "This file is binary, so it is not shown.",
-    unsupported_encoding: "This file's encoding is not supported, so it is not shown.",
-    too_large: "This file is over 1 MiB, so it is not shown.",
-  },
+};
+
+/** Why a file's text is not shown, here and beside the editor. */
+export const UNSHOWN_REASONS = {
+  binary: "This file is binary, so it is not shown.",
+  unsupported_encoding: "This file's encoding is not supported, so it is not shown.",
+  too_large: "This file is over 1 MiB, so it is not shown.",
 };
 
 function splitLines(text: string): SourceLine[] {
@@ -129,13 +133,16 @@ export function FileView({ file, canQuote, onQuote }: FileViewProps) {
     text: string;
     tokens: readonly CodeToken[];
   } | null>(null);
-  // A selection made in another file is stale: ignore it rather than clear it in an effect.
-  const selection = picked !== null && picked.path === file.path ? picked : null;
+  // A selection made on another file, or on this one before it changed, names other lines: ignore
+  // it rather than clear it in an effect.
+  const selection =
+    picked !== null && picked.path === file.path && picked.sha256 === file.sha256 ? picked : null;
 
   function pick(line: number, extend: boolean) {
     const anchor = extend && selection !== null ? selection.anchor : line;
     setPicked({
       path: file.path,
+      sha256: file.sha256,
       anchor,
       focus: line,
       start: Math.min(anchor, line),
@@ -202,7 +209,7 @@ export function FileView({ file, canQuote, onQuote }: FileViewProps) {
         <button
           type="button"
           aria-disabled={quoteHint !== null}
-          aria-describedby={quoteHint !== null ? "code-quote-hint" : undefined}
+          aria-describedby={quoteHint !== null ? `${uid}-quote-hint` : undefined}
           title={quoteHint ?? undefined}
           onClick={() => {
             if (quoteHint === null && selection !== null) {
@@ -213,14 +220,14 @@ export function FileView({ file, canQuote, onQuote }: FileViewProps) {
           {copy.quote}
         </button>
         {quoteHint !== null ? (
-          <span id="code-quote-hint" className="sr-only">
+          <span id={`${uid}-quote-hint`} className="sr-only">
             {quoteHint}
           </span>
         ) : null}
       </div>
       {lines === null ? (
         file.reason !== null ? (
-          <p className="code-reason">{copy.reasons[file.reason]}</p>
+          <p className="code-reason">{UNSHOWN_REASONS[file.reason]}</p>
         ) : null
       ) : (
         // One tab stop: the container takes focus and names the current row; rows are not focusable.

@@ -26,7 +26,7 @@ export type ApprovalPhase = "checking" | "idle" | "posting" | "recorded" | "ambi
 /** Why a definite refusal happened: the request was already over, nothing could be saved, or the
  * scope's own choice quota (no eviction) is full — a retry can never succeed for that
  * last one, unlike `save`, so the card must say so and stop offering a retry. */
-export type ApprovalRefusal = "over" | "save" | "capacity";
+export type ApprovalRefusal = "over" | "save" | "capacity" | "too_large";
 
 /** Exactly Cards.tsx's own `AnswerOutcome`. Written out here rather than imported so the store
  * stays independent of the component tree — the same boundary rule Cards.tsx follows when it
@@ -176,8 +176,7 @@ export function createApprovalStore(
     if (entry) {
       // A request answered elsewhere closes its card (and `forget`s it) while this page's own
       // POST is still in flight. Publishing the finished attempt then would put the entry back
-      // where nothing would remove it again, and a native request ID the CLI reuses would open
-      // its next card holding the previous choice.
+      // where nothing would remove it again.
       if (entries.get(entry.requestId) !== entry) return;
       const view: ApprovalView = {
         phase: entry.phase,
@@ -233,7 +232,7 @@ export function createApprovalStore(
       entry.choice = record.choice;
       publish(entry);
     } catch {
-      // The delivery state still renders; the choice line waits for a later read.
+      // The delivery state still renders, without the choice line.
     }
   }
 
@@ -345,7 +344,8 @@ export function createApprovalStore(
       refuse(entry, "over");
       return "rejected";
     }
-    refuse(entry, REQUEST_OVER.has(code) ? "over" : code === "capacity" ? "capacity" : "save");
+    if (REQUEST_OVER.has(code)) refuse(entry, "over");
+    else refuse(entry, code === "capacity" || code === "too_large" ? code : "save");
     return "rejected";
   }
 

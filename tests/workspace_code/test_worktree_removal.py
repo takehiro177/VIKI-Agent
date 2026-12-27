@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import sys
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -21,9 +22,11 @@ import pytest
 from tests.app.test_workspaces import COMMAND, make_junction, protected_at, service_at, store_at
 from tests.workspace_code.test_code_git import _commit, _git, _repo
 from tests.workspace_code.test_workspaces_code import trusted
+from tests.workspace_code.test_worktrees import deleted
 from viki_agent.code import worktree_probe, worktrees
-from viki_agent.code.code_files import CodeFiles
+from viki_agent.code.code_files import CodeError, CodeFiles
 from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_health import STATUS_TIMEOUT_S
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.worktrees import (
     Removal,
@@ -381,8 +384,8 @@ async def test_a_locked_worktree_is_kept_as_git_refused(
     removal = await rig.remove(worktree.worktree_id)
 
     assert (removal.outcome, removal.reason, removal.changes) == ("kept", "git_refused", None)
-    assert removal.worktree.state == "kept"
-    assert rig.state(worktree.worktree_id) == "kept"
+    assert removal.worktree.state == "ready"  # nothing was renamed: chats go on there
+    assert rig.state(worktree.worktree_id) == "ready"
     assert (Path(worktree.path) / "a.txt").exists()
     assert "worktree remove" in caplog.text
     for secret in (worktree.path, worktree.worktree_id, BRANCH, str(tmp_path)):
@@ -450,7 +453,7 @@ async def test_a_short_form_path_is_matched_to_the_listing_by_its_real_path(
 
 
 @needs_git
-async def test_a_path_that_cannot_be_resolved_counts_as_listed_in_a_removal(
+async def test_a_gone_folder_whose_path_cannot_be_resolved_keeps_its_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = _rig(tmp_path)
@@ -467,10 +470,11 @@ async def test_a_path_that_cannot_be_resolved_counts_as_listed_in_a_removal(
 
     removal = await rig.remove(worktree.worktree_id)
 
-    assert removal.outcome == "removed" and rig.state(worktree.worktree_id) == "removed"
-    assert calls == [("worktree", "list"), ("worktree", "remove")]
-    assert key not in rig.listed()
-    assert "path not resolved (OSError)" in caplog.text
+    assert (removal.outcome, removal.reason) == ("kept", "unknown_state")
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert calls == [("worktree", "list")]
+    assert key in rig.listed()
+    assert "failed (OSError)" in caplog.text
     for secret in (worktree.path, worktree.worktree_id, str(tmp_path)):
         assert secret not in caplog.text
 
@@ -500,9 +504,10 @@ async def test_a_pruned_worktree_without_a_folder_removes(
     [f"worktree C:/x\0HEAD {OID}\0frobnicate\0\0", RuntimeError("git worktree failed")],
     ids=["unknown-shape", "git-failed"],
 )
-async def test_an_unknown_listing_falls_back_to_git_remove(
+async def test_a_gone_folder_keeps_its_record_while_the_listing_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str | Exception
 ) -> None:
+    """Git's record may be all that names a detached commit, so an unread one is not dropped."""
     rig = _rig(tmp_path)
     worktree = await rig.create()
     shutil.rmtree(worktree.path)
@@ -521,9 +526,72 @@ async def test_an_unknown_listing_falls_back_to_git_remove(
     monkeypatch.setattr(rig.git, "git", listing)
     removal = await rig.remove(worktree.worktree_id)
 
-    assert removal.outcome == "removed" and rig.state(worktree.worktree_id) == "removed"
-    assert calls == [("worktree", "list"), ("worktree", "remove")]
-    assert root_key(worktree.path) not in rig.listed()
+    assert (removal.outcome, removal.reason) == ("kept", "unknown_state")
+    assert rig.state(worktree.worktree_id) == "ready"
+    assert calls == [("worktree", "list")]
+    monkeypatch.undo()
+    assert root_key(worktree.path) in rig.listed()
+
+
+@needs_git
+@pytest.mark.parametrize("held", [False, True], ids=["lone", "branch-holds-it"])
+async def test_a_gone_folder_keeps_its_record_while_only_that_names_a_detached_commit(
+    tmp_path: Path, held: bool
+) -> None:
+    """A folder moved by hand, or on a drive that is unplugged."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    _git(tree, "checkout", "-q", "--detach")
+    oid = _commit_here(tree, "work.txt", "an hour of work\n")
+    os.rename(tree, tree.with_name("moved-away"))
+    if held:
+        _git(rig.repo, "branch", "saved", oid)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    lost = _git(rig.repo, "fsck", "--unreachable", "--no-reflogs", "--no-progress")
+    assert oid not in lost
+    expected = ("removed", None) if held else ("kept", "unpushed")
+    assert (removal.outcome, removal.reason) == expected
+    assert rig.state(worktree.worktree_id) == ("removed" if held else "ready")
+
+
+@needs_git
+@pytest.mark.parametrize("folder", ["build", "build/lib/deeper"])
+async def test_a_repository_in_an_ignored_folder_keeps_the_worktree_and_is_named(
+    tmp_path: Path, folder: str
+) -> None:
+    rig = _rig(tmp_path)  # its `.gitignore` names `build/`
+    worktree = await rig.create()
+    nested = Path(worktree.path) / folder
+    nested.parent.mkdir(parents=True, exist_ok=True)
+    _repo(nested)
+    oid = _commit_here(nested, "work.txt", "a day of work\n")
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    _assert_kept(rig, worktree, removal, "embedded_repo")
+    assert removal.repository == folder
+    assert _git(nested, "rev-parse", "HEAD").strip() == oid
+
+
+@needs_git
+async def test_too_many_ignored_entries_to_look_at_keep_the_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    build = Path(worktree.path) / "build"
+    build.mkdir()
+    for name in ("one.o", "two.o"):
+        (build / name).write_text("object\n", encoding="utf-8")
+    monkeypatch.setattr(worktree_probe, "MAX_WALK_ENTRIES", 1)
+
+    _assert_kept(rig, worktree, await rig.remove(worktree.worktree_id), "unknown_state")
+
+    monkeypatch.setattr(worktree_probe, "MAX_WALK_ENTRIES", 2)
+    assert (await rig.remove(worktree.worktree_id)).outcome == "removed"
 
 
 @needs_git
@@ -554,8 +622,195 @@ async def test_an_unreadable_status_keeps_the_worktree_as_unknown(
     removal = await rig.remove(worktree.worktree_id)
 
     assert (removal.outcome, removal.reason, removal.changes) == ("kept", "unknown_state", None)
-    assert rig.state(worktree.worktree_id) == "kept"
+    assert rig.state(worktree.worktree_id) == "ready"  # nobody touched the tree: still in use
     assert Path(worktree.path).is_dir()
+
+
+@needs_git
+@pytest.mark.parametrize("why", ["submodule", "git-says-no"])
+async def test_a_tree_git_refuses_to_remove_stays_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    if why == "submodule":
+        admin = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
+        (admin / "modules").mkdir()  # what a checked-out submodule leaves there
+    else:
+        real = rig.git.git
+
+        def refusing(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None):
+            if ("worktree", "remove") in zip(args, args[1:], strict=False):
+                raise RuntimeError("git worktree remove failed")
+            return real(root, *args, timeout=timeout, index=index)
+
+        monkeypatch.setattr(rig.git, "git", refusing)
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert (removal.outcome, removal.reason) == ("kept", "git_refused")
+    assert removal.worktree.state == rig.state(worktree.worktree_id) == "ready"
+    assert (tree / "a.txt").is_file() and root_key(worktree.path) in rig.listed()
+
+
+def _point_elsewhere(tree: Path) -> None:
+    pointer = tree / ".git"
+    pointer.unlink()  # Git for Windows hides it, and a hidden file is not opened for writing
+    pointer.write_text("gitdir: elsewhere\n", encoding="utf-8")
+
+
+@needs_git
+async def test_a_tree_whose_git_file_points_elsewhere_is_kept_out_of_use(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    _point_elsewhere(Path(worktree.path))
+
+    removal = await rig.remove(worktree.worktree_id)
+
+    assert (removal.reason, rig.state(worktree.worktree_id)) == ("git_refused", "kept")
+
+
+@needs_git
+async def test_remove_gives_its_two_looks_as_long_as_the_health_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    asked: dict[str, float] = {}
+    real = rig.git.git
+
+    def spy(root: Path, *args: str, timeout: float = 5.0, index: Path | None = None) -> str:
+        for name, sign in (("status", "--ignored=matching"), ("ls-files", "--stage")):
+            if name in args and sign in args and index is None:
+                asked[name] = timeout
+        return real(root, *args, timeout=timeout, index=index)
+
+    monkeypatch.setattr(rig.git, "git", spy)
+    await rig.remove(worktree.worktree_id)
+
+    assert asked == {"status": STATUS_TIMEOUT_S, "ls-files": STATUS_TIMEOUT_S}
+
+
+@needs_git
+@pytest.mark.parametrize("before", ["ready", "kept"])
+async def test_a_refusal_before_the_rename_puts_the_row_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    """Such as a Bot copy's settings that Git does not read in time."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    rig.force(worktree.worktree_id, before)
+    real = rig.git.operation
+
+    def unreadable(root: Path, **kwargs: Any) -> Any:
+        if root == Path(worktree.path):
+            raise CodeError("git_unavailable")
+        return real(root, **kwargs)
+
+    monkeypatch.setattr(rig.git, "operation", unreadable)
+
+    assert await rig.refusal(worktree.worktree_id) == "git_unavailable"
+    assert rig.state(worktree.worktree_id) == before
+
+
+@needs_git
+async def test_a_removal_that_cannot_be_recorded_is_settled_by_the_next_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tree is already renamed aside: its row is never `ready` again with no folder."""
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    real = rig.store.update_worktree_state
+
+    def failing(worktree_id: str, expected: str, state: str, stamp: str) -> None:
+        if state == "removed":
+            raise StateError("unavailable")
+        real(worktree_id, expected, state, stamp)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.store, "update_worktree_state", failing)
+        assert await rig.refusal(worktree.worktree_id) == "unavailable"
+    assert rig.state(worktree.worktree_id) == "removing"
+
+    await rig.service.recover()
+
+    assert rig.state(worktree.worktree_id) == "removed"
+
+
+@needs_git
+async def test_remove_answers_before_the_folder_is_deleted_and_holds_the_id_until_then(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    trash = Path(worktree.path).with_name(f".trash-{worktree.worktree_id}")
+    release = threading.Event()
+    asked: list[Path] = []
+    real = worktrees._delete_trash
+
+    def held(folder: Path) -> bool:
+        asked.append(folder)
+        release.wait(HANG_GUARD_S)
+        return real(folder)
+
+    monkeypatch.setattr(worktrees, "_delete_trash", held)
+    try:
+        removal = await asyncio.wait_for(rig.remove(worktree.worktree_id), HANG_GUARD_S)
+
+        assert removal.outcome == rig.state(worktree.worktree_id) == "removed"
+        assert trash.is_dir()
+        await rig.service.sweep()  # its purge leaves the folder to the deletion under way
+        assert asked == [trash]
+        rig.store.update_worktree_state(worktree.worktree_id, "removed", "ready", now_iso())
+        assert await rig.refusal(worktree.worktree_id) == "worktree_busy"
+    finally:
+        release.set()
+        await deleted(rig.service)
+
+    assert not os.path.lexists(trash)
+    assert worktree.worktree_id not in rig.service._removing
+
+
+@needs_git
+def test_closing_the_app_does_not_wait_for_a_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(worktrees, "_delete_trash", lambda _folder: release.wait(HANG_GUARD_S))
+
+    async def remove() -> None:
+        rig = _rig(tmp_path)
+        worktree = await rig.create()
+        assert (await rig.remove(worktree.worktree_id)).outcome == "removed"
+
+    try:
+        asyncio.run(remove())  # its end joins every worker thread of the loop
+
+        (deletion,) = (t for t in threading.enumerate() if t.name == "viki-daemon")
+        assert deletion.daemon  # nor does the interpreter's exit wait for it
+    finally:
+        release.set()
+    deletion.join(HANG_GUARD_S)
+
+
+@needs_git
+async def test_a_deletion_cut_short_is_finished_by_the_next_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    with monkeypatch.context() as patch:
+        patch.setattr(worktrees, "_delete_trash", lambda _folder: False)
+        await rig.remove(worktree.worktree_id)
+        await deleted(rig.service)
+    trash = Path(worktree.path).with_name(f".trash-{worktree.worktree_id}")
+    assert trash.is_dir()
+
+    await rig.service.recover()
+    await rig.service.sweep()
+
+    assert not os.path.lexists(trash)
 
 
 @needs_git
@@ -757,6 +1012,33 @@ async def test_remove_preserves_a_tracked_edit_with_the_same_size_and_timestamp(
 
 
 @needs_git
+@pytest.mark.parametrize("note", [False, True])
+async def test_an_untouched_file_that_does_not_convert_back_neither_keeps_nor_changes_a_tree(
+    tmp_path: Path, note: bool
+) -> None:
+    """A file committed with CRLF before `.gitattributes` said `text`: Git calls the tree clean."""
+    rig = _rig(tmp_path)
+    (rig.repo / "win.sln").write_bytes(b"one\r\ntwo\r\n")
+    _commit(rig.repo, "crlf")
+    (rig.repo / ".gitattributes").write_text("*.sln text\n", encoding="utf-8")
+    _git(rig.repo, "add", ".gitattributes")
+    _git(rig.repo, "commit", "-q", "-m", "attributes")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    index = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip()) / "index"
+    later = index.stat().st_mtime_ns + 60 * 10**9
+    os.utime(index, ns=(later, later))  # as after a longer checkout: Git trusts its file stats
+    assert _git(tree, "status", "--porcelain") == ""
+
+    if note:
+        (tree / "note.md").write_text("work\n", encoding="utf-8")
+        assert (await rig.service.done(worktree.worktree_id)).action == "archive"
+    else:
+        removal = await rig.remove(worktree.worktree_id)
+        assert (removal.outcome, removal.reason) == ("removed", None)
+
+
+@needs_git
 async def test_a_sparse_checkout_is_still_removed(tmp_path: Path) -> None:
     """Skip-worktree entries whose files are not on disk are a sparse checkout, not hidden
     work."""
@@ -856,7 +1138,7 @@ async def test_an_operation_in_progress_keeps_the_worktree_as_in_progress(
 
 
 @needs_git
-async def test_remove_reads_git_facts_only_and_never_walks_the_tree(
+async def test_remove_measures_no_folder_and_asks_git_for_no_untracked_file_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rig = _rig(tmp_path)
@@ -900,7 +1182,7 @@ async def test_an_unreadable_hidden_work_read_keeps_the_worktree_as_unknown(
     removal = await rig.remove(worktree.worktree_id)
 
     assert (removal.outcome, removal.reason) == ("kept", "unknown_state")
-    assert Path(worktree.path).is_dir() and rig.state(worktree.worktree_id) == "kept"
+    assert Path(worktree.path).is_dir() and rig.state(worktree.worktree_id) == "ready"
 
 
 @needs_git
@@ -945,7 +1227,7 @@ async def test_recover_reconciles_each_crashed_row_and_deletes_nothing(tmp_path:
     assert rig.state(creating_locked.worktree_id) == "kept"
     assert rig.state("00000000-0000-4000-8000-000000000001") == "kept"
     assert rig.state("00000000-0000-4000-8000-000000000002") is None
-    assert rig.state(removing_listed.worktree_id) == "kept"
+    assert rig.state(removing_listed.worktree_id) == "ready"  # cut short before the rename
     assert rig.state(removing_gone.worktree_id) == "removed"
     assert rig.state("00000000-0000-4000-8000-000000000003") == "kept"
     assert rig.state(ready.worktree_id) == "ready"
@@ -954,6 +1236,111 @@ async def test_recover_reconciles_each_crashed_row_and_deletes_nothing(tmp_path:
     assert BRANCH not in _git(rig.repo, "branch")
     for name in ("c-listed", "c-locked", "r-listed", "r-gone", "ready"):
         assert name in _git(rig.repo, "branch", "--list", name)
+
+
+@needs_git
+@pytest.mark.parametrize("sign", ["points-elsewhere", "trash-beside"])
+async def test_recover_keeps_a_cut_short_removal_whose_tree_may_be_damaged(
+    tmp_path: Path, sign: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    rig.force(worktree.worktree_id, "removing")
+    if sign == "points-elsewhere":
+        _point_elsewhere(tree)
+    else:
+        tree.with_name(f".trash-{worktree.worktree_id}").mkdir()
+
+    await rig.service.recover()
+
+    assert rig.state(worktree.worktree_id) == "kept"
+
+
+def _half_made(rig: Rig, worktree: Worktree, reason: str) -> None:
+    """The tree as an add stopped in its checkout leaves it: files missing, no index, and Git's
+    lock with `reason` in its admin folder."""
+    tree = Path(worktree.path)
+    admin = Path(_git(tree, "rev-parse", "--absolute-git-dir").strip())
+    (admin / "locked").write_text(reason, encoding="utf-8")
+    (admin / "index").unlink()
+    (tree / "a.txt").unlink()
+
+
+@needs_git
+async def test_recover_undoes_a_create_cut_short_in_its_checkout(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    _half_made(rig, worktree, "initializing")
+    rig.force(worktree.worktree_id, "creating")
+
+    await rig.service.recover()
+
+    assert rig.state(worktree.worktree_id) is None
+    assert list(rig.area.iterdir()) == [] and root_key(worktree.path) not in rig.listed()
+    again = await rig.create()  # the same branch name is free
+    assert (Path(again.path) / "a.txt").is_file()
+
+
+@needs_git
+@pytest.mark.parametrize("whose", ["own-lock", "adopted"])
+async def test_recover_never_deletes_a_locked_tree_that_is_the_users(
+    tmp_path: Path, whose: str
+) -> None:
+    """A lock with another reason is the user's, and an adopted tree is the user's whatever its
+    lock says."""
+    rig = _rig(tmp_path)
+    if whose == "own-lock":
+        worktree = await rig.create()
+        rig.force(worktree.worktree_id, "creating")
+        worktree_id, tree = worktree.worktree_id, Path(worktree.path)
+        reason = "do not touch"
+    else:
+        worktree_id, tree = "00000000-0000-4000-8000-000000000009", tmp_path / "mine"
+        _git(rig.repo, "worktree", "add", "-q", "-b", "mine", str(tree))
+        stamp = now_iso()
+        rig.store.insert_worktree(
+            {
+                "worktree_id": worktree_id,
+                "workspace_id": rig.workspace_id,
+                "path": str(tree),
+                "branch": "mine",
+                "base_oid": OID,
+                "state": "creating",
+                "created_at": stamp,
+                "updated_at": stamp,
+            },
+            limit=32,
+            detail={
+                "name": "mine",
+                "origin": "adopted",
+                "owner_session": None,
+                "purpose": "",
+                "pinned": False,
+            },
+        )
+        reason = "initializing"
+    _git(rig.repo, "worktree", "lock", f"--reason={reason}", str(tree))
+    (tree / "work.txt").write_text("mine\n", encoding="utf-8")
+
+    await rig.service.recover()
+
+    assert rig.state(worktree_id) == "kept"
+    assert (tree / "work.txt").read_text(encoding="utf-8") == "mine\n"
+    assert reason in _git(rig.repo, "worktree", "list", "--porcelain")
+
+
+@needs_git
+async def test_recover_never_calls_a_create_ready_whose_folder_is_gone(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    worktree = await rig.create()
+    rig.force(worktree.worktree_id, "creating")
+    os.rename(worktree.path, Path(worktree.path).with_name(f".trash-{worktree.worktree_id}"))
+
+    await rig.service.recover()
+
+    assert rig.state(worktree.worktree_id) == "kept"
+    assert (await rig.remove(worktree.worktree_id)).outcome == "removed"
 
 
 @needs_windows_git
@@ -1000,7 +1387,7 @@ async def test_recover_continues_past_a_row_whose_path_cannot_be_resolved(
     await rig.service.recover()
 
     assert rig.state(first["worktree_id"]) == "removing"
-    assert rig.state(second["worktree_id"]) == "kept"
+    assert rig.state(second["worktree_id"]) == "ready"
     assert "recovery skipped a row (OSError)" in caplog.text
     for secret in (first["path"], first["worktree_id"], str(tmp_path)):
         assert secret not in caplog.text

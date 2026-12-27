@@ -1,16 +1,16 @@
 """Read-only, revision-free lookup of WebFetch/Grep/Glob tool_use rows from a transcript.
 
 Unlike `ArtifactDetails`, a lookup never claims a specific entry: a tool_use_id either turns up
-somewhere in the session's main chain or it does not, and the caller already knows which ids it
-is asking about (its own chat history). So there is no `source_revision` to check here, and no
-`changed` state."""
+somewhere in the session's main chain or in a subagent run it launched, or it does not, and the
+caller already knows which ids it is asking about (its own chat history). So there is no
+`source_revision` to check here, and no `changed` state."""
 
 from __future__ import annotations
 
 import sys
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from viki_agent.catalog import Catalog
 from viki_agent.conversations.artifacts import _posix_key, _workspace_path
 from viki_agent.conversations.conversation_search import SEARCH_DEADLINE_S, Budget
+from viki_agent.conversations.subagents_api import _entries, run_windows
 from viki_agent.drivers.claude.mapper import _cut
 
 # The tools a chip can show; everything else is a known id that is simply never answered.
@@ -123,8 +124,9 @@ class ToolSources:
         items: list[dict[str, Any]] = []
         root = self.catalog.root_for(session_id)
         budget = Budget(clock() + SEARCH_DEADLINE_S, is_cancelled, clock)
-        try:
-            for entry in chain.entries:
+
+        def scan(entries: Iterable[dict[str, Any]]) -> None:
+            for entry in entries:
                 budget.check()
                 if entry.get("type") != "assistant":
                     continue
@@ -147,9 +149,23 @@ class ToolSources:
                     item = _item(tool_use_id, name, block.get("input"), root)
                     if item is not None:
                         items.append(item)
+
+        cut = False
+        try:
+            scan(chain.entries)
+            # A fork shows its source's runs, and none of its own may exist yet.
+            for owner in dict.fromkeys((session_id, source)):
+                if wanted <= found or (main := self.catalog.transcript_path(owner)) is None:
+                    continue
+                for raw in run_windows(main, owner):
+                    budget.check()
+                    if any(tool_use_id.encode() in raw for tool_use_id in wanted - found):
+                        scan(_entries(raw))
         except TimeoutError:
-            return {**empty, "state": "error", "reason": "time_budget"}
-        ready = chain.status == "complete" or wanted <= found
+            if not items:
+                return {**empty, "state": "error", "reason": "time_budget"}
+            cut = True
+        ready = wanted <= found or (chain.status == "complete" and not cut)
         return {
             "items": items,
             "state": "ready" if ready else "partial",

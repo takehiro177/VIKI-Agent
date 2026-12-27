@@ -53,20 +53,15 @@
   /* The chat tabs' floor: a file tab's title keeps readable letters beside pin, menu and close. */
   min-width: min(150px, 100%);
 }
-/* Conversation.css lifts a header tab's selected and active look to 480px at (0,3,0), which beat
-   the (0,2,0) rule above: the open file's tab took 365px of the strip. These match it. The open
-   file's tab also keeps its own width up to that cap while the resting tabs shrink: at the 150px
-   floor, with pin, menu and close shown, its name read "in… .ts". */
+/* The open file's tab keeps its own width up to that cap while the resting tabs shrink: at the
+   150px floor, with pin, menu and close shown, its name read "in… .ts". */
 .session-tab[data-selected="true"]:has(.session-tab-stem) {
-  max-width: 260px;
   flex-shrink: 0;
 }
 .session-tab[data-active="true"]:has(.session-tab-stem) {
-  max-width: 260px;
   flex-shrink: 0;
 }
-/* The shown tab does not shrink. Spelled to tie with Conversation.css's (0,3,0) header rule, which
-   would lift it past 250px. */
+/* The shown chat tab does not shrink. */
 .session-tab[data-selected="true"]:not(:has(.session-tab-stem)) {
   flex: 0 0 auto;
   max-width: min(250px, 100%);

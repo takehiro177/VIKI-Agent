@@ -188,7 +188,6 @@
   overflow-wrap: anywhere;
 }
 
-.decision-row-item-id,
 .decision-row-source {
   font-size: 11px;
   color: var(--t3);

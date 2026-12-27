@@ -2,30 +2,21 @@
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import dataclass
 
 from viki_agent.code.code_files import CodeError, is_private
-from viki_agent.code.code_git import CodeGit
+from viki_agent.code.code_git import CodeGit, _unavailable
 
 MAX_QUERY_CHARS = 200
 MAX_HITS = 50
 MAX_INDEX_BYTES = 33_554_432
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class SearchResult:
     hits: tuple[str, ...]
     truncated: bool
-
-
-def _unavailable(subcommand: str, exc: Exception) -> CodeError:
-    # Only the subcommand and exception type: a message may hold a path or git stderr.
-    _LOGGER.warning("code: git %s failed (%s)", subcommand, type(exc).__name__)
-    return CodeError("git_unavailable")
 
 
 def search(git: CodeGit, workspace_id: str, query: str) -> SearchResult:
@@ -57,12 +48,16 @@ def search(git: CodeGit, workspace_id: str, query: str) -> SearchResult:
         if size > MAX_INDEX_BYTES:
             raise CodeError("too_large")
         try:
-            listing = git.git(root, "ls-files", "--cached", "-z")
+            listing = git.git(root, "ls-files", "--stage", "-z")
         except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)
             raise _unavailable("ls-files", exc) from None
 
+    # `<mode> <oid> <stage>\t<path>`: a file in conflict has an entry per stage, and a submodule,
+    # mode 160000, is a folder.
+    entries = (entry.partition("\t") for entry in listing.split("\0"))
+    paths = {path for fields, _, path in entries if not fields.startswith("160000 ")}
     ranked: list[tuple[int, int, str]] = []
-    for path in listing.split("\0"):
+    for path in paths:
         folded = path.casefold()
         if not path or not all(token in folded for token in tokens) or is_private(path.split("/")):
             continue

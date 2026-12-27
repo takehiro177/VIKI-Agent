@@ -19,7 +19,6 @@ text.
 from __future__ import annotations
 
 import asyncio
-import math
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
@@ -35,28 +34,17 @@ from viki_agent.conversations.inventory_api import (
     _canonical_uuid,
     _text,
 )
-from viki_agent.drivers.claude.context_report import CATEGORY_KINDS, MAX_COUNT, REPORT_PARTS
+from viki_agent.drivers.claude.context_report import (
+    CATEGORY_KINDS,
+    REPORT_PARTS,
+    _count,
+    _percentage,
+)
 
 MAX_CONTEXT_REQUESTS = 2
 MAX_CATEGORIES = 32
 MAX_MCP_SERVERS = 64
 MAX_ENTRIES = 256  # memory_files, skills.items and agents share this cap
-
-
-def _count(value: object) -> int | None:
-    """A whole number in 0..MAX_COUNT. A `bool` is an `int` subclass and is never one."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value if 0 <= value <= MAX_COUNT else None
-
-
-def _percentage(value: object) -> int | float | None:
-    """An int or a finite float in 0..100, else None. Never a `bool`."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value if 0 <= value <= 100 else None
 
 
 def _category_row(item: object) -> dict[str, object] | None:

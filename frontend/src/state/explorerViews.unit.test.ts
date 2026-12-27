@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { t } from "../i18n/t";
 import {
   defaultView,
   explorerChoice,
@@ -23,16 +22,9 @@ describe("explorerViews", () => {
     ]);
   });
 
-  it("gives each disabled view its reason and an enabled one none", () => {
-    const views = explorerViews(none);
-    expect(views.map((v) => v.reason)).toEqual([
-      t("explorer.reason.chat"),
-      t("explorer.reason.project"),
-      t("explorer.reason.vault"),
-      t("explorer.reason.bot"),
-    ]);
-    expect(views.every((v) => !v.enabled)).toBe(true);
-    expect(explorerViews(all).every((v) => v.enabled && v.reason === null)).toBe(true);
+  it("enables the views the chat has", () => {
+    expect(explorerViews(none).every((v) => !v.enabled)).toBe(true);
+    expect(explorerViews(all).every((v) => v.enabled)).toBe(true);
   });
 });
 

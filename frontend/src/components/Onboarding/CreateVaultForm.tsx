@@ -16,9 +16,15 @@ import {
 } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
-import { isComposingKeydown, PathForm } from "./PathForm";
+import { isComposingKeydown } from "../Composer/ime";
+import { PathForm } from "./PathForm";
 import { StarterChoice, type StarterTemplate } from "./StarterChoice";
-import { ambiguousFailure, fieldMessage, useSelectAfterVaultAction } from "./useVaultAction";
+import {
+  ambiguousFailure,
+  fieldMessage,
+  useEscapeBack,
+  useSelectAfterVaultAction,
+} from "./useVaultAction";
 
 /** `/` only when the parent is already POSIX-shaped (has `/`, no `\`); otherwise `\`, so a
  * Windows parent still joins as it always has. */
@@ -35,17 +41,30 @@ export interface CreateVaultFormProps {
   /** Switches the owning view to the Open form, prefilled with the destination this attempt was
    * aimed at (the `open_existing` hint). */
   onOpenExisting: (path: string) => void;
-  /** Called once with a successful create's answer, after the select starts; must not throw. */
-  onCreated?: (result: CreateVaultResult) => void;
+  /** Called once with a successful create's answer. Selecting the vault restarts the app, so the
+   * select waits for the returned promise, whether it is kept or not. */
+  onCreated?: (result: CreateVaultResult) => Promise<void> | void;
 }
 
 const SUGGESTION_DEBOUNCE_MS = 150;
+// Room for the team's thirty or so short requests, yet a stuck one must not keep the vault from
+// opening: "Add missing Bots" brings the rest.
+const TEAM_WAIT_MS = 20_000;
+
+/** Resolves once `work` has ended in any way, after `ms` at the latest. */
+function endedWithin(work: Promise<void>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const ended = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    work.then(ended, ended);
+  });
+}
 
 type Refusal =
   | { kind: "stalled_cancel"; workspaceId: string }
-  // Named for what the hint actually means (occupied, not stalled — see the render site below,
-  // which still owes this branch its own copy; `stalled_open` was the misreading that let the
-  // wrong sentence through in the first place).
   | { kind: "occupied_open"; path: string }
   | { kind: "field"; field: "name" | "folder"; message: string }
   | { kind: "form"; message: string; retryable: boolean };
@@ -61,7 +80,9 @@ function classify(error: ShellApiError, parent: string, folder: string): Refusal
   if (error.hint === "open_existing" && parent !== "" && folder !== "")
     return { kind: "occupied_open", path: `${parent}${joinSeparator(parent)}${folder}` };
   if (error.code === "invalid_name")
-    return { kind: "field", field: "name", message: fieldMessage(error) };
+    return error.extra.field === "folder"
+      ? { kind: "field", field: "folder", message: t("field.invalid_name.folder") }
+      : { kind: "field", field: "name", message: fieldMessage(error) };
   // 429 is the backend saying try again later; ambiguousFailure (status 0 apart from the
   // client's own invalid_input, any 5xx, or 408) is the client not knowing whether the write
   // landed at all — a dropped connection or a timed-out POST may have completed on the server.
@@ -70,8 +91,7 @@ function classify(error: ShellApiError, parent: string, folder: string): Refusal
   if (error.status === 429 || ambiguousFailure(error))
     return { kind: "form", message: fieldMessage(error), retryable: true };
   // case_collision, destination_not_empty (including a stand-down from open_existing above) and
-  // everything else path-shaped: the folder field is this form's closest analogue to the single
-  // "path" field the record describes for the Open form.
+  // everything else path-shaped belongs to the folder field.
   return { kind: "field", field: "folder", message: fieldMessage(error) };
 }
 
@@ -101,6 +121,8 @@ export function CreateVaultForm({
   // order the two settle in.
   const parentDirtyRef = useRef(false);
   const folderDirtyRef = useRef(false);
+  // The name the folder on screen was suggested for.
+  const suggestedForRef = useRef("");
   // The debounce only cancels a pending *timer*, never a request already sent, and a blur while
   // one is outstanding fires a second — so two suggestion requests can be in flight at once, for
   // two different names. This ticket lets only the answer to the newest request apply, whichever
@@ -110,6 +132,7 @@ export function CreateVaultForm({
   // right after the debounce already fired for the same name would otherwise double it.
   const lastRequestedNameRef = useRef<string | null>(null);
   const select = useSelectAfterVaultAction(api, store);
+  useEscapeBack(onBack, submitting || select.outcome?.kind === "pending");
 
   useEffect(
     () => () => {
@@ -129,6 +152,7 @@ export function CreateVaultForm({
         if (ticket !== suggestionTicketRef.current) return;
         if (!parentDirtyRef.current) setParent(suggestion.parent);
         if (!folderDirtyRef.current) setFolder(suggestion.folder);
+        suggestedForRef.current = forName;
       },
       () => {
         // A failed suggestion changes nothing: whatever the user typed, or left blank, stands.
@@ -151,10 +175,18 @@ export function CreateVaultForm({
     setSubmitting(true);
     setRefusal(null);
     setCancelError(null);
+    // A suggestion that lands from here on would change what Retry sends, and the server could no
+    // longer match it to this attempt.
+    clearTimeout(debounceRef.current);
+    suggestionTicketRef.current += 1;
+    lastRequestedNameRef.current = name;
+    // A folder suggested for an earlier name is not the user's choice: the server takes this name's.
+    const sentFolder = folderDirtyRef.current || suggestedForRef.current === name ? folder : "";
+    if (sentFolder !== folder) setFolder("");
     const input: CreateVaultInput = {
       name,
       ...(parent !== "" ? { parent } : {}),
-      ...(folder !== "" ? { folder } : {}),
+      ...(sentFolder !== "" ? { folder: sentFolder } : {}),
       portable_metadata: template === "viki" || portable,
       template,
     };
@@ -174,13 +206,19 @@ export function CreateVaultForm({
       const result = await api.createVault(commandId, input);
       setCreatedFiles(result.created_files);
       setWorkspaceId(result.workspace.workspace_id);
+      if (onCreated) await endedWithin((async () => onCreated(result))(), TEAM_WAIT_MS);
       select.run(result.workspace.workspace_id);
-      onCreated?.(result);
     } catch (error) {
       const shellError =
         error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
       lastAttemptRef.current = { commandId, input };
-      setRefusal(classify(shellError, parent, folder));
+      const refused = classify(shellError, parent, sentFolder);
+      setRefusal(refused);
+      if (refused.kind === "field" && sentFolder === "") {
+        // Nothing to replay, and the folder this message is about is the one the name stands for.
+        lastRequestedNameRef.current = null;
+        applySuggestion(name);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -195,7 +233,9 @@ export function CreateVaultForm({
     } catch (error) {
       const shellError =
         error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
-      setCancelError(fieldMessage(shellError));
+      // Already cancelled, by a press whose answer was lost or in another window.
+      if (shellError.code === "unknown_workspace") setRefusal(null);
+      else setCancelError(fieldMessage(shellError));
     } finally {
       setSubmitting(false);
     }
@@ -225,7 +265,11 @@ export function CreateVaultForm({
         ) : null}
         {select.outcome === null || select.outcome.kind === "pending" ? (
           <p role="status" aria-live="polite">
-            {t("onboarding.select.selecting")}
+            {t(
+              select.outcome === null && template === "viki"
+                ? "onboarding.create.making_team"
+                : "onboarding.select.selecting",
+            )}
           </p>
         ) : select.outcome.kind === "done" ? (
           <div role="status" aria-live="polite">
@@ -303,7 +347,7 @@ export function CreateVaultForm({
           onChange={(event) => onNameChange(event.target.value)}
           onBlur={onNameBlur}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || isComposingKeydown(event)) return;
+            if (event.key !== "Enter" || isComposingKeydown(event.nativeEvent)) return;
             event.preventDefault();
             void submit();
           }}

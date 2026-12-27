@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -14,9 +15,14 @@ from tests.messaging.test_mattermost_bot import HANG_GUARD_S, Driver, Rig, take
 from tests.messaging.test_remote_conversation import Channel, Conversation
 from viki_agent.conversations import approval_runtime
 from viki_agent.drivers.base import PermissionAnswer
-from viki_agent.events import PermissionRequested, QuestionAsked, RequestCancelled
+from viki_agent.events import PermissionRequested, QuestionAsked, RequestCancelled, TurnStarted
 from viki_agent.messaging.mattermost_bot import _STOP_LINES
-from viki_agent.messaging.mattermost_format import chat_text, literal_text
+from viki_agent.messaging.mattermost_format import (
+    MAX_FINAL_POSTS,
+    MAX_POST_BYTES,
+    chat_text,
+    literal_text,
+)
 
 
 class DisplayChannel(Channel):
@@ -103,9 +109,9 @@ async def test_expanded_bundle_is_admitted_atomically(
     channel.pause_at = 1
     assert display.bot._enqueue(literal_text("occupied"), "")
     await take(channel.sent)
-    for _ in range(27):
+    for _ in range(59):
         assert display.bot._enqueue(literal_text("queued"), "")
-    assert display.bot._output_count == 28
+    assert display.bot._output_count == 60
     queued: list[str] = []
     original = display.bot._output.put_nowait
 
@@ -258,3 +264,21 @@ async def test_conversation_change_drops_old_continuation_parts(display: Convers
     channel.release.set()
     assert "Stop requested" in (await take(channel.sent))[0]
     assert channel.sent.empty() and display.bot._armed
+
+
+async def test_two_long_replies_in_a_row_wait_for_their_turn(display: Conversation) -> None:
+    _, driver = await display.chat()
+    channel = display.channel
+    assert isinstance(channel, DisplayChannel)
+    channel.pause_at = 1
+    reply = "x" * (MAX_FINAL_POSTS * MAX_POST_BYTES)
+    driver.finish(reply)
+    await take(channel.sent)
+    driver.busy = True
+    driver.emit(TurnStarted(turn_id=str(uuid.uuid4())))  # Claude starts a turn by itself.
+    driver.finish(reply)
+    assert display.bot._armed and display.bot._output_count == 56
+    channel.release.set()
+    for _ in range(55):
+        await take(channel.sent)
+    assert display.bot._armed

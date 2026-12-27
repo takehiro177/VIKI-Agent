@@ -3,17 +3,16 @@
  * once the pack is installed: an offer to add Kokoro-82M when it's missing, the
  * speed measured on this PC per model, two misconfiguration warnings — each with its own fix action
  * unless the add offer above already shows it — and the hands-free replies that recently fell back
- * to the system voice. `usePackStatus` is the shared poll: it is exported so the picker can read
- * the same status instead of polling twice. English literals only, same as
- * `VoiceEngineField`.
+ * to the system voice. A download's progress shows on the engine card, which reads the same status
+ * (`packStatus.ts`). English literals only, same as `VoiceEngineField`.
  */
 
-import { type ReactElement, useCallback, useEffect, useState } from "react";
-import { visibleInterval } from "../../state/visibility";
+import type { ReactElement } from "react";
 import {
   effectiveVoice,
   KOKORO_LANGUAGES,
   modelOf,
+  parsePackVoices,
   SLOW_FACTOR,
   SYSTEM_VOICE,
 } from "../../voice/packVoices";
@@ -22,91 +21,17 @@ import {
   PACK_LANGUAGES,
   type PackAction,
   packFilesInstalled,
-  VoicePackError,
-  type VoicePackServices,
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
 import { actionErrorSentence } from "./VoiceEngineField";
 import "./PackVoiceNotes.css";
 
-const POLL_MS = 5_000;
-const INSTALLING_POLL_MS = 1_000;
-
-export interface UsePackStatus {
-  status: VoicePackStatus | null;
-  actionError: string | null;
-  act: (action: PackAction) => void;
-}
-
-/** Reads the pack's status once on mount, then keeps polling: every 5 s normally, every 1 s while
- * `state` is "installing" so a download's progress keeps up. `act` never trusts its own answer —
- * it always re-reads status afterward, success or not. Any failed read, from the poll or after an
- * act, leaves the last known status as it was. */
-export function usePackStatus(services: VoicePackServices | null): UsePackStatus {
-  const [status, setStatus] = useState<VoicePackStatus | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!services) return;
-    let live = true;
-    services.api.status().then(
-      (next) => {
-        if (live) setStatus(next);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [services]);
-
-  const installing = status?.state === "installing";
-  useEffect(() => {
-    if (!services) return;
-    let live = true;
-    const cancel = visibleInterval(
-      () => {
-        services.api.status().then(
-          (next) => {
-            if (live) setStatus(next);
-          },
-          () => {},
-        );
-      },
-      installing ? INSTALLING_POLL_MS : POLL_MS,
-    );
-    return () => {
-      live = false;
-      cancel();
-    };
-  }, [services, installing]);
-
-  const act = useCallback(
-    (action: PackAction) => {
-      if (!services) return;
-      setActionError(null);
-      services.api
-        .act(action)
-        .catch((error: unknown) => {
-          setActionError(error instanceof VoicePackError ? error.code : "unavailable");
-        })
-        .then(() => services.api.status())
-        .then(
-          (next) => setStatus(next),
-          () => {},
-        );
-    },
-    [services],
-  );
-
-  return { status, act, actionError };
-}
-
 export interface PackVoiceNotesProps {
   status: VoicePackStatus | null;
   actionError?: string | null;
   map: Readonly<Record<string, string>>;
-  onChange: (next: string | null) => void;
+  /** Takes a function from the newest map (queued saves included) to the JSON to save. */
+  onChange: (update: (current: unknown) => string | null) => void;
   act: (action: PackAction) => void;
 }
 
@@ -120,11 +45,12 @@ export function languageName(lang: string): string {
   return LANGUAGE_NAMES.of(lang) ?? lang;
 }
 
-/** "about <n>" for a speech-time-over-audio-time factor: below 1 inverts it ("40" for 0.025,
- * i.e. 40 times faster), at or above 1 keeps it as the slowdown itself ("4.1" for 4.1). */
-function timesText(factor: number): string {
-  const times = factor < 1 ? Math.round(1 / factor) : factor;
-  return Number.isInteger(times) ? String(times) : times.toFixed(1);
+/** A speech-time-over-audio-time factor in words: "40 times faster than speech" for 0.025,
+ * "4.1 times slower than speech" for 4.1, "as fast as speech" around 1. */
+function paceText(factor: number, than: string): string {
+  const times = factor < 1 ? Math.round(1 / factor) : Number(factor.toFixed(1));
+  if (times === 1) return `as fast as ${than}`;
+  return `${times} times ${factor < 1 ? "faster" : "slower"} than ${than}`;
 }
 
 /** The languages `map` currently reads through `model`, defaults included — `effectiveVoice` per
@@ -198,11 +124,8 @@ export function PackVoiceNotes({
     if (warnedModels.has(model)) return [];
     const factor = status.speed[model];
     if (factor === null) return [];
-    const word = factor < 1 ? "faster" : "slower";
     return [
-      <p key={model}>
-        {`${MODEL_NAME[model]}: about ${timesText(factor)} times ${word} than speech on this PC.`}
-      </p>,
+      <p key={model}>{`${MODEL_NAME[model]}: about ${paceText(factor, "speech")} on this PC.`}</p>,
     ];
   });
   // "Not measured yet" means neither model has a figure at all — not just that `speedLines` is
@@ -229,19 +152,20 @@ export function PackVoiceNotes({
       langs.length === PACK_LANGUAGES.length
         ? "every reply waits for it"
         : `replies in ${LANGUAGE_LIST.format(langs.map(languageName))} wait for it`;
-    const sentence = `${MODEL_NAME[model]} makes speech about ${timesText(factor)} times slower than it plays on this PC, so ${waitClause}${englishAffected ? ", and hands-free answers come from the system voice" : ""}.`;
+    const sentence = `${MODEL_NAME[model]} makes speech about ${paceText(factor, "it plays")} on this PC, so ${waitClause}${englishAffected ? ", and hands-free answers come from the system voice" : ""}.`;
     const kokoroLangs = langs.filter((lang) => KOKORO_LANGUAGES.includes(lang));
 
     // "Use the fast voice" drops those picks when Kokoro is installed and covers some affected
     // language. When Kokoro is missing, the add offer above handles installation.
-    // For languages Kokoro cannot read, offer the system voice instead.
+    // For languages Kokoro cannot read, or when Kokoro itself is the slow one, offer the system
+    // voice instead.
     let action: ReactElement | null;
-    if (kokoroLangs.length === 0) {
+    if (model === "kokoro" || kokoroLangs.length === 0) {
       action = (
         <button
           type="button"
           className="btn alt sm"
-          onClick={() => onChange(withSystemVoice(map, langs))}
+          onClick={() => onChange((current) => withSystemVoice(parsePackVoices(current), langs))}
         >
           Use the system voice for them
         </button>
@@ -251,7 +175,7 @@ export function PackVoiceNotes({
         <button
           type="button"
           className="btn alt sm"
-          onClick={() => onChange(withoutPicks(map, kokoroLangs))}
+          onClick={() => onChange((current) => withoutPicks(parsePackVoices(current), kokoroLangs))}
         >
           Use the fast voice
         </button>
@@ -271,17 +195,16 @@ export function PackVoiceNotes({
   const fallbackReason = (code: string): string => {
     if (code === "voicebox_timeout")
       return "The natural voice took too long to start, so the system voice read it.";
-    return code.startsWith("voicebox_")
-      ? voiceboxProblem(code, "", "pack")
-      : "The natural voice didn't play.";
+    return code.startsWith("voicebox_") ? voiceboxProblem(code) : "The natural voice didn't play.";
   };
   const fallbackBlock = status.fallbacks.length > 0 && (
     <>
       <p>Recent hands-free answers the system voice read:</p>
       <ul className="pack-voice-fallbacks">
-        {status.fallbacks.map((fallback) => (
-          <li key={fallback.at}>
-            {`${new Date(fallback.at).toLocaleTimeString()} · ${fallbackReason(fallback.code)}`}
+        {status.fallbacks.map((fallback, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two in one second share a time.
+          <li key={`${fallback.at}:${index}`}>
+            {`${new Date(fallback.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })} · ${fallbackReason(fallback.code)}`}
           </li>
         ))}
       </ul>

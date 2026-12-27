@@ -1,5 +1,5 @@
 import { boundedJson } from "../boundedResponse";
-import { RootsApiError, type WorktreeJson } from "./rootsApi";
+import { parseWorktree, RootsApiError, type WorktreeJson } from "./rootsApi";
 
 // The wire format is the server's outside-worktree routes
 // (`/api/v2/code/{id}/outside-worktrees[/remove|/adopt]`, `/api/v2/worktrees/{id}/move`).
@@ -193,33 +193,6 @@ function parseRow(value: unknown): OutsideRowJson {
         ? (row.pr_number as number)
         : null,
     prOpen: row.pr_open === true,
-  };
-}
-
-function parseWorktree(value: unknown): WorktreeJson {
-  const row = record(value);
-  if (
-    !row ||
-    !uuid(row.worktree_id) ||
-    !uuid(row.workspace_id) ||
-    !str(row.branch) ||
-    !str(row.base_oid) ||
-    !OID.test(row.base_oid) ||
-    !str(row.path) ||
-    !oneOf(["creating", "ready", "removing", "removed", "kept"] as const, row.state) ||
-    !str(row.created_at) ||
-    !str(row.updated_at)
-  )
-    throw unavailable();
-  return {
-    worktree_id: row.worktree_id,
-    workspace_id: row.workspace_id,
-    branch: row.branch,
-    base_oid: row.base_oid,
-    path: row.path,
-    state: row.state,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
   };
 }
 

@@ -2,7 +2,9 @@
  * One routine: its state actions, the live run (when there is one), the rehearsal and the run
  * history. State actions send `state_revision`, runs send `current_revision`. A command id is kept
  * per (action, routine, revision): reused after a failure so a retry is the same command, dropped
- * after success. Every server string is a text node.
+ * after success. A refusal because the routine changed elsewhere, or an answer that never came,
+ * reads it again and sends nothing.
+ * Every server string is a text node.
  */
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import {
@@ -11,6 +13,7 @@ import {
   type RoutineStateAction,
   type RoutinesApi,
   RoutinesApiError,
+  unheard,
 } from "../../clients/automation/routinesApi";
 import { en, type Key } from "../../i18n";
 import { t, tf } from "../../i18n/t";
@@ -51,12 +54,17 @@ const ACTIONS: Record<RoutineDetailData["state"], Action[]> = {
   archived: [],
 };
 
+/** Refusals that mean this page shows an older state of the routine. */
+const CHANGED = new Set(["conflict", "invalid_transition", "not_found"]);
+
 type Failure = { blockers: string[] } | { text: string };
 
 function failure(error: unknown): Failure {
+  if (unheard(error)) return { text: t("projects.table.no_answer") };
   if (error instanceof RoutinesApiError) {
     if (error.status === 422 && error.blockers.length > 0)
       return { blockers: error.blockers.map(reasonText) };
+    if (error.code === "conflict") return { text: t("routines.error.changed") };
     const key = `routines.error.${error.code}`;
     if (Object.hasOwn(en, key)) return { text: t(key as Key) };
   }
@@ -112,15 +120,26 @@ export function RoutineDetail({
     setAccepted(false);
     setFailed(null);
     try {
-      if (action === "test" || action === "run_now")
-        await api.run(current.routine_id, id, revision);
-      else await api.setState(current.routine_id, action as RoutineStateAction, id, revision);
+      if (action === "test" || action === "run_now") {
+        const started = await api.run(current.routine_id, id, revision);
+        if (started.ended) {
+          // The answer to an earlier press was lost and its run is over: this press asks for a new
+          // one, under an id of its own.
+          id = crypto.randomUUID();
+          commandIds.current.set(key, id);
+          await api.run(current.routine_id, id, revision);
+        }
+      } else await api.setState(current.routine_id, action as RoutineStateAction, id, revision);
       commandIds.current.delete(key);
       setAccepted(true);
       onChanged();
       setReload((n) => n + 1);
     } catch (error) {
       setFailed(failure(error));
+      if (unheard(error) || (error instanceof RoutinesApiError && CHANGED.has(error.code))) {
+        onChanged();
+        setReload((n) => n + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -227,6 +246,7 @@ export function RoutineDetail({
       {attention?.kind === "expired" ? <p>{t("routines.attention.expired")}</p> : null}
       <RoutinePreview
         preview={detail}
+        routineState={detail.state}
         kind={detail.document.schedule.kind}
         scheduleZone={detail.document.schedule.timezone}
         cardSeat={cardSeat(detail.document)}

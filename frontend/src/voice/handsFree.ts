@@ -25,8 +25,12 @@ export type HandsFreePhase =
 export type HandsFreeNotice =
   | "dictation_unavailable"
   | "no_voice"
+  | "busy"
+  | "other_window"
   | "nothing_heard"
+  | "capture_failed"
   | "send_blocked"
+  | "draft_kept"
   | "turn_failed"
   | "turn_stopped"
   | "speech_failed"
@@ -50,12 +54,18 @@ export interface HandsFreeState {
 
 export type HandsFreeEvent =
   | { type: "enter"; dictationReady: boolean; localVoice: boolean; noticeSeen: boolean }
+  /** Enter could not start for a reason outside dictation and voices. */
+  | { type: "refused"; notice: "busy" | "other_window" }
   | { type: "noticeConfirmed" }
   | { type: "noticeCancelled" }
   | { type: "captureDone" }
   | { type: "captureEmpty" }
+  /** The capture never opened, or a fault ended it before any words: the dictation strip says
+   * which. */
+  | { type: "captureFailed" }
   | { type: "sendAccepted" }
-  | { type: "sendRefused" }
+  /** `draft`: the box held other text than the words heard. */
+  | { type: "sendRefused"; draft?: true }
   | { type: "card"; open: boolean }
   | { type: "turnFinished"; turnId: string; outcome: TurnOutcome }
   | { type: "speechEnded"; turnId: string }
@@ -70,7 +80,14 @@ export type HandsFreeEvent =
 export type HandsFreeComposerEvent = Extract<
   HandsFreeEvent,
   {
-    type: "captureDone" | "captureEmpty" | "sendAccepted" | "sendRefused" | "micPressed" | "exit";
+    type:
+      | "captureDone"
+      | "captureEmpty"
+      | "captureFailed"
+      | "sendAccepted"
+      | "sendRefused"
+      | "micPressed"
+      | "exit";
   }
 >;
 
@@ -147,6 +164,8 @@ export function handsFreeReducer(state: HandsFreeState, event: HandsFreeEvent): 
             return { phase: "off", noticeOpen: true, notice: null, turnId: null };
           }
           return { phase: "listening", noticeOpen: false, notice: null, turnId: null };
+        case "refused":
+          return { phase: "off", noticeOpen: false, notice: event.notice, turnId: null };
         case "noticeConfirmed":
           return state.noticeOpen
             ? { phase: "listening", noticeOpen: false, notice: null, turnId: null }
@@ -166,6 +185,8 @@ export function handsFreeReducer(state: HandsFreeState, event: HandsFreeEvent): 
           return { phase: "sending", noticeOpen: false, notice: null, turnId: null };
         case "captureEmpty":
           return { phase: "off", noticeOpen: false, notice: "nothing_heard", turnId: null };
+        case "captureFailed":
+          return { phase: "off", noticeOpen: false, notice: "capture_failed", turnId: null };
         default:
           return state;
       }
@@ -174,7 +195,12 @@ export function handsFreeReducer(state: HandsFreeState, event: HandsFreeEvent): 
         case "sendAccepted":
           return { phase: "thinking", noticeOpen: false, notice: null, turnId: null };
         case "sendRefused":
-          return { phase: "off", noticeOpen: false, notice: "send_blocked", turnId: null };
+          return {
+            phase: "off",
+            noticeOpen: false,
+            notice: event.draft ? "draft_kept" : "send_blocked",
+            turnId: null,
+          };
         // Both can come before the Send resolves (it awaits the draft's round trip): read as in
         // thinking, and the late sendAccepted is then a no-op.
         case "card":

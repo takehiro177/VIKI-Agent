@@ -795,7 +795,7 @@ describe("shellApi", () => {
     expect((await locations).code).toBe("timeout");
 
     const pick = refusal(api.pickFolders(false, "Pick a folder"));
-    await vi.advanceTimersByTimeAsync(899_999);
+    await vi.advanceTimersByTimeAsync(86_399_999);
     let pickSettled = false;
     void pick.then(() => {
       pickSettled = true;
@@ -895,7 +895,7 @@ describe("shellApi", () => {
           provider: {
             accounts: [
               { id: work, label: "Work", folder_exists: false },
-              { id: "default", label: null, folder_exists: false },
+              { id: "default", label: null, folder_exists: false, skipped: [work] },
               { id: "broken", label: 7, folder_exists: true },
               "not an account",
             ] as never,
@@ -906,7 +906,7 @@ describe("shellApi", () => {
     );
     const capabilities = await api.capabilities();
     expect(capabilities.provider.claude.accounts).toEqual([
-      { id: "default", label: null, folder_exists: false },
+      { id: "default", label: null, folder_exists: false, skipped: [work] },
       { id: work, label: "Work", folder_exists: false },
     ]);
   });

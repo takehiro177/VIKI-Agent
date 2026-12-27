@@ -16,9 +16,9 @@ const TEXT_RESPONSE_BYTES = 8 << 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-/** The service's own ceilings: `EXCERPTS_PER_TURN`, and a line number of at most 7 digits. */
+/** The service's own ceilings: `EXCERPTS_PER_TURN` and the last line an excerpt may name. */
 const MAX_PARTS = 8;
-const MAX_LINE = 9_999_999;
+const MAX_LINE = 1_000_000;
 const MAX_REVISION = Number.MAX_SAFE_INTEGER;
 const MAX_TEXT_BYTES = 1 << 20;
 const MAX_DRAFT_BODY_BYTES = (6 << 20) + 1024;
@@ -187,6 +187,7 @@ export interface DurableApi {
   getDraftCommand(sessionId: string, revision: number): Promise<CommandReceipt | null>;
   submitCommand(input: CommandInput, continuation?: ChatContinuation): Promise<CommandReceipt>;
   getCommand(commandId: string): Promise<CommandReceipt>;
+  /** Newest first. A server from before that order answers in id order, oldest id first. */
   listCommands(options?: PageOptions): Promise<CommandPage>;
   getSubmission(commandId: string): Promise<CommandSubmission>;
   /** Read-only lookup of the one choice recorded for a native request, before allocating an ID. */
@@ -251,6 +252,12 @@ function line(value: unknown): value is number {
 
 function timestamp(value: unknown): value is string {
   return typeof value === "string" && TIMESTAMP.test(value);
+}
+
+function recentCursor(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const [at, id, ...rest] = value.split("_");
+  return timestamp(at) && uuid(id) && rest.length === 0;
 }
 
 function bytes(value: unknown, minimum: number): value is number {
@@ -683,24 +690,42 @@ export function createDurableApi(token: string, options: DurableApiOptions = {})
       return parseReceipt(await request(`/api/v2/commands/${commandId}`, "GET"), commandId);
     },
     async listCommands(options) {
-      const row = object(await request(pagePath("/api/v2/commands", options, uuid), "GET"));
+      // The cursor tells the order of its list: `<created_at>_<command_id>`, or a bare id.
+      const path = pagePath("/api/v2/commands", options, (key) => uuid(key) || recentCursor(key));
+      let newest = !uuid(options?.after);
+      let answer: unknown;
+      try {
+        answer = await request(
+          newest ? `${path}${path.includes("?") ? "&" : "?"}newest=1` : path,
+          "GET",
+        );
+      } catch (error) {
+        if (
+          !newest ||
+          options?.after !== undefined ||
+          !(error instanceof DurableApiError && error.code === "invalid_page")
+        )
+          throw error;
+        newest = false;
+        answer = await request(path, "GET");
+      }
+      const row = object(answer);
       if (!Array.isArray(row.commands) || row.commands.length > (options?.limit ?? 50))
         invalidResponse();
       const commands = row.commands.map((item) => parseReceipt(item));
-      const after = options?.after ?? "";
+      const cursor = (command: CommandReceipt) =>
+        newest ? `${command.created_at}_${command.command_id}` : command.command_id;
+      const keys = commands.map(cursor);
+      if (options?.after !== undefined) keys.unshift(options.after);
       if (
-        commands.some(
-          (command, i) =>
-            command.command_id <= (i === 0 ? after : (commands[i - 1]?.command_id ?? after)),
-        )
+        keys.some((key, i) => {
+          const before = keys[i - 1];
+          return before !== undefined && (newest ? key >= before : key <= before);
+        })
       )
         invalidResponse();
-      if (
-        !(
-          row.next_after === null ||
-          (commands.length > 0 && row.next_after === commands.at(-1)?.command_id)
-        )
-      )
+      const last = commands.at(-1);
+      if (!(row.next_after === null || (last && row.next_after === cursor(last))))
         invalidResponse();
       return { commands, next_after: row.next_after as string | null };
     },

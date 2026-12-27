@@ -35,6 +35,7 @@ import {
   FEEDBACK_HELD,
   FEEDBACK_SHOWN,
   ITEM_STATES,
+  isActionName,
   type MissionView,
   type ModelState,
   OUTCOMES,
@@ -130,6 +131,10 @@ export function createFakeDecisionLoopApi(
   function validChoice(value: unknown, choices: readonly string[]): boolean {
     return typeof value === "string" && choices.includes(value);
   }
+  /** The wire's `_known_choice`: a fixed topic or an action's name. */
+  function knownTopic(value: unknown, topics: readonly string[]): boolean {
+    return validChoice(value, topics) || isActionName(value);
+  }
   function normalizeStamp(value: string): string {
     return value.length === 20 ? `${value.slice(0, -1)}.000Z` : value;
   }
@@ -160,8 +165,8 @@ export function createFakeDecisionLoopApi(
     const calls = kind === "calls";
     if (
       (!decision && !suggestion && query.topic !== null) ||
-      (decision && query.topic !== null && !validChoice(query.topic, TOPICS)) ||
-      (suggestion && query.topic !== null && !validChoice(query.topic, CANDIDATES)) ||
+      (decision && query.topic !== null && !knownTopic(query.topic, TOPICS)) ||
+      (suggestion && query.topic !== null && !knownTopic(query.topic, CANDIDATES)) ||
       (!decision && query.shown !== null) ||
       (decision && query.shown !== null && !validChoice(query.shown, DATA_SHOWN)) ||
       (!decision && query.answer !== null) ||

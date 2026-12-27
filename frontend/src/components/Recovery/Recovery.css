@@ -26,7 +26,7 @@
   padding-top: 20px;
 }
 
-/* Below 800px the view is already one column at every width; nothing here changes. */
+/* Below 800px the view is one narrow column already, so its text takes the whole width. */
 @media not all and (min-width: 800px) {
   .recovery-view > p,
   .recovery-next-steps {

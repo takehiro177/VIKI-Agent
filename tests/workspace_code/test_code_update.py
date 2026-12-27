@@ -20,15 +20,18 @@ from tests.workspace_code.test_code_git import _commit, _git, needs_git
 from tests.workspace_code.test_code_health import _add, _bare, _fails, _write
 from tests.workspace_code.test_code_integration import _add_file, _tree, protected_moved_into
 from viki_agent import winproc
+from viki_agent.code.code_checkout import operation
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import HARDENING, _subcommand_at
-from viki_agent.code.code_health import operation
 from viki_agent.code.code_update import CodeUpdate, FetchResult, Source, UpdateResult
 
 SESSION = "33333333-3333-4333-8333-000000000001"
 OTHER_SESSION = "33333333-3333-4333-8333-000000000002"
 NO_GC = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")
-MERGE = ("merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore")
+MERGE = (
+    *("merge", "--ff", "--commit", "--no-squash"),
+    *("--no-edit", "--no-autostash", "--no-overwrite-ignore"),
+)
 BANNED = {"stash", "reset", "checkout", "switch", "restore", "rebase", "gc", "clean", "push"}
 
 
@@ -205,11 +208,19 @@ def _pairs(args: tuple[str, ...]) -> set[tuple[str, str]]:
     return set(zip(args, args[1:], strict=False))
 
 
+def _refspec(branch: str) -> str:
+    """What a fetch of `branch` names: the one `+` allowed, into a remote-tracking copy."""
+    return f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+
+
 def _no_banned_git(spy: Spy) -> None:
     assert not BANNED & set(spy.subcommands()), spy.subcommands()
     for _, args, _, _ in spy.calls:
         assert not {"-f", "--no-verify", "--autostash"} & set(args), args
-        assert not any(arg.startswith(("--force", "+")) for arg in args), args
+        forced = {arg for arg in args if arg.startswith(("--force", "+"))}
+        if "fetch" in args:
+            forced -= {_refspec("main"), _refspec("viki/a")}
+        assert not forced, args
 
 
 @needs_git
@@ -227,7 +238,7 @@ async def test_fetch_brings_the_one_base_ref_under_the_lease(
     assert found.as_json() == {"outcome": "fetched", "base": "origin/main", "oid": new}
     fetches = spy.find("fetch")
     argv = (*HARDENING, *NO_GC, "fetch", "--no-tags", "--recurse-submodules=no", "origin")
-    assert fetches == [(rig.folder, (*argv, "refs/heads/main"), 30.0, True)]
+    assert fetches == [(rig.folder, (*argv, _refspec("main")), 30.0, True)]
     assert spy.leases == 1
     assert _head(rig.folder) != new
     _no_banned_git(spy)
@@ -373,7 +384,7 @@ async def test_a_local_base_runs_no_fetch(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 @needs_git
-async def test_a_fetch_that_writes_no_tracking_copy_is_remote_unsupported(tmp_path: Path) -> None:
+async def test_a_fetch_writes_the_tracking_copy_a_clones_refspec_leaves_out(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     bare = rig.short / "bare.git"
     bare.mkdir()
@@ -381,7 +392,7 @@ async def test_a_fetch_that_writes_no_tracking_copy_is_remote_unsupported(tmp_pa
     _git(rig.folder, "remote", "add", "origin", str(bare))
     _git(rig.folder, "config", "--unset-all", "remote.origin.fetch")
     _git(rig.folder, "push", "-q", "origin", "main")  # no refspec: no tracking copy either
-    assert await _refused(_fetch(rig)) == "remote_unsupported"
+    assert await _fetch(rig) == FetchResult("fetched", "origin/main", _head(rig.folder))
 
 
 @needs_git
@@ -428,7 +439,7 @@ async def test_update_fetches_and_merges_the_remote_base(
     merges = spy.find("merge")
     assert merges == [(path, (*HARDENING, *NO_GC, *MERGE, "refs/remotes/origin/main"), 120.0, True)]
     assert [(cwd, args[-2:], held) for cwd, args, _, held in spy.find("fetch")] == [
-        (rig.folder, ("origin", "refs/heads/main"), True)
+        (rig.folder, ("origin", _refspec("main")), True)
     ]
     assert spy.leases == 1
     _no_banned_git(spy)
@@ -453,10 +464,13 @@ async def test_a_worktree_already_holding_the_base_is_up_to_date_with_no_merge(
 
 
 @needs_git
+@pytest.mark.parametrize("merge_ff", [None, "only"])
 async def test_a_local_base_merges_without_a_fetch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge_ff: str | None
 ) -> None:
     rig = _rig(tmp_path)
+    if merge_ff is not None:  # the user's own setting, for their terminal
+        _git(rig.folder, "config", "merge.ff", merge_ff)
     worktree_id, path = _add(rig, "a")
     _own_commit(path)
     _write(rig.folder, "main.txt", "m\n")
@@ -469,6 +483,26 @@ async def test_a_local_base_merges_without_a_fetch(
     assert (path / "main.txt").read_text(encoding="utf-8") == "m\n"
     assert spy.find("fetch") == []
     assert spy.find("merge")[0][1][-1] == "refs/heads/main"
+
+
+@needs_git
+@pytest.mark.parametrize("options", ["--squash", "--no-commit"])
+async def test_the_users_merge_options_never_leave_the_merge_uncommitted(
+    tmp_path: Path, options: str
+) -> None:
+    rig = _rig(tmp_path)
+    worktree_id, path = _add(rig, "a")
+    _git(rig.folder, "config", "branch.viki/a.mergeOptions", options)
+    _own_commit(path)
+    mine = _head(path)
+    _write(rig.folder, "main.txt", "m\n")
+    _commit(rig.folder, "on main")
+
+    found = await _update(rig, worktree_id, path)
+
+    assert found == UpdateResult("merged", _head(path), True, "main")
+    assert _git(path, "rev-parse", "HEAD^1", "HEAD^2").split() == [mine, _head(rig.folder)]
+    assert _git(path, "status", "--porcelain") == ""
 
 
 @needs_git
@@ -635,10 +669,25 @@ async def test_pull_merges_the_branchs_own_remote_copy(
     assert _head(path) == theirs
     fetches = spy.find("fetch")
     assert [(cwd, args[-2:], held) for cwd, args, _, held in fetches] == [
-        (rig.folder, ("origin", "refs/heads/viki/a"), True)
+        (rig.folder, ("origin", _refspec("viki/a")), True)
     ]
     assert spy.find("merge")[0][1][-1] == "refs/remotes/origin/viki/a"
     _no_banned_git(spy)
+
+
+@needs_git
+async def test_pull_works_in_a_single_branch_clone(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    bare = _bare(rig)
+    _git(rig.folder, "config", "remote.origin.fetch", _refspec("main"))
+    worktree_id, path = _add(rig, "a")
+    _git(path, "push", "-q", "origin", "viki/a")
+    theirs = _upstream(rig, bare, "viki/a", "up")
+
+    found = await _update(rig, worktree_id, path, source="remote")
+
+    assert found == UpdateResult("merged", theirs, True, "origin/viki/a")
+    assert _head(path) == theirs
 
 
 @needs_git

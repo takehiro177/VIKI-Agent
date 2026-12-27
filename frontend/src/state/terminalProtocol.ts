@@ -9,6 +9,10 @@
  * may be empty (nothing to replay).
  */
 
+/** The largest size the server takes. */
+export const MAX_COLS = 500;
+export const MAX_ROWS = 200;
+
 /** One row of a `terminal.list` reply. `activity` is null until the agent reports a state. */
 export interface TerminalRow {
   terminal_id: string;

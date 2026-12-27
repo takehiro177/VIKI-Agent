@@ -15,11 +15,26 @@ from pathlib import Path
 import pytest
 
 from tests.decision_loop.fakes import FakeModel
-from tests.decision_loop.test_cycle import NOW, TRIAGE, Gate, Rig, candidate, code_look, offer
+from tests.decision_loop.test_cycle import (
+    FOLDER,
+    NOW,
+    TRIAGE,
+    Gate,
+    Rig,
+    candidate,
+    code_look,
+    offer,
+)
 from viki_agent.decision_loop import arbiter, contracts, templates
 from viki_agent.decision_loop.agenda import DecisionAgenda
 from viki_agent.decision_loop.contracts import DecisionSettings
-from viki_agent.decision_loop.cycle import HOLD_CODES, Holds, held_start, start_family
+from viki_agent.decision_loop.cycle import (
+    HOLD_CODES,
+    Holds,
+    candidate_folder,
+    held_start,
+    start_family,
+)
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.state import AppState, Prefs
 
@@ -29,6 +44,21 @@ def rig(tmp_path: Path) -> Rig:
     store = AppState(tmp_path / "state.json", Prefs()).store
     model = FakeModel()
     return Rig(store, DecisionLoopStore(store), DecisionAgenda(store), model, Gate(model))
+
+
+# ---- candidate_folder: the project a start runs in ---------------------------------------------
+
+
+def test_candidate_folder_is_the_project_a_look_or_a_saved_plan_opens() -> None:
+    assert candidate_folder(code_look()) == FOLDER
+    assert candidate_folder(offer()) is None
+    opened = {"type": "open_code", "workspace_id": FOLDER}
+    saved = replace(code_look(), type="act_my_retry", facts={"steps": ["open"], "open": opened})
+    assert candidate_folder(saved) == FOLDER
+    # A line without that step, or one that opens a note, plans in the vault.
+    assert candidate_folder(replace(saved, facts={"steps": ["plan"], "open": opened})) is None
+    note = {"type": "open_note", "workspace_id": FOLDER}
+    assert candidate_folder(replace(saved, facts={"steps": ["open"], "open": note})) is None
 
 
 @pytest.mark.parametrize(
@@ -379,6 +409,22 @@ async def test_since_names_the_hold_for_an_inbox_item_stored_before_the_engine_b
     actions = [(a.type, a.label) for a in done.item.body.actions]
     assert ("suggest_inbox", "Suggest destinations") in actions
     assert done.item.body.why.endswith(templates.HOLD_WHY["since"])
+
+
+@pytest.mark.parametrize("phase", ["running", "ready"])
+async def test_an_inbox_run_that_goes_or_waits_offers_no_start(rig: Rig, phase: str) -> None:
+    item = replace(TRIAGE, facts={**TRIAGE.facts, "phase": phase}, work_allowed=())
+    settings = DecisionSettings(enabled=True, grant_inbox_triage="allowed")
+    await rig.cycle(item, settings=settings, model_ok=False)
+    result = await rig.cycle(
+        item,
+        settings=settings,
+        model_ok=False,
+        now=NOW + timedelta(hours=1),
+        inbox_since=NOW + timedelta(minutes=30),
+    )
+    (done,) = result.committed
+    assert templates.HOLD_WHY["since"] not in done.item.body.why
 
 
 async def test_a_nothing_second_look_report_is_capped_at_list_and_names_the_chat(

@@ -602,6 +602,25 @@ describe("CardHealRunner, server answers", () => {
     expect(sent.every((v) => v !== null && !v.away.has(A) && !v.chips.has(A))).toBe(true);
   });
 
+  it("unready (a Bot whose profile can't start a chat): that card alone leaves away and its chip, and is asked again", async () => {
+    fakeClock();
+    const api = vault([stoppedCard(A, 120), stoppedCard(B, 100)]);
+    const r = rig("started", "started");
+    r.retry.mockResolvedValueOnce("unready");
+    render(runner(api, botsOf(team([endedRun(A, 120), endedRun(B, 100)])), r));
+    await settle();
+    expect(refsOf(r.retry.mock.calls)).toEqual([A, B]);
+    const view = r.onHeal.mock.lastCall?.[0];
+    expect(view?.stopped.has(A)).toBe(true);
+    expect(view?.away.has(A)).toBe(false);
+    expect(view?.chips.has(A)).toBe(false);
+    expect(view?.away.has(B)).toBe(true);
+
+    await advance(START_RETRY_MS);
+    expect(refsOf(r.retry.mock.calls)).toEqual([A, B, A]);
+    expect(r.onHeal.mock.lastCall?.[0]?.away.has(A)).toBe(true);
+  });
+
   it("held (Ops): a stalled card waiting on Ops leaves away until the hold clears", async () => {
     fakeClock();
     const api = vault([stoppedCard(A, 120)]);

@@ -297,9 +297,7 @@ describe("the pull request", () => {
   });
 
   test("the words for a draft that could not be placed in a chat", () => {
-    expect(sendRefusal("too_long")).toBe(
-      "The review comments are too long for that chat's message box.",
-    );
+    expect(sendRefusal("too_long")).toBe("That chat's message box has no room for this text.");
     expect(sendRefusal("draft_busy")).toBe(
       "That chat's message box is busy. Wait until it is saved or sent, then try again.",
     );
@@ -538,7 +536,7 @@ describe("Send to chat", () => {
       "draft_busy",
       "That chat's message box is busy. Wait until it is saved or sent, then try again.",
     ],
-    ["too_long", "The review comments are too long for that chat's message box."],
+    ["too_long", "That chat's message box has no room for this text."],
   ])("a %s refusal from the chat is shown", async (code, words) => {
     const onSendToChat = vi.fn(async () => code);
     await mount(reviewPulls(pullsApi(), [{ session_id: CHAT, title: "One" }], onSendToChat));
@@ -572,7 +570,7 @@ describe("Send to chat", () => {
     await mount(reviewPulls(api, [], onSendToChat));
     await send();
     expect(screen.getByRole("alert").textContent).toBe(
-      "The review comments are too long for that chat's message box.",
+      "That chat's message box has no room for this text.",
     );
     expect(onSendToChat).not.toHaveBeenCalled();
   });
@@ -619,7 +617,7 @@ describe("in Review", () => {
       updated_at: "2026-11-20T08:00:00Z",
     });
     const api = reviewApi(answer);
-    const view = (on: boolean) => (
+    const view = (on: boolean, paused = false) => (
       <Review
         api={api}
         folder={folder}
@@ -627,10 +625,14 @@ describe("in Review", () => {
         onOpenUrl={vi.fn()}
         pulls={pulls}
         shown={on}
+        paused={paused}
       />
     );
     const { rerender } = render(view(shown));
-    return { api, rerender: (on: boolean) => rerender(view(on)) };
+    return {
+      api,
+      rerender: (on: boolean, paused = false) => rerender(view(on, paused)),
+    };
   }
 
   test("a worktree's push panel reads the pull request only once Review shows, and on Refresh", async () => {
@@ -648,6 +650,23 @@ describe("in Review", () => {
     await settled();
     expect(api.status).toHaveBeenCalledTimes(2);
     expect(api.comments).not.toHaveBeenCalled();
+  });
+
+  test("the end of a chat's turn reads the pull request again, a hidden tab's return once", async () => {
+    const api = pullsApi();
+    const { rerender } = show(reviewPulls(api), review(), true);
+    await settled();
+    expect(api.status).toHaveBeenCalledTimes(1);
+    rerender(true, true);
+    await settled();
+    rerender(true, false);
+    await settled();
+    expect(api.status).toHaveBeenCalledTimes(2);
+    rerender(false);
+    await settled();
+    rerender(true);
+    await settled();
+    expect(api.status).toHaveBeenCalledTimes(3);
   });
 
   test("with no pull request the page link stays beside the words", async () => {
@@ -668,4 +687,16 @@ describe("in Review", () => {
     expect(screen.queryByRole("region", { name: "Pull request" })).toBeNull();
     expect(api.status).not.toHaveBeenCalled();
   });
+});
+
+test("a second read says it is loading beside what the last one said", async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(status())
+    .mockReturnValue(new Promise<PullStatusJson>(() => {}));
+  const view = await mount(reviewPulls(pullsApi({ status: read })));
+  expect(screen.queryByText("Loading…")).toBeNull();
+  await view.rerender(true, 1);
+  expect(screen.getByText("Loading…")).toBeTruthy();
+  expect(block().getByRole("button", { name: /Add the thing/ })).toBeTruthy();
 });

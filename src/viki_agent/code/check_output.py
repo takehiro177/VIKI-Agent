@@ -3,13 +3,18 @@
 A run holds at most `MAX_HELD_BYTES` of its output, dropping the oldest bytes. Every byte has an
 absolute offset: the first byte ever seen is 0. A reader asks for the bytes after an offset and
 gets back the offset to ask from next. Offsets are bytes, so a reader never has to know where the
-buffer dropped; text is cut only where a UTF-8 sequence ends while the run is live.
+buffer dropped; text is cut only where a character ends while the run is live.
+
+On Windows, cmd.exe and many programs write to a pipe in the computer's OEM code page, so there a
+line that is not valid UTF-8 is read in that code page.
 """
 
 from __future__ import annotations
 
+import codecs
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 MAX_HELD_BYTES = 2_097_152
@@ -19,6 +24,10 @@ TAIL_BYTES = 65_536
 # overhead from dwarfing the bytes it holds.
 _MERGE_BELOW = 4096
 _CONTINUATION = range(0x80, 0xC0)
+# `(data, errors, final) -> (text, consumed)`; Python has it on Windows only.
+_oem_decode: Callable[[bytes, str, bool], tuple[str, int]] | None = getattr(
+    codecs, "oem_decode", None
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +49,7 @@ def _sequence_length(lead: int) -> int:
     return 1
 
 
-def _complete_length(data: bytes) -> int:
+def complete_length(data: bytes) -> int:
     """`len(data)` less an incomplete sequence at its end."""
     size = len(data)
     for back in range(1, min(3, size) + 1):
@@ -51,18 +60,40 @@ def _complete_length(data: bytes) -> int:
     return size
 
 
-def decode_window(data: bytes, *, final: bool) -> tuple[str, int]:
-    """Decode a window cut at an arbitrary byte; the int is how many bytes it consumed.
+def decode_window(data: bytes, *, cut: bool, final: bool) -> tuple[str, int]:
+    """Decode a window of the output; the int is how many bytes it consumed.
 
-    Leading continuation bytes belong to a character the window cut, so they are skipped (and
-    counted as consumed). Unless `final`, an incomplete sequence at the end is left for the next
-    window.
+    With `cut`, the window starts at an arbitrary byte: leading continuation bytes belong to a
+    character the cut split, so they are skipped (and counted as consumed). Unless `final`, an
+    incomplete character at the end is left for the next window.
     """
     skip = 0
-    while skip < min(3, len(data)) and data[skip] in _CONTINUATION:
+    while cut and skip < min(3, len(data)) and data[skip] in _CONTINUATION:
         skip += 1
-    end = len(data) if final else skip + _complete_length(data[skip:])
-    return data[skip:end].decode("utf-8", errors="replace"), end
+    end = len(data) if final else skip + complete_length(data[skip:])
+    window = data[skip:end]
+    if _oem_decode is None or _is_utf8(window):
+        return window.decode("utf-8", errors="replace"), end
+    *lines, last = window.split(b"\n")
+    texts = [
+        line.decode("utf-8") if _is_utf8(line) else _oem_decode(line, "replace", True)[0]
+        for line in lines
+    ]
+    if _is_utf8(last[: complete_length(last)]):
+        texts.append(last.decode("utf-8", errors="replace"))
+    else:
+        text, used = _oem_decode(last, "replace", final)
+        texts.append(text)
+        end -= len(last) - used
+    return "\n".join(texts), end
+
+
+def _is_utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 class OutputBuffer:
@@ -74,23 +105,9 @@ class OutputBuffer:
         self._closed = False
 
     @property
-    def closed(self) -> bool:
-        with self._lock:
-            return self._closed
-
-    @property
-    def start(self) -> int:
-        with self._lock:
-            return self._start
-
-    @property
     def end(self) -> int:
         with self._lock:
             return self._start + self._held
-
-    def held(self) -> int:
-        with self._lock:
-            return self._held
 
     def close(self) -> None:
         with self._lock:
@@ -126,7 +143,7 @@ class OutputBuffer:
             begin = min(max(after, self._start), self._start + self._held)
             window = self._collect(begin, MAX_ANSWER_BYTES)
             final = self._closed and begin + len(window) == self._start + self._held
-        text, consumed = decode_window(window, final=final)
+        text, consumed = decode_window(window, cut=after < begin, final=final)
         return Slice(begin, begin + consumed, text, after < begin)
 
     def _collect(self, begin: int, limit: int) -> bytes:
@@ -159,5 +176,5 @@ def read_stored(tail: bytes, output_bytes: int, after: int) -> Slice:
     base = output_bytes - len(tail)
     begin = min(max(after, base), output_bytes)
     window = tail[begin - base :][:MAX_ANSWER_BYTES]
-    text, consumed = decode_window(window, final=True)
+    text, consumed = decode_window(window, cut=after < begin, final=True)
     return Slice(begin, begin + consumed, text, after < begin)

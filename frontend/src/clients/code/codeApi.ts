@@ -7,9 +7,10 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const HEAD = /^[0-9a-f]{12}$/;
 const TIMEOUT = 15_000;
 const MIB = 1024 * 1024;
-const TREE_MAX = MIB;
+// JSON writes a Japanese character in six bytes: room for 2,000 long names, and 50 long search rows.
+const TREE_MAX = 4 * MIB;
 const FILE_MAX = 8 * MIB;
-const SEARCH_MAX = 256 * 1024;
+const SEARCH_MAX = MIB;
 const CHANGES_MAX = 4 * MIB;
 const DIFF_MAX = 16 * MIB;
 const SAVE_MAX = 64 * 1024;
@@ -21,7 +22,13 @@ const FILE_REASONS = ["binary", "unsupported_encoding", "too_large"] as const;
 const STATES = ["ready", "unknown"] as const;
 const STATUS_CODES = ["M", "T", "A", "D", "R", "C", "U", ".", "?"] as const;
 const CHANGE_KINDS = ["tracked", "untracked", "unmerged", "submodule"] as const;
-const DIFF_REASONS = ["binary", "too_large", "no_commits", "no_diff"] as const;
+const DIFF_REASONS = [
+  "binary",
+  "too_large",
+  "no_commits",
+  "no_diff",
+  "unsupported_encoding",
+] as const;
 
 export type TreeEntryType = (typeof ENTRY_TYPES)[number];
 export interface TreeEntry {
@@ -94,6 +101,8 @@ export interface CodeSaveResult {
   status: "saved" | "no_change" | "conflict";
   sha256: string | null;
   cleanup_pending: boolean;
+  /** On a conflict: the file's ref on disk, which another program changed in letter case. */
+  renamed_to?: string | null;
 }
 export interface CodeApi {
   tree(workspaceId: string, path: string, signal?: AbortSignal): Promise<CodeTree>;
@@ -197,7 +206,8 @@ export function createCodeApi(token: string, fetchImpl: typeof fetch = fetch): C
             (conflict ? body.sha256 === null : str(body.sha256) && SHA256.test(body.sha256)) &&
             (conflict || oneOf(SAVED, body.status)) &&
             uuid(body.operation_id) &&
-            typeof body.cleanup_pending === "boolean"
+            typeof body.cleanup_pending === "boolean" &&
+            (body.renamed_to === undefined || nullable(str, body.renamed_to))
           )
             return body as unknown as CodeSaveResult;
           throw unavailable();

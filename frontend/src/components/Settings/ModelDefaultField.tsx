@@ -11,11 +11,14 @@ export function ModelDefaultField({
   value,
   labelId,
   disabled,
+  saving = false,
   onChange,
 }: {
   value: unknown;
   labelId: string;
   disabled: boolean;
+  /** A save of this key is queued or running. */
+  saving?: boolean;
   onChange: (value: string | null) => void;
 }) {
   const api = useContext(ModelConnectionsContext);
@@ -24,13 +27,15 @@ export function ModelDefaultField({
   );
   const external = typeof value === "string" && value.startsWith("viki-llm/");
   const committed = typeof value === "string" && !external ? value : "";
-  const [field, setField] = useState({ seed: value, draft: committed });
+  // `edited`: typed since the last save. An earlier save's answer must not replace that.
+  const [field, setField] = useState({ seed: value, draft: committed, edited: false });
   if (field.seed !== value) {
     const wasExternal = typeof field.seed === "string" && field.seed.startsWith("viki-llm/");
+    const follow = external || wasExternal || (!field.edited && field.draft === (field.seed ?? ""));
     setField({
       seed: value,
-      draft:
-        external || wasExternal || field.draft === (field.seed ?? "") ? committed : field.draft,
+      draft: follow ? committed : field.draft,
+      edited: !follow && field.edited,
     });
   }
   useEffect(() => {
@@ -44,6 +49,13 @@ export function ModelDefaultField({
         .catch(() => undefined);
     return () => controller.abort();
   }, [api]);
+  function commit() {
+    const typed = field.draft.trim();
+    // An emptied box goes back to following the document: it shows the inherited model.
+    const draft = typed || committed;
+    setField({ seed: value, draft, edited: false });
+    if (typed !== committed || (saving && field.edited)) onChange(typed || null);
+  }
   return (
     <div className="llm-default">
       <select
@@ -70,9 +82,14 @@ export function ModelDefaultField({
           disabled={disabled}
           value={field.draft}
           maxLength={1024}
-          onChange={(event) => setField({ seed: value, draft: event.target.value })}
-          onBlur={() => {
-            if (field.draft !== committed) onChange(field.draft || null);
+          onChange={(event) => setField({ seed: value, draft: event.target.value, edited: true })}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            // The IME's Enter commits a conversion and is never a save (the composer's rule).
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+              return;
+            event.preventDefault();
+            commit();
           }}
         />
       )}

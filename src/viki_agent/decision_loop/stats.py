@@ -6,12 +6,10 @@ model's user part (`owner_rows`); and the weekly held-back audit and its launche
 (`audit`, `review`); the Data page's scoped inventory (`data_summary`) and one stored decision
 with its matching suggestion text (`decision_record`).
 
-A port of the earlier engine's statistics onto `decision_episodes` and `decision_preferences`,
-dropping the `study` and `by_mode` breakdowns the earlier engine kept; `page_parts` fills the
-shape `wire.page_view` reads, its `held_back` now `audit`'s stable weekly sample. Each method
-opens one private read connection (`page_parts` opens a second through `audit`); `data_summary`
-starts an explicit read transaction across its tables. Nothing here writes. `counts` are plain
-totals, left for the caller to turn into a rate. Refusals
+`page_parts` fills the shape `wire.page_view` reads, its `held_back` `audit`'s stable weekly
+sample. Each method opens one private read connection (`page_parts` opens a second through
+`audit`); `data_summary` starts an explicit read transaction across its tables. Nothing here
+writes. `counts` are plain totals, left for the caller to turn into a rate. Refusals
 are `DecisionLoopError("unavailable")` for store and protection failures, the pattern `store.py`
 and `agenda.py` already use.
 """
@@ -53,14 +51,13 @@ from viki_agent.decision_loop.missions import _day
 from viki_agent.decision_loop.proposals import MAX_PROPOSALS
 from viki_agent.decision_loop.saved_offers import OFFER
 from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK, History
-from viki_agent.decision_loop.store import _SHOWN
+from viki_agent.decision_loop.store import _SHOWN, SHOWN_LEVELS
 from viki_agent.protection import ProtectionError
 from viki_agent.storage import SessionStore, StateError
 
 COUNT_WINDOW_DAYS = 30  # the page's `counts`
 MAX_RECENT = 20
 MAX_DRAFT_ROWS = 400
-_SHOWN_LEVELS = ("list", "badge", "nudge", "alert")  # the user could see these; silent cannot
 _FEEDBACK_VALUES = (*FEEDBACK_SHOWN, *FEEDBACK_HELD)
 _COLUMNS = "episode_id,entry,created_at,day,candidate,item_key,policy,level,timing,reason,feedback"
 _HELD_BACK_FIELDS = ("episode_id", "created_at", "candidate", "level", "reason", "feedback")
@@ -107,7 +104,7 @@ def _counts(rows: Sequence[sqlite3.Row]) -> dict[str, int]:
         if row["feedback"] is not None:
             counts[row["feedback"]] += 1
     counts["shown"] = sum(
-        1 for row in rows if row["entry"] == "report" or row["level"] in _SHOWN_LEVELS
+        1 for row in rows if row["entry"] == "report" or row["level"] in SHOWN_LEVELS
     )
     return counts
 
@@ -266,7 +263,7 @@ class DecisionLoopStats:
             ).fetchone()
             items = connection.execute(
                 "SELECT count(*) FILTER (WHERE state='open'),"
-                "count(*) FILTER (WHERE state<>'open'),min(created_at),max(updated_at) "
+                "count(*) FILTER (WHERE state<>'open'),min(created_at),max(created_at) "
                 "FROM decision_items WHERE scope=?",
                 (scope,),
             ).fetchone()
@@ -279,13 +276,14 @@ class DecisionLoopStats:
                 "min(created_at),max(created_at) FROM decision_missions WHERE scope=?",
                 (scope,),
             ).fetchone()
-            # An offer to save an action (`saved_offers.OFFER`) is neither a wording nor a change.
+            # An offer to save an action (`saved_offers.OFFER`) is neither a wording nor a change,
+            # so it gives no date either.
             proposals = connection.execute(
-                "SELECT count(*) FILTER (WHERE name NOT IN (SELECT value FROM json_each(?)) "
-                "AND name<>?),"
+                "SELECT count(*) FILTER (WHERE name NOT IN (SELECT value FROM json_each(?))),"
                 "count(*) FILTER (WHERE name IN (SELECT value FROM json_each(?))),"
-                "min(created_at),max(created_at) FROM decision_proposals WHERE scope=?",
-                (change_names, OFFER, change_names, scope),
+                "min(created_at),max(created_at) FROM decision_proposals "
+                "WHERE scope=? AND name<>?",
+                (change_names, change_names, scope, OFFER),
             ).fetchone()
             preferences = connection.execute(
                 "SELECT count(*) FILTER (WHERE name GLOB 'mute:*' AND value='1'),"
@@ -781,7 +779,7 @@ class DecisionLoopStats:
     def review(self, scope: str, now: datetime) -> tuple[bool, int]:
         """Whether this week's audit is due for a look, and how many of its rows still carry no
         feedback: due once that count is positive and `review_seen` was never set or falls
-        before this week's start."""
+        outside this week (a wrong clock can leave it ahead)."""
         with self._transaction() as connection:
             connection.row_factory = sqlite3.Row
             sample = _audit_sample(connection, scope, now)
@@ -791,5 +789,7 @@ class DecisionLoopStats:
                 (scope,),
             ).fetchone()
         seen = _optional_stamp(found[0] if found is not None else None)
-        due = count > 0 and (seen is None or seen < week_start(now))
-        return due, count
+        this_week = seen is not None and (
+            week_start(now) <= seen < week_start(now + timedelta(days=7))
+        )
+        return count > 0 and not this_week, count

@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { platformKind } from "../../platform";
 import {
   type OperationKind,
@@ -22,6 +22,12 @@ export const OPERATION_COPY: Record<string, string> = {
   workspace_changed: "This vault has changed. Reopen it and try again.",
   ordinary_workspace_required: "This vault doesn't support note actions.",
   target_busy: "Another app has this note open. Close it and try again.",
+  parent_busy: "Another app briefly has this note's folder open. Try again.",
+  stage_busy: "Another app briefly has this note's temporary file open. Try again.",
+  operation_busy:
+    "An earlier operation on this note hasn't finished. Try again in a moment. If this stays, resolve it under Unfinished operations in Recovery.",
+  publication_busy:
+    "An earlier save of this note hasn't finished. Try again in a moment. If this stays, resolve that save in Recovery.",
   overloaded: "The vault is busy. Wait a moment and try again.",
   recovery_full: "Recovery storage is full. This note can't be deleted.",
   recovery_unavailable: "Recovery storage isn't available. This note can't be deleted.",
@@ -42,6 +48,7 @@ export const STOPPED =
 
 // An outcome the client cannot know: the retry keeps its command id to get the real answer.
 const UNKNOWN_OUTCOME = ["unavailable", "op_in_progress"];
+const UNHEARD = "No answer came. It may have finished. Select Apply again to see how it ended.";
 
 type NoteKind = Exclude<OperationKind, "restore">;
 const KIND_LABEL: Record<NoteKind, string> = {
@@ -58,13 +65,13 @@ const ACTION_LABEL = { create: "Create", move: "Move", remove: "Delete", mkdir: 
 // when platformKind() is not "windows".
 const POSIX_READ_ONLY_TARGET =
   "This note is read-only or locked. Make it writable in your file manager, then try again.";
-const refusalText = (code: string): string =>
+export const refusalText = (code: string): string =>
   code === "read_only_target" && platformKind() !== "windows"
     ? POSIX_READ_ONLY_TARGET
     : (OPERATION_COPY[code] ?? GENERIC);
 const slash = (ref: string): number => ref.lastIndexOf("/");
-const initialTarget = (kind: NoteKind, ref: string): string =>
-  kind === "rename" ? ref.slice(slash(ref) + 1) : kind === "archive" ? `archive/${ref}` : ref;
+const initialTarget = (kind: NoteKind, ref: string, archive: string): string =>
+  kind === "rename" ? ref.slice(slash(ref) + 1) : kind === "archive" ? `${archive}/${ref}` : ref;
 
 export interface NoteActionsProps {
   workspaceId: string;
@@ -73,6 +80,8 @@ export interface NoteActionsProps {
   noteSha256: string;
   revision: { policyRevision: number; rootPhysicalId: string };
   api?: VaultOpsApi | undefined;
+  /** The vault's archive folder, where Archive starts; `archive` when left out. */
+  archiveFolder?: string | undefined;
   /** Shown first in the menu, above Rename/Move/Archive/Delete; the menu closes before onSelect runs. */
   extra?: readonly { label: string; onSelect: () => void }[];
   /** The operation finished: the note no longer exists at this ref, so the caller closes it. */
@@ -90,6 +99,7 @@ function OperationDialog({
   revision,
   api,
   kind,
+  archiveFolder = "archive",
   onDone,
   onRefresh,
   onPending,
@@ -101,7 +111,7 @@ function OperationDialog({
   onClose: () => void;
   restoreFocus: () => HTMLElement | null;
 }): ReactElement {
-  const [target, setTarget] = useState(() => initialTarget(kind, noteRef));
+  const [target, setTarget] = useState(() => initialTarget(kind, noteRef, archiveFolder));
   const [plan, setPlan] = useState<OperationPlan | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -136,9 +146,20 @@ function OperationDialog({
           : target;
     return { ...revision, kind, ref: noteRef, to, expectedSha256: noteSha256 };
   };
+  // The client or the server says only that the name is invalid; one without .md is the common
+  // cause.
+  const refused = (code: string): string => {
+    const to = request().to;
+    if (kind === "archive" && code === "invalid_ref" && to && !/^(90-)?archive\//i.test(to))
+      return "An archived note goes under archive/ or 90-archive/.";
+    return (code === "invalid_operation" || code === "invalid_ref") &&
+      to !== undefined &&
+      !/\.md$/i.test(to)
+      ? "Note paths end in .md."
+      : refusalText(code);
+  };
   const fail = (failure: unknown) => {
-    if (live.current)
-      setError(failure instanceof VaultOpsError ? refusalText(failure.code) : GENERIC);
+    if (live.current) setError(failure instanceof VaultOpsError ? refused(failure.code) : GENERIC);
   };
 
   async function preview() {
@@ -147,9 +168,10 @@ function OperationDialog({
     setError("");
     try {
       const result = await api.preview(workspaceId, request());
+      if (result.refusal === "missing_target") onRefresh?.();
       if (!live.current) return;
       setPlan(result);
-      if (result.refusal !== undefined) setError(refusalText(result.refusal));
+      if (result.refusal !== undefined) setError(refused(result.refusal));
     } catch (failure) {
       fail(failure);
     } finally {
@@ -181,9 +203,13 @@ function OperationDialog({
       else if (outcome.status === "recovery_required") setError(STOPPED);
       else setError(refusalText(outcome.reason ?? ""));
     } catch (failure) {
-      if (failure instanceof VaultOpsError && !UNKNOWN_OUTCOME.includes(failure.code))
-        command.current = null;
-      if (failure instanceof VaultOpsError && failure.code === "missing_target") onRefresh?.();
+      if (!(failure instanceof VaultOpsError) || UNKNOWN_OUTCOME.includes(failure.code)) {
+        onRefresh?.();
+        if (live.current) setError(UNHEARD);
+        return;
+      }
+      command.current = null;
+      if (failure.code === "missing_target") onRefresh?.();
       fail(failure);
     } finally {
       release?.();
@@ -259,16 +285,25 @@ export function NoteActions(props: NoteActionsProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<NoteKind | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const triggerId = useId();
   if (!api && !extra?.length) return null;
+  // Focus stays on the button that opened the menu, so both it and the menu take Escape.
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (!open || event.key !== "Escape") return;
+    setOpen(false);
+    trigger.current?.focus();
+  };
   return (
     <span className="note-actions">
       <button
         type="button"
         ref={trigger}
+        id={triggerId}
         className="btn txt sm"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
+        onKeyDown={closeOnEscape}
       >
         Note actions
       </button>
@@ -276,13 +311,10 @@ export function NoteActions(props: NoteActionsProps): ReactElement | null {
         <div
           className="note-actions-menu menu-panel"
           role="menu"
+          aria-labelledby={triggerId}
           data-closes-on-leave
           tabIndex={-1}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            setOpen(false);
-            trigger.current?.focus();
-          }}
+          onKeyDown={closeOnEscape}
         >
           {extra?.map((item) => (
             <button
@@ -291,6 +323,8 @@ export function NoteActions(props: NoteActionsProps): ReactElement | null {
               className="mi"
               role="menuitem"
               onClick={() => {
+                // The item leaves with the menu, so a dialog it opens returns focus here.
+                trigger.current?.focus();
                 setOpen(false);
                 item.onSelect();
               }}

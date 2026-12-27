@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import { t, tf } from "../../i18n/t";
@@ -32,7 +32,7 @@ function memoryApi() {
   } as unknown as Pick<VaultApi, "entries" | "note" | "metadata">;
 }
 
-it("shows the exact source, five memory refs, remaining count, and full memory actions", async () => {
+it("shows the exact source, five memory refs, remaining count, View memory and Ask to review", async () => {
   const api = memoryApi();
   const view = render(
     <BotMemoryCard
@@ -43,8 +43,6 @@ it("shows the exact source, five memory refs, remaining count, and full memory a
       onOpenNote={vi.fn()}
       onOpenUrl={vi.fn()}
       onReview={vi.fn()}
-      onForget={vi.fn()}
-      onAskInMainChat={vi.fn(async () => {})}
     />,
   );
 
@@ -63,15 +61,13 @@ it("shows the exact source, five memory refs, remaining count, and full memory a
   expect(screen.getByText(tf("bots.memory.remaining", { count: 1 }))).toBeTruthy();
   expect(screen.getByRole("button", { name: "View memory" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "How Bot memory works" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Ask Research Bot to change…" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Ask to review" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Ask to forget all…" })).toBeTruthy();
   view.unmount();
 });
 
-it("keeps the shared request lock until the main-chat callback finishes", async () => {
+it("sends one review request at a time", async () => {
   let finish!: () => void;
-  const onAskInMainChat = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  const onReview = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
   render(
     <BotMemoryCard
       api={memoryApi()}
@@ -80,19 +76,16 @@ it("keeps the shared request lock until the main-chat callback finishes", async 
       disabled={false}
       onOpenNote={vi.fn()}
       onOpenUrl={vi.fn()}
-      onReview={vi.fn(async () => {})}
-      onForget={vi.fn(async () => {})}
-      onAskInMainChat={onAskInMainChat}
+      onReview={onReview}
     />,
   );
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", { name: "Ask Research Bot to change…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ask to review" }));
   expect(
     (screen.getByRole("button", { name: "Ask to review" }) as HTMLButtonElement).disabled,
   ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Ask to review" }));
-  expect(onAskInMainChat).toHaveBeenCalledTimes(1);
-  expect(onAskInMainChat).toHaveBeenCalledWith(bot);
+  expect(onReview).toHaveBeenCalledTimes(1);
   await act(async () => finish());
   expect(
     (screen.getByRole("button", { name: "Ask to review" }) as HTMLButtonElement).disabled,
@@ -109,7 +102,6 @@ it("asks to open the Bot's vault, without reading or offering requests, while th
       onOpenNote={vi.fn()}
       onOpenUrl={vi.fn()}
       onReview={vi.fn()}
-      onForget={vi.fn()}
     />,
   );
   expect(screen.getByText("Open this Bot's vault to view its memory.")).toBeTruthy();
@@ -135,7 +127,7 @@ it.each([
   expect(screen.queryByText(new RegExp(c.hidden))).toBeNull();
 });
 
-it("hides the main-chat request when the App does not provide its callback", async () => {
+it("hides Ask to review, and what it does, when the App does not provide its callback", async () => {
   render(
     <BotMemoryCard
       api={memoryApi()}
@@ -147,7 +139,8 @@ it("hides the main-chat request when the App does not provide its callback", asy
     />,
   );
   await act(async () => {});
-  expect(screen.queryByRole("button", { name: "Ask Research Bot to change…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask to review" })).toBeNull();
+  expect(screen.queryByText(t("bots.memory.requests"))).toBeNull();
 });
 
 it("closes the memory dialog when its API is removed and does not reopen on return", async () => {
@@ -259,20 +252,12 @@ it("explains an empty folder with the Bot's name", async () => {
 });
 
 it("offers no Ask to set up memory… button", async () => {
-  render(
-    <BotMemoryCard
-      {...props}
-      api={memoryApi()}
-      onReview={vi.fn(async () => {})}
-      onForget={vi.fn(async () => {})}
-      onAskInMainChat={vi.fn()}
-    />,
-  );
+  render(<BotMemoryCard {...props} api={memoryApi()} onReview={vi.fn(async () => {})} />);
   await act(async () => {});
   expect(screen.queryByRole("button", { name: /set up memory/i })).toBeNull();
 });
 
-it("offers a draft edit in the viewer without opening an external editor", async () => {
+it("offers Ask to review, and says how to change an old note instead of an action that cannot", async () => {
   const api = memoryApi();
   const ref = `bot-memory/${bot.bot_id}/MEMORY.md`;
   vi.mocked(api.note).mockResolvedValue({
@@ -288,30 +273,18 @@ it("offers a draft edit in the viewer without opening an external editor", async
     },
     resolved_links: [],
   } as never);
-  render(<BotMemoryCard {...props} api={api} onDraftReplacement={vi.fn(async () => true)} />);
+  render(<BotMemoryCard {...props} api={api} onReview={vi.fn(async () => {})} />);
   await act(async () => {});
+  expect(screen.getByRole("button", { name: "Ask to review" })).toBeTruthy();
+  expect(screen.getByText(t("bots.memory.change"))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /to change|to forget/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "View memory" }));
   await act(async () => {});
   expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
-});
-
-it("explains that Ask opens an unsent draft in the main chat", async () => {
-  render(
-    <BotMemoryCard
-      api={memoryApi()}
-      workspaceId={workspaceId}
-      bot={bot}
-      disabled={false}
-      onOpenNote={vi.fn()}
-      onOpenUrl={vi.fn()}
-      onAskInMainChat={vi.fn(async () => {})}
-    />,
-  );
-  await act(async () => {});
-  const ask = screen.getByRole("button", { name: "Ask Research Bot to change…" });
-  const hint = screen.getByText("This opens an unsent draft in the Bot’s main chat.");
-  expect(hint.id).toBe(ask.getAttribute("aria-describedby"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("tea")).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(dialog.getByText(t("bots.memory.change"))).toBeTruthy();
 });
 
 it.each([
@@ -369,7 +342,7 @@ it.each([
   expect(row.querySelector("small")?.textContent).toBe(text);
 });
 
-it("shows app-kept memory: kept line, no vault source, no Open in Vault, folder-based Edit", async () => {
+it("shows app-kept memory: kept line, no vault source, no Open in Vault", async () => {
   const folder = "/data/bot-memory/11111111-1111-4111-8111-111111111111";
   const ref = `${bot.bot_id}/MEMORY.md`;
   const api = {
@@ -394,8 +367,7 @@ it("shows app-kept memory: kept line, no vault source, no Open in Vault, folder-
       resolved_links: [],
     })),
   } as unknown as Pick<VaultApi, "entries" | "note" | "metadata">;
-  const onDraftReplacement = vi.fn(async (_request: string) => true);
-  render(<BotMemoryCard {...props} api={api} kept="app" onDraftReplacement={onDraftReplacement} />);
+  render(<BotMemoryCard {...props} api={api} kept="app" />);
   await act(async () => {});
   expect(screen.getByText(t("bots.memory.keptApp"))).toBeTruthy();
   expect(screen.queryByText(SOURCE)).toBeNull();
@@ -405,11 +377,61 @@ it("shows app-kept memory: kept line, no vault source, no Open in Vault, folder-
   await act(async () => {});
   expect(screen.getByText(tf("bots.memory.sourceApp", { folder }))).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open in Vault" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: "- coffee\n" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+});
+
+it("says so when the read after the viewer closes fails, and keeps the list it has", async () => {
+  const api = memoryApi();
+  render(
+    <BotMemoryCard
+      api={api}
+      workspaceId={workspaceId}
+      bot={bot}
+      disabled={false}
+      onOpenNote={vi.fn()}
+      onOpenUrl={vi.fn()}
+    />,
+  );
   await act(async () => {});
-  expect(onDraftReplacement.mock.calls[0]?.[0]).toContain(`${folder}/${ref}`);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "View memory" }));
+  });
+  vi.mocked(api.entries).mockRejectedValue(new Error("offline"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: t("common.button.close") }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(t("bots.memory.error"));
+  expect(screen.getByText(`bot-memory/${bot.bot_id}/MEMORY.md`)).toBeTruthy();
+});
+
+it("shows what the viewer's Refresh read once the viewer closes", async () => {
+  const api = memoryApi();
+  render(
+    <BotMemoryCard
+      api={api}
+      workspaceId={workspaceId}
+      bot={bot}
+      disabled={false}
+      onOpenNote={vi.fn()}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "View memory" }));
+  });
+  const ref = `bot-memory/${bot.bot_id}/new.md`;
+  vi.mocked(api.entries).mockResolvedValue({
+    entries: [{ ref, title: "New", modified: 99 }],
+    partial: false,
+    partial_reasons: [],
+    omitted: 0,
+  } as never);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: t("bots.memory.refresh") }));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: t("common.button.close") }));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText(ref)).toBeTruthy();
 });

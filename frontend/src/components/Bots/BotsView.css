@@ -167,6 +167,11 @@
 .bots-row-selected {
   border-color: var(--t2);
 }
+@media (forced-colors: active) {
+  .bots-row-selected {
+    border-color: Highlight;
+  }
+}
 .bots-identity,
 .bots-actions {
   display: flex;

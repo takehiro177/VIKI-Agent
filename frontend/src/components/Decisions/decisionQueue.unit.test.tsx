@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { readCss, ruleIn } from "../../testing/css";
 import {
   DecisionQueueProvider,
   focusNextRow,
@@ -396,6 +397,31 @@ test("a new enqueue clears a previous failure line", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("two answers that fail one after the other are both named", async () => {
+  const failing = () => Promise.reject(new Error("offline"));
+  const { result } = setup();
+
+  act(() => result.current.enqueue("a", "Approve first", failing));
+  act(() => result.current.enqueue("b", "Approve second", failing));
+  await advance(UNDO_MS);
+
+  expect(screen.getAllByRole("alert").map((line) => line.textContent)).toEqual([
+    "Could not finish “Approve first”. Nothing was recorded. Try again.",
+    "Could not finish “Approve second”. Nothing was recorded. Try again.",
+  ]);
+});
+
+test("a long title cannot cut off the words that say when the answer is sent", () => {
+  const css = readCss(import.meta.url, "./decisionQueue.css");
+  const { result } = setup();
+
+  act(() => result.current.enqueue("a", "Approve ".repeat(20), async () => {}));
+
+  const words = screen.getByText(/sends in 5 seconds/);
+  expect(ruleIn(css, `.${words.className}`)).toContain("flex: none");
+  expect(ruleIn(css, `.${words.className}`)).not.toContain("ellipsis");
+});
+
 test("useDecisionQueue throws when rendered outside a provider", () => {
   const spy = vi.spyOn(console, "error").mockImplementation(() => {});
   expect(() => renderHook(() => useDecisionQueue())).toThrow(/DecisionQueueProvider/);
@@ -436,4 +462,18 @@ test("focusNextRow returns false outside any [role=dialog]", () => {
   document.body.innerHTML = '<div data-approval-row tabindex="-1" id="lone"></div>';
   const lone = document.getElementById("lone") as HTMLElement;
   expect(focusNextRow(lone)).toBe(false);
+});
+
+test("closing the window asks first while an answer is not sent yet", async () => {
+  const held = heldSends();
+  const { result } = setup();
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  expect(asks()).toBe(false);
+  act(() => result.current.enqueue("a", "Reject A", held.send("a")));
+  expect(asks()).toBe(true);
+  await advance(UNDO_MS);
+  expect(asks()).toBe(true);
+  held.release(0);
+  await settle();
+  expect(asks()).toBe(false);
 });

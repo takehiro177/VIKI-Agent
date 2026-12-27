@@ -9,18 +9,19 @@ diff runs with the external diff driver and textconv off, so a repository's own 
 from __future__ import annotations
 
 import errno
-import logging
+import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from viki_agent.code.code_files import CodeError, CodeFiles, is_private, resolve_path_at, split_ref
-from viki_agent.code.code_git import _OID, CodeGit
+from viki_agent import osfs
+from viki_agent.code.code_files import CodeError, is_private, resolve_path_at, split_ref
+from viki_agent.code.code_git import _OID, CodeGit, _unavailable
 
 MAX_DIFF_SOURCE_BYTES = 1_048_576
 
-_LOGGER = logging.getLogger(__name__)
 # Each flag settles a way the repository's own settings could change what the owner reads: a
 # diff program, a conversion filter, color codes, another file's rename, the `a/` and `b/` names
 # in the headers, and how near changes merge into one hunk.
@@ -29,7 +30,10 @@ _DIFF_FLAGS = (
     *("--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0", "--unified=3"),
 )
 
-Reason = Literal["binary", "too_large", "no_commits", "no_diff"]
+Reason = Literal["binary", "too_large", "no_commits", "no_diff", "unsupported_encoding"]
+
+# A byte of Git's output that is not UTF-8, as `keep_cr` gives it.
+_NOT_UTF8 = re.compile("[\udc80-\udcff]+")
 
 
 @dataclass(frozen=True)
@@ -39,19 +43,11 @@ class FileDiff:
     reason: Reason | None
 
 
-def _unavailable(subcommand: str, exc: Exception) -> CodeError:
-    if isinstance(exc, CodeError) and exc.code == "git_settings_changed":
-        return exc
-    # Only the subcommand and exception type: a message may hold a path or git stderr.
-    _LOGGER.warning("code: git %s failed (%s)", subcommand, type(exc).__name__)
-    return CodeError("git_unavailable")
-
-
 def _worktree_size(path: Path) -> int:
     """The file's size, 0 when it is gone. A folder is refused: its pathspec would diff every
     file under it, and its own size says nothing about that."""
     try:
-        info = path.lstat()
+        info = os.lstat(osfs.long_path(path))
     except FileNotFoundError, NotADirectoryError:
         return 0
     except OSError as error:
@@ -98,9 +94,9 @@ def _too_large_at(git: CodeGit, root: Path, rev: str, ref: str) -> bool:
     return size is not None and int(size) > MAX_DIFF_SOURCE_BYTES
 
 
-def diff(git: CodeGit, files: CodeFiles, workspace_id: str, ref: str) -> FileDiff:
+def diff(git: CodeGit, workspace_id: str, ref: str) -> FileDiff:
     """Worktree against HEAD for `ref`. An untracked file is absent from HEAD, so it answers
-    `no_diff`. `files` is part of the call shape: `git.repository` resolves the root through it."""
+    `no_diff`."""
     _parts(ref)
     with git.workspace_operation(workspace_id):
         return diff_at(git, git.repository(workspace_id), ref)
@@ -148,4 +144,10 @@ def _diff_at(
     # Lines end at `\n` alone: a carriage return inside a changed line is part of that line.
     if any(line.startswith("Binary files ") for line in text.split("\n")):
         return FileDiff(ref, None, "binary")
+    if _NOT_UTF8.search(text):
+        # Git cuts the words after a hunk's second `@@` by bytes, so that line can end inside a
+        # letter of a good file. Any other line would save as a patch that does not apply.
+        if any(_NOT_UTF8.search(line) for line in text.split("\n") if not line.startswith("@@ ")):
+            return FileDiff(ref, None, "unsupported_encoding")
+        text = _NOT_UTF8.sub("", text)
     return FileDiff(ref, text, None)

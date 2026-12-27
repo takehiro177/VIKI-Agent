@@ -2,13 +2,18 @@
  * The Work tab's pull request card: what each read state draws, that GitHub's text stays text, and
  * that the card holds at the 240px rail.
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { PullCheckJson, PullJson } from "../../clients/code/pullsApi";
+import {
+  type PullCheckJson,
+  type PullJson,
+  type PullsApi,
+  PullsApiError,
+} from "../../clients/code/pullsApi";
 import type { PullRead } from "../../state/projects";
 import { readCss, ruleIn } from "../../testing/css";
 import { pullRefusal } from "../Workbench/PullRequest";
-import { WorkPullRequest } from "./WorkPullRequest";
+import { MainCheckoutPull, WorkPullRequest } from "./WorkPullRequest";
 
 afterEach(cleanup);
 
@@ -164,4 +169,30 @@ test("rows hold at 240px: the title wraps, counts and glyphs do not", () => {
   expect(ruleIn(css, ".work-pr-failed")).toMatch(/text-overflow:\s*ellipsis/);
   expect(ruleIn(css, ".work-pr-failed")).toMatch(/white-space:\s*nowrap/);
   expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+});
+
+test("the main checkout keeps its last pull request and its age through a failed read", async () => {
+  const status = vi
+    .fn<PullsApi["status"]>()
+    .mockResolvedValueOnce({ pull: pull(), others: [], head_matches: true })
+    .mockRejectedValueOnce(new PullsApiError("unavailable"));
+  const card = (cue: string) => (
+    <MainCheckoutPull
+      api={{ status } as unknown as PullsApi}
+      workspaceId="w1"
+      shown
+      cue={cue}
+      nowMs={Date.now()}
+      onOpenUrl={vi.fn()}
+    />
+  );
+  const { container, rerender } = render(card("a"));
+  await act(async () => {});
+  expect(screen.getByText("Fix login redirect loop")).toBeTruthy();
+  rerender(card("b"));
+  await act(async () => {});
+  expect(status).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Fix login redirect loop")).toBeTruthy();
+  expect(container.querySelector(".work-pr-age")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });

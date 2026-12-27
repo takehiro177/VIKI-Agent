@@ -147,7 +147,7 @@ test("fresh Bot composer cap stays in its own split pane", () => {
           <div className="empty-brand-face" />
         </div>
         <div className="composer-slot">
-          <textarea className="composer-box" data-editor="bot" />
+          <textarea className="composer-box" data-editor="bot" placeholder="Talk" />
         </div>
       </section>
       <section className="conversation pane">
@@ -155,7 +155,7 @@ test("fresh Bot composer cap stays in its own split pane", () => {
           <div className="empty-brand" />
         </div>
         <div className="composer-slot">
-          <textarea className="composer-box" data-editor="plain-profile" />
+          <textarea className="composer-box" data-editor="plain-profile" placeholder="Talk" />
         </div>
       </section>
       <section className="conversation pane">
@@ -163,7 +163,7 @@ test("fresh Bot composer cap stays in its own split pane", () => {
           <div className="empty" />
         </div>
         <div className="composer-slot">
-          <textarea className="composer-box" data-editor="unbound" />
+          <textarea className="composer-box" data-editor="unbound" placeholder="Talk" />
         </div>
       </section>
     </main>,

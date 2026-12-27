@@ -48,6 +48,7 @@ pytestmark = needs_git
 BRANCH = "viki/a"
 TITLE = "Fix login redirect"
 PULL = f"https://github.com/{REPO}/pull"
+RENAMED = "https://github.com/octo/renamed/pull"  # `gh` links a renamed repository's new home
 UPPER = "https://github.com/OCTO/Repo/pull"  # GitHub matches names in any letter case
 # What these writes must never pass `gh`: as a flag (alone or in equals form) or as a word.
 BANNED_FLAGS = ("--admin", "--auto", "--delete-branch", "-d", "--body-file")
@@ -290,7 +291,7 @@ def _unreachable(*_args: Any) -> Any:
     [
         ("https://github.com/OCTO/Repo/pull/41\n", Created(41, f"{UPPER}/41")),
         ("", Created(None, None)),
-        ("https://github.com/other/repo/pull/41\n", Created(None, None)),
+        ("https://github.com/octo/renamed/pull/41\n", Created(41, f"{RENAMED}/41")),
         (f"{PULL}/41 and more\n", Created(None, None)),
         (f"{PULL}/0\n", Created(None, None)),
         (f"warning: something\r\n{PULL}/7\r\n", Created(7, f"{PULL}/7")),
@@ -315,6 +316,18 @@ async def test_create_refuses_an_open_pull_request_on_the_branch(rig: Rig) -> No
 async def test_create_goes_ahead_past_a_closed_pull_request(rig: Rig) -> None:
     rig.answer(_out([rig.pr(40, state="CLOSED")]), _url())
     assert (await rig.create()).number == 41
+
+
+async def test_create_goes_ahead_past_two_closed_pull_requests_at_the_head(rig: Rig) -> None:
+    rig.answer(_out([rig.pr(40, state="CLOSED"), rig.pr(39, state="CLOSED")]), _url())
+    assert (await rig.create()).number == 41
+
+
+async def test_create_refuses_an_open_pull_request_behind_a_closed_one_at_the_head(
+    rig: Rig,
+) -> None:
+    rig.answer(_out([rig.pr(40, state="CLOSED"), rig.pr(39, headRefOid="b" * 40)]))
+    assert await _refused(rig.create()) == "pr_exists"
 
 
 async def test_create_refuses_a_branch_not_pushed_at_its_head(rig: Rig) -> None:
@@ -381,9 +394,18 @@ async def test_create_refuses_when_the_main_checkouts_branch_changed_since_the_c
 
 async def test_create_opens_the_draft_into_the_base_the_confirm_showed(rig: Rig) -> None:
     _git(rig.code.folder, "switch", "-q", "-c", "release/2.0")
+    # As a push of the base leaves it.
+    _git(rig.code.folder, "update-ref", "refs/remotes/origin/release/2.0", "HEAD")
     rig.answer(_out([]), _url())
     assert (await rig.create(base="release/2.0")).number == 41
     assert "--base=release/2.0" in rig.argvs()[1]
+
+
+async def test_create_refuses_a_base_with_no_copy_from_the_remote(rig: Rig) -> None:
+    _git(rig.code.folder, "switch", "-q", "-c", "release/2.0")  # never pushed
+    rig.answer(_out([]), _url())
+    assert await _refused(rig.create(base="release/2.0")) == "no_base"
+    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
 
 
 async def test_create_compares_the_base_without_letter_case(rig: Rig) -> None:
@@ -499,6 +521,16 @@ async def test_a_merge_still_open_on_github_is_queued_with_no_cleanup(rig: Rig) 
     assert found == Merged("queued", 41, None)
     assert found.as_json() == {"outcome": "queued", "number": 41, "cleanup": None}
     assert rig.finish.calls == []
+
+
+async def test_a_merge_is_found_beside_another_open_pull_request_of_the_branch(rig: Rig) -> None:
+    other = rig.pr(42, baseRefName="release", updatedAt="2026-11-19T10:00:00Z")
+    rig.answer(
+        _out([rig.pr(41), other]), Done(stdout=""), _out([rig.pr(41, state="MERGED"), other])
+    )
+    assert await rig.merge() == Merged("merged", 41, rig.finish.decision)
+    [(_, prs)] = rig.finish.calls
+    assert prs == KnownMerge(BRANCH, rig.head, 41, "main")
 
 
 @pytest.mark.parametrize(
@@ -1059,7 +1091,7 @@ def test_the_merge_gate_is_not_ready_when_a_failed_check_is_past_the_cap() -> No
     rollup = [{"name": f"ok-{index}", "conclusion": "SUCCESS"} for index in range(100)]
     rollup.append({"name": "late-red", "conclusion": "FAILURE"})
     item = _pr(7, statusCheckRollup=rollup, reviewDecision="APPROVED", mergeStateStatus="CLEAN")
-    found = pulls._pull(item, ("octo", "repo"))
+    found = pulls._pull(item)
     assert found is not None
     assert len(found[0].checks) == pulls.MAX_CHECKS
     assert pr_actions._merge_ready(found[0]) is False

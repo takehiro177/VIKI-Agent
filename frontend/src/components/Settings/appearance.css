@@ -3,7 +3,7 @@
    effect other than the zoom itself is a selector here, never a `<style>` element (the CSP's
    `style-src` stays `'self' 'unsafe-inline'` with no inline tag needed).
 
-   This file is imported once, by AppearancePage.tsx, which is enough: Vite bundles an imported
+   This file is imported once, by appearance.ts, which is enough: Vite bundles an imported
    stylesheet into the build regardless of whether the importing component is ever mounted, and
    nothing here is scoped to a class this file owns — no selector below is scoped to one
    component, so the rules apply globally from app start. */
@@ -40,14 +40,14 @@ html {
   overscroll-behavior: contain;
 }
 
-/* Density: "compact" tightens exactly five surfaces, nothing else.
+/* Density: "compact" tightens five surfaces here (States.css has the empty chat's own rules).
    Each delta below is read against that surface's own base rule (Shell.css, Conversation.css,
-   LeftRail.css, RightRail.css) minus 4px — a plain override, since a media query cannot read a
+   LeftRail.css, RightRail.css), a plain override, since a media query cannot read a
    custom property and `calc()` against another stylesheet's literal is not simpler than writing
    the result once. */
 
-/* Base: Shell.css's `.conversation-scroll { padding: 24px 24px 0 }`. */
-html[data-density="compact"] .conversation-scroll {
+/* Base: Shell.css's `.conversation-messages { padding: 24px 24px 0 }`. */
+html[data-density="compact"] .conversation-messages {
   padding: 16px 16px 0;
 }
 

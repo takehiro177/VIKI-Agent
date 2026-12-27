@@ -240,7 +240,7 @@ async function expectCard(selected: Locator): Promise<Locator> {
     await row.getByText(note.title, { exact: true }).waitFor();
     await row.getByText(ref(note), { exact: true }).waitFor();
   }
-  await card.getByRole("button", { name: "Ask Chief to change…", exact: true }).waitFor();
+  await card.getByRole("button", { name: "Ask to review", exact: true }).waitFor();
   return card;
 }
 
@@ -318,7 +318,7 @@ async function shoot(page: Page, state: State, size: (typeof SIZES)[number], the
     await reader.getByText(ref(TOPIC), { exact: true }).first().waitFor();
     expect(await page.locator(".vault-ref").textContent()).toBe(ref(TOPIC));
     await reader
-      .getByText("Bot memory is read-only in Vault. Ask the Bot to change it from its page.", {
+      .getByText("Bot memory is read-only in Vault. Change it in your own editor.", {
         exact: true,
       })
       .waitFor();

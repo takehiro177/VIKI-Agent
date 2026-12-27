@@ -9,7 +9,8 @@ import type {
 } from "../../clients/code/outsideApi";
 import { RootsApiError } from "../../clients/code/rootsApi";
 import type { Key } from "../../i18n/index";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
+import { noteWorktree } from "../../state/sessionRoots";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import "./OutsideList.css";
 
@@ -93,12 +94,13 @@ function ignoredWords(row: OutsideRowJson): string | null {
       ? t("worktrees.outside.ignored_unread")
       : null;
   if (row.ignoredCount === 0) return null;
-  if (row.ignored.length === 0) return tf("worktrees.outside.ignored", { count: row.ignoredCount });
+  if (row.ignored.length === 0)
+    return tn("worktrees.outside.ignored", row.ignoredCount, { count: row.ignoredCount });
   const names = row.ignored.join(", ");
   const more = row.ignoredCount - row.ignored.length;
   return more > 0
     ? tf("worktrees.outside.ignored_more", { count: row.ignoredCount, names, more })
-    : tf("worktrees.outside.ignored_names", { count: row.ignoredCount, names });
+    : tn("worktrees.outside.ignored_names", row.ignoredCount, { count: row.ignoredCount, names });
 }
 
 const unlockLabel = (row: OutsideRowJson) =>
@@ -137,9 +139,9 @@ function verdictWords(row: OutsideRowJson): string {
         ? tf("worktrees.outside.verdict.locked_reason", { reason: row.lockReason })
         : t("worktrees.outside.verdict.locked");
     case "has_changes":
-      return tf("worktrees.outside.verdict.has_changes", { count: row.count ?? 0 });
+      return tn("worktrees.outside.verdict.has_changes", row.count ?? 0, { count: row.count ?? 0 });
     case "only_here":
-      return tf("worktrees.outside.verdict.only_here", { count: row.count ?? 0 });
+      return tn("worktrees.outside.verdict.only_here", row.count ?? 0, { count: row.count ?? 0 });
     case "protected":
       return t("worktrees.outside.verdict.protected");
     case "detached":
@@ -174,6 +176,8 @@ type Tally = {
   forgotten: number;
   adopted: number;
   kept: number;
+  /** Requests whose answer did not arrive: the server may or may not have acted. */
+  unanswered: number;
 };
 
 export function OutsideList({
@@ -236,7 +240,14 @@ export function OutsideList({
     const signal = alive.current?.signal;
     if (!rootId || !signal || targets.length === 0) return;
     const admission = { policy_revision: folder.policy_revision, root_physical_id: rootId };
-    const tally: Tally = { removed: 0, archived: 0, forgotten: 0, adopted: 0, kept: 0 };
+    const tally: Tally = {
+      removed: 0,
+      archived: 0,
+      forgotten: 0,
+      adopted: 0,
+      kept: 0,
+      unanswered: 0,
+    };
     setRunning({ kind, done: 0, total: targets.length });
     setResults([]);
     setSummary("");
@@ -268,16 +279,24 @@ export function OutsideList({
             (answer.outcome === "removed" || answer.outcome === "archived") &&
             (answer.ignoredCount ?? 0) > 0
           )
-            words = `${words} ${tf("worktrees.outside.went", { count: answer.ignoredCount ?? 0 })}`;
+            words = `${words} ${tn("worktrees.outside.went", answer.ignoredCount ?? 0, {
+              count: answer.ignoredCount,
+            })}`;
         } else {
-          await api.adopt(workspaceId, { ...admission, path: target.path }, signal);
+          noteWorktree(await api.adopt(workspaceId, { ...admission, path: target.path }, signal));
           tally.adopted += 1;
           words = t("worktrees.outside.adopted");
         }
       } catch (error) {
         if (signal.aborted) return;
-        tally.kept += 1;
-        words = `${t("worktrees.outside.kept")} ${refusalWords(codeOf(error))}`;
+        const code = codeOf(error);
+        if (code === "unavailable") {
+          tally.unanswered += 1;
+          words = t("worktrees.outside.no_answer");
+        } else {
+          tally.kept += 1;
+          words = `${t("worktrees.outside.kept")} ${refusalWords(code)}`;
+        }
       }
       if (signal.aborted) return;
       setResults((now) => [...now, { path: target.path, words }]);
@@ -285,7 +304,7 @@ export function OutsideList({
     }
     setRunning(null);
     setSelected(new Set());
-    setSummary(
+    const done =
       kind === "remove"
         ? tf("worktrees.outside.done", {
             removed: tally.removed,
@@ -293,9 +312,14 @@ export function OutsideList({
             forgotten: tally.forgotten,
             kept: tally.kept,
           })
-        : tf("worktrees.outside.adopt_done", { adopted: tally.adopted, kept: tally.kept }),
+        : tf("worktrees.outside.adopt_done", { adopted: tally.adopted, kept: tally.kept });
+    setSummary(
+      tally.unanswered > 0
+        ? `${done} ${tf("worktrees.outside.unanswered", { count: tally.unanswered })}`
+        : done,
     );
-    if (tally.archived > 0) onArchived?.();
+    // A removal without an answer may have archived its tree.
+    if (tally.archived > 0 || (kind === "remove" && tally.unanswered > 0)) onArchived?.();
     await load(signal, true);
   }
 
@@ -341,27 +365,6 @@ export function OutsideList({
         </p>
       </section>
     );
-  if (phase.kind === "error")
-    return (
-      <section className="outside-list" aria-labelledby={headingId}>
-        <p id={headingId} role="alert" className="worktrees-refusal">
-          {phase.code === "trust_required"
-            ? t("worktrees.outside.refused")
-            : t("worktrees.outside.error")}
-        </p>
-        <div className="worktree-actions">
-          <button
-            type="button"
-            className="btn alt sm"
-            onClick={() => void load(alive.current?.signal, false)}
-          >
-            {t("worktrees.outside.review")}
-          </button>
-        </div>
-      </section>
-    );
-
-  const { claudeCount } = phase.listing;
   const report = (
     <>
       {running && (
@@ -385,6 +388,28 @@ export function OutsideList({
       )}
     </>
   );
+  if (phase.kind === "error")
+    return (
+      <section className="outside-list" aria-labelledby={headingId}>
+        <p id={headingId} role="alert" className="worktrees-refusal">
+          {phase.code === "trust_required"
+            ? t("worktrees.outside.refused")
+            : t("worktrees.outside.error")}
+        </p>
+        {report}
+        <div className="worktree-actions">
+          <button
+            type="button"
+            className="btn alt sm"
+            onClick={() => void load(alive.current?.signal, false)}
+          >
+            {t("worktrees.outside.review")}
+          </button>
+        </div>
+      </section>
+    );
+
+  const { claudeCount } = phase.listing;
   if (rows.length === 0)
     return (
       <section className="outside-list" aria-labelledby={headingId}>
@@ -394,7 +419,7 @@ export function OutsideList({
         {report}
         {claudeCount > 0 && (
           <p className="code-reason">
-            {tf("worktrees.outside.claude_count", { count: claudeCount })}
+            {tn("worktrees.outside.claude_count", claudeCount, { count: claudeCount })}
           </p>
         )}
       </section>
@@ -491,16 +516,16 @@ export function OutsideList({
           </ul>
           {claudeCount > 0 && (
             <p className="code-reason">
-              {tf("worktrees.outside.claude_count", { count: claudeCount })}
+              {tn("worktrees.outside.claude_count", claudeCount, { count: claudeCount })}
             </p>
           )}
         </>
       )}
       {confirming?.kind === "bulk" && (
         <ConfirmDialog
-          label={tf("worktrees.outside.confirm.title", { count: toRemove.length })}
+          label={tn("worktrees.outside.confirm.title", toRemove.length, { count: toRemove.length })}
           confirmLabel={t("worktrees.outside.remove")}
-          body={`${tf("worktrees.outside.confirm.title", { count: toRemove.length })} ${confirmLines.join(" ")}`}
+          body={`${tn("worktrees.outside.confirm.title", toRemove.length, { count: toRemove.length })} ${confirmLines.join(" ")}`}
           destructive
           irreversible
           onConfirm={() => {

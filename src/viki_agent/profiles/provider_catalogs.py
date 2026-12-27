@@ -45,10 +45,6 @@ def _text(value: object, maximum: int, *, empty: bool = False) -> str:
     return value
 
 
-def _version(value: object, maximum: int) -> str:
-    return _text(value, maximum)
-
-
 def _timestamp(value: object) -> str:
     text = _text(value, 24)
     try:
@@ -121,9 +117,9 @@ def _document(value: object) -> dict[str, Any]:
     if not isinstance(value, Mapping) or set(value) != _DOCUMENT_KEYS:
         raise ProfileError("invalid_catalog")
     return {
-        "provider": _version(value["provider"], 32),
-        "adapter_version": _version(value["adapter_version"], 64),
-        "native_version": _version(value["native_version"], 64),
+        "provider": _text(value["provider"], 32),
+        "adapter_version": _text(value["adapter_version"], 64),
+        "native_version": _text(value["native_version"], 64),
         "observed_at": _timestamp(value["observed_at"]),
         "capabilities": _capabilities(value["capabilities"]),
         "models": _models(value["models"]),
@@ -196,9 +192,9 @@ class ProviderCatalogService:
     def latest(
         self, provider: str, adapter_version: str, native_version: str
     ) -> dict[str, Any] | None:
-        provider = _version(provider, 32)
-        adapter_version = _version(adapter_version, 64)
-        native_version = _version(native_version, 64)
+        provider = _text(provider, 32)
+        adapter_version = _text(adapter_version, 64)
+        native_version = _text(native_version, 64)
         require_private_store(self.store)
         with self.store._connection() as connection:
             row = connection.execute(
@@ -289,10 +285,10 @@ class ProviderCatalogService:
                 )
                 marks = ",".join("?" * len(labels))
                 if victim is None:
-                    # A bound catalog of another evidence class may go: a start requires the
-                    # readiness version's class, so its sessions refuse `capability_changed` at
-                    # their next start, unless this observation is labelled with a stale
-                    # launch-time version. When every retained row already shares this class,
+                    # A bound catalog of another evidence class may go: its sessions' next start
+                    # is an update, which needs only the launch hash, or refuses
+                    # `capability_changed` anyway, unless this observation is labelled with a
+                    # stale launch-time version. When every retained row already shares this class,
                     # nothing here qualifies and the step below picks among them instead.
                     victim = connection.execute(
                         "SELECT catalog_key FROM provider_catalogs "
@@ -310,8 +306,6 @@ class ProviderCatalogService:
                         f"WHERE native_version IN ({marks}) ORDER BY rowid LIMIT 1",
                         labels,
                     ).fetchone()
-                if victim is None:
-                    raise ProfileError("capacity")
                 connection.execute("DELETE FROM provider_catalogs WHERE catalog_key=?", victim)
             connection.execute(
                 "INSERT INTO provider_catalogs VALUES (?,?,?,?,1,?,?,?,?)",

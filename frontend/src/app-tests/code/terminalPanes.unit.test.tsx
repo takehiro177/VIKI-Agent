@@ -41,6 +41,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     focus(id: string): void {
       screenLog.push(`focus ${id}`);
     }
+    claim(): void {}
     dispose(id: string): void {
       screenLog.push(`dispose ${id}`);
     }
@@ -78,6 +79,7 @@ afterEach(() => {
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const CODE_ID = "55555555-5555-4555-8555-555555555555";
 const WORKTREE_ID = "66666666-6666-4666-8666-666666666666";
 const X = "11111111-1111-4111-8111-111111111111";
@@ -141,7 +143,12 @@ function fakeTerminals() {
   };
 }
 
-const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+const streams: TerminalStreams = {
+  attach: () => () => {},
+  input: () => {},
+  resize: () => {},
+  claim: () => {},
+};
 
 function organization(): SessionMetadataApi {
   return {
@@ -154,7 +161,7 @@ function organization(): SessionMetadataApi {
 }
 
 /** Mounts App on the layout in `viki.panes`; without `terminals` the window has no client. */
-async function mount(terminals?: Terminals): Promise<void> {
+async function mount(terminals?: Terminals): Promise<FakeSocket> {
   const socket = new FakeSocket(true);
   const viki = createViki({
     url: "ws://127.0.0.1:8765/ws",
@@ -169,6 +176,7 @@ async function mount(terminals?: Terminals): Promise<void> {
         sessions: [
           sessionRow({ session_id: A, title: "Alpha" }),
           sessionRow({ session_id: B, title: "Beta" }),
+          sessionRow({ session_id: C, title: "Gamma" }),
         ],
       })}
       durable={fakeDurable()}
@@ -178,6 +186,7 @@ async function mount(terminals?: Terminals): Promise<void> {
   );
   act(() => socket.open());
   await settled();
+  return socket;
 }
 
 async function settled(): Promise<void> {
@@ -371,6 +380,24 @@ test("a terminal tab's menu has exactly Split right, Split down, Move to pane 2,
   await fake.list([]);
   expect(tabIds()).not.toContain("t1");
   expect(selectedChat()).toBe(B);
+});
+
+test("Close pane from a terminal in front, with no chat selected, opens none of the pane's chats", async () => {
+  const fake = fakeTerminals();
+  // Pane 1 holds Alpha, X's terminal and Gamma; pane 2 holds Beta.
+  seed(openTab(openTab(focusGroup(twoPanes(), "g1"), C), A));
+  const socket = await mount(fake.terminals);
+  await fake.list([row(X)]);
+  await click(screen.getByRole("button", { name: "Close: Alpha" }));
+  expect(selectedChat()).toBeUndefined();
+
+  await click(screen.getByRole("button", { name: "Tab actions: PowerShell" }));
+  await click(screen.getByRole("menuitem", { name: "Close pane" }));
+
+  expect(tabIds()).toEqual([B]);
+  expect(selectedChat()).toBe(B);
+  const opened = socket.sent.filter((frame) => frame.type === "session.open");
+  expect(opened.map((frame) => frame.session_id)).not.toContain(C);
 });
 
 test("a terminal tab dropped on the pane's right edge shows in a new pane, its screen parked before it mounts again", async () => {

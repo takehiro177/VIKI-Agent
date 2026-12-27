@@ -79,7 +79,7 @@ class HoldsRig(Rig):
             clock=self.clock,
             attended=lambda: self.attended,
             zone=JST,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
             seats=self.seats,
             chats=self.chats,
             ideas=self.runs,
@@ -399,7 +399,7 @@ def service_of(rig: HoldsRig) -> DecisionLoopService:
         rig.presence,
         rig.settings,
         now=rig.clock.wall,
-        plan_reading=lambda: rig.reading,
+        plan_reading=lambda *_: rig.reading,
         ideas=rig.ideas,
     )
 

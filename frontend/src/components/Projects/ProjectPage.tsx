@@ -9,12 +9,12 @@ import type { IssuesApi } from "../../clients/code/issuesApi";
 import type { OutsideApi } from "../../clients/code/outsideApi";
 import type { RootsApi } from "../../clients/code/rootsApi";
 import type { StorageJson } from "../../clients/code/storageApi";
-import { t, tf } from "../../i18n/t";
+import { t } from "../../i18n/t";
 import type { ProjectGroup, ProjectRow } from "../../state/projects";
 import { type CodeOpenRequest, CodeSidebar, codeFolderKey } from "../Workbench/CodeSidebar";
 import { Issues } from "../Workbench/Issues";
 import { QuickOpen } from "../Workbench/QuickOpen";
-import type { ProjectsPageTools } from "./ProjectsView";
+import { noWorktreeWords, type ProjectsPageTools, takesWorktree } from "./ProjectsView";
 import { WorktreeTable } from "./WorktreeTable";
 import "./WorktreePage.css";
 
@@ -37,11 +37,9 @@ export interface ProjectPageProps {
   issuesApi?: IssuesApi;
   /** The list of trees Git holds outside VIKI Agent; shown in the table only when given. */
   outsideApi?: OutsideApi;
-  mainBranch?: string | null;
   /** The file open in the app's viewer, if it belongs to this folder. */
   selected: CodeOpenRequest | null;
-  /** Opens a file (or closes the viewer on null). */
-  onOpenFile(request: CodeOpenRequest | null): void;
+  onOpenFile(request: CodeOpenRequest): void;
   onOpenUrl(url: string): void;
   /** Starts a chat in a worktree; answers a refusal code, or null once it started. */
   onStartSession(root: {
@@ -73,7 +71,6 @@ export function ProjectPage({
   codeApi,
   issuesApi,
   outsideApi,
-  mainBranch,
   selected,
   onOpenFile,
   onOpenUrl,
@@ -103,8 +100,12 @@ export function ProjectPage({
     draft: string,
     number: number,
   ): Promise<string | null> {
-    tools.openNewWorktree({ workspaceId, name: `issue-${number}`, firstMessage: draft });
-    return null;
+    const opened = tools.openNewWorktree({
+      workspaceId,
+      name: `issue-${number}`,
+      firstMessage: draft,
+    });
+    return opened ? null : "form_open";
   }
 
   const panel = (id: ProjectTabId) => `${ids}-panel-${id}`;
@@ -118,12 +119,18 @@ export function ProjectPage({
       <header className="worktree-head">
         <h2>{folder.name}</h2>
         <span className="chip">
-          {trusted ? t("projects.page.trusted") : t("projects.not_trusted")}
+          {folder.policy === "protected"
+            ? t("workspaces.policy.protected")
+            : trusted
+              ? t("projects.page.trusted")
+              : t("projects.not_trusted")}
         </span>
         {shared ? <span className="chip">{t("projects.page.shared")}</span> : null}
         <button
           type="button"
           className="btn go sm"
+          disabled={!takesWorktree(folder)}
+          title={noWorktreeWords(folder)}
           onClick={() => tools.openNewWorktree({ workspaceId })}
         >
           {t("projects.new_worktree")}
@@ -131,11 +138,8 @@ export function ProjectPage({
       </header>
       <div className="worktree-facts">
         <span>{folder.root}</span>
-        {mainBranch ? (
-          <span>{tf("projects.page.main_checkout_on", { branch: mainBranch })}</span>
-        ) : null}
       </div>
-      <div role="tablist" className="worktree-tabs">
+      <div role="tablist" className="worktree-tabs" aria-label={t("projects.page.tabs")}>
         {tabs.map(({ id, word }) => (
           <button
             key={id}
@@ -187,14 +191,7 @@ export function ProjectPage({
                 })
               }
             />
-            <CodeSidebar
-              api={codeApi}
-              folders={[folder]}
-              activeId={workspaceId}
-              selected={selected}
-              onOpen={onOpenFile}
-              onOpenProjects={tools.close}
-            />
+            <CodeSidebar api={codeApi} folder={folder} selected={selected} onOpen={onOpenFile} />
           </>
         )}
         {tab === "issues" && issuesApi && (

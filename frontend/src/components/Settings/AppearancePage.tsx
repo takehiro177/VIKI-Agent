@@ -22,12 +22,12 @@
 import { type ReactElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
-import { en } from "../../i18n/index";
 import { errorText, t } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
 import { Loading, Spinner } from "../Loading/Loading";
 import { type AppearanceValues, appearanceFromSettings } from "./appearance";
+import { valueLabel } from "./pages";
 
 export interface AppearancePageProps {
   store: ShellStore;
@@ -60,12 +60,18 @@ const DESC_KEY: Readonly<Record<AppearanceKey, Key>> = {
   reduce_motion: "settings.key.accessibility_reduce_motion.desc",
 };
 
-/** `components/Settings/pages.ts`'s `valueLabel` convention, reimplemented here rather than
- * imported (see the module doc): `settings.value.<key, dots as underscores>.<String(value)>`,
- * falling back to the raw token when the catalog has no such row. */
-function valueLabel(documentKey: string, value: unknown): string {
-  const candidate = `settings.value.${documentKey.replace(/\./g, "_")}.${String(value)}`;
-  return candidate in en ? t(candidate as Key) : String(value);
+/** `committed`, with the keys the user has changed taken from `draft`. */
+function overlay(
+  committed: AppearanceValues,
+  draft: AppearanceValues,
+  touched: ReadonlySet<AppearanceKey>,
+): AppearanceValues {
+  return {
+    theme: touched.has("theme") ? draft.theme : committed.theme,
+    density: touched.has("density") ? draft.density : committed.density,
+    font_scale: touched.has("font_scale") ? draft.font_scale : committed.font_scale,
+    reduce_motion: touched.has("reduce_motion") ? draft.reduce_motion : committed.reduce_motion,
+  };
 }
 
 /** The row meta line: the source label when source is not "default" and the applies
@@ -137,7 +143,7 @@ function AppearanceRow({
         >
           {allowed.map((candidate) => (
             <option key={String(candidate)} value={String(candidate)}>
-              {valueLabel(documentKey, candidate)}
+              {valueLabel(documentKey, candidate) ?? String(candidate)}
             </option>
           ))}
         </select>
@@ -173,32 +179,37 @@ export function AppearancePage({ store, onPreview }: AppearancePageProps): React
   // Re-seed the draft from every fresh document: untouched keys follow `committed` (so a change
   // landing from elsewhere is never silently lost), touched keys keep the user's own edit.
   useEffect(() => {
-    setDraft((previous) => ({
-      theme: touched.has("theme") ? previous.theme : committed.theme,
-      density: touched.has("density") ? previous.density : committed.density,
-      font_scale: touched.has("font_scale") ? previous.font_scale : committed.font_scale,
-      reduce_motion: touched.has("reduce_motion")
-        ? previous.reduce_motion
-        : committed.reduce_motion,
-    }));
+    setDraft((previous) => overlay(committed, previous, touched));
   }, [committed, touched]);
 
   // Leaving the page discards whatever preview is pending, without asking.
   // An effect (not a render-phase write) keeps the ref pointed at the latest `onPreview`, so the
   // unmount cleanup below calls it without making it a dependency of that cleanup itself.
-  const onPreviewRef = useRef(onPreview);
+  const latest = useRef({ onPreview, draft, touched });
   useEffect(() => {
-    onPreviewRef.current = onPreview;
+    latest.current = { onPreview, draft, touched };
   });
   useEffect(() => {
-    return () => onPreviewRef.current(null);
+    return () => latest.current.onPreview(null);
   }, []);
+
+  // A pending preview covers all four keys, so a change from elsewhere to an untouched one has to
+  // be previewed too.
+  useEffect(() => {
+    const { onPreview, draft, touched } = latest.current;
+    if (touched.size > 0) onPreview(overlay(committed, draft, touched));
+  }, [committed]);
 
   if (settings === null) {
     return snapshot.settingsStatus === "error" ? (
-      <p className="settings-state" role="status">
-        {errorText(new ShellApiError(0, snapshot.errors.settings))}
-      </p>
+      <>
+        <p className="settings-state" role="status">
+          {errorText(new ShellApiError(0, snapshot.errors.settings))}
+        </p>
+        <button type="button" className="btn alt sm" onClick={() => void store.refreshSettings()}>
+          {t("common.button.refresh")}
+        </button>
+      </>
     ) : (
       <Loading className="settings-state">{t("common.state.loading")}</Loading>
     );

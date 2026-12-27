@@ -46,6 +46,7 @@ export const FAKE_WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
 export const FAKE_PREVIEW_ID = "33333333-3333-4333-8333-333333333333";
 export const FAKE_VAULT_ROOT = "D:\\VIKI\\Vaults\\My notes";
 
+/** The settings the window tests read or change. */
 const SPECS: Readonly<
   Record<
     string,
@@ -130,7 +131,7 @@ const SPECS: Readonly<
   },
   "chat.default_mode": {
     kind: "enum",
-    allowed: ["acceptEdits", "default", "plan"],
+    allowed: ["acceptEdits", "auto", "default", "manual", "plan"],
     value: null,
     applies: "next_session",
     personal: false,
@@ -418,6 +419,7 @@ export function importPreviewFixture(overrides: Partial<ImportPreview> = {}): Im
     workspaces: [],
     executable_definitions: [],
     duplicate_ids: [],
+    truncated: false,
     ...overrides,
   };
 }
@@ -560,7 +562,7 @@ export function fakeShellApi(overrides: Partial<FakeShellData> = {}): FakeShellA
       record("selectWorkspace", commandId, workspaceId);
       const active = data.capabilities.workspace.active;
       // `_workspace_json`'s rule: the implicit scratch fallback needs no restart while nothing is
-      // selected, a vault active without its own selection already does (src/viki_agent/app/diagnostics.py:239-248).
+      // selected, a vault active without its own selection already does (src/viki_agent/app/diagnostics.py).
       const restart =
         active?.kind === "scratch"
           ? workspaceId !== null && workspaceId !== active.id

@@ -25,7 +25,8 @@ export interface ReadAloudVoicesFieldProps {
   value: unknown;
   labelId: string;
   readOnlyNoticeId: string | null;
-  onChange: (next: string | null) => void;
+  /** Takes a function from the newest map (queued saves included) to the JSON to save. */
+  onChange: (update: (current: unknown) => string | null) => void;
   controller?: ReadAloud;
 }
 
@@ -77,10 +78,12 @@ export function ReadAloudVoicesField({
 
   function pick(lang: string, uri: string): void {
     if (readOnly) return;
-    const next = { ...map };
-    if (uri === "") delete next[lang];
-    else next[lang] = uri;
-    onChange(serializeVoiceMap(next));
+    onChange((current) => {
+      const next = { ...parseVoiceMap(current) };
+      if (uri === "") delete next[lang];
+      else next[lang] = uri;
+      return serializeVoiceMap(next);
+    });
   }
 
   return (

@@ -50,6 +50,7 @@ button.agent {
   border: none;
   background: none;
   font: inherit;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }

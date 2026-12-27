@@ -214,7 +214,7 @@ def _note(
     tags: tuple[str, ...] | None = (),
     opening: str = "An opening",
 ) -> NoteFacts:
-    return NoteFacts(ref=ref, title=title, tags=tags, opening=opening, linked_stems=())
+    return NoteFacts(ref=ref, title=title, tags=tags, opening=opening)
 
 
 def _ticked_file(

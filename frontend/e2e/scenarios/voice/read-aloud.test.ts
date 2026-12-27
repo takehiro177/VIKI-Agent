@@ -72,7 +72,6 @@ test.each(["Settings", "New chat"])(
       await page.locator(".voice-mic").click();
       await waitForText(page, ".reply", "Prime directive 1");
       await waitForText(page, strip, "Speaking");
-      expect(await page.getByRole("button", { name: "Read this reply aloud" }).count()).toBe(0);
       const log = await spokenOf(page);
       expect(log.map((entry) => entry.text).join(" ")).toContain("Prime directive 1");
       for (const entry of log) {

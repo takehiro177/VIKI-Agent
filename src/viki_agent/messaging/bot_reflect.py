@@ -18,7 +18,8 @@
 `AutoLearning` starts the same runs without a click while `bots.auto_reflect` or
 `bots.auto_dream` is on, checked every TICK_S: a reflect once REFLECT_MIN_EPISODES unread episodes
 wait, a dream once DREAM_MIN_EPISODES new episodes and DREAM_GAP since the last dream, and only
-after the Bot has been quiet for QUIET. Each start counts against a daily limit per Bot.
+after the Bot has been quiet for QUIET, with no turn running and room for a proposal.
+Each start counts against a daily limit per Bot.
 """
 
 from __future__ import annotations
@@ -39,7 +40,15 @@ from viki_agent.automation.routines import parse_stamp, stamp
 from viki_agent.messaging.bot_excerpts import Excerpt, read_excerpts
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
 from viki_agent.messaging.bot_proposals import Run
-from viki_agent.messaging.dream_ops import check, dormant_retirements, views
+from viki_agent.messaging.bot_recall import kept
+from viki_agent.messaging.dream_ops import (
+    MAX_DREAM_OPS,
+    MAX_REFLECT,
+    check,
+    dormant_retirements,
+    removal_limit,
+    views,
+)
 from viki_agent.messaging.dream_reply import Mode, build_prompt, parse_reply
 from viki_agent.vaults.memory import MemoryServiceError
 
@@ -161,6 +170,12 @@ class LearningRunner:
     def running(self) -> Run | None:
         return self._running
 
+    def session_bot(self, session_id: str) -> str | None:
+        """The Bot whose run `session_id` is, while it goes: the run sends that Bot's
+        conversations, so it runs on the Bot's own Claude account."""
+        run = self._running
+        return run.bot_id if run is not None and run.session_id == session_id else None
+
     async def start(
         self, bot_id: str, mode: Mode, trigger: Literal["user", "auto"] = "user"
     ) -> Run:
@@ -170,12 +185,26 @@ class LearningRunner:
             if self._running is not None:
                 raise LearningError("run_running")
             plan = await run_sync(lambda: self._plan(bot_id, mode, trigger))
-            session = self._host.create(plan.run.session_id or "", read_only_tools=True)
+            try:
+                session = self._host.create(plan.run.session_id or "", read_only_tools=True)
+            except Exception:
+                await run_sync(lambda: self._not_started(plan.run))
+                raise
             self._running = plan.run
             task = asyncio.create_task(self._drive(plan, session))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
             return plan.run
+
+    def _not_started(self, run: Run) -> None:
+        self._learning.proposals.finish_run(
+            run.run_id,
+            reason="internal",
+            episodes=0,
+            proposed=0,
+            rejected=0,
+            now=stamp(self._learning.now()),
+        )
 
     def _plan(self, bot_id: str, mode: Mode, trigger: Literal["user", "auto"]) -> _Plan:
         learning = self._learning
@@ -218,9 +247,13 @@ class LearningRunner:
             mode=mode,
             bot_name=bot_name,
             purpose=str(identity.get("purpose") or ""),
-            records=[(r.label, "lesson" if r.lesson else "fact", r.claim) for r in records],
+            records=[
+                (r.label, "lesson" if r.lesson else "fact", r.claim) for r in records if r.shown
+            ],
             excerpts=excerpts,
-            max_proposals=3 if mode == "reflect" else 40,
+            max_proposals=MAX_REFLECT if mode == "reflect" else MAX_DREAM_OPS,
+            max_removals=removal_limit(records),
+            left_out=sum(not r.shown for r in records),
         )
         session_id = str(uuid.uuid4())
         state = self._host.app_state
@@ -253,22 +286,26 @@ class LearningRunner:
             log.warning("Bot learning run failed: %s", type(error).__name__)
         finally:
             unsubscribe()
-            self._running = None
-            with contextlib.suppress(Exception):
-                await self._host.close(plan.run.session_id or "")
             reason, proposed, rejected = outcome
             learning = self._learning
-            with contextlib.suppress(Exception):
-                await run_sync(
-                    lambda: learning.proposals.finish_run(
-                        plan.run.run_id,
-                        reason=reason,
-                        episodes=len(plan.excerpts),
-                        proposed=proposed,
-                        rejected=rejected,
-                        now=stamp(learning.now()),
+            # The result first: closing can take seconds, and a run neither going nor finished
+            # would leave the Learning card with nothing to show.
+            try:
+                with contextlib.suppress(Exception):
+                    await run_sync(
+                        lambda: learning.proposals.finish_run(
+                            plan.run.run_id,
+                            reason=reason,
+                            episodes=len(plan.excerpts),
+                            proposed=proposed,
+                            rejected=rejected,
+                            now=stamp(learning.now()),
+                        )
                     )
-                )
+            finally:
+                self._running = None
+                with contextlib.suppress(Exception):
+                    await self._host.close(plan.run.session_id or "")
 
     async def _outcome(self, plan: _Plan, session: _Session, turn: _Turn) -> tuple[str, int, int]:
         """(reason, "" when done; proposals stored; ops refused)."""
@@ -294,6 +331,7 @@ class LearningRunner:
         text = turn.text
         learning = self._learning
         run = plan.run
+        read = [e.episode.episode_id for e in plan.excerpts] if plan.mode == "reflect" else []
 
         def review_and_store() -> tuple[str, int, int]:
             parsed = parse_reply(text, plan.mode)
@@ -301,30 +339,38 @@ class LearningRunner:
                 return "no_reply", 0, 0
             ops, misshapen = parsed
             checked = check(ops, mode=plan.mode, excerpts=plan.excerpts, records=plan.records)
+            if checked.reason is not None:
+                # Read, though refused whole: automatic runs would ask about the same turns all day.
+                learning.episodes.mark_reflected(read)
+                return checked.reason, 0, misshapen + checked.rejected
+            now = learning.now()
             target = learning.admission(run.workspace_id).target
-            proposals = [p for p in checked.proposals if target == "vault" or p.op != "profile_add"]
+            stats = learning.proposals.stats(run.workspace_id, run.bot_id)
+            proposals = [
+                p
+                for p in checked.proposals
+                if (target == "vault" or p.op != "profile_add")
+                and not (p.op == "record_retire" and kept(stats.get(p.target_id or ""), now))
+            ]
             refused = len(checked.proposals) - len(proposals)
             if plan.mode == "dream":
                 proposals += dormant_retirements(
                     plan.records,
                     plan.items,
-                    learning.proposals.stats(run.workspace_id, run.bot_id),
-                    learning.now(),
+                    stats,
+                    now,
                     open_targets=learning.proposals.open_targets(run.bot_id)
                     | {p.target_id for p in proposals if p.target_id},
                 )
-            stored = learning.proposals.add(run, proposals, stamp(learning.now()))
-            learning.proposals.score(
-                run.workspace_id, run.bot_id, checked.scores, stamp(learning.now())
-            )
-            if plan.mode == "reflect":
-                learning.episodes.mark_reflected(e.episode.episode_id for e in plan.excerpts)
-            else:
+            stored, no_room = learning.proposals.add(run, proposals, stamp(now))
+            learning.proposals.score(run.workspace_id, run.bot_id, checked.scores, stamp(now))
+            if not no_room:  # else a later run reads the same work again
+                learning.episodes.mark_reflected(read)
+            if plan.mode == "dream":
                 learning.offer_skills(run.workspace_id, run.bot_id, plan.bot_name)
             rejected = misshapen + checked.rejected + refused
-            if checked.reason is not None:
-                return checked.reason, 0, rejected
-            return ("" if stored else "nothing_new"), stored, rejected
+            reason = "proposals_full" if no_room else "" if stored else "nothing_new"
+            return reason, stored, rejected
 
         return await run_sync(review_and_store)
 
@@ -338,11 +384,15 @@ class AutoLearning:
         learning: BotLearning,
         settings: Callable[[], Mapping[str, object] | None],
         *,
+        held: Callable[[str], bool] = lambda _bot_id: False,
         tick_s: float = TICK_S,
     ) -> None:
+        """`held` says whether VIKI's own starts as that Bot are held now (Decision's
+        `starts_held`); it is asked in a worker thread."""
         self._runner = runner
         self._learning = learning
         self._settings = settings
+        self._held = held
         self._tick_s = tick_s
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
@@ -399,11 +449,15 @@ class AutoLearning:
             return
         day = stamp(now - timedelta(days=1))
         for bot in learning.bots.list():
-            if bot["workspace_id"] != active:
+            profile = bot["profile"]
+            # An archived profile stops everything its Bot does, until it is unarchived.
+            if bot["workspace_id"] != active or profile is None or profile["archived"]:
                 continue
             bot_id = bot["bot_id"]
             last = learning.episodes.last_finished(bot_id)
-            if last is None or now - parse_stamp(last) < QUIET:
+            if last is None or learning.working(bot_id) or now - parse_stamp(last) < QUIET:
+                continue
+            if learning.proposals.full(bot_id) or self._held(bot_id):
                 continue
             if dream and learning.proposals.runs_since(bot_id, "dream", day) < DAILY_DREAMS:
                 previous = learning.proposals.last_run(bot_id, "dream")

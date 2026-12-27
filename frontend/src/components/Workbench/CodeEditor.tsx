@@ -15,6 +15,7 @@ import {
 // Types only: the module itself is reached through `import("./codemirror")` below, so the editor
 // stays out of the entry chunk (editorBoundary.unit.test.ts).
 import type { EditorHandle } from "./codemirror";
+import { UNSHOWN_REASONS } from "./FileView";
 import "./CodeEditor.css";
 
 export interface CodeEditorProps {
@@ -25,8 +26,6 @@ export interface CodeEditorProps {
   /** The file as just read, with text, hash, one of the four encodings and a newline but `mixed`.
    * Read once at mount: the caller keys the editor by folder and path. */
   file: CodeFile;
-  /** False when a failed read reopened the file from its retained buffer's base. */
-  fileVerified: boolean;
   fontSize: number;
   wrap: boolean;
   /** A save is stuck behind a recovery record: the caller refreshes its stopped-saves list. */
@@ -51,14 +50,13 @@ function editorCopy() {
     useDisk: "Use this version",
     conflict:
       "This file changed elsewhere. Your edit is kept. Compare, then save again or use the disk version.",
+    renamed: (path: string) =>
+      `Another program renamed this file to ${path}. Your edit is kept. Save again to save it there.`,
+    notSaved: "The file was not saved. Your edit is kept. Try again.",
+    unsure: "VIKI can't tell whether the file was saved. Your edit is kept. Save again.",
     cannotEdit: "The file on disk can no longer be edited here.",
     mixed: "The file on disk has mixed line endings.",
     newline: { lf: "LF", crlf: "CRLF", cr: "CR", none: "None" },
-    reasons: {
-      binary: "This file is binary, so it is not shown.",
-      unsupported_encoding: "This file's encoding is not supported, so it is not shown.",
-      too_large: "This file is over 1 MiB, so it is not shown.",
-    },
     refusal: {
       trust: "This folder isn't trusted, so it can't be saved to. Your edit is kept.",
       changed: "This folder changed. Reopen the project, then save again. Your edit is kept.",
@@ -74,7 +72,7 @@ function editorCopy() {
       invalid: "VIKI can't save this file.",
       pathTooLong: "This path is too long for Windows to open. Use a shorter file name or folder.",
       recovery:
-        "A previous save of this file needs recovery. Restart VIKI Agent, or forget its record under Stopped saves.",
+        "A previous save of this file has not finished. Save again in a moment. If this stays, finish it or forget its record under Stopped saves.",
       overloaded: "Saving is busy. Try again in a moment.",
       other: "The file could not be saved. Your edit is kept.",
     },
@@ -173,7 +171,6 @@ export function CodeEditor({
   policyRevision,
   rootPhysicalId,
   file,
-  fileVerified,
   fontSize,
   wrap,
   onBlocked,
@@ -195,6 +192,9 @@ export function CodeEditor({
   const root = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<EditorHandle | null>(null);
+  // The file's name on disk once a save has answered that only its letter case changed. The tab,
+  // its unsaved mark and the buffer keep `ref`, the name they were opened under.
+  const diskRef = useRef(ref);
   const latest = useRef({ save: () => {}, fontSize, wrap });
   const hintId = useId();
   const diskId = useId();
@@ -207,10 +207,10 @@ export function CodeEditor({
   const closeBlocked = dirty || retained || busy;
 
   useEffect(() => {
-    if (fileVerified && start.verified) {
+    if (start.verified) {
       confirmBufferBase({ workspaceId, ref, base: start.base, text: start.text });
     }
-  }, [start, workspaceId, ref, fileVerified]);
+  }, [start, workspaceId, ref]);
 
   useEffect(
     () =>
@@ -293,12 +293,12 @@ export function CodeEditor({
     handle.current?.setBase(next.text);
   }
 
-  async function showDiskVersion() {
-    const diskFile = await api.file(workspaceId, ref);
-    const fresh = editableBase(diskFile);
-    setDisk({ file: diskFile, usable: fresh !== null });
-    setMessage(fresh !== null ? copy.conflict : copy.cannotEdit);
-    return fresh;
+  /** The file now holds what was sent, so a disk version shown is gone. */
+  function showSaved() {
+    setDisk(null);
+    // Notify non-editing previews after a successful disk save.
+    noteSaved(workspaceId, ref);
+    if (diskRef.current !== ref) noteSaved(workspaceId, diskRef.current);
   }
 
   async function save() {
@@ -307,11 +307,30 @@ export function CodeEditor({
     const sent = current.text();
     const from = baseRef.current;
     const finish = beginBufferSave({ workspaceId, ref, base: from, text: sent });
+    // The version on disk decides after a conflict or a lost answer: a save whose answer was lost
+    // may have landed, and the next one then conflicts with the user's own text.
+    async function readBack(lost: boolean) {
+      const diskFile = await api.file(workspaceId, diskRef.current);
+      const fresh = editableBase(diskFile);
+      if (fresh !== null && lf(fresh.text) === lf(sent)) {
+        if (finish(fresh, handle.current?.text())) {
+          rebase(fresh);
+          setSaved(true);
+        }
+        showSaved();
+      } else if (lost && diskFile.sha256 === from.sha256) {
+        setMessage(copy.notSaved);
+      } else {
+        setDisk({ file: diskFile, usable: fresh !== null });
+        setMessage(fresh !== null ? copy.conflict : copy.cannotEdit);
+        if (fresh !== null && finish(fresh, handle.current?.text())) rebase(fresh);
+      }
+    }
     setBusy(true);
     setSaved(false);
     setMessage(null);
     try {
-      const result = await api.save(workspaceId, ref, {
+      const result = await api.save(workspaceId, diskRef.current, {
         policy_revision: policyRevision,
         root_physical_id: rootPhysicalId,
         content: sent,
@@ -325,19 +344,27 @@ export function CodeEditor({
           rebase(next);
           setSaved(true);
         }
-        // Notify non-editing previews after a successful disk save.
-        noteSaved(workspaceId, ref);
+        showSaved();
       } else if (result.cleanup_pending) {
         onBlocked();
         setMessage(copy.refusal.recovery);
+      } else if (result.renamed_to) {
+        // Every save under the old spelling conflicts, so the next one takes the name on disk. The
+        // base stays: if the text changed too, that save conflicts and shows it.
+        diskRef.current = result.renamed_to;
+        finish(from, handle.current?.text());
+        setMessage(copy.renamed(result.renamed_to));
       } else {
-        const fresh = await showDiskVersion();
-        if (fresh !== null && finish(fresh, handle.current?.text())) rebase(fresh);
+        await readBack(false).catch(() => setMessage(copy.refusal.other));
       }
     } catch (error) {
-      const code = error instanceof CodeApiError ? error.code : null;
-      if (code === "publication_busy" || code === "recovery_required") onBlocked();
-      setMessage(copy.refusal[(code !== null && REFUSAL_GROUPS.get(code)) || "other"]);
+      const code = error instanceof CodeApiError ? error.code : "unavailable";
+      if (code === "unavailable") {
+        await readBack(true).catch(() => setMessage(copy.unsure));
+      } else {
+        if (code === "publication_busy" || code === "recovery_required") onBlocked();
+        setMessage(copy.refusal[REFUSAL_GROUPS.get(code) ?? "other"]);
+      }
     } finally {
       finish();
       setBusy(false);
@@ -436,12 +463,19 @@ export function CodeEditor({
             <h3 id={diskId}>{copy.diskVersion}</h3>
             {disk.file.text !== null ? <pre>{disk.file.text}</pre> : null}
             {disk.file.reason !== null ? (
-              <p className="code-reason">{copy.reasons[disk.file.reason]}</p>
+              <p className="code-reason">{UNSHOWN_REASONS[disk.file.reason]}</p>
             ) : disk.file.newline === "mixed" ? (
               <p className="code-reason">{copy.mixed}</p>
             ) : null}
             {disk.usable ? (
-              <button type="button" onClick={takeDiskVersion}>
+              <button
+                type="button"
+                aria-disabled={busy}
+                onClick={() => {
+                  // A save on its way would land after this and replace the text taken here.
+                  if (!busy) takeDiskVersion();
+                }}
+              >
                 {copy.useDisk}
               </button>
             ) : null}

@@ -52,7 +52,12 @@ def _capture(
 
 def _listing(captures: tuple[Capture, ...], projects: tuple[str, ...] = ()) -> CaptureListing:
     return CaptureListing(
-        workspace_id="w1", captures=captures, projects=projects, partial=False, omitted=0
+        workspace_id="w1",
+        captures=captures,
+        projects=projects,
+        partial=False,
+        omitted=0,
+        omitted_projects=0,
     )
 
 

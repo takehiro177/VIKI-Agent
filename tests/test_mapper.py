@@ -14,8 +14,12 @@
 from __future__ import annotations
 
 import json
+import ntpath
+import os
+import posixpath
 import re
 import sys
+import unicodedata
 from itertools import product
 from typing import Any
 
@@ -33,6 +37,7 @@ from viki_agent.drivers.claude.mapper import (
     Mapper,
     _parse_command,
     _parse_task_notification,
+    _tail,
     reply_stopped,
     tool_question,
     tool_row,
@@ -42,6 +47,7 @@ from viki_agent.events import (
     Event,
     Hook,
     PermissionDenied,
+    RateLimit,
     Status,
     SubagentDone,
     SubagentStarted,
@@ -90,10 +96,41 @@ def test_tool_row_bash_with_no_command_is_empty() -> None:
     assert tool_row("Bash", {}, VAULT) == ToolRow(head="", rest="", tail="")
 
 
-def test_tool_row_read_is_vault_relative_case_insensitively() -> None:
+def test_tool_row_read_is_vault_relative_in_any_letter_case_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os.path, "normcase", ntpath.normcase)
     assert tool_row("Read", {"file_path": "c:\\VAULT\\30-knowledge\\x.md"}, VAULT) == ToolRow(
         head="Read", rest="30-knowledge/x.md", tail=""
     )
+
+
+def test_tool_row_read_is_vault_relative_in_any_letter_case_on_macos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os.path, "normcase", posixpath.normcase)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    row = tool_row("Read", {"file_path": "/Users/u/vault/x.md"}, "/Users/u/Vault")
+    assert row.rest == "x.md"
+    stored, typed = (unicodedata.normalize(form, "/Users/u/ヴォルト") for form in ("NFD", "NFC"))
+    for path, vault in ((stored, typed), (typed, stored)):
+        assert tool_row("Read", {"file_path": f"{path}/a/x.md"}, vault).rest == "a/x.md"
+
+
+def test_tool_row_names_another_folder_whole_when_only_its_letter_case_differs_on_linux(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os.path, "normcase", posixpath.normcase)
+    monkeypatch.setattr(sys, "platform", "linux")
+    row = tool_row("Write", {"file_path": "/home/u/PROJ/x.md"}, "/home/u/proj")
+    assert row.rest == "/home/u/PROJ/x.md"
+    row = tool_row("Write", {"file_path": "/home/u/proj/x.md"}, "/home/u/proj")
+    assert row.rest == "x.md"
+
+
+def test_tool_row_keeps_the_whole_name_when_lowercasing_the_folder_makes_it_longer() -> None:
+    row = tool_row("Read", {"file_path": "C:\\İzmir\\notes\\x.md"}, "C:\\İzmir")
+    assert row.rest == "notes/x.md"
 
 
 def test_tool_row_read_at_the_vault_root_is_empty() -> None:
@@ -799,7 +836,11 @@ def history_user(content: Any, **extra: Any) -> dict[str, Any]:
 
 
 def test_a_prompt_sent_as_blocks_is_the_typed_text_without_ide_context() -> None:
-    blocks = [text("<ide_opened_file>The user opened a.md</ide_opened_file>"), text("Go on")]
+    blocks = [
+        text("<ide_opened_file>The user opened a.md</ide_opened_file>"),
+        text("<browser_instruction>How to use the browser</browser_instruction>"),
+        text("Go on"),
+    ]
     message = _only(make_mapper().entry(history_user(blocks)), UserMessage)
     assert (message.text, message.command) == ("Go on", "")
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}
@@ -816,6 +857,14 @@ def test_injected_user_entries_are_not_the_owners_turns() -> None:
         history_user([text("<system-reminder>x</system-reminder>")]),
     ):
         assert mapper.entry(entry) == [], entry
+
+
+def test_a_shell_command_typed_in_a_terminal_shows_as_typed_without_its_output() -> None:
+    mapper = make_mapper()
+    typed = _only(mapper.entry(history_user("<bash-input>git status</bash-input>")), UserMessage)
+    assert (typed.text, typed.command) == ("!git status", "")
+    output = "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"
+    assert mapper.entry(history_user(output)) == []
 
 
 def test_a_compact_boundary_in_history_is_a_compacted_notice() -> None:
@@ -1049,6 +1098,39 @@ def test_history_async_launched_result_is_closed_by_the_task_notification() -> N
         "</task-notification>"
     )
     assert mapper.entry(notification) == [SubagentDone(block_id="toolu_a", status="completed")]
+
+
+@pytest.mark.parametrize(
+    ("saved", "shown"), [("completed", "completed"), ("killed", "stopped"), ("odd", "failed")]
+)
+@pytest.mark.parametrize("folded", [False, True])
+def test_history_closes_an_agent_from_either_form_of_its_notice(
+    saved: str, shown: str, folded: bool
+) -> None:
+    # Claude Code saves the notice as an attachment when the agent ended during a reply.
+    def notice(tool_id: str) -> dict[str, Any]:
+        text = (
+            f"<task-notification>\n<tool-use-id>{tool_id}</tool-use-id>\n"
+            f"<status>{saved}</status>\n</task-notification>"
+        )
+        if not folded:
+            return history_user(text)
+        return {
+            "type": "attachment",
+            "attachment": {
+                "type": "queued_command",
+                "commandMode": "task-notification",
+                "origin": {"kind": "task-notification", "producer": "session-task"},
+                "prompt": text,
+            },
+        }
+
+    mapper = make_mapper()
+    use = {"type": "tool_use", "id": "toolu_a", "name": "Agent", "input": {}}
+    mapper.entry({"type": "assistant", "message": {"id": "m1", "content": [use]}})
+    assert mapper.entry(notice("toolu_bash")) == []
+    done = _only(mapper.entry(notice("toolu_a")), SubagentDone)
+    assert (done.block_id, done.status) == ("toolu_a", shown)
 
 
 def test_history_missing_api_block_index_falls_back_to_the_live_rule() -> None:
@@ -1365,6 +1447,44 @@ def test_rate_limit_without_a_status_is_silent() -> None:
     assert make_mapper().frame(frame) == []
 
 
+@pytest.mark.parametrize(
+    ("extra", "kind", "stops"),
+    [
+        ({"isUsingOverage": True, "overageInUse": True}, "five_hour", False),
+        ({"isUsingOverage": True, "overageInUse": True}, "overage", True),
+        ({"isUsingOverage": True, "overageInUse": False}, "five_hour", True),
+        ({"isUsingOverage": True}, "five_hour", True),
+        ({"isUsingOverage": False}, "five_hour", True),
+    ],
+)
+def test_a_limit_that_paid_extra_usage_covers_does_not_stop_the_chat(
+    extra: dict[str, Any], kind: str, stops: bool
+) -> None:
+    info = {"status": "rejected", "rateLimitType": kind, "resetsAt": 1, **extra}
+    frame = {"type": "rate_limit_event", "rate_limit_info": info}
+    [limit] = make_mapper().frame(frame)
+    assert isinstance(limit, RateLimit)
+    assert limit.status == ("rejected" if stops else "paid")
+
+
+def test_the_model_button_s_saved_command_is_not_the_user_s_message() -> None:
+    def said(args: str, entrypoint: str) -> list[Any]:
+        tags = f"<command-name>/model</command-name>\n<command-args>{args}</command-args>"
+        return make_mapper().entry(history_user(tags, entrypoint=entrypoint))
+
+    assert said("opus", "viki-agent") == []
+    assert len(said("opus", "cli")) == len(said("", "viki-agent")) == 1
+
+
+def test_a_command_s_saved_answer_is_a_text() -> None:
+    answer = "<local-command-stdout>\x1b[1mContext\x1b[0m 12%</local-command-stdout>"
+    entry = {"type": "system", "subtype": "local_command", "uuid": "s1", "content": answer}
+    [shown] = make_mapper().entry(entry)
+    assert isinstance(shown, TextDone)
+    assert (shown.block_id, shown.text) == ("s1", "Context 12%")
+    assert make_mapper().entry({**entry, "content": "<command-name>/x</command-name>"}) == []
+
+
 def test_history_routing_reason_does_not_outlive_its_turn() -> None:
     """Live, the result frame drops an unclaimed reason; in history the next user entry does."""
     mapper = make_mapper()
@@ -1655,6 +1775,47 @@ def test_long_marker_line_streams_as_text_and_resumes_routing(split: int) -> Non
 
 def test_multi_edit_row_shows_the_workspace_relative_path() -> None:
     assert tool_row("MultiEdit", {"file_path": VAULT + "/notes/a.md"}, VAULT).rest == "notes/a.md"
+
+
+@pytest.mark.parametrize(
+    ("tool", "extra"),
+    [
+        ("Agent", {"task_type": "local_agent", "subagent_type": "Explore", "spawn_depth": 1}),
+        ("Workflow", {"task_type": "local_workflow"}),
+    ],
+)
+def test_a_stopped_background_run_closes_its_row(tool: str, extra: dict[str, Any]) -> None:
+    mapper = Mapper(vault=VAULT, mode="default")
+    use = {"type": "tool_use", "id": "t1", "name": tool, "input": {"description": "d"}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "launched"}
+    task = {"type": "system", "task_id": "k1"}
+    frames: list[dict[str, Any]] = [
+        {"type": "assistant", "message": {"id": "m1", "content": [use]}},
+        {**task, "subtype": "task_started", "tool_use_id": "t1", "is_backgrounded": True, **extra},
+        {
+            "type": "user",
+            "message": {"content": [result]},
+            "tool_use_result": {"status": "async_launched"},
+        },
+        # A stop may end with this frame alone, without a task_notification.
+        {**task, "subtype": "task_updated", "patch": {"status": "killed"}},
+    ]
+    events = [event for frame in frames for event in mapper.frame(frame)]
+    assert [event.status for event in events if isinstance(event, SubagentDone)] == ["stopped"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "structured", "tail"),
+    [
+        ("Glob", {"numFiles": 1}, "→ 1 file"),
+        ("Grep", {"mode": "files_with_matches", "numFiles": 0}, "→ 0 files"),
+        ("Grep", {"mode": "content", "numFiles": 0, "numLines": 1}, "→ 1 line"),
+    ],
+)
+def test_a_search_that_found_one_thing_reads_singular(
+    tool: str, structured: dict[str, object], tail: str
+) -> None:
+    assert _tail(tool, "", structured) == tail
 
 
 def test_a_quote_comes_off_before_a_long_message_is_cut() -> None:

@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from starlette.testclient import TestClient, WebSocketTestSession
@@ -321,6 +321,21 @@ def test_old_generation_cannot_mutate_replacement_actor(
         assert app.manager.get(NEW) is replacement
         assert app.manager.get(FORK) is None
         assert app.manager.app_state.prefs(NEW).effort == "low"
+
+
+def test_an_interrupt_also_stops_a_routine_run_that_waits_for_its_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped: list[str] = []
+    with running(tmp_path) as app, connected(app.client) as (ws, _):
+        target = subscribe(ws)[-1]
+        runner = cast(Any, app.client.app).state.routine_tasks
+        monkeypatch.setattr(runner, "stop_waiting", stopped.append)
+        for generation, status in ((identity(), "rejected"), (target["generation"], "unknown")):
+            command = mutation("turn.interrupt", generation)
+            ws.send_json(command)
+            assert receipt(ws, command)["data"]["status"] == status
+    assert stopped == [NEW]
 
 
 @pytest.mark.parametrize("altered", ["runtime_id", "request_id", "turn_id"])

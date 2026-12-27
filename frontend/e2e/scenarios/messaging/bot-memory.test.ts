@@ -213,6 +213,7 @@ test("the Bot memory card lists index and topic; View memory shows exact refs, i
     await dialog.getByRole("heading", { name: INDEX, exact: true, level: 3 }).waitFor();
     await dialog.getByRole("heading", { name: INDEX, exact: true, level: 1 }).waitFor();
     expect(await dialog.getByText(`# ${INDEX}`, { exact: true }).count()).toBe(0);
+    expect(await dialog.getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
     await files.getByRole("button", { name: /decisions/ }).click();
     await expect
       .poll(() => dialog.locator(".bot-memory-selected-ref").textContent())
@@ -231,40 +232,16 @@ test("the Bot memory card lists index and topic; View memory shows exact refs, i
   }
 });
 
-test.each(["Ask to review", "Ask to forget all…"])(
-  "%s opens an unsent task-thread draft scoped to the selected Bot",
-  async (label) => {
-    const { page, botId, sends, vaultWrites } = await createBot(`Memory ${label}`);
-    try {
-      const ref = `bot-memory/${botId}`;
-      const card = selectedBot(page).locator(".bot-memory-card");
-      await card.getByText(`Source ${ref}/`, { exact: true }).waitFor();
-      await card.getByRole("button", { name: label, exact: true }).click();
-      const draft = page.getByRole("textbox", { name: "Message", exact: true });
-      await expect.poll(() => draft.inputValue()).toContain(`folder at ${ref}/`);
-      if (label === "Ask to forget all…")
-        expect(await draft.inputValue()).toContain(
-          "confirm the listed files before changing or deleting anything",
-        );
-      expect(sends()).toBe(0);
-      expect(vaultWrites()).toBe(0);
-    } finally {
-      await page.close();
-    }
-  },
-);
-
-test("Ask {name} to change… opens an unsent main-chat draft for the selected Bot", async () => {
-  const { page, botId, sends, vaultWrites } = await createBot("Memory changer");
+test("Ask to review opens an unsent task-thread draft scoped to the selected Bot", async () => {
+  const { page, botId, sends, vaultWrites } = await createBot("Memory review");
   try {
     const ref = `bot-memory/${botId}`;
     const card = selectedBot(page).locator(".bot-memory-card");
     await card.getByText(`Source ${ref}/`, { exact: true }).waitFor();
-    await card.getByRole("button", { name: "Ask Memory changer to change…", exact: true }).click();
+    expect(await card.getByRole("button", { name: /to change|to forget/ }).count()).toBe(0);
+    await card.getByRole("button", { name: "Ask to review", exact: true }).click();
     const draft = page.getByRole("textbox", { name: "Message", exact: true });
-    await expect
-      .poll(() => draft.inputValue())
-      .toContain(`Please change the memory files in ${ref}/ as follows.`);
+    await expect.poll(() => draft.inputValue()).toContain(`folder at ${ref}/`);
     expect(sends()).toBe(0);
     expect(vaultWrites()).toBe(0);
   } finally {

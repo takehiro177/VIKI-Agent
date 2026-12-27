@@ -102,6 +102,9 @@ WORKER_FIXES = [
     ("worktree_taken", "new worktree"),
     ("chat_ended", "start a new worker"),
     ("chat_busy", "wait"),
+    ("unknown_chat", "chat list"),
+    ("chat_missing", "start a new worker"),
+    ("not_sent", "chat list"),
     ("not_your_worktree", "this chat made"),
     ("not_allowed", "can't start workers"),
 ]

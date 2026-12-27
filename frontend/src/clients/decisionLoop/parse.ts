@@ -136,8 +136,8 @@ const MAX_RUNNING = 20;
 const MAX_SPLIT = 20;
 /** Not set by the wire contract, kept finite. */
 const MAX_QUESTIONS = 50;
-/** The learning block's own fixed-size arrays: "weights[5]", "topics[7]", "reach[4]",
- * "costs[3]", "bins[5]" and "questions[7]". */
+/** The learning block's own fixed-size arrays: "weights[5]", "reach[4]", "costs[3]",
+ * "bins[5]" and "questions[7]"; "topics" holds at most one per candidate. */
 const MAX_LEARNING_WEIGHTS = 5;
 const MAX_LEARNING_TOPICS = CANDIDATES.length;
 const REACH_LEVELS: readonly DecisionLevel[] = ["list", "badge", "nudge", "alert"];
@@ -948,7 +948,7 @@ const PICTURE_LINE_KEYS = [
 ] as const;
 function parsePicture(value: unknown): PictureView | null {
   if (
-    !exact(value, ["state", "at", "chats", "counts", "lines"]) ||
+    !exactBesides(value, ["state", "at", "chats", "counts", "lines"], ["tasks_partial"]) ||
     !oneOf(value.state, PICTURE_STATES) ||
     !stampOrBlank(value.at) ||
     !flag(value.chats) ||
@@ -962,6 +962,7 @@ function parsePicture(value: unknown): PictureView | null {
     chats: value.chats,
     counts: value.counts as PictureView["counts"],
     lines: value.lines.filter(pictureLine).slice(0, MAX_PICTURE_LINES),
+    ...(value.tasks_partial === true ? { tasks_partial: true } : {}),
   };
 }
 

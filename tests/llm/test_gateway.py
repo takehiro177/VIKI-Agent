@@ -235,6 +235,19 @@ async def test_truncated_stream_and_malformed_tool_input_are_errors() -> None:
             _ = [part async for part in gateway.generate(connection(), {"messages": []})]
 
 
+@pytest.mark.parametrize(
+    ("given", "sent"),
+    [(None, "127.0.0.1"), ("corp.test", "corp.test,127.0.0.1"), ("*", "*")],
+)
+def test_a_connection_chat_goes_past_the_networks_proxy(
+    monkeypatch: pytest.MonkeyPatch, given: str | None, sent: str
+) -> None:
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    if given:
+        monkeypatch.setenv("NO_PROXY", given)
+    assert Gateway().issue(connection()).environment()["NO_PROXY"] == sent
+
+
 def test_runtime_capability_is_separate_from_window_token_and_revoked() -> None:
     calls = []
 
@@ -306,6 +319,41 @@ def test_responses_encrypted_reasoning_survives_a_tool_round_trip() -> None:
     )
     assert converted["input"][0] == reasoning
     assert converted["include"] == ["reasoning.encrypted_content"]
+
+
+async def test_the_gateway_sends_sealed_reasoning_back_only_through_its_own_connection() -> None:
+    seen: list[dict[str, Any]] = []
+    reasoning = {"type": "reasoning", "id": "rs_a", "encrypted_content": "opaque", "summary": []}
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        seen.append(json.loads(request.content))
+        rows = sse(
+            {"type": "response.output_item.done", "item": reasoning},
+            {"type": "response.completed", "response": {}},
+        )
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=rows)
+
+    gateway = Gateway(transport=httpx2.MockTransport(respond))
+    first, second = connection("responses"), connection("responses")
+    question = {"role": "user", "content": "synthetic"}
+
+    async def send(through: Connection, *messages: dict[str, Any]) -> bytes:
+        body = {"messages": list(messages), "max_tokens": 128}
+        return b"".join([part async for part in gateway.generate(through, body)])
+
+    signature = next(
+        row["delta"]["signature"]
+        for row in decoded(await send(first, question))
+        if row.get("delta", {}).get("type") == "signature_delta"
+    )
+    answer = {
+        "role": "assistant",
+        "content": [{"type": "thinking", "thinking": "", "signature": signature}],
+    }
+    await send(second, question, answer, question)
+    await send(first, question, answer, question)
+    assert not [item for item in seen[1]["input"] if item.get("type") == "reasoning"]
+    assert reasoning in seen[2]["input"]
 
 
 @pytest.mark.parametrize("mode", ["chat_completions", "responses"])

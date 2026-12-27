@@ -99,6 +99,16 @@ describe("Bots API", () => {
       await expect(api.threads?.(BOT)).rejects.toMatchObject({ code: "invalid_response" });
     }
   });
+  it("takes a count of unreadable saved threads, or none", async () => {
+    const asked = (body: unknown) =>
+      createBotsApi("t", vi.fn<typeof fetch>().mockResolvedValue(ok(body))).groups?.(WORKSPACE);
+    for (const body of [{ threads: [] }, { threads: [], unreadable: 2 }])
+      expect(await asked(body)).toEqual(body);
+    for (const unreadable of [-1, 0.5, "2", null])
+      await expect(asked({ threads: [], unreadable })).rejects.toMatchObject({
+        code: "invalid_response",
+      });
+  });
   it("counts a saved Bot thread's title in code points, as the server does", async () => {
     const saved = (title: string, threadId = "00000000-0000-4000-8000-0000000000a1") => ({
       thread_id: threadId,
@@ -229,7 +239,12 @@ describe("Bots API", () => {
       "/api/v2/bots",
       `/api/v2/bots/${BOT}`,
     ]);
-    expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({ authorization: "Bearer secret" });
+    // Only the list asks for the runs of every card Kanban shows.
+    expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({
+      authorization: "Bearer secret",
+      "x-viki-card-runs": "kanban",
+    });
+    expect(fetcher.mock.calls[1]?.[1]?.headers).toEqual({ authorization: "Bearer secret" });
   });
 
   it.each(['"', "\0"])("preserves 64 legal JSON-escaped Bot rows %#", async (escaped) => {
@@ -917,8 +932,14 @@ describe("Bots API", () => {
       await expect(api.list()).rejects.toMatchObject({ code: "invalid_response" });
     });
 
+    it("reads a run for every card Kanban shows, past the 16 newest", async () => {
+      const many = Array.from({ length: 40 }, (_, n) => ({ ...liveThread, ref: `kanban/${n}.md` }));
+      const body = listing({ ...bot, card_runs: many });
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(body));
+      expect(await createBotsApi("secret", fetcher).list()).toEqual(body);
+    });
+
     it.each([
-      { ...bot, card_runs: Array(17).fill(liveThread) },
       { ...bot, card_runs: [{ ...liveThread, extra: true }] },
       { ...bot, card_runs: [{ ...liveThread, ref: "not-kanban/example.md" }] },
       { ...bot, card_runs: [{ ...liveThread, ref: "kanban/\ud800.md" }] },

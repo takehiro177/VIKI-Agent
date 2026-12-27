@@ -93,9 +93,7 @@ def test_note_and_backlink_wire_include_resolution_and_partial_metadata(tmp_path
 
         backlinks = client.get("/api/v2/vaults/w/backlinks/target.md", headers=AUTH)
         assert backlinks.status_code == 200
-        assert backlinks.json()["backlinks"] == [
-            {"source": "source.md", "target": "target", "line": 1}
-        ]
+        assert backlinks.json()["backlinks"] == [{"source": "source.md", "target": "target"}]
 
 
 HISTORY = "/api/v2/vaults/w/history/notes/a.md"
@@ -281,6 +279,14 @@ def test_excerpt_answers_exactly_the_six_fields_for_a_line_span(tmp_path: Path) 
     assert body["modified_at"].endswith("Z")
 
 
+def test_a_query_takes_the_longest_ref_and_search_term_the_service_does() -> None:
+    """Each of these characters is twelve bytes in a query, the most any takes."""
+    ref = "\U00020bb7" * 509 + ".md"
+    with TestClient(_app(ExcerptService())) as client:
+        query = {"ref": ref, "start": 1_000_000, "end": 1_000_001}
+        assert client.get(EXCERPT, headers=AUTH, params=query).status_code == 200
+
+
 def test_excerpt_requires_auth_and_origin_and_reads_nothing_without_them() -> None:
     service = ExcerptService()
     query = "?ref=n.md&start=1&end=2"
@@ -374,7 +380,7 @@ def test_excerpt_start_and_end_must_be_one_to_seven_ascii_digits(query: str) -> 
         "q=n.md&start=1&end=2",
         "ref=n.md&start=1&end=2&",
         "ref=%ZZ&start=1&end=2",
-        "ref=" + "a" * 1_100 + "&start=1&end=2",
+        "ref=" + "a" * vault_api.MAX_QUERY_BYTES + "&start=1&end=2",
     ],
 )
 def test_excerpt_refuses_a_query_that_is_not_exactly_ref_start_and_end(query: str) -> None:

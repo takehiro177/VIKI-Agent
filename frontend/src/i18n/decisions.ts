@@ -8,16 +8,7 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "decisions.section": "Proposals",
-    "decisions.open": "Open",
-    "decisions.select": "Select {item}",
     "decisions.load_failed": "Could not load the list.",
-    "decisions.batch.approve": "Approve {count} selected…",
-    "decisions.batch.handoff": "Create drafts for {count} selected…",
-
-    "decisions.group.attention": "Needs attention",
-    "decisions.group.handed": "In progress",
-    "decisions.group.snoozed": "Later",
-    "decisions.group.recorded": "Recorded",
 
     "decisions.chip.handed": "Draft created",
     "decisions.chip.rejected": "Rejected",
@@ -26,7 +17,6 @@ export const catalog = defineCatalog({
     "decisions.chip.open": "Proposed",
     "decisions.chip.applied": "Note matches the proposal",
     "decisions.chip.unknown": "State unknown",
-    "decisions.chip_note": "The app has not checked the change itself",
 
     "decisions.retro.load_failed": "Could not load the item.",
     "decisions.retro.close": "Close",
@@ -39,7 +29,10 @@ export const catalog = defineCatalog({
     "decisions.proposal.withdraw_yes": "Withdraw",
     "decisions.proposal.withdraw_no": "Cancel",
     "decisions.proposal.open_editor": "Open in the editor",
+    "decisions.proposal.no_note": "This proposal is for a note that does not exist yet.",
     "decisions.proposal.too_large": "The diff is too large to show.",
+    "decisions.proposal.in_note": "The note already has this text.",
+    "decisions.proposal.line_breaks": "No line of text changes, only line breaks.",
     "decisions.proposal.no_source": "The source note was not found, so the diff cannot be shown.",
     "decisions.proposal.other_vault":
       "This is not a proposal for the vault that is open, so this action is unavailable.",

@@ -10,6 +10,7 @@ import type {
 import {
   AllNumbers,
   CalibrationPart,
+  calendarDate,
   QuestionsPart,
   ShadowPart,
   WhatChanged,
@@ -93,6 +94,11 @@ describe("WhatChanged", () => {
     expect(screen.getByText("Updated Oct 20, 2026")).toBeTruthy();
   });
 
+  test("dates in local time, early and late in the day", () => {
+    expect(calendarDate(new Date(2026, 11, 25, 0, 30).toISOString())).toBe("Dec 25, 2026");
+    expect(calendarDate(new Date(2026, 11, 25, 23, 30).toISOString())).toBe("Dec 25, 2026");
+  });
+
   test("omits the Updated line while unfitted, even with movers to show", () => {
     render(<WhatChanged learning={baseLearning({ fitted_at: null })} nowMs={NOW_MS} />);
     expect(screen.getByText("About Tasks due — higher (0.00 → 0.46)")).toBeTruthy();
@@ -149,6 +155,13 @@ function baseCalibration(overrides: Partial<LearningCalibration> = {}): Learning
 }
 
 describe("CalibrationPart", () => {
+  test("one decision with feedback reads as one", () => {
+    const bins = [{ low: 0.2, high: 0.4, n: 1, mean_p: 0.3, rate: 1 }];
+    render(<CalibrationPart calibration={baseCalibration({ n: 1, bins })} />);
+    expect(screen.getByText(/across 1 decision with feedback\./)).toBeTruthy();
+    expect(screen.getByText(/\(1 decision with feedback\)$/)).toBeTruthy();
+  });
+
   test("shows the error score and each non-empty bin", () => {
     render(<CalibrationPart calibration={baseCalibration()} />);
     expect(

@@ -31,6 +31,7 @@
 
 .excerpt-chip[data-state="stale"],
 .excerpt-chip[data-state="missing"],
+.excerpt-chip[data-state="shorter"],
 .excerpt-chip[data-state="unknown"] {
   border-color: var(--or);
 }
@@ -54,6 +55,7 @@
 
 .excerpt-chip[data-state="stale"] .excerpt-chip-meta,
 .excerpt-chip[data-state="missing"] .excerpt-chip-meta,
+.excerpt-chip[data-state="shorter"] .excerpt-chip-meta,
 .excerpt-chip[data-state="unknown"] .excerpt-chip-meta {
   color: var(--or-hi);
 }

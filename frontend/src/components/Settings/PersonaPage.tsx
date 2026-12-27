@@ -103,6 +103,10 @@ function personaFromForm(form: FormState): Persona {
   };
 }
 
+function sameForm(a: FormState, b: FormState): boolean {
+  return (Object.keys(a) as (keyof FormState)[]).every((key) => a[key] === b[key]);
+}
+
 function filePath(root: string, name: "AGENTS.md" | "CLAUDE.md"): string {
   return root + (/[\\/]$/.test(root) ? "" : root.includes("\\") ? "\\" : "/") + name;
 }
@@ -236,10 +240,12 @@ export function PersonaPage({
   const [read, setRead] = useState<ReadState | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   // `body` is the Persona section the form was seeded from (null for the add form), so a save of
-  // AGENTS.md can tell whether that section changed under the form.
+  // AGENTS.md can tell whether that section changed under the form. `seed` is what the form
+  // held when it was last filled or drafted: a different `value` is unsaved work.
   const [form, setForm] = useState<{
     source: FileRead;
     body: string | null;
+    seed: FormState;
     value: FormState;
   } | null>(null);
   const [draftResult, setDraftResult] = useState<{
@@ -253,7 +259,6 @@ export function PersonaPage({
     null,
   );
   const anyDirty = dirtyFiles.agents || dirtyFiles.claude;
-  useReportUnsavedWork("instructions", anyDirty);
 
   const current =
     read !== null &&
@@ -272,6 +277,8 @@ export function PersonaPage({
     [agents],
   );
   const activeForm = form?.source === agents ? form.value : null;
+  const formDirty = form !== null && form.source === agents && !sameForm(form.value, form.seed);
+  useReportUnsavedWork("instructions", anyDirty || formDirty);
   const activeDraftResult = draftResult?.source === agents ? draftResult.value : null;
 
   useEffect(() => {
@@ -324,10 +331,11 @@ export function PersonaPage({
     if (persona?.status !== "ok") return;
     const { body } = persona;
     // A save of AGENTS.md swaps in a new `agents`: keep unsent edits unless it changed the section.
+    const seed = formFromPersona(persona.persona);
     setForm((prev) =>
       prev !== null && prev.body === body
         ? { ...prev, source: agents }
-        : { source: agents, body, value: formFromPersona(persona.persona) },
+        : { source: agents, body, seed, value: seed },
     );
   }, [agents, persona]);
 
@@ -352,30 +360,29 @@ export function PersonaPage({
 
   function handleDraft(): void {
     if (!canDraft || currentBody === null) return;
-    const sent = onDraft(personaHandoff(currentBody));
-    setDraftResult({ source: agents, value: sent ? "sent" : "no_editor" });
+    draft(personaHandoff(currentBody));
   }
 
   function draft(text: string): void {
     if (protectedVault) return;
-    setDraftResult({ source: agents, value: onDraft(text) ? "sent" : "no_editor" });
+    const sent = onDraft(text);
+    setDraftResult({ source: agents, value: sent ? "sent" : "no_editor" });
+    // The typed values are in the draft now.
+    if (sent) setForm((prev) => prev && { ...prev, seed: prev.value });
   }
 
   function openAdd(): void {
     if (protectedVault || persona?.status !== "absent") return;
-    setForm({
-      source: agents,
-      body: null,
-      value: {
-        name: assistantName || "VIKI",
-        address: displayName || "you",
-        tone: "calm",
-        language: "English",
-        proactivity: "coach",
-        dos: "",
-        donts: "",
-      },
-    });
+    const seed: FormState = {
+      name: assistantName || "VIKI",
+      address: displayName || "you",
+      tone: "calm",
+      language: "English",
+      proactivity: "coach",
+      dos: "",
+      donts: "",
+    };
+    setForm({ source: agents, body: null, seed, value: seed });
   }
 
   /** Stores the starter plan's AGENTS.md proposal for the AGENTS.md editor to pick up. */
@@ -442,7 +449,8 @@ export function PersonaPage({
   }
 
   function readAgain(): void {
-    if (anyDirty && !window.confirm(t("settings.persona.editor.reread_confirm"))) return;
+    if ((anyDirty || formDirty) && !window.confirm(t("settings.persona.editor.reread_confirm")))
+      return;
     setReloadToken((token) => token + 1);
   }
 
@@ -461,11 +469,11 @@ export function PersonaPage({
               workspaceId={vault.workspace_id}
               load={starterPlan}
               refreshKey={starterRefreshKey}
-              // Every vault whose editor cannot save (not just "protected") has no dedicated
-              // AGENTS.md editor to route the rules change through, so it goes via the chat instead.
-              protectedVault={vault.policy !== "ordinary"}
+              // Every vault with no AGENTS.md editor here, a protected one or an ordinary one this
+              // app did not create, takes the rules change through the chat instead.
+              protectedVault={editorApi === null}
               onDraft={onDraft}
-              {...(vault.policy === "ordinary" ? { onReviewAgents: reviewAgentsProposal } : {})}
+              {...(editorApi !== null ? { onReviewAgents: reviewAgentsProposal } : {})}
             />
           )}
           <p className="settings-page-intro">

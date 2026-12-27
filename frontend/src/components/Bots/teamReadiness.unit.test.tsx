@@ -74,7 +74,7 @@ test("undefined vault is loading and null is no_vault, with no call", () => {
   expect(catalogFn).not.toHaveBeenCalled();
 });
 
-test("a check bump reads again and reads loading meanwhile", async () => {
+test("a check bump reads again and keeps the last answer meanwhile", async () => {
   const { api, catalogFn } = client(Promise.resolve(catalog([])));
   const { result, rerender } = renderHook(({ n }) => useTeamReadiness(api, "v1", n), {
     initialProps: { n: 0 },
@@ -82,7 +82,7 @@ test("a check bump reads again and reads loading meanwhile", async () => {
   await waitFor(() => expect(result.current).toBe("missing"));
   catalogFn.mockReturnValueOnce(new Promise(() => {}));
   rerender({ n: 1 });
-  expect(result.current).toBe("loading");
+  expect(result.current).toBe("missing");
   expect(catalogFn).toHaveBeenCalledTimes(2);
 });
 

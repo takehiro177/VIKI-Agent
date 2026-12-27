@@ -49,6 +49,13 @@ function focusableInside(dialog: HTMLElement): HTMLElement[] {
   });
 }
 
+/** Whether focus() on `element` would do anything: it is in the page and not switched off. */
+function canTakeFocus(element: HTMLElement | null | undefined): element is HTMLElement {
+  return Boolean(
+    element?.isConnected && !element.matches(":disabled") && !element.closest("[inert]"),
+  );
+}
+
 /** Keep a dialog in its own DOM position while providing modal keyboard and focus behavior. */
 export function useModalFocus({
   active,
@@ -82,6 +89,14 @@ export function useModalFocus({
       modal.opener = child.opener;
       modalStack.splice(childIndex, 0, modal);
     } else modalStack.push(modal);
+    // Read now: an opener that is gone by the close no longer says where it stood.
+    const around: HTMLElement[] = [];
+    for (
+      let node = modal.opener?.parentElement;
+      node && node !== document.body;
+      node = node.parentElement
+    )
+      around.push(node);
 
     // A dialog may be nested inside the app shell or next to it (SearchPalette).
     // Inert the siblings at each ancestor, preserving any pre-existing inert attribute.
@@ -187,7 +202,11 @@ export function useModalFocus({
         backgroundInert.delete(element);
       }
       if (!wasTop) return;
-      const target = modal.opener?.isConnected ? modal.opener : restoreRef.current?.();
+      let target = canTakeFocus(modal.opener) ? modal.opener : restoreRef.current?.();
+      if (!canTakeFocus(target)) {
+        const near = around.find((node) => node.isConnected && focusableInside(node).length > 0);
+        target = near && focusableInside(near)[0];
+      }
       const next = modalStack.at(-1);
       if (next && !next.panel.contains(target ?? null)) {
         next.focusFirst();
@@ -197,7 +216,7 @@ export function useModalFocus({
       // geometry can still be mid-transition (or, for a bar past its own local width under zoom,
       // genuinely overflowing) when a dialog closes, and a plain focus() would scroll the nearest
       // ancestor to reveal it — leaving .shell scrolled sideways after the dialog is long gone.
-      if (target?.isConnected) target.focus({ preventScroll: true });
+      target?.focus({ preventScroll: true });
     };
   }, [active, dialogRef, initialFocusRef]);
 }

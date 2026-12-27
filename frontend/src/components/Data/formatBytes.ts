@@ -1,8 +1,5 @@
-/**
- * A byte count from `src/viki_agent/app/data_api.py`'s filesystem walk (`LocationsPanel`), formatted
- * for a table cell. Binary units (1024): every count here comes from `os.scandir`/`st_size`, not
- * a network transfer, so the OS's own unit ladder is the one the user already reads on disk.
- */
+/** A byte count in words. Binary units (1024): these are sizes on disk, so they follow the
+ * operating system's own ladder. */
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 export function formatBytes(bytes: number): string {

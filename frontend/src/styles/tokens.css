@@ -395,11 +395,14 @@ html {
 /* The stacking order, written down once because the z-index declarations this app has are spread
    over the stylesheets of the components that own them and the next one added has nowhere else to
    look — that is how the slash menu came to be painted over by the jump pill:
-     100      image overlay
+     1200     Bot icon dialog
+     101      launch screen, session color menu
+     100      image overlay, left rail menus (Bots, Live now, session groups)
+     60       list of open tabs
      51 / 50  search palette (its panel, then its backdrop)
-     51       retry review, avatar editor (AvatarEditor.css:14)
+     51       retry review, avatar editor, MCP servers, Help
      50       decision inbox
-     50       settings review
+     50       settings review, note and memory dialogs
      45       data reset dialog
      45       rail drawer (its backdrop and its panel)
      44       VIKI panel
@@ -418,10 +421,10 @@ html {
    live in two kinds of place and both have to move together: the JavaScript that decides which
    rails are docked (components/Shell/useLayoutMode.ts, the single source of truth) and the CSS
    that reshapes what is left, every rule of which is under `not all and (min-width: 800px)` —
-   Shell.css, TopBar.css, StatusBar.css, Composer.css, ModelChip.css, Toast/SessionLimitToast.css
-   and styles/app.css. The negation is deliberate: `(max-width: 799px)` would leave the open
-   interval (799, 800) — reachable by zoom, since an 879px window at 110% reports about 799.1 —
-   with the drawers of the narrow layout and the CSS of the wide one. Not custom properties: a
+   in the stylesheet of each component it reshapes, and in styles/app.css. The negation is
+   deliberate: `(max-width: 799px)` would leave the open interval (799, 800) — reachable by zoom,
+   since an 879px window at 110% reports about 799.1 — with the drawers of the narrow layout and
+   the CSS of the wide one. Not custom properties: a
    media query cannot read one. */
 
 /* Bot icon hues (botIconDesign.ts BOT_HUES, botHues.ts): the two assigned-only hues' own colours.

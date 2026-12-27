@@ -67,7 +67,9 @@ export function RunInMenu({
   return (
     <Dropdown.Sub>
       <Dropdown.SubTrigger className="mi">
-        {place ? tf("terminals.run_in", { place: where }) : t("terminals.choose_folder")}
+        <span className="run-in-name">
+          {place ? tf("terminals.run_in", { place: where }) : t("terminals.choose_folder")}
+        </span>
       </Dropdown.SubTrigger>
       <Dropdown.Portal container={portalContainer}>
         <Dropdown.SubContent

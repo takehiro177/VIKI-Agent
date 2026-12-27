@@ -181,8 +181,10 @@ test("compact Skills uses one reader in the Connectors tab and opens the actual 
   selectRailTab("Connectors");
   expect(count.closest("details")).toBeNull();
   expect(screen.getByText("Catalog coverage: complete")).toBeTruthy();
+  // The tab that comes to the front reads the catalog again, from the source it knows.
+  await settled();
   expect(native.sources).toHaveBeenCalledTimes(1);
-  expect(native.catalog).toHaveBeenCalledTimes(1);
+  expect(native.catalog).toHaveBeenCalledTimes(2);
   expect(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" }))
       .getAllByRole("button")
@@ -208,7 +210,7 @@ test("compact Skills uses one reader in the Connectors tab and opens the actual 
       ?.querySelector("b"),
   ).toBeNull();
   expect(native.sources).toHaveBeenCalledTimes(2);
-  expect(native.catalog).toHaveBeenCalledTimes(2);
+  expect(native.catalog).toHaveBeenCalledTimes(3);
 });
 
 test("manual native filters survive App renders; an explicit Skills request deliberately remounts", async () => {

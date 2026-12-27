@@ -385,11 +385,15 @@ def _assigned(tree: ast.Module, names: set[str]) -> set[int]:
 
 
 # The module-level names whose strings are words, not Git arguments: the refusal messages (one
-# names a rebase) and the operation names `code_health` reports.
+# names a rebase) and the operation names a checkout's health reports.
 WORDS = {
     "integration_api": {"_MESSAGES"},
-    "code_health": {"Operation", "_OPERATIONS", "_PRECEDENCE"},
+    "code_checkout": {"Operation", "_IN_PROGRESS", "_PRECEDENCE"},
 }
+# The string each module writes a remote-tracking copy with, and how often it holds it: after a
+# push that landed (the command and its log line), and in a fetch's own refspec. Neither moves a
+# branch of the folder or of the remote.
+TRACKING = {"code_integration": ("update-ref", 2), "code_update": ("+refs/heads/", 1)}
 
 
 def _offending(value: str) -> bool:
@@ -417,6 +421,11 @@ def test_the_review_modules_hold_no_forcing_or_hook_skipping_git_string(module: 
                 }
         assert len(allowed) == 2  # its fetch and push URL reads
     allowed |= _assigned(tree, WORDS.get(module, set()))
+    if module in TRACKING:
+        text, times = TRACKING[module]
+        writes = {id(node) for node in strings if node.value == text}
+        assert len(writes) == times
+        allowed |= writes
     found = [
         node.value
         for node in strings
@@ -428,7 +437,7 @@ def test_the_review_modules_hold_no_forcing_or_hook_skipping_git_string(module: 
         if isinstance(call, ast.Call):
             words = [arg.value for arg in call.args if isinstance(arg, ast.Constant)]
             if "config" in words:
-                assert "--get" in words, words
+                assert {"--get", "--get-regexp"} & set(words), words
 
 
 def test_the_string_scan_sees_a_forcing_argument_in_an_f_string() -> None:

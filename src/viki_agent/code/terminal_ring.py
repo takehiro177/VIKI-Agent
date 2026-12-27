@@ -9,9 +9,9 @@ holds, and `replay_end` is where that client's live stream resumes. While that s
 before the first kept byte, no kept byte is a place to resume from: `replay_end` is None and
 `replay` is `fixup` alone, until the sequence ends and the scanner's boundary moves. Once bytes
 have been dropped, the kept bytes may start mid-line, so replay starts just after the first
-newline still held; and while the terminal is in the alternate screen, the kept alt-screen bytes
-are meaningless without the screen state behind them, so replay stops at the entry into alt
-screen instead of including them. Either way, `fixup` is appended last, so the terminal ends up
+newline still held. Kept alt-screen bytes are meaningless without the screen state behind them, so
+replay stops at the entry into an alternate screen the terminal is still in, and starts after the
+end of one whose entry is gone. Either way, `fixup` is appended last, so the terminal ends up
 in the stream's mode state at the boundary even though the replayed prefix no longer carries
 every mode-setting sequence that led there.
 """
@@ -40,10 +40,6 @@ class OutputRing:
     @property
     def end_offset(self) -> int:
         return self._start_offset + len(self._buf)
-
-    @property
-    def modes(self) -> Modes:
-        return self._modes
 
     @property
     def replay_end(self) -> int | None:
@@ -75,17 +71,20 @@ class OutputRing:
         end = self.replay_end
         if end is None:
             return fixup(modes)
-        text = bytes(self._buf[: end - self._start_offset])
-        text_start = self._start_offset
-        if self._start_offset > 0:  # bytes already dropped: a partial first line is unusable
-            newline = text.find(b"\n")
+        start = self._past_alt(self._start_offset)
+        if start == self._start_offset > 0:  # dropped bytes: a partial first line is unusable
+            newline = self._buf.find(b"\n", 0, end - start)
             if newline == -1:
                 return fixup(modes)
-            text = text[newline + 1 :]
-            text_start = self._start_offset + newline + 1
-        if modes.alt:
-            since = modes.alt_since
-            if since is None or since < self._start_offset:
-                return fixup(modes)  # the screen from before alt entry is already gone too
-            text = text[: since - text_start] if since > text_start else b""
-        return text + fixup(modes)
+            start = self._past_alt(start + newline + 1)
+        if modes.alt_since is not None:
+            end = modes.alt_since
+        first = self._start_offset
+        return bytes(self._buf[start - first : max(end, start) - first]) + fixup(modes)
+
+    def _past_alt(self, offset: int) -> int:
+        """`offset`, or the end of the ended alternate screen it is inside."""
+        for since, end in self._modes.alt_ended:
+            if since < offset < end:
+                return end
+        return offset

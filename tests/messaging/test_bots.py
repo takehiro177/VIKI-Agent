@@ -25,7 +25,7 @@ from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
 from viki_agent.app.settings import MAX_CODEX_BOTS, McpOff, SettingsConflict, codex_bots
 from viki_agent.automation.kanban import card_key
-from viki_agent.automation.routines import RoutineService, parse_stamp, stamp
+from viki_agent.automation.routines import MAX_ROUTINES, RoutineService, parse_stamp, stamp
 from viki_agent.automation.tasks import Attempt, TaskStore
 from viki_agent.code.card_line import CardLine, keyed_session
 from viki_agent.code.code_files import CodeError
@@ -223,8 +223,9 @@ def _is_uuid(value: object) -> bool:
 
 
 def client_accepts(runs: object) -> bool:
-    """The window client's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`): at most 16
-    entries of exactly these keys (plus an optional `session_id`, a uuid when present, and an
+    """An older window's rules for a Bot row's `card_runs` (botsApi.ts `cardRuns`, which now takes
+    any number): at most 16 entries of exactly these keys (plus an optional `session_id`, a uuid
+    when present, and an
     optional `starts`, an integer 0-256, and an optional `stopped`, only `True` and only on an
     ended run), a
     `kanban/` ref of at most 200 code points, a known kind, a review key of 64 lowercase hex for
@@ -1138,7 +1139,7 @@ async def test_a_card_stays_started_after_removing_its_checker(service: bots.Bot
         now=lambda: _STAMP,
         settings=_settings(service.store),
     )
-    line.bind_hold(lambda: False, lambda: 0)
+    line.bind_hold(lambda *_: False, lambda: 0)
     with pytest.raises(CodeError, match="card_started"):
         await line.check(workspace, ref, bot["bot_id"], auto=True)
     service.remove(checker["bot_id"], checker["state_revision"])
@@ -1207,7 +1208,7 @@ async def test_owner_stop_survives_worker_removal_and_reset(
         now=lambda: _STAMP,
         settings=_settings(service.store),
     )
-    line.bind_hold(lambda: False, lambda: 0)
+    line.bind_hold(lambda *_: False, lambda: 0)
     try:
         retry = keyed_session(workspace, ref, "d" * 64)
         ops = keyed_session(workspace, ref, "e" * 64)
@@ -1619,3 +1620,17 @@ def test_release_callback_runs_after_each_committed_deletion_only(rig: Any) -> N
         )
     assert reset.status_code == 200 and len(released) == 3
     assert released[-1] == {main: "released", shared: "released", reset_copy: "released"}
+
+
+def test_removed_routines_past_the_limit_leave_the_bots_page_open(
+    service: bots.BotService,
+) -> None:
+    bot = _bot(service)
+    removed = [_routine(service, bot, enabled=False) for _ in range(MAX_ROUTINES)]
+    for routine_id in removed:
+        service.routines.archive(routine_id, _id(), 1)
+    live = _routine(service, bot)
+
+    (row,) = service.list()
+    assert len(row["routine_ids"]) == MAX_ROUTINES  # the window takes no more
+    assert live in row["routine_ids"]

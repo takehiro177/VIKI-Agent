@@ -1,4 +1,7 @@
-"""Encrypted, immutable app profile revisions and transactional mutation receipts."""
+"""Encrypted, immutable app profile revisions and transactional mutation receipts.
+
+A revision's content never changes, but an old one nothing refers to is dropped when the store
+needs its place (`_make_room`)."""
 
 from __future__ import annotations
 
@@ -20,7 +23,10 @@ from viki_agent.profiles.profile_document import (
 )
 from viki_agent.storage import SessionStore
 
-MAX_PROFILES = 64
+MAX_PROFILES = 64  # not archived
+# A Bot leaves its profile when it is removed and no profile is deleted, so archived ones pile up.
+# The window's own list bound (`ARCHIVED_LIST_MAX` in profileApi.ts) is the same number.
+MAX_ARCHIVED_PROFILES = 256
 MAX_REVISIONS = 256
 MAX_TOTAL_BYTES = 32 << 20
 MAX_RECEIPTS = 65536
@@ -111,6 +117,60 @@ def _avatar_ref(
     return row[0]
 
 
+def _require_room(connection: sqlite3.Connection, *, archived: bool) -> None:
+    """Refuse one more profile in the active or the archived list."""
+    count = connection.execute(
+        "SELECT count(*) FROM profiles WHERE archived=?", (int(archived),)
+    ).fetchone()[0]
+    if count >= (MAX_ARCHIVED_PROFILES if archived else MAX_PROFILES):
+        raise ProfileError("archive_full" if archived else "capacity")
+
+
+def _make_room(connection: sqlite3.Connection, profile_id: str, incoming: int) -> None:
+    """Drop the oldest revisions nothing needs until `profile_id` can save one more of `incoming`
+    bytes. A chat, task thread or routine run reads the revision it was prepared with each time it
+    starts, so a bound one stays; the profile's current revision and the one before it stay too.
+    `profiles.current_revision` already names the revision being saved."""
+    count = connection.execute(
+        "SELECT count(*) FROM profile_revisions WHERE profile_id=?", (profile_id,)
+    ).fetchone()[0]
+    total = connection.execute(
+        "SELECT coalesce(sum(body_bytes),0) FROM profile_revisions"
+    ).fetchone()[0]
+    if count < MAX_REVISIONS and total + incoming <= MAX_TOTAL_BYTES:
+        return
+    free = connection.execute(
+        "SELECT r.profile_id,r.revision,r.body_bytes FROM profile_revisions r "
+        "JOIN profiles p ON p.profile_id=r.profile_id WHERE r.revision<p.current_revision-1 "
+        "AND (r.profile_id,r.revision) NOT IN "
+        "(SELECT profile_id,profile_revision FROM session_profile_bindings) "
+        "ORDER BY r.created_at,r.revision,r.profile_id"
+    ).fetchall()
+    dropped = []
+    if count >= MAX_REVISIONS:
+        own = next((row for row in free if row[0] == profile_id), None)
+        if own is None:
+            raise ProfileError("revisions_full")
+        free.remove(own)
+        dropped.append(own)
+        total -= own[2]
+    for row in free:
+        if total + incoming <= MAX_TOTAL_BYTES:
+            break
+        dropped.append(row)
+        total -= row[2]
+    if total + incoming > MAX_TOTAL_BYTES:
+        raise ProfileError("storage_full")
+    for owner, revision, _ in dropped:
+        connection.execute(
+            "DELETE FROM profile_avatar_refs WHERE profile_id=? AND profile_revision=?",
+            (owner, revision),
+        )
+        connection.execute(
+            "DELETE FROM profile_revisions WHERE profile_id=? AND revision=?", (owner, revision)
+        )
+
+
 def _mcp(document: ProfileDocument) -> ProfileDocument:
     """Refuse a write whose MCP configuration is outside the app's closed schema. Parsing stays
     tolerant, so a stored revision that no longer conforms still reads."""
@@ -156,17 +216,18 @@ class ProfileService:
         if type(archived) is not bool:
             raise ProfileError("invalid_input")
         require_private_store(self.store)
+        limit = MAX_ARCHIVED_PROFILES if archived else MAX_PROFILES
         with self.store._connection() as connection:
             cursor = connection.execute(
                 "SELECT p.*,r.revision,r.format,r.body,r.body_bytes,r.body_sha256 "
                 "FROM profiles p LEFT JOIN profile_revisions r "
                 "ON r.profile_id=p.profile_id AND r.revision=p.current_revision "
-                "WHERE p.archived=? ORDER BY p.created_at,p.profile_id LIMIT 65",
-                (int(archived),),
+                "WHERE p.archived=? ORDER BY p.created_at,p.profile_id LIMIT ?",
+                (int(archived), limit + 1),
             )
             names = [item[0] for item in cursor.description]
             rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
-        if len(rows) > MAX_PROFILES:
+        if len(rows) > limit:
             raise ProfileError("corrupt")
         result = []
         for row in rows:
@@ -339,11 +400,7 @@ class ProfileService:
             if operation in {"create", "duplicate"}:
                 if current:
                     raise ProfileError("conflict")
-                if (
-                    connection.execute("SELECT count(*) FROM profiles").fetchone()[0]
-                    >= MAX_PROFILES
-                ):
-                    raise ProfileError("capacity")
+                _require_room(connection, archived=False)
                 if source:
                     original = connection.execute(
                         "SELECT 1 FROM profile_revisions WHERE profile_id=? AND revision=?", source
@@ -362,6 +419,8 @@ class ProfileService:
                         raise ProfileError("conflict")
                     if state_revision >= MAX_INTEGER:
                         raise ProfileError("capacity")
+                    if archived != bool(current["archived"]):
+                        _require_room(connection, archived=archived)
                     state_revision += 1
                     revision = current["current_revision"]
                     connection.execute(
@@ -389,14 +448,7 @@ class ProfileService:
                 avatar_id = identity["avatar_asset_id"]
                 if avatar_id is not None and not avatar_committed(connection, avatar_id):
                     raise ProfileError("avatar_missing")
-                count = connection.execute(
-                    "SELECT count(*) FROM profile_revisions WHERE profile_id=?", (profile_id,)
-                ).fetchone()[0]
-                total = connection.execute(
-                    "SELECT coalesce(sum(body_bytes),0) FROM profile_revisions"
-                ).fetchone()[0]
-                if count >= MAX_REVISIONS or total + len(document.canonical) > MAX_TOTAL_BYTES:
-                    raise ProfileError("capacity")
+                _make_room(connection, profile_id, len(document.canonical))
                 connection.execute(
                     "INSERT INTO profile_revisions VALUES (?,?,1,?,?,?,?)",
                     (

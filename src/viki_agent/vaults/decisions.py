@@ -1,4 +1,4 @@
-"""The decision inbox: the vault and skill proposals waiting on the user.
+"""The decision inbox: the proposals waiting on the user.
 
 Nothing in the app reads a vault's `system/retro/*.md` Gate summary rows, here or in `rails`:
 retros are decided in the chat that runs /retro. `inbox()` does nothing but gate on the active
@@ -16,9 +16,8 @@ __all__ = ["DecisionError", "DecisionService"]
 
 
 class DecisionError(Exception):
-    def __init__(self, code: str, **extra: Any) -> None:
+    def __init__(self, code: str) -> None:
         self.code = code
-        self.extra = extra
         super().__init__(code)
 
 
@@ -35,7 +34,7 @@ class DecisionService:
         self._proposal_items = proposal_items
 
     def inbox(self) -> dict[str, Any]:
-        """The decision inbox: the vault and skill proposals waiting on the user."""
+        """The decision inbox: the proposals waiting on the user."""
         if self._workspaces.resolve_active().chat_only:
             raise DecisionError("no_vault")
         return {"items": list(self._proposal_items())}

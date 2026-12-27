@@ -8,7 +8,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, localIso } from "../../accept/m3b/fakes";
-import { shortcutLabel } from "../../commands";
 import type { Rails } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
 
@@ -65,6 +64,20 @@ function setPlatform(value: string): () => void {
     delete (window.navigator as { platform?: string }).platform;
   };
 }
+
+test("on macOS, Ctrl+K in the message box stays the Mac's own; elsewhere it opens the palette", () => {
+  const restore = setPlatform("MacIntel");
+  try {
+    mount();
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(fireEvent.keyDown(box, { key: "k", ctrlKey: true })).toBe(true); // not prevented
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+  } finally {
+    restore();
+  }
+});
 
 test("on macOS, Cmd+K opens the palette", () => {
   const restore = setPlatform("MacIntel");
@@ -140,13 +153,12 @@ test("on macOS, Cmd+Shift+O opens a session, and the mac labels show the mac hin
     fireEvent.keyDown(window, { key: "O", metaKey: true, shiftKey: true });
     expect(opened(socket)).toHaveLength(1);
     expect(screen.getByText("Search sessions").closest("button")?.textContent).toContain("⌘K");
-    expect(shortcutLabel("session.new", true)).toBe("⌥N");
   } finally {
     restore();
   }
 });
 
-test("on macOS, the app menu shows the Cmd labels for Settings and both searches", () => {
+test("on macOS, the app menu shows the Cmd labels for Settings and the search", () => {
   const restore = setPlatform("MacIntel");
   try {
     mount();
@@ -155,8 +167,6 @@ test("on macOS, the app menu shows the Cmd labels for Settings and both searches
     expect(settingsRow?.textContent).toContain("⌘,");
     const conversationsRow = screen.getByText("Search conversations").closest('[role="menuitem"]');
     expect(conversationsRow?.textContent).toContain("⌘K");
-    const vaultRow = screen.getByText("Search the vault").closest('[role="menuitem"]');
-    expect(vaultRow?.textContent).toContain("⌘⇧K");
   } finally {
     restore();
   }
@@ -171,4 +181,16 @@ test("on the default jsdom platform, the Cmd chords do nothing", () => {
   fireEvent.keyDown(window, { key: "˜", altKey: true, code: "KeyN" });
   fireEvent.keyDown(window, { key: "O", metaKey: true, shiftKey: true });
   expect(opened(socket)).toEqual([]);
+});
+
+test.each([
+  ["Alt+N", { key: "n", altKey: true }],
+  ["Ctrl+Shift+O", { key: "O", ctrlKey: true, shiftKey: true }],
+])("a held %s opens one session, and its repeats stay swallowed", async (_name, chord) => {
+  const { socket } = mount();
+  fireEvent.keyDown(window, chord);
+  await waitFor(() => expect(opened(socket)).toHaveLength(1));
+  expect(fireEvent.keyDown(window, { ...chord, repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(window, { ...chord, repeat: true })).toBe(false);
+  expect(opened(socket)).toHaveLength(1);
 });

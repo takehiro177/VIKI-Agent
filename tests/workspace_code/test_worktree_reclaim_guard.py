@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.app.test_workspaces import protected_at
 from tests.workspace_code.test_code_git import _git
 from tests.workspace_code.test_worktree_home_cleanup import (
     OLD,
@@ -24,6 +25,7 @@ from tests.workspace_code.test_worktree_home_cleanup import (
     _insert,
     _link,
 )
+from tests.workspace_code.test_worktree_removal import WINDOWS_ONLY
 from tests.workspace_code.test_worktree_sweep import _age, bind_copy
 from tests.workspace_code.test_worktrees import (
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
@@ -308,7 +310,16 @@ def _change_on_lease(
 
 
 @needs_git
-@pytest.mark.parametrize("change", ["recent", "pinned", "locked", "branch_changed"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "recent",
+        "pinned",
+        "locked",
+        "branch_changed",
+        pytest.param("protected_inside", marks=WINDOWS_ONLY),
+    ],
+)
 async def test_reclaim_in_decides_again_under_the_lease_and_answers_without_acting(
     tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -325,6 +336,16 @@ async def test_reclaim_in_decides_again_under_the_lease_and_answers_without_acti
             home.rig.store.set_worktree_detail(worktree.worktree_id, pinned=True)
         elif change == "locked":
             _git(home.rig.repo, "worktree", "lock", worktree.path)
+        elif change == "protected_inside":  # below an ignored folder, where Git names nothing
+            exclude = home.rig.repo / ".git" / "info" / "exclude"
+            exclude.parent.mkdir(exist_ok=True)
+            exclude.write_text("node_modules/\n", encoding="utf-8")
+            private = tmp_path / "PrivateSrc"
+            private.mkdir()
+            protected_at(home.rig.workspaces, private)
+            (tree / "node_modules").mkdir()
+            private.rename(tree / "node_modules" / "Private")
+            _age(tree, OLD)
         else:
             _git(tree, "checkout", "-q", "-b", "other")
             _age(tree, OLD)

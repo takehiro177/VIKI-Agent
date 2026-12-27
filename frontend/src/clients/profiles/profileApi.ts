@@ -15,6 +15,9 @@ export const PROFILE_ERROR_CODES = [
   "conflict",
   "command_conflict",
   "capacity",
+  "archive_full",
+  "revisions_full",
+  "storage_full",
   "newer_version",
   "invalid_document",
   "unavailable",
@@ -217,7 +220,9 @@ export interface ProfileApi {
 
 const RESPONSE_MAX_BYTES = 2 << 20;
 const TIMEOUT_MS = 15_000;
+// `MAX_PROFILES` and `MAX_ARCHIVED_PROFILES` in profiles/service.py.
 const LIST_MAX = 64;
+const ARCHIVED_LIST_MAX = 256;
 const NAME_MAX_BYTES = 128;
 const PURPOSE_MAX_BYTES = 2048;
 const PROVIDER_MAX_BYTES = 4096;
@@ -228,7 +233,7 @@ const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const TEXT = new TextEncoder();
 
 export const ACCENTS: readonly string[] = ["blue", "green", "orange", "purple", "red", "slate"];
-const SHAPES: readonly string[] = ["circle", "rounded", "square"];
+export const SHAPES: readonly string[] = ["circle", "rounded", "square"];
 const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 const PERMISSION_MODES: readonly string[] = ["default", "manual", "acceptEdits", "auto", "plan"];
 
@@ -481,10 +486,10 @@ function validateSummary(value: unknown): ProfileSummary | null {
   return value as unknown as ProfileSummary;
 }
 
-function validateList(value: unknown): ProfileSummary[] | null {
+function validateList(value: unknown, max: number): ProfileSummary[] | null {
   if (!exactKeys(value, LIST_KEYS)) return null;
   const rows = value.profiles;
-  if (!Array.isArray(rows) || rows.length > LIST_MAX) return null;
+  if (!Array.isArray(rows) || rows.length > max) return null;
   const summaries: ProfileSummary[] = [];
   for (const row of rows) {
     const summary = validateSummary(row);
@@ -662,7 +667,8 @@ export function createProfileApi(token: string, fetchImpl: typeof fetch = fetch)
         !Array.isArray(taken) ||
         taken.length > 8 ||
         !taken.every((item) => typeof item === "string" && item.isWellFormed()) ||
-        !(name === undefined || name === null || inByteRange(name, 1, 26))
+        // The server judges a name, with words for one it refuses.
+        !(name === undefined || name === null || inByteRange(name, 1, 1024))
       )
         return badInput();
       // The server's refusal (a code in `reason`, a path in `field`) arrives through
@@ -689,7 +695,7 @@ export function createProfileApi(token: string, fetchImpl: typeof fetch = fetch)
     async list(archived, signal) {
       const path = `/api/v2/profiles?archived=${archived ? "true" : "false"}`;
       const body = await request(path, "GET", undefined, signal);
-      return validateList(body) ?? badResponse();
+      return validateList(body, archived ? ARCHIVED_LIST_MAX : LIST_MAX) ?? badResponse();
     },
 
     async get(profileId, revision, signal) {

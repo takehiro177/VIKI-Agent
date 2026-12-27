@@ -1,16 +1,17 @@
 /**
- * The "Needs you" section atop the Kanban page (SN §F): blocked cards waiting on a decision and
+ * The "Needs you" section atop the Kanban page: blocked cards waiting on a decision and
  * review cards waiting on an approval. The caller reads
  * each card's body and owner tags and hands them in as `items`; this component renders them and
  * reports the owner's choice back through `onAnswer`/`onUndo`/`onOpenNote`, or, in message mode,
  * through `message.onSend`/`message.onCancel`. It never saves or sends anything itself.
  */
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { t, tf } from "../../i18n/t";
 import { botName } from "../Bots/team";
 import { Icon, type IconName } from "../Icon/Icon";
 import "./Kanban.css";
 import type { reviewAssessment } from "./cardChecks";
+import { clearCardDraft, noteCardQuestions, setCardDraft, useCardDraft } from "./cardDrafts";
 import type { CardAnswer, CardOption, CardRead } from "./kanbanBody";
 import type { KanbanCard, KanbanNotice } from "./kanbanCards";
 import { CARD_TEXT_CAP } from "./kanbanMessage";
@@ -53,6 +54,8 @@ export interface CardMessageView {
 }
 
 export interface KanbanNeedsYouProps {
+  /** The vault the cards are in; typed answers are kept per vault and card. */
+  workspaceId: string;
   items: NeedsYouItem[];
   /** `stopped` absent (an older caller) keeps the plain blocked/review summary; present — 0
    * included — folds it into the title count and switches the summary to its stopped-aware
@@ -71,25 +74,26 @@ export interface KanbanNeedsYouProps {
   /** The one card ref mid its 10 s Undo window; that item's own controls stay disabled. */
   lockedRef: string | null;
   notice: KanbanNotice | null;
+  /** What a Resume or a sent message ended with, on a line of its own: an answer's line and its
+   * Undo stay beside it. */
+  outcome?: KanbanNotice | null;
   /** Present only off the write path: the open draft to preview and this visit's sent refs.
    * Message mode is `!canWrite && message !== undefined`. */
   message?: CardMessageView;
   onAnswer(item: NeedsYouItem, answer: CardAnswer): void;
   onUndo(): void;
   onOpenNote(ref: string): void;
-  /** A stopped item's Resume choice: a fresh task thread of the run's Bot, named unread (F11).
-   * Offered in both write and message mode (section 4: "Message mode offers Resume and Open
-   * card only"). */
+  /** A stopped item's Resume choice: a fresh task thread of the run's Bot, named unread.
+   * Offered in both write and message mode. */
   onResume(item: NeedsYouItem): void;
   /** An asking item's Open chat: the session id of the chat that waits. Optional so existing
    * callers compile; without it an asking item draws no button. */
   onOpenChat?(sessionId: string): void;
   /** Mounted inside the right sidebar's Bot Home: no section, heading, counts or no-write line,
-   * one-column controls (Kanban.css), and with no write scope a stopped item draws no Resume. */
+   * one-column controls (Kanban.css). */
   embedded?: boolean;
 }
 
-/** Copied from KanbanView (not imported: KanbanView.tsx stays frozen until package P7). */
 export function updatedText(ageDays: number): string {
   if (ageDays === 0) return t("kanban.card.updated_today");
   if (ageDays === 1) return t("kanban.card.updated_yesterday");
@@ -125,10 +129,15 @@ function noticeText(notice: KanbanNotice): string {
       return tf("kanban.notice.changed", { title: notice.title });
     case "failed":
       return tf("kanban.notice.failed", { title: notice.title });
+    case "save_unknown":
+      return tf("kanban.notice.save_unknown", { title: notice.title });
     case "undone":
       return tf("kanban.notice.undone", { title: notice.title });
-    case "undo_refused":
-      return tf("kanban.notice.undo_refused", { title: notice.title });
+    case "undo_refused": {
+      const refused = tf("kanban.notice.undo_refused", { title: notice.title });
+      // "Saved" adds nothing to an answer that stands; what a Bot got, or didn't, does.
+      return notice.ended.kind === "saved" ? refused : `${refused} ${noticeText(notice.ended)}`;
+    }
     case "no_owner":
       return tf("kanban.notice.no_owner", { title: notice.title });
     case "message_refused":
@@ -150,6 +159,8 @@ function noticeText(notice: KanbanNotice): string {
       return tf("kanban.notice.full", { bot: botName(notice.bot) });
     case "wake_failed":
       return tf("kanban.notice.wake_failed", { bot: botName(notice.bot) });
+    case "wake_unknown":
+      return tf("kanban.notice.wake_unknown", { bot: botName(notice.bot) });
     case "message_busy":
       return tf("kanban.notice.message_busy", { bot: botName(notice.bot) });
     case "message_thread":
@@ -180,6 +191,11 @@ function noticeText(notice: KanbanNotice): string {
       return tf("kanban.notice.no_bot", { seat: notice.seat });
   }
 }
+
+/** What a typed answer to the item is for (`cardDrafts.ts`): a review's note is for the review, a
+ * reply is for the question the card asks. */
+const askedOf = ({ card, read }: NeedsYouItem): string =>
+  card.status === "review" ? "review" : `reply ${read?.body.needs?.question ?? ""}`;
 
 function focusOnMount(node: HTMLElement | null) {
   node?.focus();
@@ -228,7 +244,7 @@ function reviewReason({ review, read }: NeedsYouItem): string | null {
   return null;
 }
 
-/** How long after the preview mounts Send stays disabled (F11): the preview renders where the
+/** How long after the preview mounts Send stays disabled: the preview renders where the
  * control that opened it was, within a frame, so without a delay the second click of a double
  * click on that control would land on Send and send a message the owner never read. */
 export const SEND_ARM_MS = 600;
@@ -256,7 +272,7 @@ function MessagePreview({
     return () => clearTimeout(timer);
   }, []);
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a labelled group, not a form control (F11 spec).
+    // biome-ignore lint/a11y/useSemanticElements: a labelled group, not a form control.
     <div className="kanban-needs-preview" role="group" aria-labelledby={labelId}>
       <p id={labelId}>{tf("kanban.needs.preview_label", { bot })}</p>
       <pre tabIndex={-1} ref={focusOnMount}>
@@ -268,7 +284,7 @@ function MessagePreview({
           className="btn go sm"
           disabled={disabled || !armed}
           onClick={(event) => {
-            // F11: ignore the second click of a double click; with a long system double-click
+            // Ignore the second click of a double click; with a long system double-click
             // time it can still land here after Send arms.
             if (event.detail > 1) return;
             onSend();
@@ -285,6 +301,7 @@ function MessagePreview({
 }
 
 function NeedsYouArticle({
+  workspaceId,
   item,
   disabled,
   canWrite,
@@ -295,6 +312,7 @@ function NeedsYouArticle({
   onResume,
   onOpenChat,
 }: {
+  workspaceId: string;
   item: NeedsYouItem;
   disabled: boolean;
   canWrite: boolean;
@@ -306,10 +324,26 @@ function NeedsYouArticle({
   onOpenChat: ((sessionId: string) => void) | undefined;
 }) {
   const titleId = useId();
-  const [replyOpen, setReplyOpen] = useState(false);
-  const [replyText, setReplyText] = useState("");
-  const [sendBackOpen, setSendBackOpen] = useState(false);
-  const [noteText, setNoteText] = useState("");
+  const asks = askedOf(item);
+  const draft = useCardDraft(workspaceId, item.card.ref, asks);
+  const sendBackOpen = draft.note !== undefined;
+  const replyText = draft.reply ?? "";
+  const noteText = draft.note ?? "";
+  const setReplyText = (text: string | undefined) =>
+    setCardDraft(workspaceId, item.card.ref, asks, "reply", text);
+  const setNoteText = (text: string | undefined) =>
+    setCardDraft(workspaceId, item.card.ref, asks, "note", text);
+  // A note box that comes back with its draft does not take the focus; one the owner opens does.
+  const restored = useRef(sendBackOpen);
+  function openSendBack(text: string) {
+    restored.current = false;
+    setNoteText(text);
+  }
+  // Message mode: the typed answer goes once it was sent on this read.
+  const sent = item.read !== null && message?.sent.get(item.card.ref)?.sha256 === item.read.sha256;
+  useEffect(() => {
+    if (sent) clearCardDraft(workspaceId, item.card.ref);
+  }, [sent, workspaceId, item.card.ref]);
   const {
     card,
     read,
@@ -323,7 +357,7 @@ function NeedsYouArticle({
   const isReview = card.status === "review";
   const needs = read?.body.needs ?? null;
   const hasOptions = !isReview && !stopped && needs !== null && needs.options.length > 0;
-  const replyShown = !hasOptions || replyOpen;
+  const replyShown = !hasOptions || draft.reply !== undefined;
   const question = stopped
     ? tf("kanban.needs.stopped_question", { bot: stopped.botName })
     : needs?.question || (isReview ? t("kanban.needs.review_question") : "");
@@ -362,7 +396,7 @@ function NeedsYouArticle({
             <label>
               {t("kanban.needs.send_back_label")}
               <textarea
-                ref={focusOnMount}
+                ref={restored.current ? undefined : focusOnMount}
                 rows={4}
                 value={noteText}
                 disabled={disabled}
@@ -382,10 +416,7 @@ function NeedsYouArticle({
                 type="button"
                 className="btn alt sm"
                 disabled={disabled}
-                onClick={() => {
-                  setSendBackOpen(false);
-                  setNoteText("");
-                }}
+                onClick={() => setNoteText(undefined)}
               >
                 {t("kanban.needs.cancel")}
               </button>
@@ -406,10 +437,7 @@ function NeedsYouArticle({
                 type="button"
                 className="btn go sm"
                 disabled={disabled}
-                onClick={() => {
-                  setNoteText(t("kanban.needs.evidence_request"));
-                  setSendBackOpen(true);
-                }}
+                onClick={() => openSendBack(t("kanban.needs.evidence_request"))}
               >
                 {t("kanban.needs.request_evidence")}
               </button>
@@ -418,7 +446,7 @@ function NeedsYouArticle({
               type="button"
               className="btn alt sm"
               disabled={disabled}
-              onClick={() => setSendBackOpen(true)}
+              onClick={() => openSendBack("")}
             >
               {t("kanban.needs.send_back_open")}
             </button>
@@ -482,10 +510,7 @@ function NeedsYouArticle({
                   type="button"
                   className="btn alt sm"
                   disabled={disabled}
-                  onClick={() => {
-                    setReplyOpen(false);
-                    setReplyText("");
-                  }}
+                  onClick={() => setReplyText(undefined)}
                 >
                   {t("kanban.needs.cancel")}
                 </button>
@@ -497,7 +522,7 @@ function NeedsYouArticle({
             type="button"
             className="btn alt sm"
             disabled={disabled}
-            onClick={() => setReplyOpen(true)}
+            onClick={() => setReplyText("")}
           >
             {t("kanban.needs.reply_open")}
           </button>
@@ -668,6 +693,7 @@ function NeedsYouArticle({
 }
 
 export function KanbanNeedsYou({
+  workspaceId,
   items,
   counts,
   reading,
@@ -675,6 +701,7 @@ export function KanbanNeedsYou({
   saving,
   lockedRef,
   notice,
+  outcome = null,
   message,
   onAnswer,
   onUndo,
@@ -684,10 +711,18 @@ export function KanbanNeedsYou({
   embedded = false,
 }: KanbanNeedsYouProps) {
   const id = useId();
-  if (items.length === 0 && notice === null) return null;
+  // Only the page's own list holds every card; Bot Home's is one Bot's.
+  useEffect(() => {
+    if (embedded || reading) return;
+    const boxes = items.filter(
+      (item) => item.read !== null && !item.stopped && !item.asking && !item.start,
+    );
+    noteCardQuestions(workspaceId, new Map(boxes.map((item) => [item.card.ref, askedOf(item)])));
+  }, [embedded, reading, items, workspaceId]);
+  if (items.length === 0 && notice === null && outcome === null) return null;
   const headingId = `${id}-needs-title`;
   const stoppedCount = counts?.stopped;
-  const noticeLine = notice ? (
+  const answerLine = notice ? (
     <p className="kanban-needs-notice" role="status">
       {noticeText(notice)}
       {notice.kind === "saved" && notice.undo ? (
@@ -703,11 +738,31 @@ export function KanbanNeedsYou({
       ) : null}
     </p>
   ) : null;
+  const noticeLine = (
+    <>
+      {notice?.missed ? (
+        <p className="kanban-needs-notice" role="status">
+          {notice.missed
+            .map((ended) =>
+              tf("kanban.notice.missed", { title: ended.title, ending: noticeText(ended) }),
+            )
+            .join(" ")}
+        </p>
+      ) : null}
+      {answerLine}
+      {outcome ? (
+        <p className="kanban-needs-notice" role="status">
+          {noticeText(outcome)}
+        </p>
+      ) : null}
+    </>
+  );
   const articles = [...items]
     .sort((a, b) => priority(a) - priority(b))
     .map((item) => (
       <NeedsYouArticle
         key={item.card.ref}
+        workspaceId={workspaceId}
         item={item}
         disabled={saving || item.card.ref === lockedRef}
         canWrite={canWrite}

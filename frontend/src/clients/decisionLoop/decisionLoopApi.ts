@@ -26,7 +26,8 @@ import { type DataQuery, type DecisionLoopApi, DecisionLoopApiError } from "./ty
  * - `Authorization: Bearer <token>` only, relative paths, `cache: "no-store"`, never a query
  *   string; `content-type: application/json` only when the call has a body.
  * - One `AbortController` per call on a `setTimeout` a fake clock can own (never
- *   `AbortSignal.timeout`), merged with the caller's own signal where a route offers one; 15 s.
+ *   `AbortSignal.timeout`), merged with the caller's own signal where a route offers one; 15 s,
+ *   or `START_TIMEOUT_MS` for a route behind which the server starts work.
  * - `boundedJson` allows 4 MiB for launcher, page, data records, single record, calls and
  *   call detail views. `test_wire.py` checks the server's text views against that bound.
  *   Other responses, including errors, get 256 KiB. A success body that exceeds its limit,
@@ -51,6 +52,9 @@ const TEXT_VIEWS = new Set<(value: unknown) => unknown>([
   parseCallDetail,
 ]);
 const TIMEOUT_MS = 15_000;
+/** Starting a chat waits for Claude Code's own first handshake, which the server gives 60 s; the
+ * rest is for what the server reads and saves around it. */
+const START_TIMEOUT_MS = 90_000;
 const ITEM_KEY = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -85,6 +89,7 @@ export function createDecisionLoopApi(
     signal: AbortSignal | undefined,
     payload: unknown,
     maxBytes = MAX_RESPONSE,
+    timeoutMs = TIMEOUT_MS,
   ): Promise<{ status: number; ok: boolean; body: unknown }> {
     if (signal?.aborted) throw new DecisionLoopApiError("cancelled", 0);
     const controller = new AbortController();
@@ -94,7 +99,7 @@ export function createDecisionLoopApi(
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, TIMEOUT_MS);
+    }, timeoutMs);
     let response: Response | undefined;
     let body: unknown;
     try {
@@ -129,6 +134,7 @@ export function createDecisionLoopApi(
     signal: AbortSignal | undefined,
     payload: unknown,
     parse: (value: unknown) => T | null,
+    timeoutMs = TIMEOUT_MS,
   ): Promise<T> {
     const maxBytes =
       parse === parseLauncher
@@ -136,7 +142,14 @@ export function createDecisionLoopApi(
         : TEXT_VIEWS.has(parse)
           ? MAX_TEXT_VIEW_RESPONSE
           : MAX_RESPONSE;
-    const { status, ok, body } = await transport(path, method, signal, payload, maxBytes);
+    const { status, ok, body } = await transport(
+      path,
+      method,
+      signal,
+      payload,
+      maxBytes,
+      timeoutMs,
+    );
     if (!ok) throw refusalFrom(status, body);
     const parsed = parse(body);
     if (parsed === null) throw new DecisionLoopApiError("invalid_response", status);
@@ -206,7 +219,14 @@ export function createDecisionLoopApi(
       return send(`${BASE}/missions`, "GET", signal, undefined, parsePageMissions);
     },
     async startMission(itemKey, work) {
-      return send(`${BASE}/missions`, "POST", undefined, { item_key: itemKey, work }, parseMission);
+      return send(
+        `${BASE}/missions`,
+        "POST",
+        undefined,
+        { item_key: itemKey, work },
+        parseMission,
+        START_TIMEOUT_MS,
+      );
     },
     async stopMission(missionId) {
       return send(
@@ -237,6 +257,7 @@ export function createDecisionLoopApi(
         undefined,
         undefined,
         parsePageMissions,
+        START_TIMEOUT_MS,
       );
     },
     async stopSeat(routineId) {
@@ -257,6 +278,7 @@ export function createDecisionLoopApi(
         undefined,
         undefined,
         parsePageMissions,
+        START_TIMEOUT_MS,
       );
     },
     async stopChecks(workspaceId) {
@@ -277,6 +299,7 @@ export function createDecisionLoopApi(
         undefined,
         { item_key: itemKey },
         parsePageMissions,
+        START_TIMEOUT_MS,
       );
     },
     async createProposal(name, question) {

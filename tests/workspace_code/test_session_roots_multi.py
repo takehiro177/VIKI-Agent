@@ -153,7 +153,7 @@ async def test_pin_fork_reopen_and_catalog_keep_the_primary_cwd(env: Env) -> Non
     cwd = Path(env.display(primary))
     assert await reopened.resolve(SESSION) == cwd
     assert reopened.root_of(SESSION) == cwd
-    assert reopened.transcript_roots() == {SESSION: cwd, FORK: cwd}
+    assert reopened.transcript_roots_page()[0] == {SESSION: cwd, FORK: cwd}
     home = env.tmp_path / "catalog-home"
     _write(home, cwd, SESSION, _turn(1, "primary prompt", "reply", "main.py"))
     _write(home, Path(env.display(extra)), SESSION, _turn(2, "other prompt", "reply", "other.py"))

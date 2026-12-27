@@ -108,10 +108,11 @@ export function insertAt(
 
 // Scripts that separate words with spaces. Kanji and kana do not, so they get none.
 const SPACED = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hangul}\p{Nd}]$/u;
-const CLOSING = new Set([".", ",", "!", "?", ";", ":", ")", "]", '"', "'"]);
+const CLOSING = new Set([".", ",", "!", "?", ";", ":", ")", "]", '"', "'", "…", "%", "”", "»"]);
+const OPENING = new Set(["¿", "¡", "(", "[", "“", "«"]);
 
 function spaceBetween(left: string, right: string): boolean {
-  return (SPACED.test(left) || CLOSING.has(left)) && SPACED.test(right);
+  return (SPACED.test(left) || CLOSING.has(left)) && (SPACED.test(right) || OPENING.has(right));
 }
 
 function firstChar(s: string): string {

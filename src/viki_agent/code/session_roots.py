@@ -34,11 +34,15 @@ MAX_ROOT_ROWS = 4096
 MAX_ROOT_CONTEXT_BYTES = 64 * 1024
 MSG_ROOT_UNTRUSTED = (
     "This session's folder is not trusted, or was removed from VIKI Agent, so it can't start. "
-    "Trust it in Settings and send again, or start a new chat."
+    "Trust it on its page in Projects, then send again. If it was removed, start a new chat."
 )
 MSG_ROOT_MISSING = (
     "This session's folder can't be found, so it can't start. "
     "Put the folder back where it was, then send again."
+)
+MSG_LAUNCH_FOLDER = (
+    "This vault's folder was moved or replaced after VIKI Agent started, so no chat can start "
+    "in it. Put the folder back, or restart VIKI Agent."
 )
 MSG_WORKTREE_UNAVAILABLE = (
     "This session's worktree was removed or isn't available right now, so it can't start. "
@@ -328,7 +332,7 @@ class SessionRoots:
     def roots_for(self, session_ids: list[str]) -> dict[str, Path]:
         """Those of `session_ids` with a recorded root, to its cwd, read in chunked bulk
         statements rather than one read per id. Raises StateError on an unreadable store, as
-        `transcript_roots` does."""
+        `transcript_roots_page` does."""
         rows = self._store.session_root_paths(session_ids)
         found = {session_id: Path(root) for session_id, root in rows.items()}
         if self._copies is not None:
@@ -337,7 +341,9 @@ class SessionRoots:
         return found
 
     def transcript_roots_page(self) -> tuple[dict[str, Path], bool]:
-        """`transcript_roots` and whether the cap left recorded sessions out."""
+        """Every recorded session's id to its cwd, for the catalog's listing and search, and
+        whether the cap left some out. Raises StateError on an unreadable store: the catalog is
+        what decides what that means for a listing, and logs about it; this layer does not."""
         rows, truncated = self._store.list_session_roots(MAX_ROOT_ROWS)
         found = {row["session_id"]: Path(row["display_root"]) for row in rows}
         if self._copies is not None:
@@ -345,12 +351,6 @@ class SessionRoots:
             found |= {chat: self._copies(chat) for chat in chats}
             truncated = truncated or more
         return found, truncated
-
-    def transcript_roots(self) -> dict[str, Path]:
-        """Every recorded session's id to its cwd, for the catalog's listing and search.
-        Raises StateError on an unreadable store: the catalog is what decides what that means
-        for a listing, and logs about it; this layer does not."""
-        return self.transcript_roots_page()[0]
 
     def block(self, worktree_id: str) -> None:
         self._blocked.add(worktree_id)
@@ -372,6 +372,8 @@ class SessionRoots:
         longer trusted, present or ready."""
         row = await asyncio.to_thread(self._check, session_id)
         if row is None:
+            if not await asyncio.to_thread(self._launch_folder_stands):
+                raise StartError("bad_request", MSG_LAUNCH_FOLDER)
             return None
         # Last, on the loop, with no await before the return: the actor goes live synchronously
         # after this returns, so a removal that blocks and then asks live_in either refuses this
@@ -381,6 +383,12 @@ class SessionRoots:
         if any(worktree_id is not None and worktree_id in self._blocked for worktree_id in held):
             raise StartError("bad_request", MSG_WORKTREE_UNAVAILABLE)
         return Path(row["display_root"])
+
+    def _launch_folder_stands(self) -> bool:
+        """Whether the launch's vault is still the folder this launch opened. One put in its
+        place would load hooks and settings that nobody confirmed."""
+        active = self._workspaces.resolve_active()
+        return active.chat_only or self._workspaces.current_root(active.workspace) is not None
 
     async def context(self, session_id: str) -> str | None:
         """Revalidate a multi-folder selection for this turn and render its paths as JSON data."""
@@ -424,16 +432,23 @@ class SessionRoots:
             return ()
         folders = []
         for workspace_id in self._ticked():
-            try:
-                workspace = self._workspaces.get(workspace_id, kind="code")
-            except WorkspaceError:
-                continue  # unknown, removed, or a vault
-            if _trusted(workspace) and self._workspaces.current_root(workspace) == workspace.root:
+            workspace = self.share(workspace_id)
+            if workspace is not None:
                 folders.append(Path(workspace.root.display))
                 shared = self._shared_folder(workspace_id)
                 if shared is not None:
                     folders.append(shared)
         return tuple(folders)
+
+    def share(self, workspace_id: str) -> Workspace | None:
+        """Blocks. The ticked project a vault chat may use: trusted and still at its root."""
+        try:
+            workspace = self._workspaces.get(workspace_id, kind="code")
+        except WorkspaceError:
+            return None  # unknown, removed, or a vault
+        if _trusted(workspace) and self._workspaces.current_root(workspace) == workspace.root:
+            return workspace
+        return None
 
     def _check(self, session_id: str) -> SessionRootRow | None:
         row = self._store.get_session_root(session_id)

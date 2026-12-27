@@ -43,6 +43,7 @@ import { t, tf } from "../i18n/t";
 import type { AgentProvider } from "../protocol";
 import { agentLabel, isChatAgent } from "./chatAgents";
 import { approvalLine, type RunRequests, toolLine } from "./runGroups";
+import { serverTurnId } from "./skillTriggers";
 import type { AppSnapshot } from "./store";
 import { latestNote } from "./threadPosts";
 import {
@@ -138,6 +139,8 @@ export interface LiveNowLookups {
   unreadOf(sessionId: string): boolean;
   /** When this window last showed the chat to the user (ms since the epoch), or null if never. */
   lastShownOf(sessionId: string): number | null;
+  /** The chat's last turn as this window last showed it: its id if it had finished, else null. */
+  shownTurnOf(sessionId: string): string | null;
   /** The chat on screen now, or null when no chat is. */
   onScreen: string | null;
   /** Whether work this chat handed to another agent still runs. */
@@ -331,11 +334,12 @@ function stateOf(view: SessionView, lookups: LiveNowLookups, pinned: boolean): L
  * shown or it is marked unread. */
 export function chatState(
   view: SessionView,
-  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf" | "handingOf">,
+  seen: Pick<LiveNowLookups, "onScreen" | "unreadOf" | "lastShownOf" | "shownTurnOf" | "handingOf">,
 ): Exclude<LiveNowState, "ready"> | null {
   const id = view.sessionId;
   const unseen =
-    id !== seen.onScreen && (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id)));
+    id !== seen.onScreen &&
+    (seen.unreadOf(id) || finishedSinceShown(view, seen.lastShownOf(id), seen.shownTurnOf(id)));
   return derivedState(view, unseen, seen.handingOf?.(id) ?? false);
 }
 
@@ -354,21 +358,28 @@ function derivedState(
 
 /** True when the last turn finished after `lastShown`, or the chat was never shown in this
  * window. A turn read from history finished before this window could show it, so it never is;
- * a live turn whose end is unknown (no prompt time or duration) counts only when never shown. */
-export function finishedSinceShown(view: SessionView, lastShown: number | null): boolean {
+ * a live turn whose end is unknown (Claude Code started it by itself when background agents ended,
+ * so it has no prompt) counts unless it is `shownTurn`, the finished turn that was on screen. */
+export function finishedSinceShown(
+  view: SessionView,
+  lastShown: number | null,
+  shownTurn: string | null,
+): boolean {
   const last = view.turns.at(-1);
   if (!last || last.status === "running" || last.history) return false;
   if (lastShown === null) return true;
-  const ended = turnEnd(last);
-  return ended !== null && ended > lastShown;
+  const ended = turnEnd(view.turns);
+  return ended === null ? last.id !== shownTurn : ended > lastShown;
 }
 
-/** When a finished turn ended: its prompt's time plus its reported duration; null if unknown. */
-export function turnEnd(turn: Turn): number | null {
-  const at = turnStartedAt(turn);
-  if (at === undefined || turn.durationMs <= 0) return null;
-  const started = Date.parse(at);
-  return Number.isFinite(started) ? started + turn.durationMs : null;
+/** When the last of `turns`, finished, ended: its prompt's time plus its reported duration, which
+ * covers the messages it took on the way too, so the time is its first part's. Null if unknown. */
+export function turnEnd(turns: readonly Turn[]): number | null {
+  const last = turns.at(-1);
+  if (!last || last.durationMs <= 0) return null;
+  const first = turns.findLast((turn) => turn.id === serverTurnId(last.id));
+  const started = Date.parse((first && turnStartedAt(first)) ?? "");
+  return Number.isFinite(started) ? started + last.durationMs : null;
 }
 
 function sinceOf(
@@ -391,7 +402,7 @@ function sinceOf(
   // A start or crash error says nothing about when it came; a finished turn ended at its start
   // plus its reported duration.
   if (state === "failed" && last.status !== "error") return null;
-  const ended = turnEnd(last);
+  const ended = turnEnd(view.turns);
   return ended === null ? null : new Date(ended).toISOString();
 }
 

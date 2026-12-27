@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import sqlite3
 import sys
 import threading
@@ -54,6 +55,7 @@ from viki_agent.drivers.base import PermissionAnswer, StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import (
+    BackgroundChanged,
     Error,
     Event,
     PermissionRequested,
@@ -67,6 +69,7 @@ from viki_agent.events import (
     SessionStarted,
     TextDelta,
     TurnDone,
+    TurnStarted,
     Usage,
 )
 from viki_agent.messaging import card_claims, card_runs
@@ -105,8 +108,13 @@ def test_row2_expired_deadline() -> None:
 
 
 def test_row3_blocked_quota() -> None:
-    seen = observe(RateLimit(status="rejected"), TurnDone(status="success", usage=Usage()))
+    seen = observe(RateLimit(status="rejected"), TurnDone(status="error", usage=Usage()))
     assert outcome(seen, deadline=False) == ("blocked", "quota")
+
+
+def test_a_turn_that_completes_past_the_limit_succeeded() -> None:
+    seen = observe(RateLimit(status="rejected"), TurnDone(status="success", usage=Usage()))
+    assert outcome(seen, deadline=False) == ("succeeded", "")
 
 
 def test_row4_succeeded() -> None:
@@ -239,6 +247,49 @@ def test_the_first_turn_status_wins() -> None:
         TurnDone(status="success", usage=Usage()), TurnDone(status="error", usage=Usage())
     )
     assert outcome(seen, deadline=False) == ("succeeded", "")
+
+
+def _turn(status: Literal["success", "error", "cancelled"] = "success") -> tuple[Event, Event]:
+    return TurnStarted(turn_id=str(uuid.uuid4())), TurnDone(status=status, usage=Usage())
+
+
+def test_a_run_ends_with_the_last_turn_once_no_agent_is_left() -> None:
+    first, second = _turn(), _turn("error")
+    seen = observe(first[0], BackgroundChanged(agents=1), first[1])
+    assert seen.waiting and not seen.ended.is_set()
+    for envelope in envelopes(second[0], BackgroundChanged(agents=0)):
+        seen(envelope)
+    assert not seen.waiting and not seen.ended.is_set()
+    for envelope in envelopes(second[1]):
+        seen(envelope)
+    assert seen.ended.is_set()
+    assert outcome(seen, deadline=False) == ("failed", "turn_error")
+
+
+def test_an_agent_that_wakes_no_turn_ends_the_run_with_the_turn_before() -> None:
+    seen = observe(*_turn()[:1], BackgroundChanged(agents=2), _turn()[1])
+    for envelope in envelopes(BackgroundChanged(agents=1)):
+        seen(envelope)
+    assert not seen.ended.is_set()
+    for envelope in envelopes(BackgroundChanged(agents=0)):
+        seen(envelope)
+    assert seen.ended.is_set()
+    assert outcome(seen, deadline=False) == ("succeeded", "")
+
+
+def test_a_stopped_turn_ends_the_run_though_an_agent_is_left() -> None:
+    seen = observe(BackgroundChanged(agents=1), TurnDone(status="cancelled", usage=Usage()))
+    assert seen.ended.is_set()
+    assert outcome(seen, deadline=False) == ("cancelled", "stopped")
+
+
+def test_an_agents_card_stays_open_past_the_turn_that_started_it() -> None:
+    own = PermissionRequested(tool_use_id="t0", kind="tool", tool="Bash", summary="run")
+    card = dataclasses.replace(own, tool_use_id="t1", agent="Explore")
+    ended = TurnDone(status="error", usage=Usage())  # with it the actor drops the chat's own card
+    seen = observe(BackgroundChanged(agents=1), own, card, ended)
+    assert seen.open_cards == {"t1"}
+    assert outcome(seen, deadline=True) == ("expired", "waiting_for_user")
 
 
 def test_the_first_session_close_reason_wins() -> None:
@@ -1237,7 +1288,7 @@ def test_a_claim_left_by_a_crash_counts_for_nothing(
     assert (row["state"], row["outcome"], row["reason"], row["dispatched_at"]) == (
         "done",
         "cancelled",
-        "restarted",
+        "restarted_unsent",
         None,
     )
     with tasks.store._connection() as connection:
@@ -1334,7 +1385,8 @@ def test_reconcile_ends_a_dead_launchs_attempts_by_the_table(
         attempt = _open(dead, routine_id, minute, state)
         if command is not None:
             _seed_command(tasks, attempt.attempt_id, command)
-        expected[attempt.attempt_id] = ("done", result, "restarted", LATER)
+        reason = "restarted_unsent" if result == "cancelled" else "restarted"
+        expected[attempt.attempt_id] = ("done", result, reason, LATER)
     # Neither this launch's open attempt nor a finished one is the dead launch's to settle.
     mine = _open(tasks, routine_id, 100, "running")
     finished = _open(dead, routine_id, 101, "running")
@@ -1372,7 +1424,7 @@ def test_reconcile_after_a_failed_one_and_a_commands_reset_reads_sent_as_unknown
     assert _rows(tasks, "SELECT * FROM commands") == []
     assert TaskStore(tasks.store, SCOPE, NEW).reconcile(LATER) == 3
     assert _results(tasks) == {
-        claimed.attempt_id: ("done", "cancelled", "restarted", LATER),
+        claimed.attempt_id: ("done", "cancelled", "restarted_unsent", LATER),
         dispatching.attempt_id: ("done", "unknown", "restarted", LATER),
         running.attempt_id: ("done", "unknown", "restarted", LATER),
     }
@@ -1504,6 +1556,7 @@ def test_summaries_give_each_routines_last_and_active_run(
     assert summaries[routine_id] == {
         "last_run": runs[0],
         "last_attempt": runs[2],
+        "last_batch": [runs[2]],
         "active_runs": [active_run],
         "active_run": active_run,
     }
@@ -1512,6 +1565,7 @@ def test_summaries_give_each_routines_last_and_active_run(
     assert summaries[finished] == {
         "last_run": last,
         "last_attempt": last,
+        "last_batch": [last],
         "active_runs": [],
         "active_run": None,
     }
@@ -1521,6 +1575,60 @@ def test_summaries_give_each_routines_last_and_active_run(
     [other] = set(summaries) - {routine_id, finished}
     assert summaries[other]["last_run"]["reason"] == "busy"
     assert summaries[other]["last_attempt"] is None
+    assert summaries[other]["last_batch"] == []
+
+
+def test_summaries_give_every_run_of_the_newest_slot(
+    tasks: TaskStore, service: RoutineService
+) -> None:
+    routine_id = _routine(service)
+    _open(tasks, routine_id, 0, "claimed")
+    batch: list[Attempt] = []
+    with tasks.store._connection(write=True) as connection:
+        # A card routine's slot starts one run per waiting card, stamped 1 ms apart.
+        for offset in range(3):
+            batch.append(
+                tasks.insert_claim(
+                    connection,
+                    routine_id=routine_id,
+                    kind="schedule",
+                    revision=1,
+                    now=_at(1),
+                    scheduled_for=stamp(NOW + timedelta(minutes=1, milliseconds=offset)),
+                )
+            )
+        tasks.insert_skip(
+            connection,
+            routine_id=routine_id,
+            scheduled_for=_at(2),
+            revision=1,
+            reason="overlap",
+            now=_at(2),
+        )
+    tasks.finish(batch[0].attempt_id, "blocked", "needs_decision", _at(2))
+    tasks.finish(batch[2].attempt_id, "succeeded", "", _at(2))
+    summary = tasks.summaries()[routine_id]
+    assert summary["last_batch"] == tasks.runs(routine_id, 4, None)[1:]
+    assert [run["attempt"]["outcome"] for run in summary["last_batch"]] == [
+        "succeeded",
+        None,
+        "blocked",
+    ]
+    assert summary["last_batch"][0] == summary["last_attempt"]
+
+    manual = tasks.claim_manual(_routine(service), _ident(), 1, _at(1))[0]
+    alone = tasks.summaries()[manual.routine_id]
+    assert alone["last_batch"] == [alone["last_attempt"]]
+
+
+def test_an_attempt_has_ended_once_it_is_done_or_gone(
+    tasks: TaskStore, service: RoutineService
+) -> None:
+    attempt = _open(tasks, _routine(service), 0, "running")
+    assert not tasks.ended(attempt.attempt_id)
+    tasks.finish(attempt.attempt_id, "succeeded", "", _at(1))
+    assert tasks.ended(attempt.attempt_id)
+    assert tasks.ended(_ident())  # pruned from the history
 
 
 def test_effective_history_order_pages_and_survives_restart(
@@ -2418,11 +2526,19 @@ async def test_a_scheduled_run_rechecks_the_gate_on_its_bound_snapshot(
     ]
 
 
+async def _tick_until(clock: FakeClock, done: Callable[[], bool]) -> None:
+    """Ticks until `done`: another wait on the clock that ends late can swallow a single tick."""
+    async with asyncio.timeout(HANG_GUARD_S):
+        while not done():
+            clock.tick()
+            await asyncio.sleep(0.01)
+
+
 async def test_failures_after_acceptance_log_fixed_warnings_only(
     stack: Stack, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A refused draft clear lets the run go on; a failed final write leaves the attempt open
-    for reconcile and logs one warning that carries no exception text."""
+    """A refused draft clear lets the run go on; a failed final write is tried again until the app
+    closes, which leaves the attempt open for reconcile. No warning carries exception text."""
     runner, routine_id = _made(stack)
     save = runner.drafts.save
 
@@ -2431,21 +2547,58 @@ async def test_failures_after_acceptance_log_fixed_warnings_only(
             raise DraftError("unavailable")
         return save(key, revision, text)
 
+    refused = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    tries = 0
+
     def refuse_finish(*_args: object, **_kwargs: object) -> bool:
+        nonlocal tries
+        tries += 1
+        if tries > 1:
+            loop.call_soon_threadsafe(refused.set)
         raise StateError("busy")
 
     monkeypatch.setattr(runner.drafts, "save", refuse_clear)
     monkeypatch.setattr(runner.store, "finish", refuse_finish)
     attempt, _ = await runner.run_now(routine_id, _ident(), 1)
     ended = asyncio.gather(*runner._runs, return_exceptions=True)
+    await _tick_until(stack.clock, refused.is_set)
+    await asyncio.wait_for(runner.close(), HANG_GUARD_S)
     assert [type(result) for result in await asyncio.wait_for(ended, HANG_GUARD_S)] == [StateError]
     assert [
         (record.getMessage(), record.exc_info)
         for record in caplog.records
         if record.name == "viki_agent.automation.tasks"
-    ] == [("routine draft clear failed", None), ("routine run failed", None)]
+    ] == [
+        ("routine draft clear failed", None),
+        ("routine end not saved yet, trying again", None),
+        ("routine run failed", None),
+    ]
     assert _attempt(runner.store, attempt.attempt_id)["state"] == "running"
     assert stack.manager.get(attempt.session_id) is None
+
+
+async def test_an_end_the_store_refused_is_saved_later(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner, routine_id = _made(stack)
+    finish = runner.store.finish
+    refusals = 0
+
+    def refuse_twice(*args: Any, **kwargs: Any) -> bool:
+        nonlocal refusals
+        if refusals < 2:
+            refusals += 1
+            raise StateError("busy")
+        return finish(*args, **kwargs)
+
+    monkeypatch.setattr(runner.store, "finish", refuse_twice)
+    attempt, _ = await runner.run_now(routine_id, _ident(), 1)
+    ended = asyncio.gather(*runner._runs)
+    await _tick_until(stack.clock, ended.done)
+    await ended
+    row = _attempt(runner.store, attempt.attempt_id)
+    assert refusals == 2 and (row["state"], row["outcome"]) == ("done", "succeeded")
 
 
 CARD = PermissionRequested(tool_use_id="t1", kind="tool", tool="Bash", summary="run")
@@ -3083,6 +3236,84 @@ async def test_unattended_question_card_is_denied_once_at_deadline_without_retry
     assert runner.routines.get(routine_id)["tested_revision"] is None
 
 
+# --- a run whose turn started a background agent ---
+
+
+@pytest.fixture
+def patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests read the store while the run writes it from its own threads. A loaded machine
+    can hold the write lock past the store's busy wait, which they are not about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
+
+
+async def _waiting_run(stack: Stack) -> tuple[TaskRunner, str, Attempt]:
+    """A manual run whose turn is done while an agent it started still works."""
+    stack.script = (TurnStarted(turn_id=_ident()), BackgroundChanged(agents=1), DONE)
+    runner, routine_id = _made(stack)
+    attempt, _ = await runner.run_now(routine_id, _ident(), 1)
+    async with asyncio.timeout(HANG_GUARD_S):
+        while _attempt(runner.store, attempt.attempt_id)["state"] in ("claimed", "dispatching"):
+            await asyncio.sleep(0)
+    [seen] = runner._runs.values()
+    assert seen.waiting
+    assert stack.manager.get(attempt.session_id) is not None
+    assert runner.routines.get(routine_id)["tested_revision"] is None
+    return runner, routine_id, attempt
+
+
+@pytest.mark.usefixtures("patient_store")
+async def test_a_run_waits_for_its_agent_and_ends_with_the_turn_it_wakes(stack: Stack) -> None:
+    runner, routine_id, attempt = await _waiting_run(stack)
+    driver = stack.rig.drivers[0]
+    for event in (TurnStarted(turn_id=_ident()), BackgroundChanged(agents=0), DONE):
+        assert stack.manager.get(attempt.session_id) is not None
+        driver.emit(event)
+    row = await _ended(runner, attempt)
+    assert (row["outcome"], row["reason"]) == ("succeeded", "")
+    assert stack.manager.get(attempt.session_id) is None
+    assert runner.routines.get(routine_id)["tested_revision"] == 1
+
+
+@pytest.mark.usefixtures("patient_store")
+async def test_a_crash_while_a_run_waits_for_its_agent_is_a_failure(stack: Stack) -> None:
+    runner, routine_id, attempt = await _waiting_run(stack)
+    driver = stack.rig.drivers[0]
+    driver.emit(BackgroundChanged(agents=0))  # the process ended, and its agents with it
+    driver.emit(Error(code="crashed", message="", recoverable=True))
+    row = await _ended(runner, attempt)
+    assert (row["outcome"], row["reason"]) == ("failed", "crashed")
+    assert runner.routines.get(routine_id)["tested_revision"] is None
+
+
+@pytest.mark.usefixtures("patient_store")
+async def test_closing_the_chat_of_a_waiting_run_cancels_it(stack: Stack) -> None:
+    runner, routine_id, attempt = await _waiting_run(stack)
+    await stack.manager.close(attempt.session_id)
+    row = await _ended(runner, attempt)
+    assert (row["outcome"], row["reason"]) == ("cancelled", "session_closed")
+    assert runner.routines.get(routine_id)["tested_revision"] is None
+
+
+@pytest.mark.usefixtures("patient_store")
+async def test_stop_ends_a_run_that_only_waits_for_its_agent(stack: Stack) -> None:
+    runner, _routine_id, attempt = await _waiting_run(stack)
+    assert not runner.stop_waiting(_ident())
+    assert runner.stop_waiting(attempt.session_id)
+    assert not runner.stop_waiting(attempt.session_id)
+    row = await _ended(runner, attempt)
+    assert (row["outcome"], row["reason"]) == ("cancelled", "stopped")
+    assert stack.manager.get(attempt.session_id) is None
+
+
+@pytest.mark.usefixtures("patient_store")
+async def test_the_deadline_covers_the_wait_for_an_agent(stack: Stack) -> None:
+    runner, _routine_id, attempt = await _waiting_run(stack)
+    stack.pass_deadline()
+    row = await _ended(runner, attempt)
+    assert (row["outcome"], row["reason"]) == ("expired", "deadline")
+    assert stack.manager.get(attempt.session_id) is None
+
+
 STOP = PermissionAnswer(allow=False, stop_at_draft=True)
 
 
@@ -3164,7 +3395,7 @@ async def test_a_manual_run_blocked_for_another_reason_leaves_its_revision_untes
 ) -> None:
     runner = stack.runner()
     routine_id = runner.routines.create(_ident(), _raw(stack))[0]["routine_id"]
-    stack.script = (RateLimit(status="rejected"), DONE)
+    stack.script = (RateLimit(status="rejected"), TurnDone(status="error", usage=Usage()))
     row = await _manual(runner, routine_id)
     assert (row["outcome"], row["reason"]) == ("blocked", "quota")
     assert runner.routines.get(routine_id)["tested_revision"] is None
@@ -3575,7 +3806,12 @@ async def test_close_leaves_a_run_held_in_prepare_claimed_for_reconcile(
     assert _attempt(runner.store, attempt.attempt_id)["state"] == "claimed"
     assert _rows(runner.store, "SELECT * FROM commands") == [] and stack.rig.drivers == []
     assert TaskStore(runner.store.store, runner.store.scope, NEW).reconcile(LATER) == 1
-    assert _results(runner.store)[attempt.attempt_id] == ("done", "cancelled", "restarted", LATER)
+    assert _results(runner.store)[attempt.attempt_id] == (
+        "done",
+        "cancelled",
+        "restarted_unsent",
+        LATER,
+    )
 
 
 @pytest.mark.parametrize("stage", ["transaction", "catalog", "reopenable"])
@@ -3683,7 +3919,12 @@ async def test_close_joins_each_prepare_await_and_retires_the_late_actor(
     assert stack.texts == [] and stack.rig.drivers == []
     assert _rows(runner.store, "SELECT * FROM commands") == []
     assert TaskStore(runner.store.store, runner.store.scope, NEW).reconcile(LATER) == 1
-    assert _results(runner.store)[attempt.attempt_id] == ("done", "cancelled", "restarted", LATER)
+    assert _results(runner.store)[attempt.attempt_id] == (
+        "done",
+        "cancelled",
+        "restarted_unsent",
+        LATER,
+    )
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
@@ -4129,7 +4370,12 @@ async def test_close_joins_composed_draft_worker_before_leaving_claimed(
     assert _attempt(runner.store, attempt.attempt_id)["state"] == "claimed"
     assert _rows(runner.store, "SELECT * FROM commands") == []
     assert TaskStore(runner.store.store, runner.store.scope, NEW).reconcile(LATER) == 1
-    assert _results(runner.store)[attempt.attempt_id] == ("done", "cancelled", "restarted", LATER)
+    assert _results(runner.store)[attempt.attempt_id] == (
+        "done",
+        "cancelled",
+        "restarted_unsent",
+        LATER,
+    )
 
 
 async def test_close_joins_running_mark_once_before_unknown_finish(

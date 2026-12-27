@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { SettingsView, WorkspaceJson } from "../../clients/app/shellApi";
 import { listingFixture, settingsFixture, workspaceFixture } from "../../testShell";
-import { vaultAutoOn } from "./VaultAutoSwitch";
+import { vaultAutoOn } from "./vaultAuto";
 
 const KEY = "bots.manual_vaults";
 const ID = "11111111-1111-4111-8111-111111111111";

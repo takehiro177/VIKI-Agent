@@ -62,14 +62,15 @@ from viki_agent.session import (
     _finish_cleanup,
 )
 
-MAX_OUTPUT_MESSAGES = 32
+# A full reply is 28 posts on Discord, and a second one has to be able to wait behind it.
+MAX_OUTPUT_MESSAGES = 64
 MAX_OUTPUT_BYTES = 384 * 1024
 MAX_INPUT_MESSAGES = 32
 MAX_INPUT_BYTES = 384 * 1024
 MAX_CARDS = 8
 MAX_DESKTOP_CARDS = 8
 MAX_POST_IDS = 4096
-MAX_ACTORS = 16
+MAX_ACTORS = 16  # open at once: `!viki new` closes the conversation it replaces
 _HELP = (
     "Send a message to start a dedicated VIKI Agent conversation. While Claude is working, a new "
     "message is added to the running turn.\n"
@@ -94,7 +95,10 @@ _GONE = (
 _NOT_WAITING = (
     "That request is no longer waiting, so this answer was not recorded. Check VIKI Agent desktop."
 )
+_ANSWER_AGAIN = "VIKI Agent was busy, so this answer was not recorded. Send it again."
 _ANSWERED_ELSEWHERE = frozenset({"already_decided", "stale_request"})
+# Codes meaning nothing was recorded, and the same answer can work a moment later.
+_RETRYABLE = frozenset({"busy", "overloaded"})
 _BUSY = "Conversation is busy. Send your message again after the turn ends."
 _SHOWING = (
     "A request is being shown here. Answer it once it has appeared; this message was not sent to "
@@ -276,7 +280,6 @@ class RemoteBot:
         self._actor: SessionActor | None = None
         self._owned: dict[SessionActor, Callable[[], None]] = {}
         self._actor_ids: set[str] = set()
-        self._actor_count = 0
         self._epoch = 0
         self._thread = ""
         self._turn_enabled = False
@@ -464,13 +467,26 @@ class RemoteBot:
             async with asyncio.timeout(STOP_NOTICE_DEADLINE_S):
                 await self.channel.send(self.channel.render(chat_text(line))[0], "")
 
+    async def _close_progress(self) -> None:
+        """Best effort: a status reply left on "Working" says the turn stopped. Then the progress
+        client's own HTTP connection closes, even when bind never ran."""
+        if self._progress is None:
+            return
+        with contextlib.suppress(Exception):
+            now = self._clock()
+            self._status.end("stopped", now)
+            async with asyncio.timeout(STOP_NOTICE_DEADLINE_S):
+                await self._progress.finish(chat_text(self._status.line(now)))
+        with contextlib.suppress(Exception):
+            await self._progress.close()
+
     async def _cleanup(self) -> None:
-        # The stop line is posted while the conversation is being stopped, never before it: a
-        # slow chat service must not keep Claude's turn running.
+        # The stop line and the last status edit go out while the conversation is being stopped,
+        # never before it: a slow chat service must not keep Claude's turn running. The reader
+        # goes last for the same reason: closing its socket can wait on the service.
         farewell = asyncio.create_task(self._farewell())
+        progress = asyncio.create_task(self._close_progress())
         try:
-            # The reader stays until the line is out: cancelling it closes a Slack or Discord
-            # channel under the line.
             tasks = [self._input_task, self._write_task, self._native_task]
             for task in tasks:
                 if task is not None:
@@ -478,10 +494,6 @@ class RemoteBot:
             await asyncio.gather(
                 *(task for task in tasks if task is not None), return_exceptions=True
             )
-            if self._progress is not None:
-                # Closes the progress client's own HTTP connection, even when bind never ran.
-                with contextlib.suppress(Exception):
-                    await self._progress.close()
             failed = False
             try:
                 for actor in tuple(self._owned):
@@ -499,7 +511,7 @@ class RemoteBot:
                 self._input_count = self._input_bytes = 0
                 self._pending_post_ids.clear()
                 self._prompt_post_id = None
-                await asyncio.gather(farewell, return_exceptions=True)
+                await asyncio.gather(farewell, progress, return_exceptions=True)
                 if self._listen_task is not None:
                     self._listen_task.cancel()
                     await asyncio.gather(self._listen_task, return_exceptions=True)
@@ -510,9 +522,9 @@ class RemoteBot:
             if failed or self._owned:
                 raise RemoteCleanupError
         finally:
-            # Cancelled before the line was awaited: neither the line nor the reader outlives
-            # the bridge.
+            # Cancelled before these were awaited: none of them outlives the bridge.
             farewell.cancel()
+            progress.cancel()
             if self._listen_task is not None:
                 self._listen_task.cancel()
 
@@ -783,9 +795,9 @@ class RemoteBot:
                         if card.deadline is None and self._current_card(card)
                     )
                     waiting += sum(1 for card in self._desktop.values() if self._current_card(card))
-                # A card still being posted is not waiting yet, but text meant for it must not
-                # be steered into the turn either.
-                showing = ordinary and bool(self._cards)
+                # A card still being posted, or one whose answer waits for the store, is not
+                # waiting now, but text meant for it must not be steered into the turn either.
+                showing = ordinary and (bool(self._cards) or self._deciding_card is not None)
                 if ordinary and not busy and not waiting:
                     self._prompt_post_id = candidate.id
                 words = candidate.message.split(maxsplit=3)
@@ -1005,10 +1017,9 @@ class RemoteBot:
         try:
             actor = self._actor
             if actor is None:
-                if self._actor_count >= MAX_ACTORS:
+                if len(self._owned) >= MAX_ACTORS:
                     self.disarm("limit_reached")
                     return
-                self._actor_count += 1
                 actor = await self._create_actor()
                 canonical = str(uuid.UUID(actor.session_id)) == actor.session_id
                 if (
@@ -1044,6 +1055,13 @@ class RemoteBot:
                 self.disarm("conversation_failed")
         except asyncio.CancelledError:
             raise
+        except CommandDispatchRejected as error:
+            if error.code != "turn_running":
+                self.disarm("internal_error")
+            elif epoch == self._epoch:
+                # A turn Claude Code started by itself got in first.
+                self._turn_prompt = None
+                self._reply(_BUSY, self._thread)
         except Exception:
             self.disarm("internal_error")
         finally:
@@ -1117,12 +1135,16 @@ class RemoteBot:
         details = actor.remote_permission(tool_id, native)
         if item is None or details is None:
             return None
+        if item["type"] == "question.asked":
+            # Its post is `question_post`, which has its own limit; this text only revalidates.
+            plain = json.dumps(details, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            return plain if len(plain.encode("utf-8", "surrogatepass")) <= 8192 else None
         if (
             len(json.dumps(details, ensure_ascii=True, allow_nan=False, separators=(",", ":")))
             > 8192
         ):
             return None
-        # The full native input supplies the plan/questions as well as hidden tool arguments.
+        # The full native input supplies the plan as well as hidden tool arguments.
         return literal_json(details)
 
     def _nonce(self, actor: SessionActor, tool_id: str, native: dict[str, str]) -> str:
@@ -1456,7 +1478,16 @@ class RemoteBot:
                 summary, _ = await self.approvals.decide(value)
             except (ApprovalError, ApprovalDispatchRejected) as error:
                 if not card.desktop:
-                    if error.code not in _ANSWERED_ELSEWHERE:
+                    if error.code in _RETRYABLE:
+                        # The request can have been answered, or this conversation closed,
+                        # while the choice waited for the store.
+                        if self._armed and self._actor is card.actor:
+                            self._cards[card.nonce] = card
+                            if self._current_card(card):
+                                self._reply(_ANSWER_AGAIN, root)
+                                return
+                            self._cards.pop(card.nonce)
+                    elif error.code not in _ANSWERED_ELSEWHERE:
                         raise
                     # The desktop's choice was recorded first: it stands. Stay armed, deny
                     # nothing, and say this answer was not recorded.
@@ -1539,8 +1570,9 @@ class _MattermostChannel:
             "root_id",
             "props",
             "file_ids",
-            "metadata",
         )
+        # Not `metadata`: Mattermost adds a link's preview there between the event and the second
+        # read, and `_candidate` has refused one that lists files.
         admitted = {key: post.get(key) for key in fields}
         encoded = json.dumps(
             admitted, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")

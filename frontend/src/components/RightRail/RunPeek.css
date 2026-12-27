@@ -1,8 +1,15 @@
 .run-peek {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
+}
+
+/* The header and the waiting requests stay in view while the rail section (AgentRuns.css) scrolls
+   the transcript. `.run-peek` sets no overflow: that would make it the box this sticks to. */
+.run-peek-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--g0);
 }
 
 .run-peek-header {
@@ -10,7 +17,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  flex: none;
 }
 
 .run-peek-back {
@@ -53,10 +59,16 @@
   padding: 0;
 }
 
-/* Waiting for you: outside the scrolling body (flex: none, like the header) so it stays visible
-   regardless of how far the transcript below has scrolled. */
+/* The Stop control lays out as the header's own child. */
+.run-peek-stop {
+  display: contents;
+}
+
+/* Waiting for you. */
 .run-peek-requests {
-  flex: none;
+  /* Bounded, so that the last request can be reached: the block around it does not scroll away. */
+  max-height: calc(40vh / var(--font-scale, 1));
+  overflow-y: auto;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--hair);
@@ -67,7 +79,7 @@
 
 /* Focus lands on the list itself when the request it was in goes (RunPeek.tsx's module doc), so
    it takes the rail's own ring: a keyboard user has to see where they were put. Drawn inside the
-   box, because `.run-peek` clips whatever is outside it. */
+   box, because the scrolling section clips whatever is outside it. */
 .run-peek-requests:focus-visible {
   outline: 2px solid var(--or);
   outline-offset: -2px;
@@ -81,8 +93,6 @@
 
 .run-peek-body {
   margin-top: 12px;
-  overflow-y: auto;
-  min-height: 0;
 }
 
 .run-peek-task > summary {

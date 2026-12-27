@@ -12,6 +12,7 @@ import {
   type RoutinePreviewData,
   type RoutinesApi,
   RoutinesApiError,
+  unheard,
 } from "../../clients/automation/routinesApi";
 import type { ProfileApi, ProfileSummary } from "../../clients/profiles/profileApi";
 import { en, type Key } from "../../i18n";
@@ -41,6 +42,8 @@ export interface RoutineEditorProps {
   /** Keep the object stable between renders: a new one restarts the debounce. */
   timers?: RoutinesTimers;
   onSaved(routineId: string): void;
+  /** A save may have changed the list though it did not succeed here. */
+  onChanged(): void;
   onCancel(): void;
 }
 
@@ -245,6 +248,7 @@ export function RoutineEditor({
   saveBlocked,
   timers = windowTimers,
   onSaved,
+  onChanged,
   onCancel,
 }: RoutineEditorProps): ReactElement {
   const owner = initial ? undefined : lockedOwner;
@@ -276,6 +280,8 @@ export function RoutineEditor({
   const [profileRows, setProfileRows] = useState<ProfileSummary[] | null>(
     profiles && !owner ? null : [],
   );
+  const [profilesFailed, setProfilesFailed] = useState(false);
+  const [profileRead, setProfileRead] = useState(0);
   const ownerProfile = owner?.profileId;
   const ownerWorkspace = owner?.workspaceId;
   const doc = useMemo(() => {
@@ -297,7 +303,7 @@ export function RoutineEditor({
   const [conflict, setConflict] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [reviewed, setReviewed] = useState<RoutineDetailData | null>(null);
-  const command = useRef<{ key: string; id: string } | null>(null);
+  const command = useRef<{ key: string; id: string; lost: boolean } | null>(null);
   const pending = useRef(false);
   const reloadRequest = useRef<AbortController | null>(null);
   const alive = useRef(true);
@@ -310,19 +316,21 @@ export function RoutineEditor({
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: profileRead only forces a read
   useEffect(() => {
     if (!profiles || ownerProfile) return;
+    setProfilesFailed(false);
     const controller = new AbortController();
     profiles.list(false, controller.signal).then(
       (rows) => {
         if (!controller.signal.aborted) setProfileRows(rows.filter((row) => !row.archived));
       },
       () => {
-        if (!controller.signal.aborted) setProfileRows([]);
+        if (!controller.signal.aborted) setProfilesFailed(true);
       },
     );
     return () => controller.abort();
-  }, [profiles, ownerProfile]);
+  }, [profiles, ownerProfile, profileRead]);
 
   // A new routine starts on the first profile; the baseline follows so that is not an edit.
   useEffect(() => {
@@ -411,22 +419,31 @@ export function RoutineEditor({
     // The id is reused while the request is unchanged, so a retry after a failure is the same
     // command; any edit, or a success, makes the next one new.
     const key = JSON.stringify([initial?.routine_id ?? null, revision, doc]);
-    if (command.current?.key !== key) command.current = { key, id: crypto.randomUUID() };
-    const commandId = command.current.id;
+    // A new routine whose save went unanswered keeps it, or an edited retry would make a second.
+    const kept = !initial && command.current?.lost ? command.current.id : null;
+    if (command.current?.key !== key)
+      command.current = { key, id: kept ?? crypto.randomUUID(), lost: kept !== null };
+    const sent = command.current;
     pending.current = true;
     setSaving(true);
     setSaveError(null);
     try {
       const result = initial
-        ? await api.revise(initial.routine_id, commandId, revision ?? initial.current_revision, doc)
-        : await api.create(commandId, doc);
+        ? await api.revise(initial.routine_id, sent.id, revision ?? initial.current_revision, doc)
+        : await api.create(sent.id, doc);
       if (!alive.current) return;
       command.current = null;
       setBaseline(form);
       onSaved(result.routine_id);
     } catch (error) {
+      const made =
+        sent.lost && error instanceof RoutinesApiError && error.code === "command_conflict";
+      if (made) command.current = null;
+      if (unheard(error)) sent.lost = true;
       if (alive.current) {
-        setSaveError(errorText(error));
+        if (made) setSaveError(t("routines.error.already_created"));
+        else setSaveError(unheard(error) ? t("projects.table.no_answer") : errorText(error));
+        if (made || unheard(error)) onChanged();
         if (initial && error instanceof RoutinesApiError && error.code === "conflict") {
           setConflict(true);
           setReviewed(null);
@@ -464,8 +481,14 @@ export function RoutineEditor({
         [t("routines.editor.name"), reviewed.document.name],
         [t("routines.editor.purpose"), reviewed.document.purpose],
         [t("routines.editor.prompt"), reviewed.document.prompt],
-        [t("routines.editor.profile"), reviewed.document.profile_id],
-        [t("routines.editor.workspace"), reviewed.document.workspace_id],
+        [
+          t("routines.editor.profile"),
+          reviewed.resolved.profile?.name ?? reviewed.document.profile_id,
+        ],
+        [
+          t("routines.editor.workspace"),
+          reviewed.resolved.workspace?.name ?? reviewed.document.workspace_id,
+        ],
         [t("routines.editor.deadline"), String(reviewed.document.deadline_minutes)],
         [
           t("routines.editor.schedule"),
@@ -506,6 +529,14 @@ export function RoutineEditor({
         <p className="routine-editor-note">{t("routines.editor.enabled_note")}</p>
       ) : null}
       {noProfiles ? <p role="alert">{t("routines.editor.no_profiles")}</p> : null}
+      {profilesFailed ? (
+        <div role="alert">
+          <p>{t("routines.editor.profiles_failed")}</p>
+          <button type="button" className="btn alt sm" onClick={() => setProfileRead((n) => n + 1)}>
+            {t("routines.retry")}
+          </button>
+        </div>
+      ) : null}
       <form
         className="routine-editor-form"
         noValidate

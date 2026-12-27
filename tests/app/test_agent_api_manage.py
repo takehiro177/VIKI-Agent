@@ -372,7 +372,7 @@ def test_a_routine_edit_that_cannot_be_saved_is_refused_and_not_held(rig: Rig) -
         assert code(_patch(rig, "routines", routine_id, changes)) == (400, "invalid_input")
     # What is saved already: nothing to change, so no new revision needs a test.
     same = {"prompt": "Summarize overnight news."}
-    assert code(_patch(rig, "routines", routine_id, same)) == (400, "invalid_input")
+    assert code(_patch(rig, "routines", routine_id, same)) == (400, "unchanged")
     assert code(_patch(rig, "routines", routine_id, {"name": "x"}, 2)) == (409, "conflict")
     assert code(_patch(rig, "routines", ident(), {"name": "x"})) == (404, "not_found")
     rig.routines.archive(routine_id, ident(), 3)
@@ -854,7 +854,7 @@ def test_a_profile_that_cannot_be_edited_is_refused_and_not_held(rig: Rig) -> No
     assert code(_patch(rig, "profiles", "x", {"name": "x"})) == (400, "invalid_id")
     assert code(_patch(rig, "profiles", profile_id, {"name": "x"}, 2)) == (409, "conflict")
     same = {"name": "Review helper"}
-    assert code(_patch(rig, "profiles", profile_id, same)) == (400, "invalid_input")
+    assert code(_patch(rig, "profiles", profile_id, same)) == (400, "unchanged")
     rig.profiles.archive(profile_id, ident(), 1, True)
     refused = _patch(rig, "profiles", profile_id, {"name": "x"})
     assert code(refused) == (422, "profile_archived")
@@ -909,3 +909,25 @@ def test_only_the_profile_writes_take_a_512_kib_body(rig: Rig) -> None:
     # Past the old cap, so the document itself is what refuses it.
     assert code(_create_profile(rig, {"name": padding})) == (400, "invalid_document")
     assert code(_create_profile(rig, {"name": "x" * (513 << 10)})) == (413, "too_large")
+
+
+def test_a_refused_bot_apply_says_the_profile_changed(rig: Rig) -> None:
+    created = _create_profile(rig, {"name": "Scout", "instructions": "Look around."})
+    profile_id = created.json()["profile"]["profile_id"]
+    held = _held(rig, _create_bot(rig, profile_id), "bot_create")
+    assert _patch(rig, "profiles", profile_id, {"instructions": "Else."}).status_code == 200
+    error = rig.decide(held["change_id"]).json()["error"]
+    assert error["message"] == "It changed since the chat asked; ask the chat to look again."
+
+
+def test_a_bot_delete_waits_for_the_bots_working_chat(rig: Rig) -> None:
+    assert rig.bots is not None
+    _bot(rig, rig.profile_id)
+    [bot] = rig.bots.list()
+    rig.busy_chats.add(bot["chat_session_id"])
+    path = f"bots/{bot['bot_id']}/delete"
+    held = _held(rig, rig.send("POST", path, {"expected_state_revision": 1}), "bot_delete")
+    refused = rig.decide(held["change_id"])
+    assert code(refused) == (409, "busy")
+    assert "still working" in refused.json()["error"]["message"]
+    assert rig.bots.list() == [bot]

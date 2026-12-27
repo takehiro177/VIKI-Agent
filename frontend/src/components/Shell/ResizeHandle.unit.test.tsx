@@ -45,6 +45,13 @@ function mount(props: Partial<ResizeHandleProps> = {}) {
   };
 }
 
+test("reads a fractional size as whole pixels", () => {
+  const { handle, forceValue } = mount();
+  forceValue(300.4891);
+  expect(handle.getAttribute("aria-valuenow")).toBe("300");
+  expect(handle.getAttribute("aria-valuetext")).toBe("300 pixels");
+});
+
 const axes = [
   ["vertical", 1, "ArrowRight", "ArrowLeft"],
   ["vertical", -1, "ArrowLeft", "ArrowRight"],

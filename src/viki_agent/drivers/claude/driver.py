@@ -64,6 +64,7 @@ from claude_agent_sdk import (
 )
 
 from viki_agent.app.agent_grants import AgentGrant
+from viki_agent.daemon_thread import in_daemon_thread
 from viki_agent.drivers.app_tools import AppToolCall, AppToolCard, AppTools
 from viki_agent.drivers.base import (
     MCP_STATUSES,
@@ -105,6 +106,7 @@ from viki_agent.events import (
     BackgroundChanged,
     BackgroundShell,
     Command,
+    CommandsChanged,
     Error,
     ErrorCode,
     Event,
@@ -169,18 +171,24 @@ def _shell_id(value: object) -> str | None:
 
 
 # The bytes are retained NDJSON input (plus canonical JSON for local cards), not Python heap.
-# A single valid frame above the queue budget also ends the attempt. EXIT and the private
-# overflow sentinel have one reserved slot each and never compete with ordinary output.
+# One frame counts for at most a quarter of the budget: a Read of a PDF is one line that carries the
+# file, twice in the main chat, and is longer than the whole budget. The transport's MAX_FRAME
+# bounds it. EXIT and the private overflow sentinel have one reserved slot each and never compete
+# with ordinary output.
 FRAME_QUEUE_ITEMS = 1024
 FRAME_QUEUE_BYTES = 8 * 1024 * 1024
 MAX_PENDING_CARDS = 32
 MAX_PERMISSION_BYTES = 8 << 10
+# A question is posted as readable text, not as this JSON: one Japanese character is six bytes here
+# and three there.
+MAX_QUESTION_BYTES = 6 * MAX_PERMISSION_BYTES
 MAX_PERMISSION_DEPTH = 16
 MAX_PERMISSION_NODES = 2048
 
-# Never offered in the / menu: they only make sense in a terminal (the CLI lists the rest of
-# them in system/init's terminal_slash_commands, which arrives too late for the menu).
-TERMINAL_ONLY = frozenset({"clear", "doctor", "color"})
+# Never offered in the / menu: `clear` leaves the chat's session (`SessionActor` refuses it), the
+# others only work in a terminal, as system/init's terminal_slash_commands says.
+TERMINAL_ONLY = frozenset({"clear", "doctor", "color", "focus", "reload-plugins"})
+_NOT_IN_NAME = re.compile(r"[^a-zA-Z0-9_-]")
 # Modes an approved plan may hand back to; anything else falls back to "default".
 RESTORE_MODES = frozenset({"default", "acceptEdits", "auto"})
 
@@ -336,17 +344,41 @@ def classify_exit(stderr: str) -> tuple[ErrorCode, str]:
     return "crashed", MSG_CRASHED
 
 
+def _aliases(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in cast(list[object], value) if isinstance(item, str))
+
+
+def _typed_name(name: str) -> str:
+    """The name to type for a command: `claude.ai Notes:save (MCP)`, as Claude Code lists a
+    server's prompt, is `mcp__claude_ai_Notes__save`, the name a start frame gives it. The listed
+    one holds spaces, where a typed command's name ends."""
+    listed = name.removesuffix(" (MCP)")
+    # A plugin's server is `plugin:<plugin>:<server>`.
+    *parts, prompt = listed.split(":", 3 if listed.startswith("plugin:") else 1)
+    if not parts or listed == name:
+        return name
+    server = _NOT_IN_NAME.sub("_", ":".join(parts))
+    if parts[0].startswith("claude.ai "):
+        server = re.sub(r"_+", "_", server).strip("_")
+    return f"mcp__{server}__{prompt}"
+
+
 def menu_commands(raw: Sequence[Mapping[str, Any]], skills: frozenset[str]) -> list[Command]:
     """The / menu: vault skills first, then everything else, each alphabetical."""
     commands = [
         Command(
-            name=str(c["name"]),
+            name=_typed_name(str(c["name"])),
             description=str(c.get("description", "")),
             argument_hint=str(c.get("argumentHint", "")),
             skill=c["name"] in skills,
+            aliases=_aliases(c.get("aliases")),
         )
         for c in raw
-        if c.get("name") and c["name"] not in TERMINAL_ONLY
+        if c.get("name")
+        and c["name"] not in TERMINAL_ONLY
+        and not str(c["name"]).startswith("__")  # its own, such as __remote-workflow
     ]
     return sorted(commands, key=lambda c: (not c.skill, c.name))
 
@@ -519,6 +551,7 @@ def _keep_newest[V](entries: dict[str, V], key: str, value: V) -> None:
 
 def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
     """Preflight raw JSON without copying or encoding unbounded strings/containers."""
+    limit = MAX_QUESTION_BYTES if tool == "AskUserQuestion" else MAX_PERMISSION_BYTES
     size = nodes = 0
 
     def inspect(value: Any, depth: int) -> bool:
@@ -528,7 +561,7 @@ def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
             return False
         kind = type(value)
         if kind is str:
-            if len(value) > MAX_PERMISSION_BYTES:
+            if len(value) > limit:
                 return False
             size += 2
             for char in value:
@@ -542,13 +575,13 @@ def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
                     if code > 0xFFFF
                     else 1
                 )
-                if size > MAX_PERMISSION_BYTES:
+                if size > limit:
                     return False
         elif kind is dict or kind is list:
             if len(value) > MAX_PERMISSION_NODES:
                 return False
             size += 2 + max(0, len(value) - 1) + (len(value) if kind is dict else 0)
-            if size > MAX_PERMISSION_BYTES:
+            if size > limit:
                 return False
             if kind is dict:
                 for key, item in value.items():
@@ -563,21 +596,21 @@ def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
         elif kind is bool:
             size += 4 if value else 5
         elif kind is int:
-            if value.bit_length() > MAX_PERMISSION_BYTES * 3:
+            if value.bit_length() > limit * 3:
                 return False
             size += len(str(value))
         elif kind is float and math.isfinite(value):
             size += len(repr(value))
         else:
             return False
-        return size <= MAX_PERMISSION_BYTES
+        return size <= limit
 
     value = {"tool": tool, "input": tool_input}
     try:
         if type(tool) is not str or type(tool_input) is not dict or not inspect(value, 0):
             return None
         encoded = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
-        return encoded if len(encoded) <= MAX_PERMISSION_BYTES else None
+        return encoded if len(encoded) <= limit else None
     except ValueError, TypeError, RecursionError:
         return None
 
@@ -1037,10 +1070,7 @@ class ClaudeDriver:
             await self._close_control()
             if self._overflowed:
                 raise StartError("frame_error", MSG_OVERFLOW) from exc
-            code, message = classify_exit(self._transport.stderr_tail())
-            if self._config.llm_route is not None and code == "not_logged_in":
-                code = "bad_request"
-                message = "Check this model connection in Providers in Settings."
+            code, message = self._exit_words(self._transport.stderr_tail())
             raise StartError(code, message) from exc
         except Exception as exc:  # the SDK raises a plain Exception for an initialize error
             await self._close_control()
@@ -1331,15 +1361,16 @@ class ClaudeDriver:
             if frame.get("type") == FRAME_ERROR and frame.get("reason") == "too_large":
                 self._overflow()
                 return
+            cost = min(source_bytes, FRAME_QUEUE_BYTES // 4)
             if (
                 self._queued_count >= FRAME_QUEUE_ITEMS
-                or self._queued_bytes + source_bytes > FRAME_QUEUE_BYTES
+                or self._queued_bytes + cost > FRAME_QUEUE_BYTES
             ):
                 self._overflow()
             else:
                 self._queued_count += 1
-                self._queued_bytes += source_bytes
-                self._frames.put_nowait((frame, source_bytes))
+                self._queued_bytes += cost
+                self._frames.put_nowait((frame, cost))
 
     def _overflow(self) -> None:
         if self._overflowed:
@@ -1379,7 +1410,7 @@ class ClaudeDriver:
         await self._control_close_task
         # The control close has reaped the process tree, on a failed open as on close().
         if self._config.session_temp is not None:
-            await asyncio.to_thread(self._config.session_temp.release)
+            await in_daemon_thread(self._config.session_temp.release)
 
     def _on_overflow(self) -> None:
         self.alive = False
@@ -1444,7 +1475,7 @@ class ClaudeDriver:
             except Exception as exc:  # a frame we cannot map must not end the session
                 # The traceback, not just the class name: the CLI writing a shape the mapper was
                 # not written against is this app's likeliest break, and a bare "KeyError" against
-                # a 680-line mapper names nothing. It costs nothing under hard rule 8 — a
+                # a long mapper names nothing. It costs nothing under hard rule 8 — a
                 # Formatter renders no locals, and the only exception text this path can carry is
                 # a key name or a malformed numeric field (int() on a token count), never the
                 # prompt or the frame.
@@ -1461,6 +1492,8 @@ class ClaudeDriver:
 
     async def _handle(self, frame: dict[str, Any], mapper: Mapper) -> None:
         self._watch(frame)
+        if frame.get("type") == "system" and frame.get("subtype") == "commands_changed":
+            self._note_commands(frame.get("commands"))
         for event in mapper.frame(frame):
             if isinstance(event, Status) and event.mode:
                 self._note_mode(event.mode)
@@ -1470,6 +1503,15 @@ class ClaudeDriver:
                     self._finish_turn(dataclasses.replace(event, context_percent=percent))
             else:
                 self._emit(event)
+
+    def _note_commands(self, raw: object) -> None:
+        if self._started is None or not isinstance(raw, list):
+            return
+        rows = [row for row in cast(list[object], raw) if isinstance(row, Mapping)]
+        commands = menu_commands(cast(list[Mapping[str, Any]], rows), self._config.skills)
+        if commands != self._started.commands:
+            self._started = dataclasses.replace(self._started, commands=commands)
+            self._emit(CommandsChanged(commands=commands))
 
     def _finish_turn(self, done: TurnDone) -> None:
         self._busy = self._stop_wanted = self._steer_turn = False
@@ -1516,8 +1558,7 @@ class ClaudeDriver:
             info = frame.get("rate_limit_info")
             observe = self._config.observe_limits
             if observe is not None and isinstance(info, Mapping):
-                now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-                reading = plan_limit_reading(info, now)
+                reading = plan_limit_reading(info, _utc_stamp())
                 if reading is not None:
                     try:
                         observe(reading)
@@ -1538,7 +1579,12 @@ class ClaudeDriver:
             # (a background agent finished). No user.message: the user sent nothing.
             self._in_turn.set()
             self._cli_turn()
-        elif subtype in ("init", "status") and self._busy and not self._in_turn.is_set():
+        elif (
+            # A status without work, such as a mode switch, can come before the turn's init.
+            (subtype == "init" or (subtype == "status" and frame.get("status")))
+            and self._busy
+            and not self._in_turn.is_set()
+        ):
             self._in_turn.set()  # the CLI has picked up our message: an armed stop goes out now
         elif subtype == "task_started" and frame.get("task_id"):
             task_id = str(frame["task_id"])
@@ -1569,8 +1615,8 @@ class ClaudeDriver:
     def _cli_turn(self) -> None:
         """Open a turn the CLI started with no `send`: one from system/init while idle, or a
         steer's `started` after the turn it was written into has ended. The caller sets
-        `_in_turn`: only a system/init or status frame shows the CLI inside the turn. It ends the
-        wake hold, so the count drops only after this turn.started."""
+        `_in_turn`: only a system/init or a working status frame shows the CLI inside the turn. It
+        ends the wake hold, so the count drops only after this turn.started."""
         self._busy, self._stop_wanted, self._killed = True, False, False
         self._emit(TurnStarted(turn_id=str(uuid.uuid4())))
         self._clear_hold()
@@ -1723,7 +1769,7 @@ class ClaudeDriver:
             self._emit(BackgroundChanged(agents=count, shells=shells))
 
     async def _stop_when_ready(self) -> None:
-        """Wait for system/init or status before sending an early interrupt, then kill the
+        """Wait for system/init or a working status before sending an early interrupt, then kill the
         process tree if readiness exceeds `stop_pickup_s`. CLI 2.1.261 added cancellation for
         interrupts before turn start, but waiting still avoids interrupting a turn that has not
         been accepted. The long deadline leaves room for hooks and MCP startup."""
@@ -1816,7 +1862,7 @@ class ClaudeDriver:
                 raise McpControlError("refused" if enabled is False else "not_connected") from None
 
     async def _context_percent(self) -> int | None:
-        now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        now = _utc_stamp()
         try:
             self._context_task = asyncio.create_task(self._control.context_usage())
             usage = await self._context_task
@@ -1863,8 +1909,7 @@ class ClaudeDriver:
         # EXIT comes after the transport reaped the tree, so the temp folder can go too; off the
         # loop, the future kept so the release is not dropped.
         if self._config.session_temp is not None:
-            loop = asyncio.get_running_loop()
-            self._temp_release = loop.run_in_executor(None, self._config.session_temp.release)
+            self._temp_release = in_daemon_thread(self._config.session_temp.release)
         self._steer_change.set()
         self._permission_inputs.clear()
         self._cancel_stop()  # nothing left to stop; a pending kill would outlive the process
@@ -1883,8 +1928,17 @@ class ClaudeDriver:
             self._emit(TurnDone(status="cancelled" if self._killed else "error", usage=Usage()))
         # forced_stop: the user asked for this (a kill the app chose), never a crash. Otherwise
         # the process ended on its own; classify_exit reads stderr for what to tell the user.
-        code, message = ("forced_stop", MSG_STOP_KILLED) if self._killed else classify_exit(stderr)
+        code, message = (
+            ("forced_stop", MSG_STOP_KILLED) if self._killed else self._exit_words(stderr)
+        )
         self._emit(Error(code=code, message=message, recoverable=True))
+
+    def _exit_words(self, stderr: str) -> tuple[ErrorCode, str]:
+        """`classify_exit`, but a chat on a model connection has no Claude sign-in to repair."""
+        code, message = classify_exit(stderr)
+        if self._config.llm_route is not None and code == "not_logged_in":
+            return "bad_request", "Check this model connection in Providers in Settings."
+        return code, message
 
     async def _can_use_tool(
         self, tool: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
@@ -2053,7 +2107,9 @@ def _questions(tool_input: Mapping[str, Any]) -> list[Question]:
             question=str(q.get("question", "")),
             options=[
                 QuestionOption(
-                    label=str(o.get("label", "")), description=str(o.get("description", ""))
+                    label=str(o.get("label", "")),
+                    description=str(o.get("description", "")),
+                    preview=str(o.get("preview") or ""),
                 )
                 for o in q.get("options") or []
             ],

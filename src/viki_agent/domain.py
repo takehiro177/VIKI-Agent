@@ -76,7 +76,7 @@ class ActiveWorkspace:
 
 
 SETTINGS_VERSION = 1
-SettingSource = Literal["default", "setting", "provider", "session"]
+SettingSource = Literal["default", "setting", "provider"]
 Applies = Literal["now", "next_session", "next_launch"]
 
 

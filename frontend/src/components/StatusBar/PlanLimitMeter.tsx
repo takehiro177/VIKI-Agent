@@ -9,6 +9,9 @@ import { AgentIcon } from "../AgentMark/AgentMark";
 
 export interface PlanLimitMeterProps {
   api: LimitsApi;
+  /** The chat shown, and its Bot: the reading is that chat's account's. */
+  sessionId?: string | null;
+  botId?: string | null | undefined;
   refreshKey?: unknown;
   nowMs?: number;
 }
@@ -155,14 +158,14 @@ export function UsageWindows({
 
 /** Fetches on mount and on every `refreshKey` change, aborting the fetch in flight. A failed
  * (or aborted) fetch keeps whatever reading is already shown. */
-export function PlanLimitMeter({ api, refreshKey, nowMs }: PlanLimitMeterProps) {
+export function PlanLimitMeter({ api, sessionId, botId, refreshKey, nowMs }: PlanLimitMeterProps) {
   const [reading, setReading] = useState<PlanLimitReading | null | undefined>(undefined);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is the caller's reload signal, not a value this effect's body reads.
   useEffect(() => {
     const controller = new AbortController();
     let live = true;
-    api.get(controller.signal).then(
+    api.get(controller.signal, { sessionId, botId }).then(
       (value) => {
         if (live) setReading(value);
       },
@@ -174,7 +177,7 @@ export function PlanLimitMeter({ api, refreshKey, nowMs }: PlanLimitMeterProps) 
       live = false;
       controller.abort();
     };
-  }, [api, refreshKey]);
+  }, [api, sessionId, botId, refreshKey]);
 
   if (reading === undefined || reading === null) return null;
   return (

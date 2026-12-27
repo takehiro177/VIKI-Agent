@@ -121,7 +121,7 @@
   position: fixed;
   left: 16px;
   bottom: 32px;
-  width: min(320px, calc(100vw - 32px));
+  width: min(320px, calc(100vw / var(--font-scale, 1) - 32px));
   box-sizing: border-box;
   padding: 12px;
   display: flex;
@@ -142,14 +142,6 @@
 .git-popover dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.git-popover ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 240px;
-  overflow-y: auto;
 }
 
 /* Keep the percentages and local reset times readable when the chip and a notice share a row. */

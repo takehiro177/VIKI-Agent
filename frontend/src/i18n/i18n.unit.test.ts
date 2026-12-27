@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ShellApiError } from "../clients/app/shellApi";
 import { en, type Key, modules } from "./index";
-import { errorText, t, tf } from "./t";
+import { errorText, t, tf, tn } from "./t";
 
 /** Every code that gets an `error.<code>` row: HTTP-bearing failures, the client codes, and the
  * readiness fact. `not_found` is deliberately listed once (see `errors.workspaces.ts`'s header
@@ -43,6 +43,7 @@ const SERVER_ERROR_CODES = [
   "unknown_workspace",
   "destination_not_empty",
   "overlaps_registration",
+  "registered_folder_gone",
   "case_collision",
   "acknowledgement_required",
   "root_unavailable",
@@ -63,7 +64,13 @@ const SERVER_ERROR_CODES = [
   "invalid_categories",
 ] as const;
 
-const RESET_REASON_CODES = ["in_use", "read_only", "unknown_category", "generic"] as const;
+const RESET_REASON_CODES = [
+  "in_use",
+  "read_only",
+  "not_deleted",
+  "unknown_category",
+  "generic",
+] as const;
 
 /** The 5 settings + 8 workspaces field codes. */
 const FIELD_CODES = [
@@ -96,7 +103,6 @@ const COMMAND_FOR_REASONS = [
   "reason.provider_not_ready",
   "reason.recovery",
   "reason.recovery_no_export",
-  "reason.vault_search_in_view",
   "reason.storage_not_ready",
   "reason.no_workspaces",
   "reason.check_running",
@@ -190,8 +196,6 @@ describe("every CommandId has a cmd.<id> row", () => {
   const COMMAND_IDS = [
     "session.new",
     "search.conversations",
-    "search.vault",
-    "command.run",
     "workspace.create",
     "workspace.open",
     "workspace.later",
@@ -230,6 +234,68 @@ describe("tf substitutes", () => {
   });
 });
 
+describe("tn", () => {
+  it("reads the .one row for a count of one and the plain row otherwise", () => {
+    expect(tn("data.location.count", 1, { count: 1 })).toBe("1 file");
+    expect(tn("data.location.count", 2, { count: 2 })).toBe("2 files");
+    expect(tn("data.location.count", 0, { count: 0 })).toBe("0 files");
+  });
+});
+
+describe("a counted noun has a singular row", () => {
+  const COUNTED =
+    /\{\w+\} (?:(?:more|new|model|task|vault|ignored|uncommitted|finished|matching|other) )*(?:Bots|bytes|calls|cards|changes|chats|commits|conflicts|days|decisions|entries|files|folders|lessons|minutes|notes|projects|records|reports|results|sessions|settings|suggestions|tasks|threads|times|tokens|topics|turns|wordings|worktrees)\b/;
+  /** Rows whose number is never 1, or whose singular row has another name. */
+  const NEVER_ONE: readonly string[] = [
+    // A list of two or more tasks is what offers these.
+    "bots.tasks.offer",
+    "bots.tasks.send",
+    "bots.tasks.started",
+    "bots.tasks.partial",
+    // Once and twice have their own words; lessons has `bots.lessons.one`.
+    "bots.home.result.sentMany",
+    "bots.lessons.count",
+    "kanban.needs.sent",
+    "settings.bots.open_project",
+    // Fixed limits of the app.
+    "botUsage.notes.coverage",
+    "decision_page.data.kind.decisions.limit",
+    "decision_page.data.kind.suggestions.limit",
+    "decision_page.data.kind.proposals.limit",
+    "kanban.unread.cap",
+    "work_tab.changes.cut",
+    "work_tab.commits.cut",
+    "bots.learning.taintedCut",
+    // Bytes, and token totals of a whole request.
+    "error.settings_too_large",
+    "botUsage.notes.avgContext",
+    "decision_page.data.detail.cost",
+    // Today and yesterday have their own words.
+    "kanban.card.updated_days",
+    // More files than names means two or more.
+    "worktrees.outside.ignored_more",
+    // VaultSectionPage picks `vault.count.note` and `vault.count.at_least_one`.
+    "vault.count.notes",
+    "vault.count.at_least",
+    // Every button shows eight topics first, so the total is nine or more.
+    "decision_page.data.topics.show_all",
+  ];
+
+  it("has a .one or _one twin for every other counted row", () => {
+    const rows = en as Record<string, string>;
+    const missing = Object.keys(rows).filter((key) => {
+      const base = key.replace(/[._](many|other)$/, "");
+      return (
+        COUNTED.test(rows[key] ?? "") &&
+        !NEVER_ONE.includes(key) &&
+        !(`${base}.one` in rows) &&
+        !(`${base}_one` in rows)
+      );
+    });
+    expect(missing).toEqual([]);
+  });
+});
+
 describe("errorText", () => {
   it("renders the catalog row for a known code", () => {
     const error = new ShellApiError(503, "busy");
@@ -258,6 +324,13 @@ describe("errorText", () => {
     expect(text).toContain("hooks_present");
     expect(text).not.toContain("{");
     expect(text).not.toContain("}");
+  });
+
+  it("a protected vault in the Recycle Bin is not offered as a place to open", () => {
+    const error = new ShellApiError(503, "protected_moved", {
+      extra: { name: "Private", path: "X", in_bin: true },
+    });
+    expect(errorText(error)).toBe(tf("error.protected_moved_in_bin" as Key, { name: "Private" }));
   });
 
   it("a row with no placeholder ignores extra entirely", () => {
@@ -297,33 +370,18 @@ describe("the module graph has no cycle", () => {
 });
 
 describe("no catalog value contains a path or a token-shaped string", () => {
-  // `field.example_path` and its per-OS siblings are the deliberate exceptions: fixed,
-  // non-profile example paths.
   const PATH_LIKE = /[a-zA-Z]:\\|\/[a-z]+\//;
   const TOKEN_LIKE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   // Built from parts so this file never spells the profile prefix the hygiene guard bans.
   const PROFILE_PREFIX = new RegExp(["c:", "users"].join("\\\\"), "i");
 
-  const EXAMPLE_PATH_KEYS = [
-    "field.example_path",
-    "field.example_path_mac",
-    "field.example_path_linux",
-  ];
-
-  it("has no path-shaped or token-shaped value outside the one named exception", () => {
+  it("has no path-shaped or token-shaped value", () => {
     for (const [key, value] of Object.entries(en)) {
-      if (EXAMPLE_PATH_KEYS.includes(key)) continue;
       expect(PATH_LIKE.test(value), `en["${key}"] looks like a path: ${value}`).toBe(false);
       expect(TOKEN_LIKE.test(value), `en["${key}"] looks like a token: ${value}`).toBe(false);
       expect(PROFILE_PREFIX.test(value), `en["${key}"] names a user's profile: ${value}`).toBe(
         false,
       );
     }
-  });
-
-  it("the one named exception is the fixed, non-profile example path", () => {
-    expect(en["field.example_path" as Key]).toBe("D:\\VIKI\\Vaults\\My notes");
-    expect(en["field.example_path_mac" as Key]).toBe("/Users/you/VIKI/Vaults/My notes");
-    expect(en["field.example_path_linux" as Key]).toBe("/home/you/VIKI/Vaults/My notes");
   });
 });

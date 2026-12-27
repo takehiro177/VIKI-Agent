@@ -1,7 +1,6 @@
 /**
  * A small CommonMark fenced-code-block tracker, shared by the line scanners that must treat a
- * fence as opaque: splitPlanDetails (Cards/planDetails.ts) and splitCardParts
- * (Kanban/CardReader.tsx). Both scan a note's lines for their own heading shape and must skip
+ * fence as opaque. They scan a note's lines for a shape of their own and must skip
  * anything inside a fenced code block — including a heading-shaped line quoted there as an
  * example — while never mistaking a mismatched delimiter for a real closer.
  *
@@ -13,9 +12,8 @@
  * else inside an open fence is content, and an unclosed fence runs to the end of the text.
  *
  * frontend/src/state/skillTriggers.ts has a private closing-line check of the same shape
- * (`isCloseLine`) for its own fenced-block reader; this tracker matches its semantics (same
- * character, same minimum length, trailing whitespace only) and adds the opener side both
- * callers here also need. That file is not touched by this tracker.
+ * (`isCloseLine`) for its own fenced-block reader; it takes a closing
+ * line without leading spaces only.
  */
 
 /** An opening fence candidate: at most 3 leading spaces, then a run of 3+ backticks or tildes,
