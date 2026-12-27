@@ -3221,8 +3221,8 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       expect(tileOf().queryByText(t("kanban.card.publish_waiting"))).toBeNull();
     });
 
-    it("says Merged — Approve to finish on a review card whose copy is merged, and only then", async () => {
-      expect(t("kanban.card.merged_approve")).toBe("Merged — Approve to finish");
+    it("says Merged. Approve to finish on a review card whose copy is merged, and only then", async () => {
+      expect(t("kanban.card.merged_approve")).toBe("Merged. Approve to finish");
       const h = handlers();
       const view = setup(reviewApi(), { botsApi: botsOf([verifier()]), ...h.props });
       await publishButton();

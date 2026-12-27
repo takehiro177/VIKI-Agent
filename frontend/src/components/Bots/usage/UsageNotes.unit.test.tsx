@@ -266,5 +266,15 @@ describe("UsageNotes", () => {
     expect(
       screen.getByText(`The log holds 1,234 calls since ${localCalendarDay(oldestAt)}.`),
     ).toBeTruthy();
+
+    cleanup();
+    render(
+      <UsageNotes
+        summary={summary({ coverage: { ...ZERO_COVERAGE, rows: 1, oldest_at: oldestAt } })}
+      />,
+    );
+    expect(
+      screen.getByText(`The log holds 1 call since ${localCalendarDay(oldestAt)}.`),
+    ).toBeTruthy();
   });
 });

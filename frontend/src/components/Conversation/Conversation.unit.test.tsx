@@ -1537,6 +1537,16 @@ test("a message on its way shows below the turns until the chat has its own copy
   expect(row?.textContent).toBe("on its way+2 images · Sending…");
   expect(container.querySelector(".user-turn")).toBeNull();
 
+  rerender(
+    <Conversation
+      view={view}
+      nowMs={Date.parse(AT)}
+      onOpenUrl={() => {}}
+      outgoing={{ text: "", images: 1 }}
+    />,
+  );
+  expect(container.querySelector(".outgoing-turn")?.textContent).toBe("+1 image · Sending…");
+
   rerender(<Conversation view={view} nowMs={Date.parse(AT)} onOpenUrl={() => {}} />);
   expect(container.querySelector(".outgoing-turn")).toBeNull();
 });

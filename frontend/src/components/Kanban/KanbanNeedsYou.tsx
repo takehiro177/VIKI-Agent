@@ -214,7 +214,7 @@ function focusOnMount(node: HTMLElement | null) {
 function optionEffect(option: CardOption): string {
   return [option.recommended ? t("kanban.needs.recommended") : null, option.effect]
     .filter((part): part is string => Boolean(part))
-    .join(" ");
+    .join(" · ");
 }
 
 /** A checklist and a sentence on a card are not independent verification. Keep unsupported

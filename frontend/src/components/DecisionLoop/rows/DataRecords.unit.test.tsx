@@ -18,8 +18,7 @@ afterEach(() => {
   cleanup();
 });
 
-function setup(kind: DataKind = "decisions", writable = true) {
-  const fake = createFakeDecisionLoopApi();
+function setup(kind: DataKind = "decisions", writable = true, fake = createFakeDecisionLoopApi()) {
   const onKind = vi.fn();
   const onTopic = vi.fn();
   const onDeleted = vi.fn();
@@ -109,7 +108,7 @@ test("kept rows lack checkbox; selected delete confirms effects and sends frozen
   expect(selects).toHaveLength(1);
   fireEvent.click(selects[0] as HTMLElement);
   fireEvent.click(screen.getByRole("button", { name: "Delete selected (1)" }));
-  const dialog = screen.getByRole("alertdialog");
+  const dialog = screen.getByRole("alertdialog", { name: "Delete 1 decision?" });
   expect(dialog.textContent).toContain("This can't be undone.");
   expect(within(dialog).getAllByRole("list")).toHaveLength(2);
   expect(within(dialog).getAllByRole("listitem")).toHaveLength(11);
@@ -134,7 +133,7 @@ test("matching delete requires filter and read-only disables deletes", async () 
   expect(screen.getByText(t("decision_page.data.delete.need_filter"))).toBeTruthy();
   fireEvent.change(screen.getByRole("combobox", { name: "State" }), { target: { value: "done" } });
   await waitFor(() => expect(lastQuery(fake).state).toBe("done"));
-  fireEvent.click(screen.getByRole("button", { name: /Delete all .* matching/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Delete all matching/ }));
   expect(within(screen.getByRole("alertdialog")).getAllByRole("listitem")).toHaveLength(7);
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
   rerender(
@@ -151,7 +150,7 @@ test("matching delete requires filter and read-only disables deletes", async () 
     />,
   );
   expect(
-    (screen.getByRole("button", { name: /Delete all .* matching/ }) as HTMLButtonElement).disabled,
+    (screen.getByRole("button", { name: /^Delete all matching/ }) as HTMLButtonElement).disabled,
   ).toBe(true);
 });
 
@@ -221,7 +220,7 @@ test("matching delete retains confirmed filter and cutoff after props change", a
   await screen.findByText(/suggestions match/);
   fireEvent.change(screen.getByRole("combobox", { name: "State" }), { target: { value: "done" } });
   await waitFor(() => expect(lastQuery(fake).state).toBe("done"));
-  fireEvent.click(screen.getByRole("button", { name: /Delete all .* matching/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Delete all matching/ }));
   rerender(
     <DataRecords
       api={fake}
@@ -580,7 +579,7 @@ test("a delete that finds nothing left says that none were deleted", async () =>
   fireEvent.change(screen.getByRole("combobox", { name: "State" }), { target: { value: "done" } });
   await waitFor(() => expect(lastQuery(fake).state).toBe("done"));
   fake.deleteData = vi.fn().mockResolvedValue({ deleted: 0, kept: 0 });
-  fireEvent.click(screen.getByRole("button", { name: /^Delete all \d+ matching/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Delete all matching/ }));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText(tf("decision_page.data.deleted", { n: 0 }))).toBeTruthy();
 });
@@ -740,4 +739,31 @@ test("suggestion history shows the reason without fetching each record", async (
   fireEvent.click(detail);
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText(/30-knowledge\/seedlings.md/)).toBeTruthy();
+});
+
+test.each([
+  [1, "1 decision matches; 1 can be deleted."],
+  [12345, "12,345 decisions match; 12,345 can be deleted."],
+])("%i matching decisions read in words that agree", async (total, words) => {
+  const fake = createFakeDecisionLoopApi();
+  fake.data.data_decisions.total = total;
+  fake.data.data_decisions.deletable = total;
+  setup("decisions", true, fake);
+  expect(await screen.findByText(words)).toBeTruthy();
+});
+
+test.each([
+  [1, "Delete 1 matching decision?"],
+  [12345, "Delete all 12,345 matching decisions?"],
+])("the question about %i matching decisions agrees too", async (total, question) => {
+  const fake = createFakeDecisionLoopApi();
+  fake.data.data_decisions.total = total;
+  fake.data.data_decisions.deletable = total;
+  setup("decisions", true, fake);
+  fireEvent.change(await screen.findByRole("combobox", { name: "Shown as" }), {
+    target: { value: "held" },
+  });
+  await waitFor(() => expect(lastQuery(fake).shown).toBe("held"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Delete all matching/ }));
+  expect(screen.getByRole("alertdialog").getAttribute("aria-label")).toBe(question);
 });

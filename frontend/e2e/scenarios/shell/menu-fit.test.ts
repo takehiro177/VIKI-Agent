@@ -296,6 +296,7 @@ for (const [width, height, scale, assistantName] of [
   [400, 450, 1.5, LONG_NAME],
   [900, 600, 1.5, "VIKI"],
   [900, 600, 1.5, LONG_NAME],
+  [1440, 900, 0.75, "VIKI"],
   [1440, 900, 1, "VIKI"],
   [1280, 900, 1.5, "VIKI"],
 ] as const) {

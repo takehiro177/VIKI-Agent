@@ -8,8 +8,10 @@
   box-sizing: border-box;
 }
 
-/* Back's row sits outside the view, so it takes the view's own column and inline padding. */
-.page-back:has(+ .onboarding-view) {
+/* The guide is a centred column with a title of its own, so Back keeps a row above it, in the
+   view's column and inline padding. */
+.app-view .page-back:has(+ .onboarding-view) {
+  position: static;
   max-width: 560px;
   margin-inline: auto;
   padding-inline: 24px;
@@ -324,7 +326,7 @@
     padding: 16px;
   }
 
-  .page-back:has(+ .onboarding-view) {
+  .app-view .page-back:has(+ .onboarding-view) {
     padding-inline: 16px;
   }
 

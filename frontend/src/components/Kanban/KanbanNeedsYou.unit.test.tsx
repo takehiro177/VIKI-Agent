@@ -169,7 +169,7 @@ describe("KanbanNeedsYou", () => {
     const { onAnswer } = setup({ items: [target] });
     expect(screen.getByText("Commit it?")).toBeTruthy();
     const tile = screen.getByRole("button", { name: /A · One/ });
-    expect(tile.textContent).toContain("Recommended.");
+    expect(tile.textContent).toContain("Recommended · All tests pass.");
     expect(tile.textContent).toContain("All tests pass.");
     expect(tile.getAttribute("data-recommended")).toBe("true");
     fireEvent.click(tile);

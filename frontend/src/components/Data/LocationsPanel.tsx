@@ -17,7 +17,7 @@ import {
   ShellApiError,
   type VaultLocation,
 } from "../../clients/app/shellApi";
-import { t, tf, tn } from "../../i18n/t";
+import { formatCount, t, tf, tn } from "../../i18n/t";
 import { Loading } from "../Loading/Loading";
 import { dataErrorText } from "./dataErrorText";
 import { formatBytes } from "./formatBytes";
@@ -83,7 +83,9 @@ function appDataDetails(row: AppDataLocation): ReactElement | null {
     parts.push(<span key="schema">{tf("data.location.schema", { version: row.schema })}</span>);
   if (row.count !== undefined)
     parts.push(
-      <span key="count">{tn("data.location.count", row.count, { count: row.count })}</span>,
+      <span key="count">
+        {tn("data.location.count", row.count, { count: formatCount(row.count) })}
+      </span>,
     );
   if (row.in_use === true)
     parts.push(

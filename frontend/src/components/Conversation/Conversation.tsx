@@ -29,7 +29,7 @@ import type {
 } from "../../state/view";
 import { NoticeRow, RoutingRow, ThoughtRow, ToolBlockRows } from "./Blocks";
 import "./Conversation.css";
-import { t, tf } from "../../i18n/t";
+import { counted, t, tf } from "../../i18n/t";
 import { agentLabel } from "../../state/chatAgents";
 import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import { AgentIcon } from "../AgentMark/AgentMark";
@@ -1242,7 +1242,7 @@ export function Conversation({
         <div className="steer-waiting" key={steer.steer_id}>
           <div className="steer-waiting-text">{steer.text}</div>
           {steer.images > 0 ? (
-            <div className="steer-waiting-images">{`+${steer.images} ${steer.images === 1 ? "image" : "images"}`}</div>
+            <div className="steer-waiting-images">{`+${counted(steer.images, "image")}`}</div>
           ) : null}
           <div className="steer-waiting-caption">
             {(view.provider ?? view.info?.provider) === "codex"
@@ -1255,7 +1255,7 @@ export function Conversation({
         <div className="outgoing-turn">
           <div className="outgoing-text jp">{outgoing.text}</div>
           <div className="user-at">
-            {outgoing.images > 0 ? `+${outgoing.images} images · Sending…` : "Sending…"}
+            {outgoing.images > 0 ? `+${counted(outgoing.images, "image")} · Sending…` : "Sending…"}
           </div>
         </div>
       ) : null}

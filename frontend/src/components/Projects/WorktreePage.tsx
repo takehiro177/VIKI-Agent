@@ -373,6 +373,7 @@ export function WorktreePage({
   }, [git.health]);
   const withGit = { ...facts, git: git.facts };
   const shownStage = stage(withGit);
+  const why = whyText(withGit, shownStage);
   const action = primaryAction(withGit);
   const chatToOpen = facts.chats.runningId ?? facts.chats.waitingId ?? chats[0]?.id ?? null;
   // A Bot's copy changes only through its Bot: it shows its health and offers no git action. A
@@ -405,6 +406,14 @@ export function WorktreePage({
       : null;
   const canGit = target !== null && !running && busy === null && !row.bot;
   const canPr = !running && busy === null && (!row.bot || cardCopy) && rootId !== undefined;
+
+  /** The one reason a git or pull request control is off. */
+  function offReason(): string {
+    if (busy !== null) return t("projects.off.busy");
+    if (running) return t("projects.git_waits");
+    if (git.health?.branch === null) return t("projects.refusal.detached_head");
+    return t("projects.table.no_root");
+  }
 
   // Leaving the page drops a draft that is still being read, so it never opens a chat later.
   const sendCall = useRef<AbortController | null>(null);
@@ -839,13 +848,14 @@ export function WorktreePage({
         <StageMark stage={shownStage} />
       </header>
       <div className="worktree-why">
-        <p>{whyText(withGit, shownStage)}</p>
+        {why !== null ? <p>{why}</p> : null}
         {waiting ? <span className="worktree-wait">{label}</span> : null}
         {label !== "" && !waiting && offered(action) ? (
           <button
             type="button"
             className="btn go sm"
             disabled={busy !== null || !enabled(action)}
+            title={busy !== null || !enabled(action) ? offReason() : undefined}
             onClick={press}
           >
             {busy === "done"
@@ -990,13 +1000,25 @@ export function WorktreePage({
                 <Dropdown.Item
                   className="mi"
                   disabled={!canGit || operation !== null}
+                  title={
+                    !canGit
+                      ? offReason()
+                      : operation !== null
+                        ? t("projects.refusal.in_progress")
+                        : undefined
+                  }
                   onSelect={() => void runGit("update")}
                 >
                   {t("projects.more.update_from_base")}
                 </Dropdown.Item>
               ) : null}
               {sync !== undefined && !row.bot && operation === "merge" ? (
-                <Dropdown.Item className="mi" disabled={!canGit} onSelect={() => setAborting(true)}>
+                <Dropdown.Item
+                  className="mi"
+                  disabled={!canGit}
+                  title={canGit ? undefined : offReason()}
+                  onSelect={() => setAborting(true)}
+                >
                   {t("projects.more.abort_merge")}
                 </Dropdown.Item>
               ) : null}
@@ -1034,7 +1056,11 @@ export function WorktreePage({
             aria-labelledby={tabButton("changes")}
             hidden={tab !== "changes"}
           >
-            <fieldset className="worktree-git" disabled={running}>
+            <fieldset
+              className="worktree-git"
+              disabled={running}
+              title={running ? t("projects.git_waits") : undefined}
+            >
               <Review
                 api={review.api}
                 folder={folder}

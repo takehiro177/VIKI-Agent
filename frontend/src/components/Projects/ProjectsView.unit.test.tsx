@@ -13,6 +13,7 @@ import {
 import type { SyncApi } from "../../clients/code/syncApi";
 import { type ChatActivity, createProjectsStore } from "../../state/projects";
 import { resetRoots } from "../../state/sessionRoots";
+import { readCss } from "../../testing/css";
 import {
   type ProjectsPageTools,
   type ProjectsSelection,
@@ -232,7 +233,7 @@ describe("the tree", () => {
   test("the first line counts what needs you and names the one next action", async () => {
     const { onAction } = setup(busy());
     await screen.findByText("1 needs you · 1 merged · 1 working");
-    fireEvent.click(screen.getByRole("button", { name: "Next: Answer in chat — fix-login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next: Answer in chat, fix-login" }));
     expect(onAction).toHaveBeenCalledWith(
       { kind: "answer_in_chat" },
       { workspaceId: APP, row: expect.objectContaining({ name: "fix-login" }) },
@@ -330,7 +331,8 @@ describe("the tree", () => {
     });
     const row = await screen.findByText("spike").then(() => rowOf("spike"));
     expect(within(row).getByText("Try SQLite")).toBeTruthy();
-    expect(within(row).getByText("Nothing is running here.")).toBeTruthy();
+    // The stage word says it all, so an idle row has no line of why.
+    expect(row.querySelector(".projects-row-why")).toBeNull();
   });
 
   test("empty: no project folders at all", async () => {
@@ -798,6 +800,39 @@ describe("New worktree", () => {
     expect(s.formOpen.current).toBe(false);
   });
 
+  test("beside an open page only a failed creation, which has no page, keeps its reason and buttons", async () => {
+    // jsdom loads no stylesheet; it does compute `display` from one that a test adds.
+    const sheet = document.head.appendChild(document.createElement("style"));
+    sheet.textContent = readCss(import.meta.url, "Projects.css");
+    const shown = (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+      return [".projects-row-why", ".projects-row-actions"].map((part) => {
+        const found = rowOf(name).querySelector(part);
+        return found !== null && getComputedStyle(found).display !== "none";
+      });
+    };
+    try {
+      const s = setup({
+        create: async () => {
+          throw new RootsApiError("name_taken");
+        },
+      });
+      await startCreate(s);
+      await waitFor(() => expect(rowOf("fix-login").dataset.stage).toBe("needs_you"));
+      expect(shown("fix-login")).toEqual([true, true]);
+      cleanup();
+      setup({
+        worktrees: [made],
+        roots: [root("s", APP, made.worktree_id)],
+        activity: { s: "needs" },
+      });
+      await waitFor(() => expect(rowOf(made.name as string).dataset.stage).toBe("needs_you"));
+      expect(shown(made.name as string)).toEqual([false, false]);
+    } finally {
+      sheet.remove();
+    }
+  });
+
   test("an unknown refusal reads the generic line, and Dismiss drops the row", async () => {
     const s = setup({
       create: async () => {
@@ -985,11 +1020,18 @@ describe("New worktree", () => {
     });
   });
 
-  test("the header button is off when no project can take a worktree", async () => {
+  test("the header button is off, and says why, when no project can take a worktree", async () => {
     setup({ folders: [folder({ workspace_id: APP, name: "aki", policy: "existing_readonly" })] });
     await screen.findByText("Not trusted");
     const header = screen.getAllByRole("button", { name: "New worktree" })[0] as HTMLButtonElement;
     expect(header.disabled).toBe(true);
+    expect(header.title).toBe("Add a project first, or trust one in the list.");
+    cleanup();
+    setup();
+    await screen.findByText("No worktrees yet.");
+    expect(
+      screen.getAllByRole("button", { name: "New worktree" }).map((button) => button.title),
+    ).toEqual(["", ""]);
   });
 });
 

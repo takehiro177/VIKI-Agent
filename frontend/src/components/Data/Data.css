@@ -1,13 +1,6 @@
 /* DataView and its panels. `.app-view`'s own padding and scrolling are Shell.css's;
    everything here is what the Data view adds inside that region. */
 
-.data-view-header {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
 .data-panel {
   margin-top: 28px;
   padding-top: 20px;
@@ -41,15 +34,18 @@
   font-size: 13px;
 }
 
-.data-table th,
-.data-table td {
+.data-table td,
+.data-table th {
   text-align: left;
   padding: 6px 8px 6px 0;
   border-bottom: 1px solid var(--hair);
   vertical-align: top;
-  /* A path or a sha256 has no natural break point; without this the Data view scrolls sideways
-     at 400px even though the narrow rule below already stacks the table. The export
-     result's own `dd` rule further down carries the matching declaration. */
+}
+
+/* A path or a sha256 has no natural break point; without this the Data view scrolls sideways
+   at 400px even though the narrow rule below already stacks the table. The export
+   result's own `dd` rule further down carries the matching declaration. */
+.data-table td {
   overflow-wrap: anywhere;
 }
 

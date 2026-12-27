@@ -9,11 +9,6 @@
   overflow-wrap: anywhere;
 }
 
-.chip-menu .agent-continuation[data-disabled] {
-  color: var(--t3);
-  cursor: default;
-}
-
 .agent-chip {
   display: inline-flex;
   flex: none;

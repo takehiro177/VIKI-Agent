@@ -176,7 +176,12 @@ KEYS: Mapping[str, SettingSpec] = {
         "appearance.density", "enum", ("comfortable", "compact"), "comfortable", "now", False
     ),
     "accessibility.font_scale": _spec(
-        "accessibility.font_scale", "number", (0.85, 1, 1.15, 1.3, 1.5), 1, "now", False
+        "accessibility.font_scale",
+        "number",
+        (0.75, 0.85, 1, 1.15, 1.3, 1.5),
+        1,
+        "now",
+        False,
     ),
     "accessibility.reduce_motion": _spec(
         "accessibility.reduce_motion", "enum", ("allow", "reduce", "system"), "system", "now", False

@@ -146,7 +146,7 @@ test("opens a labelled dialog focused on the filter box, with grouped rows; Esca
 
   const dialog = screen.getByRole("dialog", { name: "MCP servers" });
   expect(within(dialog).getByRole("button", { name: "Close" })).toBeTruthy();
-  const filterBox = within(dialog).getByPlaceholderText("Filter servers…");
+  const filterBox = within(dialog).getByPlaceholderText("Filter servers");
   expect(document.activeElement).toBe(filterBox);
   expect(get).toHaveBeenCalledExactlyOnceWith("s1", expect.anything());
 
@@ -434,7 +434,7 @@ test("the filter matches case-insensitively and hides groups it empties", async 
   openDialog();
   await screen.findByText("Alpha");
 
-  fireEvent.change(screen.getByPlaceholderText("Filter servers…"), { target: { value: "ALP" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter servers"), { target: { value: "ALP" } });
 
   expect(screen.getByText("Alpha")).toBeTruthy();
   expect(screen.getByText("User (1)")).toBeTruthy();
@@ -455,7 +455,7 @@ test("a filter matching nothing shows 'No servers match.'", async () => {
   openDialog();
   await screen.findByText("alpha");
 
-  fireEvent.change(screen.getByPlaceholderText("Filter servers…"), { target: { value: "zzz" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter servers"), { target: { value: "zzz" } });
 
   expect(await screen.findByText("No servers match.")).toBeTruthy();
 });

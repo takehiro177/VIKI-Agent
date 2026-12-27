@@ -188,11 +188,7 @@ export function MagpiePanel({
         <p className="settings-row-desc">{t("magpie.authority")}</p>
         <p className="settings-row-desc">{t("magpie.storage")}</p>
         {status && (
-          <p className="settings-row-desc">
-            {tf("magpie.version", { version: status.version })}
-            {" · "}
-            {status.desktop ? t("magpie.desktop") : t("magpie.browser")}
-          </p>
+          <p className="settings-row-desc">{tf("magpie.version", { version: status.version })}</p>
         )}
         {status?.available === false && (
           <>

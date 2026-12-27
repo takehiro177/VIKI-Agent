@@ -81,7 +81,7 @@ test("a stopped turn reads Stopped, once", () => {
   mount(view([turn("a", { status: "cancelled", durationMs: 360_000 })]));
   const card = screen.getByRole("region", { name: "Chat status" });
   expect(within(card).getAllByText("Stopped")).toHaveLength(1);
-  expect(within(card).getByText("Turn 1 · nothing is waiting for you")).toBeTruthy();
+  expect(within(card).getByText("Turn 1")).toBeTruthy();
 });
 
 test("a running turn reads Working with its age in minutes and an asked sub-line", () => {
@@ -152,7 +152,7 @@ test("a history turn shows no time and leaves out Turn n while older pages wait"
   mount(view([turn("a", { history: true })], { historyCursor: "c1" }));
   const card = screen.getByRole("region", { name: "Chat status" });
   expect(card.textContent).not.toMatch(/ago|Turn/);
-  expect(within(card).getByText("nothing is waiting for you")).toBeTruthy();
+  expect(card.textContent).not.toMatch(/nothing is waiting/);
 });
 
 test("the outline lists rows in time order with marks named for a screen reader", () => {
@@ -234,12 +234,10 @@ test("the status card ends with one runs-on line once it is known, in every stat
       outlineOpen
       onToggleOutline={vi.fn()}
       onJump={vi.fn()}
-      runsOn="Powered by Claude · Sonnet · low"
+      runsOn="Sonnet · low"
     />,
   );
-  expect(document.querySelector(".chat-home-runs")?.textContent).toBe(
-    "Powered by Claude · Sonnet · low",
-  );
+  expect(document.querySelector(".chat-home-runs")?.textContent).toBe("Sonnet · low");
   rerender(
     <ChatHome
       view={view([turn("a", { status: "running" })])}

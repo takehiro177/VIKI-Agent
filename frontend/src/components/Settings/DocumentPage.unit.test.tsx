@@ -107,7 +107,7 @@ test("a change saves and a refusal stays on its row", async () => {
   await act(async () => {
     fireEvent.click(screen.getByLabelText("Include folder paths in diagnostics"));
   });
-  expect(screen.queryByLabelText("Hide instruction previews")).toBeNull();
+  expect(document.querySelector('[data-setting-key="privacy.hide_previews"]')).toBeNull();
   expect(calls).toEqual([{ "privacy.diagnostics_include_paths": true }]);
   expect(screen.getByRole("status").textContent).toBe("Saved");
   cleanup();

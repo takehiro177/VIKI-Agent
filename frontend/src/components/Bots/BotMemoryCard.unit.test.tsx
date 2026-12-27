@@ -435,3 +435,24 @@ it("shows what the viewer's Refresh read once the viewer closes", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText(ref)).toBeTruthy();
 });
+
+it.each([
+  [1, "1 entry omitted."],
+  [1234, "1,234 entries omitted."],
+])("counts %i omitted entries in words that agree", async (omitted, words) => {
+  const api = {
+    entries: vi.fn(async () => ({ entries: [], partial: true, partial_reasons: [], omitted })),
+  } as unknown as Pick<VaultApi, "entries" | "note" | "metadata">;
+  render(
+    <BotMemoryCard
+      api={api}
+      workspaceId={workspaceId}
+      bot={bot}
+      disabled={false}
+      onOpenNote={vi.fn()}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  await act(async () => {});
+  expect(screen.getByRole("status").textContent).toContain(words);
+});

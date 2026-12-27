@@ -467,7 +467,7 @@ function McpServersDialog({
             ref={filterRef}
             type="text"
             className="mcp-servers-filter"
-            placeholder="Filter servers…"
+            placeholder="Filter servers"
             aria-label="Filter servers"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}

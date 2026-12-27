@@ -14,7 +14,6 @@ export const catalog = defineCatalog({
     "chat_home.status.elapsed": "{duration} elapsed",
     "chat_home.status.turn": "Turn {count}",
     "chat_home.status.asked": "asked you",
-    "chat_home.status.nothing_waiting": "nothing is waiting for you",
     "chat_home.status.empty": "Nothing has run in this chat yet.",
     "chat_home.outline.title": "Outline",
     "chat_home.outline.jump": "Jump to this turn",

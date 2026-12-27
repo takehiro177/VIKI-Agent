@@ -50,6 +50,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { counted } from "../../i18n/t";
 import type { Command } from "../../protocol";
 import { useMenuKeys } from "./menuKeys";
 import "./SlashMenu.css";
@@ -227,7 +228,7 @@ export function SlashMenu({
             <span className="menu-hints-count">
               {skillStatus
                 ? `${commands.length} ${commands.length === 1 ? "skill" : "skills"}${skillStatus === "partial" ? " · partial list" : ""}`
-                : `${commands.length} ${commands.length === 1 ? "command" : "commands"} · ${vaultSkills} vault ${vaultSkills === 1 ? "skill" : "skills"}`}
+                : `${counted(commands.length, "command")} · ${counted(vaultSkills, "vault skill")}`}
             </span>
           </div>
         </>

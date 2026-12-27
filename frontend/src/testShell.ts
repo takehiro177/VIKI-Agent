@@ -75,7 +75,7 @@ const SPECS: Readonly<
   },
   "accessibility.font_scale": {
     kind: "number",
-    allowed: [0.85, 1, 1.15, 1.3, 1.5],
+    allowed: [0.75, 0.85, 1, 1.15, 1.3, 1.5],
     value: 1,
     applies: "now",
     personal: false,

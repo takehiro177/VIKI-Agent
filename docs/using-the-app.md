@@ -2472,7 +2472,7 @@ of the vault that works its owner seat, shows **Start**.
    [Prove and merge](bots.md#prove-and-merge).
 4. When the server does not land the card (no saved command, or the switch is off), choose
    **Publish** on the proven card, merge the draft pull request on GitHub, then choose **Approve**
-   to close the card. Once it is merged, the card reads "Merged — Approve to finish". An older card checked before this version keeps **Publish**, **Merge** and
+   to close the card. Once it is merged, the card reads "Merged. Approve to finish". An older card checked before this version keeps **Publish**, **Merge** and
    **Approve**. An old **PASS** by itself cannot start a push or a merge.
 5. Cleanup removes a released worktree when its work is proven merged. It keeps an open pull
    request's copy and otherwise archives the worktree with its branch. A reopened card can continue

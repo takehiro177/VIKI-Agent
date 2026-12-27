@@ -23,6 +23,8 @@ test("the reset dialog is centred and fixed, independent of the toast shell", ()
 test("a long path or sha256 breaks instead of widening the view", () => {
   expect(ruleIn(css, ".data-table td")).toMatch(/overflow-wrap:\s*anywhere/);
   expect(ruleIn(css, ".data-export-result dd")).toMatch(/overflow-wrap:\s*anywhere/);
+  // A column's name stays whole (`thead th` in base.css).
+  expect(css).not.toMatch(/\.data-table th[^{}]*\{[^}]*overflow-wrap/);
 });
 
 test("the fixed dialog is clamped against the window, not against the zoomed page", () => {

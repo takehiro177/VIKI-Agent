@@ -9,7 +9,7 @@ import {
 } from "../../clients/messaging/botLearningApi";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { Key } from "../../i18n";
-import { t, tf, tn } from "../../i18n/t";
+import { formatCount, t, tf, tn } from "../../i18n/t";
 import { visibleTimeout } from "../../state/visibility";
 import { Loading } from "../Loading/Loading";
 import "./BotLearningCard.css";
@@ -235,7 +235,9 @@ export function BotLearningCard({
             disabled={off}
             onClick={() => void act(() => api.importLegacy(botId))}
           >
-            {tn("bots.learning.import", ready.legacy_files, { count: ready.legacy_files })}
+            {tn("bots.learning.import", ready.legacy_files, {
+              count: formatCount(ready.legacy_files),
+            })}
           </button>
         ) : null}
       </div>
@@ -243,7 +245,7 @@ export function BotLearningCard({
       {ready.episodes.unreflected > 0 ? (
         <p className="bots-note">
           {tn("bots.learning.unreflected", ready.episodes.unreflected, {
-            count: ready.episodes.unreflected,
+            count: formatCount(ready.episodes.unreflected),
           })}
         </p>
       ) : null}

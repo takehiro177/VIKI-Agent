@@ -91,6 +91,20 @@ test("inventory card names its article, shows its details, meter values, and act
   expect(container.querySelector(".dloop-data")).not.toBeNull();
 });
 
+test("one decision and one report are named in the singular", () => {
+  const today = "2026-05-30";
+  render(
+    inData(
+      <ActivityChart days={[dataDay(today, { listed: 1, reports: 1 })]} today={today} range={30} />,
+    ),
+  );
+  expect(
+    screen.getByRole("img", {
+      name: /: 1 decision \(0 held back, 1 listed, 0 got your attention\) and 1 report\.$/,
+    }),
+  ).toBeTruthy();
+});
+
 test("activity chart shows localized summary, full 30-day window, totals, and table toggle", () => {
   const today = "2026-05-30";
   const days = [
@@ -301,6 +315,12 @@ test("answer range still reports missed items when no one answered", () => {
   expect(screen.getByText(t("decision_page.data.empty_range"))).toBeTruthy();
   expect(screen.getByText("3 reports of something VIKI missed")).toBeTruthy();
   expect(screen.queryByRole("img")).toBeNull();
+});
+
+test("one missed report reads in the singular", () => {
+  const today = "2026-05-30";
+  render(inData(<AnswerBars days={[dataDay(today, { reports: 1 })]} today={today} range={30} />));
+  expect(screen.getByText("1 report of something VIKI missed")).toBeTruthy();
 });
 
 test("topic table preserves order, scales hidden bars, expands all topics, and selects a topic", () => {

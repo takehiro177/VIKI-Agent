@@ -2642,7 +2642,7 @@ describe("ProfilesView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start a chat" }));
     await settle();
     const mcp = screen.getByRole("group", { name: "MCP servers" });
-    expect(mcp.textContent).toContain("Available.");
+    expect(mcp.textContent).toContain("Available");
     expect(mcp.textContent).not.toContain("cannot be used");
     expect(mcp.textContent).not.toContain("not been verified as usable");
   });

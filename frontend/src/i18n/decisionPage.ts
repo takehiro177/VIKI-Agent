@@ -407,7 +407,7 @@ export const catalog = defineCatalog({
     "decision_page.data.kept.chat": "Kept: a chat VIKI started holds it.",
     "decision_page.data.unreadable": "This title can't be read.",
     "decision_page.data.delete.selected": "Delete selected ({n})",
-    "decision_page.data.delete.matching": "Delete all {n} matching",
+    "decision_page.data.delete.matching": "Delete all matching ({n})",
     "decision_page.data.delete.need_filter":
       "To delete by filter, first choose a topic, how it was shown, an answer, a state or a time. To delete everything, use Delete all decision history.",
     "decision_page.data.removing": "Removing… VIKI stops its current check first.",

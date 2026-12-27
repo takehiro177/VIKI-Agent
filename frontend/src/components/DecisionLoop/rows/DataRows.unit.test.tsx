@@ -8,6 +8,7 @@ import {
   type PageView,
 } from "../../../clients/decisionLoop/types";
 import { t, tf } from "../../../i18n/t";
+import { formatNumber } from "../wording";
 import { localDate, shiftDay, topicLabel } from "./DataParts";
 import { type DataFocus, DataRow } from "./DataRows";
 
@@ -63,6 +64,30 @@ test("the summary loads on open and again on each later open, old numbers stayin
     screen.getByRole("article", { name: t("decision_page.data.kind.decisions.name") }),
   ).toBeTruthy();
   expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(2);
+});
+
+test("stored counts agree with their words and group thousands", async () => {
+  const { api } = props();
+  const stored = summary(api);
+  stored.calls.count = 1;
+  stored.chats.count = 1;
+  stored.chats.running = 0;
+  stored.decisions.decisions = 1;
+  stored.decisions.reports = 0;
+  stored.suggestions.open = 12345;
+  api.deleteEpisodes = vi.fn(async () => ({ deleted: 1 }));
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  await screen.findByRole("article", { name: t("decision_page.data.kind.decisions.name") });
+  expect(screen.getByText("1 call")).toBeTruthy();
+  expect(screen.getByText(/^1 chat · 0 running/)).toBeTruthy();
+  expect(screen.getByText(/^12,345 open/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("decision_page.data.all.button") }));
+  const dialog = screen.getByRole("alertdialog", { name: t("decision_page.data.all.confirm") });
+  expect(within(dialog).getByText("1 decision or report.")).toBeTruthy();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: t("decision_page.data.confirm.delete") }),
+  );
+  await screen.findByText("Deleted 1 decision or report, with every suggestion and model call.");
 });
 
 test("closing while summary is pending keeps its one request and renders the result on reopen", async () => {
@@ -279,6 +304,11 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
       .getAllByRole("meter")
       .map((meter) => meter.getAttribute("aria-valuenow")),
   ).toEqual([String(data.proposals.wordings), String(data.proposals.changes)]);
+  expect(
+    within(proposals as HTMLElement)
+      .getAllByRole("meter")
+      .map((meter) => meter.getAttribute("aria-label")),
+  ).toEqual(["1 proposed wording", "1 proposed vault change"]);
   expect(proposals?.textContent).toContain(t("decision_page.data.kind.proposals.kept"));
   expect(preferences?.textContent).toContain("1 topic stopped");
   expect(preferences?.querySelectorAll(".dloop-card-detail")[0]?.textContent).toBe(
@@ -446,7 +476,7 @@ test("a saved action selected in the table is named in both the filter and delet
   const select = screen.getByRole("combobox", { name: "Topic" }) as HTMLSelectElement;
   expect(select.value).toBe(topic);
   expect(select.selectedOptions[0]?.textContent).toBe(topicLabel(topic));
-  fireEvent.click(screen.getByRole("button", { name: /Delete all .* matching/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Delete all matching/ }));
   expect(within(screen.getByRole("alertdialog")).getByText("Topic: Check ci")).toBeTruthy();
 });
 
@@ -479,7 +509,7 @@ test("delete all confirms exact count and sections, then deletes, reloads and re
   fireEvent.click(screen.getByRole("button", { name: t("decision_page.data.all.button") }));
   const dialog = screen.getByRole("alertdialog", { name: t("decision_page.data.all.confirm") });
   expect(dialog.textContent).toContain(
-    tf("decision_page.data.all.remove.decisions", { n: decisionCount(api) }),
+    tf("decision_page.data.all.remove.decisions", { n: formatNumber(decisionCount(api)) }),
   );
   expect(within(dialog).getAllByRole("listitem")).toHaveLength(15);
   expect(
@@ -487,7 +517,7 @@ test("delete all confirms exact count and sections, then deletes, reloads and re
       .getAllByRole("listitem")
       .map((item) => item.textContent),
   ).toEqual([
-    tf("decision_page.data.all.remove.decisions", { n: decisionCount(api) }),
+    tf("decision_page.data.all.remove.decisions", { n: formatNumber(decisionCount(api)) }),
     t("decision_page.data.all.remove.suggestions"),
     t("decision_page.data.all.remove.calls"),
     t("decision_page.data.all.remove.learned"),

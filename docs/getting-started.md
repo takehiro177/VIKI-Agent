@@ -117,7 +117,7 @@ The app opens as soon as it's ready, even if the animation is still playing.
 If **Show app** appears after 10 seconds, select it to use the parts that are ready
 while the rest load. If VIKI Agent can't open, select **Reload window** to try again.
 
-The first launch opens the setup guide on **Welcome to VIKI**. Choose **Claude Code** or
+The first launch opens the setup guide on **Set up VIKI Agent**. Choose **Claude Code** or
 **Codex** in the guide. You can also manage either sign-in in **Settings › Providers**.
 
 - For **Claude Code**, select **Sign in** for your Claude plan if prompted. The app also uses

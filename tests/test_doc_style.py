@@ -151,15 +151,6 @@ class Allow:
 
 DASH_ALLOW = (
     Allow(
-        f"Merged {EM_DASH} Approve to finish",
-        "the label the app shows on a merged card (frontend/src/i18n/kanban.ts)",
-        ("i18n/kanban.ts", f"Merged {EM_DASH} Approve to finish"),
-        (
-            "docs/using-the-app.md",
-            "frontend/src/help/whats-new.md",
-        ),
-    ),
-    Allow(
         f"Worker in *worktree* {EM_DASH} running *time*",
         "the row text the app builds for a running worker chat, with placeholders in italics",
         ("components/DecisionLoop/rows/DoingRows.tsx", f"{EM_DASH} running"),
