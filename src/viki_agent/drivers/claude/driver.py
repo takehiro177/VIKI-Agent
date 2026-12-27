@@ -787,6 +787,7 @@ def _app_tool_card(card: AppToolCard, tool_use_id: str) -> PermissionRequested:
         tool=card.label,
         summary=card.text,
         question=card.question,
+        from_app=True,
     )
 
 

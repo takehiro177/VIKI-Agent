@@ -23,6 +23,7 @@ from tests.conversations.test_session import (
     hooked_profile,
     watch,
 )
+from viki_agent.conversations.chat_messages import from_chat
 from viki_agent.conversations.stream_state import MAX_STEERS, STEER_TEXT_CHARS
 from viki_agent.drivers.base import SendError, SteerRefused
 from viki_agent.drivers.claude.control import Launch
@@ -632,4 +633,31 @@ async def test_queued_codex_followup_cannot_start_a_new_turn(tmp_path: Path) -> 
         "not_dispatched", "runtime_changed"
     )
     assert driver.calls == ["open", "opened"]
+    await actor.close()
+
+
+@pytest.mark.parametrize("busy", [True, False])
+async def test_a_message_from_another_chat_goes_out_whole_and_waits_under_its_writers_name(
+    tmp_path: Path, busy: bool
+) -> None:
+    """The user agreed to exactly this text, so a task's list of folders is not put under it."""
+
+    async def folders(_session_id: str) -> str:
+        return "Selected projects for this conversation:\nsynthetic"
+
+    actor, driver = await busy_chat(tmp_path)
+    driver.busy = busy
+    actor._root_context = folders  # pyright: ignore[reportPrivateUsage]
+    seen = watch(actor)
+    text = from_chat("Rebase on main.", "codex", "T3 plan")
+    assert await send(actor, text) == SENT
+    assert driver.calls[-1] == f"{'steer' if busy else 'send'} {text}"
+    shown = seen[0]
+    assert shown["type"] == ("steer.pending" if busy else "user.message")
+    assert shown["data"]["text"] == "Rebase on main."
+    assert shown["data"]["sent_from"] == {"agent": "codex", "title": "T3 plan"}
+    if busy:
+        driver.end(0, "started")
+        assert seen[2]["data"]["text"] == "Rebase on main."
+        assert seen[2]["data"]["sent_from"] == {"agent": "codex", "title": "T3 plan"}
     await actor.close()

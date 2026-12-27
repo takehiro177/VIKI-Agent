@@ -19,6 +19,7 @@ import { catalog as bots } from "./bots";
 import { catalog as botUsage } from "./botUsage";
 import { catalog as chatAgents } from "./chatAgents";
 import { catalog as chatHome } from "./chatHome";
+import { catalog as chatMessage } from "./chatMessage";
 import { catalog as cliUpdates } from "./cliUpdates";
 import { catalog as codex } from "./codex";
 import { catalog as commands } from "./commands";
@@ -100,6 +101,7 @@ export const en = {
   ...tabs.en,
   ...cliUpdates.en,
   ...handover.en,
+  ...chatMessage.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -151,4 +153,5 @@ export const modules = {
   tabs,
   cliUpdates,
   handover,
+  chatMessage,
 };

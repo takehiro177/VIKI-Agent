@@ -24,6 +24,7 @@ from viki_agent.conversations.between_chats import (
     between_chats,
     received_messages,
 )
+from viki_agent.conversations.chat_messages import from_chat
 from viki_agent.events import SessionsResult
 
 VAULT = Path("C:/Vault")
@@ -547,3 +548,20 @@ def test_lone_surrogates_do_not_hide_the_next_message() -> None:
     lines = [_tag(name="a\ud83d", body="hello\ud83d"), _tag(body="next")]
     raw = b"\n".join(json.dumps(_enqueue(line)).encode() for line in lines)
     assert [m.text for m in received_messages(raw)] == ["hello\ud83d", "next"]
+
+
+def test_a_message_the_user_sent_from_another_chat_is_listed(tmp_path: Path) -> None:
+    home, folder = _home(tmp_path)
+    text = from_chat("Rebase on main.\nThen push.", "codex", "T3 plan")
+    sent = _listed_entry() | {"message": {"role": "user", "content": text}}
+    sent["timestamp"] = "2026-10-20T10:00:00.000Z"
+    _write(folder, R, [_listed_entry(), sent])
+    assert between_chats(Catalog(home, VAULT))["messages"] == [
+        {
+            "at": "2026-10-20T10:00:00.000Z",
+            "from_name": "T3 plan",
+            "from_session_id": None,
+            "to_session_id": R,
+            "text": "Rebase on main.",
+        }
+    ]

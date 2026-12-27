@@ -8,7 +8,14 @@ export interface ThreadNote {
   text: string;
 }
 
-const CUT_KINDS = new Set<Block["kind"]>(["thinking", "tools", "routing", "handover", "handback"]);
+const CUT_KINDS = new Set<Block["kind"]>([
+  "thinking",
+  "tools",
+  "routing",
+  "handover",
+  "handback",
+  "message",
+]);
 
 function isText(block: Block): block is TextBlock {
   return block.kind === "text";

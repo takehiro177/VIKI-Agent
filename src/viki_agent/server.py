@@ -85,6 +85,8 @@ from viki_agent.app.handover_tools import (
     codex_facts,
 )
 from viki_agent.app.imports import ImportService
+from viki_agent.app.message_tools import Chat, ChatState, JoinedTools, MessageTools
+from viki_agent.app.message_tools import chats_of as message_chats
 from viki_agent.app.provider_login import provider_login_routes
 from viki_agent.app.settings import (
     McpOff,
@@ -161,6 +163,7 @@ from viki_agent.code.worker_chats import (
     CodexWorkers,
     WorkerChats,
     worker_row,
+    worker_sessions,
 )
 from viki_agent.code.worktree_ready import WorktreeReady
 from viki_agent.code.worktree_reclaim import Reclaimer
@@ -1158,6 +1161,7 @@ def create_app(
     # with the CLI keys, reads it at each spawn.
     worker_chats: WorkerChats | None = None
     handovers: Handovers | None = None
+    message_tools: MessageTools | None = None
     check_runner: CheckRunner | None = None
     terminals: TerminalService | None = None
     preview_windows: PreviewWindows | None = None
@@ -2213,20 +2217,18 @@ def create_app(
             workspace_gate=lifecycle.require_writable,
         )
 
-    async def sessions(request: Request) -> Response:
-        """GET /api/sessions → the SessionsResult as JSON: the rows in the catalog's
-        order, one for a chat whose agent changed (`chat_parts`), plus the listing's own
-        observation — `state`, the `reason` that stopped it and the number of transcripts it could
-        not read — from catalog.list_sessions() run in a thread; 401 {"error": "unauthorized"}
-        without the Bearer token. The observation travels with the rows so the browser can say
-        "incomplete" instead of painting an unknown count as zero.
-        Every JSON body goes through _dumps."""
-        if not _bearer_ok(request, token):
-            return _unauthorized()
-        listing = functools.reduce(_joined, [await chats.rows() for chats in available_chats()])
+    async def listed_sessions() -> tuple[events.SessionsResult, bool]:
+        """The window's list: the rows in the catalog's order, one for a chat whose agent changed
+        (`chat_parts`), with the listing's own observation. The second value is False when a
+        store read failed, so that the rows may not say what they are."""
+        parts = [await chats.rows() for chats in available_chats()]
+        listing = functools.reduce(_joined, parts)
+        # The first provider reads its own transcripts; the others read the app's store.
+        whole = not any(part.reason == "read_failed" for part in parts[1:])
         try:
             automatic = await run_sync(manager.app_state.store.automatic_sessions)
         except StateError:
+            whole = False
             if listing.state == "ready":
                 listing = dataclasses.replace(listing, state="error", reason="read_failed")
         else:
@@ -2240,6 +2242,7 @@ def create_app(
         try:
             chats = await run_sync(chat_parts.rows, listing.sessions)
         except StateError:
+            whole = False
             if listing.state == "ready":
                 listing = dataclasses.replace(listing, state="error", reason="read_failed")
         else:
@@ -2248,6 +2251,7 @@ def create_app(
             try:
                 owners = await storage_call(bots.session_owners)
             except StateError:
+                whole = False
                 if listing.state == "ready":
                     listing = dataclasses.replace(listing, state="error", reason="read_failed")
             else:
@@ -2267,6 +2271,7 @@ def create_app(
         try:
             askers = await storage_call(functools.partial(asking_chats, manager.app_state.store))
         except StateError:
+            whole = False
             if listing.state == "ready":
                 listing = dataclasses.replace(listing, state="error", reason="read_failed")
         else:
@@ -2277,6 +2282,18 @@ def create_app(
                     for row in listing.sessions
                 ],
             )
+        return listing, whole
+
+    async def sessions(request: Request) -> Response:
+        """GET /api/sessions → the SessionsResult as JSON: the rows of `listed_sessions`, plus the
+        listing's own observation: `state`, the `reason` that stopped it and the number of
+        transcripts it could not read; 401 {"error": "unauthorized"} without the Bearer token. The
+        observation travels with the rows so the browser can say "incomplete" instead of painting
+        an unknown count as zero.
+        Every JSON body goes through _dumps."""
+        if not _bearer_ok(request, token):
+            return _unauthorized()
+        listing, _whole = await listed_sessions()
         return Response(
             _dumps(dataclasses.asdict(listing)), status_code=200, media_type="application/json"
         )
@@ -3310,6 +3327,8 @@ def create_app(
                 updates_closing = (
                     None if cli_updates is None else asyncio.create_task(cli_updates.close())
                 )
+                if message_tools is not None:
+                    await message_tools.close()
                 if handovers is not None:
                     # Before any chat closes: work still running is the next launch's to mark.
                     await handovers.close()
@@ -4772,12 +4791,32 @@ def create_app(
             agents: dict[events.AgentProvider, AgentCheck] = {"claude": claude_facts}
             if codex_enabled and codex_login is not None:
                 agents["codex"] = functools.partial(codex_facts, codex_login)
+
+            async def chats_to_message() -> list[Chat]:
+                listing, whole = await listed_sessions()
+                if not whole or listing.state == "error":
+                    # A row that does not say it is a Bot's could be one.
+                    raise StateError("busy")
+                labels = await run_sync(search_labels.list)
+                workers = await run_sync(worker_sessions, manager.app_state.store)
+
+                def state(session_id: str) -> ChatState:
+                    actor = manager.get(session_id)
+                    if actor is None or actor.closed:
+                        return "closed"
+                    return "at work" if actor.busy else "idle"
+
+                return message_chats(listing.sessions, labels, workers, state)
+
+            async def chat_to_message(chat: Chat) -> SessionActor:
+                return await _actor_for(chat.session_id, start_if_new=False, existing_only=True)
+
+            async def went_on(chat: Chat) -> bool:
+                return await run_sync(chat_parts.left, chat.session_id)
+
+            message_tools = MessageTools(chats_to_message, chat_to_message, went_on)
             manager.bind_app_tools(
-                HandoverTools(
-                    handovers,
-                    agents,
-                    hand_over_setting,
-                )
+                JoinedTools(HandoverTools(handovers, agents, hand_over_setting), message_tools)
             )
             routes.extend(
                 handover_routes(

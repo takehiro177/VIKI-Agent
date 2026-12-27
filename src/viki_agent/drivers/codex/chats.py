@@ -27,6 +27,7 @@ from viki_agent.code.worker_chats import (
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.inventory_api import SkillQuery
 from viki_agent.domain import CanonicalRoot, Workspace
+from viki_agent.drivers.app_tools import reads_results
 from viki_agent.drivers.base import (
     AgentDriver,
     NextTurn,
@@ -627,7 +628,7 @@ def open_codex(
         codex_actor.scope_changed = scope_changed
         tools = None if app_tools is None else app_tools.for_chat(session_id, "codex")
         if thread_id is None:
-            codex_actor.has_app_tools = tools is not None
+            codex_actor.has_app_tools = reads_results(tools)
         return CodexDriver(
             cli,
             launch.cwd,

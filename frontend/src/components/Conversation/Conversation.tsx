@@ -39,6 +39,7 @@ import { Face } from "../Face/Face";
 import { Icon } from "../Icon/Icon";
 import { SourcesStrip } from "../Sources/SourcesStrip";
 import { AttachmentImages } from "./AttachmentImages";
+import { ChatMessage } from "./ChatMessage";
 import { ExcerptText } from "./ExcerptText";
 import { handoversAsText, type RenderHandovers } from "./Handovers";
 import { Markdown } from "./Markdown";
@@ -46,6 +47,12 @@ import { withMentions } from "./Mentions";
 
 /** What the name row over a sent message says when no display name is configured. */
 const DEFAULT_USER_LABEL = "You";
+
+/** Who wrote a message, and in which chat when it came from another one. */
+const writtenIn = (agent: AgentProvider, title = ""): string =>
+  title
+    ? tf("chat_message.from", { agent: agentLabel(agent), title })
+    : tf("handover.from", { agent: agentLabel(agent) });
 
 export interface UserTurnProps {
   user: NonNullable<Turn["user"]>;
@@ -84,13 +91,14 @@ function UserTurnRow({
   const identity = useIdentity();
   const heard = withoutSpokenAnswerRequest(user.text);
   const text = heard ?? user.text;
-  // Another agent wrote this task: it never shows as the user's own bubble.
-  if (user.fromAgent)
+  // Another agent wrote this text: it never shows as the user's own bubble.
+  const author = user.fromAgent ?? user.sentFrom?.agent;
+  if (author)
     return (
       <div className="turn-from-agent">
         <div className="turn-from-name">
-          <AgentIcon agent={user.fromAgent} size={16} />
-          <span>{tf("handover.from", { agent: agentLabel(user.fromAgent) })}</span>
+          <AgentIcon agent={author} size={16} />
+          <span>{writtenIn(author, user.sentFrom?.title)}</span>
           <span className="turn-from-at">{timeLabel(user.at, nowMs)}</span>
         </div>
         <div className="turn-from-text jp">{text}</div>
@@ -242,8 +250,11 @@ function renderBlock(
   onOpenUrl: (url: string) => void,
   targetBlockId: string | undefined,
   onDraftMarkdown: ((content: string) => void) | undefined,
+  live: boolean,
 ): ReactElement | null {
   switch (block.kind) {
+    case "message":
+      return <ChatMessage key={block.id} block={block} running={turnRunning} live={live} />;
     case "text":
       return (
         <MemoizedMarkdown
@@ -464,6 +475,7 @@ export const Reply = memo(function Reply({
               onOpenUrl,
               targetBlockId,
               turn.status === "success" ? onDraftMarkdown : undefined,
+              !turn.history,
             );
           })}
         </PartSessionContext.Provider>
@@ -575,6 +587,7 @@ function canRetry(turn: Turn, onRetryTurn: ((turn: Turn) => void) | undefined): 
     Boolean(onRetryTurn) &&
     !turn.history &&
     !turn.user?.fromAgent &&
+    !turn.user?.sentFrom &&
     (turn.status === "error" || turn.status === "cancelled") &&
     Boolean(turn.user)
   );
@@ -654,7 +667,7 @@ const TurnMenu = memo(function TurnMenu({
               New chat with this turn
             </Dropdown.Item>
           ) : null}
-          {turn.user && !turn.user.fromAgent && onReusePrompt ? (
+          {turn.user && !turn.user.fromAgent && !turn.user.sentFrom && onReusePrompt ? (
             <Dropdown.Item className="mi" onSelect={() => onReusePrompt(turn)}>
               Edit in a new chat
             </Dropdown.Item>
@@ -1240,6 +1253,14 @@ export function Conversation({
           alone keeps these rows above the cards with no card knowledge needed here. */}
       {(view.steers ?? []).map((steer) => (
         <div className="steer-waiting" key={steer.steer_id}>
+          {steer.sent_from ? (
+            <div className="turn-from-name">
+              <AgentIcon agent={steer.sent_from.agent as AgentProvider} size={16} />
+              <span>
+                {writtenIn(steer.sent_from.agent as AgentProvider, steer.sent_from.title)}
+              </span>
+            </div>
+          ) : null}
           <div className="steer-waiting-text">{steer.text}</div>
           {steer.images > 0 ? (
             <div className="steer-waiting-images">{`+${counted(steer.images, "image")}`}</div>

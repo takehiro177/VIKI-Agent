@@ -5,7 +5,7 @@
  */
 import type { HastNode, HastRoot, ParseResult } from "../components/Conversation/markdownTree";
 import { parseMarkdown } from "../components/Conversation/markdownTree";
-import type { Block } from "../state/view";
+import { type Block, isToolBlock } from "../state/view";
 import { detectLanguage, type ReadAloudLanguage, speakable, speechChunks } from "./readAloudText";
 import { cleanLines, MAX_SPOKEN_CHARS, MAX_SPOKEN_SENTENCES, spokenAnswer } from "./spokenAnswer";
 
@@ -213,7 +213,7 @@ export function createSpokenStream(parse: (text: string) => ParseResult = parseM
     const texts: string[] = [];
     let parts: string[] = [];
     for (const block of blocks) {
-      if (block.kind === "tools" || block.kind === "handover" || block.kind === "handback") {
+      if (isToolBlock(block)) {
         texts.push(parts.join("\n\n"));
         parts = [];
         continue;

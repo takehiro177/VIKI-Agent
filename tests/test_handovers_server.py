@@ -840,12 +840,12 @@ def test_deny_starts_nothing_and_says_who_said_no(stage: Stage) -> None:
         assert len(stage.children) == 1
 
 
-def test_off_gives_the_chat_no_tools_and_refuses_a_running_one(stage: Stage) -> None:
+def test_off_gives_the_chat_no_tool_to_hand_work_over_with(stage: Stage) -> None:
     with stage.launch("off") as app:
-        app.ask([user_in(), out(init_frame()), END])
+        app.ask([*BEGIN, END])
         app.event("turn.done")
-        [(_, child, _, _)] = stage.children
-        assert "sdkMcpServers" not in child.process.replayer.seen[0]["request"]
+        assert [tool["name"] for tool in app.listed_tools()] == ["message_chat"]
+        assert not app.actor(ASKING).has_app_tools  # none that reads a result
 
 
 def test_turning_it_off_reaches_a_chat_that_runs_already(stage: Stage) -> None:
