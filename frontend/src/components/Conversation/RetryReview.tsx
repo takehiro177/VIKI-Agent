@@ -8,6 +8,7 @@
  * Nothing in this component sends anything itself.
  */
 import { type ReactElement, useRef } from "react";
+import { t } from "../../i18n/t";
 import { WRITE_TOOLS } from "../../state/unload";
 import { promptCut, rejoinPrompt, type Turn } from "../../state/view";
 import type { Attachment } from "../../turnInput";
@@ -94,6 +95,7 @@ export function RetryReview({
   const rows = retryFlags(turn);
   const agents = turn.blocks.filter((block) => block.kind === "routing");
   const handed = turn.blocks.some((block) => block.kind === "handover");
+  const messaged = turn.blocks.some((block) => block.kind === "message" && block.status === "sent");
   const user = turn.user;
   const cut = promptCut(turn);
 
@@ -136,8 +138,9 @@ export function RetryReview({
           hand the work over again.
         </p>
       ) : null}
+      {messaged ? <p>{t("chat_message.retry")}</p> : null}
       {rows.length === 0 ? (
-        incomplete || handed || agents.length > 0 ? null : (
+        incomplete || handed || messaged || agents.length > 0 ? null : (
           <p>No tools ran in this turn.</p>
         )
       ) : (

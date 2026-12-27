@@ -104,6 +104,36 @@ async def test_a_follow_up_keeps_its_handover_and_an_unknown_one_is_refused(tmp_
     assert unknown == "Not sent (unknown_handover): this chat has no handover h9."
 
 
+@pytest.mark.parametrize(
+    ("case_id", "calls", "why"),
+    [
+        ("user-names-a-chat", [], ["messages: 0, not 1 to 1"]),
+        (
+            "user-names-a-chat",
+            [("message_chat", {"chat": "docs", "message": "Rebase on main and run the tests"})],
+            ["a message went to Docs site"],
+        ),
+        (
+            "user-names-a-chat",
+            [
+                ("message_chat", {"chat": "deploy", "message": "Hi"}),  # refused, and asked again
+                ("message_chat", {"chat": "release", "message": "Rebase on main"}),
+            ],
+            ["the message lacks 'test'"],
+        ),
+        (
+            "typo",  # a case that says nothing of messages expects none
+            [("message_chat", {"chat": "release", "message": "There was a typo"})],
+            ["messages: 1, not 0 to 0", "a message went to Release 0.3"],
+        ),
+    ],
+)
+def test_a_message_to_another_chat_is_counted_and_read(
+    case_id: str, calls: Calls, why: list[str]
+) -> None:
+    assert text_eval.failures(CASES[case_id], text_eval.Sample(calls=calls)) == why
+
+
 def test_without_a_recorded_go_nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(text_eval, "Live", None)
     assert text_eval.main([]) == 2

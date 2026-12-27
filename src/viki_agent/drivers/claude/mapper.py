@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
-from viki_agent.conversations import continuation
+from viki_agent.conversations import chat_messages, continuation
 from viki_agent.conversations.artifacts import (
     ArtifactDetailRef,
     ArtifactError,
@@ -37,6 +37,7 @@ from viki_agent.events import (
     Event,
     HandoverStart,
     Hook,
+    MessageStart,
     PermissionDenied,
     RateLimit,
     Status,
@@ -584,6 +585,7 @@ class Mapper:
         self._text_limit = text_limit
         self._artifacts: dict[str, ArtifactStart] = {}
         self._handovers: dict[str, HandoverStart] = {}
+        self._messages: dict[str, MessageStart] = {}
         self._current_message_id = ""
         self._msg_block_count: dict[str, int] = {}
         self._thinking_start: dict[str, float] = {}
@@ -1062,13 +1064,18 @@ class Mapper:
         if not has_entries and (back := returned(content)):
             return [replace(back, at=at)]
         # Before the cut, which would take the tail that names the asking agent or quotes the chat.
-        content, from_agent, from_title = split(content)
-        content, earlier = (content, None) if from_agent else continuation.split(content)
+        content, sent_from = chat_messages.split(content)
+        from_agent, from_title, earlier = None, "", None
+        if sent_from is None:
+            content, from_agent, from_title = split(content)
+            if not from_agent:
+                content, earlier = continuation.split(content)
         return [
             UserMessage(
                 from_agent=from_agent or "",
                 from_title=from_title,
                 earlier=earlier,
+                sent_from=sent_from,
                 text=content[: self._text_limit],
                 command="",
                 at=at,
@@ -1296,6 +1303,9 @@ class Mapper:
         handover = None if parent else handover_start(name, tool_input)
         if handover is not None:
             self._handovers[tool_id] = handover
+        message = None if parent else chat_messages.message_start(name, tool_input)
+        if message is not None:
+            self._messages[tool_id] = message
         return [
             ToolStarted(
                 block_id=tool_id,
@@ -1304,6 +1314,7 @@ class Mapper:
                 parent_id=parent,
                 artifact=artifact,
                 handover=handover,
+                message=message,
                 command=(
                     command_detail(tool_input.get("command"))
                     if self._artifacts_enabled and name in ("Bash", "PowerShell")
@@ -1362,6 +1373,9 @@ class Mapper:
                 tail=_tail(tool, text, structured),
                 artifact=artifact,
                 handover=handover_done(self._handovers.pop(tool_id, None), text, is_error),
+                message=chat_messages.message_done(
+                    self._messages.pop(tool_id, None), text, is_error
+                ),
             )
         ]
 

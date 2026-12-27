@@ -124,6 +124,8 @@ excerpts only to build the run's prompt.
   project or worktree it names (`SessionRoots.named`), never in more. Only eligible ordinary
   chats get app tools. Deny app tools to subagents. Preserve the once-only, capped return
   and stop, close, launch, window, failure, mode and plan checks in `code/handover_returns.py`.
+- `message_chat` sends another chat a message (`app/message_tools.py`). Always show its card, in
+  every mode and setting. Send exactly the shown text, once, to the shown chat.
 - A check (role `review` in `worker_chats.role`) is a handover that only reads. Run it in a
   frozen copy of the asking folder or the named one, `<data>/review-runs/<session id>`, made
   before each ask (`code/review_copy.py`, `code/review_folders.py`). Write nothing in the copied

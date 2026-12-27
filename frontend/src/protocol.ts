@@ -289,6 +289,13 @@ export interface UserMessageData {
   earlier?: EarlierMessages;
   /** The title that agent gave the work; absent when it gave none. */
   from_title?: string;
+  /** Set when another chat's agent wrote it and the user sent it from there. */
+  sent_from?: ChatSender;
+}
+export interface ChatSender {
+  agent: string;
+  /** Of that chat; "" when it had none. */
+  title: string;
 }
 /** The app's own message that work handed over has ended; it takes user.message's place. */
 export interface HandoverReturnedData {
@@ -355,6 +362,19 @@ export interface HandoverDone {
   states: readonly (readonly [string, string])[];
   refused: string;
 }
+/** A call that sends another chat a message. */
+export interface MessageStart {
+  /** The chat as the agent named it. */
+  chat: string;
+}
+export interface MessageDone {
+  title: string;
+  chat: string;
+  /** It went into a reply that was running. */
+  joined: boolean;
+  /** The app's code for why nothing was sent. */
+  refused: string;
+}
 export interface ToolStartedData {
   block_id: string;
   tool: string;
@@ -363,6 +383,7 @@ export interface ToolStartedData {
   artifact?: ArtifactStart;
   command?: string;
   handover?: HandoverStart;
+  message?: MessageStart;
 }
 export interface ToolDoneData {
   block_id: string;
@@ -375,6 +396,7 @@ export interface ToolDoneData {
   row?: ToolRow;
   command?: string;
   handover?: HandoverDone;
+  message?: MessageDone;
 }
 export interface SubagentStartedData {
   block_id: string;
@@ -399,6 +421,8 @@ export interface SteerPendingData {
   command: string;
   images: number;
   at: string;
+  /** As in UserMessageData. */
+  sent_from?: ChatSender;
 }
 export interface SteerEndedData {
   steer_id: string;

@@ -387,6 +387,27 @@ The card says **Reads a copy**, and the result comes back like that of any other
 [Work handed over in a chat](security.md#work-handed-over-in-a-chat) says what the other agent can
 do and what leaves your computer.
 
+### Send another chat a message
+
+In an ordinary Claude Code or Codex chat, name another of your chats and what it should do, for
+example "Tell the release chat to rebase on main". A card shows the whole message and the chat that
+gets it. **Allow once** sends it, and that chat starts on it as on a message you typed. **Deny**
+sends nothing. The card comes every time, in every mode and whatever **Hand work to other agents** says.
+
+- **Which chat:** use its title or a part of it. A chat that is open now comes before a closed one.
+  When several fit, the agent asks you which one you mean.
+- **When that chat is at work:** the message joins its running reply.
+- **When it is closed:** your click opens it.
+- **Open:** the line in your chat says where the message went. **Open** there shows that chat.
+- **In the other chat:** a line over the message says which agent wrote it and in which chat.
+- **The answer:** stays in the other chat. For a result that comes back, hand the work over instead.
+- **What can't be sent:** more than 15,000 characters, or a message that starts with `/` or `!`.
+- **Who can't send or get one:** Bots, workers and chats that were handed work do neither. Routines,
+  profile chats and chats on a model connection can't send one. Archived chats don't get one.
+
+A Codex chat keeps the tools it began with. If one from before this version can't send messages,
+start a new chat.
+
 ### Activity and colors
 
 The tile orb above the message box shows the chat's observed activity, with a status caption.
@@ -1063,6 +1084,8 @@ line.
 
 - Select one to open that chat.
 - A sender that is not in your session list, or has closed, shows its Claude Code session name.
+- [A message you sent from another chat](#send-another-chat-a-message) is listed too when a Claude
+  Code chat got it, with the title of the chat it came from.
 - The list only reads; it sends nothing.
 
 ### Sources and files

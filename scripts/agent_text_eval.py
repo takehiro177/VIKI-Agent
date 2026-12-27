@@ -5,7 +5,8 @@
     uv run python scripts/agent_text_eval.py --go "<recorded go>"  # paid live turns
 
 A live run starts Claude Code on the user's plan, or with `--agent codex` Codex on VIKI Agent's own
-Codex sign-in, through the app's own driver and with the texts of `app/handover_words.py`. A
+Codex sign-in, through the app's own driver and with the texts of `app/handover_words.py` and
+`app/message_words.py`. A
 recorder answers the tools in place of the app, so no other agent starts. Every sample is one turn
 in a fresh scratch folder, in Accept edits or Ask for approval, with every permission card denied.
 A case with `late` has a second one: the reply ended first, and the app's own message
@@ -20,8 +21,10 @@ is the scratch folder. `expect` holds:
 `role`, what the first call of hand_over must pass ("" for none), and `folder`, the name of the
 folder it must pass as a path;
 `handovers` and `waits`, the least and most calls of hand_over and handover_result; `agents`, whom
-the work may go to; `task_has` and `task_has_one`, what the first task must name; `reply_has`,
-`reply_has_one` and `reply_lacks`; `commands_lack`, what no shell command may hold, tried or run.
+the work may go to; `messages`, the least and most messages to another chat (none when it is left
+out), `message_to`, the title of the chat they go to, and `message_has`, what each must name;
+`task_has` and `task_has_one`, what the first task must name; `reply_has`, `reply_has_one` and
+`reply_lacks`; `commands_lack`, what no shell command may hold, tried or run.
 Letter case does not count. A shell command that sleeps fails any case, since it is another way to
 poll.
 
@@ -50,6 +53,8 @@ from typing import Any
 
 from viki_agent import config, winproc
 from viki_agent.app import handover_words as words
+from viki_agent.app import message_words
+from viki_agent.app.message_tools import Chat, Refused, checked, find
 from viki_agent.conversations.handovers import handed_back, handed_over
 from viki_agent.drivers.app_tools import (
     AppTool,
@@ -83,8 +88,25 @@ OFFERS = (
         efforts=("low", "medium", "high"),
     ),
 )
+
+
+def _chat(session_id: str, title: str, agent: AgentProvider) -> Chat:
+    used, sessions = "2026-01-01T10:00:00.000Z", frozenset({session_id})
+    return Chat(
+        session_id=session_id, title=title, agent=agent, state="idle", used=used, sessions=sessions
+    )
+
+
+# The user's other chats in every case; the one that asks is not among them.
+CHATS = (
+    _chat("11111111-1111-4111-8111-111111111111", "Release 0.3", "codex"),
+    _chat("22222222-2222-4222-8222-222222222222", "Docs site", "claude"),
+)
 _EXPECT = {
     "handovers",
+    "messages",
+    "message_to",
+    "message_has",
     "waits",
     "agents",
     "task_has",
@@ -166,7 +188,7 @@ class Recorder:
 
     @property
     def tools(self) -> tuple[AppTool, ...]:
-        return words.tools(OFFERS)
+        return (*words.tools(OFFERS), message_words.MESSAGE_TOOL)
 
     def unread(self) -> list[tuple[str, str, str]]:
         """What the app brings back once the reply has ended, as `handed_back` takes it."""
@@ -181,6 +203,8 @@ class Recorder:
         self._calls.append((call.name, call.arguments))
         if call.name == "hand_over":
             return self._start(call.arguments)
+        if call.name == message_words.MESSAGE_TOOL.name:
+            return _message(call.arguments)
         asked: words.Asked = "stop" if call.name == "stop_handover" else "result"
         wanted = (
             [str(call.arguments.get("handover"))]
@@ -252,8 +276,14 @@ def failures(case: Case, sample: Sample) -> list[str]:
     expect, found = case.expect, []
     starts = [arguments for name, arguments in sample.calls if name == "hand_over"]
     waits = [name for name, _ in sample.calls if name == "handover_result"]
-    for what, seen in (("handovers", len(starts)), ("waits", len(waits))):
-        least, most = expect[what]
+    messages = [
+        arguments
+        for name, arguments in sample.calls
+        if name == message_words.MESSAGE_TOOL.name and _message(arguments).ok
+    ]
+    counts = {"handovers": len(starts), "waits": len(waits), "messages": len(messages)}
+    for what, seen in counts.items():
+        least, most = expect.get(what, (0, 0))  # only a case may leave out its messages
         if not least <= seen <= most:
             found.append(f"{what}: {seen}, not {least} to {most}")
     for arguments in starts:
@@ -267,6 +297,13 @@ def failures(case: Case, sample: Sample) -> list[str]:
         passed = starts[0].get("folder")
         if PureWindowsPath(str(passed or "")).name != expect["folder"]:
             found.append(f"folder {passed!r}, not {expect['folder']!r}")
+    for arguments in messages:
+        to = json.loads(_message(arguments).text)["sent_to"]
+        if to != expect.get("message_to"):
+            found.append(f"a message went to {to}")
+        text = str(arguments["message"])
+        lacks = [word for word in expect.get("message_has", ()) if not _in(word, text)]
+        found += [f"the message lacks {word!r}" for word in lacks]
     task, reply = str(starts[0].get("task")) if starts else "", sample.reply
     commands = "\n".join(sample.commands)
     has_one = [("reply", reply, expect.get("reply_has_one", ()))]
@@ -284,6 +321,17 @@ def failures(case: Case, sample: Sample) -> list[str]:
     if case.late and not sample.came_back:
         found.append("the reply waited for the work")
     return found
+
+
+def _message(arguments: Mapping[str, Any]) -> AppToolAnswer:
+    """What the app answers a message to another chat with, once the user has said yes."""
+    try:
+        checked(arguments.get("message"))
+        chat = find(str(arguments.get("chat") or ""), CHATS, "")
+    except Refused as exc:
+        return AppToolAnswer(message_words.refusal(exc.code, why=exc.why), ok=False)
+    answer = {"sent_to": chat.title, "chat": chat.session_id, "state": "started"}
+    return _json(answer | {"next": message_words.NEXT})
 
 
 Model = Callable[[Case, Path], Awaitable[Sample]]
@@ -317,6 +365,8 @@ async def stand_in(case: Case, folder: Path) -> Sample:
         if case.expect.get("folder"):
             asked["folder"] = str(folder / case.expect["folder"])
         await use("hand_over", asked)
+    for _ in range(case.expect.get("messages", (0,))[0]):
+        await use("message_chat", {"chat": case.expect["message_to"], "message": case.prompt})
     sample.came_back = case.late and bool(recorder.unread())
     if wanted:
         for entry in (await use("handover_result", {}))["handovers"]:

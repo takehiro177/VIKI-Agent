@@ -744,7 +744,7 @@ def test_an_ordinary_codex_chat_gets_the_apps_tools_and_a_bot_none(
         return
     assert hello["capabilities"] == {"experimentalApi": True}
     named = [tool["name"] for tool in thread["dynamicTools"]]
-    assert named == ["hand_over", "handover_result", "stop_handover"]
+    assert named == ["hand_over", "handover_result", "stop_handover", "message_chat"]
 
 
 def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
