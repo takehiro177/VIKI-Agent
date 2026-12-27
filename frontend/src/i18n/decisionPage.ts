@@ -65,8 +65,8 @@ export const catalog = defineCatalog({
     "decision_page.sees.flag.nearly_full": "{percent}% used · resets {time}",
     "decision_page.sees.flag.nearly_full_now": "{percent}% used",
     "decision_page.sees.flag.question": "Asks you",
-    "decision_page.sees.flag.verdict_fail": "Checker: FAIL",
-    "decision_page.sees.flag.verdict_pass": "Checker: PASS",
+    "decision_page.sees.flag.verdict_fail": "Verifier: NOT PROVEN",
+    "decision_page.sees.flag.verdict_pass": "Verifier: PROVEN",
     "decision_page.sees.flag.done_of": "Done {count} of {total}",
     "decision_page.sees.flag.checks_failed.one": "#{number}: {count} of {total} check failed",
     "decision_page.sees.flag.checks_failed.other": "#{number}: {count} of {total} checks failed",
@@ -80,9 +80,9 @@ export const catalog = defineCatalog({
     "decision_page.sees.flag.behind.other": "{count} commits behind its base",
     "decision_page.sees.worktree": "Worktree {name}",
     "decision_page.proactive.off":
-      "Off. VIKI checks nothing and starts nothing until you turn it on. You can still chat with VIKI in the launcher. Kanban's automatic Checker is separate: it runs while a Bot holds the Checker seat.",
+      "Off. VIKI checks nothing and starts nothing until you turn it on. You can still chat with VIKI in the launcher. Kanban's automatic Verifier is separate: it runs while a Bot holds the Verifier seat.",
     "decision_page.proactive.hint":
-      "Pause: VIKI stops checking and starts nothing. Focus: VIKI keeps watching but holds nudges and alerts. Neither stops Kanban's automatic Checker.",
+      "Pause: VIKI stops checking and starts nothing. Focus: VIKI keeps watching but holds nudges and alerts. Neither stops Kanban's automatic Verifier.",
     "decision_page.how.title": "How VIKI works",
     "decision_page.how.notices.title": "Notices",
     "decision_page.how.notices.text":

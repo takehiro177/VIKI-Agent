@@ -73,7 +73,7 @@ async function createGroup(page: Page, members: readonly string[]): Promise<void
   await participants
     .getByRole("checkbox", { name: `Include ${firstMember}`, exact: true })
     .waitFor();
-  for (const name of ["Chief", "Checker", "Research"]) {
+  for (const name of ["Chief", "Verifier", "Research"]) {
     const checkbox = participants.getByRole("checkbox", { name: `Include ${name}`, exact: true });
     if (members.includes(name) !== (await checkbox.isChecked())) await checkbox.click();
   }
@@ -201,7 +201,7 @@ test("selected list states and the thread remove confirmation", async () => {
     // available.
     await createGroup(page, ["Chief"]);
     await createGroup(page, ["Chief", "Research"]);
-    await createGroup(page, ["Chief", "Checker"]);
+    await createGroup(page, ["Chief", "Verifier"]);
     const rows = threadRows(page);
     expect(await rows.count()).toBe(3);
 

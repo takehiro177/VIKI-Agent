@@ -1,4 +1,4 @@
-<!-- VIKI starter vault {{viki.vault_id}}, starter version 31 -->
+<!-- VIKI starter vault {{viki.vault_id}}, starter version 32 -->
 
 # VIKI vault: agent instructions
 
@@ -138,7 +138,7 @@ People decide. You keep what they decided, follow it and act on it.
 
 ## Writing for the owner
 
-Most text here has two readers: the owner, who acts on it with limited attention, and agents (seats, the checker, the next session), who read all of it. Write the owner's part first, and keep the agents' part complete after it.
+Most text here has two readers: the owner, who acts on it with limited attention, and agents (seats, the verifier, the next session), who read all of it. Write the owner's part first, and keep the agents' part complete after it.
 
 1. **First line:** the answer, the result or the one decision needed. No preamble ("Let me…"), no restated question.
 2. **Next step:** numbered steps, the fewest that work, with who does each and a real estimate ("about 10 minutes", not "a bit").
@@ -153,6 +153,6 @@ Before sending, read only the first and last lines: do they tell the owner what 
 
 ## Team
 
-This vault can run a small team of seats that coordinate through Kanban cards in `kanban/`, not by messaging each other: Chief turns requests into cards, Ops runs the standup and the weekly sweep, specialists each own one domain, and the checker subagent checks finished work. A seat is usually a Bot, and a Bot takes its rules from VIKI Agent and the /kanban skill, not from this file.
+This vault can run a small team of seats that coordinate through Kanban cards in `kanban/`, not by messaging each other: Chief turns requests into cards, Ops runs the standup and the weekly sweep, specialists each own one domain, and the verifier subagent checks finished work. A seat is usually a Bot, and a Bot takes its rules from VIKI Agent and the /kanban skill, not from this file.
 
 A plain chat with the owner needs no card. Use /kanban when the owner asks for one or hands work to a seat: it holds the card format and the rules every seat follows. /standup summarizes the cards, and /weekly moves done and cancelled ones whole into `90-archive/kanban/`.

@@ -81,6 +81,7 @@ OPEN_EVENT = "Local\\viki-agent-open"
 OPENED_EVENT = "Local\\viki-agent-opened"
 WAKE_MUTEX = "Local\\viki-agent-wake"
 WINDOW_GRACE_S = 300.0  # a turn or agents running when the last window closed may finish
+TASK_HOLD_S = 12 * 3600.0  # a retained chat keeps the app at most this long after the last window
 WAKE_WAIT_S = 2.0  # a second launch gives the lock's holder this long to go away
 BROWSER_RECHECK_S = 0.5  # a browser killed just now stops answering within milliseconds
 LOG_NAME = "viki-agent.log"
@@ -882,6 +883,14 @@ def _serve_on(
         if windows.admitted_count:
             return
         try:
+            if manager.retaining():
+                # A chat the manager retains keeps its process, its cards and the app: the
+                # others close now, and the hold, denying nothing, lasts until a window is back,
+                # no live chat is retained any more or TASK_HOLD_S has passed.
+                await manager.close_unretained()
+                await manager.hold(TASK_HOLD_S, until=lambda: windows.admitted_count == 0)
+                if windows.admitted_count:
+                    return
             await manager.close_all()
         finally:
             # Checked again after the close, not only after the settle: closing every session

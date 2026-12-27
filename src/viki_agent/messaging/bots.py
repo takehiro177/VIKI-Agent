@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, get_args
 
-from viki_agent.app.settings import SettingsError, forget_codex_bots
+from viki_agent.app.settings import SettingsError, forget_codex_bots, landing_configured
 from viki_agent.automation.routines import (
     LISTED_ROUTINES,
     MAX_ROUTINES,
@@ -24,7 +24,12 @@ from viki_agent.automation.routines import (
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
 from viki_agent.events import BotRole
-from viki_agent.messaging.card_runs import end_removed_bot, rows_for_bot
+from viki_agent.messaging.card_runs import (
+    LANDING_HOLDS_SQL,
+    REMOVED_PROOF,
+    end_removed_bot,
+    rows_for_bot,
+)
 from viki_agent.persistence.bot_schemas import LEARNING_TABLES
 from viki_agent.profiles.service import MAX_INTEGER, ProfileError, ProfileService
 from viki_agent.profiles.service import _id as profile_id
@@ -155,6 +160,23 @@ def _delivery_values(attention: str, reason: str, state: str, delivery_reason: s
         or delivery_reason not in DELIVERY_REASONS
     ):
         raise BotError("invalid_input")
+
+
+def unchecked_codex(connection: sqlite3.Connection, workspace_id: str) -> bool:
+    """Whether a Codex chat of one of the vault's Bots can run without VIKI Agent's checks. Every
+    new Codex Bot chat starts in a checked mode, and no Codex Bot process starts without them;
+    only "Approve for me" (`auto_review`), saved per chat, turns them off."""
+    return (
+        connection.execute(
+            "SELECT 1 FROM bots b JOIN session_bot_memory m ON m.bot_id=b.bot_id "
+            "JOIN session_profile_bindings p ON p.session_id=m.session_id "
+            "LEFT JOIN sessions s ON s.session_id=m.session_id "
+            "WHERE b.workspace_id=? AND p.workspace_id=b.workspace_id AND p.runtime='codex' "
+            "AND coalesce(s.mode,'') NOT IN ('ask','full_access') LIMIT 1",
+            (workspace_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 class BotService:
@@ -522,8 +544,21 @@ class BotService:
             "has_more": len(rows) > MAX_BOT_THREADS,
         }
 
+    def require_chat_creation(self) -> None:
+        """Refuse a chat's new Bot where `create` with `from_chat` would, before anything waits
+        for the owner."""
+        with self.store._connection() as connection:
+            if landing_configured(connection):
+                raise BotError("bot_creation_in_window")
+
     def create(
-        self, bot_id: str, profile_id: str, expected_profile_revision: int, workspace_id: str
+        self,
+        bot_id: str,
+        profile_id: str,
+        expected_profile_revision: int,
+        workspace_id: str,
+        *,
+        from_chat: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         bot_id, profile_id, workspace_id = _id(bot_id), _id(profile_id), _id(workspace_id)
         expected_profile_revision = _revision(expected_profile_revision)
@@ -577,6 +612,8 @@ class BotService:
                     raise BotError("command_conflict")
                 replayed = True
             else:
+                if from_chat and landing_configured(connection):
+                    raise BotError("bot_creation_in_window")
                 if connection.execute(
                     "SELECT 1 FROM session_bot_memory WHERE bot_id=? LIMIT 1", (bot_id,)
                 ).fetchone():
@@ -695,7 +732,35 @@ class BotService:
             )
             # A code folder grant an older app recorded: nothing reads it.
             connection.execute("DELETE FROM bot_code_folders WHERE bot_id=?", (row["bot_id"],))
+            # A removed Bot's verdict counts for nothing, and an older verdict its check had
+            # superseded must not become the card's current proof again. Its other runs still
+            # supersede: they stay.
+            connection.execute(
+                "UPDATE card_runs AS old SET verdict=NULL,reasons=NULL "
+                "WHERE old.workspace_id=? AND old.verdict='PROVEN' AND EXISTS("
+                "SELECT 1 FROM card_runs newer WHERE newer.bot_id=? AND newer.kind='check' "
+                "AND newer.card_key=old.card_key AND newer.workspace_id=old.workspace_id "
+                "AND newer.rowid>old.rowid)",
+                (row["workspace_id"], row["bot_id"]),
+            )
+            connection.execute(
+                "UPDATE card_runs SET verdict=NULL,"
+                "reasons=CASE WHEN verdict='PROVEN' THEN ? END WHERE bot_id=?",
+                (REMOVED_PROOF, row["bot_id"]),
+            )
             end_removed_bot(connection, row["bot_id"], now)
+            # The runs stay as history: they count toward a card's starts and hold a project
+            # whose merge is not settled. Any other check with a proof leaves its review to
+            # a new Verifier, unless the owner stopped it or its work has merged.
+            connection.execute(
+                "UPDATE card_runs SET interrupted=1 WHERE bot_id=? AND kind='check' "
+                "AND proof_key IS NOT NULL AND owner_stopped IS NULL "
+                "AND coalesce(landing,'') NOT IN ('merged','merged_other') "
+                f"AND coalesce(landing,'') NOT IN {LANDING_HOLDS_SQL} "
+                "AND (reasons=? OR NOT EXISTS(SELECT 1 FROM bot_episodes e "
+                "WHERE e.session_id=card_runs.session_id))",
+                (row["bot_id"], REMOVED_PROOF),
+            )
             # What the Bot learned from and the proposals it left; approved records stay notes.
             for table in LEARNING_TABLES:
                 if table in {"bot_session_taint", "bot_episodes"}:  # shared marks and card Stops

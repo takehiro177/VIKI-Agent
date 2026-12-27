@@ -643,6 +643,7 @@ class CodexDriver:
             exe,
             home.parent,
             home=home,
+            bot=bot_prompt is not None,
             on_notification=self._notification,
             on_request=self._request,
             on_exit=self._exit,

@@ -73,7 +73,7 @@ On the README and the guide's front page:
 10. Lead with what only VIKI Agent does. A feature earns a place when it is unique to VIKI Agent or
     answers a rival's headline feature. What every chat app or coding agent already has, such as
     attachments, permission prompts, saving and exporting, stays in the manuals.
-11. Sell a feature by its outcome ("Checker tests the result before it reaches you"), not by a
+11. Sell a feature by its outcome ("Verifier tests the result before it reaches you"), not by a
     scheme the reader must learn first ("pick a workflow", "one loop, four moves").
 12. Show the product. A current picture of the app replaces a paragraph that lists its controls.
     Retake a picture when the screen it shows changes.

@@ -609,6 +609,36 @@ async def test_submit_refused_target_never_accepts_or_finishes(rig) -> None:
     assert finished == []
 
 
+@pytest.mark.parametrize("until", [1, 2, 3, 4])
+async def test_off_loop_revalidation_under_send_lock_can_stop_a_pending_command(rig, until) -> None:
+    from viki_agent.session import CommandDispatchRejected
+
+    app, _, _, manager, drivers, drafts = rig
+    _, value = prepare(manager, drafts)
+    runner, submitted = app.state.commands, CommandInput(**value)
+    checks: list[bool] = []
+    finished: list[str] = []
+
+    def still_current(accepted: bool) -> bool:
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        checks.append(accepted)
+        return len(checks) < until
+
+    attempt = runner.submit(submitted, revalidate=still_current, finished=finished.append)
+    if until == 1:
+        with pytest.raises(CommandDispatchRejected):
+            await attempt
+    else:
+        _, created = await attempt
+        assert created
+    await settle(runner)
+    assert checks == [False, *[True] * (until - 1)]
+    assert finished == ([] if until == 1 else ["not_dispatched"])
+    assert (runner.service.lookup(submitted) is None) == (until == 1)
+    assert not any("send " in call for driver in drivers for call in driver.calls)
+
+
 async def test_submit_reports_the_accepted_attempts_final_status_once(rig) -> None:
     app, _, _, manager, drivers, drafts = rig
     _, value = prepare(manager, drafts)

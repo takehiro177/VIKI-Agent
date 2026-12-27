@@ -1,13 +1,13 @@
 /**
- * CardCheckRunner: the window-side Checker launcher. Renders
+ * CardCheckRunner: the window-side Verifier launcher. Renders
  * nothing. It reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read
  * that is neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing
  * `omitted`): it hashes each review card's Handoff lines (`reviewKey` of `handoffKeyText`, cached
  * by that text), asks `checkActions` what to start, and hands one action at a time to `launch`
  * (App's claim, then task thread). Nothing starts while the window is offline or while no Bot in
- * that read holds the `checker` seat (`teamRoster`), a send-back included.
+ * that read holds the `verifier` seat (`teamRoster`), a send-back included.
  *
- * Checks also include the Checker id so a replacement can take up an unfinished handoff.
+ * Checks also include the Verifier id so a replacement can take up an unfinished handoff.
  * Each attempt is remembered for the window's life in a module-level map
  * keyed by the `botsApi` object (as `state/vaultOverview.ts` keys its memory by api), so a
  * remount does not ask again. A `busy` answer is dropped from it instead and tried again on the
@@ -96,7 +96,14 @@ export function CardCheckRunner({
   launch,
   publish,
 }: CardCheckRunnerProps): null {
-  const { state, bots } = useKanbanRead({ api, workspaceId, botsApi, changes, online });
+  const { state, botsRead, serverRunner, bots } = useKanbanRead({
+    api,
+    workspaceId,
+    botsApi,
+    changes,
+    online,
+    readDone: false,
+  });
   const publishAutoIds = publish?.autoIds;
   const publishCopyOf = publish?.copyOf;
   const [keys, setKeys] = useState<ReadonlyMap<string, string>>(new Map());
@@ -129,6 +136,8 @@ export function CardCheckRunner({
   }, []);
 
   const ready =
+    botsRead &&
+    !serverRunner &&
     state.phase === "ready" &&
     state.workspaceId === workspaceId &&
     !state.reading &&
@@ -157,7 +166,7 @@ export function CardCheckRunner({
       });
     }
     const seated = teamRoster(bots, workspaceId).seats.some(
-      ({ seat, bot }) => seat.seat === "checker" && bot !== null,
+      ({ seat, bot }) => seat.seat === "verifier" && bot !== null,
     );
     const checks: CheckAction[] =
       online && seated ? checkActions({ workspaceId, bots, cards }) : [];

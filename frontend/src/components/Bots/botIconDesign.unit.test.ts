@@ -18,7 +18,7 @@ import {
 const SEATS = {
   chief: { eyes: "ring", emblem: "door", hue: "orange" },
   ops: { eyes: "round", emblem: "loop", hue: "green" },
-  checker: { eyes: "narrow", emblem: "check", hue: "blue" },
+  verifier: { eyes: "narrow", emblem: "check", hue: "blue" },
   research: { eyes: "round", emblem: "lens", hue: "purple" },
   writer: { eyes: "arc", emblem: "nib", hue: "red" },
   engineer: { eyes: "block", emblem: "wrench", hue: "amber" },

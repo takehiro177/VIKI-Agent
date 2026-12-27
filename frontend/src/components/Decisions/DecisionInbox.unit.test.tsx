@@ -114,7 +114,7 @@ test("a row shows the workspace's name, never the raw workspace id", () => {
 });
 
 test.each([
-  ["a Bot's request under the Bot's name", "Checker", "Claude Code · Checker"],
+  ["a Bot's request under the Bot's name", "Verifier", "Claude Code · Verifier"],
   ["the assistant's request under the name the user gave it", null, "Claude Code · Nova"],
 ])("a row lists %s", (_name, actor, words) => {
   render(

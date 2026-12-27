@@ -125,7 +125,7 @@ class Rig:
     def wake(self) -> None:
         self.woken += 1
 
-    def app(self) -> Starlette:
+    def app(self, **bound: Any) -> Starlette:
         binder: dict[str, Any] = {} if self.card_run is None else {"card_run": self.card_run}
         return Starlette(
             routes=bots_api.bot_routes(
@@ -145,6 +145,7 @@ class Rig:
                 revoke=self.revoke,
                 wake=self.wake,
                 **binder,
+                **bound,
             )
         )
 
@@ -164,6 +165,21 @@ def test_roster_has_exact_safe_wire_and_never_inspects_or_prepares_chat(rig: Rig
     assert result["bots"][0]["delivery"] == {"enabled": False, "available": True, "reason": "off"}
     assert rig.inspected == [] and rig.prepare_calls == 0
     assert "instructions" not in response.text and "request_hash" not in response.text
+
+
+def test_roster_names_the_cards_that_wait_for_a_first_start_only_while_the_runner_is_on(
+    rig: Rig,
+) -> None:
+    waiting = [{"workspace_id": rig.bot["workspace_id"], "ref": "kanban/card.md"}]
+
+    def listed(on: bool, rows: list[dict[str, str]]) -> dict[str, Any]:
+        app = rig.app(card_runner=lambda: on, kanban_waiting=lambda: rows)
+        with TestClient(app) as client:
+            return client.get(BASE, headers=BEARER).json()
+
+    assert listed(True, waiting)["kanban_waiting"] == waiting
+    assert "kanban_waiting" not in listed(True, [])
+    assert "kanban_waiting" not in listed(False, waiting)
 
 
 def test_detail_checks_only_selected_chat_and_reports_missing_transcript(rig: Rig) -> None:
@@ -734,7 +750,9 @@ def test_only_a_window_that_asks_gets_the_runs_of_every_card_kanban_shows(
         for index, ref in enumerate(refs):
             at = f"2026-12-01T00:00:{index:02}.000Z"
             connection.execute(
-                "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+                "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+                "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+                "(?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
                 (
                     _id(), vault, bot["bot_id"], _id(), card_key(vault, ref), ref, "a" * 64, at, at,
                 ),
@@ -779,7 +797,9 @@ def test_roster_fits_64_bots_with_16_card_runs_each_on_200_code_point_four_byte_
             review_key = hashlib.sha256(bot["bot_id"].encode("ascii")).hexdigest()
             for ref in refs:
                 connection.execute(
-                    "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+                    "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+                    "(?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         _id(),
                         bot["workspace_id"],

@@ -56,6 +56,15 @@ MAX_BODY_CHARS = 64 << 10
 BODY_CUT = "\n\n[VIKI Agent shows only the start of this issue's text.]"
 # `gh help exit-codes`: 4 means it needs a sign-in.
 GH_SIGNED_OUT = 4
+# What `gh` prints when GitHub, or `gh` before it sent anything, says no to a write. A lost reply, a
+# timeout or GitHub's own failure ("Something went wrong") is not one: the write may have run. Nor
+# is "already in progress": that merge can still end.
+_REFUSED = re.compile(
+    r"(?m)^(?:gh: )?(?:GraphQL: (?!Something went wrong|[^\n]*already in progress)[^\n]*"
+    r"\((?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)[^()\n]*\)\s*$"
+    r"|(?:\S+ )?Pull request \S+ is not mergeable\b"
+    r"|HTTP 4(?!08)[0-9]{2}\b)"
+)
 LIST_FIELDS = "number,title,labels,author,updatedAt,url"
 VIEW_FIELDS = "number,title,body,labels,author,updatedAt,url,state"
 
@@ -68,8 +77,9 @@ _ENV = {
     "NO_COLOR": "1",
     "GH_HOST": "github.com",
 }
-# The environment keys that name the repository `gh`'s own Git reads (`GhCli.output`).
-_GIT_PINS = frozenset({"GIT_DIR", "GIT_WORK_TREE"})
+# The environment keys that name the repository `gh`'s own Git reads (`GhCli.output`), and the
+# one that keeps replace refs out of what it reads.
+_GIT_PINS = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_NO_REPLACE_OBJECTS"})
 _UPDATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z")
 _STATE = re.compile(r"[A-Z_]{1,16}")
 _ISSUE_URL = re.compile(
@@ -82,6 +92,8 @@ class _Done(Protocol):
     def returncode(self) -> int: ...
     @property
     def stdout(self) -> str: ...
+    @property
+    def stderr(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -152,6 +164,10 @@ class GhTarget:
     branch: str
     head_oid: str
     git_dir: Path
+
+
+class GhRefused(CodeError):
+    """GitHub said no, so the request changed nothing."""
 
 
 class GhCli:
@@ -249,6 +265,7 @@ class GhCli:
             env = {key: value for key, value in env.items() if key.upper() not in _GIT_PINS}
             env["GIT_DIR"] = str(git_dir)
             env["GIT_WORK_TREE"] = str(cwd)
+            env["GIT_NO_REPLACE_OBJECTS"] = "1"
         try:
             done = self._run([str(program), *args], cwd=cwd, timeout=GH_TIMEOUT_S, env=env)
         except OSError:
@@ -261,6 +278,8 @@ class GhCli:
         if done.returncode != 0:
             # The exit code alone: its error output may name the account or the repository.
             _LOGGER.warning("gh exited %d", done.returncode)
+            if _REFUSED.search(done.stderr or ""):
+                raise GhRefused("gh_failed")
             raise CodeError("gh_failed")
         if len(done.stdout) > limit:
             raise CodeError("gh_invalid_output")

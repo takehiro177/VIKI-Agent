@@ -449,7 +449,18 @@ class CodeGit:
         self._git_available = git_available
         self._bot_code_store = bot_code_store
         self._guard = GitGuard(workspaces, bot_code_store) if bot_code_store is not None else None
+        self._originals: ContextVar[bool] = ContextVar("git_originals", default=False)
         self._operation: ContextVar[_Scope | None] = ContextVar("code_git_operation", default=None)
+
+    @contextmanager
+    def original_objects(self) -> Iterator[None]:
+        """Keep every Git call in a proof or landing on the objects the remote receives.
+        The flag follows asyncio.to_thread, including checks inside push and PR operations."""
+        token = self._originals.set(True)
+        try:
+            yield
+        finally:
+            self._originals.reset(token)
 
     @contextmanager
     def scope(self) -> Iterator[_Scope]:
@@ -607,6 +618,8 @@ class CodeGit:
                     and "".join(args[_subcommand_at(args) :][:1]) in _USES_A_REMOTE
                 ):
                     options = verified.local
+            if self._originals.get() and "--no-replace-objects" not in args:
+                args = ("--no-replace-objects", *args)
             extra: dict[str, Any] = {} if index is None else {"index": index}
             if keep_cr:
                 extra["keep_cr"] = True

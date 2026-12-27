@@ -162,11 +162,11 @@ describe("runSignals", () => {
       }),
       NONE,
       ASSISTANT,
-      (sessionId) => (sessionId === "s1" ? "Checker" : null),
+      (sessionId) => (sessionId === "s1" ? "Verifier" : null),
     );
     expect([...next.cards.values()].map((card) => card.body)).toEqual([
-      "Checker has a question for you",
-      "Checker needs your approval",
+      "Verifier has a question for you",
+      "Verifier needs your approval",
       "VIKI has a question for you",
     ]);
   });
@@ -408,9 +408,9 @@ describe("useRunNotifications", () => {
   });
 
   test("a Bot's question is announced under the Bot's name", () => {
-    const { shown, update } = mount({ botNameOf: () => "Checker" });
+    const { shown, update } = mount({ botNameOf: () => "Verifier" });
     update({ sessions: sessionsOf({ s1: [questionCard()] }) });
-    expect(shown.map((notice) => notice.body)).toEqual(["Checker has a question for you"]);
+    expect(shown.map((notice) => notice.body)).toEqual(["Verifier has a question for you"]);
   });
 
   test("a click opens the session and block the notice named", () => {
@@ -552,14 +552,14 @@ describe("useCardArrivals", () => {
       groups: groups(),
       sessions: sessionsOf({ s1: [] }),
       assistantName: ASSISTANT,
-      botNameOf: () => "Checker",
+      botNameOf: () => "Verifier",
       whereOf: (sessionId: string) => sessionId,
     };
     const { result, rerender } = renderHook((props) => useCardArrivals(props), {
       initialProps: options,
     });
     rerender({ ...options, sessions: sessionsOf({ s1: [questionCard()] }) });
-    expect(result.current.text).toBe("Checker has a question for you, in s1");
+    expect(result.current.text).toBe("Verifier has a question for you, in s1");
   });
 
   test("simultaneous arrivals coalesce into one count message", () => {

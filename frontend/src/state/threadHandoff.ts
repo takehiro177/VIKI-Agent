@@ -7,7 +7,7 @@ export interface ThreadHandoff {
   next_gate: "work" | "review" | "done";
   criteria: string[];
   evidence: string[];
-  verdict: "PASS" | "FAIL" | null;
+  verdict: "PROVEN" | "NOT PROVEN" | "PASS" | "FAIL" | null;
   progress: string;
 }
 export function readHandoff(text: string): ThreadHandoff | null {
@@ -26,7 +26,7 @@ export function readHandoff(text: string): ThreadHandoff | null {
       return null;
     if (
       !["work", "review", "done"].includes(row.next_gate as string) ||
-      ![null, "PASS", "FAIL"].includes(row.verdict as string | null)
+      ![null, "PROVEN", "NOT PROVEN", "PASS", "FAIL"].includes(row.verdict as string | null)
     )
       return null;
     if (

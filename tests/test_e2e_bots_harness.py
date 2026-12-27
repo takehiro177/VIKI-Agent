@@ -335,7 +335,7 @@ def test_bots_team_bootstraps_the_team_kanban_pack(monkeypatch: pytest.MonkeyPat
     vault = harness.SCRATCH / "workspaces" / "vault"
     assert calls["active"].cwd == vault
     assert (vault / ".claude" / "skills" / "kanban" / "SKILL.md").is_file()
-    assert (vault / ".claude" / "agents" / "checker.md").is_file()
+    assert (vault / ".claude" / "agents" / "verifier.md").is_file()
     assert (vault / "kanban").is_dir()
     assert {skill.name for skill in (vault / ".claude" / "skills").iterdir()} == {
         target.split("/")[2] for target in starter.FILES if target.startswith(".claude/skills/")

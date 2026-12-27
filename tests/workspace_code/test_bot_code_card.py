@@ -62,7 +62,7 @@ REF = "kanban/Fix login.md"
 
 
 class Card:
-    """The card `REF` of the rig's vault, its Engineer (the rig's Bot) and a Checker once given
+    """The card `REF` of the rig's vault, its Engineer (the rig's Bot) and a Verifier once given
     the same folder in Bot settings, which no longer counts."""
 
     def __init__(self, copies: Copies) -> None:
@@ -70,7 +70,7 @@ class Card:
         self.key = card_key(copies.wid, REF)
         self.row = WorktreeCardRow(vault_id=copies.wid, card_ref=REF, card_key=self.key)
         self.engineer = (copies.bot_id, copies.pid)
-        self.checker = copies.other_bot(copies.folder)
+        self.verifier = copies.other_bot(copies.folder)
 
     def run(
         self,
@@ -87,7 +87,9 @@ class Card:
         review = uuid.uuid4().hex * 2 if kind in {"check", "fix"} else None
         stamp = now_iso()
         self.copies.sql(
-            "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,?,?,?,?,?)",
+            "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+            "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+            "(?,?,?,?,NULL,?,?,?,?,?,?,?)",
             ident(), self.copies.wid, bot[0], session_id, self.key, REF, kind, review,
             "live" if live else "ended", stamp, None if live else stamp,
         )  # fmt: skip
@@ -160,7 +162,7 @@ async def test_start_check_and_fix_sessions_reach_one_path_and_never_a_second_co
     copies: Copies, card: Card
 ) -> None:
     start, copy = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     fix = card.run("fix", card.engineer, live=True)
     assert await copies.resolve(check) == copy
     assert await copies.resolve(fix) == copy
@@ -174,7 +176,7 @@ async def test_list_names_only_the_task_sessions_bound_to_this_copy(
 ) -> None:
     start, copy = await card.start()
     worktree = Path(copy.path).name
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     fix = card.run("fix", card.engineer)
     tasks = copies.code.describe([worktree])[worktree].get("tasks")
     assert tasks is not None
@@ -191,14 +193,14 @@ async def test_any_bot_of_the_vault_reaches_the_cards_copy(
     """Bot settings name no project any more: a card session of any Bot of the vault reaches the
     card's copy, whatever an old grant row says."""
     _start, copy = await card.start()
-    checker = copies.other_bot(None) if bot == "never_given" else card.checker
-    check = card.run("check", checker)
+    verifier = copies.other_bot(None) if bot == "never_given" else card.verifier
+    check = card.run("check", verifier)
     if bot == "settings_cleared":
-        copies.grant(checker[0], None)
+        copies.grant(verifier[0], None)
     elif bot == "another_folder":
         other = copies.tmp_path / "other"
         other.mkdir()
-        copies.grant(checker[0], trusted(copies.workspaces, other))
+        copies.grant(verifier[0], trusted(copies.workspaces, other))
     rows = copies.rows()
     assert await copies.resolve(check) == copy
     assert copies.rows() == rows
@@ -241,16 +243,16 @@ async def test_a_card_session_prepared_as_a_bot_of_another_vault_never_reaches_t
     stranger = (main_bot(copies.launch, profile_id, vault_id)[0], profile_id, vault_id)
     rows, bindings = copies.rows(), copies.bindings()
     with opened(copies, vault_id):
-        await copies.refused(card.run(kind, card.checker, prepared=stranger), MSG_UNAVAILABLE)
+        await copies.refused(card.run(kind, card.verifier, prepared=stranger), MSG_UNAVAILABLE)
     assert copies.rows() == rows and copies.bindings() == bindings  # nor a copy of its own
-    assert await copies.resolve(card.run(kind, card.checker)) == copy
+    assert await copies.resolve(card.run(kind, card.verifier)) == copy
 
 
 async def test_a_card_folder_no_longer_trusted_refuses_every_card_session(
     copies: Copies, card: Card
 ) -> None:
     start, _copy = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     copies.sql(
         "UPDATE workspaces SET policy='existing_readonly' WHERE workspace_id=?", copies.folder
     )
@@ -283,7 +285,7 @@ async def test_another_card_session_with_a_live_process_refuses_the_spawn(
     copies: Copies, card: Card
 ) -> None:
     start, copy = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     copies.live[start] = Live()  # the Engineer's chat is still open
     await copies.refused(check, MSG_CARD_BUSY)
     del copies.live[start]
@@ -359,7 +361,7 @@ async def test_a_card_session_still_closing_holds_off_a_sibling_until_its_close_
     """`_drop_driver` clears `live` before the driver's close finishes: the dying process may
     still be in the tree, so no other session of the card spawns there until the close ends."""
     start, copy = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     rt = Runtime(copies, tmp_path)
     try:
         engineer = rt.actor(start)
@@ -392,11 +394,11 @@ async def test_a_close_slower_than_before_end_still_completes_and_frees_the_card
 ) -> None:
     """The card-run watch's `before_end` is `manager.close`, as server.py wires it. A close that
     outlasts `before_end_s` is not cancelled halfway: the run's end is written on time and the
-    close completes in the background, so the copy is no longer held and the Checker spawns."""
+    close completes in the background, so the copy is no longer held and the Verifier spawns."""
     start, copy = await card.start()
     copies.sql("UPDATE card_runs SET state='live',ended_at=NULL WHERE session_id=?", start)
     run_id, _state = card_run(copies, start)
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     rt = Runtime(copies, tmp_path)
     watch = CardRunWatch(
         copies.store, notify=lambda _w: None, now=now_iso, before_end=rt.manager.close,
@@ -460,14 +462,14 @@ async def test_a_message_sent_right_after_turn_done_is_not_interrupted_by_the_cl
         await rt.aclose()
 
 
-async def test_a_checker_from_an_earlier_cycle_neither_reaches_the_new_copy_nor_blocks_it(
+async def test_a_verifier_from_an_earlier_cycle_neither_reaches_the_new_copy_nor_blocks_it(
     copies: Copies, card: Card
 ) -> None:
-    """Cycle 1's Checker checked in cycle 1's tree. Approve released it and it settled; the
-    card is reopened and Start makes cycle 2's tree. The old Checker's chat, still open, does
+    """Cycle 1's Verifier checked in cycle 1's tree. Approve released it and it settled; the
+    card is reopened and Start makes cycle 2's tree. The old Verifier's chat, still open, does
     not hold off the new Engineer, and reopened it never spawns in the new tree."""
     _first_start, first = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     assert await copies.resolve(check) == first
     old = Path(first.path).name
     assert copies.store.release_card(copies.wid, card.key, live=lambda _s: False) == [old]
@@ -485,12 +487,12 @@ async def test_a_checker_from_an_earlier_cycle_neither_reaches_the_new_copy_nor_
 async def test_a_rebound_copy_refuses_the_earlier_cycles_sessions_and_serves_the_new_start(
     copies: Copies, card: Card
 ) -> None:
-    """Cycle 1's Engineer and Checker worked in the card's tree. Approve released it, kept for
+    """Cycle 1's Engineer and Verifier worked in the card's tree. Approve released it, kept for
     its open pull request; the card is reopened and Start binds the same tree to cycle 2's
     session and links it again at the claim. The earlier sessions no longer reach the copy, but
     their transcripts name its tree: each is refused, never launched with no worktree."""
     first_start, copy = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     assert await copies.resolve(check) == copy
     worktree_id = Path(copy.path).name
     assert copies.store.release_card(copies.wid, card.key, live=lambda _s: False) == [worktree_id]
@@ -550,11 +552,11 @@ async def test_two_card_sessions_racing_at_the_check_boundary_never_both_spawn(
     engineer = asyncio.create_task(spawn(start))
     try:
         assert await asyncio.to_thread(read.wait, HANG_GUARD_S)
-        check = card.run("check", card.checker)  # claimed after the Engineer's read
-        checker = await spawn(check)
+        check = card.run("check", card.verifier)  # claimed after the Engineer's read
+        verifier = await spawn(check)
     finally:
         go_on.set()
-    assert [await engineer, checker] == [copy, MSG_CARD_BUSY]
+    assert [await engineer, verifier] == [copy, MSG_CARD_BUSY]
     assert copies.code._spawning == {}  # released once each resolve returned or raised
 
 
@@ -694,14 +696,14 @@ async def test_a_task_thread_with_no_copy_bound_before_start_stays_an_ordinary_c
 async def test_a_check_claimed_and_ended_before_start_made_the_copy_keeps_what_it_had(
     copies: Copies, card: Card
 ) -> None:
-    """Checkers were launched on the card before it had a tree, and their runs ended before
+    """Verifiers were launched on the card before it had a tree, and their runs ended before
     Start made one, so neither ran there. One with no copy launches as an ordinary chat after
     Start; one that had a copy of its own made before keeps it, also once its next turn reopened
     and ended its run after the tree."""
     planner = copies.other_bot(None)
-    bare, checked = card.run("check", planner), card.run("check", card.checker)
+    bare, checked = card.run("check", planner), card.run("check", card.verifier)
     assert await copies.resolve(bare) is None
-    own = await copies.seed(checked, card.checker[0])
+    own = await copies.seed(checked, card.verifier[0])
     _start, copy = await card.start()
     assert own != copy
     assert await copies.resolve(bare) is None
@@ -744,7 +746,7 @@ async def test_a_released_settled_or_unready_card_copy_refuses_every_card_sessio
 ) -> None:
     start, copy = await card.start()
     worktree_id = Path(copy.path).name
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     if state in {"released", "former"}:
         copies.sql("UPDATE bot_code_copies SET state='released' WHERE worktree_id=?", worktree_id)
         if state == "former":
@@ -767,19 +769,21 @@ async def test_sessions_with_no_card_link_get_no_copy_and_keep_one_made_before(
     check = ident()
     stamp = now_iso()
     copies.sql(
-        "INSERT INTO card_runs VALUES (?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
-        ident(), copies.wid, card.checker[0], check, other_key, "kanban/Other.md",
+        "INSERT INTO card_runs(run_id,workspace_id,bot_id,session_id,thread_id,"
+        "card_key,ref,kind,review_key,state,started_at,ended_at) VALUES "
+        "(?,?,?,?,NULL,?,?,'check',?,'ended',?,?)",
+        ident(), copies.wid, card.verifier[0], check, other_key, "kanban/Other.md",
         "c" * 64, stamp, stamp,
     )  # fmt: skip
-    copies.prepare(check, bot=card.checker)
+    copies.prepare(check, bot=card.verifier)
     assert await copies.resolve(task) is None and await copies.resolve(check) is None
     # Nor do two Bots of a Bot thread.
-    first, second = copies.prepare(), copies.prepare(bot=card.checker)
-    copies.thread([(card.engineer, first), (card.checker, second)])
+    first, second = copies.prepare(), copies.prepare(bot=card.verifier)
+    copies.thread([(card.engineer, first), (card.verifier, second)])
     assert await copies.resolve(first) is None and await copies.resolve(second) is None
     assert len(card.links()) == 1 and len(copies.rows()) == 1
     # A copy of its own made before still serves each, never the card's.
-    own, checked = await copies.seed(task), await copies.seed(check, card.checker[0])
+    own, checked = await copies.seed(task), await copies.seed(check, card.verifier[0])
     assert own.path != checked.path
     assert copies.copy_of(own)["binding"]["session_id"] == task
     assert copies.copy_of(checked)["binding"]["session_id"] == check
@@ -789,7 +793,7 @@ async def test_a_card_session_launches_as_an_ordinary_bot_copy_with_one_add_dir(
     copies: Copies, card: Card
 ) -> None:
     _start, card_copy = await card.start()
-    check = card.run("check", card.checker)
+    check = card.run("check", card.verifier)
     task = copies.prepare()
     checked, own = await copies.resolve(check), await copies.seed(task)
     assert checked == card_copy

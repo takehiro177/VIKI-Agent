@@ -1,6 +1,6 @@
 # Welcome
 
-This vault was set up from the VIKI starter v31. It is one place for what your organization knows, what it decided and why, so no person, chat or Bot has to ask the same question twice. A vault for one person works the same way.
+This vault was set up from the VIKI starter v32. It is one place for what your organization knows, what it decided and why, so no person, chat or Bot has to ask the same question twice. A vault for one person works the same way.
 
 The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a chat starts here.
 
@@ -18,7 +18,7 @@ The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a 
 - `kanban/`: the team's Kanban cards, one card per job. /kanban works a card and /standup summarizes the cards (see Team in `AGENTS.md`).
 - `_templates/`: one template per note type. Copy from it rather than inventing structure.
 - `system/`: empty memory changed only through /retro, the `retro/` folder, and the log.
-- `.claude/agents` and `.claude/skills`: the shipped agents (librarian, curator, connector, researcher, checker) and skills (capture, inbox, daily, weekly, think, decide, research, learn, connect, lint, retro, kanban, standup, viki-agent).
+- `.claude/agents` and `.claude/skills`: the shipped agents (librarian, curator, connector, researcher, verifier) and skills (capture, inbox, daily, weekly, think, decide, research, learn, connect, lint, retro, kanban, standup, viki-agent).
 - `.claude/settings.json`: deny rules only, no hooks.
 - `.viki/vault.json`: the vault id, the starter version, and the file fingerprints.
 
@@ -26,6 +26,7 @@ The assistant `{{viki.assistant_name}}` reads `AGENTS.md` and `.claude/` when a 
 - /capture takes a thought, a link or a task. It lands in `00-inbox/`.
 - /inbox files what has landed, and /daily opens today's note with what needs you.
 - /weekly reviews the week, its decisions included, and checks for starter updates.
+- The Bots pass work on one card at a time. The Verifier checks each outcome and returns missing evidence to its author.
 
 ## What the app does here
 The app wrote these files once and does not rewrite them on its own. A note changes when you save it in the Vault view, when you save this vault's instructions in Settings, or when a chat you start here changes it under the permissions you grant.

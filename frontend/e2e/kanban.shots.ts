@@ -102,7 +102,7 @@ const CARDS: readonly Card[] = [
   { name: "fix-export-script", status: "working", owner: "engineer", days: 2 },
   { name: "summarize-inbox", status: "working", owner: "ops", days: 0 },
   { name: "choose-hosting-plan", status: "blocked", owner: "chief", days: 1 },
-  { name: "release-notes-draft", status: "review", owner: "writer and checker", days: 0 },
+  { name: "release-notes-draft", status: "review", owner: "writer and verifier", days: 0 },
   { name: "archive-old-notes", status: "done", owner: "desk", days: 6 },
   { name: "someday-ideas", status: "later", owner: "sam", days: 3 },
 ];
@@ -131,7 +131,7 @@ test("the Kanban with cards in every lane", async () => {
   mkdirSync(join(vaultFolder(), "kanban"), { recursive: true });
   for (const card of CARDS) writeCard(card);
   await capture("lanes", async (page) => {
-    await page.getByText("1 ready for review, 1 blocked").waitFor({ timeout: 15_000 });
+    await page.getByText("1 blocked · 1 to review").waitFor({ timeout: 15_000 });
     await page.getByRole("heading", { name: /^Other \(\d+\)$/ }).waitFor({ timeout: 15_000 });
   });
 }, 300_000);

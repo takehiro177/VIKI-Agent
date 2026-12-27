@@ -137,7 +137,7 @@ function baseInput(
   };
 }
 
-test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFailed"] as const)(
+test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.verifierFailed"] as const)(
   "threadNeedsAnswer is true for a paused thread noted %s",
   (note) => {
     expect(threadNeedsAnswer(thread({ phase: "paused", note }))).toBe(true);
@@ -147,7 +147,7 @@ test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFa
 test.each([
   "bots.thread.restored",
   "bots.thread.noProgress",
-  "bots.thread.checkerRequired",
+  "bots.thread.verifierRequired",
   "bots.thread.limit",
   "bots.thread.finished",
   "bots.thread.sourceError",
@@ -188,7 +188,7 @@ test("a paused thread noted waiting becomes a thread row naming the noteBot memb
   expect(result.rows.length).toBe(1);
 });
 
-test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFailed"] as const)(
+test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.verifierFailed"] as const)(
   "a paused thread noted %s becomes a thread row",
   (note) => {
     const paused = thread({ note, noteBot: "m1" });
@@ -200,7 +200,7 @@ test.each(["bots.thread.waiting", "bots.thread.noResult", "bots.thread.checkerFa
 
 test.each([
   "bots.thread.noProgress",
-  "bots.thread.checkerRequired",
+  "bots.thread.verifierRequired",
   "bots.thread.limit",
   "bots.thread.finished",
   "bots.thread.sourceError",

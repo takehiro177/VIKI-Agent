@@ -299,7 +299,7 @@ describe("leastUsedHue", () => {
   const CORE_SEVEN = [
     { profileId: "chief", name: "Chief" },
     { profileId: "ops", name: "Ops" },
-    { profileId: "checker", name: "Checker" },
+    { profileId: "verifier", name: "Verifier" },
     { profileId: "research", name: "Research" },
     { profileId: "writer", name: "Writer" },
     { profileId: "engineer", name: "Engineer" },
@@ -319,7 +319,7 @@ describe("leastUsedHue", () => {
   it("counts a profile once no matter how many times it is listed", () => {
     const eight = [
       ...CORE_SEVEN,
-      { profileId: "checker", name: "Checker" }, // duplicate of an already-listed profile
+      { profileId: "verifier", name: "Verifier" }, // duplicate of an already-listed profile
       { profileId: "assistant", name: "Assistant" }, // stored pink below, completes the 8-way tie
     ];
     expect(leastUsedHue(eight, { assistant: "pink" })).toBe("blue");

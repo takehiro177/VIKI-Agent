@@ -47,7 +47,18 @@ function cardSource(
 ): string {
   const lines = ["---", "type: card", `status: ${over.status ?? "working"}`];
   if (over.waits) lines.push(`waits: "${over.waits.map((name) => `[[${name}]]`).join(" ")}"`);
-  lines.push("---", "", "## Summary", "What: Do it.", "");
+  lines.push(
+    "---",
+    "",
+    "## Summary",
+    "What: Do it.",
+    "",
+    "## Request",
+    "Do it",
+    "## Done when",
+    "- [ ] It works",
+    "",
+  );
   if (over.check) lines.push("## Check", over.check, "");
   if (over.handoff) lines.push("## Handoff", ...over.handoff, "");
   return lines.join("\n");
@@ -234,7 +245,7 @@ describe("the heal constants", () => {
     expect([RETRY_WAIT_S, MAX_OPS_RUNS_DAY, MAX_CARD_STARTS, SEAT_LOCK_S]).toEqual([60, 6, 8, 120]);
   });
 
-  it("TROUBLES lists the eight in protocol order", () => {
+  it("TROUBLES lists the troubles in protocol order", () => {
     expect(TROUBLES).toEqual([
       "unread",
       "no_bot",
@@ -244,6 +255,9 @@ describe("the heal constants", () => {
       "stalled",
       "check_capped",
       "check_missing",
+      "question",
+      "unproven",
+      "no_predicate",
     ]);
   });
 });
@@ -536,7 +550,7 @@ describe("cardTrouble", () => {
     expect(cardTrouble(running, handed.card)).toBeNull();
   });
 
-  it("check_capped and check_missing: a review card the Checker failed three times, or ended without a verdict", async () => {
+  it("check_capped and check_missing: a review card the Verifier failed three times, or ended without a verdict", async () => {
     const handoff = [REVIEW_HANDOFF];
     const failed = spec(A, {
       status: "review",
@@ -547,19 +561,19 @@ describe("cardTrouble", () => {
       run(A, { kind: "check", review_key: key, started_at: iso(END - 60_000), ...over });
     const capped = await scene({
       specs: [failed],
-      bots: [bot("checker", [checkRun({ fixes: 2 })]), ops],
+      bots: [bot("verifier", [checkRun({ fixes: 2 })]), ops],
     });
     expect(cardTrouble(capped, failed.card)).toBe("check_capped");
 
     const open = spec(A, { status: "review", source: cardSource({ status: "review", handoff }) });
     const missing = await scene({
       specs: [open],
-      bots: [bot("checker", [checkRun({})]), ops],
+      bots: [bot("verifier", [checkRun({})]), ops],
     });
     expect(cardTrouble(missing, open.card)).toBe("check_missing");
     expect(opsActions(missing).actions.map((a) => a.trouble)).toEqual(["check_missing"]);
 
-    const waiting = await scene({ specs: [open], bots: [bot("checker"), ops] });
+    const waiting = await scene({ specs: [open], bots: [bot("verifier"), ops] });
     expect(cardTrouble(waiting, open.card)).toBeNull();
   });
 });
@@ -829,7 +843,7 @@ describe("row 4a, a worker run its owner stopped", () => {
     await stays(input, todo);
   });
 
-  it("a review card whose Checker run its owner stopped gets no check_missing and no Ops attempt", async () => {
+  it("a review card whose Verifier run its owner stopped gets no check_missing and no Ops attempt", async () => {
     const open = spec(A, {
       status: "review",
       source: cardSource({ status: "review", handoff: [REVIEW_HANDOFF] }),
@@ -846,20 +860,20 @@ describe("row 4a, a worker run its owner stopped", () => {
     quiet(
       await scene({
         specs: [open],
-        bots: [bot("checker", [checkRun({ stopped: true })]), bot("ops")],
+        bots: [bot("verifier", [checkRun({ stopped: true })]), bot("ops")],
       }),
     );
     quiet(
       await scene({
         specs: [open],
-        bots: [bot("checker", [checkRun({})]), bot("ops")],
+        bots: [bot("verifier", [checkRun({})]), bot("ops")],
         memory: memory({ stopped: [OLD_SESSION] }),
       }),
     );
 
     const unmarked = await scene({
       specs: [open],
-      bots: [bot("checker", [checkRun({})]), bot("ops")],
+      bots: [bot("verifier", [checkRun({})]), bot("ops")],
     });
     expect(cardTrouble(unmarked, open.card)).toBe("check_missing");
   });
@@ -930,6 +944,24 @@ describe("a retry the server started", () => {
 });
 
 describe("an Ops answer used", () => {
+  it("keeps the stranded worker and owner controls after Ops leaves the card unchanged", async () => {
+    const retry = run(A, {
+      auto: true,
+      auto_kind: "retry",
+      session_id: await retrySessionOf(stoppedA),
+    });
+    const input = await scene({
+      specs: [stoppedA],
+      bots: [
+        { ...bot("engineer"), kanban_runs: [], kanban_workers: [retry] },
+        { ...bot("ops"), kanban_runs: [run(A, { auto: true, auto_kind: "ops" })] },
+      ],
+    });
+    expect(healChip(input, stoppedA.card)).toBe("ops_failed");
+    expect(healView(input)?.stopped.has(A)).toBe(true);
+    expect(healView(input)?.away.has(A)).toBe(false);
+  });
+
   it("shows ops_failed and takes the card out of away", async () => {
     const used = run(A, { session_id: await retrySessionOf(stoppedA) });
     const id = healAttemptId(WS, A, "ops", await opsKeyOf(stoppedA, "stalled"));
@@ -995,5 +1027,29 @@ describe("workerSession", () => {
     expect(workerSession(liveW, A)).toBeNull();
     const none = await scene({ specs: [stoppedA], bots: [bot("engineer"), bot("ops")] });
     expect(workerSession(none, A)).toBeNull();
+  });
+});
+
+describe("Chief interventions", () => {
+  it("gives one blocked question to Chief with a stable per-card session", async () => {
+    const chief = bot("chief");
+    const question = spec(A, { status: "blocked", source: cardSource({ status: "blocked" }) });
+    const input = await scene({ specs: [question], bots: [chief, bot("ops")] });
+    const key = await reviewKey("chief/question");
+    const sessionId = await keyedSession(WS, A, key);
+    expect(opsActions(input).actions).toMatchObject([
+      { bot: chief, key, sessionId, trouble: "question" },
+    ]);
+    const next = await scene({
+      specs: [question],
+      bots: [bot("chief", [run(A, { session_id: sessionId })]), bot("ops")],
+    });
+    expect(opsActions(next).actions).toEqual([]);
+  });
+  it("asks Chief for a missing predicate, never the owner Bot", async () => {
+    const card = spec(A, { status: "todo", source: "## Request\nA report\n" });
+    const chief = bot("chief");
+    const input = await scene({ specs: [card], bots: [bot("engineer"), bot("ops"), chief] });
+    expect(opsActions(input).actions).toMatchObject([{ bot: chief, trouble: "no_predicate" }]);
   });
 });

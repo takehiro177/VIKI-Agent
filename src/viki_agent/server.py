@@ -86,9 +86,23 @@ from viki_agent.app.handover_tools import (
 )
 from viki_agent.app.imports import ImportService
 from viki_agent.app.provider_login import provider_login_routes
-from viki_agent.app.settings import McpOff, SettingsError, SettingsService
+from viki_agent.app.settings import (
+    McpOff,
+    SettingsError,
+    SettingsService,
+    codex_bots,
+    proof_commands,
+)
 from viki_agent.app.settings_api import settings_routes
 from viki_agent.app.workspace_api import workspace_routes
+from viki_agent.automation.card_runner import (
+    FIRST_CARD,
+    AuthorGone,
+    CardRunner,
+    clear_prompt,
+    recorded_verdict,
+    seats,
+)
 from viki_agent.automation.folder_changes import notes_changed
 from viki_agent.automation.kanban import KANBAN_FOLDER, card_key, shown_cards, waiting_cards
 from viki_agent.automation.routines import RoutineService, stamp
@@ -113,7 +127,7 @@ from viki_agent.code.code_api import code_routes, code_save_routes
 from viki_agent.code.code_checkout import GitSettings
 from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
 from viki_agent.code.code_commit import CodeCommitter
-from viki_agent.code.code_files import CodeFiles
+from viki_agent.code.code_files import CodeError, CodeFiles
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.code_health import CodeHealth
 from viki_agent.code.code_integration import CodeIntegration
@@ -132,6 +146,7 @@ from viki_agent.code.preview_windows import PreviewWindows
 from viki_agent.code.previews import PreviewService
 from viki_agent.code.previews_api import preview_routes
 from viki_agent.code.projects import ProjectError, ProjectService
+from viki_agent.code.proof_command import LandingPolicy
 from viki_agent.code.pulls import PullIndex, PullReader
 from viki_agent.code.pulls_api import pull_routes
 from viki_agent.code.review_folders import ReviewFolders
@@ -171,12 +186,22 @@ from viki_agent.conversations.chat_reader import ChatReader
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.command_api import command_routes
 from viki_agent.conversations.command_runtime import CommandRunner, storage_call
-from viki_agent.conversations.commands import CommandService
+from viki_agent.conversations.commands import (
+    CommandError,
+    CommandInput,
+    CommandRecord,
+    CommandService,
+)
 from viki_agent.conversations.context_api import context_routes
 from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.conversations.conversation_search_api import routes as conversation_search_routes
 from viki_agent.conversations.draft_api import draft_routes
-from viki_agent.conversations.drafts import DraftService, draft_scope, require_private_store
+from viki_agent.conversations.drafts import (
+    DraftError,
+    DraftService,
+    draft_scope,
+    require_private_store,
+)
 from viki_agent.conversations.handovers_api import handover_routes
 from viki_agent.conversations.inventory_api import SkillQuery, inventory_routes
 from viki_agent.conversations.limits_api import PlanLimits, limits_routes
@@ -242,7 +267,7 @@ from viki_agent.media.assets import AssetService, collect_scopes
 from viki_agent.media.assets_api import asset_routes
 from viki_agent.media.avatars import AvatarService
 from viki_agent.media.avatars_api import avatar_routes
-from viki_agent.messaging import card_claims, card_runs
+from viki_agent.messaging import card_claims, card_prompts, card_runs
 from viki_agent.messaging.bot_fence import WriteFence, claude_code_homes
 from viki_agent.messaging.bot_files import BotFiles
 from viki_agent.messaging.bot_learning import BotLearning, LearningError
@@ -255,7 +280,7 @@ from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.messaging.bot_usage_api import UsageViews, bot_usage_routes, turn_end_capture
 from viki_agent.messaging.bot_usage_report import Names
-from viki_agent.messaging.bots import BotError, BotService
+from viki_agent.messaging.bots import BotError, BotService, unchecked_codex
 from viki_agent.messaging.bots_api import bot_routes
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.messaging.discord_channel import DiscordChannel
@@ -305,6 +330,7 @@ from viki_agent.storage import (
     check_file,
     patiently_on_loop,
 )
+from viki_agent.turn_input import TurnInput
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.capture_api import capture_routes
 from viki_agent.vaults.capture_suggest import CaptureSuggester
@@ -1156,19 +1182,32 @@ def create_app(
     plan_limits = PlanLimits()
     manager.bind_limits(plan_limits.observe)
 
-    def plan_reading(workspace_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
-        """`PlanReading`: the newest reading of the account `resolve_account` below gives a new
-        chat in that project (None: this launch's own folder) or of that Bot. None, which holds
-        VIKI's own starts, while that account is gone or can't be read. Reads the settings."""
+    def plan_account(workspace_id: str | None, bot_id: str | None) -> str | None:
+        """The account `resolve_account` below gives a new chat in that project (None: this
+        launch's own folder) or of that Bot, "" for the default one. None while that account is
+        gone or can't be read. Reads the settings."""
         if accounts is None:
-            return plan_limits.latest_of(None)
+            return ""
         if workspace_id is None and workspaces is not None:
             workspace_id = workspaces.resolve_active().workspace.workspace_id
         try:
             home = accounts.for_new(None, bot_id, workspace_id)
         except StartError, SettingsError:
             return None
-        return plan_limits.latest_of(None if home == accounts.default_home else str(home))
+        return "" if home == accounts.default_home else str(home)
+
+    def plan_reading(workspace_id: str | None, bot_id: str | None) -> Mapping[str, object] | None:
+        """`PlanReading`: the newest reading of that account. None holds VIKI's own starts."""
+        account = plan_account(workspace_id, bot_id)
+        return None if account is None else plan_limits.latest_of(account or None)
+
+    def first_card(workspace_id: str | None, bot_id: str | None) -> bool:
+        """Whether this start is the card runner's one try on an account with no reading yet."""
+        spent = FIRST_CARD.get()
+        if spent is None:
+            return False
+        account = plan_account(workspace_id, bot_id)
+        return account is not None and account not in spent
 
     def plan_actor(session_id: str) -> SessionActor | None:
         """The open chat, when its agent spends the plan that the readings are about."""
@@ -1374,16 +1413,36 @@ def create_app(
     # Once written, that end retries a card release refused while the card was busy (`CardLine`,
     # made with the routes below). A fresh check claim notes the card copy's head for the card's
     # automatic Publish (`CardPublish.note_check`, made with the same routes).
+    team_runner: CardRunner | None = None
+    team_started = False  # whether it runs, so the window knows who starts cards
+
+    def landing_changed(vault_id: str) -> None:
+        if card_memo:
+            card_memo.invalidate()
+        hub.kanban_changed(vault_id)
+
+    def hold_released(vault_id: str) -> None:
+        landing_changed(vault_id)
+        if team_runner:
+            team_runner.follow()
+
+    card_memo: CardReads | None = None
     card_line: CardLine | None = None
     card_publisher: CardPublish | None = None
 
     async def card_run_ended(run_id: str) -> None:
+        if card_memo:
+            card_memo.invalidate()
         if card_line is not None:
             await card_line.run_ended(run_id)
+        if team_runner:
+            team_runner.follow()
 
     async def card_kanban_changed(workspace_id: str) -> None:
         if card_line is not None:
             await card_line.release_finished(workspace_id)
+        if team_runner:
+            team_runner.wake()
 
     card_watch = (
         CardRunWatch(
@@ -1392,6 +1451,11 @@ def create_app(
             now=lambda: stamp(clock.wall()),
             before_end=manager.close,
             after_end=card_run_ended,
+            monotonic=clock.monotonic,
+            reader=VaultService(workspaces) if workspaces is not None else None,
+            check_head=lambda vault_id, ref: (
+                card_publisher.check_head(vault_id, ref) if card_publisher else None
+            ),
         )
         if bots is not None
         else None
@@ -1407,7 +1471,9 @@ def create_app(
         if bot_runtime is not None:
             await bot_runtime.begin_attempt(attempt, document)
 
-    async def card_run(bot_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+    async def card_run(
+        bot_id: str, raw: dict[str, Any], *, automatic: bool = False
+    ) -> dict[str, Any]:
         """The Bots API's `card-run` action: bind the Bot's chat (`thread`, `task`) to a Kanban
         card, or claim a fresh session for a check or fix run on one before its thread starts,
         and watch the live run. A replayed bind first reopens its row, which app start or the
@@ -1415,7 +1481,7 @@ def create_app(
         (`card_held`); a replayed claim is not watched again. A fresh task bind (the window binds
         before its first message) ends unless its session starts a turn within `CLAIM_START_S`,
         as a claim does; a thread bind and a replayed bind are not timed. A check or fix claim,
-        the window Checker launcher's automatic start, waits out Stop all and the plan pause
+        the window Verifier launcher's automatic start, waits out Stop all and the plan pause
         (`auto_held` while Decision's `starts_held` holds). It is refused with the launch check's
         code while the Bot's profile can't start a chat, as a card's Start is, so nothing is
         claimed for a chat that cannot open. Without a bound project copy, it
@@ -1429,10 +1495,19 @@ def create_app(
             raise card_runs.CardRunError("invalid_input")
         engine = decision_engine  # assigned below in create_app, before any route serves
 
+        admitted = engine.stop_alls() if automatic and engine else None
+
         def write() -> tuple[str, bool, str]:
             stops = 0 if engine is None else engine.stop_alls()  # read before the hold is
             # `starts_held` reads the settings on the calling thread, so in this worker thread.
-            if claimed and engine is not None and engine.starts_held(None, bot_id):
+            if (
+                claimed
+                and engine is not None
+                and (
+                    engine.starts_held(None, bot_id, probe=automatic and first_card(None, bot_id))
+                    or (automatic and watch.resolving_stop())
+                )
+            ):
                 raise card_runs.CardRunError("auto_held")
             if claimed and (launches := profile_launch) is not None:
                 refusal = launches.launch_check(bot_id, card=True)
@@ -1447,18 +1522,53 @@ def create_app(
                 else None
             )
             with manager.app_state.store._connection(write=True) as connection:
+                if kind == "check" and bots is not None:
+                    workspace = connection.execute(
+                        "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
+                    ).fetchone()
+                    if (
+                        workspace
+                        and connection.execute(
+                            "SELECT 1 FROM card_runs WHERE workspace_id=? AND card_key=? "
+                            "AND proof_key IS NOT NULL LIMIT 1",
+                            (workspace[0], card_key(workspace[0], card_runs.card_ref(raw["ref"]))),
+                        ).fetchone()
+                    ):
+                        verifier = seats(connection, workspace[0]).get("verifier")
+                        if not verifier or verifier["bot_id"] != bot_id:
+                            raise card_runs.CardRunError("self_check")
                 if claimed:
                     run_id, replayed = card_claims.claim_run(
                         connection,
+                        automatic=automatic,
                         bot_id=bot_id,
                         session_id=raw["session_id"],
                         ref=raw["ref"],
                         kind=kind,
                         review_key=raw["review_key"],
+                        reader=VaultService(workspaces) if workspaces is not None else None,
                         now=now,
                         replace_run=replace_run,
                     )
+                    if automatic and not replayed:
+                        connection.execute(
+                            "UPDATE card_runs SET auto_kind=? WHERE run_id=?", (kind, run_id)
+                        )
                 else:
+                    seat = None
+                    if kind == "thread":
+                        vault_row = connection.execute(
+                            "SELECT workspace_id FROM bots WHERE bot_id=?", (bot_id,)
+                        ).fetchone()
+                        if vault_row:
+                            seat = next(
+                                (
+                                    role
+                                    for role, worker in seats(connection, vault_row[0]).items()
+                                    if worker["bot_id"] == bot_id
+                                ),
+                                None,
+                            )
                     run_id, replayed = card_runs.bind_run(
                         connection,
                         bot_id=bot_id,
@@ -1466,6 +1576,8 @@ def create_app(
                         ref=raw["ref"],
                         kind=kind,
                         thread_id=raw["thread_id"],
+                        seat=seat,
+                        reader=VaultService(workspaces) if workspaces is not None else None,
                         now=now,
                     )
                     if replayed and not card_runs.set_live(connection, run_id, True, now):
@@ -1477,16 +1589,21 @@ def create_app(
                     connection, row[0], card_key(row[0], raw["ref"]), copy_at=now
                 ):
                     raise card_runs.CardRunError("auto_unapproved")
-            # Committed, and before the window gets the answer that starts the Checker's thread:
+            # Committed, and before the window gets the answer that starts the Verifier's thread:
             # the head noted is the one the check starts from. A replay notes nothing again.
             if kind == "check" and not replayed and card_publisher is not None:
                 card_publisher.note_check(row[0], raw["ref"], run_id, raw["session_id"])
-            if claimed and not replayed and engine is not None and card_line is not None:
+            # `follow_review` below covers an automatic claim.
+            if claimed and not (replayed or automatic) and engine and card_line is not None:
                 card_line.note_claim(row[0], raw["ref"], raw["session_id"], stops)
             return run_id, replayed, row[0]
 
         def watched(result: tuple[str, bool, str]) -> None:
             run_id, replayed, workspace_id = result
+            if card_memo:
+                card_memo.invalidate()
+            if admitted is not None and card_line is not None and claimed and not replayed:
+                card_line.follow_review(workspace_id, raw["ref"], raw["session_id"], admitted)
             if not (claimed and replayed):  # `track` tells the vault itself
                 watch.track(
                     raw["session_id"],
@@ -1791,8 +1908,8 @@ def create_app(
         result["generation"] = actor.generation if actor is not None else None
         return result
 
-    def require_bot_chat(bot: dict[str, Any]) -> None:
-        if bot_admission_closed or not attended():
+    def require_bot_chat(bot: dict[str, Any], *, completion: bool = False) -> None:
+        if bot_admission_closed or (not completion and not attended()):
             raise BotError("app_closing")
         if profile_launch is None:
             raise BotError("provider_unavailable")
@@ -1806,9 +1923,9 @@ def create_app(
             raise BotError("profile_blocked")
 
     async def bot_chat_source(
-        bot: dict[str, Any],
+        bot: dict[str, Any], *, completion: bool = False
     ) -> tuple[dict[str, Any], bool, SessionActor | None]:
-        require_bot_chat(bot)
+        require_bot_chat(bot, completion=completion)
         assert profile_launch is not None
         session_id = bot["chat_session_id"]
         held = manager.get(session_id)
@@ -1847,8 +1964,8 @@ def create_app(
             raise BotError("corrupt")
         return preview, exists, None
 
-    async def prepare_bot_chat(bot: dict[str, Any]) -> dict[str, Any]:
-        require_bot_chat(bot)
+    async def prepare_bot_chat(bot: dict[str, Any], *, completion: bool = False) -> dict[str, Any]:
+        require_bot_chat(bot, completion=completion)
         session_id = bot["chat_session_id"]
         if bot["chat"]["profile_revision"] is None:
             result = await prepare_profile(
@@ -1860,13 +1977,13 @@ def create_app(
                     "workspace_id": bot["workspace_id"],
                     "bot_id": bot["bot_id"],
                 },
-                admitted=lambda: not bot_admission_closed and attended(),
+                admitted=lambda: not bot_admission_closed and (completion or attended()),
             )
             return result
-        preview, exists, source_actor = await bot_chat_source(bot)
+        preview, exists, source_actor = await bot_chat_source(bot, completion=completion)
 
         def attach() -> SessionActor:
-            require_bot_chat(bot)
+            require_bot_chat(bot, completion=completion)
             actor = manager.get(session_id)
             if source_actor is not None and actor is not source_actor:
                 raise BotError("transcript_missing")
@@ -2996,6 +3113,7 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette):
+        nonlocal team_started
         # Before serving: an earlier launch's generated MCP config files go. Logs, never raises.
         await asyncio.to_thread(sweep_mcp_directory, config.data_dir / "mcp")
         await asyncio.to_thread(sweep_mcp_directory, config.data_dir / "bot-memory-settings")
@@ -3071,6 +3189,14 @@ def create_app(
                 await card_watch.reconcile()
             except Exception:
                 logger.warning("card run recovery unavailable")
+        if team_runner:
+            # Safe without that recovery: a run it could not end stays live, and a card with a
+            # live run is left alone.
+            try:
+                team_runner.start()
+                team_started = True
+            except Exception:
+                logger.warning("card runner unavailable")
         if card_line is not None:
             # After the card runs are ended: copies of cards done or cancelled whose release the
             # window could not make. Vault reads, so beside the launch, not before serving.
@@ -3187,6 +3313,8 @@ def create_app(
                 if handovers is not None:
                     # Before any chat closes: work still running is the next launch's to mark.
                     await handovers.close()
+                if team_runner:
+                    await team_runner.close()
                 if decision_engine is not None:
                     # First, so no cycle starts one of VIKI's chats while the chats close.
                     await decision_engine.stop()
@@ -3584,6 +3712,9 @@ def create_app(
                 chat_status=bot_chat_status,
                 busy=bot_chat_busy,
                 scheduler_status=scheduler.status,
+                card_runner=lambda: team_started,
+                kanban_runs=lambda: team_runner.kanban() if team_runner else [],
+                kanban_waiting=lambda: team_runner.waiting_approval() if team_runner else [],
                 delivery_status=bot_runtime.delivery_status,
                 set_delivery=bot_runtime.set_delivery,
                 revoke=bot_runtime.revoke,
@@ -4179,6 +4310,34 @@ def create_app(
                         return None if refusal is None else refusal["code"]
 
                     card_line.bind_launch(launch_code)
+
+                def landing_policy(vault_id: str, folder_id: str) -> LandingPolicy:
+                    if (
+                        team_runner is not None and team_runner.closing
+                    ) or workspaces.resolve_active().workspace.workspace_id != vault_id:
+                        raise CodeError("auto_held")
+                    if settings is None or card_line is None:
+                        raise CodeError("auto_off")
+                    card_line.require_landing(folder_id)
+                    document = settings.read()
+                    if document.document.read_only:
+                        raise CodeError("auto_off")
+                    picks = codex_bots(document.effective["bots.codex"])
+                    with manager.app_state.store._connection() as connection:
+                        if picks is None or unchecked_codex(connection, vault_id):
+                            raise CodeError("unguarded")
+                    policy = proof_commands(document.effective["bots.proof_commands"]).get(
+                        folder_id
+                    )
+                    if policy is None:
+                        raise CodeError("no_proof_command")
+                    return LandingPolicy(
+                        tuple(policy["command"]),
+                        policy["timeout_s"],
+                        policy["workflows"],
+                        generation=decision_engine.stop_alls() if decision_engine else 0,
+                    )
+
                 card_publisher = CardPublish(
                     manager.app_state.store,
                     code_git,
@@ -4188,12 +4347,15 @@ def create_app(
                     pull_actions,
                     area=worktree_area(config.data_dir),
                     live=actor_live,
+                    landing_policy=landing_policy,
+                    now=lambda: stamp(clock.wall()),
                     auto_gate=card_line.require_auto,  # the automatic Start's switch and hold
                 )
                 routes.extend(
                     card_line_routes(
                         card_line,
                         card_publisher,
+                        changed=hold_released,
                         authorized=authorized,
                         origins=origins,
                         workers=vault_workers,
@@ -4275,10 +4437,14 @@ def create_app(
         # never waits for (a busy `gh` is tried again on a later pass), the waiting cards' bodies
         # in the vault and the open terminals.
         pulls_now = pull_reader
+        card_memo = CardReads(
+            lambda ws, ref: reader.read(ws, ref).source,
+            lambda ws, ref, source: recorded_verdict(manager.app_state.store, ws, ref, source),
+        )
         decision_sight = Sight(
             health=code_health.read if code_health is not None else None,
             pulls=(lambda ws: pulls_now.project(ws, wait=0.0)) if pulls_now is not None else None,
-            cards=CardReads(lambda ws, ref: reader.read(ws, ref).source),
+            cards=card_memo,
             terminals=terminals.rows,
         )
 
@@ -4332,15 +4498,211 @@ def create_app(
         wake_decision = functools.partial(decision_engine.wake, "change")
         decision_watch.bind_wake(wake_decision)
         tasks.bind_cards(wake_decision)
+
+        card_engine = decision_engine
+
+        def card_held(workspace_id: str | None, bot_id: str | None) -> bool:
+            return bool(card_watch and card_watch.resolving_stop()) or card_engine.starts_held(
+                workspace_id, bot_id, probe=first_card(workspace_id, bot_id)
+            )
+
         if card_line is not None:
-            # A card's automatic Start waits out Stop all and the plan pause, and one admitted
-            # before a Stop all (Decision's count) stops; the Bots list marks the cards that
-            # started by themselves.
-            card_line.bind_hold(decision_engine.starts_held, decision_engine.stop_alls)
+            # Automatic starts wait out Stop all and the plan pause.
+            card_line.bind_hold(card_held, decision_engine.stop_alls, decision_engine.landing_held)
             if bots is not None:
                 bots.bind_auto_cards(card_line.auto_cards)
                 if card_publisher is not None:  # and the cards published by themselves
                     bots.bind_published_cards(card_publisher.published_cards)
+        if (
+            card_line is not None
+            and card_publisher is not None
+            and card_watch is not None
+            and bots is not None
+            and settings is not None
+            and profile_launch is not None
+        ):
+            watch, team_line = card_watch, card_line
+            manager.bind_retain(
+                lambda sid: team_line.completing(sid) or watch.retained(sid),
+                between=lambda: watch.draining() or bool(team_runner and team_runner.retaining()),
+            )
+            team_bots, team_engine, publisher = bots, card_engine, card_publisher
+            card_drafts = DraftService(manager.app_state, vault)
+
+            async def recover_silent() -> None:
+                for session_id in watch.stalled():
+                    await manager.close(
+                        session_id,
+                        reason="stalled",
+                        current=lambda sid=session_id: sid in watch.stalled(),
+                    )
+
+            async def finish_card(vault_id: str, run: str, ref: str, number: int) -> bool:
+                # The author's main chat survives disposal of the merged checkout.
+                # A deterministic outbox id prevents a duplicate send after a restart.
+                text = card_prompts.merged(ref, number)
+
+                def charge(receipt: CommandRecord) -> bool:
+                    # Acceptance snapshots the text, including in the crash
+                    # recovery path. The draft revision no longer owns the send.
+                    if receipt.turn_input == TurnInput(text):
+                        clear_prompt(card_drafts, receipt.session_id, receipt.draft_revision)
+                    at = receipt.created_at
+                    with manager.app_state.store._connection(write=True) as db:
+                        return (
+                            db.execute(
+                                "UPDATE card_runs SET completion_at=? WHERE run_id=? AND "
+                                "workspace_id=? AND (completion_at IS NULL OR completion_at<?)",
+                                (at, run, vault_id, at),
+                            ).rowcount
+                            == 1
+                        )
+
+                command_id = ""
+                attempt = 0
+                for attempt in range(1, card_runs.MAX_CLOSINGS + 1):
+                    command_id = card_runs.completion_id(run, attempt)
+                    try:
+                        previous = await commands.get(command_id)
+                    except CommandError as error:
+                        if error.code != "not_found":
+                            raise
+                        break
+                    # Repair the narrow crash window after durable acceptance.
+                    charged = await storage_call(lambda sent=previous: charge(sent))
+                    if charged or team_line.finishing(command_id):
+                        return False
+                else:
+                    return False
+                again = attempt > 1  # its first message already spent this run's stamp
+
+                def author() -> dict[str, Any] | None:
+                    with manager.app_state.store._connection() as db:
+                        row = db.execute(
+                            "SELECT a.bot_id FROM card_runs a JOIN card_runs r "
+                            "ON a.workspace_id=r.workspace_id AND a.card_key=r.card_key "
+                            "WHERE r.run_id=? AND r.workspace_id=? AND r.ref=? AND a.rowid<r.rowid "
+                            f"AND {card_runs.AUTHOR_SQL} ORDER BY a.rowid DESC LIMIT 1",
+                            (run, vault_id, ref),
+                        ).fetchone()
+                    if row is None:
+                        raise AuthorGone
+                    try:
+                        return team_bots.get(row[0])
+                    except BotError as error:
+                        if error.code == "not_found":
+                            raise AuthorGone from None
+                        raise
+
+                if not await asyncio.to_thread(
+                    publisher.can_finish, vault_id, run, ref, number, accepted=again
+                ):
+                    return False
+                bot = await asyncio.to_thread(author)
+                if (
+                    not bot
+                    or bot_chat_busy(bot["chat_session_id"])
+                    or await asyncio.to_thread(card_held, None, bot["bot_id"])
+                ):
+                    return False
+                session = bot["chat_session_id"]
+                draft = await asyncio.to_thread(card_drafts.get, session)
+                if draft.attachments or draft.parts or (draft.text and draft.text != text):
+                    return False
+                count = team_engine.stop_alls()
+                prepared = await prepare_bot_chat(bot, completion=True)
+
+                def available(accepted: bool = False) -> bool:
+                    return (
+                        not card_held(None, bot["bot_id"])
+                        and workspaces.resolve_active().workspace.workspace_id == vault_id
+                        and publisher.can_finish(
+                            vault_id, run, ref, number, accepted=accepted or again
+                        )
+                        and team_engine.stop_alls() == count
+                    )
+
+                if not await asyncio.to_thread(available):
+                    return False
+                # Recover a saved but unsubmitted finish request after a restart.
+                saved = (
+                    draft
+                    if draft.text
+                    else await asyncio.to_thread(
+                        card_drafts.save, session, draft.revision, TurnInput(text)
+                    )
+                )
+
+                async def withdraw() -> None:
+                    if not draft.text:
+                        with contextlib.suppress(DraftError):
+                            await asyncio.to_thread(
+                                clear_prompt, card_drafts, session, saved.revision
+                            )
+
+                if not await asyncio.to_thread(available):
+                    await withdraw()
+                    return False
+
+                def admitted() -> bool:
+                    # Runs under the actor's send lock. Never steer a busy owner
+                    # turn or register it as a completion Stop all can interrupt.
+                    return (
+                        not bot_admission_closed
+                        and not bot_chat_busy(session)
+                        and team_engine.stop_alls() == count
+                        and team_line.begin_completion(session, command_id, count)
+                    )
+
+                def release() -> None:
+                    team_line.end_completion(session, command_id)
+
+                try:
+                    receipt, created = await commands.submit(
+                        CommandInput(command_id, session, prepared["generation"], saved.revision),
+                        admitted=admitted,
+                        revalidate=available,
+                        finished=lambda status: release() if status == "not_dispatched" else None,
+                    )
+                except CommandDispatchRejected:
+                    release()
+                    await withdraw()
+                    return False
+                except Exception:
+                    release()
+                    raise
+                if not created:
+                    release()
+                await storage_call(lambda: charge(receipt))
+                account = await asyncio.to_thread(plan_account, None, bot["bot_id"])
+                if account is not None and team_runner is not None:  # its turn brings the reading
+                    team_runner.probed.add(account)
+                return True
+
+            def team_held(bot_id: str | None) -> bool:
+                if bot_id is None:
+                    return watch.resolving_stop() or team_engine.landing_held()
+                return card_held(None, bot_id)
+
+            team_runner = CardRunner(
+                store=manager.app_state.store,
+                reader=VaultService(workspaces),
+                settings=settings,
+                line=card_line,
+                publisher=card_publisher,
+                active=lambda: workspaces.resolve_active().workspace.workspace_id,
+                held=team_held,
+                account=lambda bot_id: plan_account(None, bot_id),
+                stops=team_engine.stop_alls,
+                now=clock.wall,
+                claim=lambda bot, raw: card_run(bot, raw, automatic=True),
+                prepare=prepare_profile,
+                drafts=card_drafts,
+                commands=commands,
+                recover=recover_silent,
+                finish=finish_card,
+                notify=landing_changed,
+            )
         if worktree_service is not None and settings is not None:
             worker_chats = WorkerChats(
                 manager.app_state.store,
@@ -4857,8 +5219,6 @@ def create_app(
                 card_watch.observe(actor.session_id, envelope)
             if card_line is not None:  # a Stop all since a self-started card was admitted
                 card_line.observe(actor.session_id, envelope)
-            if card_publisher is not None:  # a noted check's first turn
-                card_publisher.observe(actor.session_id, envelope)
             if handovers is not None:
                 handovers.observe(actor.session_id, envelope, closing=actor.closed)
             if review_folders is not None and envelope["type"] == "session.closed":
