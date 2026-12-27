@@ -1,12 +1,14 @@
-"""The check runner: runs a user-written check's command through cmd.exe in a
+"""The check runner: runs a user-written check's command through the shell in a
 trusted code folder or one of its ready worktrees, follows its output and records each run.
 
 A run is reserved on the event loop in the same step that reads `SessionRoots.blocked`, with no
 await between, so a worktree removal and a run start cannot both pass. Each run has a supervisor
 thread, which waits for the command, ends its process tree and settles the record, and a reader
 thread, which copies its output into a bounded buffer; they reach the loop only through
-`call_soon_threadsafe`. A log line names the operation and the exception type, never a command,
-name, output or path.
+`call_soon_threadsafe`. A new worktree's setup that finds its check or every run slot taken waits,
+in memory, for a run to end (`start_or_wait`). A finished run the store would not take is answered
+from memory until a later save (`save_finished`) gets through. A log line names the operation and
+the exception type, never a command, name, output or path.
 """
 
 from __future__ import annotations
@@ -31,11 +33,13 @@ from viki_agent.code.session_roots import SessionRoots
 from viki_agent.session import now_iso
 from viki_agent.storage import CheckRow, CheckRunRow, SessionStore, StateError
 from viki_agent.winproc import ShellRun
-from viki_agent.workspaces import WorkspaceService
+from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 MAX_LIVE_RUNS = 4
 KEEP_RUNS = 20
 SETTLE_WAIT_S = 5.0
+# The refusals of a start that a run's end can lift.
+_WAIT_CODES = frozenset({"check_running", "run_limit"})
 # The `check_runs.duration_ms` CHECK bound: the monotonic clock can count sleep that the wait's
 # timeout does not, and a longer value would fail the settle and leave the row `running`.
 MAX_DURATION_MS = 86_400_000
@@ -69,6 +73,7 @@ class _Run:
     waited: bool = False  # the wait returned: a cancel or close no longer changes the outcome
     cancelled: bool = False
     interrupted: bool = False
+    finished: CheckRunRow | None = None  # the ended run, until the store has it
 
 
 def _stop(run: _Run, *, interrupt: bool) -> None:
@@ -116,11 +121,61 @@ class CheckRunner:
         self._start = start  # None: winproc.start_shell, looked up at call time
         self._timeout_of = timeout_of
         self._live: dict[str, _Run] = {}  # live and reserved runs by id; touched only on the loop
+        self._unsaved: dict[str, _Run] = {}  # finished runs to save again; only on the loop
         self._deleting: set[str] = set()
         self._closing = False
+        # The setups that wait for a run to end, oldest first, by check and worktree, each with
+        # its `_standing` when it was asked for; touched only on the loop.
+        self._waiting: dict[tuple[str, str], object] = {}
+        self._next: set[asyncio.Task[None]] = set()  # the tasks that start them
+        self._next_lock = asyncio.Lock()
+
+    async def start_or_wait(self, check_id: str, worktree_id: str) -> None:
+        """Start the check in the worktree; when it runs elsewhere already, or every run slot is
+        taken, start it once a run ends instead. Any other refusal is raised."""
+        standing = await asyncio.to_thread(self._standing, worktree_id)
+        try:
+            await self.start(check_id, worktree_id)
+        except CodeRunError as refused:
+            if refused.code not in _WAIT_CODES:
+                raise
+            # No await since the refusal, so the run that caused it has yet to end.
+            self._waiting[check_id, worktree_id] = standing
+
+    def waiting(self, check_id: str, worktree_id: str | None) -> bool:
+        return (check_id, worktree_id) in self._waiting
+
+    def _standing(self, worktree_id: str) -> object:
+        """What must not have changed when a waiting setup starts: the project's trust and root,
+        and the worktree's last change of state, which a removal or a restore moves."""
+        tree = self._store.get_worktree(worktree_id)
+        if tree is None:
+            return None
+        try:
+            project = self._workspaces.get(tree["workspace_id"], kind="code")
+        except WorkspaceError:
+            return None
+        return project.policy_revision, project.root, tree["updated_at"]
+
+    async def _start_waiting(self) -> None:
+        async with self._next_lock:
+            for (check_id, worktree_id), standing in list(self._waiting.items()):
+                try:
+                    now = await asyncio.to_thread(self._standing, worktree_id)
+                    # The owner may have started or deleted it since the list was read.
+                    if now == standing and self.waiting(check_id, worktree_id):
+                        await self.start(check_id, worktree_id)
+                except CodeRunError as refused:
+                    if refused.code in _WAIT_CODES:
+                        continue
+                    _LOGGER.warning("waiting setup not started (%s)", refused.code)
+                except Exception as exc:
+                    _LOGGER.warning("waiting setup failed (%s)", type(exc).__name__)
+                self._waiting.pop((check_id, worktree_id), None)
 
     async def start(self, check_id: str, worktree_id: str | None) -> CheckRunRow:
         _supported()
+        await self.save_finished()
         check, command = await asyncio.to_thread(self._prepare, check_id, worktree_id)
         # No await from here to the reservation: a removal's block and this test cannot interleave.
         if self._closing:
@@ -135,6 +190,8 @@ class CheckRunner:
             raise CodeRunError("worktree_not_ready")
         run_id = str(uuid.uuid4())
         run = self._live[run_id] = _Run(check_id, worktree_id, check["workspace_id"])
+        if worktree_id is not None:
+            self._waiting.pop((check_id, worktree_id), None)
         try:
             row, shell, started = await asyncio.to_thread(
                 self._launch, run_id, check, worktree_id, command
@@ -238,9 +295,17 @@ class CheckRunner:
     ) -> None:
         try:
             outcome, exit_code, duration_ms = self._wait(run, shell, timeout_s)
-            self._settle(run_id, run.buffer, outcome, exit_code, duration_ms)
+            assert run.row is not None
+            run.finished = {
+                **run.row,
+                "outcome": outcome,
+                "exit_code": exit_code,
+                "duration_ms": duration_ms,
+                "output_bytes": run.buffer.end,
+                "ended_at": now_iso(),
+            }
+            self._save(run)
         except Exception as exc:
-            # The row stays `running` until the next launch's recover().
             _LOGGER.warning("check run: settle failed (%s)", type(exc).__name__)
         finally:
             with contextlib.suppress(RuntimeError):  # the loop has closed; nothing awaits the drop
@@ -266,29 +331,48 @@ class CheckRunner:
             run.buffer.close()
         return outcome, code if outcome in ("passed", "failed") else None, duration_ms
 
-    def _settle(
-        self,
-        run_id: str,
-        buffer: OutputBuffer,
-        outcome: str,
-        exit_code: int | None,
-        duration_ms: int,
-    ) -> None:
-        tail = buffer.tail()
+    def _save(self, run: _Run) -> None:
+        row, tail = run.finished, run.buffer.tail()
+        if row is None:  # another call saved it
+            return
+        assert row["ended_at"] is not None
         self._store.finish_check_run(
-            run_id,
-            outcome=outcome,
-            exit_code=exit_code,
-            duration_ms=duration_ms,
-            output_bytes=buffer.end,
-            tail=protection.protect(tail, context=_tail_context(run_id)) if tail else None,
-            ended_at=now_iso(),
+            row["run_id"],
+            outcome=row["outcome"],
+            exit_code=row["exit_code"],
+            duration_ms=row["duration_ms"],
+            output_bytes=row["output_bytes"],
+            tail=protection.protect(tail, context=_tail_context(row["run_id"])) if tail else None,
+            ended_at=row["ended_at"],
             keep=KEEP_RUNS,
         )
+        run.finished = None
+
+    async def save_finished(self) -> None:
+        """Try again to save each finished run the store would not take; the first failure ends
+        the try, and `known` keeps answering what is left."""
+        for run_id, run in list(self._unsaved.items()):
+            try:
+                await asyncio.to_thread(self._save, run)
+            except Exception as exc:
+                _LOGGER.warning("check run: save failed again (%s)", type(exc).__name__)
+                return
+            self._unsaved.pop(run_id, None)
+
+    def known(self, row: CheckRunRow) -> CheckRunRow:
+        """`row` as read from the store, or the finished run the store does not have yet."""
+        run = self._unsaved.get(row["run_id"])
+        return (run and run.finished) or row
 
     def _drop(self, run_id: str, run: _Run) -> None:
         self._live.pop(run_id, None)
+        if run.finished is not None:
+            self._unsaved[run_id] = run
         run.done.set()
+        if self._waiting:
+            task = asyncio.get_running_loop().create_task(self._start_waiting())
+            self._next.add(task)
+            task.add_done_callback(self._next.discard)
 
     async def cancel(self, run_id: str) -> CheckRunRow:
         _supported()
@@ -299,7 +383,7 @@ class CheckRunner:
         row = await asyncio.to_thread(self._store.get_check_run, run_id)
         if row is None:
             raise CodeRunError("unknown_run")
-        return row
+        return self.known(row)
 
     async def output(self, run_id: str, after: int) -> tuple[CheckRunRow, Slice, bool]:
         """The run, its output after the offset `after`, and whether the run is settled and the
@@ -308,6 +392,10 @@ class CheckRunner:
         run = self._live.get(run_id)
         if run is not None and run.row is not None:
             return run.row, run.buffer.read(after), False
+        run = self._unsaved.get(run_id)
+        if run is not None and (finished := run.finished) is not None:
+            part = run.buffer.read(after)
+            return finished, part, part.next == finished["output_bytes"]
         row, tail = await asyncio.to_thread(self._stored, run_id)
         total = row["output_bytes"] or 0  # None for a run interrupted by a restart
         part = read_stored(tail, total, after)
@@ -326,7 +414,8 @@ class CheckRunner:
 
     async def runs(self, check_id: str) -> list[CheckRunRow]:
         _supported()
-        return await asyncio.to_thread(self._runs_of, check_id)
+        await self.save_finished()
+        return [self.known(row) for row in await asyncio.to_thread(self._runs_of, check_id)]
 
     def _runs_of(self, check_id: str) -> list[CheckRunRow]:
         if self._store.get_check(check_id) is None:
@@ -342,6 +431,10 @@ class CheckRunner:
             deleted = await asyncio.to_thread(self._store.delete_check, check_id)
         finally:
             self._deleting.discard(check_id)
+        for key in [key for key in self._waiting if key[0] == check_id]:
+            del self._waiting[key]
+        for run_id in [i for i, run in self._unsaved.items() if run.check_id == check_id]:
+            del self._unsaved[run_id]
         if not deleted:
             raise CodeRunError("unknown_check")
 
@@ -365,8 +458,10 @@ class CheckRunner:
         return await asyncio.to_thread(self._store.interrupt_check_runs, now_iso(), keep=KEEP_RUNS)
 
     async def close(self) -> None:
-        """Kill every live run and wait, at most `SETTLE_WAIT_S`, for each to settle."""
+        """Kill every live run and wait, at most `SETTLE_WAIT_S`, for each to settle. A waiting
+        setup is dropped."""
         self._closing = True
+        self._waiting.clear()
         runs = list(self._live.values())
         for run in runs:
             _stop(run, interrupt=True)
@@ -374,5 +469,8 @@ class CheckRunner:
             async with asyncio.timeout(SETTLE_WAIT_S):
                 for run in runs:
                     await run.done.wait()
+                if self._next:
+                    await asyncio.wait(self._next)  # a timeout does not cancel a start partway
+                await self.save_finished()
         except TimeoutError as exc:
             _LOGGER.warning("check runs: close failed (%s)", type(exc).__name__)

@@ -269,3 +269,10 @@ test("each action's controls sit in its own item", () => {
   expect(within(items[0] as HTMLElement).getByRole("button", { name: "Turn on" })).toBeTruthy();
   expect(within(items[1] as HTMLElement).queryByRole("button", { name: "Turn on" })).toBeNull();
 });
+
+test("retiring a saved action focuses the row's heading", async () => {
+  mount([saved("a")]);
+  await click(screen.getByRole("button", { name: "Retire" }));
+  await click(screen.getByRole("button", { name: "Confirm" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Saved actions" }));
+});

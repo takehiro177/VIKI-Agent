@@ -154,6 +154,12 @@ def test_ascii_escape_accounting_matches_encoder_at_byte_boundary() -> None:
         assert driver_module._permission_json("Bash", tool_input) is None, code
 
 
+def test_a_question_is_not_held_to_the_escaped_size_of_a_permission() -> None:
+    tool_input = {"questions": [{"question": "どの案で進めますか" * 220}]}  # 5,940 bytes as UTF-8
+    assert driver_module._permission_json("Bash", tool_input) is None
+    assert driver_module._permission_json("AskUserQuestion", tool_input) is not None
+
+
 def test_final_encoded_json_cap_is_checked(monkeypatch: pytest.MonkeyPatch) -> None:
     oversized = json.dumps({"tool": "Bash", "input": {"command": "x" * 8192}})
     monkeypatch.setattr(driver_module.json, "dumps", lambda *args, **kwargs: oversized)

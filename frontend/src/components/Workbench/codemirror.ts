@@ -28,8 +28,6 @@ import { classHighlighter, highlightTree, tagHighlighter, tags } from "@lezer/hi
 import { type LanguageKind, languageKind } from "./codeLanguage";
 import "./codemirror.css";
 
-export { type LanguageKind, languageKind } from "./codeLanguage";
-
 export interface CodeToken {
   readonly from: number;
   readonly to: number;

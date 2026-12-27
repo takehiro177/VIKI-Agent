@@ -11,7 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, Literal, get_args, overload
 
 from anyio.to_thread import run_sync
 
@@ -74,13 +74,6 @@ _COLUMNS = (
 )
 
 
-# Refusals before `prepared` that recovery retries at the next launch, with raw `OSError`.
-# The root codes too: recovery's lease has just passed the same root checks, so here they can
-# only be a failed query, and a lasting failure blocks at the discard and the next lease anyway.
-_TRANSIENT_REFUSALS = frozenset(
-    {"stage_busy", "parent_busy", "target_busy", "stale_root", "unsupported_filesystem"}
-)
-
 # The backup rename refuses with these having moved nothing (an undone move included): a taken
 # backup name answers `conflict`; off Windows, so does another program's change that the
 # rename's checks see, and a rename denied permission answers `read_only_target`.
@@ -138,10 +131,12 @@ def _valid_hash(value: str | None) -> bool:
     return value is not None and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
-def _canonical_uuid(value: str) -> bool:
+def _canonical_uuid(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
     try:
         return str(uuid.UUID(value)) == value
-    except AttributeError, ValueError:
+    except ValueError:
         return False
 
 
@@ -195,6 +190,13 @@ def _ref_cap(ref: str, kind: PublicationKind, root_kind: MutationRootKind = "vau
     return None
 
 
+def _recoverable_ref(row: PublicationRow) -> bool:
+    # A row does not record its root's kind, so any grammar admits it here.
+    return any(
+        _ref_cap(row.ref, row.kind, kind) is not None for kind in ("vault", "code", "instructions")
+    )
+
+
 def _states(value: PublicationState | Iterable[PublicationState]) -> tuple[PublicationState, ...]:
     return (value,) if isinstance(value, str) else tuple(value)
 
@@ -208,6 +210,9 @@ def _resolvable(row: PublicationRow) -> tuple[ResolveChoice, ...]:
         and (_valid_ref(row.ref) or _ref_cap(row.ref, row.kind, "instructions") is not None)
     ):
         return ("forget", "drop_previous")
+    # The note may be absent with both its texts in the save's hidden files.
+    if row.state in {"prepared", "backed_up"} and _recoverable_ref(row):
+        return ("finish", "forget")
     return ("forget",)
 
 
@@ -302,7 +307,6 @@ class PublicationJournal:
             raise PublicationError("invalid_publication", operation_id)
         return self._update(
             operation_id,
-            "reserved",
             "UPDATE vault_publications SET stage_physical_id=?,state='staged',updated_at=? "
             "WHERE operation_id=? AND state='reserved'",
             (physical_id, _now(), operation_id),
@@ -316,7 +320,6 @@ class PublicationJournal:
             raise PublicationError("invalid_publication", operation_id)
         return self._update(
             operation_id,
-            "staged",
             "UPDATE vault_publications SET target_physical_id=?,target_bytes=?,"
             "state='prepared',updated_at=? WHERE operation_id=? AND kind='replace' "
             "AND state='staged' AND expected_sha256=?",
@@ -341,7 +344,6 @@ class PublicationJournal:
         marks = ",".join("?" for _ in allowed)
         return self._update(
             operation_id,
-            allowed,
             f"UPDATE vault_publications SET state=?,updated_at=? WHERE operation_id=? "
             f"AND state IN ({marks})",
             (state, _now(), operation_id, *allowed),
@@ -372,11 +374,16 @@ class PublicationJournal:
             ).fetchone()
         return None if row is None else self._row(row)
 
-    def list_pending(self) -> list[PublicationRow]:
+    def list_pending(self, workspace_id: str | None = None) -> list[PublicationRow]:
+        """Every vault's rows, or one vault's, which another vault's unreadable row never hides."""
+        where, args = (
+            ("", ()) if workspace_id is None else (" WHERE workspace_id=?", (workspace_id,))
+        )
         with self._store._connection() as connection:
             rows = connection.execute(
-                f"SELECT {','.join(_COLUMNS)} FROM vault_publications "
-                "ORDER BY created_at,operation_id LIMIT 129"
+                f"SELECT {','.join(_COLUMNS)} FROM vault_publications{where} "
+                "ORDER BY created_at,operation_id LIMIT 129",
+                args,
             ).fetchall()
         if len(rows) > 128:
             raise PublicationError("journal_corrupt")
@@ -428,7 +435,6 @@ class PublicationJournal:
     def _update(
         self,
         operation_id: str,
-        _expected: object,
         sql: str,
         params: tuple[object, ...],
     ) -> PublicationRow:
@@ -494,7 +500,15 @@ class FolderOutcome(PublicationOutcome):
     created_folders: tuple[str, ...] = ()
 
 
-ResolveChoice = Literal["forget", "drop_previous"]
+@dataclass(frozen=True, kw_only=True)
+class RenamedOutcome(PublicationOutcome):
+    """The `conflict` of a replace whose note another program renamed only in letter case:
+    `renamed_to` is its ref on disk. A save under the old spelling conflicts every time."""
+
+    renamed_to: str
+
+
+ResolveChoice = Literal["finish", "forget", "drop_previous"]
 
 
 @dataclass(frozen=True)
@@ -504,8 +518,9 @@ class PublicationRecoveryStatus:
     ref: str
     state: PublicationState
     reason: Literal["conflict", "recovery_required"]
-    # What `resolve` may be asked for: a published replace also offers `drop_previous`, though
-    # `resolve` still checks the files, which this listing does not probe.
+    # What `resolve` may be asked for: a replace stopped between its renames also offers `finish`,
+    # and a published one `drop_previous`, though `resolve` still checks the files, which this
+    # listing does not probe.
     resolvable: tuple[ResolveChoice, ...] = ()
 
 
@@ -521,6 +536,32 @@ class ResolveOutcome:
 
 
 ResolveRoot = Callable[[str, int, str], OrdinaryMutationRoot]
+
+
+def resolve_checked(
+    resolve: ResolveRoot, workspace_id: str, policy_revision: int, physical_id: str
+) -> OrdinaryMutationRoot:
+    root = resolve(workspace_id, policy_revision, physical_id)
+    if (
+        root.workspace_id != workspace_id
+        or root.policy_revision != policy_revision
+        or root.physical_id != physical_id
+    ):
+        raise PublicationError("workspace_changed")
+    return root
+
+
+def require_same_root(resolve: ResolveRoot, root: OrdinaryMutationRoot) -> None:
+    """Refuse a write whose workspace changed since `root` was resolved, under its lease."""
+    # The resolver answers a vault; an instructions root is that vault under another grammar.
+    expected = replace(root, kind="vault") if root.kind == "instructions" else root
+    current = resolve_checked(resolve, root.workspace_id, root.policy_revision, root.physical_id)
+    # The walk judges `root`'s protected ids: a folder made protected since it was resolved
+    # (and maybe moved inside it) refuses, so no write goes by the older list.
+    if current != expected or not current.protected_ids <= root.protected_ids:
+        raise PublicationError("workspace_changed")
+
+
 # Raises to refuse a write to the workspace it is given, as
 # `VaultLifecycleService.require_writable` does while an operation is `recovery_required`.
 WorkspaceGate = Callable[[str], None]
@@ -562,9 +603,10 @@ class VaultPublicationService:
     async def resolve(
         self, operation_id: str, choice: ResolveChoice, *, wait_s: float | None = None
     ) -> ResolveOutcome:
-        """Let the user end a blocked row: `forget` it, or delete the backup it still guards.
-        `wait_s` bounds `drop_previous`'s wait for the lease, as `save`'s does."""
-        if choice not in ("forget", "drop_previous") or not _canonical_uuid(operation_id):
+        """Let the user end a blocked row: `finish` its save as the next launch's recovery would,
+        `forget` it, or delete the backup it still guards. `wait_s` bounds the wait of `finish`
+        and `drop_previous` for the lease, as `save`'s does."""
+        if choice not in get_args(ResolveChoice) or not _canonical_uuid(operation_id):
             raise PublicationError("invalid_publication")
         try:
             row = await run_sync(self._journal.get, operation_id)
@@ -583,8 +625,12 @@ class VaultPublicationService:
                 stage_retained=row.state != "published",
                 backup_retained=_backup_may_remain(row),
             )
-        if "drop_previous" not in _resolvable(row):
+        if choice not in _resolvable(row):
             raise PublicationError("not_resolvable", operation_id)
+        if choice == "finish":
+            root = await self._recovery_root(row)
+            async with self._coordinator.lease(root, (row.ref,), wait_s=wait_s) as lease:
+                return await run_sync(lambda: self._finish_held(row, root, lease))
         resolved = await run_sync(
             lambda: self._resolve_checked(
                 row.workspace_id, row.policy_revision, row.root_physical_id
@@ -602,6 +648,21 @@ class VaultPublicationService:
             raise
         except RuntimeError as exc:
             raise PublicationError("recovery_required", row.operation_id) from exc
+
+    def _finish_held(
+        self, row: PublicationRow, root: OrdinaryMutationRoot, lease: MutationLease
+    ) -> ResolveOutcome:
+        """Recover the row now, and answer only when the note then holds the save's text:
+        recovery also ends a row by putting the previous version back or by clearing it."""
+        outcome = self._recover_held(row, root, lease)
+        new = row.stage_fingerprint
+        assert new is not None  # a row past `staged` records its stage
+        if self._native.probe_verified(lease, root, row.ref, None, new) == "match":
+            return ResolveOutcome(row.operation_id, "finish", False, outcome.cleanup_pending)
+        gone = self._journal.get(row.operation_id) is None
+        raise PublicationError(
+            "unknown_publication" if gone else "not_resolvable", row.operation_id
+        )
 
     def _drop_previous_held(
         self, row: PublicationRow, root: OrdinaryMutationRoot, lease: MutationLease
@@ -838,16 +899,15 @@ class VaultPublicationService:
         self._native.require_readable(root, ref)
         if before_write is not None:
             before_write()
+        request = (root, ref, reservation, kind, digest, len(content), expected_sha256)
         try:
-            row = self._journal.reserve(
-                root,
-                ref,
-                reservation,
-                kind,
-                digest,
-                len(content),
-                expected_sha256,
-            )
+            try:
+                row = self._journal.reserve(*request)
+            except PublicationError as exc:
+                if exc.code != "publication_busy":
+                    raise
+                self.clean_up_last_save(root, ref, lease)
+                row = self._journal.reserve(*request)
         except PublicationError:
             raise
         except RuntimeError as exc:
@@ -894,6 +954,16 @@ class VaultPublicationService:
             )
         assert expected_sha256 is not None
         return self._publish_replace(row, root, lease, staged, expected_sha256)
+
+    def clean_up_last_save(
+        self, root: OrdinaryMutationRoot, ref: str, lease: MutationLease
+    ) -> None:
+        """Try once more to end a save of `ref` that published but kept its row, because its
+        previous version could not be deleted. A failure leaves the row, and the ref busy."""
+        with suppress(OSError, RuntimeError):
+            for row in self._journal.list_pending(root.workspace_id):
+                if row.state == "published" and row.ref.casefold() == ref.casefold():
+                    self._recover_held(row, root, lease)
 
     def _release(self, operation_id: str) -> None:
         # A failed delete leaves the reserved row to startup recovery; the refusal still stands.
@@ -1015,6 +1085,11 @@ class VaultPublicationService:
         except (MutationError, OSError, RuntimeError) as exc:
             if isinstance(exc, PublicationError):
                 raise
+            # After a crash no window holds the draft: the stage is its only copy, so a recovery
+            # never discards it on a refusal. The row stays for the user and the next launch.
+            # After `prepared`, the row stays at save time too.
+            if recovering or (post_prepared and not moved_nothing):
+                raise PublicationError("recovery_required", row.operation_id) from exc
             if moved_nothing:
                 # Nothing moved, so the save is refused as one before `prepared` is, now
                 # that the prepare has let go of its files: the stage and the `prepared` row go,
@@ -1023,26 +1098,23 @@ class VaultPublicationService:
                 if isinstance(exc, MutationError) and exc.code == "conflict":
                     return discarded
                 raise
-            # After `prepared`, or a journal failure whose commit is uncertain, the row stays.
-            if post_prepared:
-                raise PublicationError("recovery_required", row.operation_id) from exc
             if not isinstance(exc, (MutationError, OSError)):
-                # A store `busy` did not commit `prepared`: at save time it is a refusal like
-                # any other, so the stage and row go and nothing publishes later. Recovery
-                # keeps the row, as for any transient refusal.
-                if recovering or not _busy(exc):
+                # A store `busy` did not commit `prepared`: it is a refusal like any other, so
+                # the stage and row go and nothing publishes later. Any other journal failure
+                # leaves the commit uncertain, so the row stays.
+                if not _busy(exc):
                     raise PublicationError("recovery_required", row.operation_id) from exc
                 self._discard(row, lease, staged)
                 raise PublicationError("journal_unavailable") from exc
-            # Recovery keeps a crash-interrupted save whose refusal may clear by the next
-            # launch; at save time the draft is still on screen, so everything discards.
-            if recovering and (isinstance(exc, OSError) or exc.code in _TRANSIENT_REFUSALS):
-                raise PublicationError("recovery_required", row.operation_id) from exc
-            # Every refusal before `prepared` discards the stage and row, then re-raises
-            # the typed refusal; only a conflict is an outcome.
+            # At save time the draft is still on screen, so every refusal before `prepared`
+            # discards the stage and row, then re-raises the typed refusal; only a conflict is
+            # an outcome.
             discarded = self._discard(row, lease, staged)
             if isinstance(exc, MutationError) and exc.code == "conflict":
-                return discarded
+                if exc.disk_name is None:
+                    return discarded
+                renamed_to = PurePosixPath(row.ref).with_name(exc.disk_name).as_posix()
+                return RenamedOutcome(row.operation_id, "conflict", renamed_to=renamed_to)
             raise
         if unchanged is not None:
             self._discard(row, lease, staged)  # its failure handling; its outcome does not apply
@@ -1062,15 +1134,18 @@ class VaultPublicationService:
         return PublicationOutcome(row.operation_id, "saved")
 
     async def _recover(self, row: PublicationRow) -> PublicationOutcome:
+        root = await self._recovery_root(row)
+        async with self._coordinator.lease(root, (row.ref,)) as lease:
+            return await run_sync(lambda: self._recover_held(row, root, lease))
+
+    async def _recovery_root(self, row: PublicationRow) -> OrdinaryMutationRoot:
         # The ref is checked per row, not in `_row`: a row written before its name joined the
         # excluded set blocks alone and never reaches the filesystem; the other rows recover.
         # A row does not record its root's kind, so either grammar admits it here, and its
         # resolved root's grammar decides next: a vault row holding a code-only ref, or a replace
         # of an attachment, which the lease's grammar alone would take, blocks before the lease.
         # A vault row of an instruction file's replace recovers under the instructions grammar.
-        if all(
-            _ref_cap(row.ref, row.kind, kind) is None for kind in ("vault", "code", "instructions")
-        ):
+        if not _recoverable_ref(row):
             raise PublicationError("invalid_ref", row.operation_id)
         resolved = await run_sync(
             lambda: self._resolve_checked(
@@ -1080,8 +1155,7 @@ class VaultPublicationService:
         root = _grammar_root(resolved, row)
         if _ref_cap(row.ref, row.kind, root.kind) is None:
             raise PublicationError("invalid_ref", row.operation_id)
-        async with self._coordinator.lease(root, (row.ref,)) as lease:
-            return await run_sync(lambda: self._recover_held(row, root, lease))
+        return root
 
     def _recover_held(
         self, row: PublicationRow, root: OrdinaryMutationRoot, lease: MutationLease
@@ -1128,24 +1202,20 @@ class VaultPublicationService:
         if new is None:
             raise PublicationError("recovery_required", row.operation_id)
         target = self._native.probe_verified(lease, root, row.ref, None, new)
-        if row.state == "staged" and backup == "absent":
-            if target == "absent" and stage == "match":
-                try:
-                    self._native.move_verified_no_replace(lease, root, row.ref, row.stage_name, new)
-                except MutationError as exc:
-                    if exc.code != "conflict":
-                        raise
-                    return self._reprobe_create_collision(row, root, lease, new)
-                self._journal.transition(row.operation_id, "staged", "published")
-                row = self._journal.get(row.operation_id) or row
-                target, stage = "match", "absent"
-            else:
-                # Only a crash-interrupted create completes; a stage that is not ours
-                # makes the discard refuse, so the row blocks.
-                return self._discard(row, lease, self._staged(row, root, new))
+        if (row.state, target, stage, backup) == ("staged", "absent", "match", "absent"):
+            try:
+                self._native.move_verified_no_replace(lease, root, row.ref, row.stage_name, new)
+            except MutationError as exc:
+                if exc.code != "conflict":
+                    raise
+                return self._reprobe_create_collision(row, root, lease, new)
+            self._journal.transition(row.operation_id, "staged", "published")
+            row = self._journal.get(row.operation_id) or row
+            target, stage = "match", "absent"
         if target == "match" and stage == "absent" and backup == "absent":
             self._journal.delete(row.operation_id, "published")
             return PublicationOutcome(row.operation_id, "recovered")
+        # Another note at the name blocks: the stage may be the only copy of what was typed.
         return PublicationOutcome(row.operation_id, "blocked", True)
 
     def _recover_attachment(
@@ -1202,8 +1272,6 @@ class VaultPublicationService:
             self._journal.transition(row.operation_id, "staged", "published")
             self._journal.delete(row.operation_id, "published")
             return PublicationOutcome(row.operation_id, "recovered")
-        if target == "unexpected" and stage == "match" and backup == "absent":
-            return self._discard(row, lease, self._staged(row, root, new))
         return PublicationOutcome(row.operation_id, "blocked", True)
 
     def _recover_replace(
@@ -1219,15 +1287,9 @@ class VaultPublicationService:
             raise PublicationError("recovery_required", row.operation_id)
         if row.state == "staged":
             staged = self._staged(row, root, new)
-            try:
-                return self._publish_replace(
-                    row, root, lease, staged, row.expected_sha256, recovering=True
-                )
-            except MutationError, OSError:
-                # `_publish_replace` lets a raw refusal escape only once it has discarded the
-                # stage and row, a missing stage or folder included; nothing was
-                # published. A transient refusal escapes as `recovery_required`.
-                return PublicationOutcome(row.operation_id, "conflict")
+            return self._publish_replace(
+                row, root, lease, staged, row.expected_sha256, recovering=True
+            )
         old = row.target_fingerprint
         if old is None:
             raise PublicationError("recovery_required", row.operation_id)
@@ -1364,20 +1426,7 @@ class VaultPublicationService:
     def _resolve_checked(
         self, workspace_id: str, policy_revision: int, physical_id: str
     ) -> OrdinaryMutationRoot:
-        root = self._resolve_root(workspace_id, policy_revision, physical_id)
-        if (
-            root.workspace_id != workspace_id
-            or root.policy_revision != policy_revision
-            or root.physical_id != physical_id
-        ):
-            raise PublicationError("workspace_changed")
-        return root
+        return resolve_checked(self._resolve_root, workspace_id, policy_revision, physical_id)
 
     def _require_same_root(self, root: OrdinaryMutationRoot) -> None:
-        # The resolver answers a vault; an instructions root is that vault under another grammar.
-        expected = replace(root, kind="vault") if root.kind == "instructions" else root
-        current = self._resolve_checked(root.workspace_id, root.policy_revision, root.physical_id)
-        # The walk judges `root`'s protected ids: a folder made protected since it was resolved
-        # (and maybe moved inside it) refuses, so no write goes by the older list.
-        if current != expected or not current.protected_ids <= root.protected_ids:
-            raise PublicationError("workspace_changed")
+        require_same_root(self._resolve_root, root)

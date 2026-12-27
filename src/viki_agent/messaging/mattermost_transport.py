@@ -8,18 +8,23 @@ import logging
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal
 
 from websockets.asyncio.client import ClientConnection, connect
 
 from viki_agent.api_json import unique_object
 from viki_agent.messaging.mattermost_config import MattermostConfig, valid_id
-from viki_agent.messaging.mattermost_http import Binding, MattermostHttpError
+from viki_agent.messaging.mattermost_http import (
+    Binding,
+    MattermostHttpError,
+    _constant,
+    _float,
+)
 
 OPEN_DEADLINE_S = 5.0
 AUTH_DEADLINE_S = 5.0
 CLOSE_DEADLINE_S = 1.0
-_FRAME_LIMIT = 128 * 1024
+FRAME_LIMIT = 128 * 1024
 _MESSAGE_LIMIT = 8 * 1024
 _DEPTH_LIMIT = 32
 _REACTION_LIMIT = 4096
@@ -67,24 +72,39 @@ class _NoRedirectConnect(connect):
         return MattermostTransportError()
 
 
-def _constant(_: str) -> NoReturn:
-    raise ValueError("invalid_json_constant")
-
-
-def _object(raw: str | bytes) -> dict[str, Any]:
-    if not isinstance(raw, str) or len(raw.encode("utf-8")) > _FRAME_LIMIT:
+def json_frame(raw: object, *, parse_int: Callable[[str], object] = int) -> dict[str, Any]:
+    """One frame's JSON object, or a ValueError for a frame that is not text, is over
+    `FRAME_LIMIT`, repeats a key, holds a number that is not finite, or nests over
+    `_DEPTH_LIMIT` deep."""
+    if not isinstance(raw, str) or len(raw) > FRAME_LIMIT or len(raw.encode("utf-8")) > FRAME_LIMIT:
         raise ValueError("invalid_frame")
-    value = json.loads(raw, object_pairs_hook=unique_object, parse_constant=_constant)
-    if not isinstance(value, dict):
-        raise ValueError("invalid_frame")
-    pending: list[tuple[Any, int]] = [(value, 0)]
-    while pending:
-        item, depth = pending.pop()
-        if isinstance(item, (dict, list)):
+    # Reject depth before json.loads allocates nested containers; quoted braces are data.
+    depth, quoted, escaped = 0, False, False
+    for char in raw:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "[{":
+            depth += 1
             if depth > _DEPTH_LIMIT:
                 raise ValueError("invalid_frame")
-            children = item.values() if isinstance(item, dict) else item
-            pending.extend((child, depth + 1) for child in children)
+        elif char in "]}":
+            depth -= 1
+    value = json.loads(
+        raw,
+        object_pairs_hook=unique_object,
+        parse_constant=_constant,
+        parse_float=_float,
+        parse_int=parse_int,
+    )
+    if not isinstance(value, dict):
+        raise ValueError("invalid_frame")
     return value
 
 
@@ -119,7 +139,7 @@ async def _authenticate(
         )
         hello = ok = False
         while not (hello and ok):
-            frame = _object(await socket.recv())
+            frame = json_frame(await socket.recv())
             if "status" in frame:
                 if (
                     frame["status"] != "OK"
@@ -145,7 +165,7 @@ async def _discard_buffered(socket: ClientConnection) -> None:
     while True:
         try:
             async with asyncio.timeout(0):
-                _object(await socket.recv())
+                json_frame(await socket.recv())
         except TimeoutError:
             return
 
@@ -160,7 +180,7 @@ def _candidate(frame: dict[str, Any], binding: Binding, cutoff: int) -> dict[str
         or not isinstance(data.get("post"), str)
     ):
         return None
-    post = _object(data["post"])
+    post = json_frame(data["post"])
     message, props, metadata = post.get("message"), post.get("props"), post.get("metadata")
     if (
         not valid_id(post.get("id"))
@@ -180,7 +200,6 @@ def _candidate(frame: dict[str, Any], binding: Binding, cutoff: int) -> dict[str
         or (metadata is not None and (not isinstance(metadata, dict) or metadata.get("files")))
     ):
         return None
-    post["_fresh_cutoff_ms"] = cutoff
     return post
 
 
@@ -210,7 +229,6 @@ def reaction_candidate(reaction: object, binding: Binding, cutoff: int) -> dict[
         "emoji_name": emoji,
         "create_at": created,
         "choice": REACTION_CHOICES[emoji],
-        "_fresh_cutoff_ms": cutoff,
     }
 
 
@@ -225,7 +243,7 @@ def _reaction(frame: dict[str, Any], binding: Binding, cutoff: int) -> dict[str,
         or len(data["reaction"].encode("utf-8")) > _REACTION_LIMIT
     ):
         return None
-    return reaction_candidate(_object(data["reaction"]), binding, cutoff)
+    return reaction_candidate(json_frame(data["reaction"]), binding, cutoff)
 
 
 async def posted(
@@ -258,7 +276,7 @@ async def posted(
             proxy=None,
             compression=None,
             user_agent_header=None,
-            max_size=_FRAME_LIMIT,
+            max_size=FRAME_LIMIT,
             max_queue=4,
             open_timeout=OPEN_DEADLINE_S,
             close_timeout=CLOSE_DEADLINE_S,
@@ -272,7 +290,7 @@ async def posted(
                     raise ValueError("invalid_cutoff")
                 await _discard_buffered(socket)
                 while True:
-                    frame = _object(await socket.recv())
+                    frame = json_frame(await socket.recv())
                     candidate = _candidate(frame, binding, cutoff)
                     if candidate is None:
                         candidate = _reaction(frame, binding, cutoff)

@@ -78,10 +78,19 @@ MAX_COMMAND = 100_000
 # read and a deeper one is not.
 EXPANSION_PASSES = 8
 
-MSG_PUSH = "Bots don't push. Commit on the card's branch; VIKI Agent publishes from the card."
+# A glob in an argument or in quoted text can be what refused a harmless command.
+_IF_NEITHER = (
+    " If this command does neither, a pattern such as [..][..] or ?? in it may read as git or gh: "
+    "write that part another way, or use the Grep or Write tool."
+)
+MSG_PUSH = (
+    "Bots don't push. Commit on the card's branch; VIKI Agent publishes from the card."
+    + _IF_NEITHER
+    + ' Put quotes around a variable: git -C "$WT" status.'
+)
 MSG_GITHUB = (
     "Bots don't change anything on GitHub. Reading is fine (gh pr view, gh api GET); say in "
-    "your reply what should change."
+    "your reply what should change." + _IF_NEITHER
 )
 MSG_VAULT = (
     "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files, or "
@@ -506,16 +515,6 @@ def _pieces(command: str, *, tick_splits: bool, keep_empty: bool = False) -> lis
         )
         before = after
     return pieces
-
-
-def shell_variants(command: str) -> tuple[list[str], list[str]]:
-    """The command's two token lists: backtick deleted with `\\` kept, and backtick as a
-    separator with `\\` deleted. A Windows path survives in the first, a bash escape in the
-    second."""
-    return (
-        [p.text for p in _pieces(command, tick_splits=False)],
-        [p.text for p in _pieces(command, tick_splits=True)],
-    )
 
 
 def _settle(text: str, replacement: str) -> str:
@@ -1348,7 +1347,7 @@ def _class_reason(command: str, memo: _Memo) -> str | None:
 def _word_reason(command: str, memo: _Memo, bash_only: bool = False) -> str | None:
     """Why the guard refuses this shell command's words, or None. Any variant refusing refuses:
     each expansion variant (`expansion_variants`), also with each `[...]` glob class read as `?`
-    (`_globbed`), split both ways (`shell_variants`), each read with an empty quoted word kept
+    (`_globbed`), split both ways (`_pieces`), each read with an empty quoted word kept
     and dropped (`_readings`). The dropped reading of a variant changed from the command reads
     git's subcommand place for a push only (`_Facts.shifted`). With `bash_only`, the readings
     that are PowerShell's (a backslash kept, an empty word dropped) are left out."""

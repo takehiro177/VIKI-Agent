@@ -777,3 +777,43 @@ test("a second query hides the first query's hits at once, before the new search
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
   expect(screen.queryByRole("button", { name: /needle/ })).toBeNull();
 });
+
+test("an emptied search box drops the search failure", async () => {
+  vi.useFakeTimers();
+  const api: ConversationSearchApi = {
+    search: () => Promise.reject(new Error("offline")),
+    anchor: () => Promise.reject(new Error("unused")),
+  };
+  render(
+    <RevisionSearch api={api} view={emptyView("s")} onNativePage={() => false} onJump={vi.fn()} />,
+  );
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "needle" } });
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(screen.getByText("Some history could not be searched.")).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+  expect(screen.queryByText("Some history could not be searched.")).toBeNull();
+});
+
+test("a window that left out older messages says they weren't searched", async () => {
+  vi.useFakeTimers();
+  const api = {
+    search: vi.fn(async (_sid: string, _query: string, id: string) => emptyResult(id)),
+    anchor: vi.fn(),
+  } as unknown as ConversationSearchApi;
+  const panel = (truncated: boolean) => (
+    <RevisionSearch
+      api={api}
+      view={{ ...emptyView("s"), generation: "g", truncated }}
+      onNativePage={() => true}
+      onJump={() => undefined}
+    />
+  );
+  const { rerender } = render(panel(true));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "needle" } });
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  const left = /Some older messages are not kept in this window/;
+  expect(screen.getByText(left)).toBeTruthy();
+  rerender(panel(false));
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(screen.queryByText(left)).toBeNull();
+});

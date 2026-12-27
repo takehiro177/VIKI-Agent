@@ -146,6 +146,32 @@ def test_agent_frontmatter_with_a_yaml_sequence_for_tools(tmp_path: Path) -> Non
     assert out[0].tools == ["Read", "Glob", "Grep"]
 
 
+@pytest.mark.parametrize(
+    ("lines", "tools"),
+    [
+        ('tools: ["Read", "Grep"]', ["Read", "Grep"]),
+        ("tools: [Read, Grep]", ["Read", "Grep"]),
+        ("tools:\n- Read\n- 'Grep'\nmodel: opus", ["Read", "Grep"]),
+        ("disallowedTools: Write, Edit", ["all but Write, Edit"]),
+        ("tools: Read\ndisallowedTools: Write", ["Read"]),
+        ("tools:\nmodel: opus", []),
+    ],
+)
+def test_agent_tools_in_every_spelling_claude_code_takes(
+    tmp_path: Path, lines: str, tools: list[str]
+) -> None:
+    vault = tmp_path / "vault"
+    _write(vault / ".claude" / "agents" / "a.md", f"---\nname: a\n{lines}\n---\nbody\n")
+    assert [agent.tools for agent in rails.agents(vault, {})] == [tools]
+
+
+def test_agents_in_subfolders_are_listed(tmp_path: Path) -> None:
+    folder = tmp_path / "vault" / ".claude" / "agents"
+    _write(folder / "z.md", "---\nname: z\n---\n")
+    _write(folder / "review" / "deep" / "security.md", "---\nname: security\n---\n")
+    assert [agent.name for agent in rails.agents(tmp_path / "vault", {})] == ["security", "z"]
+
+
 def test_agent_frontmatter_survives_crlf_and_a_bom(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     path = vault / ".claude" / "agents" / "crlf.md"
@@ -260,6 +286,26 @@ def test_last_runs_tries_an_unreadable_meta_file_again(
         "curator": "2026-09-01T00:00:00Z",
         "librarian": "2026-09-02T00:00:00Z",
     }
+
+
+def test_last_runs_keeps_the_newest_run_of_every_account_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default, work = tmp_path / "default", tmp_path / "work"
+    for project, agent, when in (
+        (default, "curator", "2026-09-01T00:00:00"),
+        (work, "curator", "2026-09-03T00:00:00"),
+        (work, "librarian", "2026-09-02T00:00:00"),
+    ):
+        meta = project / SID / "subagents" / f"{agent}.meta.json"
+        _write(meta, json.dumps({"agentType": agent}))
+        _touch_at(meta, f"{when}+00:00")
+    reads = _spy_meta_reads(monkeypatch)
+    expected = {"curator": "2026-09-03T00:00:00Z", "librarian": "2026-09-02T00:00:00Z"}
+    assert rails.last_runs(default, work) == expected
+    assert len(reads) == 3
+    assert rails.last_runs(default, work) == expected
+    assert len(reads) == 3  # both folders stay cached
 
 
 def test_last_runs_forgets_a_deleted_meta_file(tmp_path: Path) -> None:

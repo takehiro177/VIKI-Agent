@@ -39,7 +39,7 @@ describe("skillHandoff", () => {
         policy: "protected" as const,
         revision: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
         base_revision: null,
-        text: "---\nname: test-skill\ndescription: A test skill\n---\n\nBody text.",
+        text: "---\nname: test-skill\ndescription: A test skill\n---\n\nBody text.\n",
         current_text: null,
         diff: "",
       } as SkillProposalDetail;
@@ -65,7 +65,7 @@ describe("skillHandoff", () => {
         policy: "protected" as const,
         revision: "123456789abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
         base_revision: "0000000000000000000000000000000000000000000000000000000000000000",
-        text: "---\nname: test-skill\n---\nUpdated text.",
+        text: "---\nname: test-skill\n---\nUpdated text.\n",
         current_text: "---\nname: test-skill\n---\nOld text.",
         diff: "--- a/SKILL.md\n+++ b/SKILL.md\n-Old text.\n+Updated text.",
       } as SkillProposalDetail;
@@ -91,7 +91,7 @@ describe("skillHandoff", () => {
         policy: "ordinary" as const,
         revision: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
         base_revision: null,
-        text: "---\nname: test-skill\n---\nSkill content.",
+        text: "---\nname: test-skill\n---\nSkill content.\n",
         current_text: null,
         diff: "",
       } as SkillProposalDetail;
@@ -115,7 +115,7 @@ describe("skillHandoff", () => {
         policy: "ordinary" as const,
         revision: "123456789abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
         base_revision: "0000000000000000000000000000000000000000000000000000000000000000",
-        text: "---\nname: test-skill\n---\nUpdated content.",
+        text: "---\nname: test-skill\n---\nUpdated content.\n",
         current_text: "---\nname: test-skill\n---\nOld content.",
         diff: "--- a/SKILL.md\n+++ b/SKILL.md\n-Old content.\n+Updated content.",
       } as SkillProposalDetail;
@@ -139,7 +139,7 @@ describe("skillHandoff", () => {
         policy: "protected" as const,
         revision: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
         base_revision: null,
-        text: "---\nname: test\n---\n\nCode with ``` backticks.",
+        text: "---\nname: test\n---\n\nCode with ``` backticks.\n",
         current_text: null,
         diff: "",
       } as SkillProposalDetail;
@@ -150,6 +150,22 @@ describe("skillHandoff", () => {
       expect(text).toMatch(/````SKILL\.md/);
       expect(text).toMatch(/````$/m);
     });
+
+    it.each(["Body.", "Body.\n\n"])(
+      "names no hash for a text that ends unlike the file: %j",
+      (text) => {
+        const detail = {
+          ...baseDetail,
+          policy: "ordinary" as const,
+          revision: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+          base_revision: null,
+          text,
+          current_text: null,
+          diff: "",
+        } as SkillProposalDetail;
+        expect(applyHandoffText(detail)).not.toContain("sha256");
+      },
+    );
   });
 
   describe("trialHandoffText", () => {

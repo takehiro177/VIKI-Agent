@@ -6,11 +6,8 @@ export const catalog = defineCatalog({
     "profiles.model": "Model",
     "profiles.model.appDefault": "App default",
     "profiles.model.claudeDefault": "Claude Code's default",
-    "profiles.model.saved": "Saved value",
-    "profiles.model.empty": "No Claude Code models are available.",
     "profiles.model.loading": "Loading Claude Code models…",
     "profiles.model.failed": "Claude Code models could not be loaded.",
-    "profiles.model.unavailable": "This saved model is unavailable.",
     "profiles.model.connected": "Connected model",
     "profiles.model.unavailableSuffix": "unavailable",
     "profiles.model.defaultHelp":
@@ -65,7 +62,6 @@ export const catalog = defineCatalog({
     "profiles.modelPermissions": "Model and permissions",
     "profiles.whatItCanUse": "What it can use",
     "profiles.advanced": "Advanced",
-    "profiles.field.model": "Model",
     "profiles.field.effort": "Effort",
     "profiles.field.vaults": "Vaults",
     "profiles.field.mcp": "MCP servers",
@@ -75,8 +71,6 @@ export const catalog = defineCatalog({
     "profiles.runtime.claudeCode": "Claude Code",
     "profiles.overview.permissionSetting": "Permission setting",
     "profiles.duplicateAsClaudeCode": "Duplicate as Claude Code",
-    "profiles.runtime.legacyProvider":
-      "This saved provider is no longer supported. Choose Claude Code to continue.",
     "profiles.effort.low": "Low",
     "profiles.effort.medium": "Medium",
     "profiles.effort.high": "High",
@@ -99,14 +93,10 @@ export const catalog = defineCatalog({
     "profiles.archive.unknown":
       "VIKI Agent could not check which Bots and routines use this profile. Archiving will stop any that do.",
     "profiles.permission.plan": "Plan first",
-    "profiles.permission.blocked": "This saved permission mode is blocked.",
-    "profiles.cannotApply.title": "Some saved settings cannot be applied",
     "profiles.clear": "Clear",
     "profiles.clearAll": "Clear all",
     "profiles.tryChat": "Try it in a chat",
     "profiles.startChat": "Start a chat",
-    "profiles.technicalDetails": "Technical details",
-    "profiles.savedRuntime": "Saved runtime",
     "profiles.fieldReason": "This field cannot be used: {reason}",
     "profiles.chat.transcript_missing": "The Bot chat transcript is missing. Start a new chat.",
     "profiles.chat.profile_archived":
@@ -114,7 +104,8 @@ export const catalog = defineCatalog({
     "profiles.chat.workspace_restart_required":
       "Restart VIKI Agent in this vault before starting this Bot chat.",
     "profiles.chat.workspace_unavailable": "The vault is unavailable. Choose an available vault.",
-    "profiles.chat.profile_blocked": "The Bot chat is archived. Create a new chat to continue.",
+    "profiles.chat.profile_blocked":
+      "The Bot chat is archived. Unarchive it, or start a new conversation.",
     "profiles.chat.launch_blocked":
       "This profile has settings that block launch. Review its saved settings.",
     "profiles.chat.capability_changed":
@@ -131,12 +122,6 @@ export const catalog = defineCatalog({
     "profiles.chat.session_exists":
       "A chat already exists for this Bot. Open it or create a new chat.",
     "profiles.chat.corrupt": "The saved Bot chat could not be read.",
-    "profiles.chat.profile_changed": "The profile changed. Try again.",
-    "profiles.chat.conflict": "The Bot changed elsewhere. Try again.",
-    "profiles.chat.command_conflict": "This Bot action conflicts with a recent change. Try again.",
-    "profiles.chat.capacity": "VIKI Agent has reached its Bot limit.",
-    "profiles.chat.delivery_unavailable":
-      "The Bot reply could not be delivered. Check the chat and try again.",
     "profiles.reason.invalid_input": "Some profile settings are invalid.",
     "profiles.reason.invalid_catalog": "The model catalog is invalid or unavailable.",
     "profiles.reason.newer_version": "This profile was saved by a newer version of VIKI Agent.",
@@ -208,6 +193,29 @@ export const catalog = defineCatalog({
     "profiles.reason.connection_invalid": "This Bot's saved model connection is not valid.",
     "profiles.reason.connection_resolution_required":
       "This profile's model connection has not been checked yet.",
+    "profiles.full.capacity":
+      "VIKI Agent already has 64 active profiles, the most it can. Archive one you don't use in Bot settings, then try again.",
+    "profiles.full.archive_full":
+      "VIKI Agent already keeps 256 archived profiles, the most it can. Unarchive one of them and reuse it instead.",
+    "profiles.full.revisions_full":
+      "This profile has 256 saved versions, the most it can, and a chat or routine run still needs each of the older ones. Duplicate the profile and change the copy.",
+    "profiles.full.storage_full":
+      "The space for saved profile versions is full, and none of the old ones can go. Shorten the instructions of your longest profiles, then try again.",
+    "profiles.part.name": "Name",
+    "profiles.part.purpose": "Purpose",
+    "profiles.part.picture": "Picture",
+    "profiles.part.accent": "Accent",
+    "profiles.part.shape": "Shape",
+    "profiles.conflict.kept":
+      "This profile changed elsewhere. What you typed is kept: check it, then save again.",
+    "profiles.conflict.both":
+      "This profile changed elsewhere, also in {parts}. What you typed is kept: check it, then save again.",
+    "profiles.conflict.archived":
+      "This profile was archived elsewhere. What you typed is kept: choose Unarchive, then save again.",
+    "profiles.conflict.pick":
+      "This profile changed elsewhere, so your choice was not saved. This is the saved version now: choose again.",
+    "profiles.conflict.unread":
+      "This profile changed elsewhere and could not be read again. What you typed is kept. Save again to retry.",
     "profiles.permission.blockedMode": "The saved permission mode ({mode}) is unavailable.",
     "profiles.problem.unknown": "This setting cannot be used ({code}).",
   },

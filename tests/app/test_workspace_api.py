@@ -35,6 +35,7 @@ from tests.app.test_workspaces import (
 )
 from tests.profiles.test_profile_launch_api import HANG_GUARD_S
 from tests.test_server import BEARER, ORIGIN, _p1_app
+from tests.vaults.test_vault_restore import live_operation_row
 from tests.vaults.test_vault_storage import RESOURCES, _dying_mkdir, snapshot
 from viki_agent import __main__ as launcher
 from viki_agent import vault_storage
@@ -549,6 +550,50 @@ def test_a_store_refusal_is_typed_and_a_constraint_is_the_caller_s(
         )
         assert answer.status_code == status, code
         assert answer.json()["error"]["code"] == code
+
+
+def test_an_unfinished_save_refuses_a_registration_change_under_its_own_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, service = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    created = client.post(
+        "/api/v2/vaults/create", headers=MUTATION, json={"command_id": COMMAND, "name": "Vault"}
+    ).json()["workspace"]
+    project = tmp_path / "project"
+    project.mkdir()
+    live_operation_row(service, created["workspace_id"])
+
+    def refused() -> list[tuple[int, str]]:
+        return [
+            _refusal(answer)
+            for answer in (
+                client.patch(
+                    f"/api/v2/vaults/{created['workspace_id']}/policy",
+                    headers=MUTATION,
+                    json={
+                        "command_id": str(uuid.uuid4()),
+                        "expected_policy_revision": created["policy_revision"],
+                        "policy": "protected",
+                        "acknowledged": [],
+                    },
+                ),
+                client.post(
+                    "/api/v2/workspaces/code",
+                    headers=MUTATION,
+                    json={"command_id": OTHER_COMMAND, "path": str(project)},
+                ),
+            )
+        ]
+
+    assert refused() == [(409, "unfinished_save")] * 2
+
+    # A store that needs recovery itself keeps its code: no vault's Recovery can help it.
+    def damaged(*_args: Any, **_kwargs: Any) -> Any:
+        raise StateError("recovery_required")
+
+    monkeypatch.setattr(service, "list", damaged)
+    assert refused() == [(503, "recovery_required")] * 2
 
 
 def test_a_file_at_the_destination_answers_409_not_500(tmp_path: Path) -> None:
@@ -1250,6 +1295,7 @@ def test_policy_change_checks_the_inspected_bytes(tmp_path: Path) -> None:
     [
         ("project_busy", 409),
         ("protected_moved", 403),
+        ("protected_nested", 409),
         ("protected_unresolved", 403),
         ("protected_recreated", 409),
         ("stale_inspection", 409),

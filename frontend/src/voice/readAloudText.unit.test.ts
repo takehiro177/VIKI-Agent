@@ -131,6 +131,16 @@ describe("detectLanguage", () => {
     ).toBe("en");
   });
 
+  it("a Turkish or Vietnamese name does not change the language of the sentence around it", () => {
+    expect(detectLanguage("Şahin said the file is on the server.")).toBe("en");
+    expect(detectLanguage("Ask Şahin about it.")).toBe("en");
+    expect(detectLanguage("Nguyễn Văn Đức is on the call and the file is with you.")).toBe("en");
+    expect(detectLanguage("El informe de Şahin está en el servidor y es para usted.")).toBe("es");
+    // Their own sentences share a few words with the other lists.
+    expect(detectLanguage("Dosyayı da açtım, sonra da kapattım.")).toBe("tr");
+    expect(detectLanguage("Em đã gửi tệp cho em.")).toBe("vi");
+  });
+
   it("calls other Latin text en", () => {
     expect(detectLanguage("Kowalski przyszedł wczoraj.")).toBe("en");
     expect(detectLanguage("Xyzzy plugh.")).toBe("en");

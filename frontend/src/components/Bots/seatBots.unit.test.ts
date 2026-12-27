@@ -299,7 +299,7 @@ test("seatErrorText maps the seat errors", () => {
     "Ops's profile is archived. Unarchive it in Bots → Bot settings, then open the seat again.",
   );
   expect(seatErrorText(new ProfileApiError(507, "capacity"), ops)).toBe(
-    "VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead.",
+    "VIKI Agent already has 64 active profiles, the most it can. Archive one you don't use in Bot settings, then try again.",
   );
   expect(seatErrorText(new ProfileApiError(500, "unavailable"), ops)).toBe(
     "The seat's profile could not be created.",

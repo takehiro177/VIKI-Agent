@@ -21,7 +21,7 @@ import {
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
-import type { BotsApi } from "../../clients/messaging/botsApi";
+import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import type { Key } from "../../i18n";
 import { t } from "../../i18n/t";
 import {
@@ -50,7 +50,6 @@ export interface BotMcpLive {
   /** The live chat's servers; null when none was read (no live chat, or not read yet). */
   servers: readonly McpServerRow[] | null;
   checking: boolean;
-  checkAgain(): void;
 }
 
 type Read =
@@ -94,6 +93,12 @@ function errorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+function botIn(rows: readonly BotRow[], profileId: string, workspaceId: string): BotRow | null {
+  return (
+    rows.find((row) => row.profile_id === profileId && row.workspace_id === workspaceId) ?? null
+  );
+}
+
 export function BotMcpServers({
   bots,
   team,
@@ -126,10 +131,7 @@ export function BotMcpServers({
   renderOwn?: (live: BotMcpLive) => ReactNode;
 }): ReactElement | null {
   const id = useId();
-  const bot =
-    team.state === "ready"
-      ? team.bots.find((row) => row.profile_id === profileId && row.workspace_id === workspaceId)
-      : undefined;
+  const bot = team.state === "ready" ? botIn(team.bots, profileId, workspaceId) : null;
   const scope = `${profileId}:${workspaceId}:${bot?.bot_id}:${bot?.chat_session_id}`;
   const [owner, setOwner] = useState({ bots, inventoryApi, mcpServersApi, scope });
   const [read, setRead] = useState<Read>({ kind: "loading" });
@@ -181,9 +183,12 @@ export function BotMcpServers({
       reading.current = controller;
       setChecking(true);
       if (mcpServersApi && reconnect.length > 0) {
-        // A failed reconnect changes nothing: the read below reports what the chat now says.
-        await Promise.allSettled(reconnect.map((name) => mcpServersApi.reconnect(session, name)));
-        if (controller.signal.aborted) return;
+        // One at a time: the server refuses a third at once. A failed reconnect changes nothing,
+        // since the read below reports what the chat now says.
+        for (const name of reconnect) {
+          await mcpServersApi.reconnect(session, name).catch(() => {});
+          if (controller.signal.aborted) return;
+        }
       }
       try {
         const inventory = await inventoryApi.get(session, controller.signal);
@@ -208,7 +213,7 @@ export function BotMcpServers({
 
   if (!bot) {
     // Not back yet, or read fine with no Bot for this profile and workspace: nothing is drawn. The
-    // section is per Bot; Agents › Profiles shows a profile's servers. Only a failed read says so.
+    // section is per Bot. Only a failed read says so.
     if (team.state !== "error") return null;
     return (
       <section className="bot-mcp" aria-labelledby={`${id}-title`}>
@@ -236,9 +241,29 @@ export function BotMcpServers({
     folders.find((folder) => folder.workspace_id === workspaceId) ??
     folders.find((folder) => folder.kind === "vault");
 
+  /** Another window can give the Bot a new main chat, so the Bot is read again first. A new chat id
+   * is loaded by the effect above; the same one, or no answer, asks the chat already known. */
   function check(names: readonly string[]): void {
     if (sessionId === undefined || checking) return;
-    void load(sessionId, names);
+    const controller = new AbortController();
+    reading.current?.abort();
+    reading.current = controller;
+    setChecking(true);
+    bots.list(controller.signal).then(
+      (list) => {
+        if (controller.signal.aborted) return;
+        const row = botIn(list.bots, profileId, workspaceId);
+        if (row?.chat_session_id === sessionId) {
+          void load(sessionId, names);
+          return;
+        }
+        setChecking(false);
+        refresh();
+      },
+      () => {
+        if (!controller.signal.aborted) void load(sessionId, names);
+      },
+    );
   }
   const checkAgain = (): void =>
     check(
@@ -352,7 +377,7 @@ export function BotMcpServers({
   const groupId = `${id}-group`;
   const groupOffId = `${id}-group-off`;
   const needsSignIn = rows.some((row) => row.state === "needs-auth");
-  const live: BotMcpLive = { servers, checking, checkAgain };
+  const live: BotMcpLive = { servers, checking };
 
   function renderRow(row: BotMcpRow): ReactElement {
     const saving = pending?.name === row.name;

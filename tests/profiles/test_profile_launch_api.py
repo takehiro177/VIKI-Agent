@@ -46,7 +46,7 @@ from viki_agent.profiles.profile_capabilities import (
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.provider_catalogs import MAX_CATALOGS, ProviderCatalogService
 from viki_agent.profiles.service import ProfileError, ProfileService
-from viki_agent.server import create_app
+from viki_agent.server import PROFILE_WAY_ON, create_app
 from viki_agent.session import SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
@@ -740,7 +740,7 @@ def test_launch_refused_for_missing_workspace_root_names_settings_not_agents(
         errors = [event for event in actor.events_after(0) if event["type"] == "error"]
         assert errors[-1]["data"]["code"] == "bad_request"
         message = errors[-1]["data"]["message"]
-        assert "Settings" in message
+        assert "restart VIKI Agent" in message
         assert "Agents" not in message
         assert rig.drivers == []
 
@@ -865,10 +865,8 @@ def test_bound_send_refuses_before_any_driver_or_file(
                 "Start a new chat."
             )
         else:
-            assert message.endswith(
-                "Open the Bot's Bot settings, or Agents › Profiles for a profile chat, and "
-                "continue from there."
-            )
+            assert message.endswith(PROFILE_WAY_ON)
+            assert "Agents ›" not in message
     assert rig.drivers == []
     assert not (rig.data / "mcp").exists()
 
@@ -997,8 +995,7 @@ def test_a_plan_profile_not_confirmed_by_the_start_report_is_refused(
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == (
             "Profile launch refused (plan_mode_unconfirmed). Claude Code did not confirm this "
-            "profile's settings when it started, so nothing was sent. Edit the Bot in its Bot "
-            "settings, or the profile in Agents › Profiles, then start again."
+            f"profile's settings when it started, so nothing was sent. {PROFILE_WAY_ON}"
         )
     assert len(rig.drivers) == 1 and not rig.drivers[0].sent.is_set()
 
@@ -1078,7 +1075,6 @@ def test_a_reported_fixture_version_on_a_2x_binding_is_capability_changed(
         errors = [event for event in actor.events_after(0) if event["type"] == "error"]
         assert errors[-1]["data"]["code"] == "bad_request"
         assert errors[-1]["data"]["message"] == (
-            "Profile launch refused (capability_changed). Open the Bot's Bot settings, or "
-            "Agents › Profiles for a profile chat, and continue from there."
+            f"Profile launch refused (capability_changed). {PROFILE_WAY_ON}"
         )
     assert len(rig.drivers) == 1 and not rig.drivers[0].sent.is_set()

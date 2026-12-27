@@ -294,6 +294,12 @@ def _reaching_the_server(
     return calls
 
 
+def _after_main(windows: WindowManager) -> WindowManager:
+    """The manager `main()` built, to drive once `main()` is over and its wake signal closed."""
+    windows._signal = None
+    return windows
+
+
 def _fake_edge(monkeypatch: pytest.MonkeyPatch) -> tuple[list[FakeChild], dict[str, Any]]:
     """winproc.spawn as the WindowManager will call it: a fresh window per call, all kept in
     the returned list; `spawned` records the last call's arguments."""
@@ -309,6 +315,12 @@ def _fake_edge(monkeypatch: pytest.MonkeyPatch) -> tuple[list[FakeChild], dict[s
 
     monkeypatch.setattr(launcher.winproc, "spawn", fake_spawn)
     return children, spawned
+
+
+def _assert_port_is_free(port: int | None = None) -> None:
+    sock = launcher._listen(config.HOST, port or config.PORT)
+    assert sock is not None
+    sock.close()
 
 
 def _assert_lock_is_free() -> None:
@@ -675,7 +687,7 @@ def test_an_exception_from_create_app_is_logged_before_it_propagates(
     _assert_lock_is_free()
     # _serve owns the listening socket from the moment it checks the port, so every path out of
     # it has to give the port back — a failure here used to release nothing.
-    assert launcher._port_free(config.HOST, port) is True
+    _assert_port_is_free(port)
 
 
 def test_main_scrubs_the_process_environment_in_place(
@@ -1049,7 +1061,7 @@ def test_damaged_app_state_serves_the_recovery_shell_and_preserves_its_source(
     assert alerts == []  # the shell says it, not a modal
     assert original.decode() not in caplog.text
     _assert_lock_is_free()
-    assert launcher._port_free(config.HOST, config.PORT)
+    _assert_port_is_free()
 
 
 def test_the_recovery_diagnostics_document_names_the_refusal_capabilities_names(
@@ -1129,7 +1141,7 @@ def test_a_frontend_that_was_never_built_says_so_and_names_the_build_command(
     assert "npm" in alerts[0] and "run build" in alerts[0]
     assert "create_app" not in calls and FakeServer.instances == []
     _assert_lock_is_free()
-    assert launcher._port_free(config.HOST, config.PORT) is True
+    _assert_port_is_free()  # it was given back
 
     # A dist directory that exists but holds no index.html is a half-finished build, and
     # StaticFiles is happy to mount it and then serve 404s at the window forever.
@@ -1194,7 +1206,7 @@ def test_the_window_manager_opens_edge_on_the_token_url_and_kills_it_when_stoppe
     children, spawned = _fake_edge(monkeypatch)
 
     assert launcher.main([]) == 0
-    windows = calls["create_app"]["windows"]
+    windows = _after_main(calls["create_app"]["windows"])
     assert isinstance(windows, WindowManager)
     assert cfg.edge_profile.is_dir()
 
@@ -1250,7 +1262,7 @@ def test_the_last_window_closing_closes_sessions_with_a_grace_then_stops_the_ser
     monkeypatch.setattr(launcher, "SessionManager", RecordingManager)
 
     assert launcher.main([]) == 0
-    windows = calls["create_app"]["windows"]
+    windows = _after_main(calls["create_app"]["windows"])
     (uvi,) = FakeServer.instances
 
     async def close_the_window() -> None:
@@ -1277,7 +1289,7 @@ def test_last_window_closes_admission_before_server_exit(
         (cfg.data_dir / "app.sqlite3").write_bytes(b"not a database")
     children, _ = _fake_edge(monkeypatch)
     assert launcher.main([]) == 0
-    windows = calls["create_recovery_app" if recovery else "create_app"]["windows"]
+    windows = _after_main(calls["create_recovery_app" if recovery else "create_app"]["windows"])
     closing_at_exit: list[bool] = []
 
     def request_exit(server: FakeServer, value: bool) -> None:
@@ -1312,7 +1324,7 @@ def test_a_close_that_fails_still_stops_the_server(
 
     monkeypatch.setattr(launcher, "SessionManager", FailingManager)
     assert launcher.main([]) == 0
-    windows = calls["create_app"]["windows"]
+    windows = _after_main(calls["create_app"]["windows"])
     (uvi,) = FakeServer.instances
 
     async def close_the_window() -> None:
@@ -1364,7 +1376,7 @@ def test_a_window_reopened_during_the_grace_keeps_the_sessions_and_the_server(
     monkeypatch.setattr(launcher, "SessionManager", ReopeningManager)
 
     assert launcher.main([]) == 0
-    windows = calls["create_app"]["windows"]
+    windows = _after_main(calls["create_app"]["windows"])
     holder.append(windows)
     (uvi,) = FakeServer.instances
 
@@ -1378,127 +1390,6 @@ def test_a_window_reopened_during_the_grace_keeps_the_sessions_and_the_server(
 
     asyncio.run(close_then_reopen())
     assert closed == []
-    assert uvi.should_exit is False
-
-
-def test_a_task_keeps_the_app_after_the_last_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """While the manager retains a chat (a task still working), the last window closing
-    settles, closes only the other chats and holds for up to TASK_HOLD_S. Once nothing is
-    retained, every session closes and only then does the server stop."""
-    calls = _reaching_the_server(monkeypatch, _cfg(tmp_path))
-    children, _ = _fake_edge(monkeypatch)
-    order: list[str] = []
-    limits: list[float] = []
-    stopping: list[bool] = []  # should_exit as close_all began
-    retained = [True]
-
-    class TaskManager(launcher.SessionManager):
-        async def settle(self, grace_s: float, until: Callable[[], bool] | None = None) -> None:
-            order.append("settle")
-            await super().settle(grace_s, until)
-
-        def retaining(self) -> bool:
-            return retained[0]
-
-        async def close_unretained(self) -> None:
-            order.append("close_unretained")
-            await super().close_unretained()
-
-        async def hold(
-            self, limit_s: float, until: Callable[[], bool], *, poll_s: float = 1.0
-        ) -> None:
-            order.append("hold")
-            limits.append(limit_s)
-            await super().hold(limit_s, until, poll_s=0.01)  # the real loop, polled faster
-
-        async def close_all(self) -> None:
-            order.append("close_all")
-            stopping.append(FakeServer.instances[-1].should_exit)
-            await super().close_all()
-
-    monkeypatch.setattr(launcher, "SessionManager", TaskManager)
-
-    assert launcher.main([]) == 0
-    windows = calls["create_app"]["windows"]
-    (uvi,) = FakeServer.instances
-    held: list[object] = []
-
-    async def close_the_window_then_let_the_task_go() -> None:
-        await windows.start()
-        children[0].exited.set()
-        async with asyncio.timeout(5.0):
-            while "hold" not in order and not uvi.should_exit:
-                await asyncio.sleep(0.005)
-        await asyncio.sleep(0.05)  # several polls of the hold, the task still retained
-        held.extend([uvi.should_exit, list(order)])
-        retained[0] = False
-        async with asyncio.timeout(5.0):
-            while not uvi.should_exit:
-                await asyncio.sleep(0.005)
-        await windows.stop()
-
-    asyncio.run(close_the_window_then_let_the_task_go())
-    assert held == [False, ["settle", "close_unretained", "hold"]]
-    assert order == ["settle", "close_unretained", "hold", "close_all"]
-    assert stopping == [False] and uvi.should_exit is True
-    assert limits == [launcher.TASK_HOLD_S] and launcher.TASK_HOLD_S == 12 * 3600
-
-
-def test_a_window_back_during_the_hold_serves_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A second launch while a retained chat holds the app: the hold ends at once and the app
-    serves on, with no further close and the server still running."""
-    calls = _reaching_the_server(monkeypatch, _cfg(tmp_path))
-    children, _ = _fake_edge(monkeypatch)
-    order: list[str] = []
-
-    class TaskManager(launcher.SessionManager):
-        def retaining(self) -> bool:
-            return True  # the task is still working when the window comes back
-
-        async def close_unretained(self) -> None:
-            order.append("close_unretained")
-            await super().close_unretained()
-
-        async def hold(
-            self, limit_s: float, until: Callable[[], bool], *, poll_s: float = 1.0
-        ) -> None:
-            order.append("hold")
-            await super().hold(limit_s, until, poll_s=0.01)
-            order.append("held")
-
-        async def close_all(self) -> None:
-            order.append("close_all")
-
-    monkeypatch.setattr(launcher, "SessionManager", TaskManager)
-
-    assert launcher.main([]) == 0
-    windows = calls["create_app"]["windows"]
-    (uvi,) = FakeServer.instances
-    reopened: list[bool] = []
-
-    async def close_then_reopen_during_the_hold() -> None:
-        await windows.start()
-        children[0].exited.set()
-        async with asyncio.timeout(5.0):
-            while "hold" not in order and "close_all" not in order:
-                await asyncio.sleep(0.005)
-        await asyncio.sleep(0.05)  # the hold is polling
-        reopened.append(await windows.open())  # a second launch, during the hold
-        async with asyncio.timeout(5.0):
-            while "held" not in order and "close_all" not in order:
-                await asyncio.sleep(0.005)
-        for _ in range(20):
-            await asyncio.sleep(0)
-        reopened.append(windows.count == 1)
-        await windows.stop()
-
-    asyncio.run(close_then_reopen_during_the_hold())
-    assert reopened == [True, True]
-    assert order == ["close_unretained", "hold", "held"]
     assert uvi.should_exit is False
 
 
@@ -1657,7 +1548,7 @@ def test_the_launcher_binds_the_port_itself_and_hands_the_socket_to_uvicorn(
     assert uvi.bound == [(config.HOST, config.PORT)]  # uvicorn served the socket _serve bound
     assert calls["create_app"]  # which happened before any of this was built
     assert uvi.sockets is not None and uvi.sockets[0].fileno() == -1
-    assert launcher._port_free(config.HOST, config.PORT) is True
+    _assert_port_is_free()
 
 
 def test_listen_holds_the_port_until_it_is_closed() -> None:
@@ -1676,15 +1567,6 @@ def test_listen_holds_the_port_until_it_is_closed() -> None:
     again = launcher._listen(config.HOST, port)
     assert again is not None
     again.close()
-
-
-def test_port_free_sees_a_listener_and_the_port_again_once_it_is_gone() -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind((config.HOST, 0))
-        listener.listen()
-        port = listener.getsockname()[1]
-        assert launcher._port_free(config.HOST, port) is False
-    assert launcher._port_free(config.HOST, port) is True
 
 
 def test_the_lock_is_released_even_when_the_server_crashes(
@@ -2056,3 +1938,30 @@ def test_build_services_hands_one_deny_list_to_the_exports_and_the_app(tmp_path:
     exports = next(s for s in services.data if isinstance(s, launcher.ExportService))
     assert exports._denied_roots is services.denied_roots  # pyright: ignore[reportPrivateUsage]
     assert exports._destination_guard is spaces.registration_lock
+
+
+def test_a_launch_waits_for_another_that_asks_the_running_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(launcher, "WAKE_WAIT_S", 30.0)
+    _acknowledge_wakes(monkeypatch)
+    signal = winproc.Signal.create(launcher.OPEN_EVENT)
+    asking = winproc.single_instance(launcher.WAKE_MUTEX)
+    assert asking is not None
+    release = threading.Timer(0.05, asking.release)
+    release.start()
+    try:
+        assert launcher._wake_running_instance() is True
+    finally:
+        release.join()
+        signal.close()
+
+
+def test_an_unexpected_error_at_the_start_shows_one_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alerts: list[str]
+) -> None:
+    _stop_before_serving(monkeypatch, _cfg(tmp_path))
+    monkeypatch.setattr(launcher, "_serve", Mock(side_effect=OSError("synthetic")))
+    with pytest.raises(OSError, match="synthetic"):
+        launcher.main([])
+    assert len(alerts) == 1 and "stopped because of an error" in alerts[0]

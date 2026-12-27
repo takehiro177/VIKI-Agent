@@ -13,9 +13,9 @@
  *
  * `saved` is adopted at mount, the same moment it is clamped ("on load"), and again whenever it
  * later changes, including a settings update from another window. A missing or
- * malformed value starts from (20, 176), the same default the backend falls back to; a later
- * change that is missing or malformed instead keeps the current position (there is no "on load"
- * fallback to revert to once something real is already showing).
+ * malformed value starts from (20, 176); a later change that is missing or malformed instead
+ * keeps the current position (there is no "on load" fallback to revert to once something real is
+ * already showing).
  *
  * A later `saved` change is adopted (parsed, then clamped) unless: a drag or pointer press is
  * in progress, so an external change never yanks the launcher out from under a held pointer; the
@@ -168,6 +168,8 @@ export function useLauncherPosition({
   writableRef.current = writable;
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
 
   const dragRef = useRef<Drag | null>(null);
   const endedDragRef = useRef(false);
@@ -193,7 +195,10 @@ export function useLauncherPosition({
       saveTimer.current = null;
       if (!writableRef.current) return;
       const value = `${next.right},${next.bottom}`;
-      pendingSaves.current = [...pendingSaves.current, value].slice(-8);
+      // A save that changes nothing never comes back as an echo.
+      if (value !== savedRef.current || pendingSaves.current.length > 0) {
+        pendingSaves.current = [...pendingSaves.current, value].slice(-8);
+      }
       onSaveRef.current(value);
     }, SAVE_DEBOUNCE_MS);
   }
@@ -225,6 +230,7 @@ export function useLauncherPosition({
       return;
     }
     if (dragRef.current) return;
+    pendingSaves.current = [];
     setPosition(parsed);
   }, [saved]);
 

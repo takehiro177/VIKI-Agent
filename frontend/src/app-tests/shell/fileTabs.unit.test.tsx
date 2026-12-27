@@ -247,6 +247,7 @@ const stripIds = (root: ParentNode = document) =>
     tab.id.slice("session-tab-".length),
   );
 const tabOf = (id: string) => document.getElementById(`session-tab-${id}`) as HTMLElement;
+const chatRow = () => document.querySelector(`.sess[data-session-id="${CHAT}"]`) as HTMLElement;
 const isPreview = (id: string) =>
   tabOf(id).closest(".session-tab")?.hasAttribute("data-preview") ?? false;
 const fileOfTab = (id: string) => document.querySelector(`#session-tab-${id} .session-tab-label`);
@@ -649,16 +650,19 @@ test("a file tab dragged onto another pane's middle moves into that pane's strip
   expect(fileTexts(pane(1))).toContain("first line");
 });
 
-test("with no tab to make room, the file opens in the middle preview", async () => {
-  // 63 pinned file tabs and the chat: 64 tabs, none of which may close for another.
+/** 63 pinned file tabs and the chat: 64 tabs, none of which may close for another. */
+function noRoom(): PaneLayout {
   let stored = chatAlone();
   for (let n = 1; n <= 63; n++) {
     const next = openFileTab(stored, { workspaceId: W, ref: `src/f${n}.ts` }, "keep");
     if (!next) throw new Error("no room");
     stored = pinTab(next, `f${n}`, true);
   }
-  stored = openTab(stored, CHAT);
-  await mount({ stored });
+  return openTab(stored, CHAT);
+}
+
+test("with no tab to make room, the file opens in the middle preview", async () => {
+  await mount({ stored: noRoom() });
   await openFilesTab();
   const before = window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
@@ -666,6 +670,47 @@ test("with no tab to make room, the file opens in the middle preview", async () 
 
   expect(centerPane()?.textContent).toContain("first line");
   expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(before);
+});
+
+test.each([
+  ["the selected chat's own row", async () => click(chatRow())],
+  [
+    "an Outline row",
+    async () => {
+      await click(
+        within(screen.getByRole("tablist", { name: "Right sidebar" })).getByRole("tab", {
+          name: "Home",
+        }),
+      );
+      await click(document.querySelector(".chat-home-outline-row") as Element);
+    },
+  ],
+])("with the middle preview in front, %s shows the chat again", async (_what, press) => {
+  const { viki } = await mount({ stored: noRoom() });
+  await act(async () => {
+    viki.store.update(CHAT, (view) => ({
+      ...view,
+      turns: [
+        {
+          id: "t1",
+          user: { text: "Read both files", command: "", at: "2026-12-07T09:00:00Z" },
+          blocks: [],
+          status: "success",
+          usage: null,
+          durationMs: 0,
+          history: false,
+        },
+      ],
+    }));
+  });
+  await openFilesTab();
+  await doubleClick(treeFile("a.ts"));
+  expect(centerPane()).toBeTruthy();
+
+  await press();
+
+  expect(centerPane()).toBeNull();
+  expect(conversation().hidden).toBe(false);
 });
 
 const SAVED_ARCHIVE = {
@@ -692,13 +737,31 @@ function archiveProps(): Partial<AppProps> {
   return { archives, assets, conversationSearch };
 }
 
-test("with a saved copy open, no panes are drawn and an Explorer file opens in the middle preview", async () => {
-  await mount({ stored: chatAlone(), app: archiveProps() });
-  await openFilesTab();
+async function openSavedCopy(): Promise<void> {
   const saved = document.querySelector<HTMLButtonElement>(".archive-tools li button");
   if (!saved) throw new Error("no saved-copy row");
   await click(saved);
   await waitFor(() => expect(screen.getByRole("button", { name: "Back to chat" })).toBeTruthy());
+}
+
+test("a file's tab chosen while a saved copy is open shows the file", async () => {
+  const stored = openTab(
+    must(openFileTab(chatAlone(), { workspaceId: W, ref: "a.ts" }, "keep")),
+    CHAT,
+  );
+  await mount({ stored, app: archiveProps() });
+  await openSavedCopy();
+
+  await click(tabOf("f1"));
+
+  expect(screen.queryByRole("button", { name: "Back to chat" })).toBeNull();
+  expect(fileTexts(document)).toContain("first line");
+});
+
+test("with a saved copy open, no panes are drawn and an Explorer file opens in the middle preview", async () => {
+  await mount({ stored: chatAlone(), app: archiveProps() });
+  await openFilesTab();
+  await openSavedCopy();
   const before = window.sessionStorage.getItem(PANES_STORAGE_KEY);
 
   await doubleClick(treeFile("a.ts"));
@@ -706,3 +769,28 @@ test("with a saved copy open, no panes are drawn and an Explorer file opens in t
   expect(centerPane()?.textContent).toContain("first line");
   expect(window.sessionStorage.getItem(PANES_STORAGE_KEY)).toBe(before);
 });
+
+test.each([
+  ["in the middle", 600, 400],
+  ["at the right edge", 1190, 400],
+])(
+  "a chat dropped %s of the landing leaves its typed text in reach, once",
+  async (_where, x, y) => {
+    await mount({ stored: chatAlone() });
+    await click(document.querySelector(".session-tab-close") as Element);
+    expect(stripIds()).toEqual([]);
+    const boxes = () => screen.queryAllByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    const holding = () => boxes().filter((box) => box.value === "half written message");
+    fireEvent.change(boxes()[0] as HTMLElement, { target: { value: "half written message" } });
+    await settled();
+    const target = document.querySelector<HTMLElement>("[data-pane]") ?? conversation();
+    stubRect(target, 1200, 800);
+    await dropTab(target, CHAT, x, y);
+    expect(stripIds()).toContain(CHAT);
+    const drafts = screen.queryAllByRole("tab", { name: /^Draft/ });
+    // Either still on screen in its own pane, or behind one tab.
+    expect(holding().length + drafts.length).toBe(1);
+    if (drafts[0]) await click(drafts[0]);
+    expect(holding()).toHaveLength(1);
+  },
+);

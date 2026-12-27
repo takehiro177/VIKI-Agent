@@ -50,6 +50,7 @@ const EMPTY_LISTING: CaptureListing = {
   projects: [],
   partial: false,
   omitted: 0,
+  omitted_projects: 0,
   run: null,
 };
 

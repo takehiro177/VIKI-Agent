@@ -24,17 +24,17 @@ To hear replies during a hands-free conversation, choose a voice in **Settings**
 
 Once installed, pick a **Natural voice** for each language, and select **Preview** to hear it first.
 
-An **AI voice** label appears in the hands-free strip during playback.
+While hands-free is on, its strip carries an **AI voice** label.
 
 ## Hands-free conversation
 
-Select the round **Hands-free** button, shown in an empty message box, to start one. Its tip reads **Start voice conversation**. Press `Esc` anytime to end the conversation. It also works in VIKI's chat, in its panel, where `Alt`+`T` starts or ends it; one voice conversation runs at a time.
+Select the round **Hands-free** button, shown in an empty message box, to start one. Its tip starts with **Start voice conversation**. Press `Esc` anytime to end the conversation. It also works in VIKI's chat, in its panel, where `Alt`+`T` starts or ends it; one voice conversation runs at a time.
 
-Hands-free starts once dictation is ready and a system voice for your dictation language is installed; with the dictation language set to Auto, any installed voice will do. Each reply is read by a system voice in that reply's own language, so a reply in a language with no installed voice is not read aloud.
+Hands-free starts once dictation is ready and a system voice for your dictation language is installed; with the dictation language set to Auto, any installed voice will do. A natural or Voicebox voice that is ready needs no system voice. With **System voices**, each reply is read by a voice in that reply's own language, so a reply in a language with no installed voice is not read aloud.
 
 Once you stop talking, the strip says **Transcribing** until your words are text, and nothing you say meanwhile is taken in. If it heard only noise, it listens again.
 
-Open its **Voice options** chevron to switch voices. Turn on **Speak while VIKI writes** so VIKI starts speaking before it finishes a reply.
+Open its **Voice options** chevron to switch voices. With a natural or Voicebox voice, turn on **Speak while VIKI writes** so VIKI starts speaking before it finishes a reply.
 
 ## Good to know
 

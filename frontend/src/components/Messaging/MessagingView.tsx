@@ -12,7 +12,7 @@ import {
   type MessagingState,
   type MessagingStopReason,
 } from "../../clients/messaging/messagingApi";
-import { visibleInterval } from "../../state/visibility";
+import { visibleInterval, visibleTimeout } from "../../state/visibility";
 import { Loading, Spinner } from "../Loading/Loading";
 import { MessagingConfigForm } from "./MessagingConfigForm";
 import "./MessagingView.css";
@@ -164,7 +164,8 @@ interface Entry {
   cooldownUntil: number;
 }
 type Entries = Record<MessagingProvider, Entry>;
-type ConfigState = "reading" | "ready" | "failed";
+/** `busy`: another writer held the store for a provider's settings, so they are read again. */
+type ConfigState = "reading" | "ready" | "busy" | "failed";
 const EMPTY: Entry = { status: null, busy: null, reading: true, error: null, cooldownUntil: 0 };
 
 /** One value per provider, keyed off `MESSAGING_PROVIDERS` rather than three literal properties
@@ -177,6 +178,18 @@ function perProvider<T>(value: T): Record<MessagingProvider, T> {
 }
 
 const INITIAL: Entries = perProvider(EMPTY);
+
+/** How long a provider asks to wait before the next connection: Discord can ask for a day. */
+function waitText(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  const [count, unit] =
+    seconds < 120
+      ? [seconds, "second"]
+      : seconds < 7200
+        ? [Math.ceil(seconds / 60), "minute"]
+        : [Math.ceil(seconds / 3600), "hour"];
+  return `Wait up to ${count} ${unit}${count === 1 ? "" : "s"} before connecting again.`;
+}
 
 function focusHeading(element: HTMLHeadingElement | null) {
   element?.focus();
@@ -194,19 +207,28 @@ function sameProviderConfig(a: MessagingProviderConfig, b: MessagingProviderConf
 /** Keeps each provider's previous object when a re-read changed nothing for it, so passing
  * `configs[provider]` down does not look like a new config to a form the user is mid-typing in.
  * The provider that did change (including one whose values an in-flight
- * read raced past) gets the fresh object. */
+ * read raced past) gets the fresh object. A provider the store was too busy to read keeps what it
+ * showed. */
 function mergeConfigs(previous: MessagingConfig | null, next: MessagingConfig): MessagingConfig {
   if (!previous) return next;
   const merged = { ...next };
   for (const provider of MESSAGING_PROVIDERS)
-    if (sameProviderConfig(previous[provider], next[provider]))
+    if (next[provider].source === "busy" || sameProviderConfig(previous[provider], next[provider]))
       merged[provider] = previous[provider];
   return merged;
+}
+/** True when no answer came, so the server may have done it. */
+function unheard(error: unknown): boolean {
+  return (
+    !(error instanceof MessagingApiError) || (error.status === 0 && error.code !== "invalid_input")
+  );
 }
 /** Enable/Disable keep their own messages (restart_required, generic connect/stop); Save and
  * Remove get their own copy. */
 function actionErrorMessage(provider: MessagingProvider, action: Action, error: unknown): string {
   const name = PROVIDERS[provider].name;
+  if ((action === "save" || action === "remove") && unheard(error))
+    return `Couldn't confirm that the ${name} settings were ${action}d. Refresh status or try again.`;
   if (action === "save") {
     const code = error instanceof MessagingApiError ? error.code : null;
     const hint = code ? PROVIDERS[provider].saveHints[code] : undefined;
@@ -267,7 +289,11 @@ export function MessagingView({
       const answer = await api.config(controller.signal);
       if (controller.signal.aborted) return;
       setConfigs((current) => mergeConfigs(current, answer));
-      setConfigState("ready");
+      setConfigState(
+        MESSAGING_PROVIDERS.some((provider) => answer[provider].source === "busy")
+          ? "busy"
+          : "ready",
+      );
     } catch {
       if (!controller.signal.aborted) setConfigState("failed");
     } finally {
@@ -428,6 +454,11 @@ export function MessagingView({
     return visibleInterval(() => void poll(), STATUS_POLL_MS);
   }, [watching, poll]);
 
+  useEffect(() => {
+    if (configState !== "busy") return;
+    return visibleTimeout(() => void loadConfig(), STATUS_POLL_MS);
+  }, [configState, loadConfig]);
+
   const run = async (
     provider: MessagingProvider,
     action: Action,
@@ -484,7 +515,8 @@ export function MessagingView({
         }
       }
     } catch (error) {
-      if (!controller.signal.aborted && generations.current[provider] === version)
+      if (!controller.signal.aborted && generations.current[provider] === version) {
+        if ((action === "save" || action === "remove") && unheard(error)) void loadConfig();
         setEntries((current) => {
           if (controller.signal.aborted || generations.current[provider] !== version)
             return current;
@@ -513,6 +545,7 @@ export function MessagingView({
             [provider]: { ...current[provider], status, busy: null, error: message, cooldownUntil },
           };
         });
+      }
     } finally {
       requests.current.delete(controller);
       if (pending.current[provider]?.controller === controller) pending.current[provider] = null;
@@ -575,7 +608,8 @@ export function MessagingView({
         // Re-reads (Refresh status, another provider's save) keep showing the last config this
         // card had rather than dropping to null, so they never wipe what the user is mid-typing
         // here; `configState` below only governs the status note.
-        const formConfig = configs ? configs[provider] : null;
+        const storeBusy = configs?.[provider].source === "busy";
+        const formConfig = configs && !storeBusy ? configs[provider] : null;
 
         const refused =
           entry.busy === action ||
@@ -700,12 +734,11 @@ export function MessagingView({
             ) : null}
             {cooled ? (
               <p id={cooldownId} className="messaging-cooldown" role="status">
-                Wait up to {Math.ceil((entry.cooldownUntil - Date.now()) / 1000)} seconds before
-                connecting again.
+                {waitText(entry.cooldownUntil - Date.now())}
               </p>
             ) : null}
             <div id={bodyId} className="messaging-bot-body" hidden={!open[provider]}>
-              {configs ? (
+              {configs && !storeBusy ? (
                 <span className="chip messaging-source">
                   {configs[provider].source === "saved"
                     ? "Saved settings"
@@ -728,6 +761,10 @@ export function MessagingView({
                 <p className="messaging-config-status" role="status">
                   Settings are unavailable. Refresh status to try again.
                 </p>
+              ) : storeBusy ? (
+                <Loading className="messaging-config-status">
+                  VIKI Agent's data is busy right now. Reading these settings again…
+                </Loading>
               ) : null}
               <MessagingConfigForm
                 provider={provider}

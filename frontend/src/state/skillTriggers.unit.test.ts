@@ -193,6 +193,13 @@ test("repeated_request: 2 similar others (one exactly at the 0.6 threshold) trig
   } satisfies SkillHint);
 });
 
+test("repeated_request: a chat a routine started neither counts nor gets the hint", () => {
+  const turns = [userTurn("u0", PIVOT)];
+  const run = (id: string): SessionRow => ({ ...row(id, PIVOT), automatic: true });
+  expect(skillHint(view(turns), [row("this", PIVOT), row("o1", PIVOT), run("o2")])).toBeNull();
+  expect(skillHint(view(turns), [run("this"), row("o1", PIVOT), row("o2", PIVOT)])).toBeNull();
+});
+
 test("repeated_request: only 1 similar other does not trigger", () => {
   const turns = [userTurn("u0", PIVOT)];
   const sessions: SessionRow[] = [
@@ -252,6 +259,18 @@ test("repeated_request: CJK bigram similarity matches a repeated Japanese first 
   const turns = [userTurn("u0", pivotJa)];
   const sessions: SessionRow[] = [row("this", pivotJa), row("o1", similarJa), row("o2", similarJa)];
   expect(skillHint(view(turns), sessions)?.trigger).toBe("repeated_request");
+});
+
+test("repeated_request: Japanese words with a long mark are told apart", () => {
+  const add = "\u3092\u8ffd\u52a0\u3057\u3066"; // "add ..."
+  const user = `\u30e6\u30fc\u30b6\u30fc${add}`;
+  const server = `\u30b5\u30fc\u30d0\u30fc${add}`;
+  const maker = `\u30e1\u30fc\u30ab\u30fc${add}`;
+  const turns = [userTurn("u0", user)];
+  const hint = (first: string, second: string) =>
+    skillHint(view(turns), [row("this", user), row("o1", first), row("o2", second)])?.trigger;
+  expect(hint(user, user)).toBe("repeated_request");
+  expect(hint(server, maker)).toBeUndefined();
 });
 
 test("repeated_request: sessions are this chat first, then the matches newest first, at most 10 ids", () => {

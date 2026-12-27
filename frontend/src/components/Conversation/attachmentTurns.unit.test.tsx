@@ -212,6 +212,29 @@ test("a mismatched relink keeps the expired state and names the mismatch; no rel
   expect(screen.queryByRole("button", { name: "Choose the same file to restore" })).toBeNull();
 });
 
+test("a relink with no answer reads the image again", async () => {
+  const read = vi.fn().mockRejectedValue(new AssetsApiError(410, "expired"));
+  const api: AssetsApi = {
+    upload: vi.fn(),
+    read,
+    relink: vi.fn().mockRejectedValue(new AssetsApiError(0, "network_error")),
+  };
+  const { container } = render(
+    <MediaContext.Provider value={api}>
+      <UserTurn user={user} nowMs={0} />
+    </MediaContext.Provider>,
+  );
+  expect(await screen.findByText("Attachment no longer stored locally")).toBeTruthy();
+  const reads = read.mock.calls.length;
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  const file = new File([new Uint8Array([1])], "screen.png", { type: "image/png" });
+  await act(async () => {
+    fireEvent.change(input, { target: { files: [file] } });
+  });
+  expect(read).toHaveBeenCalledTimes(reads + 1);
+  expect(screen.queryByText("The image could not be restored.")).toBeNull();
+});
+
 test("a relink rejected with 404 shows the generic restore failure, announced with role status", async () => {
   const relink = vi.fn().mockRejectedValue(new AssetsApiError(404, "not_found"));
   const api: AssetsApi = {

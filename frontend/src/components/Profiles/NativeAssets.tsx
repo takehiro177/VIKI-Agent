@@ -19,6 +19,7 @@ import {
 import { t } from "../../i18n/t";
 import { Loading } from "../Loading/Loading";
 import { profileFromAgent } from "./nativeProfile";
+import { profileFullKey } from "./profileCopy";
 import "./CapabilityContext.css";
 
 export interface NativeAssetsProps {
@@ -96,13 +97,13 @@ function createKey(asset: NativeAssetView): string {
 
 function createErrorMessage(error: unknown): string {
   const code = error instanceof ProfileApiError ? error.code : "unavailable";
+  const full = profileFullKey(code);
+  if (full) return t(full);
   switch (code) {
     case "conflict":
       return "A profile with this id already exists.";
     case "command_conflict":
       return "This retry no longer matches the original request.";
-    case "capacity":
-      return "The profile limit has been reached.";
     case "unauthorized":
       return "Authentication is required.";
     case "forbidden_origin":
@@ -168,6 +169,13 @@ export function NativeAssets({
     new Map<string, { profileId: string; commandId: string; document: ProfileDocumentV1 }>(),
   );
   const [createState, setCreateState] = useState<Record<string, CreateState>>({});
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
 
   async function handleCreate(asset: NativeAssetView): Promise<void> {
     const key = createKey(asset);
@@ -188,7 +196,8 @@ export function NativeAssets({
         delete next[key];
         return next;
       });
-      onCreated(receipt.profile_id);
+      // The answer to a view the user has left must not take them away from where they are.
+      if (live.current) onCreated(receipt.profile_id);
     } catch (error) {
       setCreateState((state) => ({
         ...state,

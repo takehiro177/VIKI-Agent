@@ -138,7 +138,7 @@ function isFileTab(tab: string): boolean {
 
 /** The smallest unused `f1..f64` file tab id (MAX_TABS keeps this in range: files share the
  * same 64-tab budget as chats). */
-function freeFileId(files: Readonly<Record<string, unknown>>): string {
+export function freeFileId(files: Readonly<Record<string, unknown>>): string {
   for (let n = 1; n <= MAX_TABS; n += 1) {
     const id = `f${n}`;
     if (!(id in files)) return id;
@@ -509,14 +509,14 @@ export function normalize(l: PaneLayout): PaneLayout {
   return finish(l, l);
 }
 
-/** Over `limit`, drop the first tab in tree order that is neither pinned nor any group's
- * active tab. */
+/** Over `limit`, drop the first tab in tree order that is neither pinned, nor any group's active
+ * tab, nor a draft: a draft's tab is the only way back to its unsent text. */
 function evictOverCap(l: PaneLayout, limit = MAX_TABS): PaneLayout {
   const all = groups(l).flatMap((g) => g.tabs);
   if (all.length <= limit) return l;
   const pinned = new Set(l.pinned);
   const active = new Set(groups(l).flatMap((g) => (g.active !== null ? [g.active] : [])));
-  const evict = all.find((t) => !pinned.has(t) && !active.has(t));
+  const evict = all.find((t) => !pinned.has(t) && !active.has(t) && !l.drafts?.[t]);
   return evict === undefined ? l : { ...l, root: dropTab(l.root, evict) };
 }
 
@@ -672,8 +672,8 @@ function splitOffFile(
   return finish(l, { ...next, root, focused: freshId, files: { ...next.files, [fileId]: file } });
 }
 
-/** Opens `file`: reuses the most recently focused file group (activating a matching tab there,
- * or adding one), else splits a fresh file group off `focusedChat` — right, then bottom,
+/** Opens `file`: reuses the focused file group, else the first one (activating a matching tab
+ * there, or adding one), else splits a fresh file group off `focusedChat` — right, then bottom,
  * whichever `room` allows — else null when neither fits or both would exceed MAX_PANES. Null
  * too when no tab can make room within MAX_TABS or `file` fails paneFormat's own bounds. */
 export function openFile(

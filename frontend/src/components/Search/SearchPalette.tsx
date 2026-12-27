@@ -17,11 +17,10 @@
  *   newest request and the input's current text still matches it — so a slow answer the user
  *   has typed past is dropped even if the same text has come back on screen since. The input
  *   carries `maxLength={256}`, the query cap the server refuses with 400.
- * - The server answers with an observation, not a bare list: a `superseded` result
- *   never scanned and is never painted; a typed `error` and a rejected request both clear the
- *   previous query's hits (so a stale row can't be walked with the arrows or opened with
- *   Enter) and show "search failed"; a `partial` result says how many sessions were searched
- *   rather than letting a budget read as "no matches". Every note's wording is in
+ * - The server answers with an observation, not a bare list: a typed `error` and a rejected
+ *   request both clear the previous query's hits (so a stale row can't be walked with the arrows
+ *   or opened with Enter) and show "search failed"; a `partial` result says how many sessions
+ *   were searched rather than letting a budget read as "no matches". Every note's wording is in
  *   state/catalog.ts, which also mirrors catalog.py's short-query floor: a refusal and a
  *   genuine zero-result search are the same empty `hits` on the wire.
  * - Each hit is a `.hit` button (`data-session-id`): the title (`.hit-title.jp`), a `.chip.dim`
@@ -253,7 +252,10 @@ export function SearchPalette({
     selectedTitle !== undefined ? `Result ${activeIndex + 1} of ${total}: ${selectedTitle}` : "";
   const status = [
     shownNote,
-    selection || (total > 0 ? `${total} results. Use Up and Down to select, Enter to open.` : ""),
+    selection ||
+      (total > 0
+        ? `${total} ${total === 1 ? "result" : "results"}. Use Up and Down to select, Enter to open.`
+        : ""),
   ]
     .filter(Boolean)
     .join(". ");
@@ -279,18 +281,9 @@ export function SearchPalette({
       (body) => {
         const result = observeSearch(body);
         if (!isCurrentRequest(q, id)) return;
-        // The server echoes the id it answered, and "" when it attributed the request to none
+        // The server echoes the id it answered, and "" when it attributed the request to none.
         // An answer stamped with another request's id is not this one's.
         if (result.request_id !== "" && result.request_id !== id) return;
-        // A superseded query never scanned. Painting its empty hits would wipe the list the
-        // user is still waiting on and read as "no matches" for a search nobody ran — but the
-        // pending claim has to go with it. This answer is the only one that will ever come
-        // (another window's longer query took the gate, or the two GETs landed out of order),
-        // so leaving "searching…" up would assert a request that no longer exists.
-        if (result.state === "superseded") {
-          setNote(null);
-          return;
-        }
         // A typed error has nothing to show, and the previous query's rows must not survive
         // it: otherwise they stay mounted under a note that answers a different query,
         // walkable with the arrows and openable with Enter.

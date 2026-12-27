@@ -371,3 +371,14 @@ test("the replay flag reaches the sink with each write, frame by frame", () => {
 
   expect(replays).toEqual([true, true, false]);
 });
+
+test("claim sends this window's size again only when the pty has another one", () => {
+  const { socket, streams } = setup();
+  streams.attach("t1", makeSink().sink, { cols: 180, rows: 40 });
+  streams.claim("t1", 180, 40);
+  streams.claim("t1", 90, 24);
+  streams.claim("unknown", 90, 24);
+  expect(socket.sent.filter((m) => m.type === "terminal.resize")).toEqual([
+    { type: "terminal.resize", terminal_id: "t1", cols: 180, rows: 40 },
+  ]);
+});

@@ -174,53 +174,26 @@ test("speech tells the caller's abort from its own timeout", async () => {
   await timingOut;
 });
 
-test("voiceboxProblem gives an English note per code, and a default for the rest", () => {
-  expect(voiceboxProblem("voicebox_unreachable", "http://127.0.0.1:17493")).toBe(
-    "Voicebox isn't answering at http://127.0.0.1:17493. Start the Voicebox app, then try again.",
-  );
-  expect(voiceboxProblem("voicebox_off", "http://127.0.0.1:17493")).toBe(
-    "Choose a Voicebox voice in Settings › Chat.",
-  );
-  expect(voiceboxProblem("unavailable", "http://127.0.0.1:17493")).toBe(
-    "Voicebox couldn't make the speech.",
-  );
-});
-
-test("voiceboxProblem gives every engine the pack install/repair codes", () => {
-  for (const engine of ["voicebox", "pack"] as const) {
-    expect(voiceboxProblem("voicebox_pack_missing", "u", engine)).toBe(
-      "Natural voices aren't installed yet. Install them in Settings › Chat.",
-    );
-    expect(voiceboxProblem("voicebox_pack_failed", "u", engine)).toBe(
-      "Natural voices stopped working. Repair them in Settings › Chat.",
-    );
-  }
-});
-
-test("voiceboxProblem re-words the shared codes for engine pack", () => {
-  expect(voiceboxProblem("voicebox_unreachable", "u", "pack")).toBe(
+test("voiceboxProblem words each code, and has words for the rest", () => {
+  expect(voiceboxProblem("voicebox_unreachable")).toBe(
     "The natural voice didn't answer in time. Try again in a moment.",
   );
-  expect(voiceboxProblem("voicebox_timeout", "u", "pack")).toBe(
+  expect(voiceboxProblem("voicebox_timeout")).toBe(
     "The natural voice didn't answer in time. Try again in a moment.",
   );
-  expect(voiceboxProblem("voicebox_busy", "u", "pack")).toBe(
+  expect(voiceboxProblem("voicebox_busy")).toBe(
     "The natural voice is busy with another reading. Try again in a moment.",
   );
-  expect(voiceboxProblem("voicebox_refused", "u", "pack")).toBe(
-    "The natural voice couldn't read this reply.",
-  );
-  expect(voiceboxProblem("voicebox_invalid", "u", "pack")).toBe(
-    "The natural voice couldn't read this reply.",
-  );
-  expect(voiceboxProblem("voicebox_profile_missing", "u", "pack")).toBe(
+  expect(voiceboxProblem("voicebox_refused")).toBe("The natural voice couldn't read this reply.");
+  expect(voiceboxProblem("voicebox_invalid")).toBe("The natural voice couldn't read this reply.");
+  expect(voiceboxProblem("voicebox_profile_missing")).toBe(
     "Natural voices don't speak this language.",
   );
-  expect(voiceboxProblem("voicebox_model_missing", "u", "pack")).toBe(
+  expect(voiceboxProblem("voicebox_model_missing")).toBe(
     "The natural voice model is missing. Repair natural voices in Settings › Chat.",
   );
-  // A code pack has no wording for falls through to the shared, voicebox-worded table.
-  expect(voiceboxProblem("voicebox_off", "u", "pack")).toBe(
-    "Choose a Voicebox voice in Settings › Chat.",
-  );
+  expect(voiceboxProblem("voicebox_off")).toBe("Choose a voice in Settings › Chat.");
+  expect(voiceboxProblem("voicebox_pack_missing")).toMatch(/Install them/);
+  expect(voiceboxProblem("voicebox_pack_failed")).toMatch(/Repair them/);
+  expect(voiceboxProblem("unavailable")).toBe("The natural voice couldn't make the speech.");
 });

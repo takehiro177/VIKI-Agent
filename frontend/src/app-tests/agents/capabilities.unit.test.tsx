@@ -10,7 +10,6 @@ import {
   type ProfileDefinition,
 } from "../../clients/profiles/profileApi";
 import { Shell } from "../../components/Shell/Shell";
-import { TopBar } from "../../components/TopBar/TopBar";
 import { fakeDurable } from "../../testDurable";
 import {
   FAKE_WORKSPACE_ID,
@@ -200,25 +199,4 @@ test("optional view sidebar uses docked resize controls or the same narrow drawe
   expect(screen.getByRole("dialog", { name: "Sessions and agents" })).toBeTruthy();
   expect(screen.queryByRole("separator")).toBeNull();
   expect(container.querySelector('[data-region="conversation"]')).toBeNull();
-});
-
-test("optional TopBar hub stays in the keyboard tab order without changing absent-client tabs", () => {
-  const onCapabilities = vi.fn();
-  const { rerender } = render(
-    <TopBar
-      onChat={vi.fn()}
-      onCapabilities={onCapabilities}
-      onNewSession={vi.fn()}
-      view="capabilities"
-    />,
-  );
-  const hub = screen.getByRole("tab", { name: "Capabilities" });
-  expect(hub.tabIndex).toBe(0);
-  hub.focus();
-  fireEvent.keyDown(hub, { key: "ArrowLeft" });
-  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Chat" }));
-  fireEvent.click(hub);
-  expect(onCapabilities).toHaveBeenCalledOnce();
-  rerender(<TopBar onNewSession={vi.fn()} />);
-  expect(screen.queryByRole("tab", { name: "Capabilities" })).toBeNull();
 });

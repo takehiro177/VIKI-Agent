@@ -14,7 +14,9 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { isMac } from "../../platform";
+import { MAX_COLS, MAX_ROWS } from "../../state/terminalProtocol";
 import { type TerminalStreams, validTerminalSize } from "../../state/terminalStreams";
+import { isComposingKeydown } from "../Composer/ime";
 import { isAppChord } from "./appKeys";
 import { readTerminalTheme } from "./terminalTheme";
 
@@ -40,6 +42,12 @@ interface Screen {
 /** `fit`'s resize-and-recheck loop stops once a frame finds nothing to change, but never runs
  * longer than this many `proposeDimensions` calls, in case the size never settles. */
 const MAX_FIT_FRAMES = 8;
+
+/** The size the holder's box fits, held to what the server takes: it drops a larger one. */
+function proposedSize(fit: FitAddon): { cols: number; rows: number } | undefined {
+  const size = fit.proposeDimensions();
+  return size && { cols: Math.min(size.cols, MAX_COLS), rows: Math.min(size.rows, MAX_ROWS) };
+}
 
 /** A link's scheme, or `null` for text xterm's own link matcher fed it that `new URL` rejects. */
 function linkProtocol(uri: string): string | null {
@@ -112,6 +120,11 @@ export class TerminalScreens {
     this.stepFit(screen, id, 1);
   }
 
+  /** `row` is the pty's size: another window of this terminal may have set its own. */
+  claim(id: string, row: { cols: number; rows: number }): void {
+    this.streams.claim(id, row.cols, row.rows);
+  }
+
   focus(id: string): void {
     this.screens.get(id)?.term.focus();
   }
@@ -134,7 +147,12 @@ export class TerminalScreens {
 
   setFontSize(px: number): void {
     this.fontSize = px;
-    for (const screen of this.screens.values()) screen.term.options.fontSize = px;
+    for (const [id, screen] of this.screens) {
+      screen.term.options.fontSize = px;
+      // A shown screen gets no resize event of its own; a parked one is fitted when mounted.
+      // biome-ignore lint/suspicious/noFocusedTests: `fit` here sizes a screen; it is no test.
+      if (screen.holder.parentElement !== this.park) this.fit(id);
+    }
   }
 
   /** Re-reads every screen's holder for `--term-*` tokens; the constructor's `MutationObserver`
@@ -146,7 +164,7 @@ export class TerminalScreens {
   }
 
   private stepFit(screen: Screen, id: string, frame: number): void {
-    const dims = screen.fit.proposeDimensions();
+    const dims = proposedSize(screen.fit);
     const changed =
       dims !== undefined &&
       validTerminalSize(dims.cols, dims.rows) &&
@@ -225,6 +243,8 @@ export class TerminalScreens {
       // chord whose keydown went to the app must not leave a lone keyup for the shell.
       if (isAppChord(event, mac)) return false;
       if (event.type !== "keydown") return true;
+      // A key that confirms a conversion is the input method's: xterm leaves it alone.
+      if (isComposingKeydown(event)) return true;
       const key = event.key.toLowerCase();
       // A soft newline, indistinguishable from plain Enter once xterm reduces both to "\r".
       if (
@@ -240,21 +260,30 @@ export class TerminalScreens {
         else term.input("\x1b\r");
         return false;
       }
-      // These four chords return false and touch nothing else: left alone, the browser's own
-      // copy and paste run and reach xterm, instead of xterm reading Ctrl+C as SIGINT or Ctrl+V
-      // as "insert literally".
-      const ctrlOrCmd = event.ctrlKey || (mac && event.metaKey);
-      if (ctrlOrCmd && !event.shiftKey && !event.altKey && key === "c" && term.hasSelection())
+      // Chromium has no copy on Ctrl+Shift+C (in a browser it opens the inspector): copy here.
+      if (event.ctrlKey && event.shiftKey && !event.altKey && key === "c") {
+        event.preventDefault();
+        if (term.hasSelection())
+          navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
         return false;
-      if (event.ctrlKey && event.shiftKey && !event.altKey && key === "c") return false;
-      if (event.ctrlKey && !event.shiftKey && !event.altKey && key === "v") return false;
-      if (event.ctrlKey && event.shiftKey && !event.altKey && key === "v") return false;
+      }
+      // These three chords return false and touch nothing else: left alone, the browser's own
+      // copy and paste run and reach xterm, instead of xterm reading Ctrl+C as SIGINT or Ctrl+V
+      // as "insert literally". On a Mac copy and paste are Cmd's, so Ctrl stays the program's.
+      const copies = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey;
+      if (copies && !event.shiftKey && !event.altKey && key === "c" && term.hasSelection()) {
+        // Cleared once the browser's copy has read it, so the next Ctrl+C reaches the program.
+        if (!mac) setTimeout(() => term.clearSelection());
+        return false;
+      }
+      if (event.ctrlKey && !mac && !event.altKey && key === "v") return false;
       return true;
     });
 
     term.open(holder);
-    // Fit before attaching so the pty starts at the shown size. A hidden host can yield NaN.
-    const fitted = fit.proposeDimensions();
+    // Fitted before the attach, so the pty starts at the shown size rather than at xterm's 80x24
+    // and a resize after it. A hidden host can yield NaN.
+    const fitted = proposedSize(fit);
     if (fitted && validTerminalSize(fitted.cols, fitted.rows))
       term.resize(fitted.cols, fitted.rows);
     const detach = this.streams.attach(

@@ -1,7 +1,7 @@
 /** Previews and creates a notes backup, then restores a backup into a new folder. The panel warns that backups are not encrypted, shows typed refusals, and renders server strings as text. */
 import { type ReactElement, type RefObject, useRef, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
-import type { Key } from "../../i18n/index";
+import { en, type Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
 import {
@@ -32,11 +32,25 @@ const OWN_REFUSALS: Readonly<Record<string, Key>> = {
   backup_too_large: "error.backup.too_large",
   invalid_name: "error.backup.invalid_name",
   invalid_backup: "error.backup.invalid_backup",
+  invalid_request: "error.backup.invalid_request",
+  conflict: "error.backup.conflict",
+  restore_unfinished: "error.backup.restore_unfinished",
+  vault_locked: "error.backup.vault_locked",
+  unsupported_filesystem: "error.backup.unsupported_filesystem",
+  backup_unverified: "error.backup.unverified",
+  backup_restore_unverified: "error.backup.restore_unverified",
   recovery_required: "error.backup.recovery_required",
+  no_answer: "error.backup.no_answer",
 };
 
 function codeOf(error: unknown): string {
   return error instanceof KnowledgeError ? error.code : "unavailable";
+}
+
+/** A run's code. No panel cancels a run, so an abort is the client's own time limit, and a dropped
+ * connection says as little: the server may still be working. */
+function runCodeOf(error: unknown): string {
+  return error instanceof KnowledgeError ? error.code : "no_answer";
 }
 
 function refusalText(code: string): string {
@@ -49,7 +63,7 @@ type Phase = "idle" | "loading" | "ready";
 /**
  * One request's command id: reused while the request is unchanged and its outcome unknown. A
  * definitive answer (a success or a typed refusal) ends it, so the next run mints a new one; only
- * `unavailable` (a network failure, abort or timeout) keeps it.
+ * `unavailable` (a network failure) and `no_answer` (the time limit) keep it.
  */
 function useCommandId(): {
   get: (request: string) => string;
@@ -64,7 +78,7 @@ function useCommandId(): {
       return current.current.id;
     },
     answered: (code) => {
-      if (code !== "unavailable") current.current = null;
+      if (code !== "unavailable" && code !== "no_answer") current.current = null;
     },
   };
 }
@@ -96,13 +110,26 @@ function Skips({
       <ul className="data-import-workspaces">
         {rows.map((row) => (
           <li key={`${row.ref}\0${row.reason}`}>
-            {tf("data.backup.skip_row", { ref: row.ref, reason: row.reason })}
+            {tf("data.backup.skip_row", {
+              ref: row.ref,
+              reason: skipText(row.reason),
+            })}
           </li>
         ))}
       </ul>
     </>
   );
 }
+
+/** The catalog's row for `key`, else `code` as the server sent it. */
+function catalogText(key: string, code: string): string {
+  return key in en ? t(key as Key) : code;
+}
+
+const skipText = (reason: string): string =>
+  reason === "unfinished_save"
+    ? t("vault.backup.unfinished_save")
+    : catalogText(`data.backup.skip.${reason}`, reason);
 
 function Refusal({ code }: { code: string | null }): ReactElement | null {
   return code === null ? null : <p role="alert">{refusalText(code)}</p>;
@@ -155,6 +182,12 @@ function BackupSection({
     setCode(null);
   }
 
+  const [shownVault, setShownVault] = useState(vaultId);
+  if (shownVault !== vaultId) {
+    setShownVault(vaultId);
+    changed();
+  }
+
   function runPreview(): void {
     changed();
     setPhase("loading");
@@ -178,17 +211,18 @@ function BackupSection({
     runningRef.current = true;
     setRunning(true);
     setCode(null);
+    const mine = generation.current;
     const id = commandId.get(JSON.stringify([vaultId, destination]));
     knowledgeApi
       .backup(vaultId, destination, id)
       .then(
         (value) => {
           commandId.answered(null);
-          setResult(value);
+          if (mine === generation.current) setResult(value);
         },
         (error: unknown) => {
-          commandId.answered(codeOf(error));
-          setCode(codeOf(error));
+          commandId.answered(runCodeOf(error));
+          if (mine === generation.current) setCode(runCodeOf(error));
         },
       )
       .finally(() => {
@@ -202,41 +236,41 @@ function BackupSection({
 
   return (
     <>
-      <label htmlFor="backup-vault">{t("data.backup.vault")}</label>
-      <select
-        id="backup-vault"
-        value={vaultId}
-        onChange={(event) => {
-          setPicked(event.target.value);
-          changed();
-        }}
-      >
-        {vaults.map((vault) => (
-          <option key={vault.workspace_id} value={vault.workspace_id}>
-            {vault.name}
-          </option>
-        ))}
-      </select>
-      {renderPathField({
-        id: "backup-destination",
-        label: t("data.backup.destination"),
-        value: destination,
-        onChange: (value) => {
-          setDestination(value);
-          changed();
-        },
-        error: fieldError,
-        onSubmit: runPreview,
-      })}
-      <button
-        type="button"
-        className="btn alt sm"
-        onClick={runPreview}
-        disabled={vaultId === ""}
-        aria-busy={phase === "loading"}
-      >
-        {t("data.button.preview")}
-      </button>
+      {/* The answer of a running backup belongs to these choices, so they wait for it. */}
+      <fieldset className="data-run-inputs" disabled={running}>
+        <label htmlFor="backup-vault">{t("data.backup.vault")}</label>
+        <select
+          id="backup-vault"
+          value={vaultId}
+          onChange={(event) => setPicked(event.target.value)}
+        >
+          {vaults.map((vault) => (
+            <option key={vault.workspace_id} value={vault.workspace_id}>
+              {vault.name}
+            </option>
+          ))}
+        </select>
+        {renderPathField({
+          id: "backup-destination",
+          label: t("data.backup.destination"),
+          value: destination,
+          onChange: (value) => {
+            setDestination(value);
+            changed();
+          },
+          error: fieldError,
+          onSubmit: runPreview,
+        })}
+        <button
+          type="button"
+          className="btn alt sm"
+          onClick={runPreview}
+          disabled={vaultId === ""}
+          aria-busy={phase === "loading"}
+        >
+          {t("data.button.preview")}
+        </button>
+      </fieldset>
       {phase === "loading" && <Loading>{t("common.state.loading")}</Loading>}
       <Refusal code={code === "invalid_path" ? null : code} />
 
@@ -257,6 +291,7 @@ function BackupSection({
             rows={preview.skipped}
             total={preview.skipped_total}
           />
+          <p>{t("data.backup.dot_folders")}</p>
           <p className="data-backup-warning">{t("data.backup.not_encrypted")}</p>
           {preview.local_recovery && (
             <p className="data-backup-warning" role="alert">
@@ -274,7 +309,12 @@ function BackupSection({
               <button type="button" className="btn go sm" onClick={runBackup} aria-busy={running}>
                 {t("data.backup.confirm")}
               </button>
-              <button type="button" className="btn txt sm" onClick={() => setConfirming(false)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                disabled={running}
+                onClick={() => setConfirming(false)}
+              >
                 {t("common.button.cancel")}
               </button>
             </fieldset>
@@ -366,8 +406,8 @@ function RestoreSection({
           void store.afterMutation(["capabilities", "workspaces"]);
         },
         (error: unknown) => {
-          commandId.answered(codeOf(error));
-          setCode(codeOf(error));
+          commandId.answered(runCodeOf(error));
+          setCode(runCodeOf(error));
         },
       )
       .finally(() => {
@@ -384,28 +424,30 @@ function RestoreSection({
   return (
     <div className="data-backup-restore">
       <h3>{t("data.backup.restore.title")}</h3>
-      {renderPathField({
-        id: "restore-backup",
-        label: t("data.backup.restore.source"),
-        value: backup,
-        onChange: (value) => {
-          setBackup(value);
-          generation.current += 1;
-          setPhase("idle");
-          setPreview(null);
-          resetRun();
-        },
-        error: sourceError,
-        onSubmit: runPreview,
-      })}
-      <button
-        type="button"
-        className="btn alt sm"
-        onClick={runPreview}
-        aria-busy={phase === "loading"}
-      >
-        {t("data.button.preview")}
-      </button>
+      <fieldset className="data-run-inputs" disabled={running}>
+        {renderPathField({
+          id: "restore-backup",
+          label: t("data.backup.restore.source"),
+          value: backup,
+          onChange: (value) => {
+            setBackup(value);
+            generation.current += 1;
+            setPhase("idle");
+            setPreview(null);
+            resetRun();
+          },
+          error: sourceError,
+          onSubmit: runPreview,
+        })}
+        <button
+          type="button"
+          className="btn alt sm"
+          onClick={runPreview}
+          aria-busy={phase === "loading"}
+        >
+          {t("data.button.preview")}
+        </button>
+      </fieldset>
       {phase === "loading" && <Loading>{t("common.state.loading")}</Loading>}
       {phase !== "ready" && <Refusal code={panelCode} />}
 
@@ -415,7 +457,9 @@ function RestoreSection({
             <dt>{t("data.backup.restore.name")}</dt>
             <dd>{preview.source_name}</dd>
             <dt>{t("data.backup.restore.policy")}</dt>
-            <dd>{preview.source_policy}</dd>
+            <dd>
+              {catalogText(`workspaces.policy.${preview.source_policy}`, preview.source_policy)}
+            </dd>
             <dt>{t("data.backup.files")}</dt>
             <dd className="mono">{preview.files}</dd>
             <dt>{t("data.export.result.bytes")}</dt>
@@ -437,26 +481,28 @@ function RestoreSection({
               ? t("data.backup.restore.protected")
               : t("data.backup.restore.unprotected")}
           </p>
-          {renderPathField({
-            id: "restore-parent",
-            label: t("data.backup.restore.parent"),
-            value: parent,
-            onChange: (value) => {
-              setParent(value);
-              resetRun();
-            },
-            error: parentError,
-            onSubmit: () => setConfirming(true),
-          })}
-          <label htmlFor="restore-folder">{t("data.backup.restore.folder")}</label>
-          <input
-            id="restore-folder"
-            value={folder}
-            onChange={(event) => {
-              setFolder(event.target.value);
-              resetRun();
-            }}
-          />
+          <fieldset className="data-run-inputs" disabled={running}>
+            {renderPathField({
+              id: "restore-parent",
+              label: t("data.backup.restore.parent"),
+              value: parent,
+              onChange: (value) => {
+                setParent(value);
+                resetRun();
+              },
+              error: parentError,
+              onSubmit: () => setConfirming(true),
+            })}
+            <label htmlFor="restore-folder">{t("data.backup.restore.folder")}</label>
+            <input
+              id="restore-folder"
+              value={folder}
+              onChange={(event) => {
+                setFolder(event.target.value);
+                resetRun();
+              }}
+            />
+          </fieldset>
           {!confirming && result === null && (
             <button type="button" className="btn go sm" onClick={() => setConfirming(true)}>
               {t("data.backup.restore.run")}
@@ -468,7 +514,12 @@ function RestoreSection({
               <button type="button" className="btn go sm" onClick={runRestore} aria-busy={running}>
                 {t("data.backup.restore.confirm")}
               </button>
-              <button type="button" className="btn txt sm" onClick={() => setConfirming(false)}>
+              <button
+                type="button"
+                className="btn txt sm"
+                disabled={running}
+                onClick={() => setConfirming(false)}
+              >
                 {t("common.button.cancel")}
               </button>
             </fieldset>
@@ -478,7 +529,11 @@ function RestoreSection({
           {result && (
             <>
               <p role="status">
-                {result.replayed ? t("data.backup.replayed") : t("data.backup.restore.done")}
+                {result.replayed
+                  ? t("data.backup.replayed")
+                  : result.workspace.policy === "protected"
+                    ? t("data.backup.restore.done_protected")
+                    : t("data.backup.restore.done")}
               </p>
               <dl className="data-export-result">
                 <dt>{t("data.backup.restore.registered")}</dt>

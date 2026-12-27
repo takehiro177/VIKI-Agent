@@ -304,6 +304,19 @@ def test_states_are_derived_per_question(proposals: QuestionProposals) -> None:
     assert all(record.question is None for record in proposals.list(SCOPE))
 
 
+def test_the_newest_approval_is_in_use_after_a_clock_set_back(
+    proposals: QuestionProposals,
+) -> None:
+    first = approved(proposals, "goal_link", X, later(60))
+    other = approved(proposals, "news", N, NOW)
+    second = approved(proposals, "goal_link", Y, NOW)
+    assert second.state == "approved"
+    assert second.approved_at == second.updated_at == stamp(later(60) + timedelta(milliseconds=1))
+    assert other.approved_at == stamp(NOW)  # another question's approvals do not count
+    assert states(proposals)[first.proposal_id] == "replaced"
+    assert proposals.wording(SCOPE)[0]["goal_link"] == Y
+
+
 def test_act_refuses_a_moved_revision(proposals: QuestionProposals, store: SessionStore) -> None:
     """A window still showing the open proposal cannot undo the approval made since."""
     created = proposals.create(SCOPE, "goal_link", X, NOW)

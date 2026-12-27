@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,11 +14,12 @@ from tests.profiles.test_profile_launch_api import AUTH, BASE, TOKEN, Rig, authe
 from viki_agent import session
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.conversations.codex import CodexConversations
+from viki_agent.conversations.inventory_api import sanitize
 from viki_agent.server import create_app
 
 
-def _skill(folder: Path, name: str, description: str) -> None:
-    path = folder / "skills" / name / "SKILL.md"
+def _skill(folder: Path, name: str, description: str, folder_name: str | None = None) -> None:
+    path = folder / "skills" / (folder_name or name) / "SKILL.md"
     path.parent.mkdir(parents=True)
     path.write_text(
         f"---\nname: {name}\ndescription: {description}\n---\nPrivate instructions.",
@@ -32,8 +34,8 @@ def _menu(sid: str, agent: str = "claude") -> str:
 def test_first_slash_reads_claude_skills_without_starting_a_chat(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     sid = ident()
-    _skill(rig.vault / ".claude", "weekly", "Review notes")
-    _skill(rig.home, "weekly", "Duplicate")
+    _skill(rig.vault / ".claude", "weekly", "Duplicate")
+    _skill(rig.home, "weekly", "Review notes")
     _skill(rig.home, "organize", "Sort files")
     _skill(rig.home, "two words", "Invalid token")
     _skill(rig.home, "internal", "Hidden\nuser-invocable: false")
@@ -49,6 +51,60 @@ def test_first_slash_reads_claude_skills_without_starting_a_chat(tmp_path: Path)
         assert "Private instructions" not in result.text and str(tmp_path) not in result.text
         assert client.get(_menu(sid).split("?")[0], headers=AUTH).status_code == 404
     assert not rig.drivers and rig.state.store.get(sid) is None
+
+
+def test_first_slash_lists_skills_whose_frontmatter_has_indented_lines(tmp_path: Path) -> None:
+    """Claude Code reads both; the menu's own reading decides nothing, so it may be lenient."""
+    rig = Rig(tmp_path)
+    sid = ident()
+    _skill(
+        rig.home, "folded", ">-\n  Sort: the\n  files\nmetadata:\n  author: me\n  tags:\n    - a"
+    )
+    _skill(rig.home, "listed", "Plain\nallowed-tools:\n- Read\n- Grep\nhooks: {a: [b]}")
+    with _client(rig) as client:
+        result = client.get(_menu(sid), headers=AUTH).json()
+    assert sorted(result["skills"]) == ["folded", "listed"]
+    assert result["skill_details"]["partial"] is False
+    assert "Sort: the files" in str(result)
+
+
+def test_first_slash_names_skills_as_claude_code_does(tmp_path: Path) -> None:
+    """Frontmatter `name` is the command, unless another skill's folder has that name; then, or
+    when the name can't be typed, the folder's name is."""
+    rig = Rig(tmp_path)
+    _skill(rig.vault / ".claude", "deploy", "Ship it", "deploy-staging")
+    _skill(rig.vault / ".claude", "weekly", "Renamed", "weekly-notes")
+    _skill(rig.home, "weekly", "Own folder")
+    _skill(rig.home, "two words", "Untypable", "plain")
+    _skill(rig.home, "Code_Review", "Capitals")
+    with _client(rig) as client:
+        body = client.get(_menu(ident()), headers=AUTH).json()
+    rows = {
+        row["name"]: (row["scope"], row["description"]) for row in body["skill_details"]["rows"]
+    }
+    assert rows == {
+        "deploy": ("repo", "Ship it"),
+        "weekly": ("user", "Own folder"),
+        "weekly-notes": ("repo", "Renamed"),
+        "plain": ("user", "Untypable"),
+        "Code_Review": ("user", "Capitals"),
+    }
+    assert sorted(body["skills"]) == sorted(rows)
+
+
+@pytest.mark.parametrize(
+    ("given", "shown"),
+    [
+        ("Ship it. " * 60, ("Ship it. " * 60)[:255].rstrip() + "\u2026"),
+        ("go " * 84 + "ab\U0001f680 and on", "go " * 84 + "ab\u2026"),  # the pair at the cut goes
+        ("go " * 100 + "-".join(("sk", "ant", "a1B2" * 12)), None),  # a secret in the part cut off
+    ],
+)
+def test_a_long_description_is_cut_not_dropped(given: str, shown: str | None) -> None:
+    row = {"name": "deploy", "description": given, "scope": "user"}
+    answer = sanitize({"skills": ["deploy"], "skill_details": {"rows": [row], "partial": False}})
+    details = cast(dict[str, Any], answer["skill_details"])
+    assert details == {"rows": [{**row, "description": shown}], "partial": False}
 
 
 def test_claude_skills_follow_the_chosen_or_inherited_account(

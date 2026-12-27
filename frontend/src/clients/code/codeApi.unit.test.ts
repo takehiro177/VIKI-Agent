@@ -167,6 +167,12 @@ test("save sends a Bearer JSON PUT and parses saved and no_change", async () => 
 test("save parses a conflict", async () => {
   const conflict = { operation_id: OP, status: "conflict", sha256: null, cleanup_pending: false };
   expect(await createCodeApi("t", reply(conflict, 409)).save(ID, "a.py", SAVE)).toEqual(conflict);
+  const renamed = { ...conflict, renamed_to: "A.py" };
+  expect(await createCodeApi("t", reply(renamed, 409)).save(ID, "a.py", SAVE)).toEqual(renamed);
+  const wrong = { ...conflict, renamed_to: 7 };
+  expect(await refusal(createCodeApi("t", reply(wrong, 409)).save(ID, "a.py", SAVE))).toBe(
+    "unavailable",
+  );
 });
 
 test("save throws a refusal's code and carries its operation id", async () => {
@@ -224,7 +230,7 @@ test("a bad workspace id is refused before any request", async () => {
 });
 
 test("a response over the route's cap is unavailable", async () => {
-  const body = { hits: ["x".repeat(300 * 1024)], truncated: false };
+  const body = { hits: ["x".repeat(1024 * 1024)], truncated: false };
   expect(await refusal(createCodeApi("t", reply(body)).search(ID, "x"))).toBe("unavailable");
 });
 

@@ -372,7 +372,7 @@ describe("voicebox settings", () => {
     expect(keyLabel("voice.speak_while_writing")).toBe("Speak while VIKI writes");
     expect(keyDesc("voice.speak_while_writing")).toBe(
       "In hands-free, start playing the spoken answer while VIKI is still writing the reply. " +
-        "Needs a Voicebox voice.",
+        "Needs a natural or Voicebox voice.",
     );
   });
 });

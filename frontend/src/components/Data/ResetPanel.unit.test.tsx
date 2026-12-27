@@ -309,6 +309,7 @@ test("a partial commands reset says how many rows it kept, not just how many it 
   });
   const kept = document.querySelector('td[data-label="Kept"]');
   expect(kept?.textContent).toBe("1");
+  expect(screen.getByRole("cell", { name: "Send history" })).toBeTruthy();
   const count = document.querySelector('td[data-label="Count"]');
   expect(count?.textContent).toBe("2");
 });
@@ -344,6 +345,33 @@ test("the approvals category shows its scope sentence, resets, and reports what 
   expect(count?.textContent).toBe("127");
   const kept = document.querySelector('td[data-label="Kept"]');
   expect(kept?.textContent).toBe("12");
+});
+
+test("a failed reset does not leave the earlier result on screen", async () => {
+  const api = fakeShellApi();
+  api.data.reset = { scope_of: "w1", results: { drafts: { status: "done", count: 1 } } };
+  await mount(api);
+  await act(async () => {
+    (screen.getByLabelText("Drafts") as HTMLInputElement).click();
+  });
+  async function run(): Promise<void> {
+    await act(async () => {
+      openButton().click();
+    });
+    await act(async () => {
+      typeConfirmation("RESET");
+    });
+    await act(async () => {
+      clickDialogConfirm();
+      await Promise.resolve();
+    });
+  }
+  await run();
+  expect(screen.getByText("Reset finished.")).toBeTruthy();
+  api.fail("reset", new ShellApiError(0, "timeout"));
+  await run();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(screen.queryByText("Reset finished.")).toBeNull();
 });
 
 test("a failed settings reset refreshes settings and capabilities in case the write committed", async () => {

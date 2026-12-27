@@ -40,7 +40,8 @@ export function useClaudeBotModels(
         if (!signal.aborted) setProfiles(rows);
       },
       () => {
-        if (!signal.aborted) setProfiles(null);
+        // A failed re-read keeps the rows, and with them any save error.
+        if (!signal.aborted) setProfiles((was) => was ?? null);
       },
     );
     return () => controller.abort();
@@ -91,6 +92,19 @@ export function ClaudeBotFields({
   const saving = useRef(false);
   const listed = profiles?.find((row) => row.profile_id === profileId && !row.archived);
   const profile = saved && listed && saved.revision > listed.revision ? saved : listed;
+  if (profiles === null) {
+    return (
+      <div>
+        <dt>Model</dt>
+        <dd>
+          <span role="alert">The profiles couldn't be read.</span>{" "}
+          <button type="button" className="btn txt sm" onClick={refresh}>
+            Retry
+          </button>
+        </dd>
+      </div>
+    );
+  }
   if (profile?.runtime.provider !== "claude") {
     return (
       <div>

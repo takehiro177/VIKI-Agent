@@ -138,6 +138,31 @@ async def test_exact_admission_boundary_reserves_overflow_and_exit_slots(
     assert driver._frames.empty() and driver._queued_bytes == 0
 
 
+async def test_one_frame_past_the_byte_budget_is_mapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits(monkeypatch, count=100, size=1024)
+    script = [user_in(), out(init_frame()), out(text_delta("x" * 5000)), out(result_frame())]
+    driver, _, events = make_driver(script)
+    try:
+        await driver.open()
+        await driver.send("synthetic")
+        await events.until(TurnDone)
+        assert not [event for event in events if isinstance(event, Error)]
+        assert [event.status for event in events if isinstance(event, TurnDone)] == ["success"]
+    finally:
+        await driver.close()
+
+
+async def test_four_long_frames_fill_the_byte_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits(monkeypatch, count=100, size=100)
+    driver, _, _ = make_driver([])
+    for _ in range(4):
+        driver._enqueue_frame(text_delta("long"), 5000)
+    assert not driver._overflowed and driver._queued_count == 4
+    driver._enqueue_frame(text_delta("over"), 1)
+    assert driver._overflowed and driver._queued_count == 4
+    await driver.close()
+
+
 async def test_transport_frame_limit_is_terminal_before_a_later_success_result() -> None:
     driver, spawner, events = make_driver(
         [user_in(), out(init_frame()), out(text_delta("x" * 5000)), out(result_frame())]
@@ -1045,3 +1070,34 @@ def test_deny_on_a_plan_card_denies_and_never_sets_a_mode() -> None:
     result = driver._decide(card, {}, PermissionAnswer(allow=False))
     assert isinstance(result, PermissionResultDeny)
     assert result.message == "The owner wants to keep planning."
+
+
+async def test_a_stop_after_a_mode_switch_still_waits_for_the_turn_to_start() -> None:
+    driver, spawner, events = make_driver([user_in()])
+    calls: list[str] = []
+
+    async def interrupt() -> None:
+        calls.append("interrupt")
+
+    driver._control.interrupt = interrupt  # type: ignore[method-assign]
+    try:
+        await driver.open()
+        await driver.send("synthetic")
+        # As recorded in plan-mode-exit.jsonl: the switch is answered before system/init.
+        feed(
+            spawner,
+            {"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"},
+        )
+        async with asyncio.timeout(30):
+            while not any(isinstance(event, Status) for event in events):
+                await asyncio.sleep(0.01)
+        assert not driver._in_turn.is_set()
+        await driver.interrupt()
+        assert calls == []
+        feed(spawner, init_frame())
+        async with asyncio.timeout(30):
+            while not calls:
+                await asyncio.sleep(0.01)
+        assert calls == ["interrupt"]
+    finally:
+        await driver.close()

@@ -13,7 +13,7 @@
 }
 
 .draft-recovery-body {
-  max-height: min(42vh, 360px);
+  max-height: min(42vh / var(--font-scale, 1), 360px);
   overflow: auto;
   margin-top: 6px;
   padding: 8px 12px;
@@ -29,12 +29,6 @@
 
 .draft-recovery-error {
   color: var(--or-hi);
-}
-
-.draft-recovery-body section + section {
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
 }
 
 .draft-recovery-heading,
@@ -103,5 +97,8 @@
 
 .composer-slot .draft-recovery-body {
   box-sizing: border-box;
-  max-height: max(54px, calc(var(--composer-panel-height, min(42vh, 360px)) - 6px));
+  max-height: max(
+    54px,
+    calc(var(--composer-panel-height, min(42vh / var(--font-scale, 1), 360px)) - 6px)
+  );
 }

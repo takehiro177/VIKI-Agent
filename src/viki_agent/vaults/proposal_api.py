@@ -8,7 +8,6 @@ line, and this module logs nothing.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable
 from typing import Any
 
@@ -18,7 +17,13 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from viki_agent.api_json import failure, json_response, unique_object
+from viki_agent.api_json import (
+    BadRepresentation,
+    bodiless,
+    failure,
+    json_object,
+    json_response,
+)
 from viki_agent.storage import StateError
 from viki_agent.vaults.proposals import MAX_PROPOSAL_BYTES, ProposalError, ProposalService
 from viki_agent.vaults.vault_api import MAX_VAULT_REQUESTS
@@ -65,10 +70,6 @@ _STATUS = {
 }
 
 
-class _BadRepresentation(Exception):
-    """The body is not JSON the route accepts, or a GET carries one: answered 415."""
-
-
 def _error(exc: ProposalError) -> Response:
     """The code, a fixed message and `extra`, which holds ids, revisions and limits only."""
     body: dict[str, Any] = {
@@ -80,37 +81,13 @@ def _error(exc: ProposalError) -> Response:
     return json_response({"error": body}, _STATUS.get(exc.code, 503))
 
 
-def _json_representation(request: Request) -> bool:
-    headers = request.headers
-    if headers.get("content-encoding", "identity").strip().lower() != "identity":
-        return False
-    content_type = headers.get("content-type")
-    return content_type is not None and (
-        content_type.split(";")[0].strip().lower() == "application/json"
-    )
-
-
-def _bodiless(request: Request) -> bool:
-    headers = request.headers
-    return "transfer-encoding" not in headers and headers.get("content-length", "0") == "0"
-
-
 async def _json_object(request: Request) -> dict[str, Any]:
-    if not _json_representation(request):
-        raise _BadRepresentation
-    encoded = bytearray()
-    with anyio.fail_after(5):
-        async for chunk in request.stream():
-            if len(chunk) > MAX_REQUEST_BYTES - len(encoded):
-                raise ProposalError("too_large", limit=MAX_PROPOSAL_BYTES)
-            encoded.extend(chunk)
-    try:
-        value = json.loads(encoded.decode("utf-8"), object_pairs_hook=unique_object)
-    except ValueError, RecursionError:
-        raise ProposalError("invalid_request") from None
-    if not isinstance(value, dict):
-        raise ProposalError("invalid_request")
-    return value
+    return await json_object(
+        request,
+        MAX_REQUEST_BYTES,
+        too_large=ProposalError("too_large", limit=MAX_PROPOSAL_BYTES),
+        invalid=ProposalError("invalid_request"),
+    )
 
 
 def proposal_routes(
@@ -146,7 +123,7 @@ def proposal_routes(
         proposal_id = request.path_params["proposal_id"]
         body = await _json_object(request)
         action = body.get("action")
-        if set(body) != {"action"} or action not in _ACTIONS:
+        if set(body) != {"action"} or not isinstance(action, str) or action not in _ACTIONS:
             raise ProposalError("invalid_request")
         if action == "withdraw":
             await run_sync(service.withdraw, proposal_id)
@@ -155,8 +132,8 @@ def proposal_routes(
 
     async def perform(request: Request) -> Response:
         if request.method == "GET":
-            if not _bodiless(request):
-                raise _BadRepresentation
+            if not bodiless(request):
+                raise BadRepresentation
             detail = await run_sync(service.detail, request.path_params["proposal_id"])
             return json_response({"proposal": detail})
         if "proposal_id" in request.path_params:
@@ -187,7 +164,7 @@ def proposal_routes(
             return await asyncio.shield(worker)
         except ProposalError as exc:
             return _error(exc)
-        except _BadRepresentation:
+        except BadRepresentation:
             return failure("invalid_representation", _MESSAGES["invalid_representation"], 415)
         except StateError:
             return failure("unavailable", _MESSAGES["unavailable"], 503)

@@ -51,7 +51,8 @@ export function useCodexProvider(
         setStatus(next);
       } catch {
         if (signal.aborted) return;
-        if (action === "check") setStatus(null);
+        // A sign-in under way is watched on: its status is what keeps the next check coming.
+        if (action === "check" && !watchingLogin.current) setStatus(null);
         setError(action);
       } finally {
         if (request.current === controller) {

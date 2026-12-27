@@ -341,6 +341,21 @@ def test_waiting_chats_are_capped_and_keep_the_oldest() -> None:
     assert items[0].facts["session_id"] == f"s{contracts.MAX_CHATS_WAITING + 1}"
 
 
+def test_an_answered_item_of_the_live_app_takes_no_place() -> None:
+    chats = tuple(wait(f"s{n}", "t", timedelta(hours=9 - n)) for n in range(8))
+    servers = tuple(HeavyServer(f"s{n}", "docs") for n in range(5))
+    answered = {item_key("chat_waiting", "s0", "t"), item_key("mcp_context", "s0", "docs")}
+    items = app_candidates(app(waiting=chats, heavy=servers), SCOPE, NOW, settled=answered)
+    listed = {
+        kind: [item.facts["session_id"] for item in items if item.type == kind]
+        for kind in ("chat_waiting", "mcp_context")
+    }
+    assert listed == {
+        "chat_waiting": [f"s{n}" for n in range(7)],
+        "mcp_context": ["s0", "s1", "s2", "s3"],
+    }
+
+
 def test_a_card_of_an_unknown_kind_lists_nothing() -> None:
     odd = (wait("s1", "t1", timedelta(hours=1), "notes/private.md"),)
     assert app_candidates(app(waiting=odd), SCOPE, NOW) == []
@@ -444,6 +459,13 @@ def test_code_looks_list_folders_idle_a_day_or_more_newest_first() -> None:
     assert first.shown_elsewhere == ("code",)
     assert first.work_allowed == ("prepare",)
     assert all(i.work_allowed == ("prepare",) for i in items)
+
+
+def test_an_answered_code_look_takes_no_place() -> None:
+    look = CodeLook(tuple(folder(f"w{n}", timedelta(days=n + 2)) for n in range(5)))
+    first = code_candidates(look, SCOPE, NOW)[0]
+    items = code_candidates(look, SCOPE, NOW, {first.item_key})
+    assert [i.facts["folder_id"] for i in items] == ["w0", "w1", "w2", "w3"]
 
 
 def test_a_code_looks_key_follows_its_folder_and_change_not_the_scope() -> None:

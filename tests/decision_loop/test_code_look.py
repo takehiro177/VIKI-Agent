@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +20,7 @@ from tests.workspace_code.test_code_git import (
     needs_git,
 )
 from tests.workspace_code.test_workspaces_code import trusted
-from viki_agent import winproc
+from viki_agent import osfs, winproc
 from viki_agent.code import code_git
 from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import Changes, CodeGit
@@ -76,6 +77,23 @@ def test_a_folders_tracked_changes_report_their_newest_change(tmp_path: Path) ->
     _age(root / "a.txt", 3)
     newest = _age(root / "src" / "b c.txt", 2)
     _age(root / "e.txt", 5)
+    reader, _, _, [workspace_id] = _reader(tmp_path, root)
+
+    assert reader.read(NOW) == CodeLook((CodeFolder(workspace_id, "garden-app", newest),))
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows limits a path to 260 characters")
+def test_a_changed_file_past_260_characters_does_not_hide_the_folder(tmp_path: Path) -> None:
+    root = _repo(tmp_path / "garden-app")
+    _git(root, "config", "core.longpaths", "true")
+    folder = root / ("a" * 120) / ("b" * 120)
+    os.makedirs(osfs.long_path(folder))
+    target = osfs.long_path(folder / "plan.txt")
+    Path(target).write_text("one\n", encoding="utf-8")
+    _commit(root, "first")
+    Path(target).write_text("two\n", encoding="utf-8")
+    newest = _age(Path(target), 2)
     reader, _, _, [workspace_id] = _reader(tmp_path, root)
 
     assert reader.read(NOW) == CodeLook((CodeFolder(workspace_id, "garden-app", newest),))
@@ -193,6 +211,22 @@ def test_one_folder_is_read_per_call_and_each_at_most_every_half_hour(
         ids[0]: newer,
         ids[1]: _age(roots[1] / "a.txt", 3),
     }
+
+
+@needs_git
+def test_a_folder_read_before_the_clock_was_set_back_is_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo(tmp_path / "one")
+    _tracked(root, "a.txt")
+    reader, *_ = _reader(tmp_path, root)
+    reader.read(NOW)
+    calls = _count_git(monkeypatch)
+    reader.read(NOW - HOUR)
+    assert calls
+    again = len(calls)
+    reader.read(NOW - HOUR)
+    assert len(calls) == again
 
 
 @needs_git

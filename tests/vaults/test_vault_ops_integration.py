@@ -351,7 +351,7 @@ def test_a_live_operation_row_refuses_every_registration_change(tmp_path: Path) 
         registered = app.client.get("/api/v2/workspaces", headers=HEADERS).json()
         for change in (create, demote):
             refused = change(app)
-            assert refused.json()["error"]["code"] == "recovery_required", refused.text
+            assert refused.json()["error"]["code"] == "unfinished_save", refused.text
         assert app.client.get("/api/v2/workspaces", headers=HEADERS).json() == registered
 
         app.client.post(
@@ -508,7 +508,7 @@ def assert_registration_frozen_until_resolved(
     """A live publication row refuses every registration change; resolving it lifts that."""
     registered = app.client.get("/api/v2/workspaces", headers=HEADERS).json()
     for refused in (open_a_vault(app), demote_a_vault(app, workspace)):
-        assert refused.json()["error"]["code"] == "recovery_required", refused.text
+        assert refused.json()["error"]["code"] == "unfinished_save", refused.text
     assert app.client.get("/api/v2/workspaces", headers=HEADERS).json() == registered
 
     resolved = resolve_publication(app, operation_id, choice)

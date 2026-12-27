@@ -465,6 +465,23 @@ test("Open from another view shows the chat; in a narrow window it closes the dr
   await waitFor(() => expect(title()).toBe("Alpha"));
 });
 
+test("an answer a chat wrote by itself is Done until it has been on screen", async () => {
+  const { socket } = mount();
+  await settled();
+  makeLive(socket, [A, B]);
+  await openFromList(A);
+  await openFromList(B);
+
+  // No prompt, so no known end: only the turn that was on screen says it was seen.
+  act(() => socket.receive(frame(A, 1, "turn.started", { turn_id: "by-itself" })));
+  finish(socket, A, 2);
+  await waitFor(() => expect(liveRow(A)?.getAttribute("data-state")).toBe("done"));
+
+  await openFromLiveNow(A);
+  await openFromList(B);
+  expect(liveRow(A)).toBeNull();
+});
+
 test("a Done row has no Stop in its actions menu, a working row has, and both keep Close session", async () => {
   const { socket } = mount();
   makeLive(socket, [A, B]);
@@ -805,4 +822,27 @@ test("Kanban's Open chat opens the run's session in Chat", async () => {
   });
   expect(screen.queryByRole("heading", { level: 1, name: "Kanban" })).toBeNull();
   expect(sentOf(socket, "session.open", RUN_CHAT)).toHaveLength(1);
+});
+
+test("an idle chat that keeps its Live now place can be marked as waiting for tests there", async () => {
+  const { socket } = mount({
+    organization: { list: async () => [], patch: vi.fn(), remove: async () => true },
+  });
+  await settled();
+  makeLive(socket, [A]);
+  started(socket, A, 1);
+  run(socket, A, 2);
+  openChatMenu(A);
+  await screen.findByRole("menuitem", { name: "Stop" });
+  expect(screen.queryByRole("menuitem", { name: "Mark as waiting for tests" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  finish(socket, A, 4, "All tests pass.");
+  await openFromLiveNow(A);
+  expect(liveRow(A)?.getAttribute("data-state")).toBe("ready");
+
+  openChatMenu(A);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Mark as waiting for tests" }));
+  // The mark is drawn in the dated list, so the chat goes there.
+  await waitFor(() => expect(liveRow(A)).toBeNull());
+  expect(listRow(A)?.textContent).toContain("Test queue");
 });

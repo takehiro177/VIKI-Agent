@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CodeApi } from "../../clients/code/codeApi";
 import { FILE_DRAG_TYPE } from "../Panes/paneDrop";
 import "./FileTree.css";
@@ -11,22 +11,30 @@ export function FileTree({
   workspaceId,
   selected,
   onSelectFile,
-  dragFiles,
+  refreshKey = 0,
 }: {
   api: CodeApi;
   workspaceId: string;
   selected: string | null;
   onSelectFile: (ref: string) => void;
-  /** When true, a file row is a drag source carrying `FILE_DRAG_TYPE`. */
-  dragFiles?: boolean;
+  /** A change reads the listed folders again; the open ones stay open. */
+  refreshKey?: number;
 }) {
-  const { dirs, load } = useDirListing(api, workspaceId);
+  const { dirs, load, reload } = useDirListing(api, workspaceId);
+  const seenKey = useRef(refreshKey);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new api or workspace starts with every folder closed
   useEffect(() => {
     setOpen(new Set());
   }, [api, workspaceId]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new key reads again.
+  useEffect(() => {
+    if (seenKey.current === refreshKey) return;
+    seenKey.current = refreshKey;
+    reload(Object.keys(dirs));
+  }, [refreshKey]);
 
   function toggle(ref: string) {
     const expanding = !open.has(ref);
@@ -98,15 +106,12 @@ export function FileTree({
                     type="button"
                     className="file-tree-row"
                     aria-current={selected === ref ? "true" : undefined}
-                    draggable={dragFiles || undefined}
-                    onDragStart={
-                      dragFiles
-                        ? (event) =>
-                            event.dataTransfer.setData(
-                              FILE_DRAG_TYPE,
-                              JSON.stringify({ workspace_id: workspaceId, ref }),
-                            )
-                        : undefined
+                    draggable
+                    onDragStart={(event) =>
+                      event.dataTransfer.setData(
+                        FILE_DRAG_TYPE,
+                        JSON.stringify({ workspace_id: workspaceId, ref }),
+                      )
                     }
                     onClick={() => onSelectFile(ref)}
                   >

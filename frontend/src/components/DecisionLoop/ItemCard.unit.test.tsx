@@ -7,8 +7,8 @@ import {
   type ItemEvidence,
   type ItemView,
 } from "../../clients/decisionLoop/types";
-import { ItemCard } from "./ItemCard";
-import { ACTION_LABELS, KIND_LABELS, REASON_LABELS } from "./wording";
+import { ItemCard, startKey } from "./ItemCard";
+import { ACTION_LABELS, itemActionLabel, KIND_LABELS, REASON_LABELS } from "./wording";
 
 afterEach(cleanup);
 
@@ -22,7 +22,7 @@ function baseItem(overrides: Partial<ItemView> = {}): ItemView {
 
 function mount(item: ItemView) {
   const onAction = vi.fn();
-  const onFeedback = vi.fn();
+  const onFeedback = vi.fn(async () => true);
   const view = render(<ItemCard item={item} onAction={onAction} onFeedback={onFeedback} />);
   return { ...view, onAction, onFeedback };
 }
@@ -113,28 +113,25 @@ test("two actions of one type render as two buttons with keys of their own (ui-1
   expect(keyWarnings).toEqual([]);
 });
 
-test("an action whose onAction answers a promise stays disabled until it settles (ui-2)", async () => {
-  let settle: () => void = () => {};
-  const answered = new Promise<void>((resolve) => {
-    settle = resolve;
-  });
-  const onAction = vi.fn((action: ItemAction) =>
-    action.type === "start_seat" ? answered : undefined,
+test("a start still on its way says so, keeps the focus and ignores another press", () => {
+  const onAction = vi.fn();
+  const item = baseItem();
+  const [first, second] = item.actions as [ItemAction, ItemAction];
+  render(
+    <ItemCard
+      item={item}
+      onAction={onAction}
+      onFeedback={vi.fn(async () => true)}
+      pending={new Set([startKey(item, first)])}
+    />,
   );
-  const actions: ItemAction[] = [
-    { type: "start_seat", label: "Start", primary: true, routine_id: "routine-1" },
-    { type: "open_runs", label: "Open runs", primary: false },
-  ];
-  render(<ItemCard item={baseItem({ actions })} onAction={onAction} onFeedback={vi.fn()} />);
-  const start = screen.getByRole<HTMLButtonElement>("button", { name: "Start" });
-  fireEvent.click(start);
-  fireEvent.click(start);
-  expect(onAction).toHaveBeenCalledTimes(1);
-  expect(start.disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Open runs" }));
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Open runs" }).disabled).toBe(false);
-  await act(async () => settle());
-  expect(start.disabled).toBe(false);
+  const starting = screen.getByRole<HTMLButtonElement>("button", { name: "Starting…" });
+  expect(starting.disabled).toBe(false);
+  expect(starting.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(starting);
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: itemActionLabel(second) }));
+  expect(onAction).toHaveBeenCalledExactlyOnceWith(second);
 });
 
 test("an action with an empty label falls back to ACTION_LABELS by its type", () => {
@@ -186,36 +183,62 @@ test("Useful sits between Not now and Not useful, is unpressed by default, and c
   expect((onFeedback.mock.calls[0] as unknown[]).length).toBe(1);
 });
 
-test("clicking Useful marks it pressed, reading Marked useful", () => {
-  mount(baseItem());
-  fireEvent.click(screen.getByRole("button", { name: "Useful" }));
-  const button = screen.getByRole("button", { name: "Marked useful" });
-  expect(button.getAttribute("aria-pressed")).toBe("true");
-});
-
-test("Useful reads Marked useful only once its onFeedback promise resolves", async () => {
-  let settle: () => void = () => {};
-  const answered = new Promise<void>((resolve) => {
+test("Useful reads Marked useful only once the server says it was saved", async () => {
+  let settle: (saved: boolean) => void = () => {};
+  const answered = new Promise<boolean>((resolve) => {
     settle = resolve;
   });
-  const onFeedback = vi.fn(() => answered);
-  render(<ItemCard item={baseItem()} onAction={vi.fn()} onFeedback={onFeedback} />);
+  render(<ItemCard item={baseItem()} onAction={vi.fn()} onFeedback={() => answered} />);
   fireEvent.click(screen.getByRole("button", { name: "Useful" }));
   const waiting = screen.getByRole("button", { name: "Useful" });
   expect(waiting.getAttribute("aria-pressed")).toBe("false");
-  await act(async () => settle());
+  await act(async () => settle(true));
   const button = screen.getByRole("button", { name: "Marked useful" });
   expect(button.getAttribute("aria-pressed")).toBe("true");
 });
 
-test("Useful stays unpressed when its onFeedback promise rejects", async () => {
-  const onFeedback = vi.fn(() => Promise.reject(new Error("offline")));
-  render(<ItemCard item={baseItem()} onAction={vi.fn()} onFeedback={onFeedback} />);
+test("Useful stays unpressed when it was not saved", async () => {
+  render(<ItemCard item={baseItem()} onAction={vi.fn()} onFeedback={async () => false} />);
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Useful" }));
   });
   const button = screen.getByRole("button", { name: "Useful" });
   expect(button.getAttribute("aria-pressed")).toBe("false");
+});
+
+test.each([
+  ["the next card", ["a", "b", "c"], "b", "c"],
+  ["the previous card when it was last", ["a", "b"], "b", "a"],
+  ["the panel's More button when it was alone", ["a"], "a", null],
+])("a card that leaves with the focus passes it to %s", (_name, keys, gone, to) => {
+  const cards = (shown: string[]) => (
+    <div className="dloop-panel">
+      <button type="button" className="dloop-panel-menu-toggle">
+        panel menu
+      </button>
+      <div>
+        {shown.map((key) => (
+          <ItemCard
+            key={key}
+            item={baseItem({ item_key: key, what: key, evidence: [], actions: [] })}
+            onAction={vi.fn()}
+            onFeedback={async () => true}
+          />
+        ))}
+      </div>
+    </div>
+  );
+  const view = render(cards(keys));
+  const card = (key: string) => screen.getByText(key, { selector: "p" }).closest("article");
+  within(card(gone) as HTMLElement)
+    .getByRole("button", { name: "Not useful" })
+    .focus();
+  view.rerender(cards(keys.filter((key) => key !== gone)));
+  const expected =
+    to === null
+      ? screen.getByRole("button", { name: "panel menu" })
+      : within(card(to) as HTMLElement).getByRole("button", { name: "Not now" });
+  expect(document.activeElement).toBe(expected);
 });
 
 test("Not useful calls onFeedback with wrong and no reason", () => {

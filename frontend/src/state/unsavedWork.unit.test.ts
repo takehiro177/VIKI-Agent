@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import {
+  hasAnyUnsavedWork,
   hasUnsavedWork,
   setUnsavedWork,
   useHasUnsavedWork,
@@ -51,4 +52,12 @@ test("one clean view does not clear another view's unsaved work", () => {
   expect(hasUnsavedWork()).toBe(true);
   vault.unmount();
   expect(hasUnsavedWork()).toBe(false);
+});
+
+test("a skill proposal's edit blocks closing the window, not leaving a view: its dialog asks itself", () => {
+  const edit = renderHook(() => useReportUnsavedWork("skill", true));
+  expect(hasUnsavedWork()).toBe(false);
+  expect(hasAnyUnsavedWork()).toBe(true);
+  edit.unmount();
+  expect(hasAnyUnsavedWork()).toBe(false);
 });

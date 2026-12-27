@@ -1,13 +1,8 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import type { TourStep } from "../../help/helpTopics";
 import { Markdown } from "../Conversation/Markdown";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import "./Help.css";
-
-export interface TourStep {
-  title: string;
-  body: string;
-  region?: string;
-}
 
 export interface TourProps {
   steps: TourStep[];

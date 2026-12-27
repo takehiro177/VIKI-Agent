@@ -24,6 +24,7 @@ PROPOSAL = str(uuid.uuid4())
 class _Learning:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.refuses = ""
         self.rows: list[dict[str, Any]] = [{"bot_id": BOT}]
 
     def open_proposals(self) -> dict[str, Any]:
@@ -40,6 +41,8 @@ class _Learning:
 
     async def reject(self, proposal_id: str) -> None:
         self.calls.append(("reject", proposal_id))
+        if self.refuses:
+            raise LearningError(self.refuses)
 
     async def undo(self, proposal_id: str) -> None:
         raise LearningError("not_undoable")
@@ -50,6 +53,9 @@ class _Learning:
 
     def import_legacy(self, bot_id: str) -> Any:
         raise LearningError("nothing_to_import")
+
+
+WORKING = "99999999-9999-4999-8999-999999999999"
 
 
 class _Runner:
@@ -67,6 +73,7 @@ def _client(learning: _Learning) -> TestClient:
         routes=bot_learning_routes(
             cast(Any, learning),
             cast(Any, _Runner()),
+            busy=lambda session_id: session_id == WORKING,
             authorized=authorized,
             origins=frozenset({"http://127.0.0.1:8765"}),
             workers=set[asyncio.Task[Any]](),
@@ -140,6 +147,16 @@ def test_requests_without_the_window_token_or_from_another_origin_are_refused() 
     assert learning.calls == []
 
 
+def test_a_vault_with_too_many_memory_files_says_what_to_do() -> None:
+    learning = _Learning()
+    learning.refuses = "listing_incomplete"
+    answer = _client(learning).post(
+        f"{BASE}/proposals/{PROPOSAL}", json={"action": "reject"}, headers=AUTH
+    )
+    assert (answer.status_code, answer.json()["error"]["code"]) == (409, "listing_incomplete")
+    assert "Move old memories out of the memory folder" in answer.json()["error"]["message"]
+
+
 def test_bodies_are_exact_and_refusals_carry_codes() -> None:
     learning = _Learning()
     client = _client(learning)
@@ -165,5 +182,7 @@ def test_bodies_are_exact_and_refusals_carry_codes() -> None:
     session = str(uuid.uuid4())
     cleared = client.post(f"{BASE}/sessions/{session}/untaint", json={}, headers=AUTH)
     assert cleared.json() == {"session_id": session, "cleared": True}
+    working = client.post(f"{BASE}/sessions/{WORKING}/untaint", json={}, headers=AUTH)
+    assert working.status_code == 409 and working.json()["error"]["code"] == "busy"
     assert learning.calls == [("apply", PROPOSAL), ("untaint", session)]
     assert client.get(f"{BASE}/{BOT}?x=1", headers=AUTH).status_code == 400

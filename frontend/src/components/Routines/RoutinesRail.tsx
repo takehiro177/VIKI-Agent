@@ -10,8 +10,9 @@
  * - Each row opens the routine: when (or the state when nothing is due), the name, and one chip:
  *   attention (orange), else running, else the last outcome (both dim), success included.
  * - `onRunNow`, when given, adds a "Run now" button to a row that is enabled or paused with no
- *   run already going. While it runs the button is disabled and reads "Starting…"; a failure
- *   leaves a note on the row until that row is clicked again.
+ *   run already going. The button is disabled and reads "Starting…" until the list shows the
+ *   new run; a failure leaves a note on the row until that row is clicked again, or until the list
+ *   shows a new run after all (only the answer was lost).
  */
 import { Fragment, type ReactElement, useState } from "react";
 import type { RoutineItem } from "../../clients/automation/routinesApi";
@@ -97,12 +98,25 @@ export function RoutinesRail({
   const attention = attentionCount(snapshot.items, sessions);
   const rows = ordered(snapshot.items, sessions);
   const showing = rows.slice(0, MAX_ROWS);
-  // Keyed by routine_id; a row missing here is idle. A "failed" entry clears on that row's next
-  // click (either button).
-  const [runState, setRunState] = useState<Record<string, "pending" | "failed">>({});
+  // Keyed by routine_id; a row missing here is idle. `after` is the newest run the list showed at
+  // the click: the start is pending while the list still shows it. A failed entry clears on that
+  // row's next click (either button).
+  const [runState, setRunState] = useState<
+    Record<string, { after: string | undefined; failed: boolean }>
+  >({});
+  const starting = (item: RoutineItem): boolean => {
+    const state = runState[item.routine_id];
+    return state?.failed === false && state.after === item.last_run?.occurrence_id;
+  };
+  const failed = (item: RoutineItem): boolean => {
+    const state = runState[item.routine_id];
+    return (
+      state?.failed === true && !item.active_run && state.after === item.last_run?.occurrence_id
+    );
+  };
 
   function openRow(routineId: string): void {
-    if (runState[routineId] === "failed") {
+    if (runState[routineId]?.failed) {
       setRunState((state) => {
         const next = { ...state };
         delete next[routineId];
@@ -114,16 +128,12 @@ export function RoutinesRail({
 
   async function runRow(item: RoutineItem): Promise<void> {
     if (!onRunNow) return;
-    setRunState((state) => ({ ...state, [item.routine_id]: "pending" }));
+    const after = item.last_run?.occurrence_id;
+    setRunState((state) => ({ ...state, [item.routine_id]: { after, failed: false } }));
     try {
       await onRunNow(item);
-      setRunState((state) => {
-        const next = { ...state };
-        delete next[item.routine_id];
-        return next;
-      });
     } catch {
-      setRunState((state) => ({ ...state, [item.routine_id]: "failed" }));
+      setRunState((state) => ({ ...state, [item.routine_id]: { after, failed: true } }));
     }
   }
 
@@ -155,16 +165,14 @@ export function RoutinesRail({
                 type="button"
                 className="routines-rail-run"
                 aria-label={`Run ${item.name} now`}
-                disabled={runState[item.routine_id] === "pending"}
+                disabled={starting(item)}
                 onClick={() => void runRow(item)}
               >
-                {runState[item.routine_id] === "pending"
-                  ? "Starting…"
-                  : t("routines.action.run_now")}
+                {starting(item) ? "Starting…" : t("routines.action.run_now")}
               </button>
             ) : null}
           </div>
-          {runState[item.routine_id] === "failed" ? (
+          {failed(item) ? (
             <p className="routines-rail-note" role="alert">
               Could not start this routine. Open it for details.
             </p>

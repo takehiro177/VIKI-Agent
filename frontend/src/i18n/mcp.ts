@@ -13,7 +13,7 @@ export const catalog = defineCatalog({
     "mcp.setup.scope.user": "All my folders",
     "mcp.setup.scope.project": "This project, shared through .mcp.json",
     "mcp.setup.folder":
-      "Run the command in a terminal in the folder used by your chat. Use the same Claude Code installation as VIKI Agent.",
+      "Run the command in a terminal in the folder used by your chat. Use the same Claude Code installation as VIKI Agent. The first two choices add it to the Claude account that terminal uses; chats on another account don't see it.",
     "mcp.setup.authorize":
       "Run claude in that folder, open /mcp, and follow the server's approval and sign-in steps.",
     "mcp.setup.restart":
@@ -45,7 +45,7 @@ export const catalog = defineCatalog({
     "mcp.where.new_chat":
       "A running chat keeps the servers it started with. After you add or change .mcp.json, start a new chat.",
     "mcp.where.switches":
-      "The switches in a chat's MCP servers dialog turn a server on or off for that chat's folder. Claude Code saves that choice in its own ~/.claude.json; VIKI Agent writes nothing there.",
+      "The switches in a chat's MCP servers dialog turn a server on or off for that chat's folder. Claude Code saves that choice in its own settings; VIKI Agent writes nothing there.",
     "mcp.where.profile":
       "Servers named viki_… are a Bot's own, added in Bots › Bot settings. VIKI Agent starts them for that Bot's chats in any vault.",
     "mcp.bot.title": "MCP servers",
@@ -131,8 +131,16 @@ export const catalog = defineCatalog({
     "mcp.bot.own.key.step3":
       "Start a new chat with this Bot. The server then shows under From your Claude Code.",
     "mcp.bot.own.error.stale":
-      "This Bot changed elsewhere. Reload its settings, then make this change again.",
+      "This Bot changed elsewhere, so this was not saved. The list is the saved one now: make your change again.",
+    "mcp.bot.own.error.stale_unread":
+      "This Bot changed elsewhere, so this was not saved, and it could not be read again. Try again in a moment.",
     "mcp.bot.own.error.failed": "Could not save this change.",
+    "mcp.bot.own.error.unanswered":
+      "No answer came. It may be saved: make the same change again to see.",
+    "mcp.bot.own.saved_unread":
+      "Saved, but the list here is old: the profile could not be read again.",
+    "mcp.bot.own.read_again": "Read it again",
+    "mcp.bot.own.reading": "Reading the profile…",
     "mcp.bot.own.refusal.general":
       "Could not add this server. Check what you pasted and try again.",
     "mcp.bot.own.refusal.needs_key":

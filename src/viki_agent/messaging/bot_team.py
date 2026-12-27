@@ -29,7 +29,6 @@ SEATS: tuple[tuple[str, str, str], ...] = (
 TEAM_HEADER = (
     "Your team in this vault, from VIKI Agent. Give work to a seat with the tag owner/<seat>."
 )
-MAX_TEAM_CHARS = 2400
 NAME_LIMIT = 60
 PURPOSE_LIMIT = 200
 

@@ -5,7 +5,7 @@ preview's own port.
 Rules:
 - At most MAX_WINDOWS windows; each starts through `spawn` (winproc.spawn: a kill-on-close Job
   per window) with the scrubbed environment, no pipes and its profile as its cwd. When a
-  window's tree ends: release(), the profile deleted, the owner's on_closed() once.
+  window's tree ends: release() and the profile deleted.
 - The proxy is 127.0.0.1 at the port of a dual-stack socket bound with SO_EXCLUSIVEADDRUSE to
   [::]:0 and never listening, held from the first open() until close_all(): the port is held on
   every IPv4 and IPv6 address, so no other program can bind it and a connection to it is refused.
@@ -17,16 +17,16 @@ Rules:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
-import shutil
 import socket
 import sys
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
-from viki_agent import winproc
+from viki_agent import osfs, winproc
 from viki_agent.code.code_checks import CodeRunError
 from viki_agent.window import Spawn, Window
 
@@ -76,14 +76,7 @@ class PreviewWindows:
     def count(self) -> int:
         return self._slots
 
-    async def open(
-        self,
-        url: str,
-        *,
-        allow: Sequence[str],
-        owner: str,
-        on_closed: Callable[[], None] | None = None,
-    ) -> None:
+    async def open(self, url: str, *, allow: Sequence[str], owner: str) -> None:
         if self._edge is None:
             raise CodeRunError("browser_missing")
         if self._closing:
@@ -104,15 +97,16 @@ class PreviewWindows:
         except BaseException as exc:
             self._slots -= 1
             if profile is not None:
-                await asyncio.to_thread(shutil.rmtree, profile, ignore_errors=True)
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(osfs.remove_tree, profile)
             if isinstance(exc, OSError):
                 log.warning("could not open a preview window (%s)", type(exc).__name__)
-                raise CodeRunError("start_failed") from None
+                raise CodeRunError("window_failed") from None
             raise
         self._windows[child] = owner
         if self._closing:  # close_all() began during the spawn: its tracker cleans up
             child.kill_tree()
-        tracker = asyncio.create_task(self._track(child, profile, on_closed))
+        tracker = asyncio.create_task(self._track(child, profile))
         self._trackers.add(tracker)
         tracker.add_done_callback(self._trackers.discard)
 
@@ -152,7 +146,7 @@ class PreviewWindows:
                 if entry.is_symlink() or entry.is_junction():
                     continue  # rmtree or unlink could act on what it points at
                 if entry.is_dir():
-                    shutil.rmtree(entry)
+                    osfs.remove_tree(entry)
                 else:
                     entry.unlink()
             except OSError:
@@ -187,21 +181,14 @@ class PreviewWindows:
         profile.mkdir()
         return profile
 
-    async def _track(
-        self, child: Window, profile: Path, on_closed: Callable[[], None] | None
-    ) -> None:
+    async def _track(self, child: Window, profile: Path) -> None:
         try:
             await child.wait_tree()
         finally:
             child.release()
             try:
-                await asyncio.to_thread(shutil.rmtree, profile)
+                await asyncio.to_thread(osfs.remove_tree, profile)
             except OSError as exc:  # the next sweep removes it
                 log.warning("could not delete a preview profile (%s)", type(exc).__name__)
             del self._windows[child]
             self._slots -= 1
-            if on_closed is not None:
-                try:
-                    on_closed()
-                except Exception as exc:
-                    log.warning("a preview window's close callback failed (%s)", type(exc).__name__)

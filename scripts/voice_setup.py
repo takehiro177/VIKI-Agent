@@ -214,13 +214,14 @@ def _install(
             if not _fetch(pin, voice_models.model_dir(data, model), opener):
                 return 1
     archive = backend.archive
-    unverified = voice_models.verify(backend_folder, backend.files) is not None
-    if (
-        archive is not None
-        and unverified
-        and not _install_backend(backend, archive, backend_folder, opener)
-    ):
-        return 1
+    if archive is not None:
+        leftover = backend_folder / archive.name
+        if voice_models.verify(backend_folder, backend.files) is not None:
+            if not _install_backend(backend, archive, backend_folder, opener):
+                return 1
+        # A run stopped between the last file and the removal leaves the archive behind.
+        elif leftover.exists() and not _step("removing", archive, leftover.unlink):
+            return 1
     print(f"uv run python scripts/voice_bench.py --smoke --model {model_id} --backend {backend_id}")
     return 0
 

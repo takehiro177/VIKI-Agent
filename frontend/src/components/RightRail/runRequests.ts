@@ -1,6 +1,6 @@
 /**
  * Per-chat open tool-permission requests for the right rail's run groups (runGroups.ts's optional
- * `requests` argument; AgentRuns.tsx is the eventual caller). A card only carries its own
+ * `requests` argument; App.tsx is the caller). A card only carries its own
  * `tool_use_id`; this hook is the one place that asks the server (src/clients/conversations/runsApi.ts's `requests`) which
  * run each open card belongs to and when it was raised.
  *
@@ -16,12 +16,15 @@
  * same chat aborts the old one first, so a stale success or failure never lands. A live success
  * replaces that chat's entries with the response, dropping any item whose `tool_use_id` is no
  * longer one of the chat's current cards. A live failure leaves the chat's existing entries
- * untouched; there is no retry timer, so the same signature is only read again once it changes.
+ * untouched and reads again after `RETRY_MS`.
  */
 import { useEffect, useRef, useState } from "react";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { RequestInfo, RunRequests } from "../../state/runGroups";
 import type { SessionView } from "../../state/view";
+import { visibleTimeout } from "../../state/visibility";
+
+export const RETRY_MS = 5_000;
 
 interface ChatRead {
   signature: string;
@@ -34,6 +37,7 @@ export function useRunRequests(
 ): RunRequests {
   const readsRef = useRef<Map<string, ChatRead>>(new Map());
   const [entries, setEntries] = useState<RunRequests>(new Map());
+  const [retry, setRetry] = useState(0);
 
   // Fresh on mount, and again on StrictMode's development-only remount: a discarded mount's
   // aborted reads are never mistaken for live ones by the effect below.
@@ -45,6 +49,7 @@ export function useRunRequests(
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `retry` asks for another read.
   useEffect(() => {
     if (!api) return;
     const reads = readsRef.current;
@@ -101,11 +106,16 @@ export function useRunRequests(
           });
         },
         () => {
-          // A genuine failure, or our own abort: either way the chat's previous entries stand.
+          if (controller.signal.aborted) return;
+          const cancel = visibleTimeout(() => {
+            reads.delete(sessionId);
+            setRetry((count) => count + 1);
+          }, RETRY_MS);
+          controller.signal.addEventListener("abort", cancel, { once: true });
         },
       );
     }
-  }, [api, sessions]);
+  }, [api, sessions, retry]);
 
   return entries;
 }

@@ -220,11 +220,11 @@ describe("KanbanView heal view", () => {
 
   it("resumes through the worker run's Bot", async () => {
     const onResume = vi
-      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .fn<(bot: BotRow, ref: string, plain: boolean) => Promise<WakeResult>>()
       .mockResolvedValue("thread");
     mount(healOf(), { onResume });
     fireEvent.click(await screen.findByRole("button", { name: /Resume/ }, wait));
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(1), wait);
-    expect(onResume).toHaveBeenCalledWith(worker, REF);
+    expect(onResume).toHaveBeenCalledWith(worker, REF, true);
   });
 });

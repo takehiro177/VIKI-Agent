@@ -19,7 +19,8 @@ from viki_agent.catalog import (
     _map_entry,
     _subagent_ids_before,
 )
-from viki_agent.drivers.claude.mapper import Mapper
+from viki_agent.conversations.continuation import shown_prompt
+from viki_agent.drivers.claude.mapper import Mapper, is_command_answer
 from viki_agent.events import HandoverReturned, TextDone, UserMessage, history_item
 
 MAX_HITS = 100
@@ -200,9 +201,11 @@ def _may_yield_text(entry: dict[str, Any]) -> bool:
     """Whether the mapper could make a UserMessage or TextDone of `entry`, decided from its
     shape alone so that search maps no tool result, progress row or tool call. It must never say
     no to an entry that yields one: user text (a string, or text or image blocks, which map to a
-    typed prompt or "[image]"), assistant text blocks, and a queued_command attachment (a folded
-    steer)."""
+    typed prompt or "[image]"), assistant text blocks, a queued_command attachment (a folded
+    steer) and a command's saved answer."""
     kind = entry.get("type")
+    if kind == "system":
+        return is_command_answer(entry)
     if kind == "attachment":
         attachment = entry.get("attachment")
         return isinstance(attachment, dict) and attachment.get("type") == "queued_command"
@@ -283,13 +286,19 @@ class ConversationSearch:
                 if not _may_yield_text(entry):
                     continue
                 for index, event in enumerate(self._texts(entry)[:64]):
-                    snapshot = match_snapshot(event.text, query, budget)
+                    user = isinstance(event, UserMessage)
+                    text = (
+                        shown_prompt(event.command, event.text)
+                        if isinstance(event, UserMessage)
+                        else event.text
+                    )
+                    snapshot = match_snapshot(text, query, budget)
                     if snapshot is None:
                         continue
                     if len(result["hits"]) >= MAX_HITS:
                         result.update(state="partial", reason="response_budget")
                         return result
-                    role = "user" if isinstance(event, UserMessage) else "assistant"
+                    role = "user" if user else "assistant"
                     result["hits"].append(
                         {
                             "role": role,
@@ -386,12 +395,20 @@ class ConversationSearch:
                     else None
                 )
                 if events is not None:
+                    # Records before the first prompt are a part here, but the window makes a turn
+                    # of them only when they show something.
+                    unseen = (
+                        left == 0
+                        and starts[:1] != [0]
+                        and bool(events)
+                        and events[0]["type"] == "user.message"
+                    )
                     return {
                         **empty,
                         "state": "ready",
                         "reason": "",
                         "events": events,
-                        "anchor_turn_index": target - left,
+                        "anchor_turn_index": target - left - unseen,
                         "older_before_uuid": entries[start]["uuid"] if start else None,
                         "newer_after_uuid": entries[end - 1]["uuid"]
                         if end < len(entries)

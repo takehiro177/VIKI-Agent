@@ -177,7 +177,7 @@ def test_full_install_produces_the_designed_layout_and_done(tmp_path: Path) -> N
     assert (server_dir / "_internal" / "x").read_bytes() == b"lib\n"
     assert (server_dir / "_internal" / "extra.dll").read_bytes() == b"extra\n"
     assert not voice_pack.partial_dir(data).exists()
-    assert list(voice_pack.downloads_dir(data).iterdir()) == []
+    assert not voice_pack.downloads_dir(data).exists()
 
     snapshot = voice_pack.snapshot_dir(data)
     assert (snapshot / "weights.bin").read_bytes() == file_blobs[files[0].url]
@@ -365,6 +365,35 @@ def test_disk_check_counts_kokoro_bytes(tmp_path: Path) -> None:
     assert _lines(out) == [{"type": "error", "code": "disk_full"}]
 
 
+def test_an_unfinished_unpack_does_not_count_against_the_resume(tmp_path: Path) -> None:
+    archives, blobs = _archive_pins()
+    files, model_blobs = _model_pins()
+    unpacked, leftover = 5_000_000, 4_000_000
+    data = tmp_path / "data"
+    need = sum(p.size for p in archives) + sum(p.size for p in files) + unpacked + 1024**3
+    partial = voice_pack.partial_dir(data)
+    partial.mkdir(parents=True)
+    (partial / "half.dll").write_bytes(b"\0" * leftover)
+
+    def free(_path: Path) -> int:
+        return need - leftover if (partial / "half.dll").exists() else need
+
+    out = io.StringIO()
+    code = voice_pack_setup.main(
+        ["install", "--data", str(data)],
+        opener=FakeOpener({**blobs, **model_blobs}),
+        out=out,
+        archives=archives,
+        files=files,
+        kokoro=(),
+        unpacked=unpacked,
+        disk_free=free,
+    )
+
+    assert code == 0, _lines(out)
+    assert not (voice_pack.server_dir(data) / "half.dll").exists()
+
+
 def test_an_installed_server_needs_no_disk_space_for_its_archives(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
@@ -389,6 +418,56 @@ def test_an_installed_server_needs_no_disk_space_for_its_archives(tmp_path: Path
 
     assert code == 0, _lines(out)
     assert {url for url, _ in opener.requests} == {pin.url for pin in files}
+
+
+def _install_beside_leftover_archive(data: Path) -> tuple[int, io.StringIO, Path]:
+    """Install with the server in place and an archive an earlier, stopped run left behind."""
+    data.mkdir()
+    _seed_server(data)
+    leftover = voice_pack.downloads_dir(data) / "server.tar.gz"
+    leftover.parent.mkdir()
+    leftover.write_bytes(b"an archive already unpacked")
+    out = io.StringIO()
+    code = voice_pack_setup.main(
+        ["install", "--data", str(data)],
+        opener=FakeOpener({}),
+        out=out,
+        archives=(),
+        files=(),
+        kokoro=(),
+        unpacked=0,
+        disk_free=lambda path: 10**12,
+    )
+    return code, out, leftover
+
+
+def test_an_installed_server_clears_the_archives_a_stopped_install_left(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    code, out, leftover = _install_beside_leftover_archive(data)
+
+    assert code == 0, _lines(out)
+    assert _lines(out)[-1] == {"type": "done"}
+    assert not leftover.exists()
+    assert (voice_pack.server_dir(data) / voice_pack.SERVER_EXE).is_file()
+
+
+def test_an_archive_that_cannot_be_deleted_does_not_fail_the_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    real = voice_pack.remove_tree
+
+    def held_open(path: Path) -> None:
+        if path == voice_pack.downloads_dir(data):
+            raise PermissionError("in use by another program")
+        real(path)
+
+    monkeypatch.setattr(voice_pack, "remove_tree", held_open)
+    code, out, leftover = _install_beside_leftover_archive(data)
+
+    assert code == 0, _lines(out)
+    assert _lines(out)[-1] == {"type": "done"}
+    assert leftover.exists()
 
 
 def test_a_server_tree_without_its_exe_is_replaced(tmp_path: Path) -> None:

@@ -214,6 +214,34 @@ test("a live session lists in Running work, busy; Stop interrupts it and Close e
   viki.client.close();
 });
 
+test("a chat whose turn is over reads working while its background agents run; only Close ends them", async () => {
+  const SESSION = "live-1";
+  const rest = fakeRest({ sessions: [sessionRow({ session_id: SESSION, title: "Live chat" })] });
+  const { viki, socket } = fakeViki();
+  render(<App viki={viki} rest={rest} durable={fakeDurable()} profileApi={emptyProfileApi()} />);
+  act(() => socket.open());
+  makeLive(socket, SESSION);
+  act(() => socket.receive(started(SESSION, 1)));
+  const agents = (seq: number, count: number) =>
+    socket.receive(frame(SESSION, seq, "background.changed", { agents: count, shells: [] }));
+  act(() => agents(2, 1));
+  await openAgentsRunningWork();
+
+  const row = await within(screen.getByRole("tabpanel", { name: "Running work" })).findByText(
+    "Live chat",
+  );
+  const item = row.closest("li");
+  if (!item) throw new Error("no row");
+  const button = (name: string) => within(item).getByRole<HTMLButtonElement>("button", { name });
+  expect(item.textContent).toContain("working");
+  expect(button("Stop").disabled).toBe(true);
+  expect(button("Close").disabled).toBe(false);
+
+  act(() => agents(3, 0));
+  expect(item.textContent).toContain("idle");
+  viki.client.close();
+});
+
 test("a tracked, not-live session stays out of Running work; a live profile session shows its identity through App's inspect wiring", async () => {
   const LIVE = "live-4";
   const PREPARED = "prepared-4";

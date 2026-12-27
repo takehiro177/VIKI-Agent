@@ -53,14 +53,13 @@ from viki_agent.code.merge_proof import candidate_bases
 from viki_agent.code.worktree_archive import (
     _UUID,
     FILES_TIMEOUT_S,
-    LONG_PATHS,
     ArchiveError,
     _run,
 )
 from viki_agent.code.worktrees import parse_worktree_list
 from viki_agent.drivers.roster import PROVIDER_HOMES
 from viki_agent.session import now_iso
-from viki_agent.session_temp import _plain_folder, _writable_again
+from viki_agent.session_temp import _plain_folder
 from viki_agent.workspaces import _reparse, root_key
 
 CHANGES = "CHANGES.diff"
@@ -258,7 +257,7 @@ def _trusted(git: CodeGit, root: Path) -> bool:
 
 def _ask(git: CodeGit, root: Path, *args: str) -> str:
     """Git's answer, with time enough on a busy computer: a timeout refuses the whole copy."""
-    return _run(git, root, *args, config=LONG_PATHS, timeout=FILES_TIMEOUT_S)
+    return _run(git, root, *args, timeout=FILES_TIMEOUT_S)
 
 
 def _where(git: CodeGit, root: Path) -> tuple[str, str, str, str, str]:
@@ -443,7 +442,6 @@ def _through(look: _Look) -> Iterator[Callable[..., str]]:
         index = own / "hooks" / "index"  # `winproc.git` looks for hooks beside it: there is none
         index.write_bytes(_index(look))
         config = (
-            *LONG_PATHS,
             *(part for entry in stored for part in ("-c", entry.replace("\n", "=", 1))),
             *(f"--git-dir={own}", f"--work-tree={look.top}"),
         )
@@ -729,7 +727,7 @@ def _remove(path: Path) -> None:
         return
     try:
         if _folder(os.lstat(path)):
-            shutil.rmtree(osfs.long_path(path), onexc=_writable_again)
+            shutil.rmtree(osfs.long_path(path), onexc=osfs.writable_again)
         else:
             os.unlink(path)
     except Exception as exc:  # OSError, or whatever the retry raised

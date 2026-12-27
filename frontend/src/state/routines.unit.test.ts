@@ -144,6 +144,7 @@ describe("routineAttention", () => {
     expect(routineAttention(item({ last_attempt: blocked }), {})).toEqual({
       kind: "blocked",
       reason: "quota",
+      sessionId: "s1",
     });
   });
 
@@ -167,7 +168,30 @@ describe("routineAttention", () => {
     const skip = run({ occurrence_id: "o2", state: "skipped", reason: "overlap", attempt: null });
     expect(routineAttention(item({ last_run: skip, last_attempt: expired }), NO_CARDS)).toEqual({
       kind: "expired",
+      sessionId: "s1",
     });
+  });
+
+  test("a run that needs the user is not hidden by a sibling of the same slot that ended well", () => {
+    // A card routine starts one run per waiting card; the last of them is `last_attempt`.
+    const done = lastRun({ attempt_id: "a3", session_id: "s3" });
+    const stopped = lastRun({
+      attempt_id: "a1",
+      session_id: "s0",
+      outcome: "blocked",
+      reason: "needs_decision",
+    });
+    const batch = (...runs: RoutineRun[]) => item({ last_attempt: done, last_batch: runs });
+    expect(routineAttention(batch(done, expired, stopped), NO_CARDS)).toEqual({
+      kind: "expired",
+      sessionId: "s1",
+    });
+    expect(routineAttention(batch(done, stopped), NO_CARDS)).toEqual({
+      kind: "blocked",
+      reason: "needs_decision",
+      sessionId: "s0",
+    });
+    expect(routineAttention(batch(done), NO_CARDS)).toBeNull();
   });
 
   test("counts the routines with attention", () => {

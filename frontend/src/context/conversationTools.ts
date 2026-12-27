@@ -4,11 +4,13 @@ import type { AgentProvider } from "../protocol";
 import { agentLabel } from "../state/chatAgents";
 import { promptCut, rejoinPrompt, type SessionView } from "../state/view";
 import { type Attachment, parseAttachments } from "../turnInput";
+import { sentWords } from "../voice/voiceRecall";
 
 export const ARCHIVE_FORMAT_VERSION = 1;
 export const ARCHIVE_MAX_BYTES = 8 * 1024 * 1024;
 export const ARCHIVE_MAX_TURNS = 1_000;
 export const ARCHIVE_MAX_TEXT_BYTES = 1 * 1024 * 1024;
+export const ARCHIVE_MAX_TITLE_BYTES = 512;
 /** Media entries that carry bytes; the server inspects each one, so an export embeds this many
  * images and writes the rest as `unavailable`. */
 export const ARCHIVE_MAX_EMBEDDED_MEDIA = 100;
@@ -18,20 +20,12 @@ export interface ConversationTarget {
   readonly turnId: string;
 }
 
-export interface QuoteDraft {
-  readonly text: string;
-  readonly source: ConversationTarget;
-}
-
-export function quoteTurn(target: ConversationTarget, text: string): QuoteDraft {
-  const normalized = text.replace(/\r\n?/g, "\n");
-  return {
-    text: normalized
-      .split("\n")
-      .map((line) => `> ${line}`)
-      .join("\n"),
-    source: target,
-  };
+export function quoteTurn(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
 }
 
 export interface ArchiveTurn extends ConversationTarget {
@@ -92,7 +86,7 @@ export function parseReadOnlyArchive(input: unknown): ReadOnlyConversationArchiv
   const s = session as Record<string, unknown>;
   const sessionId = string(s.session_id, "session id", 128);
   if (!UUID.test(sessionId)) throw new ArchiveParseError("invalid session id");
-  const title = s.title === "" ? "" : string(s.title, "title", 512);
+  const title = s.title === "" ? "" : string(s.title, "title", ARCHIVE_MAX_TITLE_BYTES);
   if (!Array.isArray(root.turns) || root.turns.length > ARCHIVE_MAX_TURNS)
     throw new ArchiveParseError("too many turns");
   const ids = new Set<string>();
@@ -204,11 +198,16 @@ function refuseCutPrompt(archive: ReadOnlyConversationArchive): void {
 
 export function exportConversationArchive(archive: ReadOnlyConversationArchive): string {
   refuseCutPrompt(archive);
+  // A chat's name can be longer than an import takes. Streaming decode drops a split character.
+  const title = new TextDecoder().decode(
+    new TextEncoder().encode(archive.session.title).subarray(0, ARCHIVE_MAX_TITLE_BYTES),
+    { stream: true },
+  );
   return JSON.stringify({
     format_version: 1,
     kind: "viki-conversation-archive",
     read_only: true,
-    session: { session_id: archive.session.sessionId, title: archive.session.title },
+    session: { session_id: archive.session.sessionId, title },
     turns: archive.turns.map((turn) => ({
       turn_id: turn.turnId,
       role: turn.role,
@@ -239,7 +238,7 @@ export function selectedArchive(
     if (!selected.has(turn.id) || turn.status === "running") continue;
     const target = { sessionId: view.sessionId, turnId: turn.id };
     cut ||= promptCut(turn);
-    const prompt = turn.user ? rejoinPrompt(turn.user) : "";
+    const prompt = turn.user ? sentWords(rejoinPrompt(turn.user)) : "";
     if (turn.user && (prompt || turn.user.attachments?.length))
       turns.push({
         ...target,
@@ -283,10 +282,11 @@ export async function withArchiveMedia(
       media.push({ asset_id: asset.asset_id, unavailable: true });
       continue;
     }
-    estimatedBytes += Math.ceil(asset.byte_size / 3) * 4 + 128;
-    if (estimatedBytes > ARCHIVE_MAX_BYTES) throw new ArchiveParseError("archive is too large");
     try {
       const blob = await api.read(asset.asset_id, signal);
+      // Counted once it is read: a picture no longer stored adds only a short row.
+      estimatedBytes += Math.ceil(asset.byte_size / 3) * 4 + 128;
+      if (estimatedBytes > ARCHIVE_MAX_BYTES) throw new ArchiveParseError("archive is too large");
       if (blob.size !== asset.byte_size || blob.type !== asset.media_type)
         throw new ArchiveParseError("attachment changed");
       const buffer = await blob.arrayBuffer();
@@ -323,7 +323,10 @@ export async function deriveArchiveId(bytes: ArrayBuffer): Promise<string> {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function exportConversationMarkdown(archive: ReadOnlyConversationArchive): string {
+export function exportConversationMarkdown(
+  archive: ReadOnlyConversationArchive,
+  assistantName = "VIKI",
+): string {
   refuseCutPrompt(archive);
   const lines = [
     `# ${archive.session.title}`,
@@ -332,7 +335,7 @@ export function exportConversationMarkdown(archive: ReadOnlyConversationArchive)
     "",
   ];
   for (const turn of archive.turns) {
-    const by = turn.from ? writtenBy(turn.from) : turn.role === "user" ? "You" : "VIKI";
+    const by = turn.from ? writtenBy(turn.from) : turn.role === "user" ? "You" : assistantName;
     lines.push(`## ${by}`, "", turn.text, "");
     if (turn.attachments?.length)
       lines.push(

@@ -306,13 +306,20 @@ class WorktreeReady:
         except (CodeRunError, CodeError) as exc:
             return Included(0, 0, exc.code)
 
-    async def start(self, workspace_id: str, worktree_id: str, check_id: str) -> str:
+    async def start(
+        self, workspace_id: str, worktree_id: str, check_id: str, *, wait: bool = False
+    ) -> str:
         """Start the setup check in the worktree: `running`, or the code that refused it.
-        `not_flagged` when `check_id` is no longer the folder's setup check."""
+        `not_flagged` when `check_id` is no longer the folder's setup check. With `wait`, one
+        that finds its check or every run slot taken is `running` too: it starts once a run
+        ends."""
         if self._store.setup_check_id(workspace_id) != check_id:
             return "not_flagged"
         try:
-            await self._runner.start(check_id, worktree_id)
+            if wait:
+                await self._runner.start_or_wait(check_id, worktree_id)
+            else:
+                await self._runner.start(check_id, worktree_id)
         except (CodeRunError, CodeError) as exc:
             return exc.code
         return "running"

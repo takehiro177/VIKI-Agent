@@ -32,7 +32,7 @@ export function VaultTiles({ counts, additions = [], onOpen }: VaultTilesProps):
             disabled={!onOpen}
             onClick={() => onOpen?.(folder)}
           >
-            <div className="tile-n mono roll-host">
+            <div className={count === undefined ? "tile-n mono" : "tile-n mono roll-host"}>
               {count === undefined ? (
                 <>
                   <span aria-hidden="true">—</span>

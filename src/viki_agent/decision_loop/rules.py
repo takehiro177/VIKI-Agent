@@ -1,14 +1,13 @@
 """The rules policy: a deterministic `decide` for every candidate, no model call needed.
 
-Pure: no I/O, no clock reads and no randomness. A port of the earlier engine's decision
-path, with its modes, study schedule and fallback dropped — this build ships rules only.
-`mission_report` is new here: it always notifies, once neither a mute nor a pending later
-holds it back. The server, the bots and the client import the vocabulary here, so one name
-always means one thing.
+Pure: no I/O, no clock reads and no randomness. `mission_report` always notifies, once neither a
+mute nor a pending later holds it back. The server, the bots and the client import the vocabulary
+here, so one name always means one thing.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Mapping
@@ -18,7 +17,7 @@ from typing import Any
 
 from viki_agent.decision_loop import action_registry, contracts
 
-ATTENTION = ELIGIBLE = ("silent", "defer", "notify")
+ELIGIBLE = ("silent", "defer", "notify")
 
 REASONS = (
     "muted_by_owner",
@@ -289,7 +288,7 @@ _CHECK_REASONS = {"commit_checks": "checks_not_run"}
 _TRIAGE_REASONS = {"inbox_triage": "inbox_unsorted"}
 
 
-_COUNT_LABELS = {
+_COUNT_LABELS = {  # a plural loses its "s" for a count of 1
     "approvals": {"native": "chat requests", "proposals": "proposals"},
     "tasks_due": {"overdue": "overdue", "today": "due that day", "soon": "due soon"},
     "inbox": {"count": "in the inbox"},
@@ -312,7 +311,7 @@ def recorded_context(topic: str, raw: str) -> str:
     if not isinstance(facts, dict):
         return ""
     parts = [
-        f"{count} {label}"
+        f"{count} {label.removesuffix('s') if count == 1 else label}"
         for key, label in _COUNT_LABELS.get(topic, {}).items()
         if type(count := facts.get(key)) is int and 0 <= count <= 1_000_000_000
     ]
@@ -322,12 +321,11 @@ def recorded_context(topic: str, raw: str) -> str:
         key, label = ("next_run", "Scheduled") if topic == "routine" else ("oldest", "Oldest")
         value = facts.get(key)
         if isinstance(value, str):
-            try:
-                at = datetime.fromisoformat(value)
-            except ValueError:
-                pass
-            else:
-                parts.append(f"{label} {at.isoformat(' ', timespec='minutes')}")
+            # Local time, as the window shows its own. Windows raises OSError for a year it
+            # cannot convert.
+            with contextlib.suppress(ValueError, OverflowError, OSError):
+                at = datetime.fromisoformat(value).astimezone()
+                parts.append(f"{label} {at:%Y-%m-%d %H:%M}")
     return " · ".join(parts)
 
 

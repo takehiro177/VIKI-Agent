@@ -21,7 +21,7 @@ export const catalog = defineCatalog({
     "error.not_directory": "The path is not a folder.",
     "error.invalid_transition": "That policy change is not allowed from the current policy.",
     "error.denied_location":
-      "This location is not allowed for a vault (a temporary, system, cloud-synced or app folder).",
+      "This location is not allowed for a vault (a whole drive, your home folder, or a temporary, system, cloud-synced or app folder).",
     "error.protected_overlap": "This folder lies inside, or contains, a protected vault.",
     /* The three protected refusals below are filled from the server's `extra.name` (the
      * protected vault's display name) and `extra.path` (its old path, or where it is now). */
@@ -35,12 +35,16 @@ export const catalog = defineCatalog({
      * this row instead of `error.protected_moved`. */
     "error.protected_moved_in_bin":
       "The protected vault {name} is in the Recycle Bin. Restore it, or empty the Recycle Bin, then try again.",
+    "error.protected_nested":
+      "{name}, at {path}, holds this protected project, lies inside it or can't be checked for it. Removing the project would end its protection there. Move one folder out of the other, then remove the project.",
     "error.stale_inspection":
       "This folder changed since you read its trust page. Read it again before you trust it.",
     "error.protected_root": "A protected vault's policy cannot be changed.",
     "error.unknown_workspace": "No such registration.",
     "error.destination_not_empty": "The destination already has content.",
     "error.overlaps_registration": "This folder overlaps a registered vault.",
+    "error.registered_folder_gone":
+      "The folder of a registered vault or project is gone from {display}. Use another name or location, or make that folder again and open it.",
     "error.case_collision": "A folder differing only in letter case is already registered.",
     "error.acknowledgement_required": "Confirm every item first: {required}.",
     "error.root_unavailable": "The folder is not where it was registered.",
@@ -52,7 +56,11 @@ export const catalog = defineCatalog({
 
     "field.invalid_path": "Not a usable path.",
     "field.invalid_name": "Not a usable name (1–256 characters).",
-    "field.denied_location": "Not allowed here (temporary, system, cloud-synced or app folder).",
+    /* `extra.field` is "folder": the folder's own limits, which are tighter than the name's. */
+    "field.invalid_name.folder":
+      "Not a usable folder name: 1 to 64 characters, and not one Windows keeps for itself, such as CON or AUX.",
+    "field.denied_location":
+      "Not allowed here (a whole drive, your home folder, or a temporary, system, cloud-synced or app folder). A folder inside a drive or your home folder is fine.",
     "field.unsupported_location": "This volume cannot hold a vault.",
     "field.overlaps_registration": "Overlaps a registered vault.",
     "field.protected_overlap": "Inside or around a protected vault.",

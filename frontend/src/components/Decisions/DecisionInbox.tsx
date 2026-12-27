@@ -6,7 +6,7 @@
  *
  * Keyboard triage: j/k (or the arrows) move the roving focus across every
  * `[data-approval-row]` this dialog holds, Enter opens the focused row's own `[data-approval-open]`
- * control, and a/e/r/l act on the row. For a native row, a and r arm `decisionQueue.tsx`'s 5 s
+ * control, and a/e/r act on the row. For a native row, a and r arm `decisionQueue.tsx`'s 5 s
  * undo window before calling `onDecide`, so a key press is never irreversible the
  * instant it lands. The guard (composing, Ctrl/Alt/Meta, a text-entry target, or a nested dialog
  * already owning the key) and the row navigation are generic over any `[data-approval-row]`, not
@@ -24,6 +24,7 @@ import {
 } from "react";
 import type { DecisionItem, NativeDecision } from "../../state/decisions";
 import { cardLine } from "../../state/liveNow";
+import { useIdentity } from "../Avatar/identity";
 import { visibleLine } from "../Cards/visibleText";
 import { isComposingKeydown } from "../Composer/ime";
 import { useModalFocus } from "../Dialog/useModalFocus";
@@ -117,6 +118,7 @@ function DecisionInboxPanel({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const queue = useDecisionQueue();
+  const identity = useIdentity();
   const [note, setNote] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutsId = useId();
@@ -165,32 +167,28 @@ function DecisionInboxPanel({
       return;
     }
 
-    if (!currentRow || (key !== "a" && key !== "e" && key !== "r" && key !== "l")) return;
+    if (!currentRow || (key !== "a" && key !== "e" && key !== "r")) return;
     event.preventDefault();
+    // The focus moves on with each answer, so a held key would answer rows nobody read.
+    if (event.repeat) return;
     setNote(null);
 
-    const actionAttr =
-      key === "a" ? "approve" : key === "e" ? "edit" : key === "r" ? "reject" : "later";
+    const actionAttr = key === "a" ? "approve" : key === "e" ? "edit" : "reject";
     const item = natives.find((native) => native.id === currentRow.dataset.id);
 
     if (!item) {
       // A focused row that is not a native is a section row (DecisionSection's): it
       // carries its own `[data-approval-action]` buttons, found and clicked by that attribute
-      // alone, with no need for this file to know the row's item shape. A missing Later just
-      // moves on, like a native row's l; any other missing button, or one that is present but
-      // disabled, shows the note instead; a present, enabled button is clicked (approve and later
-      // also move focus to the next row, same as a native row's — edit and reject leave focus for
-      // whatever they open, e.g. ReasonDialog).
+      // alone, with no need for this file to know the row's item shape. A missing button, or one
+      // that is present but disabled, shows the note instead; a present, enabled button is
+      // clicked (approve also moves focus to the next row, same as a native row's; edit and
+      // reject leave focus for whatever they open, e.g. ReasonDialog).
       const button = currentRow.querySelector<HTMLButtonElement>(
         `[data-approval-action="${actionAttr}"]`,
       );
-      if (!button && actionAttr === "later") {
-        focusNextRow(currentRow);
-        return;
-      }
       if (button && !button.disabled) {
         button.click();
-        if (actionAttr === "approve" || actionAttr === "later") focusNextRow(currentRow);
+        if (actionAttr === "approve") focusNextRow(currentRow);
         return;
       }
       const label =
@@ -200,10 +198,6 @@ function DecisionInboxPanel({
     }
     if (key === "e") {
       setNote(NO_EDIT_NOTE);
-      return;
-    }
-    if (key === "l") {
-      focusNextRow(currentRow);
       return;
     }
     const allow = key === "a";
@@ -289,7 +283,7 @@ function DecisionInboxPanel({
                     </div>
                     <div className="decision-row-meta">
                       {workspaceName ? `${workspaceName} · ` : ""}
-                      {item.provider} · {item.actor}
+                      {item.provider} · {item.actor ?? identity.assistantName}
                     </div>
                     {/* The row's a and r keys answer from these lines, so they read as what was
                       sent: uncut, hidden characters as codes, line breaks drawn (visibleText.ts). */}

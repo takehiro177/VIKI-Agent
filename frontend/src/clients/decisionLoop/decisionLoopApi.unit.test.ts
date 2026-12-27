@@ -863,6 +863,33 @@ describe("Decision API timeout and abort", () => {
     expect(failure?.status).toBe(0);
   });
 
+  it.each<[string, (api: DecisionLoopApi) => Promise<unknown>, unknown]>([
+    ["startMission", (api) => api.startMission(ITEM_KEY, "prepare"), EXAMPLES.mission],
+    ["startSeat", (api) => api.startSeat(CALL_ID), EXAMPLES.page.missions],
+    ["runChecks", (api) => api.runChecks(CALL_ID), EXAMPLES.page.missions],
+    ["suggestInbox", (api) => api.suggestInbox(ITEM_KEY), EXAMPLES.page.missions],
+  ])(
+    "%s waits past the server's own 60 s for a start, and gives up at 90 s",
+    async (_name, start, answer) => {
+      vi.useFakeTimers();
+      const slow = createDecisionLoopApi(
+        "tok",
+        (_url, init) =>
+          new Promise<Response>((resolve, reject) => {
+            setTimeout(() => resolve(reply(answer)), 61_000);
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      );
+      const started = start(slow).catch((error) => error);
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(await started).toEqual(answer);
+
+      const failure = asError(start(createDecisionLoopApi("tok", hangingFetch())));
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(await failure).toMatchObject({ code: "timeout", status: 0 });
+    },
+  );
+
   it("refuses an already-aborted call before fetching, at status 0", async () => {
     const { api, fetchImpl } = setup(reply(EXAMPLES.launcher));
     const controller = new AbortController();

@@ -158,33 +158,44 @@ class SavedOffers:
                 "ORDER BY created_at DESC LIMIT ?",
                 (scope, _stamp(now - SAVE_WINDOW), MAX_EPISODES),
             ).fetchall()
-        sealed: list[tuple[str, Shape, ByDay, bytes]] = []
-        for shape, by_day in _ready(found, zone):
-            proposal_id = str(uuid.uuid4())
-            body = _seal(_context(scope, proposal_id), _plain(shape, by_day), _BODY_BYTES)
-            sealed.append((proposal_id, shape, by_day, body))
-        if not sealed:
+        ready = _ready(found, zone)
+        if not ready:
             return None
+        with self._transaction(write=False) as connection:
+            chosen = self._next(connection, scope, ready)
+        if chosen is None:
+            return None
+        shape, by_day = chosen
+        proposal_id = str(uuid.uuid4())
+        body = _seal(_context(scope, proposal_id), _plain(shape, by_day), _BODY_BYTES)
         with self._transaction(write=True) as connection:
-            open_offers = connection.execute(
-                f"SELECT scope FROM decision_proposals WHERE name=? AND {_OPEN}", (OFFER,)
-            ).fetchall()
-            if any(held == scope for (held,) in open_offers):
-                return None
-            if self._saved.count(connection) + len(open_offers) >= MAX_SAVED:
-                return None
-            for proposal_id, shape, by_day, body in sealed:
-                digest = shape_hash(shape)
-                if _holds(connection, scope, digest) or self._saved.holds_shape(
-                    connection, scope, digest
-                ):
-                    continue
-                connection.execute(
-                    f"INSERT INTO decision_proposals (name,{_COLUMNS},scope,body) "
-                    "VALUES (?,?,?,?,?,NULL,NULL,NULL,?,?)",
-                    (OFFER, proposal_id, digest, stamped, stamped, scope, body),
-                )
-                return OfferRecord(proposal_id, scope, shape, by_day, stamped, stamped, None, None)
+            if self._next(connection, scope, [chosen]) is None:
+                return None  # another write came between; the next call looks again
+            connection.execute(
+                f"INSERT INTO decision_proposals (name,{_COLUMNS},scope,body) "
+                "VALUES (?,?,?,?,?,NULL,NULL,NULL,?,?)",
+                (OFFER, proposal_id, shape_hash(shape), stamped, stamped, scope, body),
+            )
+        return OfferRecord(proposal_id, scope, shape, by_day, stamped, stamped, None, None)
+
+    def _next(
+        self, connection: sqlite3.Connection, scope: str, ready: Sequence[tuple[Shape, ByDay]]
+    ) -> tuple[Shape, ByDay] | None:
+        """The first of `ready` the scope may be offered now, or None."""
+        open_offers = connection.execute(
+            f"SELECT scope FROM decision_proposals WHERE name=? AND {_OPEN}", (OFFER,)
+        ).fetchall()
+        if any(held == scope for (held,) in open_offers):
+            return None
+        if self._saved.count(connection) + len(open_offers) >= MAX_SAVED:
+            return None
+        for shape, by_day in ready:
+            digest = shape_hash(shape)
+            if not (
+                _holds(connection, scope, digest)
+                or self._saved.holds_shape(connection, scope, digest)
+            ):
+                return shape, by_day
         return None
 
     def holds(self, scope: str, proposal_id: str) -> bool:

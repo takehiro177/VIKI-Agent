@@ -41,6 +41,7 @@ from viki_agent.vaults.vault_publication import (
     PublicationJournal,
     PublicationOutcome,
     PublicationRecoveryStatus,
+    RenamedOutcome,
     VaultPublicationService,
 )
 from viki_agent.vaults.vault_write_api import vault_write_routes
@@ -635,3 +636,21 @@ def test_an_instruction_save_that_would_lock_its_vault_is_refused(harness: accep
     assert saved.status_code == 200, saved.text
     note = harness.note(ordinary, "after.md", "x\n", None)
     assert note.status_code == 200, note.text
+
+
+def test_a_letter_case_rename_answers_a_conflict_with_the_name_on_disk() -> None:
+    class Renamed(_Service):
+        async def save(self, *args: Any, **kwargs: Any) -> PublicationOutcome:
+            return RenamedOutcome(
+                "00000000-0000-4000-8000-000000000002", "conflict", renamed_to="notes/Note.md"
+            )
+
+    with TestClient(_app(Renamed())) as client:
+        response = client.put(_path(), headers=MUTATION, json=_body(expected_sha256="0" * 64))
+    assert response.status_code == 409
+    assert response.json() == {
+        "operation_id": "00000000-0000-4000-8000-000000000002",
+        "status": "conflict",
+        "cleanup_pending": False,
+        "renamed_to": "notes/Note.md",
+    }

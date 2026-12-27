@@ -11,18 +11,20 @@
  * language specifically; any other language, Auto included, accepts any installed voice instead.
  * A Voicebox voice up bypasses the whole gate. The card line itself stays English only — it is
  * always spoken in `HANDS_FREE_LANGUAGE`'s local voice, when one is installed, whatever the
- * dictation language is. A turn's spoken answer is prepared the way its own Read prepares the
- * whole reply (`prepareReadAloud`, with `spokenAnswer` picking what is read): in the voice for the
- * language detected in it, and an answer with no installed voice for that language is silent, so
- * the mic re-arms. With a Voicebox voice, an answer in a language Voicebox speaks goes to Voicebox
+ * dictation language is. A turn's spoken answer is prepared by `prepareReadAloud`, with
+ * `spokenAnswer` picking what is read: in the voice for the language detected in it, and an answer
+ * with no installed voice for that language is silent, so the mic re-arms. With a Voicebox voice, an answer in a language Voicebox speaks goes to Voicebox
  * instead (`playVoicebox`); should Voicebox fail before its first audio, the system voice reads it,
  * and with none for the language the mode ends (`speech_failed`). Early speech (`useEarlySpeech`)
- * whose first audio played owns the reply when its turn ends: nothing is requested again.
+ * whose first audio played owns the reply when its turn ends: nothing is requested again. While it
+ * sounds in a running turn, a mic press silences the rest of that turn and the loop keeps waiting.
+ * One window at a time holds the mode (`claimHandsFree`).
  *
  * Recovery: a Voicebox answer with a system voice prepared for it waits at most
  * `FIRST_AUDIO_DEADLINE_MS` after its turn ends for its first audio (early speech's first request
  * still out then stops at that deadline too, and the system voice reads the answer at once), and
- * should its audio fail later that system voice reads the whole answer, once. A device change
+ * should its audio fail later that system voice reads the whole answer, once (early speech's is
+ * prepared only then). A device change
  * does not pause hands-free speech (the controller's devicechange listener skips `handsfree:`
  * owners), and a mic press while the loop thinks and the answer's voice is fetched drops that
  * answer, so the mic re-arms. Each hands-free send warms the voice pack (engine "pack", unless
@@ -34,13 +36,12 @@
  * the answer keeps playing instead, and only once it is done does re-arming leave `hidden` rather
  * than reopening the mic — checked against the window's own visibility, not a timer, since a
  * hidden tab throttles timers and the mic must never open while hidden. Every way out of the
- * loop, the hook's own (Esc, the toggle, a session switch, pagehide, another reply's Read, leaving
+ * loop, the hook's own (Esc, the toggle, a session switch, pagehide, another playback, leaving
  * the chat) or the Composer's (`bridge.dispatch`'s `exit`), goes through one `leave` function: an
  * answer still pending when it runs reports `dropped <reason>`; any other phase leaves quietly.
  */
 import { useContext, useEffect, useReducer, useRef, useState } from "react";
 import type { MarkdownParser } from "../components/Conversation/markdownParser";
-import type { ReadAloudSettings } from "../components/Conversation/ReadAloud";
 import { en } from "../i18n/index";
 import type { SessionView, TextBlock, Turn } from "../state/view";
 import type { DictationApi, HandsFreeReportEvent, VoiceStatus } from "./dictationTypes";
@@ -55,6 +56,7 @@ import {
   REARM_DELAY_MS,
   speechOwner,
 } from "./handsFree";
+import { claimHandsFree } from "./handsFreeLock";
 import { pickVoice, type ReadAloud } from "./readAloud";
 import {
   type PreparedSpeech,
@@ -65,6 +67,7 @@ import {
 import { READ_ALOUD_LANGUAGES } from "./readAloudText";
 import { spokenAnswer, withSpokenAnswerRequest } from "./spokenAnswer";
 import { useEarlySpeech } from "./useEarlySpeech";
+import type { ReadAloudSettings } from "./useReadAloudSettings";
 import type { VoiceboxSettings } from "./voiceboxApi";
 import type { VoiceboxFeed } from "./voiceboxFeed";
 import { packFilesInstalled, VoicePackContext, type VoicePackServices } from "./voicePackApi";
@@ -181,6 +184,8 @@ export interface UseHandsFree {
    * out, or the answer's own): until its first audio plays, the system voice takes over, or the
    * request fails or is dropped. */
   preparing?: boolean;
+  /** "Speak while VIKI writes" sounds while its turn still runs: a mic press stops it. */
+  sounding?: boolean;
   /** Listening, after the speech ended: its words are being decoded and no sound is taken in
    * until they come back. */
   transcribing?: boolean;
@@ -193,7 +198,8 @@ export interface UseHandsFree {
   dismissNotice(): void;
   /** The strip's own interrupt button (`micPressed`, as the Composer's mic sends it): speaking
    * moves straight to listening, matching a physical mic press; while the loop thinks and the
-   * answer's voice is being fetched, that answer is dropped and the mic re-arms. */
+   * answer's voice is being fetched, that answer is dropped and the mic re-arms; while early
+   * speech sounds, the rest of its turn stays silent. */
   interrupt(): void;
   /** The strip's "Set up dictation…" button (shown under `dictation_unavailable`): opens Settings
    * › Chat through the read-aloud `openVoiceSettings`, if the window wired one up. */
@@ -257,10 +263,11 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     setPreparingState(turnId !== null);
   }
   // The Voicebox answer playing now: its feed, whose failure code says why its audio stopped, and
-  // the system voice prepared for it (null with none installed for its language).
+  // the system voice prepared for it (null with none installed for its language), or how to prepare
+  // it for early speech, whose answer was not known when it began.
   const fallbackRef = useRef<{
     owner: string;
-    fallback: PreparedSpeech | null;
+    fallback: PreparedSpeech | null | (() => Promise<PreparedSpeech | null>);
     feed: VoiceboxFeed;
   } | null>(null);
   // Set while the speaking check restarts that answer in the system voice, whose own begin and
@@ -280,6 +287,17 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     dispatch({ type: "exit", reason });
     phaseRef.current = "off";
   }
+  // This window's claim on the app's one voice conversation, held from Enter (the first-use notice
+  // included) until the mode is off.
+  const claimRef = useRef<(() => void) | null>(null);
+  const holding = state.phase !== "off" || state.noticeOpen;
+  useEffect(() => {
+    if (!holding) return;
+    return () => {
+      claimRef.current?.();
+      claimRef.current = null;
+    };
+  }, [holding]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: markEngineDown and setPreparing only close over refs and state setters, so a fresh identity each render changes nothing.
   useEffect(() => {
     if (state.phase !== "off") return;
@@ -361,9 +379,9 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     if (!options.chatShown) leave("view");
   }, [options.chatShown]);
 
-  // Half-duplex: a playback this loop does not own, such as a reply's own
-  // Read, never plays into an open capture. One that begins while listening ends the mode quietly,
-  // at its `begin`; the Composer's falling edge then cancels the capture, and the Read plays. One
+  // Half-duplex: a playback this loop does not own, such as a Settings preview, never plays into
+  // an open capture. One that begins while listening ends the mode quietly, at its `begin`; the
+  // Composer's falling edge then cancels the capture, and the playback goes on. One
   // already playing when the loop enters rearming or speaking — its `begin` fired before this
   // subscription existed, so no later notify will ever report it — is caught by this same check,
   // run once up front; entering listening skips that immediate check, since the toggle's own
@@ -389,6 +407,36 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     cardsOpenRef.current = cardsOpen;
     dispatch({ type: "card", open: cardsOpen });
   }, [cardsOpen]);
+  // A background agent's card can open while the loop listens or speaks, which it does not
+  // interrupt: the next message's wait announces it, once.
+  const announcedCards = useRef<readonly string[]>([]);
+  const openCards = (options.view?.cards ?? []).map((card) => card.data.tool_use_id).join("\n");
+  useEffect(() => {
+    const ids = openCards.split("\n").filter(Boolean);
+    if (state.phase === "waiting") announcedCards.current = ids;
+    else if (state.phase === "thinking" && ids.some((id) => !announcedCards.current.includes(id)))
+      dispatch({ type: "card", open: true });
+  }, [state.phase, openCards]);
+
+  // A message can be accepted and Claude Code then not start: that opens no turn to wait on.
+  const startFailure = options.view?.error ?? options.view?.blocked ?? null;
+  useEffect(() => {
+    if (startFailure === null || !AWAITING_TURN.includes(phaseRef.current)) return;
+    if (optionsRef.current.view?.turns.at(-1)?.status === "running") return;
+    dispatch({ type: "turnFinished", turnId: "", outcome: "failed" });
+  }, [startFailure]);
+  // A chat closed or archived elsewhere loses its view with no end of the turn.
+  const viewOwner = useRef<string | null>(null);
+  const hasView = options.view !== undefined;
+  useEffect(() => {
+    if (hasView) viewOwner.current = options.sessionKey;
+    else if (viewOwner.current !== null) {
+      const gone = viewOwner.current === options.sessionKey;
+      viewOwner.current = null;
+      if (gone && AWAITING_TURN.includes(phaseRef.current))
+        dispatch({ type: "turnFinished", turnId: "", outcome: "stopped" });
+    }
+  }, [hasView, options.sessionKey]);
 
   // A reply's parse requests still out, cancelled with the window's worker when this unmounts.
   const parseOwners = useRef(new Set<object>());
@@ -446,6 +494,11 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     const deadline = new AbortController();
     const timer = window.setTimeout(() => deadline.abort(), FIRST_AUDIO_DEADLINE_MS);
     const owner = speechOwner(turnId);
+    const systemVoice = async () => {
+      const blocks = answerBlocks(lastTurn);
+      const outcome = await prepareReadAloud(blocks, parse, controller, voices, spokenAnswer);
+      return outcome.kind === "speak" ? outcome.speech : null;
+    };
     void (async () => {
       // Early speech's first request still out (its begin held, nothing playing) is the answer's
       // voice being fetched. Once the deadline passes it stops, and the answer below falls back at
@@ -461,8 +514,10 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
       if (early1.failure !== null && ENGINE_DOWN_CODES.includes(early1.failure)) {
         markEngineDown(true);
       }
-      if (early1.played) {
-        if (!stale()) dispatch({ type: "turnFinished", turnId, outcome: "speakable" });
+      if (early1.feed) {
+        if (stale()) return;
+        fallbackRef.current = { owner, fallback: systemVoice, feed: early1.feed };
+        dispatch({ type: "turnFinished", turnId, outcome: "speakable" });
         return;
       }
       const outcome = await prepareReadAloud(
@@ -561,14 +616,26 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     const turnId = state.turnId;
     const owner = speechOwner(turnId);
     const controller = optionsRef.current.readAloud.controller;
+    let live = true;
     const failed = () => {
       const playing = fallbackRef.current?.owner === owner ? fallbackRef.current : null;
       fallbackRef.current = null;
       const code = playing?.feed.failure() ?? null;
       if (code !== null && ENGINE_DOWN_CODES.includes(code)) markEngineDown(true);
+      const reason = playing === null ? "playback_failed" : (code ?? "audio_failed");
       const fallback = playing?.fallback ?? null;
+      if (typeof fallback !== "function") {
+        restart(fallback, reason);
+        return;
+      }
+      restartingRef.current = true;
+      void fallback().then((speech) => {
+        if (live) restart(speech, reason);
+      });
+    };
+    const restart = (fallback: PreparedSpeech | null, reason: string) => {
       if (fallback === null) {
-        report("failed", playing === null ? "playback_failed" : (code ?? "audio_failed"));
+        report("failed", reason);
         dispatch({ type: "speechFailed", turnId });
         return;
       }
@@ -586,7 +653,7 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
       if (started && controller.statusOf(owner) === "failed") started = false;
       if (started) {
         setNote("voice_fallback");
-        report("fallback", code ?? "audio_failed");
+        report("fallback", reason);
         return;
       }
       report("failed", "synth_failed");
@@ -602,7 +669,12 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
       }
     };
     check();
-    return controller.subscribe(check);
+    const unsubscribe = controller.subscribe(check);
+    return () => {
+      live = false;
+      restartingRef.current = false;
+      unsubscribe();
+    };
   }, [state.phase, state.turnId]);
 
   // The pause before the mic re-arms (speech ended, or the turn had nothing to speak). A window
@@ -644,14 +716,12 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     })();
   }, [state.phase]);
 
-  function canStartListening(): boolean {
-    const now = optionsRef.current;
-    return (
-      document.visibilityState !== "hidden" &&
-      now.chatShown &&
-      (now.view?.cards.length ?? 0) === 0 &&
-      now.view?.turns.at(-1)?.status !== "running"
-    );
+  const chatOnScreen = () => document.visibilityState !== "hidden" && optionsRef.current.chatShown;
+
+  /** A reply runs or a card waits: the loop would have no turn of its own to wait on. */
+  function chatBusy(): boolean {
+    const { view } = optionsRef.current;
+    return (view?.cards.length ?? 0) > 0 || view?.turns.at(-1)?.status === "running";
   }
 
   async function toggle(): Promise<void> {
@@ -673,14 +743,27 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     const voice =
       voicebox && up ? true : await hasLocalVoice(readAloud.controller, readAloud.voices, language);
     // The window hid, the chat left the screen or a second click entered while those were read.
-    const now = optionsRef.current;
-    if (
+    const overtaken = () =>
       intent !== entryIntent.current ||
-      sessionKey !== now.sessionKey ||
+      sessionKey !== optionsRef.current.sessionKey ||
       phaseRef.current !== "off" ||
-      !canStartListening()
-    ) {
+      !chatOnScreen();
+    if (overtaken()) return;
+    if (chatBusy()) {
+      dispatch({ type: "refused", notice: "busy" });
       return;
+    }
+    if (status !== null && voice && claimRef.current === null) {
+      const claim = await claimHandsFree();
+      if (overtaken() || chatBusy()) {
+        claim?.();
+        return;
+      }
+      if (claim === null) {
+        dispatch({ type: "refused", notice: "other_window" });
+        return;
+      }
+      claimRef.current = claim;
     }
     markEngineDown(voicebox !== null && !up);
     dispatch({
@@ -692,8 +775,12 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
   }
 
   function confirmNotice(): void {
-    if (!canStartListening()) {
+    if (!chatOnScreen()) {
       dispatch({ type: "noticeCancelled" });
+      return;
+    }
+    if (chatBusy()) {
+      dispatch({ type: "refused", notice: "busy" });
       return;
     }
     optionsRef.current.readAloud.acknowledge();
@@ -712,7 +799,7 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
 
   /** The Composer's events and the strip's interrupt on their way to the reducer: the next capture
    * heard clears the note, an accepted send warms the voice pack, and a mic press while the loop
-   * thinks and the answer's voice is fetched drops that answer instead. */
+   * thinks drops the answer whose voice is fetched, or silences the early speech sounding. */
   function composerEvent(event: HandsFreeEvent): void {
     const preparingTurn = preparingRef.current;
     if (event.type === "micPressed" && preparingTurn !== null && phaseRef.current === "thinking") {
@@ -721,6 +808,7 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
       dispatch({ type: "turnFinished", turnId: preparingTurn, outcome: "silent" });
       return;
     }
+    if (event.type === "micPressed" && early.interrupt()) return;
     if (event.type === "exit") {
       leave(event.reason);
       return;
@@ -756,6 +844,7 @@ export function useHandsFree(options: UseHandsFreeOptions): UseHandsFree {
     state,
     note,
     preparing,
+    sounding: early.sounding,
     transcribing: transcribing && state.phase === "listening",
     bridge,
     toggle: () => void toggle(),

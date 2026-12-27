@@ -375,6 +375,16 @@ test.each([
   expect(container.querySelector(".state-mark")).toBeNull();
   expect(container.querySelector(".sess-activity")).toBeNull();
 });
+test("a finished reply whose background agents still run reads as working", () => {
+  const { container } = mount({
+    ...emptyView("s1"),
+    synced: true,
+    turns: [turn()],
+    background: 2,
+  });
+  expect(markState(container)).toBe("working");
+  expect(metaWords(container)).toBe("Background agent");
+});
 test("an unheld or externally held session does not claim completion", () => {
   expect(mount(null).container.querySelector(".state-mark")).toBeNull();
   cleanup();

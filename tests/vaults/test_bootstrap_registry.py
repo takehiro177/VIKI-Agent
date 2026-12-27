@@ -219,6 +219,16 @@ def test_cancel_then_protected_open_waits_until_the_resuming_bootstrap_finishes(
     assert (destination / "Welcome.md").is_file()
 
 
+def test_a_folder_around_a_vault_still_being_set_up_overlaps_it(tmp_path: Path) -> None:
+    service = service_at(tmp_path)
+    parent = tmp_path / "Memo"
+    (parent / "Notes").mkdir(parents=True)
+    _reserve(service, str(uuid.uuid4()), parent / "Notes")
+    with pytest.raises(WorkspaceError) as refused:
+        service.register_existing(str(uuid.uuid4()), str(parent))
+    assert refused.value.code == "overlaps_registration"
+
+
 @pytest.mark.parametrize("policy", ["ordinary", "protected"])
 def test_a_reattach_rechecks_an_ancestor_registered_after_evaluation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: PolicyKind

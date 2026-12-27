@@ -2,8 +2,9 @@
 
 A Bot session is tainted once it runs WebFetch or WebSearch (`web`) or any MCP tool (`mcp`):
 their results are text nobody here wrote, and it can carry instructions. "Any MCP tool" includes
-Claude Code's built-in `ListMcpResourcesTool` and `ReadMcpResourceTool`, which return MCP server
-text too but, unlike a server's own tools, carry no `mcp__` prefix. Taint is kept per
+Claude Code's built-in MCP resource tools (`ListMcpResourcesTool`, `ReadMcpResourceTool`,
+`ReadMcpResourceDirTool`: `reads_mcp_resource`), which return MCP server text too
+but, unlike a server's own tools, carry no `mcp__` prefix. Taint is kept per
 session (`bot_session_taint`), reaches every member of the Bot thread a session takes part in,
 and survives Bot removal until the owner clears it or removes the workspace.
 The write fence (`bot_fence`) refuses a marked session's writes to
@@ -21,8 +22,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
-MCP_RESOURCE_TOOLS = frozenset({"ListMcpResourcesTool", "ReadMcpResourceTool"})
 SOURCES = ("web", "mcp")
+
+
+def reads_mcp_resource(tool: str) -> bool:
+    """Whether `tool` is one of Claude Code's own MCP resource tools, by what their names share,
+    so that one a later version adds is no exception."""
+    return "McpResource" in tool
 
 
 def taint_source(tool: object) -> str | None:
@@ -31,7 +37,7 @@ def taint_source(tool: object) -> str | None:
         return None
     if tool in WEB_TOOLS:
         return "web"
-    if tool.startswith("mcp__") or tool in MCP_RESOURCE_TOOLS:
+    if tool.startswith("mcp__") or reads_mcp_resource(tool):
         return "mcp"
     return None
 

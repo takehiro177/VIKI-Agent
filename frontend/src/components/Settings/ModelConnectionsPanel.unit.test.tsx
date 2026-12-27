@@ -311,10 +311,11 @@ test.each(["missing", "changed", "full", "second conflict"])(
     vi.mocked(api.list)
       .mockResolvedValueOnce(saved)
       .mockResolvedValue({ ...saved, revision: 2, connections });
-    const method = reason === "full" ? "save" : "remove";
+    const method = reason === "full" ? "save" : reason === "missing" ? "updateKey" : "remove";
     vi.mocked(api[method]).mockRejectedValue(new ModelConnectionError("stale_revision"));
     await showModels(api);
     if (method === "save") addDirect();
+    else if (method === "updateKey") renewKey();
     else fireEvent.click(screen.getByRole("button", { name: "Remove connection: My local model" }));
     await act(async () => {});
     expect(screen.getByRole("alert").textContent).toContain("Settings changed");
@@ -509,6 +510,27 @@ test("an optional gateway key belongs only to Magpie discovery/save and clears a
   expect((reopened.getByLabelText("Gateway access key") as HTMLInputElement).value).toBe("");
 });
 
+test("a retry after a failed Magpie add sends the typed gateway key again", async () => {
+  const save = vi
+    .fn<ModelConnectionsApi["save"]>()
+    .mockRejectedValueOnce(new ModelConnectionError("busy"))
+    .mockResolvedValue(magpieListing("example/model", true));
+  await showModels({ ...withMagpie(), save });
+  const picker = chooseMagpie();
+  fireEvent.change(picker.getByLabelText("Gateway access key"), {
+    target: { value: "gateway-key" },
+  });
+  fireEvent.click(picker.getByRole("button", { name: "List models" }));
+  await picker.findByLabelText("Magpie model or routing group");
+  fireEvent.click(picker.getByRole("button", { name: "Add model to VIKI" }));
+  await within(screen.getByRole("region", { name: "Magpie routing and providers" })).findByRole(
+    "alert",
+  );
+  fireEvent.click(picker.getByRole("button", { name: "Add model to VIKI" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls.map((call) => call[1].api_key)).toEqual(["gateway-key", "gateway-key"]);
+});
+
 test("an existing managed Responses route is kept as Magpie and duplicate selection never recreates it", async () => {
   const listing = magpieListing("example/model", true);
   const existing = listing.connections[0];
@@ -566,7 +588,7 @@ test.each(["read-only", "capacity", "loading"])(
 );
 
 test.each(["empty", "unavailable", "stale_revision"])(
-  "Magpie reports %s without inventing a saved model or retaining its key",
+  "Magpie reports %s without inventing a saved model",
   async (outcome) => {
     const api = {
       ...withMagpie(),
@@ -596,7 +618,10 @@ test.each(["empty", "unavailable", "stale_revision"])(
       const magpie = within(screen.getByRole("region", { name: "Magpie routing and providers" }));
       await magpie.findByRole("alert");
       expect(magpie.getByRole("button", { name: "Reload connections" })).toBeTruthy();
-      expect((picker.getByLabelText("Gateway access key") as HTMLInputElement).value).toBe("");
+      // A refused save keeps the key for the retry; a failed listing drops it.
+      expect((picker.getByLabelText("Gateway access key") as HTMLInputElement).value).toBe(
+        outcome === "stale_revision" ? "gateway-key" : "",
+      );
       expect(screen.getByRole("alert").textContent).toContain(
         outcome === "stale_revision" ? "Settings changed" : "Couldn't complete",
       );
@@ -886,7 +911,7 @@ test.each([null, "stale_revision", "authentication_failed"])(
       expect(screen.getByRole("alert").textContent).toBe(
         failure === "stale_revision"
           ? "Settings changed in another window. Reload the connections before saving again."
-          : "Couldn't complete this request. Check the connection and try again.",
+          : "The server rejected authentication. Check the API key for this endpoint.",
       );
     } else {
       expect(screen.getByText("API key updated.")).toBeTruthy();
@@ -1017,5 +1042,146 @@ test.each(["manual", "preset"])(
         expect.any(AbortSignal),
       ),
     );
+  },
+);
+
+test("pasted spaces are not sent, when adding a connection or updating its key", async () => {
+  const api = { ...fakeApi(), list: vi.fn(async () => saved) };
+  await showModels(api);
+  expandAddConnection();
+  const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  type("Connection name", " Work ");
+  type("API base URL", " https://api.example.invalid/v1 ");
+  type("Model ID", " example/model ");
+  type("API key (optional for local servers)", "sk-1 ");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  });
+  expect(vi.mocked(api.test).mock.calls[0]?.[0]).toMatchObject({
+    name: "Work",
+    base_url: "https://api.example.invalid/v1",
+    model: "example/model",
+    api_key: "sk-1",
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Update API key: My local model" }));
+  type("New API key: My local model", " sk-2 ");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save API key" }));
+  });
+  expect(vi.mocked(api.updateKey).mock.calls[0]?.[2]).toBe("sk-2");
+});
+
+test.each([
+  [
+    "invalid_connection",
+    "Check the name, URL, model ID and key. The URL, model ID and key can't contain spaces.",
+  ],
+  ["busy", "Two connection checks are already running. Try again when one finishes."],
+  ["connection_limit", "The connection list is full. Remove a connection before adding another."],
+])("a %s refusal says what to change, for a check and for a new key", async (code, sentence) => {
+  const refuse = async () => {
+    throw new ModelConnectionError(code);
+  };
+  const api = {
+    ...fakeApi(),
+    list: vi.fn(async () => saved),
+    discover: vi.fn(refuse),
+    updateKey: vi.fn(refuse),
+  };
+  await showModels(api);
+  fireEvent.click(screen.getByRole("button", { name: "Connect a local model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Local server" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "List models" }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(sentence);
+
+  fireEvent.click(screen.getByRole("button", { name: "Update API key: My local model" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save API key" }));
+  });
+  expect(screen.getAllByText(sentence)).toHaveLength(2);
+});
+
+test("the fields stop where the server stops", async () => {
+  await showModels(fakeApi());
+  expandAddConnection();
+  expect((screen.getByLabelText("Connection name") as HTMLInputElement).maxLength).toBe(80);
+  expect((screen.getByLabelText("Model ID") as HTMLInputElement).maxLength).toBe(512);
+});
+
+test.each(["at once", "on the next press"])(
+  "a removal whose answer was lost is found %s",
+  async (when) => {
+    const api = fakeApi();
+    vi.mocked(api.list).mockResolvedValue(saved);
+    vi.mocked(api.remove).mockRejectedValueOnce(new ModelConnectionError("unavailable"));
+    await showModels(api);
+    if (when === "on the next press")
+      vi.mocked(api.list).mockRejectedValueOnce(new ModelConnectionError("unavailable"));
+    vi.mocked(api.list).mockResolvedValue({ ...empty, revision: 2 });
+    const press = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove connection: My local model" }));
+      await act(async () => {});
+    };
+    await press();
+    if (when === "on the next press") {
+      vi.mocked(api.remove).mockRejectedValueOnce(new ModelConnectionError("stale_revision"));
+      await press();
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("My local model")).toBeNull();
+  },
+);
+
+test("a Magpie model whose saved answer was lost is not added again", async () => {
+  const api = withMagpie();
+  vi.mocked(api.save).mockRejectedValueOnce(new ModelConnectionError("unavailable"));
+  await showModels(api);
+  vi.mocked(api.list).mockResolvedValue(magpieListing("example/model"));
+  const picker = chooseMagpie();
+  fireEvent.click(picker.getByRole("button", { name: "List models" }));
+  await picker.findByLabelText("Magpie model or routing group");
+  fireEvent.click(picker.getByRole("button", { name: "Add model to VIKI" }));
+  await act(async () => {});
+  expect(api.save).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Choose a model or group" })).toBeNull();
+});
+
+test.each(["at once", "on the next press"])(
+  "a save whose answer was lost is found %s and not stored twice",
+  async (when) => {
+    const api = fakeApi();
+    const stored = {
+      ...saved,
+      connections: saved.connections.map((row) => ({ ...row, name: "Second", model: "m" })),
+    };
+    vi.mocked(api.save).mockRejectedValueOnce(new ModelConnectionError("unavailable"));
+    await showModels(api);
+    if (when === "at once") vi.mocked(api.list).mockResolvedValue(stored);
+    else
+      vi.mocked(api.list)
+        .mockRejectedValueOnce(new ModelConnectionError("unavailable"))
+        .mockResolvedValue(stored);
+    expandAddConnection();
+    fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "Second" } });
+    fireEvent.click(screen.getByRole("button", { name: "Local server" }));
+    fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "m" } });
+    fireEvent.change(screen.getByLabelText("API key (optional for local servers)"), {
+      target: { value: "synthetic-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+    await act(async () => {});
+    if (when === "on the next press") {
+      vi.mocked(api.save).mockRejectedValueOnce(new ModelConnectionError("stale_revision"));
+      fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+      await act(async () => {});
+    }
+    expect(api.save).toHaveBeenCalledTimes(when === "at once" ? 1 : 2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>("Connection name").value).toBe("");
   },
 );

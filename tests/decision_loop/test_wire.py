@@ -556,6 +556,14 @@ def test_the_picture_is_none_without_one_or_for_another_scope() -> None:
     )  # no scope given: "" matches none
 
 
+def test_the_picture_says_when_some_task_lists_were_not_read() -> None:
+    seen = replace(_picture(_picture_line()), tasks_partial=True)
+    assert _page_picture(seen)["tasks_partial"] is True
+    assert "tasks_partial" not in _page_picture(_picture(_picture_line()))
+    off = DecisionSettings(enabled=False)
+    assert _page_picture(seen, off) == _emptied("off")
+
+
 def test_none_shows_the_watch_chats_setting() -> None:
     off = DecisionSettings(enabled=True, watch_chats=False)
     assert _page_picture(None, off) == _emptied("none", chats=False)
@@ -1112,7 +1120,7 @@ def test_project_openers_and_saved_check_directions_in_the_examples() -> None:
     assert [a["label"] for a in actions if a["type"] == "open_code"] == ["Open project"] * 5
     (running,) = [i for i in items if i["candidate"] == "commit_checks" and i["kind"] != "suggest"]
     assert running["why"] == (
-        "Open a worktree's page in Projects, then its Checks tab, to see their output."
+        "Open a worktree's page in Projects, then Checks, and set Run in to This folder."
     )
 
 

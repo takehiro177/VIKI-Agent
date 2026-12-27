@@ -150,6 +150,11 @@ describe("noteLine", () => {
     expect(result.endsWith("…")).toBe(true);
   });
 
+  it("7r: a cut never leaves half an emoji", () => {
+    const result = noteLine(`${"a".repeat(NOTE_CHARS - 2)}\u{1f600} and more`);
+    expect(result.endsWith("\u{1f600}…")).toBe(true);
+  });
+
   it("7c: a bare VIKI_DONE line is not a note", () => {
     expect(noteLine("VIKI_DONE")).toBe("");
   });

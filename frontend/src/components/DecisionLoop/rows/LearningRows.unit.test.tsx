@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   createFakeDecisionLoopApi,
@@ -628,6 +628,13 @@ test("Reset asks to confirm, then forgets what VIKI learned and refreshes", asyn
   fireEvent.click(screen.getByRole("button", { name: "Reset" }));
   await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
   expect(api.requests).toEqual([{ method: "preference", args: [{ name: "reset_learning" }] }]);
+});
+
+test("a confirmed Reset focuses the row's heading", async () => {
+  mountLearningRow();
+  fireEvent.click(screen.getByRole("button", { name: "Reset what VIKI learned" }));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Reset" })));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Learning" }));
 });
 
 test("Reset's confirm Cancel resets nothing", () => {

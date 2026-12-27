@@ -184,6 +184,40 @@ test(
   TEST_HANG_GUARD_MS,
 );
 
+test("a draft with text stays closed once its tab is closed", async () => {
+  mount(readyProvider(), [sessionRow({ session_id: ID, title: "Existing chat" })]);
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const tabs = () => screen.queryAllByRole("tab", { name: /^Draft/ });
+  const closeDraft = () =>
+    fireEvent.click(screen.getAllByRole("button", { name: /^Close: Draft/ }).at(-1) as HTMLElement);
+  const write = (value: string) => fireEvent.change(box(), { target: { value } });
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+
+  // The only tab.
+  fireEvent.click(screen.getByText("New session"));
+  write("only");
+  closeDraft();
+  expect(tabs()).toHaveLength(0);
+  expect(box().value).toBe("");
+
+  // Beside another draft.
+  fireEvent.click(screen.getByText("New session"));
+  write("first");
+  fireEvent.click(screen.getByText("New session"));
+  write("second");
+  expect(tabs()).toHaveLength(2);
+  closeDraft();
+  expect(tabs()).toHaveLength(1);
+  expect(box().value).toBe("first");
+
+  // Beside a chat.
+  fireEvent.click(screen.getByText("Existing chat"));
+  fireEvent.click(tabs()[0] as HTMLElement);
+  closeDraft();
+  expect(tabs()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Close: Existing chat" })).toBeTruthy();
+});
+
 test("closing another chat restores the unsent draft and its agent", async () => {
   const { durable } = mount(readyProvider(), [
     sessionRow({ session_id: ID, title: "Existing chat" }),
@@ -396,7 +430,7 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
 
   fireEvent.click(await screen.findByRole("button", { name: "Sign in with ChatGPT" }));
   await screen.findByText(
-    "Finish signing in in your browser. VIKI Agent is checking for completion.",
+    "Use your browser to finish signing in. VIKI Agent is checking for completion.",
   );
   expect(startLogin).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeTruthy();

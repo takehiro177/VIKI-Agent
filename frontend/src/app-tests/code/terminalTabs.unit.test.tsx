@@ -46,6 +46,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     mount(): void {}
     unmount(): void {}
     focus(): void {}
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -132,7 +133,12 @@ function fakeTerminals() {
   };
 }
 
-const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+const streams: TerminalStreams = {
+  attach: () => () => {},
+  input: () => {},
+  resize: () => {},
+  claim: () => {},
+};
 
 function organization(): SessionMetadataApi {
   return {
@@ -520,4 +526,19 @@ test("a dead terminal tab that was active in a restore hands the pane to its nei
   expect(focusedGroup(stored()).active).toBe(A);
   expect(opened(socket)).toContain(A);
   expect(selectedTab()).toBe(A);
+});
+
+test.each([
+  ["working", true],
+  ["waiting", true],
+  ["idle", false],
+  [null, false],
+] as const)("closing the window with a terminal that is %s asks: %s", async (activity, asks) => {
+  const fake = fakeTerminals();
+  mount(fake.terminals);
+  await settled();
+  fake.list([row(X, { activity })]);
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(asks);
 });

@@ -228,7 +228,7 @@ async def test_a_held_saved_item_asks_no_judge_and_logs_silent(
     result = await cycle(episodes, item)  # every judge, live, shadow and trial, fails the test
     (done,) = result.committed
     assert (done.outcome.level, done.outcome.work, done.policy) == ("silent", "none", "rules")
-    assert (done.item.level, result.asked, result.loud, result.new_list) == ("silent", 0, 0, 0)
+    assert (done.item.level, result.loud, result.new_list) == ("silent", 0, 0)
     assert newest_episode(episodes, item) == {
         "level": "silent",
         "timing": "now",
@@ -257,7 +257,7 @@ async def test_shadow_stays_shadow_through_a_month_of_cycles(
         now = NOW + timedelta(days=day)
         item = candidate(item_key=item_key(SAVED, CHAT, "failed", str(day)))
         result = await cycle(episodes, item, now=now)
-        assert (result.committed[0].item.level, result.asked) == ("silent", 0)
+        assert result.committed[0].item.level == "silent"
     found = action_registry.record(SAVED)
     assert found is not None and found.status == "shadow"
 

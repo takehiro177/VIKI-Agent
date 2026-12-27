@@ -9,7 +9,7 @@
  */
 import { type KeyboardEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
 import type { NotePeek } from "../../state/notePeek";
-import type { Source } from "../../state/sources";
+import { NOTE_PATH, type Source } from "../../state/sources";
 import { useSourcesEnv } from "./sourcesEnv";
 
 export interface SourceChipProps {
@@ -19,9 +19,6 @@ export interface SourceChipProps {
 
 /** Hover/focus delay before the note card opens. */
 export const OPEN_DELAY_MS = 250;
-
-/** Mirrors `state/sources.ts`'s `NOTE_PATH`. */
-const NOTE_PATH = /\.(md|markdown)$/i;
 
 type PeekState =
   | { status: "idle" }
@@ -87,7 +84,8 @@ export function SourceChip({ source, sessionId }: SourceChipProps): ReactElement
   // type checker is concerned, callable before the `if (!env) return null;` guard above runs,
   // which would widen `env` back to nullable inside them.
   const startPeek = (): void => {
-    if (!env.peek || peek.status !== "idle") return;
+    // A failed read is tried again at the next hover or focus.
+    if (!env.peek || (peek.status !== "idle" && peek.status !== "error")) return;
     const controller = new AbortController();
     peekController.current = controller;
     setPeek({ status: "loading" });
@@ -177,7 +175,8 @@ export function SourceChip({ source, sessionId }: SourceChipProps): ReactElement
     source.agent,
   );
 
-  if (!env.resolve) {
+  // `Search` is Codex's: the server finds a searched folder only in Claude Code's transcript.
+  if (!env.resolve || source.tool === "Search") {
     return (
       <span className="source-chip" data-kind={source.kind} title={title}>
         <ChipLabel source={source} />

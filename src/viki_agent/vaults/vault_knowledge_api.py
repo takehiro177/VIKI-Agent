@@ -30,10 +30,12 @@ from viki_agent.automation.routines import stamp
 from viki_agent.vaults import memory_record
 from viki_agent.vaults.memory import (
     Corrected,
+    MemoryList,
     MemoryService,
     MemoryServiceError,
     Reviewed,
     Written,
+    compose_new,
 )
 from viki_agent.vaults.memory_record import Fields, NoteSource, SessionSource, Source
 from viki_agent.vaults.vault_attachments import AttachmentError, VaultAttachmentService
@@ -51,6 +53,9 @@ MAX_NAME_CHARS = 255
 MAX_PATH_CHARS = 4096
 MAX_BACKUP_RESPONSE_BYTES = 256 * 1024
 MAX_BACKUP_RESPONSE_ROWS = 2_000
+# The client refuses a longer memory list whole. Rows count records and invalid files apart.
+MAX_MEMORY_RESPONSE_BYTES = 4 * 1024 * 1024
+MAX_MEMORY_RESPONSE_ROWS = 2_000
 _MAX_REVISION = 9_007_199_254_740_991
 _MESSAGE = "The vault request did not complete."
 # A refusal whose cause the user can fix gets its own words; every other one gets `_MESSAGE`.
@@ -126,10 +131,13 @@ _STATUS = {
                 "root_changed",
                 "not_active_vault",
                 "overlaps_registration",
+                "registered_folder_gone",
                 "case_collision",
+                "restore_unfinished",
                 "not_protected",
                 "proposal_conflict",
                 "no_change",
+                "listing_incomplete",
             ),
         ),
         (413, ("too_large", "backup_too_large", "note_too_large")),
@@ -229,7 +237,8 @@ def _claim(value: object) -> str:
     # The grammar refuses CR and every byte bound itself (`invalid_input`); this refuses only
     # what is not text at all.
     _require(isinstance(value, str) and _CONTROL.search(value) is None)
-    return cast(str, value)
+    # A record never keeps line ends after its claim, so typed ones are not part of it.
+    return cast(str, value).rstrip("\r\n")
 
 
 def _sources(value: object) -> tuple[Source, ...]:
@@ -299,6 +308,35 @@ def _backup_response(body: dict[str, Any], status: int = 200) -> Response:
     return json_response(projected, status)
 
 
+def _memory_response(listing: MemoryList) -> Response:
+    """The newest records, then invalid files, that fit the client's limits, in the listing's
+    order. A file too long to be a record is listed without its text."""
+    body = asdict(listing)
+    for row in body["invalid"]:
+        text = row["text"]
+        if text is not None and len(text.encode("utf-8")) > memory_record.MAX_RECORD_BYTES:
+            row["text"] = None
+    remaining = MAX_MEMORY_RESPONSE_BYTES - len(
+        json_response({"items": [], "invalid": [], "partial": False}).body
+    )
+    newest = sorted(
+        range(len(listing.items)), key=lambda at: listing.items[at].fields.created, reverse=True
+    )
+    for name, order in (("items", newest), ("invalid", range(len(listing.invalid)))):
+        rows, kept = body[name], []
+        for at in order[:MAX_MEMORY_RESPONSE_ROWS]:
+            # One more than the row, for its comma.
+            cost = len(json.dumps(rows[at], ensure_ascii=True, separators=(",", ":"))) + 1
+            if cost > remaining:
+                break
+            kept.append(at)
+            remaining -= cost
+        if len(kept) < len(rows):
+            body["partial"] = True
+        body[name] = [rows[at] for at in sorted(kept)]
+    return json_response(body)
+
+
 def vault_knowledge_routes(
     attachments: VaultAttachmentService,
     memories: MemoryService,
@@ -327,8 +365,7 @@ def vault_knowledge_routes(
     async def memory_list(request: Request) -> Response:
         workspace_id = _path_uuid(request, "workspace_id")
         _require(not request.scope.get("query_string", b""))
-        listing = await run_sync(memories.list, workspace_id)
-        return json_response(asdict(listing))
+        return _memory_response(await run_sync(memories.list, workspace_id))
 
     async def memory_create(request: Request) -> Response:
         workspace_id = _path_uuid(request, "workspace_id")
@@ -357,11 +394,7 @@ def vault_knowledge_routes(
         fields = Fields(
             str(uuid.uuid4()), kind, scope, "candidate", stamp(datetime.now(UTC)), sources=sources
         )
-        try:
-            text = memory_record.compose(fields, claim)
-        except ValueError as exc:
-            raise MemoryServiceError("invalid_input", reason=str(exc)) from None
-        return json_response({"text": text})
+        return json_response({"text": compose_new(fields, claim)})
 
     async def memory_patch(request: Request) -> Response:
         workspace_id = _path_uuid(request, "workspace_id")

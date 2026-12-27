@@ -195,7 +195,7 @@ def test_project_only_for_a_ref_inside_a_project_folder() -> None:
 
 
 def test_lists_are_cut_to_their_sizes_keeping_the_first() -> None:
-    titles = [f"t{i}" for i in range(12)]
+    titles = [f"t{i}" for i in range(30)]
     built = _build(
         owner=Owner(
             goals=tuple(_chat(t) for t in titles),
@@ -211,7 +211,7 @@ def test_lists_are_cut_to_their_sizes_keeping_the_first() -> None:
     assert sent["owner"]["muted_or_wrong"] == titles[: state.MUTED_OR_WRONG]
     assert [p["item"] for p in sent["owner"]["recent_feedback"]] == titles[: state.RECENT_FEEDBACK]
     assert [p["item"] for p in sent["history"]["similar"]] == titles[: state.SIMILAR]
-    assert (state.GOALS, state.RECENT, state.MUTED_OR_WRONG) == (8, 5, 5)
+    assert (state.GOALS, state.RECENT, state.MUTED_OR_WRONG) == (24, 5, 5)
     assert (state.RECENT_FEEDBACK, state.SIMILAR) == (5, 5)
 
 
@@ -403,6 +403,17 @@ def test_never_send_folders_match_whole_segments_ignoring_case_and_width() -> No
         "health.md",
     ]
     assert built.held_back == 5
+
+
+@pytest.mark.parametrize("rule", [" Private/", "\u3000Private/", "Private /"])
+def test_a_folder_rule_typed_with_a_space_around_it_holds_the_folder(rule: str) -> None:
+    evidence = (
+        Evidence("Private/a.md", "SECRET", False, ()),
+        Evidence("Privately/b.md", "x", False, ()),
+    )
+    built = _build(_candidate(related_ref=None, evidence=evidence), settings=_never_send(rule))
+    sent = _sent(built)["candidate"]["evidence"]
+    assert [entry["ref"] for entry in sent] == ["Privately/b.md"]
 
 
 def test_a_root_folder_rule_and_a_bare_tag_rule_hold_everything_they_can() -> None:
@@ -657,6 +668,48 @@ def test_a_number_alone_is_no_inline_tag() -> None:
     assert [entry["ref"] for entry in _sent(built)["candidate"]["evidence"]] == ["notes/a.md"]
 
 
+LOCK = "\U0001f512"
+
+
+@pytest.mark.parametrize(
+    ("rule", "text", "held"),
+    [
+        (f"#{LOCK}", f"a #{LOCK} b", True),
+        (f"#{LOCK}", f"a #{LOCK}/x b", True),
+        (f"#{LOCK}", f"(#{LOCK}).", True),
+        (f"#{LOCK}", f"**#{LOCK}**", True),
+        (f"#{LOCK}", f"a #{LOCK}\u3001b", True),  # an ideographic comma, then no space
+        (f"#{LOCK}", f"a #{LOCK}#other", True),
+        (f"#{LOCK}", f"a #{LOCK}\u300d\u3002", True),
+        (f"#家計{LOCK}", f"a #家計{LOCK} b", True),
+        (
+            f"#家計{LOCK}",
+            f"a #家計{LOCK}\u300c\u8868\u300d b",
+            True,
+        ),  # an opening quote, then no space
+        (f"#家計{LOCK}", f"a #家計{LOCK}(b", True),
+        (f"#家計{LOCK}", "a #家計 b", False),
+        ("#医療・家族", "a #医療・家族 b", True),
+        ("#医療・家族", "a #医療・家族\uff01", True),
+        ("#医療", "a #医療・家族 b", True),  # as before: an unclear end holds back more
+        ("#医療・家族", "a #医療 b", False),
+        ("#private.", "a #private b", True),
+        ("#private#x", "a #private b", True),
+        ("#private", "a #privateish b", False),
+        (f"#{LOCK}", "a # b", False),
+    ],
+)
+def test_a_rule_and_a_written_tag_end_at_the_same_place(rule: str, text: str, held: bool) -> None:
+    evidence = (Evidence(TASKS, "own", False, ()), Evidence("notes/a.md", text, False, ()))
+    built = _build(_candidate(evidence=evidence), settings=_never_send(rule))
+    assert built.held_back == int(held)
+
+
+def test_a_rule_of_closing_punctuation_alone_does_not_meet_every_tag() -> None:
+    evidence = (Evidence(TASKS, "own", False, ()), Evidence("notes/a.md", "a #b", False, ()))
+    assert _build(_candidate(evidence=evidence), settings=_never_send("#.")).held_back == 0
+
+
 def test_an_inline_never_send_tag_in_the_related_refs_excerpt_blocks() -> None:
     # The excerpt at related_ref is the candidate's own note: a tag written in it marks the
     # note, as one in its frontmatter would.
@@ -726,6 +779,40 @@ def test_state_fits_12000_bytes() -> None:
         evidence=(Evidence(TASKS, "x", False, ()), Evidence("health/a.md", "x", False, ())),
     )
     _assert_blocked(_build(huge, settings=_never_send("health/")), held_back=1)
+
+
+def test_every_goal_fits_beside_the_items_own_text() -> None:
+    """24 long titles, and the most the other lists carry, cut nothing of the item."""
+    for title in ("Prepare the spring launch of the new website " * 3, KANJI * 40):
+        titles = tuple(_chat(f"{title}{i}") for i in range(state.GOALS))
+        owner = Owner(goals=titles, recent=(_chat("Weekly plan"),) * state.RECENT)
+        text = "Write to the printer about the leaflets. " * 5
+        built = _build(_candidate(evidence=(Evidence(TASKS, text, False, ()),)), owner=owner)
+        sent = _sent(built)
+        assert len(sent["owner"]["goals"]) == state.GOALS == 24
+        assert len(sent["candidate"]["evidence"][0]["excerpt"]) == 200
+
+
+def test_goals_past_the_first_eight_go_before_the_items_own_text() -> None:
+    titles = tuple(_chat(f"{i:02d}" + KANJI * 98) for i in range(24))
+    item = _candidate(evidence=(Evidence(TASKS, "y" * 200, False, ()),))
+    built = _build(item, owner=Owner(goals=titles), history=History(similar=(_past("s"),)))
+    sent = _sent(built)
+    assert _size(built) <= STATE_BYTES
+    assert sent["candidate"]["evidence"][0]["excerpt"] == "y" * 200
+    listed = sent["owner"]["goals"]
+    assert 8 <= len(listed) < 24 and listed == [goal.title for goal in titles[: len(listed)]]
+    # What is cut does not move the hash: a change of the last project still asks again.
+    other = Owner(goals=(*titles[:-1], _chat("another")))
+    assert _build(item, owner=other).state_hash != built.state_hash
+
+    # The first eight stay, and the item's excerpts are cut as they were.
+    many = tuple(Evidence(f"notes/{i}.md", "z" * 200, False, ()) for i in range(40))
+    sent = _sent(
+        _build(_candidate(related_ref=None, evidence=many), owner=Owner(goals=titles[:12]))
+    )
+    assert len(sent["owner"]["goals"]) == 8
+    assert {entry["excerpt"] for entry in sent["candidate"]["evidence"]} == {"z" * 99 + "…"}
 
 
 def test_the_budget_counts_ascii_escaped_bytes() -> None:

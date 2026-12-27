@@ -5,7 +5,7 @@
  * instruction set.
  */
 import type { StarterItem, StarterPlan } from "../../clients/app/shellApi";
-import { fenceFor } from "./persona";
+import { fenceFor } from "../Decisions/handoff";
 
 /** The items a chat ever acts on: `add`/`replace`/`merge`/`remove` always, plus `editor` (the
  * AGENTS.md rules proposal) only when the chat may edit that file. `manual` and `skip` never
@@ -28,9 +28,11 @@ function fenceLang(item: StarterItem): "diff" | "json" | "markdown" {
   return item.path.endsWith(".json") ? "json" : "markdown";
 }
 
+/** `content` in a fence, without a line break of its own beside the fence's: a file made from
+ * "exactly the text shown" is then the shipped one. */
 function fenced(content: string, lang: string): string {
   const fence = fenceFor(content);
-  return `${fence}${lang}\n${content}\n${fence}`;
+  return `${fence}${lang}\n${content.replace(/\n$/, "")}\n${fence}`;
 }
 
 function renderItem(item: StarterItem): string[] {

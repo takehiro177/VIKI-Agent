@@ -34,7 +34,6 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import islice
 from pathlib import Path
 from stat import S_ISREG
 from typing import Protocol
@@ -42,7 +41,7 @@ from typing import Protocol
 from viki_agent import protection
 from viki_agent.automation.routines import stamp
 from viki_agent.conversations.drafts import require_private_store
-from viki_agent.conversations.subagents_api import MAX_WALK_ENTRIES, _inside
+from viki_agent.conversations.subagents_api import run_files
 from viki_agent.llm.connections import ConnectionError, split_model
 from viki_agent.messaging.usage_reader import Call, read_calls
 from viki_agent.profiles.service import ProfileError
@@ -167,19 +166,9 @@ def _failure(error: StateError) -> BotUsageError:
 
 
 def _agents(main: Path, session_id: str) -> list[Path]:
-    """The session's `agent-*.jsonl` subagent transcripts among the first MAX_WALK_ENTRIES
-    entries of its `subagents` folder, each a regular file resolving inside that folder."""
-    folder = main.parent.resolve() / session_id / "subagents"
-    try:
-        with os.scandir(folder) as entries:
-            names = sorted(entry.name for entry in islice(entries, MAX_WALK_ENTRIES))
-    except FileNotFoundError, NotADirectoryError:
-        return []
-    return [
-        folder / name
-        for name in names
-        if name.startswith("agent-") and name.endswith(".jsonl") and _inside(folder / name, folder)
-    ]
+    """The session's subagent transcripts, those of a workflow's runs in the folders below
+    included, each a regular file resolving inside its `subagents` folder."""
+    return sorted(run_files(main.parent.resolve() / session_id / "subagents", ".jsonl"))
 
 
 def _logged(
@@ -342,7 +331,11 @@ class BotUsage:
             main, info = found
             present.add(target.session_id)
             read_ns = stored.get(target.session_id)
-            if read_ns is not None and info.st_mtime_ns <= read_ns:
+            if (
+                read_ns is not None
+                and info.st_mtime_ns <= read_ns
+                and not self._agent_wrote(main, target.session_id, read_ns)
+            ):
                 settled.add(target.session_id)
                 continue
             if budget <= 0 or files <= 0:
@@ -399,16 +392,25 @@ class BotUsage:
         self._paths[session_id] = path
         return path, info
 
+    def _agent_wrote(self, main: Path, session_id: str, read_ns: int) -> bool:
+        """Whether a subagent wrote after `read_ns`: one in the background outlasts its turn. One
+        that can't be looked at counts, so the read says it is pending."""
+        try:
+            return any(path.stat().st_mtime_ns > read_ns for path in _agents(main, session_id))
+        except OSError:
+            return True
+
     def _read(
         self, target: Attribution, main: Path, budget: int, files: int
     ) -> tuple[_Read, int, int]:
         """The session's calls after its cursors within `budget` bytes and `files` files, and the
-        bytes and files that took. Each file is stat'ed before it is read, so a write after the
-        read leaves its mtime past the stored `read_ns`."""
+        bytes and files that took. `read_ns` is no later than the start, so a write during or
+        after the read leaves its mtime past it."""
         calls: list[Call] = []
         cursors: dict[Path, _Cursor] = {}
         newest = used = opened = 0
         complete = True
+        now_ns = (self.now() - _EPOCH) // timedelta(microseconds=1) * 1000
         agents = [(True, path) for path in _agents(main, target.session_id)]
         for agent, path in [(False, main), *agents]:
             info = path.stat()
@@ -426,7 +428,6 @@ class BotUsage:
                 calls.extend(read.calls)
                 complete = complete and read.done
             cursors[path] = (offset, prompt_id, max(info.st_size, offset))
-        now_ns = (self.now() - _EPOCH) // timedelta(microseconds=1) * 1000
         read_ns = max(0, min(newest, now_ns - SETTLE_NS)) if complete else None
         return _Read(target, calls, cursors, read_ns), used, opened
 

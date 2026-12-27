@@ -844,3 +844,115 @@ test("Chat saves the default agent and clears stale effort when switching Codex 
   });
   expect(patch).toHaveBeenCalledWith({ "chat.codex_model": "b", "chat.codex_effort": null });
 });
+
+test("a second voice pick made before the first save answers keeps the first", async () => {
+  const base = settingsFixture();
+  const spec: KeySpec = {
+    scope: "app",
+    applies: "now",
+    kind: "string",
+    allowed: null,
+    default: null,
+    personal: false,
+  };
+  const settings: SettingsView = {
+    ...base,
+    keys: { ...base.keys, "voice.speech_engine": spec, "voice.pack_voices": spec },
+    effective: { ...base.effective, "voice.speech_engine": "pack", "voice.pack_voices": "{}" },
+    sources: { ...base.sources, "voice.speech_engine": "setting", "voice.pack_voices": "setting" },
+  };
+  const answers: (() => void)[] = [];
+  const sent: Record<string, unknown>[] = [];
+  renderPage("chat", {
+    settings,
+    patch: (changes) =>
+      new Promise((resolve) => {
+        sent.push(changes);
+        answers.push(() => resolve(patchResult(settings)));
+      }),
+  });
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("English"), { target: { value: "af_heart" } });
+    fireEvent.change(screen.getByLabelText("French"), { target: { value: "system" } });
+  });
+  await act(async () => answers[0]?.());
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual({ "voice.pack_voices": '{"en":"af_heart","fr":"system"}' });
+});
+
+test("typing in a text row clears the refusal of the value it replaced", async () => {
+  renderPage("general", {
+    patch: rejectWith(
+      new ShellApiError(400, "invalid_settings", {
+        fields: { "identity.display_name": "too_long" },
+      }),
+    ),
+  });
+  const field = screen.getByLabelText("Display name");
+  await act(async () => {
+    fireEvent.change(field, { target: { value: "Synth" } });
+    fireEvent.blur(field);
+  });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  fireEvent.change(field, { target: { value: "" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a too-large refusal stays on the page it was raised on", async () => {
+  const settings = settingsFixture();
+  const patch = rejectWith(
+    new ShellApiError(413, "settings_too_large", { extra: { current_bytes: 70000 } }),
+  );
+  const view = (page: SettingsPage) => (
+    <DocumentPage
+      page={page}
+      settings={settings}
+      headingId="heading"
+      readOnlyNoticeId={null}
+      patch={patch}
+      onConflict={vi.fn()}
+    />
+  );
+  const shown = render(view("general"));
+  const field = screen.getByLabelText("Display name");
+  await act(async () => {
+    fireEvent.change(field, { target: { value: "Synth" } });
+    fireEvent.blur(field);
+  });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  shown.rerender(view("privacy"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("no Codex effort is offered while a new Codex model is saving", async () => {
+  const settings = settingsFixture();
+  const model = (value: string, is_default: boolean) => ({
+    value,
+    label: value.toUpperCase(),
+    description: "",
+    is_default,
+    reasoning_efforts: ["low", "high"],
+    default_reasoning_effort: "low",
+  });
+  render(
+    <DocumentPage
+      page="chat"
+      settings={settings}
+      headingId="heading"
+      readOnlyNoticeId={null}
+      patch={() => new Promise<SettingsPatchResult>(() => {})}
+      onConflict={vi.fn()}
+      codexModels={[model("a", true), model("b", false)]}
+    />,
+  );
+  const effort = screen.getByRole<HTMLSelectElement>("combobox", { name: "Codex effort" });
+  expect(effort.getAttribute("aria-disabled")).toBeNull();
+  await act(async () => {
+    fireEvent.change(screen.getByRole("combobox", { name: "Codex model" }), {
+      target: { value: "b" },
+    });
+  });
+  expect(effort.getAttribute("aria-disabled")).toBe("true");
+  // It stays focusable, so the keyboard is not thrown back to the page.
+  expect(effort.disabled).toBe(false);
+});

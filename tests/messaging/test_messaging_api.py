@@ -46,6 +46,7 @@ from viki_agent.messaging.messaging_store import (
     build,
 )
 from viki_agent.state import AppState, Prefs
+from viki_agent.storage import StateError
 
 WRITE = {**BEARER, "Origin": ORIGIN}
 DISABLE = "/api/v2/messaging/mattermost/disable"
@@ -676,6 +677,29 @@ def test_config_reads_each_source_and_never_a_token(
         record.getMessage() for record in caplog.records if record.name == messaging_api.__name__
     ] == ["messaging settings unavailable (corrupt)"]
     assert clean(empty.text, filled.text, caplog.text)
+
+
+def test_a_busy_store_is_not_read_as_settings_this_account_cannot_open(
+    store: CountingStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider: Provider = "mattermost"
+    store.save(provider, build(provider, VALUES[provider]))
+    before = row(store, provider)
+    kept = {name: value for name, value in VALUES[provider].items() if name != "bot_token"}
+
+    def busy(**_options: Any) -> Any:
+        raise StateError("busy")
+
+    with TestClient(app(settings=store)) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(store.store, "_connection", busy)
+            read = client.get(CONFIG_PATH, headers=BEARER)
+            refused = client.put(config_path(provider), headers=JSON_WRITE, json=kept)
+        again = client.get(CONFIG_PATH, headers=BEARER)
+    assert read.json() == {name: {"source": "busy", "values": {}} for name in PROVIDERS}
+    assert (refused.status_code, refused.json()["error"]["code"]) == (503, "unavailable")
+    assert again.json()[provider]["source"] == "saved"
+    assert row(store, provider) == before
 
 
 @pytest.mark.parametrize(

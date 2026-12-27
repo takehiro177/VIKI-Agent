@@ -79,10 +79,7 @@ export function usageLine(i: {
   // its own form, and the line's own start ("Next run Tomorrow 09:00") is left as it is.
   const next = (key: "bots.home.usage.next" | "bots.home.usage.nextFirst"): string =>
     tf(key, {
-      time:
-        key === "bots.home.usage.next"
-          ? nextTime.replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase())
-          : nextTime,
+      time: key === "bots.home.usage.next" ? nextTime.replace(/^Tomorrow/, "tomorrow") : nextTime,
     });
 
   if (plan === null) {

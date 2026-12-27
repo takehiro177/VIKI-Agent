@@ -17,6 +17,8 @@ export interface Command {
   description: string;
   argument_hint: string;
   skill: boolean;
+  /** Its other names, which Claude Code takes too. */
+  aliases?: readonly string[];
 }
 
 export interface ModelOption {
@@ -34,6 +36,8 @@ export interface CodexModelOption extends ModelOption {
 export interface QuestionOption {
   label: string;
   description: string;
+  /** A mock-up or code sample to compare the options by. */
+  preview?: string;
 }
 
 export interface Question {
@@ -92,6 +96,8 @@ export interface SessionRow {
   bot?: boolean;
   bot_id?: string | null;
   bot_role?: BotRole | null;
+  /** The user did not type its first message: a routine, VIKI's own work or a fork's source did. */
+  automatic?: boolean;
   parts?: readonly ChatPart[];
   /** The chat that handed this work over; null for every other chat. */
   asked_by?: string | null;
@@ -113,7 +119,7 @@ export type SessionsReason =
   | "scan_budget"
   | "read_failed"
   | "project_unreadable";
-export type SearchState = "ready" | "partial" | "superseded" | "error";
+export type SearchState = "ready" | "partial" | "error";
 export type SearchReason =
   | ""
   | "time_budget"
@@ -121,6 +127,7 @@ export type SearchReason =
   | "file_budget"
   | "response_budget"
   | "listing_partial"
+  | "hit_limit"
   | "cancelled"
   | "read_failed"
   | "project_unreadable";
@@ -135,9 +142,8 @@ export interface SessionsResult {
   omitted: number;
 }
 
-/** A search as an observation (REST /api/search). `superseded` means a newer query
- * replaced this one before it scanned; `partial` names the budget that stopped it. `request_id`
- * echoes the client's id, or "" when none was sent. */
+/** A search as an observation (REST /api/search). `partial` names the budget or cap that cut it
+ * short. `request_id` echoes the client's id, or "" when none was sent. */
 export interface SearchResult {
   hits: SearchHit[];
   state: SearchState;
@@ -314,8 +320,8 @@ export interface ThinkingDoneData {
 }
 export interface ArtifactStart {
   artifact_id: string;
-  kind: "file" | "file_change" | "diff" | "test";
-  operation: "read" | "write" | "edit" | "test";
+  kind: "file" | "file_change" | "diff";
+  operation: "read" | "write" | "edit";
   path: string;
   path_state: "workspace_relative" | "unknown";
 }
@@ -439,13 +445,20 @@ export interface StatusData {
   mode: string;
   model?: string;
   effort?: string;
+  /** Claude Code: the saved effort a later process starts with, "" once none waits. */
+  next_effort?: string;
+}
+/** The running chat's whole / menu, in place of the one `session.started` gave. */
+export interface CommandsChangedData {
+  commands: Command[];
 }
 export interface CompactedData {
   trigger: string;
   pre_tokens: number;
 }
 export interface RateLimitData {
-  /** "allowed_warning" (the turn worked; the window is close) or "rejected" (it was refused).
+  /** "allowed_warning" (the turn worked; the window is close) "rejected" (it was refused) or
+   * "paid" (past the limit, going on with paid extra usage).
    * The CLI also has "allowed", which mapper.py drops rather than sending. */
   status: string;
   kind: string;
@@ -490,6 +503,9 @@ export interface ErrorData {
   code: ErrorCode;
   message: string;
   recoverable: boolean;
+  /** The extra Claude account's id a `not_logged_in` or `billing` refusal is about. Absent for
+   * the default account and every other code. */
+  account?: string;
 }
 
 /** Event type → its data. The keys are the wire `type` strings. */
@@ -521,6 +537,7 @@ export interface EventMap {
   compacted: CompactedData;
   rate_limit: RateLimitData;
   "background.changed": BackgroundChangedData;
+  "commands.changed": CommandsChangedData;
   "vault.sessions": VaultSessionsData;
   "kanban.changed": KanbanChangedData;
   "context.updated": ContextUpdatedData;
@@ -570,6 +587,8 @@ export interface SnapshotState {
   closed: boolean;
   error: ErrorData | null;
   compacting: boolean;
+  /** The last status's `next_effort`; an older server leaves it out. */
+  next_effort?: string;
   context_percent: number | null;
   rate_limit: RateLimitData | null;
   /** The last background.changed count (stream_state.py `StreamState.state`). */
@@ -637,8 +656,6 @@ export interface ControlReceipt {
 export interface SessionOpenRefusedData {
   reason: "unavailable" | "storage_unavailable" | "model_review_required";
 }
-
-export type SessionOpenRefused = Extract<Envelope, { type: "session.open.refused" }>;
 
 export type ServerMessage =
   | Envelope

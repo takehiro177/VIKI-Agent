@@ -125,25 +125,25 @@ def build(
     distribution: Callable[[str], _Distribution] = importlib.metadata.distribution,
     inventory: Callable[[Path, Path], Path] = licence_inventory.write,
     magpie: Callable[[Path, Path], None] = prepare_magpie.stage,
+    magpie_check: Callable[[Path], None] = prepare_magpie.check,
 ) -> Path:
     """Stage the UI, run Nuitka, and return the compiled binary's path.
 
     Refuses first when `viki-agent` is installed editable; see `_refuse_if_editable`.
-    `magpie` stages the verified sidecar before the inventory step.
+    `magpie_check` refuses an unprepared sidecar before Nuitka starts; `magpie` stages it before
+    the inventory step.
     Deletes any stale `viki-agent-licences.json` left by an earlier build before Nuitka runs,
     so a compile that refuses or fails here never leaves behind an inventory `npm run dist`
     would trust. Raises RuntimeError when Nuitka exits non-zero or the expected binary is
     missing afterward, and whatever RuntimeError or OSError `inventory` raises once the binary
     is confirmed (ADR-055: a build that cannot record its own licence facts must not produce
-    installable output). `run`, `stage`, `distribution` and `inventory` are injectable for
-    tests; production leaves them as `subprocess.run`, `build_product.stage`,
-    `importlib.metadata.distribution` and `licence_inventory.write`. Nuitka's own output is
-    inherited rather than captured, so a failing build's diagnostics reach the caller directly
-    instead of being swallowed.
+    installable output). The keyword arguments are for tests. Nuitka's own output is inherited
+    rather than captured, so a failing build's diagnostics reach the caller directly.
     """
     _refuse_if_editable(distribution)
     (out_dir / "viki-agent-licences.json").unlink(missing_ok=True)
     build_product.check_resources(repo)
+    magpie_check(repo)
     stage(repo)
     argv = nuitka_argv(repo, out_dir, sys.platform, sys.executable)
     started = time.monotonic()

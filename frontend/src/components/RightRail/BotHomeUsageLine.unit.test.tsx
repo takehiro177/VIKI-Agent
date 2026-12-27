@@ -31,6 +31,7 @@ function apis(over: { limits?: LimitsApi["get"] } = {}) {
 function setup(a: ReturnType<typeof apis>, over: Partial<BotHomeUsageProps> = {}) {
   const props: BotHomeUsageProps = {
     limitsApi: a.limitsApi,
+    botId: "bot-1",
     nextRuns: [],
     shown: true,
     cue: "c0",
@@ -141,4 +142,11 @@ test("a failed limits read keeps the last reading", async () => {
   expect(container.querySelector(".bot-home-usage-text")?.textContent).toBe(
     tf("bots.home.usage.plan", { percent: 38 }),
   );
+});
+
+test("reads the limits of the Bot's own account", async () => {
+  const a = apis();
+  setup(a);
+  await flush();
+  expect(a.get).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), { botId: "bot-1" });
 });

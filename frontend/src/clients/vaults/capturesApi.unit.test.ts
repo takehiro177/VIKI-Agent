@@ -45,6 +45,7 @@ const listingFx = (over: Record<string, unknown> = {}) => ({
   projects: ["viki-agent"],
   partial: false,
   omitted: 0,
+  omitted_projects: 0,
   run: null,
   ...over,
 });
@@ -276,6 +277,8 @@ describe("captures API reply validation", () => {
     ["a non-boolean partial", { partial: "false" }],
     ["a negative omitted", { omitted: -1 }],
     ["a fractional omitted", { omitted: 1.5 }],
+    ["no count of left-out projects", { omitted_projects: undefined }],
+    ["a negative count of left-out projects", { omitted_projects: -1 }],
   ])("refuses a listing with %s", async (_label, over) => {
     await invalid(setup(reply(listingFx(over))).api.list("ws1"));
   });

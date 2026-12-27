@@ -241,8 +241,8 @@ def _link(kind: str, target: Path, link: Path) -> None:
 
 def test_refusal_texts_are_the_fixed_sentences() -> None:
     assert MSG_UNTRUSTED == (
-        "This chat's project is no longer trusted or was removed from VIKI Agent, so it "
-        "can't start. Trust it again in Settings, or start a new conversation."
+        "This chat's project is no longer trusted or was removed from VIKI Agent, so it can't "
+        "start. Trust it on its page in Projects. If it was removed, start a new conversation."
     )
     assert MSG_MISSING == (
         "This chat's project isn't where it was registered, so it can't start. Put the "
@@ -598,7 +598,7 @@ def _granted_repository(rig: Rig) -> tuple[Path, str, CodeGit]:
 
 async def _make(rig: Rig, folder: str, session_id: str) -> Any:
     """A copy of `folder` bound to `session_id`, made as a card's Start makes one."""
-    return await rig.code._make(_Make(rig.bot["bot_id"], folder, session_id, None))
+    return await rig.code._make(_Make(rig.bot["bot_id"], folder, session_id))
 
 
 async def _make_refused(rig: Rig, folder: str, session_id: str, message: str) -> None:
@@ -714,18 +714,21 @@ async def test_describe_names_each_copy_by_stored_names_in_one_batch(rig: Rig) -
         main_copy: {
             "kind": "session",
             "bot_name": "Synthetic Engineer",
+            "bot_id": rig.bot["bot_id"],
             "title": None,  # an empty stored title is no label
             "released": False,
         },
         task_copy: {
             "kind": "task",
             "bot_name": "Synthetic Engineer",
+            "bot_id": rig.bot["bot_id"],
             "title": "Fix the parser",
             "released": True,
         },
         thread_copy: {
             "kind": "thread",
             "bot_name": "Synthetic Engineer",
+            "bot_id": rig.bot["bot_id"],
             "title": "Review",
             "released": False,
         },

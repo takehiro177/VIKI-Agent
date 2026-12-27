@@ -5,6 +5,7 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import { localClock } from "../Context/localClock";
 import { Loading } from "../Loading/Loading";
 import type { InventoryChat, useChatInventory } from "./useChatInventory";
 import "./InventoryCapabilities.css";
@@ -159,7 +160,7 @@ export function InventoryCapabilities({
             <p>
               {inventory.observed_at === null
                 ? "Observation time not reported"
-                : `Observed: ${inventory.observed_at}`}
+                : `Observed: ${localClock(inventory.observed_at)}`}
             </p>
           </div>
           <InventoryReport

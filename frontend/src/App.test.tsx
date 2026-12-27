@@ -18,6 +18,7 @@ import {
 } from "./accept/m3b/fakes";
 import { RestError } from "./api";
 import { DurableApiError } from "./clients/conversations/durableApi";
+import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { fakeDurable } from "./testDurable";
 
 afterEach(cleanup);
@@ -258,6 +259,17 @@ test("Ctrl+Shift+K (event.key resolves upper-case 'K') still opens the search pa
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   fireEvent.keyDown(window, { key: "K", ctrlKey: true, shiftKey: true });
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+test("a keystroke an IME is still composing opens neither the palette nor a session", () => {
+  const { viki, socket } = fakeViki();
+  render(<App durable={fakeDurable()} viki={viki} rest={fakeRest()} />);
+  act(() => socket.open());
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true, isComposing: true });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  fireEvent.keyDown(window, { key: "n", altKey: true, isComposing: true });
+  fireEvent.keyDown(window, { key: "O", ctrlKey: true, shiftKey: true, isComposing: true });
+  expect(socket.sent.filter((frame) => frame.type === "session.open")).toEqual([]);
 });
 
 const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0 };
@@ -723,6 +735,91 @@ test("a non-dispatch-refusal send failure still shows the generic send-result no
   );
 });
 
+test.each(["draft", "history"])("a full %s store is named, with the way out", async (store) => {
+  const rest = fakeRest({ sessions: [sessionRow({ session_id: "s-full" })] });
+  const { viki, socket } = fakeViki();
+  const durable = fakeDurable();
+  const full = async () => {
+    throw new DurableApiError(429, "capacity");
+  };
+  if (store === "draft") durable.saveDraft = full;
+  else durable.submitCommand = full;
+  const { container } = render(<App durable={durable} viki={viki} rest={rest} />);
+  act(() => socket.open());
+  await openRow(container, "s-full");
+
+  await sendFromComposer("Keep these words");
+  const status = container.querySelector(".draft-status")?.textContent;
+  expect(status).toContain(store === "draft" ? "reset Drafts" : "Reset Send history");
+  expect(status).not.toContain("Could not save this message.");
+  expect(screen.queryByText(/Can't confirm the send result/)).toBeNull();
+  expect(composerBox().value).toBe("Keep these words");
+});
+
+test("a send of a draft changed elsewhere offers its review and no second note", async () => {
+  const rest = fakeRest({ sessions: [sessionRow({ session_id: "s-changed" })] });
+  const { viki, socket } = fakeViki();
+  const durable = fakeDurable();
+  durable.submitCommand = async () => {
+    throw new DurableApiError(409, "draft_conflict");
+  };
+  const { container } = render(<App durable={durable} viki={viki} rest={rest} />);
+  act(() => socket.open());
+  await openRow(container, "s-changed");
+
+  await sendFromComposer("Keep these words");
+  expect(screen.getByRole("button", { name: "Review the saved draft" })).toBeTruthy();
+  expect(screen.queryByText(/Can't confirm the send result/)).toBeNull();
+});
+
+test("a searched page keeps its way back to the newest messages through another chat", async () => {
+  const rest = fakeRest({
+    sessions: [sessionRow({ session_id: "s1" }), sessionRow({ session_id: "s2" })],
+  });
+  const { viki, socket } = fakeViki();
+  const { container } = render(<App durable={fakeDurable()} viki={viki} rest={rest} />);
+  act(() => socket.open());
+  await openRow(container, "s1");
+  act(() =>
+    viki.store.update("s1", (view) => {
+      const page = applyHistoryAnchorPage(view, {
+        request_id: "r",
+        state: "ready",
+        reason: "",
+        events: [{ type: "user.message", data: { text: "old words", command: "", at: "" } }],
+        anchor_turn_index: 0,
+        older_before_uuid: null,
+        newer_after_uuid: "newer",
+        coverage: "complete",
+      });
+      return page?.view ?? view;
+    }),
+  );
+  await openRow(container, "s2");
+  await openRow(container, "s1");
+  expect(screen.getByText("old words", { selector: ".user-turn" })).toBeTruthy();
+  socket.sent.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: "Return to latest" }));
+  expect(screen.queryByText("old words")).toBeNull();
+  const asked = socket.sent.filter((frame) => frame.type === "history.more");
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).not.toHaveProperty("before_uuid");
+});
+
+test("a file dropped where nothing takes it does not open in place of the app", () => {
+  const { viki } = fakeViki();
+  const { container } = render(<App durable={fakeDurable()} viki={viki} rest={fakeRest()} />);
+  const main = container.querySelector("main");
+  if (!main) throw new Error("no main");
+  for (const type of ["dragOver", "drop"] as const) {
+    const left = fireEvent[type](main, { dataTransfer: { types: ["Files"], files: [] } });
+    expect(left).toBe(false);
+  }
+  expect(fireEvent.dragOver(main, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(
+    true,
+  );
+});
+
 test("a socket error after durable acceptance cannot undo the submitted copy or restore text", async () => {
   const rest = fakeRest({ sessions: [sessionRow({ session_id: "s1" })] });
   const { viki, socket } = fakeViki();
@@ -903,6 +1000,42 @@ test("a card answer goes through the approval ledger and shows the recorded stat
   // The opposite answer is not reachable from a card whose choice is recorded.
   expect(container.querySelector(".card-actions")).toBeNull();
   expect(screen.queryByText("Deny")).toBeNull();
+});
+
+test("an answered card hands the focus to the next card, then to the message box", async () => {
+  const { viki, socket } = fakeViki();
+  const { container } = render(<App durable={fakeDurable()} viki={viki} rest={fakeRest()} />);
+  act(() => socket.open());
+  const sessionId = openNewSession(socket);
+  const bindings = [BINDING, { ...BINDING, request_id: BINDING.runtime_id }];
+  act(() => {
+    bindings.forEach((binding, index) => {
+      const frame = permissionFrame(sessionId, binding);
+      const data = { ...frame.data, tool_use_id: `tu-${index}` };
+      socket.receive({ ...frame, seq: index + 1, data });
+    });
+  });
+  for (const [index, binding] of bindings.entries()) {
+    const [allow] = screen.getAllByText("Allow once");
+    if (!allow) throw new Error("no open card");
+    allow.focus();
+    await act(async () => {
+      fireEvent.click(allow);
+    });
+    act(() =>
+      socket.receive({
+        ...permissionFrame(sessionId, binding),
+        type: "request.answered",
+        seq: index + 3,
+        data: { tool_use_id: `tu-${index}` },
+      }),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        index === 0 ? container.querySelector(".card") : composerBox(),
+      ),
+    );
+  }
 });
 
 test("a card another window already answered opens recorded, and records nothing more", async () => {

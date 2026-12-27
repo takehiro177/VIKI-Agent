@@ -50,8 +50,7 @@ SOFTWARE.`;
  * root (`""`), minus anything the lockfile itself marks `dev`, `devOptional` or `link` (a
  * workspace symlink, never a shipped copy). A package installed at more than one path — for
  * example one version that is both a production dependency's own copy and a dev dependency's — is
- * reported for its production path(s) only; it is dropped only when every path to it is
- * non-production.
+ * reported for its production path(s) only; it is dropped only when no path to it is kept.
  * @param {{packages: Record<string, {version: string, license?: string, dev?: boolean,
  *   devOptional?: boolean, link?: boolean}>}} lock a parsed `package-lock.json` (lockfileVersion 3)
  * @returns {{path: string, name: string, version: string, license?: string}[]} sorted by

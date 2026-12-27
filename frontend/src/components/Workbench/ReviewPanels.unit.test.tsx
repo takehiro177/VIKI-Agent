@@ -98,10 +98,7 @@ const REFUSAL_WORDS: [string, string][] = [
   ["unsupported_path", "A selected file can't be committed from VIKI. Refresh and review again."],
   ["too_many_paths", "Commit at most 200 files at a time."],
   ["invalid_message", "Write a commit message of up to 4,000 characters."],
-  [
-    "checkout_busy",
-    "A session is working in this folder. Wait until its turn ends, then try again.",
-  ],
+  ["checkout_busy", "A chat is working in this folder. Try again once it stops."],
   [
     "dirty_target",
     "The folder has uncommitted changes to tracked files. Commit or discard them first.",
@@ -122,7 +119,7 @@ const REFUSAL_WORDS: [string, string][] = [
   ],
   [
     "push_rejected",
-    "The remote did not take the push. Its branch may have moved: fetch and integrate in a terminal.",
+    "Git, a hook or the remote refused the push. Run git push in a terminal to see why.",
   ],
   ["push_failed", "VIKI could not reach the remote. Try again later."],
   ["no_remote", "This branch has no remote, and there is no origin."],
@@ -193,6 +190,7 @@ function integrationProps(over: Partial<Parameters<typeof IntegrationPanel>[0]> 
     integration: integration(),
     onDone: vi.fn(),
     onOpenRange: vi.fn(),
+    answers: 0,
     ...over,
   };
 }
@@ -255,7 +253,7 @@ describe("IntegrationPanel", () => {
     const pending = deferred<{ outcome: "integrated"; head_oid: string }>();
     const integrate = vi.fn().mockReturnValue(pending.promise);
     const props = integrationProps({ api: stub({ integrate }) });
-    render(<IntegrationPanel {...props} />);
+    const { rerender } = render(<IntegrationPanel {...props} />);
     click("Integrate into main");
     expect(integrate).toHaveBeenCalledTimes(1);
     expect(integrate.mock.calls[0]?.[0]).toBe(WT);
@@ -273,6 +271,12 @@ describe("IntegrationPanel", () => {
     await settle();
     expect(screen.getByRole("status").textContent).toBe("Integrated: main is now at 333333333333.");
     expect(props.onDone).toHaveBeenCalledTimes(1);
+    const at = (target_oid: string) =>
+      rerender(<IntegrationPanel {...props} integration={integration({ target_oid })} />);
+    at(LANDED);
+    expect(screen.getByRole("status").textContent).toContain("Integrated");
+    at("9".repeat(40)); // the branch has moved on since
+    expect(screen.queryByText(/^Integrated/)).toBeNull();
   });
 
   test("a refusal gets its words and no onDone", async () => {
@@ -300,12 +304,12 @@ describe("IntegrationPanel", () => {
     expect(props.onDone).not.toHaveBeenCalled();
   });
 
-  test("an answer without a code is the generic words", async () => {
+  test("an answer that never came does not say that it failed", async () => {
     const integrate = vi.fn().mockRejectedValue(new Error("network"));
     render(<IntegrationPanel {...integrationProps({ api: stub({ integrate }) })} />);
     click("Integrate into main");
     await settle();
-    expect(screen.getByRole("alert").textContent).toBe(rootRefusal("unavailable"));
+    expect(screen.getByRole("alert").textContent).toMatch(/^The answer did not arrive/);
   });
 
   const reasons: [string, Partial<Parameters<typeof IntegrationPanel>[0]>, string][] = [
@@ -367,6 +371,7 @@ function pushProps(over: Partial<Parameters<typeof PushPanel>[0]> = {}) {
     isWorktree: true,
     onOpenUrl: vi.fn(),
     onDone: vi.fn(),
+    answers: 0,
     ...over,
   };
 }
@@ -444,7 +449,7 @@ describe("PushPanel", () => {
     click("Push viki/b to origin");
     await settle();
     expect(screen.getByRole("status").textContent).toBe(
-      "VIKI couldn't tell whether the push finished.",
+      "VIKI couldn't tell whether the push of viki/b to origin finished.",
     );
     expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
     expect(
@@ -484,7 +489,7 @@ describe("PushPanel", () => {
     click("Check again");
     await settle();
     expect(screen.getByRole("status").textContent).toBe(
-      "The remote branch is not at this commit: the push did not land.",
+      "viki/b on origin is not at the commit that was pushed: the push did not land.",
     );
     expect(props.onDone).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
@@ -542,17 +547,17 @@ describe("PushPanel", () => {
     render(<PushPanel {...props} />);
     click("Open pull request page");
     expect(props.onOpenUrl).toHaveBeenCalledExactlyOnceWith(PAGE);
-    expect(screen.queryByText(/doesn't know this host/)).toBeNull();
+    expect(screen.queryByText(/has no pull request page/)).toBeNull();
   });
 
   test("a worktree without a page says so, the folder says nothing", () => {
     const { rerender } = render(<PushPanel {...pushProps()} />);
     expect(screen.queryByRole("button", { name: "Open pull request page" })).toBeNull();
     expect(
-      screen.getByText("VIKI doesn't know this host's pull request page. Open it on your host."),
+      screen.getByText(/^VIKI has no pull request page for this branch: .* Push the base first/),
     ).toBeTruthy();
     rerender(<PushPanel {...pushProps({ isWorktree: false })} />);
-    expect(screen.queryByText(/doesn't know this host/)).toBeNull();
+    expect(screen.queryByText(/has no pull request page/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Open pull request page" })).toBeNull();
   });
 });
@@ -588,5 +593,61 @@ describe("server strings stay text", () => {
       screen.getByRole("button", { name: "Push <script>alert(1)</script> to <b>r</b>" }),
     ).toBeTruthy();
     expect(screen.getByText("Remote <b>r</b>; last fetched at 444444444444")).toBeTruthy();
+  });
+});
+
+describe("after the review is read again", () => {
+  const STALE = new ReviewApiError("stale_review");
+
+  test("a refused push goes", async () => {
+    const api = stub({ push: vi.fn().mockRejectedValue(STALE) });
+    const { rerender } = render(<PushPanel {...pushProps({ api })} />);
+    click("Push viki/b to origin");
+    await settle();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    rerender(<PushPanel {...pushProps({ api, answers: 1 })} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a refused integrate goes", async () => {
+    const api = stub({ integrate: vi.fn().mockRejectedValue(new ReviewApiError("stale_base")) });
+    const { rerender } = render(<IntegrationPanel {...integrationProps({ api })} />);
+    click("Integrate into main");
+    await settle();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    rerender(<IntegrationPanel {...integrationProps({ api, answers: 1 })} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("Pushed stays for the pushed head only", async () => {
+    const push = vi.fn().mockResolvedValue({ outcome: "pushed", remote_oid: HEAD });
+    const api = stub({ push });
+    const { rerender } = render(<PushPanel {...pushProps({ api })} />);
+    click("Push viki/b to origin");
+    await settle();
+    rerender(<PushPanel {...pushProps({ api, answers: 1 })} />);
+    expect(screen.getByRole("status").textContent).toBe("Pushed viki/b to origin.");
+    rerender(<PushPanel {...pushProps({ api, answers: 2, headOid: LANDED })} />);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  test("Check again asks about the pushed branch and remote after a branch switch", async () => {
+    const push = vi.fn().mockResolvedValue({ outcome: "unknown", remote_oid: null });
+    const check = vi.fn().mockResolvedValue({ outcome: "pushed", remote_oid: HEAD });
+    const api = stub({ push, check });
+    const { rerender } = render(<PushPanel {...pushProps({ api })} />);
+    click("Push viki/b to origin");
+    await settle();
+    rerender(
+      <PushPanel {...pushProps({ api, branch: "viki/other", remote: "upstream", answers: 1 })} />,
+    );
+    click("Check again");
+    await settle();
+    expect(check.mock.calls[0]?.[1]).toEqual({
+      remote: "origin",
+      branch: "viki/b",
+      head_oid: HEAD,
+    });
+    expect(screen.getByRole("status").textContent).toBe("Pushed viki/b to origin.");
   });
 });

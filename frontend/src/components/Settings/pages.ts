@@ -60,6 +60,14 @@ const CHAT_AGENT_KEYS = [
   ...WORKER_KEYS,
 ];
 
+/** Words for the controls that are no document row, so a search still finds their page. */
+export const PAGE_SEARCH_WORDS: Readonly<Partial<Record<SettingsPage, string>>> = {
+  general: "setup guide",
+  chat: "microphone",
+  providers: "Git sign-in",
+  diagnostics: "updates licence license third-party notices what's new",
+};
+
 /** Declaration order is row order within a page. */
 const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
   "identity.display_name": "general",

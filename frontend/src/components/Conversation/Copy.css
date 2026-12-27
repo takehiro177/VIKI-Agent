@@ -19,8 +19,7 @@
 }
 
 /* Focus is NOT hover. Dropping the ring here would leave a keyboard user with no way to tell
-   which control they are on. The ring is the browser's own, kept rather than restyled, so it
-   stays whatever the user's system says a focus ring looks like. */
+   which control they are on. */
 .copy-btn:focus-visible {
   color: var(--t1);
   outline: 1px solid var(--or);

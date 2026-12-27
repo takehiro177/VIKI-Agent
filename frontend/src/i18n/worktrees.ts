@@ -1,10 +1,6 @@
 /**
- * The Worktrees tab's cleanup sentence, archive chip, restore flow and Preview
- * cleanup's decision words (`Worktrees.tsx`). The refusal codes from the worktree
- * and session-root routes that predate archiving stay in `Worktrees.tsx`'s own
- * `REFUSALS` table; only the three restore refusals below (`no_archive`,
- * `branch_moved`, `branch_in_use`) live here, since `rootRefusal` checks this
- * catalog for them first.
+ * The Worktrees tab's words: cleanup, archive chip, restore and why a worktree is kept. The other
+ * refusal codes of the worktree and session-root routes are worded in `WorktreeTable.tsx`.
  */
 
 import { defineCatalog } from "./defineCatalog";
@@ -19,13 +15,13 @@ export const catalog = defineCatalog({
     "worktrees.restore": "Restore",
     "worktrees.restoring": "Restoring…",
     "worktrees.restored": "Restored the worktree with its uncommitted changes.",
-    "worktrees.preview": "Preview cleanup",
     "worktrees.checking": "Checking…",
-    "worktrees.nothing": "Nothing to clean up.",
     "worktrees.action.remove": "Will be removed",
     "worktrees.action.archive": "Will be archived, then removed",
     "worktrees.action.keep": "Stays",
     "worktrees.reason.unknown": "VIKI couldn't read its state.",
+    "worktrees.reason.adopted":
+      "You adopted this worktree, so VIKI doesn't clean it up. Use Remove worktree instead.",
     "worktrees.reason.pinned": "Pinned to keep",
     "worktrees.reason.untrusted": "Its folder isn't trusted now.",
     "worktrees.reason.live": "A session, check or preview is using it.",
@@ -36,7 +32,8 @@ export const catalog = defineCatalog({
     "worktrees.reason.embedded_repo": "Another repository is inside it.",
     "worktrees.reason.worktree_refs":
       "It holds Git state only this worktree has, such as a bisect or rebase.",
-    "worktrees.reason.hidden_changes": "Some files are marked assume-unchanged or skip-worktree.",
+    "worktrees.reason.hidden_changes":
+      "Some files may hold changes Git doesn't show: they are marked assume-unchanged or skip-worktree, or were edited with the same size and time.",
     "worktrees.reason.in_progress": "A merge, rebase, cherry-pick or revert is in progress.",
     "worktrees.reason.branch_changed": "Its checked-out branch isn't the one VIKI made.",
     "worktrees.reason.merged": "No changes, and its work is proven merged.",
@@ -54,9 +51,13 @@ export const catalog = defineCatalog({
     "worktrees.reason.protected_inside":
       "A protected folder, such as a vault, is inside it. Move that folder out of the worktree, then try again.",
     "worktrees.refusal.no_archive": "This worktree has no archive to restore.",
+    "worktrees.refusal.home_changed":
+      "This worktree was archived from another work home. Set Work home back in Settings › General, restore it, then change it again.",
     "worktrees.refusal.branch_moved":
       "Its branch has moved since the archive. Restore it with Git by hand.",
     "worktrees.refusal.branch_in_use": "Its branch is checked out in another worktree.",
+    "worktrees.refusal.restore_limit":
+      "VIKI Agent keeps at most 32 worktrees, 16 of them made by chats. Remove one of the same kind first.",
     "worktrees.refusal.restore_branch_exists":
       "Another branch is in the way: it has the same name as this worktree's branch, or the two names can't both exist (like feat and feat/b). Rename or delete that branch with Git, then restore.",
     "worktrees.bot.copy": "Bot worktree: {bot} · {chat}",
@@ -85,6 +86,9 @@ export const catalog = defineCatalog({
     "worktrees.outside.review": "Review",
     "worktrees.outside.results": "Results",
     "worktrees.outside.kept": "Kept.",
+    "worktrees.outside.no_answer": "The answer did not arrive. The list shows what is there now.",
+    "worktrees.outside.unanswered": "No answer: {count}.",
+    "worktrees.checkout_gone": "The worktree {branch} is gone. This folder is selected now.",
     "worktrees.outside.removed": "Removed.",
     "worktrees.outside.archived": "Archived for 30 days; its branch stays.",
     "worktrees.outside.forgotten": "Git forgot it.",
@@ -100,7 +104,7 @@ export const catalog = defineCatalog({
     "worktrees.move.cancel": "Cancel",
     "worktrees.move.moving": "Moving…",
     "worktrees.move.invalid_name":
-      "A name uses lowercase letters, numbers and . _ - (up to 64 characters).",
+      "A name starts with a lowercase letter or number and uses lowercase letters, numbers and . _ - (up to 64 characters). It cannot end in a dot or .lock, contain .., or be a Windows name such as con.",
     "worktrees.outside.title": "Worktrees made outside VIKI Agent",
     "worktrees.outside.empty": "Git lists no worktrees made outside VIKI Agent for this project.",
     "worktrees.outside.loading": "Checking the worktrees Git lists…",
@@ -108,16 +112,17 @@ export const catalog = defineCatalog({
     "worktrees.outside.refused":
       "This project's folder isn't trusted now, so the list can't be read.",
     "worktrees.outside.claude_count": "{count} worktrees made by Claude Code are not listed.",
+    "worktrees.outside.claude_count.one": "{count} worktree made by Claude Code is not listed.",
     "worktrees.outside.select_clean": "Select all proven merged or gone",
     "worktrees.outside.selected": "{count} selected",
     "worktrees.outside.remove": "Remove",
     "worktrees.outside.adopt": "Adopt",
     "worktrees.outside.move": "Move in",
-    "worktrees.outside.forget": "Forget",
     "worktrees.outside.unlock_remove": "Unlock and remove",
     "worktrees.outside.unlock_forget": "Unlock and forget",
     "worktrees.outside.progress": "Removing {done} of {total}…",
     "worktrees.outside.confirm.title": "Remove {count} worktrees?",
+    "worktrees.outside.confirm.title.one": "Remove {count} worktree?",
     "worktrees.outside.confirm.merged":
       "{count} proven merged: folders are removed and VIKI Agent tries to delete the local branches.",
     "worktrees.outside.confirm.archived":
@@ -134,6 +139,7 @@ export const catalog = defineCatalog({
     "worktrees.outside.confirm.unlock_title": "{action} {path}?",
     "worktrees.outside.confirm.unlock_body": "Git has it locked; this overrides the lock.",
     "worktrees.outside.went": "{count} ignored files or folders went with it.",
+    "worktrees.outside.went.one": "{count} ignored file or folder went with it.",
     "worktrees.outside.done":
       "Removed {removed}, archived {archived}, forgot {forgotten}, kept {kept}.",
     "worktrees.outside.verdict.holds_base": "Holds {branch}",
@@ -145,15 +151,21 @@ export const catalog = defineCatalog({
     "worktrees.outside.verdict.gone_unique":
       "Its folder is gone and its commit is on no branch, tag or remote; kept.",
     "worktrees.outside.verdict.has_changes": "{count} uncommitted changes",
+    "worktrees.outside.verdict.has_changes.one": "{count} uncommitted change",
     "worktrees.outside.verdict.only_here": "{count} commits on no other branch or remote",
+    "worktrees.outside.verdict.only_here.one": "{count} commit on no other branch or remote",
     "worktrees.outside.verdict.clean": "Clean",
     "worktrees.outside.verdict.merged_pr": "Merged as PR #{number}",
     "worktrees.outside.verdict.merged_git": "Merged (git proof)",
     "worktrees.outside.pr_open": "Pull request #{number} is open",
     "worktrees.outside.ignored":
       "Also holds {count} ignored files or folders that are not archived.",
+    "worktrees.outside.ignored.one":
+      "Also holds {count} ignored file or folder that is not archived.",
     "worktrees.outside.ignored_names":
       "Also holds {count} ignored files or folders that are not archived: {names}",
+    "worktrees.outside.ignored_names.one":
+      "Also holds {count} ignored file or folder that is not archived: {names}",
     "worktrees.outside.ignored_more":
       "Also holds {count} ignored files or folders that are not archived: {names} and {more} more",
     "worktrees.outside.ignored_unread": "Ignored files were not checked.",

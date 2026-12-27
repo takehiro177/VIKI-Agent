@@ -19,7 +19,18 @@ export const catalog = defineCatalog({
     "data.backup.instruction_files": "Instruction files",
     "data.backup.none": "None",
     "data.backup.skipped": "Problems and skipped files",
+    "data.backup.dot_folders":
+      "Folders whose names start with a dot, such as .agents, are left out.",
     "data.backup.skip_row": "{ref}: {reason}",
+    "data.backup.skip.unreadable": "can't be read",
+    "data.backup.skip.unsafe_name": "has a name a backup can't hold",
+    "data.backup.skip.reparse_point": "is a link",
+    "data.backup.skip.not_regular": "is not an ordinary file",
+    "data.backup.skip.too_large": "is too large",
+    "data.backup.skip.too_long": "has too long a path",
+    "data.backup.skip.changed": "changed during the copy",
+    "data.backup.skip.missing": "is missing from the backup",
+    "data.backup.skip.mismatch": "differs from what the backup recorded",
     "data.backup.coverage": "Showing {shown} of {total}; {omitted} omitted.",
     "data.backup.not_encrypted":
       "A backup is not encrypted. Anyone who can read the destination folder can read your notes.",
@@ -47,6 +58,7 @@ export const catalog = defineCatalog({
       "Create the new folder from this backup now? It must not exist yet.",
     "data.backup.restore.confirm": "Confirm restore",
     "data.backup.restore.done": "Restored. The copy opened read-only.",
+    "data.backup.restore.done_protected": "Restored. The copy is registered as protected.",
     "data.backup.restore.registered": "Registered as",
     "data.backup.restore.verified": "Every file was verified against the backup's manifest.",
     "data.backup.restore.not_verified": "The copy could not be fully verified.",
@@ -72,6 +84,7 @@ export const catalog = defineCatalog({
     "data.location.legacy_state": "Previous saved state",
     "data.location.schema": "Schema {version}",
     "data.location.count": "{count} files",
+    "data.location.count.one": "{count} file",
     "data.chip.in_use": "In use",
     "data.chip.shared": "Shared",
     "data.provider.home": "Home",
@@ -104,12 +117,16 @@ export const catalog = defineCatalog({
 
     "data.import.file_label": "Choose file",
     "data.import.applied": "Import applied.",
+    "data.import.no_answer":
+      "No answer came. The import may have been applied: preview it again to see what is left to change.",
     "data.import.provenance.exported_at": "Exported at",
     "data.import.provenance.app_version": "App version",
     "data.import.provenance.launch_id": "Launch ID",
     "data.import.workspaces_revalidate":
       "Needs revalidation: open it from Projects or the Vault page.",
     "data.import.executable_disabled": "Disabled: not imported.",
+    "data.import.truncated":
+      "At most 50 unknown settings and 50 vaults and projects are listed. Every setting you can apply is here.",
     "data.import.duplicate_ids_title": "Duplicate IDs",
     "data.import.action.apply": "Apply",
     "data.import.action.unchanged": "Unchanged",
@@ -121,7 +138,7 @@ export const catalog = defineCatalog({
     "data.import.incoming": "Incoming",
 
     "data.reset.category.settings":
-      "Removes saved model connections and their API keys. Keeps permission modes, Never send rules, the send level, hidden previews, Decision permissions and limits, and paused routines. Bot task limits, automatic learning and project choices, the vaults where Bots ask first, and disabled MCP servers also stay as they are. Resets other settings to their defaults.",
+      "Removes saved model connections and their API keys. Keeps permission modes, Claude accounts and where each is used, the choice about other sign-in methods, whether idle worktrees are cleaned up, Never send rules, the send level, what Decision watches, its permissions and limits, and paused routines. The agent of worker chats and of each Bot, Bot task limits, automatic learning and project choices, the vaults where Bots ask first, and disabled MCP servers also stay as they are. Resets other settings to their defaults.",
     "data.reset.category.drafts":
       "Deletes this vault's drafts (the vault is not changed). Images attached only to these drafts are deleted within a day.",
     "data.reset.category.commands":
@@ -152,6 +169,6 @@ export const catalog = defineCatalog({
 
     "data.recovery.title": "VIKI is running in recovery mode.",
     "data.recovery.no_export":
-      "Exports are unavailable in recovery mode. Leave the data folder as it is: close VIKI Agent, copy the whole app data folder somewhere safe, then read the reason shown here.",
+      "Exports are unavailable in recovery mode. Leave the data folder as it is, note the reason this page gives, then follow the steps below.",
   },
 });

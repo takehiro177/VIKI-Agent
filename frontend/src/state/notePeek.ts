@@ -1,9 +1,14 @@
+import { plainSummary } from "./plainSummary";
+
 export interface NotePeek {
   title: string;
   summary: string | null;
   modified: string | null;
   confidence: string | null;
 }
+
+/** A `#tag` is text: a heading needs a space. */
+const HEADING = /^#{1,6}(?:\s|$)/;
 
 /**
  * Extract peek information from a note's text and frontmatter.
@@ -52,7 +57,7 @@ function extractSummary(text: string): string | null {
 
   if (contentStart >= lines.length) return null;
   const nextLine = lines[contentStart];
-  if (nextLine && /^#+/.test(nextLine)) return null;
+  if (nextLine && HEADING.test(nextLine)) return null;
 
   const contentLines: string[] = [];
   for (let i = contentStart; i < lines.length; i++) {
@@ -61,14 +66,20 @@ function extractSummary(text: string): string | null {
 
     if (line.trim() === "") break;
 
-    if (/^#+/.test(line)) break;
+    if (HEADING.test(line)) break;
 
     contentLines.push(line);
   }
 
   if (contentLines.length === 0) return null;
 
-  let summary = contentLines.join("\n").replace(/\s+/g, " ").trim();
+  // Join lines, collapse whitespace and drop the Markdown marks, as the note's card does
+  let summary = plainSummary(
+    contentLines
+      .join("\n")
+      .replace(/[\s\0]+/g, " ")
+      .trim(),
+  );
 
   const codePoints = Array.from(summary);
   if (codePoints.length > 280) {

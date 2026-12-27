@@ -1,24 +1,27 @@
 /** Builds note text or an unsent chat hand-off from a reply. These pure builders do not access the vault or publish a note. */
 import type { ToolSource } from "../../clients/conversations/conversationSearchApi";
+import { plainSummary } from "../../state/plainSummary";
 import type { Source } from "../../state/sources";
 import { validWriteRef } from "../../state/vaultApi";
 import type { TextBlock, Turn } from "../../state/view";
 import { fenceFor } from "../Decisions/handoff";
+import { closingFence, fenceAfter } from "../Kanban/kanbanBody";
 
 export interface NoteDraft {
   ref: string;
   content: string;
 }
 
-const LEADING_MARKER = /^(?:#{1,6}|>|[-*]|1\.)\s*/;
-const FORBIDDEN_TITLE_CHARS = /[*_`[\]\\/:?"<>|\p{Cc}]/gu;
+// Without the space, "1.5 hours", "#1" and "-5" are the reply's own words.
+const LEADING_MARKER = /^(?:>\s*|(?:#{1,6}|[-*]|1\.)(?:\s+|$))/;
+// A wikilink ends its target at `#`, so a file name that held one could not be linked.
+const FORBIDDEN_TITLE_CHARS = /[*_`[\]\\/:?"<>|#]/g;
 const TRAILING_DOT_SPACE = /[.\s]+$/u;
 const MAX_TITLE_CODEPOINTS = 60;
 const NO_SOURCES = "No vault note or web page was read for this reply.";
 
-/** Every text block's words, in arrival order, joined by a blank line — the same join as the
- * reply's own CopyButton (Conversation.tsx's replyText) — with the outer whitespace trimmed,
- * since a note's title and a hand-off message both read the first and last line. */
+/** Every text block's words, in arrival order, joined by a blank line, with the outer whitespace
+ * trimmed, since a note's title and a hand-off message both read the first and last line. */
 export function replyWords(turn: Turn): string {
   return turn.blocks
     .filter((block): block is TextBlock => block.kind === "text")
@@ -27,29 +30,44 @@ export function replyWords(turn: Turn): string {
     .trim();
 }
 
-/** `value` cut to at most `max` code points, breaking at the last space within that cut so a
- * title never ends mid-word — unless there is no space to break at, in which case it hard-cuts. */
+/** `value` cut to at most `max` code points, at a space in the last third of that cut so an English
+ * title does not end mid-word. With none there it hard-cuts: Japanese puts no space between words,
+ * so its last space may be right after the first one. */
 function cutAtSpace(value: string, max: number): string {
   const codePoints = [...value];
   if (codePoints.length <= max) return value;
-  const cut = codePoints.slice(0, max).join("");
+  const cut = codePoints.slice(0, max);
   const lastSpace = cut.lastIndexOf(" ");
-  return lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+  return cut.slice(0, lastSpace >= (max * 2) / 3 ? lastSpace : max).join("");
 }
 
-/** The reply's title: the first non-blank line of `words`, its leading markdown marker (a
- * heading, a blockquote, a bullet or the first numbered item) stripped, then every markdown or
- * filename-hostile character and control character removed, trailing dots and spaces removed,
- * and the result cut to 60 code points at a space. `Saved reply ${today}` when nothing usable is
- * left. */
-function titleFrom(words: string, today: string): string {
-  const line = words.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
-  const cleaned = line
-    .trim()
-    .replace(LEADING_MARKER, "")
-    .replace(FORBIDDEN_TITLE_CHARS, "")
-    .replace(TRAILING_DOT_SPACE, "");
-  return cutAtSpace(cleaned, MAX_TITLE_CODEPOINTS) || `Saved reply ${today}`;
+/** The first non-blank line outside a code block, "" when there is none. */
+function firstProse(lines: readonly string[]): string {
+  let open = "";
+  for (const line of lines) {
+    const next = fenceAfter(open, line, true);
+    if (!open && !next && line.trim() !== "") return line;
+    open = next;
+  }
+  return "";
+}
+
+/** The reply's title: `line`, its leading markdown marker (a
+ * heading, a blockquote, a bullet or the first numbered item) stripped and each link read as its
+ * text, then every markdown or filename-hostile character and control character removed, trailing
+ * dots and spaces removed, and the result cut to 60 code points. `Saved reply ${today}` when
+ * nothing usable is left. */
+function titleFrom(line: string, today: string): string {
+  // `plainSummary` takes text without control characters.
+  const plain = plainSummary(
+    line
+      .trim()
+      .replace(LEADING_MARKER, "")
+      .replace(/\p{Cc}/gu, ""),
+  );
+  const cleaned = plain.replace(FORBIDDEN_TITLE_CHARS, "").replace(TRAILING_DOT_SPACE, "").trim();
+  if (!/[\p{L}\p{N}]/u.test(cleaned)) return `Saved reply ${today}`; // a rule such as `---`
+  return cutAtSpace(cleaned, MAX_TITLE_CODEPOINTS);
 }
 
 /** One `## Sources` line per source. A note links its stem; `withRef` also appends its ref (for
@@ -62,13 +80,18 @@ function sourceLines(
   withRef: boolean,
 ): string[] {
   if (sources.length === 0) return [NO_SOURCES];
-  return sources.map((item) => {
+  const lines = sources.map((item) => {
     if (item.kind === "note") {
       return withRef ? `- [[${item.label}]] (${item.ref})` : `- [[${item.label}]]`;
     }
     const match = resolved.get(item.toolUseId);
     if (item.kind === "search") {
-      if (match && (match.tool === "Grep" || match.tool === "Glob")) {
+      // A search outside the vault resolves to no path; its own label still holds the place.
+      if (
+        match &&
+        (match.tool === "Grep" || match.tool === "Glob") &&
+        match.path_state !== "unknown"
+      ) {
         const path = match.path_state === "root" ? "the whole vault" : match.path;
         return `- Searched ${path} for "${match.pattern}"`;
       }
@@ -77,6 +100,8 @@ function sourceLines(
     if (match && match.tool === "WebFetch") return `- ${match.url}`;
     return `- A page on ${item.label}`;
   });
+  // Two reads of one page are one line.
+  return [...new Set(lines)];
 }
 
 /** A draft for a direct "New note" editor: a title and `.md` ref from the reply's first
@@ -92,12 +117,16 @@ export function noteDraft(
 ): NoteDraft | null {
   const words = replyWords(turn);
   if (!words) return null;
-  const title = titleFrom(words, today);
+  const lines = words.split("\n");
+  const open = closingFence(lines);
+  const title = titleFrom(firstProse(lines), today);
   const ref = `${title}.md`;
   const content = [
     `# ${title}`,
     "",
     words,
+    // An open code block would take the list into itself.
+    ...(open ? [open] : []),
     "## Sources",
     ...sourceLines(sources, resolved, false),
   ].join("\n");

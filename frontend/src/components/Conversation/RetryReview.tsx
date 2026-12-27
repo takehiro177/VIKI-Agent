@@ -15,7 +15,7 @@ import { useModalFocus } from "../Dialog/useModalFocus";
 import "./RetryReview.css";
 
 const writeTools = new Set(WRITE_TOOLS);
-const WEB_TOOLS = new Set(["WebFetch", "WebSearch"]);
+const WEB_TOOLS = new Set(["WebFetch", "WebSearch", "Artifact", "RemoteTrigger"]);
 
 export interface RetryToolRow {
   tool: string;
@@ -24,7 +24,7 @@ export interface RetryToolRow {
 }
 
 function toolFlag(tool: string): RetryToolRow["flag"] {
-  if (tool === "Command" || writeTools.has(tool)) return "write";
+  if (writeTools.has(tool)) return "write";
   if (tool === "MCP" || tool.startsWith("mcp__")) return "mcp";
   if (WEB_TOOLS.has(tool)) return "web";
   return null;

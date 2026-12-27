@@ -24,7 +24,6 @@ function setup(controls: Partial<RoutineControlValues> = {}, over: { onSettings?
   const onRefresh = vi.fn();
   render(
     <RoutineControls
-      scheduler={{ state: "running", attended: true, paused: false }}
       controls={{ ...BASE, ...controls }}
       onSettings={over.onSettings ?? onSettings}
       onRequestPermission={onRequestPermission}

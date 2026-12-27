@@ -663,6 +663,27 @@ def test_same_day_same_episode_reuses_one_row(
     assert (row["created_at"], row["trigger"], row["exposures"]) == (stamp(NOW), "change", 1)
 
 
+def test_an_answered_episode_is_taken_again_only_by_the_item_that_shows_it(
+    episodes: DecisionLoopStore, store: SessionStore
+) -> None:
+    [first] = _record(episodes, [LIST])
+    [other] = _record(episodes, [replace(LIST, level="badge", shows=first.episode_id)])
+    [unanswered] = _record(episodes, [replace(LIST, shows=other.episode_id)])
+    assert unanswered.episode_id == first.episode_id
+    _execute(
+        store,
+        "UPDATE decision_episodes SET feedback='useful',feedback_source='launcher',"
+        "feedback_revision=1,feedback_at=? WHERE level='list'",
+        (stamp(NOW),),
+    )
+    [shown] = _record(episodes, [replace(LIST, shows=first.episode_id)])
+    assert shown.episode_id == first.episode_id
+    later = NOW + timedelta(hours=1)
+    [new] = _record(episodes, [replace(LIST, shows=other.episode_id)], now=later)
+    assert new.episode_id not in (first.episode_id, other.episode_id) and new.feedback is None
+    assert len(_rows(store)) == 3
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -889,6 +910,29 @@ def test_record_and_report_prune_rows_older_than_the_retention_age(
     assert set(_rows(store)) == {kept["episode_id"], theirs["episode_id"], new.episode_id}
     report_id = _report(episodes, now=NOW + timedelta(milliseconds=1))
     assert set(_rows(store)) == {theirs["episode_id"], new.episode_id, report_id}
+
+
+def test_an_open_suggestion_keeps_its_old_episode_until_it_closes(
+    episodes: DecisionLoopStore, store: SessionStore
+) -> None:
+    old = _row(created_at=stamp(NOW - timedelta(days=RETENTION_DAYS + 1)))
+    _seed(store, [old])
+    with store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO decision_items (scope,item_key,candidate,state,level,timing,episode_id,"
+            "body,revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                *(SCOPE, "a" * 64, "inbox", "open", "list", "now", old["episode_id"]),
+                *(b"{}", 1, stamp(NOW), stamp(NOW)),
+            ),
+        )
+    _record(episodes, [LIST])
+    assert old["episode_id"] in _rows(store)
+    _feedback(episodes, episode_id=old["episode_id"], value="wrong")
+    with store._connection(write=True) as connection:
+        connection.execute("UPDATE decision_items SET state='dismissed'")
+    _report(episodes)
+    assert old["episode_id"] not in _rows(store)
 
 
 def test_record_and_report_keep_the_newest_max_episodes_of_the_scope(
@@ -1390,26 +1434,16 @@ def test_unmute_clears_the_muted_topic_and_bumps_its_revision(
     assert _code(lambda: episodes.unmute(SCOPE, "unwatched", later)) == "invalid_request"
 
 
-def test_mark_review_seen_and_review_seen_at_round_trip(
+def test_mark_review_seen_keeps_the_newest_stamp(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
-    assert episodes.review_seen_at(SCOPE) is None
     _seed_preferences(store, [("mute:inbox", "1")])
     assert episodes.mark_review_seen(SCOPE, NOW) == episodes.preferences(SCOPE, NOW)
-    assert episodes.review_seen_at(SCOPE) == NOW
     assert _preference(store, SCOPE, "review_seen") == (stamp(NOW), 1)
     later = NOW + timedelta(hours=2)
     episodes.mark_review_seen(SCOPE, later)
-    assert episodes.review_seen_at(SCOPE) == later
     assert _preference(store, SCOPE, "review_seen") == (stamp(later), 2)
-    assert _code(lambda: episodes.review_seen_at(SCOPE[:-1])) == "invalid_request"
-
-
-def test_review_seen_at_treats_a_malformed_stamp_as_absent(
-    episodes: DecisionLoopStore, store: SessionStore
-) -> None:
-    _seed_preferences(store, [("review_seen", "not-a-stamp")])
-    assert episodes.review_seen_at(SCOPE) is None
+    assert _code(lambda: episodes.mark_review_seen(SCOPE[:-1], NOW)) == "invalid_request"
 
 
 def test_add_spend_adds_within_a_day_and_starts_again_on_another(
@@ -1424,10 +1458,28 @@ def test_add_spend_adds_within_a_day_and_starts_again_on_another(
     next_day = "2026-10-10"
     assert episodes.add_spend(SCOPE, next_day, 7, NOW + timedelta(days=1)) == 7
     assert _preference(store, SCOPE, "spend") == (f"{next_day}:7", 4)
-    assert (episodes.spent_on(next_day), episodes.spent_on(DAY)) == (7, 0)
-    # A clock set back starts the row again too, so the day it now reads is counted.
-    assert episodes.add_spend(SCOPE, DAY, 5, NOW + timedelta(days=1, minutes=1)) == 5
-    assert (episodes.spent_on(DAY), episodes.spent_on(next_day)) == (5, 0)
+    assert episodes.spent_on(next_day) == 7
+
+
+def test_a_day_that_goes_back_by_one_keeps_counting_on_the_later_day(
+    episodes: DecisionLoopStore, store: SessionStore
+) -> None:
+    counts = {"calls": 1, "shadow_calls": 0, "tokens": 20, "held_back": 0}
+    next_day = "2026-10-10"
+    episodes.add_usage(SCOPE, next_day, **counts, micro_usd=70, now=NOW)
+    assert (episodes.spent_on(DAY), episodes.usage_on(DAY)) == (70, Usage(1, 0, 20, 0))
+    assert episodes.add_usage(SCOPE, DAY, **counts, micro_usd=5, now=NOW) == 75
+    assert episodes.add_spend(SCOPE, DAY, 1, NOW) == 76
+    # The later day comes again with everything still on it.
+    assert (episodes.spent_on(next_day), episodes.usage_on(next_day)) == (76, Usage(2, 0, 40, 0))
+
+
+def test_a_stored_day_further_ahead_starts_the_count_over(episodes: DecisionLoopStore) -> None:
+    counts = {"calls": 1, "shadow_calls": 0, "tokens": 20, "held_back": 0}
+    episodes.add_usage(SCOPE, "2026-10-11", **counts, micro_usd=70, now=NOW)
+    assert (episodes.spent_on(DAY), episodes.usage_on(DAY)) == (0, Usage(0, 0, 0, 0))
+    assert episodes.add_usage(SCOPE, DAY, **counts, micro_usd=5, now=NOW) == 5
+    assert (episodes.spent_on(DAY), episodes.usage_on(DAY)) == (5, Usage(1, 0, 20, 0))
 
 
 def test_spent_on_sums_every_scope_whose_row_holds_that_day(
@@ -1436,9 +1488,9 @@ def test_spent_on_sums_every_scope_whose_row_holds_that_day(
     assert episodes.spent_on(DAY) == 0
     episodes.add_spend(SCOPE, DAY, 100, NOW)
     episodes.add_spend(OTHER, DAY, 23, NOW)
-    episodes.add_spend(THIRD, "2026-10-08", 1000, NOW)  # a stale day counts nothing on DAY
+    episodes.add_spend(THIRD, "2026-10-07", 1000, NOW)  # a stale day counts nothing on DAY
     assert episodes.spent_on(DAY) == 123
-    assert episodes.spent_on("2026-10-08") == 1000
+    assert episodes.spent_on("2026-10-07") == 1000
     assert episodes.spent_on("2026-10-10") == 0
 
 
@@ -1549,8 +1601,7 @@ def test_add_usage_restarts_the_count_on_a_new_day(
     )
     assert total == 9
     assert episodes.usage_on(next_day) == Usage(1, 0, 20, 0)
-    assert episodes.usage_on(DAY) == Usage(0, 0, 0, 0)
-    assert (episodes.spent_on(next_day), episodes.spent_on(DAY)) == (9, 0)
+    assert episodes.spent_on(next_day) == 9
 
 
 @pytest.mark.parametrize(
@@ -1614,10 +1665,10 @@ def test_usage_on_sums_every_scope_whose_row_holds_that_day(
         OTHER, DAY, calls=2, shadow_calls=1, tokens=20, held_back=1, micro_usd=1, now=NOW
     )
     episodes.add_usage(  # a stale day counts nothing on DAY
-        THIRD, "2026-10-08", calls=9, shadow_calls=9, tokens=9, held_back=9, micro_usd=1, now=NOW
+        THIRD, "2026-10-07", calls=9, shadow_calls=9, tokens=9, held_back=9, micro_usd=1, now=NOW
     )
     assert episodes.usage_on(DAY) == Usage(3, 1, 30, 1)
-    assert episodes.usage_on("2026-10-08") == Usage(9, 9, 9, 9)
+    assert episodes.usage_on("2026-10-07") == Usage(9, 9, 9, 9)
     assert episodes.usage_on("2026-10-10") == Usage(0, 0, 0, 0)
 
 
@@ -1736,6 +1787,19 @@ def test_the_hour_and_the_newest_showings_hold_per_scope_log(
     episodes.add_showing(OTHER, _AGAIN, NOW)
     assert _log(store, OTHER) == [[_AGAIN, stamp(NOW)]]
     assert episodes.showings_since(THIRD, NOW) == dl_store.MAX_SHOWINGS + 1
+
+
+def test_showings_stamped_by_a_clock_that_ran_ahead_neither_count_nor_stay(
+    episodes: DecisionLoopStore, store: SessionStore
+) -> None:
+    for minutes in (0, 1):
+        episodes.add_showing(OTHER, _SHOWN, NOW + timedelta(hours=9, minutes=minutes))
+        episodes.add_showing(SCOPE, _SHOWN, NOW + timedelta(hours=9, minutes=minutes))
+    hour = NOW - timedelta(hours=1)
+    assert episodes.showings_since(SCOPE, hour, until=NOW) == 0
+    episodes.add_showing(SCOPE, _AGAIN, NOW)
+    assert _log(store) == [[_AGAIN, stamp(NOW)]]
+    assert episodes.showings_since(SCOPE, hour, until=NOW) == 1
 
 
 def test_add_showing_keeps_the_last_hour_only(
@@ -2274,7 +2338,6 @@ def _every_write(episodes: DecisionLoopStore) -> list[Callable[[], object]]:
 def _every_read(episodes: DecisionLoopStore) -> list[Callable[[], object]]:
     return [
         lambda: episodes.preferences(SCOPE, NOW),
-        lambda: episodes.review_seen_at(SCOPE),
         lambda: episodes.spent_on(DAY),
         lambda: episodes.usage_on(DAY),
         lambda: episodes.showings_since(SCOPE, NOW),
@@ -2323,7 +2386,6 @@ def test_the_reads_answer_while_another_writer_holds_the_store(
     _seed_preferences(store, [("learned", '{"b":-0.5}'), ("loud", json.dumps([_GOOD]))])
     with store._connection(write=True):  # another writer holds the store
         assert episodes.preferences(SCOPE, NOW).muted == frozenset({"inbox"})
-        assert episodes.review_seen_at(SCOPE) == NOW
         assert episodes.spent_on(DAY) == 9
         assert episodes.usage_on(DAY) == Usage(0, 0, 0, 0)
         assert episodes.showings_since(SCOPE, NOW - timedelta(hours=1)) == 1
@@ -2378,7 +2440,6 @@ def test_nothing_logs(episodes: DecisionLoopStore, caplog: pytest.LogCaptureFixt
     episodes.preferences(SCOPE, NOW)
     episodes.unmute(SCOPE, "inbox", NOW)
     episodes.mark_review_seen(SCOPE, NOW)
-    episodes.review_seen_at(SCOPE)
     episodes.add_spend(SCOPE, DAY, 5, NOW)
     episodes.spent_on(DAY)
     episodes.add_usage(

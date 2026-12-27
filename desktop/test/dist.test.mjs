@@ -5,8 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -392,6 +395,25 @@ test("main refuses an unsupported argument before touching anything else (exit 2
   const result = runDist(["-p", "always"], NO_SIGNING_ENV);
   assert.equal(result.status, 2);
   assert.equal(result.stderr.trim(), "dist refused: unsupported argument(s): -p, always");
+});
+
+test("main also runs when its folder is reached through a link", () => {
+  const holder = mkdtempSync(join(tmpdir(), "dist-link-"));
+  const link = join(holder, "build");
+  symlinkSync(dirname(DIST_MJS), link, "junction");
+  try {
+    const argv = [join(link, "dist.mjs"), "--publish"];
+    const result = spawnSync(process.execPath, argv, {
+      env: NO_SIGNING_ENV,
+      encoding: "utf8",
+      timeout: SPAWN_TIMEOUT_MS,
+    });
+    // An exit 0 would say that installers were built when nothing ran.
+    assert.equal(result.status, 2);
+  } finally {
+    unlinkSync(link); // the link alone, never the folder it points at
+    rmdirSync(holder);
+  }
 });
 
 test("main refuses with no compiled backend (exit 1, names scripts/compile.py and the path)", () => {

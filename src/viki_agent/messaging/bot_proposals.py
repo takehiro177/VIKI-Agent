@@ -28,7 +28,7 @@ from viki_agent.storage import SessionStore
 
 MAX_RUNS_PER_BOT = 200
 MAX_DECIDED_PER_BOT = 300
-MAX_OPEN_PER_BOT = 100
+MAX_OPEN_PER_BOT = 100  # the window's `bots.learning.run.full` names it
 MAX_BODY_BYTES = 65536
 RUN_REASONS = frozenset(
     {
@@ -48,6 +48,7 @@ RUN_REASONS = frozenset(
         "billing",
         "crashed",
         "nothing_new",
+        "proposals_full",  # some or all of its proposals found MAX_OPEN_PER_BOT open
     }
 )
 _CONTEXT = b"VIKI bot proposal v1\0"
@@ -119,6 +120,7 @@ class ProposalStore:
         session_id: str | None,
         now: str,
     ) -> Run:
+        """ProposalError `not_found` when the Bot is gone."""
         run = Run(
             str(uuid.uuid4()),
             workspace_id,
@@ -135,6 +137,8 @@ class ProposalStore:
             None,
         )
         with self.store._connection(write=True) as connection:
+            if not connection.execute("SELECT 1 FROM bots WHERE bot_id=?", (bot_id,)).fetchone():
+                raise ProposalError("not_found")
             connection.execute(
                 f"INSERT INTO bot_runs ({_RUN_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
@@ -201,13 +205,11 @@ class ProposalStore:
             ).fetchall()
         return [Run(*row) for row in rows]
 
-    def last_run(
-        self, bot_id: str, mode: Literal["reflect", "dream", "import"], *, done: bool = True
-    ) -> Run | None:
-        clause = " AND state='done'" if done else ""
+    def last_run(self, bot_id: str, mode: Literal["reflect", "dream", "import"]) -> Run | None:
+        """The newest run of `mode` that finished."""
         with self.store._connection() as connection:
             row = connection.execute(
-                f"SELECT {_RUN_COLUMNS} FROM bot_runs WHERE bot_id=? AND mode=?{clause} "
+                f"SELECT {_RUN_COLUMNS} FROM bot_runs WHERE bot_id=? AND mode=? AND state='done' "
                 "ORDER BY started_at DESC,rowid DESC LIMIT 1",
                 (bot_id, mode),
             ).fetchone()
@@ -223,19 +225,21 @@ class ProposalStore:
             )
 
     def _prune_runs(self, connection: sqlite3.Connection, bot_id: str) -> None:
+        # A rejected retirement stays with its run: `stats` reads when the owner kept the record.
         old = connection.execute(
             "SELECT run_id FROM bot_runs WHERE bot_id=? AND state!='running' AND run_id NOT IN "
-            "(SELECT run_id FROM bot_proposals WHERE state='open') ORDER BY started_at DESC,"
-            "run_id DESC LIMIT -1 OFFSET ?",
+            "(SELECT run_id FROM bot_proposals WHERE state='open' OR (op='record_retire' AND "
+            "state='rejected')) ORDER BY started_at DESC,run_id DESC LIMIT -1 OFFSET ?",
             (bot_id, MAX_RUNS_PER_BOT),
         ).fetchall()
         for (run_id,) in old:
             connection.execute("DELETE FROM bot_proposals WHERE run_id=?", (run_id,))
             connection.execute("DELETE FROM bot_runs WHERE run_id=?", (run_id,))
 
-    def add(self, run: Run, proposals: Iterable[Proposal], now: str) -> int:
-        """Seal and store each proposal as open; answers how many were stored. Past the Bot's
-        MAX_OPEN_PER_BOT open proposals the rest are dropped."""
+    def add(self, run: Run, proposals: Iterable[Proposal], now: str) -> tuple[int, int]:
+        """Seal and store each proposal as open; answers how many were stored, and how many were
+        dropped because the Bot has MAX_OPEN_PER_BOT open. ProposalError `not_found` when the
+        run is gone, as it is once its Bot is removed."""
         rows = []
         for proposal in proposals:
             proposal_id = str(uuid.uuid4())
@@ -263,20 +267,30 @@ class ProposalStore:
                     None,
                 )
             )
-        if not rows:
-            return 0
         with self.store._connection(write=True) as connection:
-            open_now = connection.execute(
-                "SELECT count(*) FROM bot_proposals WHERE bot_id=? AND state='open'",
-                (run.bot_id,),
-            ).fetchone()[0]
-            rows = rows[: max(0, MAX_OPEN_PER_BOT - open_now)]
+            if not connection.execute(
+                "SELECT 1 FROM bot_runs WHERE run_id=?", (run.run_id,)
+            ).fetchone():
+                raise ProposalError("not_found")
+            stored = rows[: max(0, MAX_OPEN_PER_BOT - self._open_count(connection, run.bot_id))]
             connection.executemany(
                 f"INSERT INTO bot_proposals ({_PROPOSAL_COLUMNS}) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
+                stored,
             )
-        return len(rows)
+        return len(stored), len(rows) - len(stored)
+
+    def full(self, bot_id: str) -> bool:
+        """Whether `add` has no room for another proposal of this Bot."""
+        with self.store._connection() as connection:
+            return self._open_count(connection, bot_id) >= MAX_OPEN_PER_BOT
+
+    def _open_count(self, connection: sqlite3.Connection, bot_id: str) -> int:
+        return int(
+            connection.execute(
+                "SELECT count(*) FROM bot_proposals WHERE bot_id=? AND state='open'", (bot_id,)
+            ).fetchone()[0]
+        )
 
     def _decode(self, row: tuple[Any, ...]) -> Stored:
         (
@@ -341,13 +355,13 @@ class ProposalStore:
             ).fetchall()
         return [self._decode(tuple(row)) for row in rows]
 
-    def listing(self, bot_id: str, *, limit: int = 60) -> list[Stored]:
-        """The Bot's open proposals, oldest first, then its newest decided ones."""
+    def listing(self, bot_id: str) -> list[Stored]:
+        """All the Bot's open proposals, oldest first, then its newest decided ones."""
         with self.store._connection() as connection:
             rows = connection.execute(
                 f"SELECT {_PROPOSAL_COLUMNS} FROM bot_proposals WHERE bot_id=? AND state='open' "
                 "ORDER BY created_at,rowid LIMIT ?",
-                (bot_id, limit),
+                (bot_id, MAX_OPEN_PER_BOT),
             ).fetchall()
             rows += connection.execute(
                 f"SELECT {_PROPOSAL_COLUMNS} FROM bot_proposals WHERE bot_id=? AND state!='open' "
@@ -366,17 +380,17 @@ class ProposalStore:
         return {row[0] for row in rows}
 
     def fact_add_notes(self, bot_id: str) -> list[Stored]:
-        """This Bot's `fact_add` proposals still open, already rejected, or already applied,
-        every one decoded - not only the owner-facing window `listing` keeps (60 open, 20
-        decided across every op). An earlier-memory import must recognise every file it has
-        already proposed, whatever became of that proposal: open and rejected so it is not
-        re-read as if new, applied too, since an approved file's claim would otherwise still be
-        read and compared (and only then dropped as a duplicate of the kept record it became) on
-        every later import, starving files behind it of that import's read budget. Narrowed to
-        `fact_add` and bounded by the same per-bot caps `add` and `decide` already enforce (at
-        most MAX_OPEN_PER_BOT open, MAX_DECIDED_PER_BOT decided), this still decodes at most a
-        few hundred rows. Leaves out `stale` (the write never happened; retry is wanted) and
-        `undone` (the owner chose to retire the kept record; re-reading is wanted again)."""
+        """This Bot's `fact_add` proposals still open, already rejected, or already applied, every
+        one decoded - not only the owner-facing window `listing` keeps (its open ones and 20
+        decided, across every op). An earlier-memory import must recognise every file it has
+        already proposed, whatever became of that proposal: open and rejected so it is not re-read
+        as if new, applied too, since an approved file's claim would otherwise still be read and
+        compared (and only then dropped as a duplicate of the kept record it became) on every later
+        import, starving files behind it of that import's read budget. Narrowed to `fact_add` and
+        bounded by the same per-bot caps `add` and `decide` already enforce (at most
+        MAX_OPEN_PER_BOT open, MAX_DECIDED_PER_BOT decided), this still decodes at most a few
+        hundred rows. Leaves out `stale` (the write never happened; retry is wanted) and `undone`
+        (the owner chose to retire the kept record; re-reading is wanted again)."""
         with self.store._connection() as connection:
             rows = connection.execute(
                 f"SELECT {_PROPOSAL_COLUMNS} FROM bot_proposals WHERE bot_id=? AND "
@@ -410,6 +424,7 @@ class ProposalStore:
             connection.execute(
                 "DELETE FROM bot_proposals WHERE bot_id=? AND state!='open' AND proposal_id IN ("
                 "SELECT proposal_id FROM bot_proposals WHERE bot_id=? AND state!='open' "
+                "AND NOT (op='record_retire' AND state='rejected') "  # as in `_prune_runs`
                 "ORDER BY decided_at DESC,proposal_id LIMIT -1 OFFSET ?)",
                 (bot, bot, MAX_DECIDED_PER_BOT),
             )
@@ -465,13 +480,23 @@ class ProposalStore:
         return {row[0]: row[1] for row in rows}
 
     def stats(self, workspace_id: str, bot_id: str) -> dict[str, LessonStat]:
+        """Per record, its counters and when the owner last rejected retiring it."""
         with self.store._connection() as connection:
+            kept = dict(
+                connection.execute(
+                    "SELECT target_id,max(decided_at) FROM bot_proposals WHERE workspace_id=? AND "
+                    "bot_id=? AND op='record_retire' AND state='rejected' GROUP BY target_id",
+                    (workspace_id, bot_id),
+                ).fetchall()
+            )
             rows = connection.execute(
                 "SELECT memory_id,uses,helpful,harmful,last_used_at FROM bot_lesson_stats "
                 "WHERE workspace_id=? AND bot_id=?",
                 (workspace_id, bot_id),
             ).fetchall()
-        return {row[0]: LessonStat(row[1], row[2], row[3], row[4]) for row in rows}
+        return {memory_id: LessonStat(0, 0, 0, None, at) for memory_id, at in kept.items()} | {
+            row[0]: LessonStat(row[1], row[2], row[3], row[4], kept.get(row[0])) for row in rows
+        }
 
 
 def summary(stored: Stored) -> Mapping[str, Any]:

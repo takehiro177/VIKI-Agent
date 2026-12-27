@@ -16,7 +16,12 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from tests.app.test_settings import sqlite_connection
-from viki_agent.app.settings import SETTINGS_VERSION, SettingsService
+from viki_agent.app.settings import (
+    KEYS,
+    MAX_DOCUMENT_BYTES,
+    SETTINGS_VERSION,
+    SettingsService,
+)
 from viki_agent.app.settings_api import settings_routes
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionStore
@@ -267,17 +272,33 @@ def test_expected_revision_must_be_a_nonnegative_int(tmp_path: Path, value: obje
         assert response.json()["error"]["code"] == "invalid_settings"
 
 
-def test_patch_body_over_16kib_is_413_before_reaching_the_service(tmp_path: Path) -> None:
+@pytest.mark.parametrize("letter", ["a", "録"])
+def test_a_layout_at_its_own_limit_is_saved_in_any_language(tmp_path: Path, letter: str) -> None:
+    app, _store = app_at(tmp_path)
+    layout = letter * KEYS["layout.panes"].max_len
+    body = {
+        "command_id": "33333333-3333-4333-8333-333333333333",
+        "expected_revision": 0,
+        "changes": {"layout.panes": layout},
+    }
+    response = TestClient(app, base_url=BASE).patch(
+        PATH,
+        headers={**WRITE, "content-type": "application/json"},
+        content=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_a_patch_body_over_the_document_limit_is_413_before_the_service(tmp_path: Path) -> None:
     app, _store = app_at(tmp_path)
     client = TestClient(app, base_url=BASE)
     body = json.dumps(
         {
             "command_id": "22222222-2222-4222-8222-222222222222",
             "expected_revision": 0,
-            "changes": {"identity.display_name": "x" * (17 * 1024)},
+            "changes": {"identity.display_name": "x" * MAX_DOCUMENT_BYTES},
         }
     ).encode("utf-8")
-    assert len(body) > 16 * 1024
     response = client.patch(
         PATH, headers={**WRITE, "content-type": "application/json"}, content=body
     )

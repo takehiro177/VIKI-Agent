@@ -15,6 +15,7 @@ import {
 import type { QuestionProposalItem } from "../../state/decisionsApi";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import "./DecisionInbox.css";
+import { UNANSWERED, unanswered } from "./approvalExecutor";
 import { type ApprovalActionSpec, approvalActions } from "./approvalKinds";
 import { ReasonDialog } from "./ReasonDialog";
 
@@ -98,7 +99,11 @@ export function QuestionProposalInspector({
     try {
       await api.actProposal(proposalId, action, revision, reason);
     } catch (error) {
-      setActionError(actionRefusal(error));
+      if (unanswered(error)) {
+        setActionError(UNANSWERED);
+        onChanged();
+        await api.proposal(proposalId).then(setView, () => {});
+      } else setActionError(actionRefusal(error));
       setBusy(false);
       return;
     }
@@ -146,17 +151,23 @@ export function QuestionProposalInspector({
           {view ? (
             <div className="decision-inbox-details">
               <h3>Wording in use</h3>
-              <pre className="mono" style={{ maxHeight: "40vh", overflow: "auto" }}>
+              <pre
+                className="mono"
+                style={{ maxHeight: "calc(40vh / var(--font-scale, 1))", overflow: "auto" }}
+              >
                 {view.current_text}
               </pre>
               <h3>Proposed wording</h3>
-              <pre className="mono" style={{ maxHeight: "40vh", overflow: "auto" }}>
+              <pre
+                className="mono"
+                style={{ maxHeight: "calc(40vh / var(--font-scale, 1))", overflow: "auto" }}
+              >
                 {view.proposed_text}
               </pre>
               <p className="decision-inbox-note">
                 {view.tried.decisions === 0
                   ? "Not tried yet"
-                  : `Tried on ${formatNumber(view.tried.decisions)} decisions · same answer on ${formatNumber(view.tried.agree)}`}
+                  : `Tried on ${formatNumber(view.tried.decisions)} ${view.tried.decisions === 1 ? "decision" : "decisions"} · same answer on ${formatNumber(view.tried.agree)}`}
               </p>
               {view.tried.decisions > 0 && view.tried.decisions < 20 ? (
                 <p className="decision-inbox-note">Few decisions so far; the numbers may move.</p>

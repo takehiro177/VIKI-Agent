@@ -37,7 +37,7 @@
 }
 
 .team-lessons .bot-learning-list {
-  max-height: 40vh;
+  max-height: calc(40vh / var(--font-scale, 1));
   overflow: auto;
 }
 

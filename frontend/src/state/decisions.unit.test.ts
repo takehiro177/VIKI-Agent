@@ -86,9 +86,18 @@ test("a closed view and a card without a native request are absent", () => {
   expect(items[0]?.id).toBe("open:tu-req-1");
 });
 
-test("the actor falls back to VIKI when the card names no agent", () => {
-  const sessions = { a: view("a", { cards: [toolCard("req-1")] }) };
-  expect(collectDecisions(sessions, null)[0]?.actor).toBe("VIKI");
+test("a card that names no agent is its chat's Bot's, or the assistant's (null)", () => {
+  const sessions = {
+    a: view("a", { cards: [toolCard("req-1"), questionCard("req-2")] }),
+    b: view("b", { cards: [questionCard("req-3")] }),
+  };
+  const botNameOf = (sessionId: string) => (sessionId === "a" ? "Checker" : null);
+  expect(collectDecisions(sessions, null, botNameOf).map((item) => item.actor)).toEqual([
+    "Checker",
+    "Checker",
+    null,
+  ]);
+  expect(collectDecisions(sessions, null)[0]?.actor).toBeNull();
 });
 
 test("the actor is the card's own agent when it names one", () => {

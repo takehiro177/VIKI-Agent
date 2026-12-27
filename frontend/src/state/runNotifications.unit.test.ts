@@ -153,6 +153,24 @@ describe("runSignals", () => {
     expect(next.cards.get("s1:tu1")?.body).toBe("VIKI has a question for you");
   });
 
+  test("a Bot's chat names its Bot, and a chat of the assistant's own the assistant", () => {
+    const next = runSignals(
+      groups(),
+      sessionsOf({
+        s1: [questionCard(), permissionCard({ tool_use_id: "tu2" })],
+        s2: [questionCard()],
+      }),
+      NONE,
+      ASSISTANT,
+      (sessionId) => (sessionId === "s1" ? "Checker" : null),
+    );
+    expect([...next.cards.values()].map((card) => card.body)).toEqual([
+      "Checker has a question for you",
+      "Checker needs your approval",
+      "VIKI has a question for you",
+    ]);
+  });
+
   test("a card of an excluded session is dropped", () => {
     const next = runSignals(
       groups(),
@@ -281,6 +299,16 @@ describe("runNotices", () => {
     ]);
   });
 
+  test("a run that finishes again gets its own tag", () => {
+    const prev = runSignals(groups({ needs: [runRow()] }), sessionsOf({}), NONE, ASSISTANT);
+    const tags = [5, 9].map((completionSeq) => {
+      const done = runRow({ block: block({ status: "completed", completionSeq }) });
+      const next = runSignals(groups({ done: [done] }), sessionsOf({}), NONE, ASSISTANT);
+      return runNotices(prev, next)[0]?.tag;
+    });
+    expect(tags).toEqual(["viki-run-s1:b1-completed-5", "viki-run-s1:b1-completed-9"]);
+  });
+
   test("a run that was running and failed notifies as failed", () => {
     const prev = runSignals(groups({ needs: [runRow()] }), sessionsOf({}), NONE, ASSISTANT);
     const next = runSignals(
@@ -377,6 +405,12 @@ describe("useRunNotifications", () => {
       body: "coder needs your approval",
       tag: "viki-card-s1:tu1",
     });
+  });
+
+  test("a Bot's question is announced under the Bot's name", () => {
+    const { shown, update } = mount({ botNameOf: () => "Checker" });
+    update({ sessions: sessionsOf({ s1: [questionCard()] }) });
+    expect(shown.map((notice) => notice.body)).toEqual(["Checker has a question for you"]);
   });
 
   test("a click opens the session and block the notice named", () => {
@@ -511,6 +545,21 @@ describe("useCardArrivals", () => {
       serial: 1,
       text: "coder needs your approval, in s1",
     });
+  });
+
+  test("a Bot's arrival is spoken under the Bot's name", () => {
+    const options = {
+      groups: groups(),
+      sessions: sessionsOf({ s1: [] }),
+      assistantName: ASSISTANT,
+      botNameOf: () => "Checker",
+      whereOf: (sessionId: string) => sessionId,
+    };
+    const { result, rerender } = renderHook((props) => useCardArrivals(props), {
+      initialProps: options,
+    });
+    rerender({ ...options, sessions: sessionsOf({ s1: [questionCard()] }) });
+    expect(result.current.text).toBe("Checker has a question for you, in s1");
   });
 
   test("simultaneous arrivals coalesce into one count message", () => {

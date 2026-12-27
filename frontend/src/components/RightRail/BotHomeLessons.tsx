@@ -2,16 +2,13 @@
  * additions Learning itself can undo, and only when Learning would allow them; every other row
  * sends the owner to Learning. The words and the client are Learning's own (`BotLearningCard`). */
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
-import {
-  type BotLearningApi,
-  BotLearningApiError,
-  type LearningProposal,
-} from "../../clients/messaging/botLearningApi";
-import type { Key } from "../../i18n";
+import type { BotLearningApi, LearningProposal } from "../../clients/messaging/botLearningApi";
 import { t, tf } from "../../i18n/t";
 import { shortAge } from "../../state/shortAge";
+import { learningFailure } from "../Bots/BotLearningCard";
 import { Icon } from "../Icon/Icon";
 import { shownRows } from "./botHomeGroups";
+import { useFocusHandOff } from "./FocusRow";
 import "./BotHome.css";
 import "./BotHomeLessons.css";
 
@@ -36,23 +33,11 @@ export interface BotHomeLessonsProps {
   onOpenLearning: () => void;
 }
 
-const OP_KEYS: Record<LearningProposal["op"], Key> = {
-  lesson_add: "bots.learning.op.lesson_add",
-  fact_add: "bots.learning.op.fact_add",
-  profile_add: "bots.learning.op.profile_add",
-  record_supersede: "bots.learning.op.record_supersede",
-  record_retire: "bots.learning.op.record_retire",
-};
 const ANSWERABLE = new Set<LearningProposal["op"]>(["lesson_add", "fact_add", "profile_add"]);
 
 type Read =
   | { botId: string; proposals: LearningProposal[]; appKept: boolean }
   | { botId: string; failed: true };
-
-function message(error: unknown): string {
-  if (error instanceof BotLearningApiError) return error.detail || error.code;
-  return "unavailable";
-}
 
 function stamp(item: LearningProposal): number {
   const value = Date.parse(item.created_at);
@@ -71,7 +56,7 @@ function meta(item: LearningProposal, nowMs: number, sourceOf: (id: string) => s
   if (source && age) when = tf("bots.home.lessons.from", { source, age });
   else if (age) when = tf("bots.home.lessons.age", { age });
   else if (source) when = source;
-  const op = item.op === "lesson_add" ? "" : t(OP_KEYS[item.op]);
+  const op = item.op === "lesson_add" ? "" : t(`bots.learning.op.${item.op}`);
   return [op, when].filter(Boolean).join(" · ");
 }
 
@@ -91,21 +76,25 @@ function Row({
   onOpenLearning: () => void;
 }): ReactElement {
   const claimId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  useFocusHandOff(rootRef);
   const inPlace = canAnswer && ANSWERABLE.has(item.op);
   return (
-    <div className="bot-home-lesson">
+    <div className="bot-home-lesson" ref={rootRef}>
       <div id={claimId} className="bot-home-lesson-claim">
         {item.claim || item.target_claim}
       </div>
       {text ? <div className="bot-home-lesson-meta">{text}</div> : null}
       <div className="bot-home-lesson-actions">
         {inPlace ? (
+          // `aria-disabled` while an answer runs, never `disabled`: the browser takes focus away from
+          // a disabled button, and `decide` already ignores a second press.
           <>
             <button
               type="button"
               className="btn go sm"
               aria-describedby={claimId}
-              disabled={busy}
+              aria-disabled={busy || undefined}
               onClick={() => onDecide(item, "apply")}
             >
               {t("bots.learning.apply")}
@@ -114,7 +103,7 @@ function Row({
               type="button"
               className="btn alt sm"
               aria-describedby={claimId}
-              disabled={busy}
+              aria-disabled={busy || undefined}
               onClick={() => onDecide(item, "reject")}
             >
               {t("bots.learning.reject")}
@@ -197,7 +186,7 @@ export function BotHomeLessons({
     try {
       await api.decide(item.proposal_id, action);
     } catch (failure) {
-      setError(tf("bots.learning.failed", { message: message(failure) }));
+      setError(learningFailure(failure));
     } finally {
       rereading.current = true;
       setTick((value) => value + 1);

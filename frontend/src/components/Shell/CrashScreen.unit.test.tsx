@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { FakeSocket } from "../../accept/m3b/fakes";
+import { type CodeBuffer, dropBuffer, getBuffer, putBuffer } from "../../state/codeBuffers";
 import { AppErrorBoundary } from "./CrashScreen";
 
 const failure = vi.hoisted(() => ({ error: null as Error | null }));
@@ -72,7 +73,7 @@ test("a later Composer render failure leaves the launched app with one manual re
   expect(screen.getByRole("heading", { name: "Something went wrong" })).toBeTruthy();
   expect(
     screen.getByText(
-      "VIKI Agent hit an unexpected problem and had to stop drawing the window. Your chats and saved drafts are kept. Reload the window to continue.",
+      "VIKI Agent hit an unexpected problem and had to stop drawing the window. Your chats and saved drafts are kept. Select Try again first: it also keeps code edits you haven't saved, and a reload drops them.",
     ),
   ).toBeTruthy();
   expect(root.innerHTML).not.toContain(failure.error.message);
@@ -83,6 +84,41 @@ test("a later Composer render failure leaves the launched app with one manual re
   vi.stubGlobal("window", Object.create(window, { location: { value: { reload } } }));
   fireEvent.click(button);
   expect(reload).toHaveBeenCalledOnce();
+});
+
+test("Try again draws the window again with its unsaved code edits", () => {
+  const edit: CodeBuffer = {
+    workspaceId: "w1",
+    ref: "src/a.ts",
+    base: { text: "one", sha256: "a".repeat(64), encoding: "utf-8", newline: "lf" },
+    text: "two",
+  };
+  putBuffer(edit);
+  let broken = true;
+  function Editor() {
+    if (broken) throw new Error("render");
+    return <p>{getBuffer(edit.workspaceId, edit.ref)?.text}</p>;
+  }
+  const onError = vi.fn();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const view = render(
+      <AppErrorBoundary onError={onError}>
+        <Editor />
+      </AppErrorBoundary>,
+    );
+    const retry = () => fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    retry();
+    expect(view.getByRole("alert")).toBeTruthy();
+    expect(onError).toHaveBeenCalledTimes(2);
+
+    broken = false;
+    retry();
+    expect(view.queryByRole("alert")).toBeNull();
+    expect(view.getByText("two")).toBeTruthy();
+  } finally {
+    dropBuffer(edit.workspaceId, edit.ref);
+  }
 });
 
 test("an initial failure reaches the launch handler and stays failed when children change", () => {

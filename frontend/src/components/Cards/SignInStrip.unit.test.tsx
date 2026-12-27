@@ -22,7 +22,7 @@ const LINE_MAC =
   "Sign in to Claude Code to keep chatting: VIKI Agent opens Claude Code's own sign-in in a Terminal window, and your browser shows the Claude sign-in page.";
 const LINE_LINUX =
   "Sign in to Claude Code to keep chatting: VIKI Agent opens Claude Code's own sign-in in your desktop's terminal, and your browser shows the Claude sign-in page.";
-const OPENED = "Finish signing in in your browser, then send your message again.";
+const OPENED = "Use your browser to finish signing in, then send your message again.";
 const PROVIDER = "VIKI Agent can't start Claude Code right now. See Settings → Providers.";
 const FAILED = "The sign-in window could not open. In a terminal, run claude auth login.";
 
@@ -67,7 +67,7 @@ describe("SignInStrip", () => {
     fireEvent.click(signInButton());
     await settle();
     expect(screen.getByRole("status").textContent).toBe(
-      "Finish signing in in your browser. VIKI Agent checks your sign-in when you start a chat.",
+      "Use your browser to finish signing in. VIKI Agent checks your sign-in when you start a chat.",
     );
   });
 
@@ -79,7 +79,7 @@ describe("SignInStrip", () => {
     expect(busy.disabled).toBe(true);
     await settle();
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith(expect.any(AbortSignal));
+    expect(open).toHaveBeenCalledWith(expect.any(AbortSignal), undefined);
     expect(screen.getByRole("status").textContent).toBe(OPENED);
     expect(signInButton()).toBeTruthy();
   });
@@ -111,12 +111,32 @@ describe("SignInStrip", () => {
     expect(screen.getByRole("alert").textContent).toBe(FAILED);
   });
 
-  test("a failure without a code reads as failed, not success", async () => {
-    show(stub(vi.fn().mockRejectedValue(new Error("boom"))));
+  test("a lost answer says the window may still open, not success", async () => {
+    show(stub(vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))));
     fireEvent.click(signInButton());
     await settle();
-    expect(screen.getByRole("alert").textContent).toBe(FAILED);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "No answer came. The sign-in window may still open; if it does not, select Sign in again.",
+    );
     expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  test.each([
+    [
+      "start_failed",
+      "The sign-in window could not open. In a terminal, set CLAUDE_CONFIG_DIR to this account's folder, then run claude auth login.",
+    ],
+    [
+      "unknown_account",
+      "This account isn't in use in this launch. Restart VIKI Agent, then sign in.",
+    ],
+  ])("an extra account's %s refusal gives help that reaches that account", async (code, words) => {
+    const open = vi.fn().mockRejectedValue(new ProviderLoginApiError(code));
+    render(<SignInStrip api={stub(open)} account="work" />);
+    fireEvent.click(signInButton());
+    await settle();
+    expect(open).toHaveBeenCalledWith(expect.any(AbortSignal), "work");
+    expect(screen.getByRole("alert").textContent).toBe(words);
   });
 
   test("a later successful click clears a previous refusal and shows opened", async () => {

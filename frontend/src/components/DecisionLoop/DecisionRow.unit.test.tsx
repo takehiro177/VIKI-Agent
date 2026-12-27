@@ -186,6 +186,21 @@ test("Choice's disabled prop disables the fieldset and every radio", () => {
   expect(radios.every((radio) => radio.disabled)).toBe(true);
 });
 
+test("while its change is saved, Choice keeps the focus, says so and ignores another choice", () => {
+  const onChange = vi.fn();
+  render(<Choice label="Pick one" options={OPTIONS} value="a" onChange={onChange} saving />);
+  const radio = screen.getByRole<HTMLInputElement>("radio", { name: "Option B" });
+  radio.focus();
+  expect(radio.disabled).toBe(false);
+  expect(radio.getAttribute("aria-disabled")).toBe("true");
+  // `fireEvent` answers false for a prevented key: the browser then leaves the focus where it is.
+  expect(fireEvent.keyDown(radio, { key: "ArrowDown" })).toBe(false);
+  expect(fireEvent.keyDown(radio, { key: "Tab" })).toBe(true);
+  fireEvent.click(radio);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(radio);
+});
+
 test("Choice carries no disabled attribute on the fieldset or its radios when not given", () => {
   render(<ChoiceHarness initial="a" />);
   const group = screen.getByRole("group", { name: "Pick one" }) as HTMLFieldSetElement;

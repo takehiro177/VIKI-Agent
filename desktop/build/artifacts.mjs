@@ -151,7 +151,7 @@ export function sha256File(path) {
 
 /**
  * The `SHA256SUMS-<os>.txt` body: coreutils' `sha256sum` text-mode format, so
- * `sha256sum -c`, `shasum -a 256 -c` and `Get-FileHash` all read it back unmodified.
+ * `sha256sum -c` and `shasum -a 256 -c` read it back unmodified.
  * @param {{name: string, hex: string}[]} entries
  * @returns {string} `"<hex>  <name>\n"` per entry, sorted by `name`, two spaces between the hex
  *   digest and the name

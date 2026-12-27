@@ -238,3 +238,28 @@ test("unmount aborts pending coloring and ignores its later result", async () =>
   expect(container.childNodes).toHaveLength(0);
   expect(props.onQuote).not.toHaveBeenCalled();
 });
+
+test("a selection does not outlive the text it was made on", () => {
+  const { rerender, props } = setup(file("notes.txt", "a\nb\nc\n", { sha256: "h1" }));
+  fireEvent.click(screen.getByText("c"));
+  rerender(<FileView file={file("notes.txt", "a\n", { sha256: "h2" })} {...props} />);
+  const quote = screen.getByRole("button", { name: "Quote in chat" });
+  expect(quote.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(quote);
+  expect(props.onQuote).not.toHaveBeenCalled();
+});
+
+test("two file views describe their Quote buttons with their own hints", () => {
+  setup(file("a.txt", "a\n"));
+  setup(file("b.txt", "b\n"));
+  const [first, second] = screen
+    .getAllByRole("button", { name: "Quote in chat" })
+    .map((button) => button.getAttribute("aria-describedby"));
+  expect(first).toBeTruthy();
+  expect(first).not.toBe(second);
+});
+
+test("a one-byte file reads 1 byte", () => {
+  setup(file("__init__.py", "\n"));
+  expect(screen.getByText("1 byte")).toBeTruthy();
+});

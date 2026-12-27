@@ -163,6 +163,39 @@ test("leaving the tab aborts its read", async () => {
   expect(signal?.aborted).toBe(true);
 });
 
+test("opening the tab again reads the note again and keeps the old text meanwhile", async () => {
+  let land!: (value: Record<string, unknown>) => void;
+  const note = vi
+    .fn()
+    .mockResolvedValueOnce(answer("ideas/plan.md", "first text"))
+    .mockImplementation(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          land = resolve;
+        }),
+    );
+  const tab = (reread: number) => (
+    <VaultNoteTab
+      api={api as never}
+      workspaceId={W}
+      ref="ideas/plan.md"
+      onOpenUrl={vi.fn()}
+      onOpenNote={vi.fn()}
+      onEdit={vi.fn()}
+      reread={reread}
+    />
+  );
+  const api = { note };
+  const view = render(tab(1));
+  await settled();
+  view.rerender(tab(2));
+  await settled();
+  expect(note).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("first text")).toBeTruthy();
+  await act(async () => land(answer("ideas/plan.md", "second text")));
+  expect(screen.getByText("second text")).toBeTruthy();
+});
+
 const ref = "ideas/plan.md";
 const props = { workspaceId: W, ref, onOpenUrl: vi.fn(), onOpenNote: vi.fn(), onEdit: vi.fn() };
 const large = () => new Error("note_too_large");

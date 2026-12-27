@@ -283,6 +283,18 @@ def test_verified_install_makes_no_request(pins: Path, monkeypatch: pytest.Monke
     assert _run(*flags) == 0
 
 
+def test_an_archive_left_beside_a_verified_backend_is_removed(
+    pins: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _act_as(monkeypatch, "win32", "AMD64")
+    flags = ("--model", "small-q8_0", "--backend", "cuda")
+    assert _run(*flags, net=Net(_archive_bytes())) == 0
+    leftover = voice_models.backend_dir(pins, "cuda") / "cuda.zip"
+    leftover.write_bytes(_archive_bytes())
+    assert _run(*flags) == 0
+    assert not leftover.exists()
+
+
 def test_private_folder_failure_returns_1(
     pins: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

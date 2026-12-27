@@ -374,7 +374,8 @@ async def test_a_dead_launchs_attempts_end_by_the_table_and_nothing_is_resent(
         attempt = _open(dead, routine_id, minute, state)
         if command is not None:
             _seed_command(dead, attempt.attempt_id, command)
-        expected[attempt.attempt_id] = (result, "restarted")
+        reason = "restarted_unsent" if result == "cancelled" else "restarted"
+        expected[attempt.attempt_id] = (result, reason)
     async with _serving(matrix.app) as client:
         await _waits(matrix.clock, 1)  # the startup pass is done
         response = await client.get(f"/api/v2/routines/{routine_id}/runs", headers=AUTH)

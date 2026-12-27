@@ -371,10 +371,12 @@ test.each([
     if (!(card instanceof HTMLElement)) throw new Error("no card");
     const button = () => within(card).getByRole<HTMLButtonElement>("button", { name });
 
-    await act(async () => void fireEvent.click(button()));
-    await act(async () => void fireEvent.click(button()));
+    const pressed = button();
+    await act(async () => void fireEvent.click(pressed));
+    await act(async () => void fireEvent.click(pressed));
     expect(calls).toBe(1);
-    expect(button().disabled).toBe(true);
+    expect(pressed.textContent).toBe("Starting…");
+    expect(pressed.getAttribute("aria-disabled")).toBe("true");
 
     await act(async () => answer(await createFakeDecisionLoopApi().missions()));
     await settled();

@@ -128,6 +128,25 @@ describe("profile API", () => {
     });
   });
 
+  it("leaves a long server name to the server's own refusal", async () => {
+    const refusal = {
+      error: {
+        code: "invalid_document",
+        message: "The profile document is invalid.",
+        field: "tools.mcp_configuration",
+        reason: "invalid_name",
+      },
+    };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok(refusal, 400));
+    await expect(
+      createProfileApi("token", fetcher).parseMcpServers?.(
+        "npx x",
+        [],
+        "my-company-postgres-readonly-db",
+      ),
+    ).rejects.toMatchObject({ code: "invalid_document", reason: "invalid_name" });
+  });
+
   it("bounds parse input and rejects a malformed parse reply", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(ok({ servers: [{}] }));
     const api = createProfileApi("token", fetcher);
@@ -223,6 +242,33 @@ describe("profile API", () => {
   ])("rejects malformed list responses: %s", async (_case, body) => {
     const api = createProfileApi("token", vi.fn<typeof fetch>().mockResolvedValue(ok(body)));
     await expect(api.list(false)).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it("takes up to 256 archived profiles, the most the server keeps", async () => {
+    const rows = (length: number) => ({
+      profiles: Array.from({ length }, (_, index) => ({
+        ...summary(`00000000-0000-4000-8000-${String(index).padStart(12, "0")}`),
+        archived: true,
+      })),
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(ok(rows(256)))
+      .mockResolvedValueOnce(ok(rows(257)));
+    const api = createProfileApi("token", fetcher);
+    expect(await api.list(true)).toHaveLength(256);
+    await expect(api.list(true)).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it("keeps the code that names what is full", async () => {
+    const refused = { error: { code: "revisions_full", message: "Refused." } };
+    const api = createProfileApi(
+      "token",
+      vi.fn<typeof fetch>().mockResolvedValue(ok(refused, 429)),
+    );
+    await expect(api.revise(PROFILE, COMMAND, 1, document())).rejects.toMatchObject({
+      code: "revisions_full",
+    });
   });
 
   it("rejects mismatched definitions, receipts, and comparisons", async () => {

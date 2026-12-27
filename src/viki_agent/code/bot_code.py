@@ -64,7 +64,7 @@ _LOGGER = logging.getLogger(__name__)
 
 MSG_UNTRUSTED = (
     "This chat's project is no longer trusted or was removed from VIKI Agent, so it can't "
-    "start. Trust it again in Settings, or start a new conversation."
+    "start. Trust it on its page in Projects. If it was removed, start a new conversation."
 )
 MSG_MISSING = (
     "This chat's project isn't where it was registered, so it can't start. "
@@ -137,6 +137,7 @@ class BotCopyDescription(TypedDict):
     bot_name: str | None
     title: str | None
     released: bool
+    bot_id: NotRequired[str]  # absent once the Bot is gone; Bots of two vaults can share a name
     tasks: NotRequired[_TaskSessions]
 
 
@@ -161,13 +162,12 @@ class _Card:
 
 @dataclass(frozen=True)
 class _Make:
-    """A copy to make: of `folder_id` for `bot_id`, bound to a chat session or a Bot thread,
-    and for a card's Start linked to that card in the same write."""
+    """A copy to make: of `folder_id` for `bot_id`, bound to a chat session, and for a card's
+    Start linked to that card in the same write."""
 
     bot_id: str
     folder_id: str
-    session_id: str | None
-    thread_id: str | None
+    session_id: str
     card: WorktreeCardRow | None = None
 
 
@@ -225,8 +225,8 @@ class BotCode:
         self._area = area  # `worktrees.worktree_area`, where every copy is a direct child
         # Its CodeGit checks the folder's Git-settings baseline; without one, no copy is made.
         self._worktrees = worktrees
-        # The creation running for a chat session or a Bot thread and folder, by key; touched
-        # only on the loop, so two spawns of one chat or thread never make two copies.
+        # The creation running for a chat session, by session; touched only on the loop, so two
+        # spawns of one chat never make two copies.
         self._making: dict[str, asyncio.Future[WorktreeRow | None]] = {}
         # The card (vault id, card key) a spawn of one of its sessions is resolving, by session:
         # taken on the loop before the worker-thread check and dropped once `resolve` returns or
@@ -308,8 +308,8 @@ class BotCode:
                     self._folder(card.copy["workspace_id"])
                 raise _refused("unavailable")
             copies.append(card.copy)
-        # A session's own copy, bound before (no spawn makes one). A Bot thread's copy is not
-        # reached: its turns run without one.
+        # A session's own copy, bound before (no spawn makes one). A copy an earlier
+        # version bound to a Bot thread is not reached: its turns run without one.
         if (own := self._store.bound_copy(session_id)) is not None and own not in copies:
             copies.append(own)
         if not copies:
@@ -471,7 +471,7 @@ class BotCode:
         if session_id in self._making:
             return None
         making = self._making[session_id] = asyncio.ensure_future(
-            self._make(_Make(bot_id, folder_id, session_id, None, card))
+            self._make(_Make(bot_id, folder_id, session_id, card))
         )
         making.add_done_callback(lambda done: self._made(session_id, done))
         return await asyncio.shield(making)
@@ -554,7 +554,7 @@ class BotCode:
             "workspace_id": folder.workspace_id,
             "bot_id": make.bot_id,
             "session_id": make.session_id,
-            "thread_id": make.thread_id,
+            "thread_id": None,
             "state": "bound",
             "created_at": stamp,
         }
@@ -656,6 +656,8 @@ class BotCode:
                         "session_ids": [sid for sid in sessions if _canonical_uuid(sid)],
                     }
                 described[worktree_id] = description
+            if worktree_id in described and copy["bot_id"] in bots:
+                described[worktree_id]["bot_id"] = copy["bot_id"]
         return described
 
     def _bot_name(self, profile_id: str) -> str | None:

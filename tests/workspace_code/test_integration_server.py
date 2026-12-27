@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,8 @@ from tests.workspace_code.test_roots_server import (
     needs_git,
     running,
 )
+from viki_agent.drivers.claude.control import Launch
+from viki_agent.events import BackgroundChanged, BackgroundShell, Event
 
 REVIEW_KEYS = {
     "workspace_id",
@@ -62,9 +65,14 @@ INTEGRATION_KEYS = {
 
 
 class TurnDriver(EchoDriver):
-    """An `EchoDriver` whose `busy` a test sets: a turn running, or not."""
+    """An `EchoDriver` whose `busy` a test sets: a turn running, or not. `made` is the newest."""
 
     busy = False
+    made: TurnDriver | None = None
+
+    def __init__(self, launch: Launch, emit: Callable[[Event], None]) -> None:
+        super().__init__(launch, emit)
+        TurnDriver.made = self
 
 
 def _head(cwd: Path) -> str:
@@ -249,6 +257,17 @@ def test_a_turn_running_in_the_worktree_holds_the_commit(
         assert _head(path) == body["head_oid"]
 
         monkeypatch.setattr(TurnDriver, "busy", False)
+        driver, portal = TurnDriver.made, client.portal
+        assert driver is not None and portal is not None
+        # The turn is over and an agent it started still writes there.
+        portal.call(driver._emit, BackgroundChanged(agents=1))
+        refused = _answer(_post(client, url, body), 409)
+        assert refused["error"]["code"] == "checkout_busy"
+        assert _head(path) == body["head_oid"]
+
+        # A background command alone, such as a dev server, holds nothing.
+        shell = BackgroundShell(block_id="b", description="npm run dev", started_at="t")
+        portal.call(driver._emit, BackgroundChanged(agents=0, shells=(shell,)))
         committed = _answer(_post(client, url, body))
     assert committed["outcome"] == "committed" and committed["head_oid"] == _head(path)
     assert [launch.cwd for launch in built.launches] == [path]

@@ -21,6 +21,17 @@
   color: var(--err);
 }
 
+.checks-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 4px 8px;
+}
+
+.checks-bar label {
+  flex: 1 1 12em;
+}
+
 .checks-bar label,
 .checks-form label {
   display: grid;

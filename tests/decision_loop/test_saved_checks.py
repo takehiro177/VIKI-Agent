@@ -91,6 +91,21 @@ def test_at_most_three_folders_are_listed() -> None:
     assert [c.facts["folder_id"] for c in found] == ["folder-1", "folder-2", "folder-3"]
 
 
+def test_a_folder_whose_checks_ended_or_were_answered_keeps_no_waiting_one_out() -> None:
+    ended = [_folder(f"folder-{n}", phase="passed", pending=()) for n in (1, 2, 3)]
+    waiting = [_folder(f"folder-{n}") for n in (4, 5, 6, 7, 8)]
+    answered = {contracts.item_key("commit_checks", "folder-4", HEAD)}
+    found = saved_checks.candidates(_look(*ended, *waiting), SCOPE, answered)
+    assert [c.facts["folder_id"] for c in found] == [f"folder-{n}" for n in range(1, 8)]
+
+
+def test_a_running_folder_holds_one_of_the_three_places() -> None:
+    folders = [_folder(f"folder-{n}") for n in (1, 2, 3)]
+    look = _look(*folders, _folder("folder-4", phase="running", pending=()))
+    found = saved_checks.candidates(look, SCOPE)
+    assert [c.facts["folder_id"] for c in found] == ["folder-1", "folder-2", "folder-4"]
+
+
 def test_an_unread_check_look_lists_nothing() -> None:
     assert saved_checks.candidates(CheckLook(None, ("checks_unknown",)), SCOPE) == []
     assert saved_checks.candidates(CheckLook(()), SCOPE) == []

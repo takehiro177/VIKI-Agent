@@ -1,9 +1,8 @@
 /**
  * Client for the runs routes — a chat's open tool-permission requests waiting on its background
- * runs, and stopping one run. Server: src/viki_agent/conversations/runs_api.py. The routes
- * are not built yet; this client is coded directly to that written contract. Every rejection is a
- * `RunsApiError` whose `.code` is one of a fixed vocabulary — the server's own message text is
- * never kept.
+ * runs, and stopping one run. Server: src/viki_agent/conversations/runs_api.py. Every rejection
+ * is a `RunsApiError` whose `.code` is one of a fixed vocabulary — the server's own message text
+ * is never kept.
  */
 import { boundedJson } from "../boundedResponse";
 

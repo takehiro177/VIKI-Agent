@@ -57,6 +57,15 @@ _REFUSALS: dict[str, tuple[int, str]] = {
     "nothing_to_import": (409, "This Bot has no earlier memory files to import."),
     "conflict": (409, "This proposal was decided already. Reload to see where it stands."),
     "not_undoable": (409, "Only an applied addition can be undone."),
+    "corrected": (
+        409,
+        "This addition was corrected later, so it can't be undone.",
+    ),
+    "record_changed": (
+        409,
+        "This record was changed after it was added, so it can't be undone. "
+        "Retire it in Memory instead.",
+    ),
     "vault_protected": (
         409,
         "This vault is protected, so VIKI Agent can't write a fact about you "
@@ -67,6 +76,12 @@ _REFUSALS: dict[str, tuple[int, str]] = {
         "This vault is read-only, so VIKI Agent can't write a fact about you "
         "or change a record kept in it.",
     ),
+    "listing_incomplete": (
+        409,
+        "This vault has more memory files than can be read at once, so a correction saved "
+        "earlier could be missed. Move old memories out of the memory folder, then try again.",
+    ),
+    "busy": (409, "This chat is still working. Clear it once the chat has finished."),
     "overloaded": (429, "Busy with other Bot learning requests. Try again shortly."),
     "unavailable": (503, "Bot learning is unavailable right now. Try again."),
     "corrupt": (500, "This proposal can't be read."),
@@ -126,6 +141,7 @@ def bot_learning_routes(
     learning: BotLearning,
     runner: LearningRunner,
     *,
+    busy: Callable[[str], bool],
     authorized: Callable[[Request], bool],
     origins: frozenset[str],
     workers: set[asyncio.Task[Any]],
@@ -174,6 +190,8 @@ def bot_learning_routes(
     async def untaint(request: Request) -> Response:
         session_id = _uuid(request.path_params["session_id"])
         await _body(request, frozenset())
+        if busy(session_id):  # what it is reading now would arrive unmarked
+            raise LearningError("busy")
         cleared = await run_sync(learning.untaint, session_id)
         return json_response({"session_id": session_id, "cleared": cleared})
 

@@ -80,6 +80,7 @@ def native_asset_routes(
                 else failure("too_large", "The catalog is too large.", 413)
             )
         result = asdict(await run_sync(lambda: inspector.inspect(query["source_id"])))
+        del result["unread_agents"]  # for the skill proposals' own check
         if query.get("kind", "all") != "all":
             result["assets"] = [item for item in result["assets"] if item["kind"] == query["kind"]]
         response = json_response(result)

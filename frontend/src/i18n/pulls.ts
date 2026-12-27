@@ -45,7 +45,7 @@ export const catalog = defineCatalog({
     "pulls.sent": "The review is in the chat's message box. Nothing is sent until you send it.",
     "pulls.choose": "Choose the chat to send the review to",
     "pulls.cancel": "Cancel",
-    "pulls.too_long": "The review comments are too long for that chat's message box.",
+    "pulls.too_long": "That chat's message box has no room for this text.",
     "pulls.draft_busy":
       "That chat's message box is busy. Wait until it is saved or sent, then try again.",
     "pulls.refusal.gh_failed":

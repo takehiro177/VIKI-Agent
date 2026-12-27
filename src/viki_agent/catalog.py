@@ -1,6 +1,5 @@
 """Read-only reader for the vault's Claude Code transcripts: history pages, the sessions list and
-search. No database and no persisted index: files are read on demand (the vault has ~75
-transcripts, ~300 MB; a full parse takes under a second) and cached in memory only.
+search. No database and no persisted index: files are read on demand and cached in memory only.
 
 Transcripts are `~/.claude/projects/<project>/<session_id>.jsonl`, where `<project>` is the
 vault's path with every character other than an ASCII letter or digit replaced by "-" (the
@@ -12,30 +11,39 @@ and reads UTF-8 with errors="replace". Every public method blocks: call it in a 
 
 Rules (tests/acceptance/test_catalog_accept.py pins them):
 
-The conversation chain. Ported from claude-agent-sdk 0.2.152
-(`_internal/sessions.py`, `_build_conversation_chain`; Copyright (c) 2025 Anthropic, PBC; MIT
-License), keep this attribution with the port:
+The conversation chain. Ported from claude-agent-sdk (`_internal/sessions.py`; Copyright (c)
+2025 Anthropic, PBC; MIT License), the walk from 0.2.152 (`_build_conversation_chain`) and the
+repair of parallel tool calls from 0.2.205 (`_recover_orphaned_parallel_tool_results`); keep this
+attribution with the port:
 - Entries are JSON objects with a string `uuid` and a type among user, assistant, system,
   attachment, progress. Corrupt lines are skipped.
 - The leaf: from every entry that no other entry names as its parentUuid, walk up to the nearest
-  user or assistant entry. Prefer leaves that are not isSidechain, teamName or isMeta; among
-  them take the latest in file order. A rewound branch (a reply the user edited away) is
-  therefore not in the chain.
+  user or assistant entry, or a command's saved answer. Prefer leaves that are not isSidechain,
+  teamName or isMeta; among them take the latest in file order. A rewound branch (a
+  reply the user edited away) is therefore not in the chain.
 - Walk from the leaf to the root via parentUuid; stop at a uuid seen before. Unlike the SDK, a
   compact_boundary system entry (whose parentUuid is null) continues the walk at its
-  logicalParentUuid, so older pages reach the conversation before a compaction. The boundary
+  logicalParentUuid, so older pages reach the conversation before a compaction. Claude Code can
+  name an entry there that it never wrote; the boundary's own record of the messages it kept
+  (compactMetadata.preservedSegment.tailUuid) then says where the conversation goes on. A link
+  that still leads nowhere, as after a crash, goes to the entry written before it. The boundary
   stays in the chain (the mapper turns it into `compacted`; it drops the isCompactSummary).
+- A reply that calls several tools at once forks the file: one assistant entry per call, all
+  with the reply's message.id, and each result under its own call. The walk follows one branch,
+  so the calls and results it missed of every reply on the chain are put back after that reply's
+  last entry on the chain, calls first, each group in time order. A rewound reply has no entry on
+  the chain, so nothing of it comes back.
 
 history(session_id, before_uuid=None, until=None) → HistoryPage:
 - Kept entries: the chain minus isSidechain entries and minus entries timestamped at or after
   `until` (ISO 8601 UTC; the live log has those).
-- A turn starts at each kept entry that maps to a user.message; entries before the first such
-  entry form one leading turn. A page takes whole turns, newest first, until it holds
-  PAGE_TURNS of them or has reached PAGE_ENTRIES entries — the turn that crosses either line
-  comes whole, so a tool_use and its result never straddle a page. The page then keeps only the
-  newest of those turns that fit HISTORY_PAGE_BYTES; the rest start the next page. A newest turn
-  over that budget on its own keeps its messages and its newest steps, and `omitted_steps`
-  counts the older ones left out.
+- A turn starts at each kept user entry that maps to a user.message (one sent into a running reply
+  belongs to that reply's turn); entries before the first such entry form one leading turn. A page
+  takes whole turns, newest first, until it holds PAGE_TURNS of them or has reached PAGE_ENTRIES
+  entries — the turn that crosses either line comes whole, so a tool_use and its result never
+  straddle a page. The page then keeps only the newest of those turns that fit HISTORY_PAGE_BYTES;
+  the rest start the next page. A newest turn over that budget on its own keeps its messages and
+  its newest steps, and `omitted_steps` counts the older ones left out.
 - Newest page first: with before_uuid None the page ends at the last kept entry; otherwise just
   before the entry `before_uuid`. An unknown before_uuid, or a missing transcript, gives an
   empty page with next_before_uuid None.
@@ -59,21 +67,23 @@ sessions() → list[SessionRow], newest `modified` first:
   milliseconds and "Z" (session.now_iso's format). cli_version: the last `version` in the file.
 
 search(query) → list[SearchHit]:
-- The query is NFKC-normalised and stripped; too short → []. The minimum is 2 characters when
-  the normalised query is pure ASCII, else 1 (a single CJK character is already a selective
-  search, unlike a single Latin letter). ASCII letters match case-insensitively, everything else
-  exactly.
+- The query is NFKC-normalised, stripped and its whitespace collapsed; too short → []. The
+  minimum is 2 characters when the normalised query is pure ASCII, else 1 (a single CJK
+  character is already a selective search, unlike a single Latin letter). Query, titles and text
+  are compared folded, by the search inside one chat's own rule (conversation_search.match_span):
+  width, case and compatibility spellings are equal.
 - Only sessions that are not `other`. A title containing the query is one hit (role "title",
   at ""); it comes from the listed row, so it stands even when the transcript behind it has
-  gone. Transcript lines are scanned as bytes for the UTF-8 query or its JSON-escaped form —
-  `"` and `\\` are stored escaped in the raw JSONL, so both forms are checked (ASCII lower-cased
-  on both sides) — and only hit lines are parsed; a line counts only when the query is in text
-  the user or VIKI wrote: the text of a user.message or text.done that mapper.entry makes from
-  it (never tool input or output, thinking, or JSON keys). role: "user" or "assistant".
+  gone. Transcript lines are scanned as bytes for a part of the query (_line_probes; ASCII
+  lower-cased on both sides, or the whole line when a part holds a cased letter of another
+  script), and only hit lines are parsed, so text that spells that part in another width is missed;
+  a line counts only when the query is in text the user or VIKI wrote:
+  the text of a user.message or text.done that mapper.entry makes from it (never tool input or
+  output, thinking, or JSON keys). role: "user" or "assistant".
 - snippet: that text as one line (whitespace collapsed), at most SNIPPET_LEN characters around
   the first match, with "…" where it was cut. at: the entry's timestamp.
 - At most HITS_PER_SESSION hits per session (title first, then file order); sessions newest
-  first; at most SEARCH_LIMIT hits in all.
+  first; at most SEARCH_LIMIT hits in all, and a cut answer is partial (`hit_limit`).
 
 exists(session_id): the project folder has `<session_id>.jsonl`.
 
@@ -149,6 +159,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import itertools
 import json
 import logging
 import os
@@ -165,15 +176,16 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from stat import S_ISREG
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from viki_agent import osfs
 from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTIFACT_PATH_CHARS
-from viki_agent.conversations.continuation import Gap
+from viki_agent.conversations.continuation import Gap, shown_prompt
 from viki_agent.drivers.claude.mapper import (
     _SUBAGENT_TOOLS,
     HistoryMedia,
     Mapper,
+    is_command_answer,
     reply_stopped,
 )
 from viki_agent.events import (
@@ -195,9 +207,12 @@ from viki_agent.events import (
     history_item,
 )
 
+if TYPE_CHECKING:
+    from viki_agent.conversations.conversation_search import Budget
+
 log = logging.getLogger(__name__)
 
-MAIN_ENTRYPOINTS = frozenset({"claude-vscode", "cli", "viki-agent"})
+MAIN_ENTRYPOINTS = frozenset({"claude-vscode", "claude-desktop", "cli", "viki-agent"})
 PAGE_TURNS = 20
 # The second bound on a page, and the one that binds on a modern session. PAGE_TURNS counts the
 # user's prompts, and a turn is not small: measured on a real live transcript, the
@@ -227,7 +242,7 @@ CHAIN_CACHE_BYTES = 512 * 1024 * 1024
 # Read budgets (see the module docstring). Sized from measurements on a 200 MiB
 # synthetic corpus: ~4.3 ms per MiB parsed, a heap peak of ~3.1x the bytes parsed, and ~1.2 ms
 # per MiB for a search's byte scan.
-# The largest real transcript measured is ~251 MiB, so it still parses whole (a ~0.8 GiB peak);
+# The largest real transcripts measured are ~265 MiB, so nearly all parse whole (a ~0.8 GiB peak);
 # 512 MiB would mean a ~1.6 GiB peak instead.
 FULL_READ_BYTES = 256 * 1024 * 1024
 TAIL_WINDOW_BYTES = 64 * 1024 * 1024
@@ -286,6 +301,7 @@ _SearchReason = Literal[
     "file_budget",
     "response_budget",
     "listing_partial",
+    "hit_limit",
     "cancelled",
     "read_failed",
     "project_unreadable",
@@ -364,17 +380,17 @@ class RootLookup(Protocol):
 
     def roots_for(self, session_ids: list[str]) -> Mapping[str, Path]: ...
 
-    def transcript_roots(self) -> Mapping[str, Path]: ...
-
-    # A lookup may also offer `transcript_roots_page() -> (roots, truncated)`: whether the
-    # snapshot was cut short by the cap. Without it the snapshot counts as whole.
+    # Every recorded session's folder, and whether the cap cut the snapshot short.
+    def transcript_roots_page(self) -> tuple[Mapping[str, Path], bool]: ...
 
 
 def _simple_hash(text: str) -> str:
-    """The Claude Code CLI's 32-bit string hash in base 36: the suffix of a long folder's name."""
+    """The Claude Code CLI's 32-bit string hash in base 36, over the text's UTF-16 units: the
+    suffix of a long folder's name."""
     value = 0
-    for char in text:
-        value = ((value << 5) - value + ord(char)) & 0xFFFFFFFF
+    units = text.encode("utf-16-le", "surrogatepass")
+    for low, high in zip(units[::2], units[1::2], strict=True):
+        value = ((value << 5) - value + (high << 8 | low)) & 0xFFFFFFFF
     if value >= 0x80000000:
         value -= 0x100000000
     value = abs(value)
@@ -473,14 +489,22 @@ def _project_name(vault: Path) -> tuple[str, str]:
         text = os.path.realpath(text)
         if sys.platform == "darwin":
             text = unicodedata.normalize("NFC", text)
-    return text, _SANITIZE_RE.sub("-", text)
+    # JavaScript counts UTF-16 units: a character past U+FFFF, such as an emoji, is two.
+    return text, _SANITIZE_RE.sub(lambda found: "--" if found[0] > "\uffff" else "-", text)
+
+
+_MAX_PATH = 260  # Windows' limit for a plain path
+_TRANSCRIPT_ROOM = 80  # what a chat's transcript, or one of its agents', adds to the folder
 
 
 def project_dir(claude_home: Path, vault: Path) -> Path:
     """The folder holding the vault's transcripts."""
     text, sanitized = _project_name(vault)
     if len(sanitized) <= _MAX_SANITIZED:
-        return claude_home / "projects" / sanitized
+        folder = claude_home / "projects" / sanitized
+        if len(str(folder)) + _TRANSCRIPT_ROOM < _MAX_PATH:
+            return folder
+        return Path(osfs.long_path(folder))
     return _long_project_dir(claude_home, text, sanitized)
 
 
@@ -586,18 +610,34 @@ def _build_chain(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The leaf-and-walk chain (see the module docstring), root first."""
     if not entries:
         return []
-    by_uuid = {e["uuid"]: e for e in entries}
-    index = {e["uuid"]: i for i, e in enumerate(entries)}
+    # Claude Code can write an older part of the chat again after a compaction, under the same
+    # uuids. The first writing counts: from the second, the walk would run in a circle.
+    by_uuid: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        by_uuid.setdefault(entry["uuid"], entry)
+    entries = list(by_uuid.values())
+    index = {uid: i for i, uid in enumerate(by_uuid)}
 
     def resolve_parent(entry: dict[str, Any]) -> dict[str, Any] | None:
         parent = entry.get("parentUuid")
         if parent:
-            # An unresolvable parentUuid ends the walk here, exactly as the SDK port: real
-            # transcripts never have one (see the module docstring's chain-walk rule).
-            return by_uuid.get(parent)
+            return by_uuid.get(parent) or written_before(entry)
         if entry.get("type") == "system" and entry.get("subtype") == "compact_boundary":
             logical = entry.get("logicalParentUuid")
-            return by_uuid.get(logical) if logical else None
+            if not logical:
+                return None
+            kept = by_uuid.get(logical) or by_uuid.get(_kept_tail(entry))
+            return kept or written_before(entry)
+        return None
+
+    def written_before(entry: dict[str, Any]) -> dict[str, Any] | None:
+        """The main entry before `entry` in the file, whose own link leads nowhere. None at the
+        start of a tail window, and for a side agent's entry."""
+        if entry.get("isSidechain"):
+            return None
+        for at in range(index[entry["uuid"]] - 1, -1, -1):
+            if not entries[at].get("isSidechain"):
+                return entries[at]
         return None
 
     parent_uuids = {e["parentUuid"] for e in entries if e.get("parentUuid")}
@@ -612,7 +652,7 @@ def _build_chain(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if uid in seen:
                 break
             seen.add(uid)
-            if cur.get("type") in ("user", "assistant"):
+            if cur.get("type") in ("user", "assistant") or is_command_answer(cur):
                 leaves.append(cur)
                 break
             cur = resolve_parent(cur)
@@ -638,7 +678,133 @@ def _build_chain(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         chain.append(cur)
         cur = resolve_parent(cur)
     chain.reverse()
-    return chain
+    return _restore_parallel_tools(by_uuid, chain, seen2)
+
+
+def _kept_tail(boundary: dict[str, Any]) -> str:
+    """The last message a compaction kept, by its boundary's own record; "" without one."""
+    record = boundary.get("compactMetadata")
+    segment = record.get("preservedSegment") if isinstance(record, dict) else None
+    tail = segment.get("tailUuid") if isinstance(segment, dict) else None
+    return tail if isinstance(tail, str) else ""
+
+
+def _message_id(entry: dict[str, Any]) -> str | None:
+    """The API `message.id` every entry of one reply shares; None for any other entry."""
+    message = entry.get("message")
+    if entry.get("type") != "assistant" or not isinstance(message, dict):
+        return None
+    message_id = message.get("id")
+    return message_id if isinstance(message_id, str) and message_id else None
+
+
+def _call_ids(entry: dict[str, Any], kind: Literal["tool_use", "tool_result"]) -> list[str]:
+    """The tool calls an entry's blocks of `kind` make or answer."""
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return []
+    field = "id" if kind == "tool_use" else "tool_use_id"
+    ids = [b.get(field) for b in content if isinstance(b, dict) and b.get("type") == kind]
+    return [call_id for call_id in ids if isinstance(call_id, str)]
+
+
+def _is_tool_result(entry: dict[str, Any]) -> bool:
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return (
+        entry.get("type") == "user"
+        and bool(entry.get("parentUuid"))
+        and isinstance(content, list)
+        and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    )
+
+
+def _same_writer(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return bool(a.get("isSidechain")) == bool(b.get("isSidechain")) and a.get("agentId") == b.get(
+        "agentId"
+    )
+
+
+def _time_key(entry: dict[str, Any]) -> str:
+    timestamp = entry.get("timestamp")
+    return timestamp if isinstance(timestamp, str) else ""
+
+
+def _restore_parallel_tools(
+    by_uuid: dict[str, dict[str, Any]], chain: list[dict[str, Any]], on_chain: set[str]
+) -> list[dict[str, Any]]:
+    """`chain` with the parallel tool calls and results its walk missed (see the module
+    docstring). `on_chain` holds the chain's uuids."""
+    # Each reply's last entry on the chain, in the order the replies first appear on it.
+    anchors: dict[str, dict[str, Any]] = {}
+    for entry in chain:
+        if message_id := _message_id(entry):
+            anchors[message_id] = entry
+    if not anchors:
+        return chain
+
+    replies: dict[str, list[dict[str, Any]]] = {}
+    # The entry that made each call. An id two replies claim is None and places no result.
+    owners: dict[str, dict[str, Any] | None] = {}
+    results: list[dict[str, Any]] = []
+    for entry in by_uuid.values():
+        if message_id := _message_id(entry):
+            replies.setdefault(message_id, []).append(entry)
+            for call_id in _call_ids(entry, "tool_use"):
+                owner = owners.get(call_id, entry)
+                same = owner is not None and _message_id(owner) == message_id
+                owners[call_id] = entry if same else None
+        elif _is_tool_result(entry):
+            results.append(entry)
+
+    # Each result under the entries it may answer: its parent, and its source and the owners of
+    # its calls when the same agent wrote both.
+    answers: dict[str, list[dict[str, Any]]] = {}
+    for result in results:
+        answers.setdefault(result["parentUuid"], []).append(result)
+        source = result.get("sourceToolAssistantUUID")
+        claimed = [by_uuid.get(source)] if isinstance(source, str) else []
+        claimed += [owners.get(call_id) for call_id in _call_ids(result, "tool_result")]
+        for owner in claimed:
+            if owner is not None and _same_writer(result, owner):
+                answers.setdefault(owner["uuid"], []).append(result)
+
+    answered = {call_id for entry in chain for call_id in _call_ids(entry, "tool_result")}
+    position = {uuid: i for i, uuid in enumerate(by_uuid)}
+    inserts: dict[str, list[dict[str, Any]]] = {}
+    for message_id, anchor in anchors.items():
+        reply = replies.get(message_id, [anchor])  # absent when a later line reused its uuid
+        members = {member["uuid"] for member in reply}
+        calls = [member for member in reply if member["uuid"] not in on_chain]
+        found = {
+            result["uuid"]: result
+            for member in reply
+            for result in answers.get(member["uuid"], ())
+            if result["uuid"] not in on_chain
+        }
+        restored = [r for r in found.values() if r["parentUuid"] in members]
+        # A result under another reply's entry counts only for a call nothing else answers.
+        strays = [r for r in found.values() if r["parentUuid"] not in members]
+        done = answered.union(*(_call_ids(r, "tool_result") for r in restored)) if strays else set()
+        for stray in sorted(strays, key=lambda e: position[e["uuid"]]):
+            call_ids = _call_ids(stray, "tool_result")
+            if any(
+                call_id not in done
+                and (owner := owners.get(call_id)) is not None
+                and owner["uuid"] in members
+                for call_id in call_ids
+            ):
+                done.update(call_ids)
+                restored.append(stray)
+        if calls or restored:
+            # Stable sorts: on a tie calls keep file order, and results the order of their calls.
+            missed = sorted(calls, key=_time_key) + sorted(restored, key=_time_key)
+            on_chain.update(entry["uuid"] for entry in missed)
+            inserts[anchor["uuid"]] = missed
+    if not inserts:
+        return chain
+    return [e for entry in chain for e in (entry, *inserts.get(entry["uuid"], ()))]
 
 
 def _log_id(value: Any) -> str:
@@ -821,6 +987,7 @@ class _RowState:
     entrypoint_seen: bool = False
     version: str = ""
     newest_ts: str = ""
+    forked: bool = False
 
 
 def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _RowState:
@@ -835,7 +1002,7 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
     ai_title = state.ai_title
     entrypoint, entrypoint_seen = state.entrypoint, state.entrypoint_seen
     version = state.version
-    newest_ts = state.newest_ts
+    newest_ts, forked = state.newest_ts, state.forked
     for line in lines:
         try:
             entry = json.loads(line.decode("utf-8", errors="replace"))
@@ -851,13 +1018,15 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
         if etype == "user" and not first_prompt_raw:
             for event in _map_entry(mapper, entry):
                 if isinstance(event, UserMessage):
-                    first_prompt_raw = f"{event.command} {event.text}".strip()
+                    first_prompt_raw = shown_prompt(event.command, event.text).strip()
                     handed_title = event.from_title
                     break
         elif etype == "custom-title" and isinstance(entry.get("customTitle"), str):
             custom_title = entry["customTitle"]
         elif etype == "ai-title" and isinstance(entry.get("aiTitle"), str):
             ai_title = entry["aiTitle"]
+        elif etype == "derived-from":
+            forked = forked or _forked(entry)
         if not entrypoint_seen and etype in ("user", "assistant"):
             entrypoint = str(entry.get("entrypoint") or "")
             entrypoint_seen = True
@@ -878,6 +1047,15 @@ def _fold_row_lines(state: _RowState, lines: Iterator[bytes], vault: Path) -> _R
         entrypoint_seen=entrypoint_seen,
         version=version,
         newest_ts=newest_ts,
+        forked=forked,
+    )
+
+
+def _forked(entry: dict[str, Any]) -> bool:
+    """Whether a `derived-from` entry names a fork; `via` is also `compact` or `resume`."""
+    sessions = entry.get("sessions")
+    return isinstance(sessions, list) and any(
+        isinstance(one, dict) and one.get("via") == "fork" for one in sessions
     )
 
 
@@ -957,6 +1135,7 @@ def _row_from_state(state: _RowState, session_id: str, stat: os.stat_result) -> 
         modified=state.newest_ts or _mtime_iso(stat.st_mtime),
         cli_version=state.version,
         other=state.entrypoint not in MAIN_ENTRYPOINTS,
+        automatic=state.forked,
     )
 
 
@@ -1017,6 +1196,27 @@ def _snippet(text: str, match_start: int, match_end: int, limit: int) -> str:
     if trail:
         snippet += "…"
     return snippet
+
+
+def _line_probes(query: str) -> tuple[bytes, ...]:
+    """What a raw transcript line must hold, one of these, before it is parsed for `query`.
+
+    A probe holds no whitespace, since the mapped text's was collapsed and the line may hold an
+    escape there. Beyond ASCII it is the longest run of word characters, because punctuation
+    has a second width there, and ASCII ones only join when that leaves less than two characters.
+    The run is looked for as typed, normalised and folded, and JSON-escaped: a line stores `"`
+    and `\\` that way. A leading "!" goes: the mapper adds it to a terminal's command."""
+    from viki_agent.conversations.conversation_search import _fold
+
+    patterns = (r"\S+",) if query.isascii() else (r"[^\W\x00-\x7f]{2,}", r"\w+", r"\S+")
+    probes: set[bytes] = set()
+    for spelling in (query, unicodedata.normalize("NFKC", query), _fold(query)):
+        found = (re.findall(pattern, spelling) for pattern in patterns)
+        run = max(next(runs for runs in found if runs), key=len)
+        run = run.lstrip("!") or run
+        for form in (run, json.dumps(run, ensure_ascii=False)[1:-1]):
+            probes.add(form.lower().encode("utf-8"))
+    return tuple(probes)
 
 
 def _bounded_path(value: str) -> bool:
@@ -1132,6 +1332,10 @@ class _ScanSpend:
         if self._clock() - self._started >= SEARCH_DEADLINE_S:
             return False
         return self.charge_first_read(size)
+
+
+class _ChangedDuringRead(OSError):
+    """The transcript was written while it was read."""
 
 
 def _read_settled[T](
@@ -1277,11 +1481,7 @@ class Catalog:
         if self._roots is None:
             return {}, False
         try:
-            page = getattr(self._roots, "transcript_roots_page", None)
-            if page is not None:
-                roots, truncated = page()
-                return roots, bool(truncated)
-            return self._roots.transcript_roots(), False
+            return self._roots.transcript_roots_page()
         except Exception as exc:
             log.warning("session roots unreadable: %s", type(exc).__name__)
             return None, False
@@ -1358,6 +1558,25 @@ class Catalog:
             return self._path_for(session_id) if self.exists(session_id) else None
         path = self._path_for(session_id)
         return path if path.is_file() else None
+
+    def last_cli_version(self, session_id: str) -> str | None:
+        """The Claude Code version of the session's newest entry that names one, or None when
+        there is no readable transcript or its tail window names none."""
+        path = self.transcript_path(session_id)
+        if path is None:
+            return None
+        try:
+            raw = _tail_window(path, path.stat().st_size)
+        except OSError:
+            return None
+        for line in reversed(raw.splitlines()):
+            try:
+                entry = json.loads(line)
+            except ValueError, RecursionError:
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get("version"), str):
+                return entry["version"]
+        return None
 
     def paths_for(self, session_ids: list[str]) -> dict[str, Path]:
         """Each canonical-UUID id's transcript path, the file there or not: in its recorded
@@ -1671,7 +1890,7 @@ class Catalog:
         # its values as a complete observation of the changed file.
         fresh = path.stat()
         if (fresh.st_size, fresh.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
-            raise OSError("transcript changed during read")
+            raise _ChangedDuringRead("transcript changed during read")
         row = _row_from_state(state, session_id, stat)
         if row is None:  # a sidechain file, or nothing to title it by: not a session
             self._row_cache.pop(session_id, None)
@@ -1679,7 +1898,7 @@ class Catalog:
         self._row_cache[session_id] = (stat.st_size, stat.st_mtime_ns, row, scanned)
         self._row_cache.move_to_end(session_id)
         # A project with more transcripts than ROW_CACHE evicts rows this same listing cached, so
-        # the next one rescans them. At 4,096 against a vault of ~75 files that cannot happen;
+        # the next one rescans them. A vault holds a few hundred;
         # the bound exists so a long-lived process cannot grow a row cache without limit.
         while len(self._row_cache) > ROW_CACHE:
             self._row_cache.popitem(last=False)
@@ -1771,6 +1990,14 @@ class Catalog:
                 row = self._scan_and_cache(path, stat, root)
             except FileNotFoundError:
                 continue  # pruned between the stat and the read: still an absence, not a failure
+            except _ChangedDuringRead:
+                # A chat being written: the row it had is better than no row until it rests.
+                known = self._row_cache.get(path.stem)
+                if known is None:
+                    unreadable += 1
+                else:
+                    rows.append(known[2])
+                continue
             except OSError:
                 unreadable += 1
                 continue
@@ -1803,37 +2030,48 @@ class Catalog:
         path: Path,
         size: int,
         row: SessionRow,
-        needle: bytes,
-        probe: bytes,
-        escaped: bytes,
-        needle_text: str,
+        query: str,
+        probes: tuple[bytes, ...],
+        budget: Budget,
         limit: int,
         root: Path | None = None,
     ) -> list[SearchHit]:
         """At most `limit` hits from one transcript of a session run in `root` (None: the vault):
         the whole file within FULL_READ_BYTES, else its newest tail window. Raises OSError, so a
-        caller can tell an unread file from one with no matches."""
+        caller can tell an unread file from one with no matches; `budget` raises its own
+        TimeoutError or InterruptedError."""
+        from viki_agent.conversations.conversation_search import match_span
+
         raw = _window(path, 0, size) if size <= FULL_READ_BYTES else _tail_window(path, size)
         mapper = Mapper(vault=str(root or self.vault), mode="default")
         out: list[SearchHit] = []
-        # `bytes.lower()` folds A-Z and nothing else, so when neither form we look for holds an
-        # ASCII letter no fold can change whether a line matches — and skipping it drops a
+        # `bytes.lower()` folds A-Z and nothing else, so when no probe holds an ASCII
+        # letter no fold can change whether a line matches — and skipping it drops a
         # second full-size copy of every line of the file. A query with no ASCII letter (one in
         # CJK script, say) takes that path, and the file this runs over can be hundreds of MB.
-        fold = any(0x61 <= byte <= 0x7A for byte in probe + escaped)
+        fold = any(0x61 <= byte <= 0x7A for byte in b"".join(probes))
+        # An accented, Cyrillic or Greek letter has a case that `bytes.lower()` leaves alone.
+        cased = any(
+            not char.isascii() and char != char.upper() for char in b"".join(probes).decode("utf-8")
+        )
         for line in _iter_lines(raw):
             if len(out) >= limit:
                 break
-            low = line.lower() if fold else line
-            # `probe`, not `needle`: see search() on why the whole query is the wrong thing to
-            # look for in a raw line.
-            if probe not in low and escaped not in low:
+            if cased:
+                low = line.decode("utf-8", errors="replace").lower().encode("utf-8")
+            else:
+                low = line.lower() if fold else line
+            if not any(probe in low for probe in probes):
                 continue
             try:
                 entry = json.loads(line.decode("utf-8", errors="replace"))
             except ValueError, RecursionError:
                 continue
-            if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+            # A message sent into a running reply is stored as an attachment; the mapper drops the
+            # attachments that are no message.
+            if not isinstance(entry, dict) or not (
+                entry.get("type") in ("user", "assistant", "attachment") or is_command_answer(entry)
+            ):
                 continue
             at = str(entry.get("timestamp", ""))
             for event in _map_entry(mapper, entry):
@@ -1841,24 +2079,21 @@ class Catalog:
                     break
                 role: Literal["user", "assistant"]
                 if isinstance(event, UserMessage):
-                    role, raw_text = "user", event.text
+                    role, raw_text = "user", shown_prompt(event.command, event.text)
                 elif isinstance(event, TextDone):
                     role, raw_text = "assistant", event.text
                 else:
                     continue
                 text = " ".join(raw_text.split())
-                hay = text.encode("utf-8", "replace").lower()  # see search() on "replace"
-                idx = hay.find(needle)
-                if idx == -1:
+                span = match_span(text, query, budget)
+                if span is None:
                     continue
-                match_start = len(hay[:idx].decode("utf-8"))
-                match_end = match_start + len(needle_text)
                 out.append(
                     SearchHit(
                         session_id=row.session_id,
                         title=row.title,
                         role=role,
-                        snippet=_snippet(text, match_start, match_end, SNIPPET_LEN),
+                        snippet=_snippet(text, *span, SNIPPET_LEN),
                         at=at,
                     )
                 )
@@ -1875,45 +2110,39 @@ class Catalog:
         chats: Callable[[list[SessionRow]], Mapping[str, tuple[str, str]]] | None = None,
         cancelled: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        titles: Mapping[str, str] | None = None,
     ) -> SearchResult:
         """Search as a typed observation: the hits, how much of the vault they came
         from, and which budget stopped the scan. `chats` answers, for a session that is a part
         of a chat, the chat's id and title: its hits are that chat's.
+
+        Every listed title is compared first: that reads no file, so a chat is found by its name
+        however old it is. The transcripts are scanned in the time left, newest first. Titles give
+        way to text on a full page, oldest first, down to half of it.
 
         The budgets are checked between sessions, in this order: cancelled() first,
         so a query the user has already typed past costs no further file; then the deadline,
         measured from this call and so including the listing, because that is the wait they see;
         then the byte budget. One file's scan can overshoot the deadline by its own cost —
         measured at 0.38 s for 96 MiB of the worst case.
+
+        `titles` are the names the user gave chats, by session id. A name stands in for the
+        chat's own title, to match on and to show, as it does in the chat list.
         """
+        # Imported here: conversation_search imports this module.
+        from viki_agent.conversations.conversation_search import Budget, match_span
+
         started = clock()
-        # A lone surrogate (JSON can carry one: a JS string cut mid-pair) has no UTF-8 form;
-        # "replace" makes each one "?", one byte for one character, so offsets stay aligned.
-        normalized = unicodedata.normalize("NFKC", query).strip()
-        normalized = normalized.encode("utf-8", "replace").decode("utf-8")
+        # A lone surrogate (JSON can carry one: a JS string cut mid-pair) has no UTF-8 form.
+        query = query.encode("utf-8", "replace").decode("utf-8")
+        needle = " ".join(unicodedata.normalize("NFKC", query).split())
         # The 2-character floor guards against 1-letter Latin noise ("x"); that reasoning is
         # ASCII-shaped and doesn't apply to a single CJK character, which is already a selective
         # query, so the floor only applies while every character is ASCII.
-        minimum = 2 if normalized.isascii() else 1
-        if len(normalized) < minimum:
+        minimum = 2 if needle.isascii() else 1
+        if len(needle) < minimum:
             return SearchResult(hits=[], state="ready")
-        needle = normalized.encode("utf-8").lower()
-        needle_text = needle.decode("utf-8")
-        # What the LINE prefilter looks for, and why it is not the whole query. The prefilter
-        # reads the raw JSON line; the real matcher further down reads the mapped text with its
-        # whitespace collapsed to single spaces. A query spanning a line break - "milk eggs"
-        # against a message that wrote those two words on separate lines - matches downstream
-        # but never survives a prefilter that looks for a literal space, because the line holds
-        # an escape sequence there instead. The longest whitespace-free run of the query cannot
-        # make that mistake: it is a substring of the needle, so it never adds a hit, and it
-        # contains no whitespace, so nothing can have rewritten it.
-        probe_text = max(normalized.split(), key=len, default=normalized)
-        probe = probe_text.encode("utf-8").lower()
-        # Transcript lines are raw JSON text, where `"` and `\` are stored as `\"` and `\\`; an
-        # unescaped probe alone can never match those bytes, so the line prefilter below also
-        # checks this JSON-escaped form (the actual match, further down, is always against the
-        # mapped, unescaped text, and against the whole needle — never against `escaped`).
-        escaped = json.dumps(probe_text, ensure_ascii=False)[1:-1].encode("utf-8").lower()
+        probes = _line_probes(query)
 
         listing = self.list_sessions(clock=clock)
         if listing.state == "error":
@@ -1923,68 +2152,90 @@ class Catalog:
         eligible = [row for row in listing.sessions if not row.other]
         # One snapshot for every row: a listed session that is not in it is the vault's own.
         roots = self._recorded_roots() or {}
-        named = chats(listing.sessions) if chats is not None else {}
-        titled: set[str] = set()
+        parts = chats(listing.sessions) if chats is not None else {}
 
-        hits: list[SearchHit] = []
+        def shown_row(row: SessionRow) -> SessionRow:
+            """The row a hit names: its chat's, with the name the user gave it."""
+            chat_id, title = parts.get(row.session_id, (row.session_id, ""))
+            title = title or (titles or {}).get(row.session_id) or row.title
+            return replace(row, session_id=chat_id, title=title)
+
+        # The hits are kept by the session they were found in. A chat may have several.
+        named: dict[str, SearchHit] = {}
+        titled: set[str] = set()  # the chats whose title is a hit
+        bodies: dict[str, list[SearchHit]] = {}
+        count = 0  # of the body hits
+        overfull = False  # more matched than the page holds
         scanned = 0
         spend = _ScanSpend(clock, started)
         windowed = False
         unread = False  # a session the scan reached and could not open
         stopped: _SearchReason = ""
 
-        for row in eligible:
-            if len(hits) >= SEARCH_LIMIT:
-                break  # a full page of hits is an answer, not a budget stopping the scan
-            if cancelled is not None and cancelled():
-                # The user has typed past this query: its hits are for a question they are no
-                # longer asking, so they are dropped rather than painted over the newer ones.
-                return SearchResult(
-                    hits=[],
-                    state="partial",
-                    reason="cancelled",
-                    scanned=scanned,
-                    total=len(eligible),
+        def superseded() -> SearchResult:
+            # The user has typed past this query: its hits are for a question they are no
+            # longer asking, so they are dropped rather than painted over the newer ones.
+            return SearchResult(
+                hits=[],
+                state="partial",
+                reason="cancelled",
+                scanned=scanned,
+                total=len(eligible),
+            )
+
+        # The listing alone may have used the time, so the titles have their own.
+        budget = Budget(clock() + SEARCH_DEADLINE_S, cancelled or (lambda: False), clock)
+        try:
+            for row in eligible:
+                chat = shown_row(row)
+                if chat.session_id in titled or match_span(chat.title, needle, budget) is None:
+                    continue
+                if len(named) == SEARCH_LIMIT:
+                    overfull = True
+                    break
+                titled.add(chat.session_id)
+                named[row.session_id] = SearchHit(
+                    session_id=chat.session_id,
+                    title=chat.title,
+                    role="title",
+                    snippet=chat.title,
+                    at="",
                 )
-            if clock() - started >= SEARCH_DEADLINE_S:
+        except InterruptedError:
+            return superseded()
+        except TimeoutError:
+            stopped = "time_budget"
+
+        most = SEARCH_LIMIT - min(len(named), SEARCH_LIMIT // 2)
+        for row in eligible:
+            if stopped:
+                break
+            if count >= most:
+                stopped = "hit_limit"
+                break
+            if cancelled is not None and cancelled():
+                return superseded()
+            now = clock()
+            if now - started >= SEARCH_DEADLINE_S:
                 stopped = "time_budget"
                 break
+            # One chat may finish past the deadline, but not run on without end: folding text
+            # built to expand is slow.
+            budget = Budget(now + SEARCH_DEADLINE_S, cancelled or (lambda: False), clock)
             recorded = roots.get(row.session_id)
             path = self._transcript(row.session_id, recorded, projects)
-            # The title hit comes from the row, which is already in memory. It is computed before
-            # the file is touched so that a transcript the CLI pruned between the listing and now
-            # costs the session its body hits and not its title match — the module rule says a
-            # title containing the query is a hit, with no condition about the file.
-            session_hits: list[SearchHit] = []
-            if row.session_id in named:
-                chat_id, title = named[row.session_id]
-                row = replace(row, session_id=chat_id, title=title)
-            if row.session_id not in titled and (
-                needle in row.title.encode("utf-8", "replace").lower()
-            ):
-                titled.add(row.session_id)
-                session_hits.append(
-                    SearchHit(
-                        session_id=row.session_id,
-                        title=row.title,
-                        role="title",
-                        snippet=row.title,
-                        at="",
-                    )
-                )
             stat = _stat_for_read(path)
             if isinstance(stat, str):
                 # Gone or locked since the listing. Its title match stands; there is no file left
                 # to search, none is counted as scanned, and the answer says a session went unread.
                 unread = True
-                hits.extend(session_hits)
                 continue
             if not spend.charge_first_read(stat.st_size):
-                # The scan ends here, so this session is not searched at all and contributes
-                # nothing — the same as one the deadline stopped us before reaching.
+                # The scan ends here: this session's text is not searched, the same as one the
+                # deadline stopped us before reaching.
                 stopped = "scan_budget"
                 break
-            remaining = HITS_PER_SESSION - len(session_hits)
+            remaining = HITS_PER_SESSION - (row.session_id in named)
             read = False
             if remaining > 0:
                 try:
@@ -1994,32 +2245,53 @@ class Catalog:
                         partial(
                             self._search_transcript,
                             path,
-                            row=row,
-                            needle=needle,
-                            probe=probe,
-                            escaped=escaped,
-                            needle_text=needle_text,
+                            row=shown_row(row),
+                            query=needle,
+                            probes=probes,
+                            budget=budget,
                             limit=remaining,
                             root=recorded,
                         ),
                         spend.retry_allowed,
                     )
-                    session_hits += body_hits
+                    overfull = overfull or len(body_hits) > most - count
+                    bodies[row.session_id] = body_hits[: most - count]
+                    count += len(bodies[row.session_id])
                     read = True
+                except InterruptedError:
+                    return superseded()
+                except TimeoutError:
+                    stopped = "time_budget"
+                    break
                 except OSError:
                     unread = True  # no hits from it, and no claim that it was searched
             if read:
                 scanned += 1
                 windowed = windowed or stat.st_size > FULL_READ_BYTES
-            hits.extend(session_hits)
 
+        shown = set(itertools.islice(named, SEARCH_LIMIT - count))
+        overfull = overfull or len(shown) < len(named)
         # The reason that stopped the loop wins; a scan that ran to the end still reports the
         # largest thing it could not see. `unread` is weaker than either of these and than the
         # response cap, so _search_result resolves it last.
         reason: _SearchReason = stopped or (
-            "file_budget" if windowed else ("listing_partial" if listing.state == "partial" else "")
+            "hit_limit"  # the last chat searched can overfill the page
+            if overfull
+            else "file_budget"
+            if windowed
+            else "listing_partial"
+            if listing.state == "partial"
+            else ""
         )
-        return _search_result(hits[:SEARCH_LIMIT], reason, scanned, len(eligible), unread=unread)
+        hits = [
+            hit
+            for row in eligible
+            for hit in (
+                *([named[row.session_id]] if row.session_id in shown else ()),
+                *bodies.get(row.session_id, ()),
+            )
+        ]
+        return _search_result(hits, reason, scanned, len(eligible), unread=unread)
 
     def written_files(
         self,

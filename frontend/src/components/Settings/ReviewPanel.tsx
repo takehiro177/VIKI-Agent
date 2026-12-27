@@ -3,9 +3,8 @@
  * user just changed, the value they entered and the value that is current now, with its source.
  *
  * The panel never saves and never overwrites. `stale_revision`'s body carries the current
- * document, but the store deliberately does not commit it — only "Load the current values and
- * re-enter" does, and the controls keep the user's typed values so they can save again against the new
- * revision with a fresh `command_id`. `command_conflict` has no document to show, so the panel
+ * document, which the store takes over at once; the controls keep the user's typed values, so they
+ * can save again against the new revision with a fresh `command_id`. `command_conflict` has no document to show, so the panel
  * is the sentence and the reload alone.
  *
  * Every value here comes off the wire, so every one of them is a text node; a value with no

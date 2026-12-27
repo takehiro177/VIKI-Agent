@@ -433,11 +433,12 @@ async def test_a_published_row_whose_backup_stayed_is_resolvable_and_recovery_cl
 
 
 @pytest.mark.parametrize("name", ["AGENTS.md", "CLAUDE.md"])
-async def test_drop_previous_deletes_the_kept_backup_and_frees_the_file_for_its_next_save(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+@pytest.mark.parametrize("dropped", [False, True])
+async def test_a_kept_backup_goes_on_drop_previous_or_on_the_files_next_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, dropped: bool
 ) -> None:
-    """Without it the file could not be saved again until the next launch, and discarding the
-    record would leave the previous text in the vault's root as a `.viki-backup-*` file."""
+    """Discarding the record would instead leave the previous text in the vault's root as a
+    `.viki-backup-*` file."""
     vault, root = _vault(tmp_path)
     (vault / name).write_bytes(OLD)
     journal = _journal(tmp_path)
@@ -445,15 +446,12 @@ async def test_drop_previous_deletes_the_kept_backup_and_frees_the_file_for_its_
     service = _service(journal, root)
     await _save(service, root, name)
     [row] = journal.list_pending()
-    with pytest.raises(PublicationError) as busy:
-        await _save(service, root, name, b"# newer\n", _sha(NEW))
-    assert busy.value.code == "publication_busy"
+    if dropped:
+        resolved = await service.resolve(row.operation_id, "drop_previous", wait_s=0.05)
+        assert (resolved.choice, resolved.backup_retained) == ("drop_previous", False)
+        assert _files(vault) == {name: NEW}
+        assert journal.list_pending() == []
 
-    resolved = await service.resolve(row.operation_id, "drop_previous", wait_s=0.05)
-
-    assert (resolved.choice, resolved.backup_retained) == ("drop_previous", False)
-    assert _files(vault) == {name: NEW}
-    assert journal.list_pending() == []
     outcome = await _save(service, root, name, b"# newer\n", _sha(NEW))
     assert (outcome.status, outcome.cleanup_pending) == ("saved", False)
     assert _files(vault) == {name: b"# newer\n"}

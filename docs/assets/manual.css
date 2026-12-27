@@ -128,11 +128,6 @@
 .diagram-description { background: var(--surface-alt); }
 .diagram-description summary { font-size: .88rem; }
 .manual-content .diagram-description > ul { padding: 0 1.4rem .8rem 2.4rem; font-size: .9rem; }
-.manual-content .folder-cards { display: grid; gap: .7rem; margin: .8rem 0; padding: 0; list-style: none; }
-.folder-card { min-width: 0; margin: 0; padding: 1rem; border: 1px solid var(--card-line); border-radius: 10px; background: var(--surface); }
-.manual-content .folder-cards .folder-cards { margin-top: 1rem; padding-left: 1rem; border-left: 2px solid var(--line); }
-.manual-content .folder-name { display: inline-block; max-width: 100%; padding: .15rem .4rem; border-radius: 5px; background: var(--paper); color: var(--ink); font-size: .88rem; overflow-wrap: anywhere; }
-.manual-content .folder-description { margin: .6rem 0 0; color: var(--muted); font-size: .9rem; line-height: 1.7; }
 
 .manual-footer { margin-top: 3.5rem; padding-top: 1.5rem; border-top: 1px solid var(--hair); }
 .manual-pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
@@ -165,8 +160,6 @@
   .manual-page .header-link { white-space: normal; }
   .manual-content h2 { font-size: 1.4rem; }
   .manual-content pre { padding: .9rem; font-size: .78rem; }
-  .folder-card { padding: .8rem; }
-  .manual-content .folder-cards .folder-cards { padding-left: .55rem; }
 }
 
 @media print {
@@ -191,7 +184,6 @@
   .diagram-canvas { overflow: visible; padding: 0; border: 0; background: white; }
   .manual-content .manual-diagram img { width: 100%; min-width: 0; max-width: 100%; max-height: none; break-inside: avoid; }
   .manual-content .diagram-description { display: none; }
-  .folder-card { break-inside: avoid; }
   .manual-content .table-scroll { overflow: visible; border: 0; }
   .manual-content table { min-width: 0; font-size: 8pt; table-layout: fixed; }
   .manual-content th, .manual-content td { padding: .4rem; }

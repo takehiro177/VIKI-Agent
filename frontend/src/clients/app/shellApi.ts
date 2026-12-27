@@ -12,7 +12,7 @@
  * - One AbortController per call on a `setTimeout` the tests' fake clock owns (`AbortSignal
  *   .timeout` runs on a timer vitest cannot advance, as api.ts already records). 15 s by
  *   default; 20 s for a check, because the server bounds a probe at 15 s and needs room to
- *   answer; 30 s for the locations document, because each measured item may spend 2 s.
+ *   answer; 30 s for the locations document, because the server measures every location first.
  * - Every response is shape-checked. A missing or mistyped required member is `invalid_response`
  *   and the body is dropped: a view renders codes from its catalog, never a server string.
  * - Server text never reaches an Error message. `ShellApiError.message` is one fixed English
@@ -37,8 +37,9 @@ const CODE = /^[a-z_]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 20_000;
 const LOCATIONS_TIMEOUT_MS = 30_000;
-/** The OS folder dialog waits on the user, same 15-minute ceiling the server itself applies. */
-const PICK_TIMEOUT_MS = 15 * 60_000;
+/** The OS folder dialog waits on the user. On Windows the server sets no limit either: giving up
+ * first would drop the folder chosen in a dialog that is still open. */
+const PICK_TIMEOUT_MS = 24 * 60 * 60_000;
 const MAX_NAME_CHARS = 256;
 const MAX_PATH_CHARS = 4096;
 const MAX_PICKER_TITLE_CHARS = 120;
@@ -83,6 +84,8 @@ export interface ClaudeAccountView {
   /** null for the default account. */
   label: string | null;
   folder_exists: boolean;
+  /** On the default account: the ids of saved accounts this launch skipped. */
+  skipped?: readonly string[];
 }
 
 /** The default account alone: what a launch without any extra account lists. */
@@ -127,7 +130,7 @@ export interface Capabilities {
 
 export type SettingKind = "enum" | "bool" | "string" | "number";
 export type Applies = "now" | "next_session" | "next_launch";
-export type SettingSource = "default" | "setting" | "provider" | "session";
+export type SettingSource = "default" | "setting" | "provider";
 
 export interface KeySpec {
   scope: "app";
@@ -378,14 +381,16 @@ export interface ImportPreview {
   settings_revision: number;
   format_version: number | null;
   supported: boolean;
-  /** The service has exactly one refusal to report here (src/viki_agent/app/imports.py:168); an unreadable file
-   * never becomes a preview at all, it becomes an `invalid_format` error. */
+  /** The service has exactly one refusal to report here (`ImportService.preview`); an unreadable
+   * file never becomes a preview at all, it becomes an `invalid_format` error. */
   unsupported_reason: "newer_format" | null;
   provenance: Readonly<Record<string, unknown>>;
   changes: ImportChange[];
   workspaces: ImportWorkspaceRow[];
   executable_definitions: Readonly<Record<string, unknown>>[];
   duplicate_ids: string[];
+  /** Rows past the server's display limit were left out. */
+  truncated: boolean;
 }
 
 export type ResetCategory =
@@ -397,7 +402,7 @@ export type ResetCategory =
   | "edge_profile";
 
 export interface ResetOutcome {
-  status: "done" | "partial" | "refused" | "skipped";
+  status: "done" | "partial" | "refused";
   reason?: string;
   count: number;
   /** Rows the store refused to delete: a `commands` reset keeps a turn this launch has
@@ -441,8 +446,8 @@ export interface ShellApi {
   ): Promise<SettingsPatchResult>;
   workspaces(): Promise<WorkspacesListing>;
   /** `acknowledged` (validated like `setPolicy`'s own list: each item 1 to
-   * `MAX_ACKNOWLEDGEMENT_CHARS` characters) is sent only when given; omitting it is a plain
-   * select, exactly as before this parameter existed. */
+   * `MAX_ACKNOWLEDGEMENT_CHARS` characters) is sent only when given; without it this is a plain
+   * select. */
   selectWorkspace(
     commandId: string,
     workspaceId: string | null,
@@ -494,16 +499,15 @@ export interface ShellApiErrorDetail {
   currentRevision: number | null;
   /**
    * Every other member of the error body, verbatim. The ones the backend really sends:
-   * - `current_bytes` (number) — 413 `settings_too_large` (src/viki_agent/app/settings.py:378, 409)
-   * - `required` (string[]) — 409 `acknowledgement_required` (workspaces.py:1130)
+   * - `current_bytes` (number) — 413 `settings_too_large` (src/viki_agent/app/settings.py)
+   * - `required` (string[]) — 409 `acknowledgement_required` (workspaces.py)
    * - `current_policy_revision` (number) — 409 `stale_revision` on PATCH policy
-   *   (workspaces.py:1139-1141; the settings `stale_revision` uses `currentRevision` instead)
+   *   (workspaces.py; the settings `stale_revision` uses `currentRevision` instead)
    * - `workspace_id` (string) — 409 `destination_not_empty` with hint `cancel_bootstrap`
-   * - `display` (string, a path) — 409 `case_collision`
-   * - `reason` (string) — 422 `unsupported_location`: `mount_point` (workspaces.py:265, 382, 428)
-   *   | `cloud_sync` (workspaces.py:350) | `drive_type` (workspaces.py:384) | `no_identity`
-   *   (workspaces.py:445) | `network` (workspaces.py:430)
-   * - `denied` (string, a category) — 403 `denied_location` (workspaces.py:351)
+   * - `display` (string, a path) — 409 `case_collision`, `registered_folder_gone`
+   * - `reason` (string) — 422 `unsupported_location` (workspaces.py): `mount_point` |
+   *   `cloud_sync` | `drive_type` | `no_identity` | `network`
+   * - `denied` (string, a category) — 403 `denied_location` (workspaces.py)
    *
    * Read KEY BY KEY by the view that knows the code and rendered as a text node; never spread
    * into props or the DOM, because a member can be a path or any other string the backend
@@ -623,7 +627,7 @@ const POLICIES: readonly PolicyKind[] = ["ordinary", "existing_readonly", "prote
 const BOOTSTRAPS = ["none", "pending", "complete"] as const;
 const SETTING_KINDS = ["enum", "bool", "string", "number"] as const;
 const APPLIES = ["now", "next_session", "next_launch"] as const;
-const SOURCES = ["default", "setting", "provider", "session"] as const;
+const SOURCES = ["default", "setting", "provider"] as const;
 const CHECK_NAMES: readonly CheckName[] = ["provider_cli", "git"];
 const EXPORT_KINDS: readonly ExportKind[] = ["diagnostics", "settings"];
 const PICKER_REASONS: readonly PickerReason[] = ["unsupported", "no_program", "no_display"];
@@ -636,7 +640,7 @@ const RESET_CATEGORIES: readonly ResetCategory[] = [
   "scratch",
   "edge_profile",
 ];
-const RESET_STATUSES = ["done", "partial", "refused", "skipped"] as const;
+const RESET_STATUSES = ["done", "partial", "refused"] as const;
 const IMPORT_ACTIONS = ["apply", "unchanged", "unknown_key", "invalid_value", "conflict"] as const;
 const APP_DATA_KINDS = [
   "database",
@@ -684,7 +688,8 @@ function parseAccounts(value: unknown): ClaudeAccountView[] {
     ? value.find((item) => isPlain(item) && item.id === "default")
     : undefined;
   const fallback = isPlain(listed) && flag(listed.folder_exists) ? listed.folder_exists : true;
-  return [{ ...DEFAULT_ACCOUNT, folder_exists: fallback }, ...extra];
+  const skipped = isPlain(listed) && textArray(listed.skipped) ? { skipped: listed.skipped } : {};
+  return [{ ...DEFAULT_ACCOUNT, folder_exists: fallback, ...skipped }, ...extra];
 }
 
 function parseProvider(value: unknown): void {
@@ -1047,7 +1052,8 @@ function parseImportPreview(value: unknown): ImportPreview {
     !flag(row.supported) ||
     !(row.unsupported_reason === null || row.unsupported_reason === "newer_format") ||
     !isPlain(row.provenance) ||
-    !textArray(row.duplicate_ids)
+    !textArray(row.duplicate_ids) ||
+    !flag(row.truncated)
   )
     invalidResponse();
   return row as unknown as ImportPreview;
@@ -1281,7 +1287,7 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       // The server accepts an empty name (it suggests the default folder), so only the ceiling
       // is a client rule; a name past it is ours to refuse before it reaches a query string.
       if (!boundedText(name, 0, MAX_NAME_CHARS)) invalidInput();
-      // The server bounds the query STRING in bytes (src/viki_agent/app/workspace_api.py:288-289), not the name in
+      // The server bounds the query STRING in bytes (src/viki_agent/app/workspace_api.py, the vault suggestion route), not the name in
       // characters, and percent-encoding turns one CJK character into nine ASCII ones. Bounding
       // the encoded form here keeps a name that `createVault` accepts (256 characters) from
       // coming back as the server's `invalid_name`, which the form would pin to the name field.

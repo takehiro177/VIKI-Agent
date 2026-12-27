@@ -28,6 +28,9 @@ from viki_agent.code.terminal_status import Activity, StatusTracker, display_tit
 
 FRAME_BYTES = 32 << 10  # read_from's default limit: terminal.output's wire cap is 32 KiB
 FOREGROUND_POLL_S = 1.0
+# What xterm sends by itself when the terminal gains or loses focus: bytes for the program, but
+# no answer from the user.
+_FOCUS_REPORTS = (b"\x1b[I", b"\x1b[O")
 
 
 @dataclass(frozen=True)
@@ -130,10 +133,6 @@ class LiveTerminal:
     def start_offset(self) -> int:
         return self._ring.start_offset
 
-    @property
-    def end_offset(self) -> int:
-        return self._ring.end_offset
-
     def read_from(self, offset: int, limit: int = FRAME_BYTES) -> tuple[int, bytes]:
         return self._ring.read_from(offset, limit)
 
@@ -153,8 +152,9 @@ class LiveTerminal:
         if self._ended:
             return False
         sent = self._pump.send(data)
-        self._tracker.input()
-        self._maybe_notify()
+        if data not in _FOCUS_REPORTS:
+            self._tracker.input()
+            self._maybe_notify()
         return sent
 
     def resize(self, cols: int, rows: int, *, nudge: bool = False) -> None:

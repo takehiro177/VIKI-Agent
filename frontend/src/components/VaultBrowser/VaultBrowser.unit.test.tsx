@@ -15,7 +15,7 @@ import {
   VaultWriteError,
 } from "../../state/vaultApi";
 import type { VaultKnowledgeApi } from "../../state/vaultKnowledgeApi";
-import type { VaultOpsApi } from "../../state/vaultOpsApi";
+import { type VaultOpsApi, VaultOpsError } from "../../state/vaultOpsApi";
 import { resetBlockedWritesForTests } from "../../state/vaultWriteLocks";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
 import {
@@ -66,7 +66,7 @@ const CODE_COPY: [code: string, copy: string][] = [
   ],
   [
     "publication_busy",
-    "Another save to this note has not finished. Check recovery status; the app tries again at its next start.",
+    "An earlier save of this note has not finished. Save again in a moment. If this stays, open Recovery.",
   ],
   ["workspace_changed", "This vault has changed. Reopen it and try again."],
   ["invalid_ref", "This note reference is invalid."],
@@ -431,13 +431,10 @@ describe("VaultBrowser", () => {
     expect(screen.getByRole("alert").textContent).toBe("The vault returned an invalid response.");
   });
 
-  it.each([
-    ["source", complete({ backlinks: [{ source: "../bad.md", line: 1 }] })],
-    ["line", complete({ backlinks: [{ source: "source.md", line: 0 }] })],
-  ])("rejects an invalid backlink %s", async (_field, body) => {
+  it("rejects an invalid backlink source", async () => {
     const api = vaultApi({
       entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
-      backlinks: vi.fn(async () => body),
+      backlinks: vi.fn(async () => complete({ backlinks: [{ source: "../bad.md" }] })),
     });
     render(<VaultBrowser workspaceId={W1} api={api} onOpenUrl={vi.fn()} />);
     await debounce();
@@ -771,54 +768,19 @@ describe("VaultBrowser", () => {
     expect(screen.getByRole("button", { name: "Check recovery status" })).toBeTruthy();
   });
 
-  it("locks the ref on a publication_busy answer that arrives after Cancel", async () => {
-    const pending = deferred<never>();
-    const read = vaultApi({
-      entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
-      note: vi.fn(async (_id, ref) => note(ref, "original")),
-    });
-    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(() => pending.promise);
-    const writes = write(writeApi({ saveNote }));
-    const view = render(
-      <VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />,
-    );
-    await debounce();
-    fireEvent.click(screen.getByRole("button", { name: "One" }));
-    await act(async () => Promise.resolve());
-    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
-      target: { value: "local" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
-    // Cancel waits for a save's answer, so the generation is abandoned by leaving the vault.
-    view.rerender(<VaultBrowser workspaceId={W2} api={read} write={writes} onOpenUrl={vi.fn()} />);
-    await act(async () => {
-      pending.reject(new VaultWriteError("publication_busy"));
-      await pending.promise.catch(() => {});
-    });
-    view.rerender(<VaultBrowser workspaceId={W1} api={read} write={writes} onOpenUrl={vi.fn()} />);
-    await debounce();
-    fireEvent.click(screen.getByRole("button", { name: "One" }));
-    await act(async () => Promise.resolve());
-    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
-    expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Check recovery status" })).toBeTruthy();
-  });
-
-  it("locks the ref on publication_busy and clears once recovery reports it gone", async () => {
-    const read = vaultApi({
-      entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
-      note: vi.fn(async () => note("one.md", "original")),
-    });
-    const saveNote = vi.fn<VaultWriteApi["saveNote"]>(async () => {
-      throw new VaultWriteError("publication_busy");
-    });
-    const recovery = vi.fn<VaultWriteApi["recovery"]>(async () => []);
+  it("keeps the draft on publication_busy, and the next save goes through", async () => {
+    const saveNote = vi
+      .fn<VaultWriteApi["saveNote"]>()
+      .mockRejectedValueOnce(new VaultWriteError("publication_busy"))
+      .mockResolvedValue({ operation_id: W1, status: "saved", cleanup_pending: false });
     render(
       <VaultBrowser
         workspaceId={W1}
-        api={read}
-        write={write(writeApi({ saveNote, recovery }))}
+        api={vaultApi({
+          entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
+          note: vi.fn(async () => note("one.md", "original")),
+        })}
+        write={write(writeApi({ saveNote }))}
         onOpenUrl={vi.fn()}
       />,
     );
@@ -830,14 +792,12 @@ describe("VaultBrowser", () => {
       target: { value: "local draft" },
     });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
-    expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Check recovery status" })).toBeTruthy();
-    await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "Check recovery status" })),
-    );
-    expect(recovery).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Save note" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("alert").textContent).toContain("Save again in a moment.");
     expect(screen.queryByRole("button", { name: "Check recovery status" })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
+    expect(saveNote).toHaveBeenCalledTimes(2);
+    expect(saveNote.mock.calls[1]?.[4]).toBe("local draft");
+    expect(screen.getByText("Saved.")).toBeTruthy();
   });
 
   it("shows the create-conflict copy and leaves no lock", async () => {
@@ -1030,6 +990,31 @@ describe("VaultBrowser", () => {
     expect(saveNote).toHaveBeenCalledTimes(1);
   });
 
+  it("a new note whose create stopped can be created under another path", async () => {
+    const createNote = vi.fn<VaultWriteApi["createNote"]>(async () => {
+      throw new VaultWriteError("recovery_required", W2);
+    });
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={vaultApi({ entries: vi.fn(async () => scan([])) })}
+        write={write(writeApi({ createNote }))}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    const path = () => screen.getByRole("textbox", { name: "Note path" });
+    const create = () => screen.getByRole("button", { name: "Create note" });
+    fireEvent.change(path(), { target: { value: "first.md" } });
+    await act(async () => fireEvent.click(create()));
+    expect(create().hasAttribute("disabled")).toBe(true);
+    fireEvent.change(path(), { target: { value: "second.md" } });
+    expect(create().hasAttribute("disabled")).toBe(false);
+    fireEvent.change(path(), { target: { value: "first.md" } });
+    expect(create().hasAttribute("disabled")).toBe(true);
+  });
+
   it("records a recovery_required lock even after a cancelled save's generation moved on", async () => {
     let reject!: (error: unknown) => void;
     const pending = new Promise<never>((_resolve, doReject) => {
@@ -1199,6 +1184,10 @@ describe("VaultBrowser", () => {
     });
     expect(screen.getByText("Note paths end in .md.")).toBeTruthy();
     expect(screen.queryByText("This file is not edited in the app.")).toBeNull();
+    for (const value of ["ideas/What is an ADC?.md", "ideas\\today.md", "ideas/10:30.md"]) {
+      fireEvent.change(screen.getByRole("textbox", { name: "Note path" }), { target: { value } });
+      expect(screen.getByText(/A note path can't hold/)).toBeTruthy();
+    }
     fireEvent.change(screen.getByRole("textbox", { name: "Note path" }), {
       target: { value: "CLAUDE.md" },
     });
@@ -1913,6 +1902,33 @@ describe("VaultBrowser folders, sort and bookmarks", () => {
     expect(bookmarks).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["stored", true, "true", undefined],
+    ["not stored", false, "false", "Couldn't process the bookmark."],
+    [
+      "not readable either",
+      null,
+      "false",
+      "No answer came, so the bookmark may have changed. Try again.",
+    ],
+  ])(
+    "a star with no answer shows what the vault holds: %s",
+    async (_name, held, pressed, words) => {
+      const bookmarks = vi.fn(async () => bookmarksOf([]));
+      const addBookmark = vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      });
+      await mount({ bookmarks, addBookmark });
+      if (held === null) bookmarks.mockRejectedValue(new TypeError("Failed to fetch"));
+      else bookmarks.mockResolvedValue(bookmarksOf(held ? ["b.md"] : []));
+      await act(async () => {
+        fireEvent.click(star("b.md"));
+      });
+      expect(star("b.md").getAttribute("aria-pressed")).toBe(pressed);
+      expect(screen.queryByRole("alert")?.textContent).toBe(words);
+    },
+  );
+
   it("never renders a server string from a failed star, only the fixed copy", async () => {
     const addBookmark = vi.fn(async () => {
       throw new Error("<img src=x onerror=alert(1)>");
@@ -1944,6 +1960,29 @@ describe("VaultBrowser folders, sort and bookmarks", () => {
     expect(screen.queryByRole("navigation", { name: "Notes" })).toBeNull();
     expect(screen.getByText("No notes match these filters.")).toBeTruthy();
     expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("says in words that a note's links were cut", async () => {
+    await mount({
+      backlinks: vi.fn(async () => ({
+        backlinks: [{ source: "zeta.md" }],
+        partial: true,
+        partial_reasons: ["deadline", "link_limit"],
+        omitted: 0,
+      })),
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("navigation", { name: "Notes" })).getAllByRole(
+          "button",
+        )[0] as HTMLElement,
+      );
+    });
+    expect(
+      screen.getByText(
+        "Results may be incomplete (deadline, only the first 256 links of a note are read).",
+      ),
+    ).toBeTruthy();
   });
 
   it("search scope is explicit and keeps browsing filters", async () => {
@@ -2030,11 +2069,28 @@ describe("VaultBrowser initialRef", () => {
     expect(folderValue()).toBe("");
   });
 
-  it("leaves the view as it is without the ref, and keeps initialFolder", async () => {
-    const { api } = await mount({ initialRef: "alpha/gone.md", initialFolder: "beta" });
-    expect(api.note).not.toHaveBeenCalled();
-    expect(selectedTitle()).toBeUndefined();
-    expect(screen.queryByRole("alert")).toBeNull();
+  it("reads a ref the listing no longer holds, so it says the note is gone", async () => {
+    const api = vaultApi({
+      entries: vi.fn(async () => scan(FILES)),
+      note: vi.fn(async () => {
+        throw new Error("not_found");
+      }),
+    });
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={api}
+        initialRef="alpha/gone.md"
+        initialFolder="beta"
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(api.note).toHaveBeenCalledWith(W1, "alpha/gone.md", expect.anything());
+    const reader = screen.getByRole("article", { name: "Selected note" });
+    expect(within(reader).getAllByRole("alert")[0]?.textContent).toBe(
+      "The requested note or vault was not found.",
+    );
     expect(folderValue()).toBe("beta");
   });
 
@@ -2070,6 +2126,22 @@ describe("VaultBrowser initialRef", () => {
     },
   );
 
+  it("opens a folder inside a folder", async () => {
+    const api = vaultApi({
+      entries: vi.fn(async () =>
+        scan(["a/b/one.md", "a/two.md", "a/bc/three.md"].map((ref) => ({ ref, title: ref }))),
+      ),
+    });
+    render(<VaultBrowser workspaceId={W1} api={api} onOpenUrl={vi.fn()} initialFolder="a/b" />);
+    await settle();
+    expect(folderValue()).toBe("a/b");
+    expect(screen.queryByText(/was not found/)).toBeNull();
+    const notes = within(screen.getByRole("navigation", { name: "Notes" }));
+    expect(
+      notes.getAllByRole("button", { name: /^a\/.*\.md$/ }).map((el) => el.textContent),
+    ).toEqual(["a/b/one.md"]);
+  });
+
   it("applies once: a later render does not drag the user back to the ref", async () => {
     const { api, rerender } = await mount({ initialRef: "alpha/c.md" });
     fireEvent.click(screen.getByRole("button", { name: "alpha/a.md" }));
@@ -2090,6 +2162,249 @@ describe("VaultBrowser initialRef", () => {
     await settle();
     expect(selectedTitle()).toBeUndefined();
   });
+
+  it("opens a ref that a partial listing leaves out", async () => {
+    const api = vaultApi({
+      entries: vi.fn(async () => ({
+        ...scan(FILES),
+        partial: true,
+        partial_reasons: ["entry_limit"],
+        omitted: 1,
+      })),
+    });
+    render(<VaultBrowser workspaceId={W1} api={api} initialRef="zeta/z.md" onOpenUrl={vi.fn()} />);
+    await settle();
+    expect(api.note).toHaveBeenCalledWith(W1, "zeta/z.md", expect.anything());
+    expect(selectedTitle()).toBe("zeta/z.md");
+  });
+});
+
+describe("VaultBrowser initialRef against what the owner has begun", () => {
+  const TARGET = { ref: "alpha/target.md", title: "target.md" };
+  const found = () => complete({ hits: [{ ref: TARGET.ref, line: 1, excerpt: "target" }] });
+  const editor = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Markdown" });
+  const mount = async (overrides: Partial<BrowserApi>) => {
+    const api = vaultApi(overrides);
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={api}
+        write={write(writeApi())}
+        initialRef={TARGET.ref}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    return api;
+  };
+  const typeNewNote = () => {
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    fireEvent.change(editor() as HTMLTextAreaElement, { target: { value: "an hour of typing" } });
+  };
+  const search = async () => {
+    fireEvent.change(screen.getByRole("textbox", { name: "Search note contents" }), {
+      target: { value: "target" },
+    });
+    await debounce();
+  };
+  const failsOnce = () =>
+    vi
+      .fn<VaultReadApi["entries"]>()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockImplementation(async () => found());
+
+  it("keeps a new note typed while the first listing is read", async () => {
+    const listing = deferred<Record<string, unknown>>();
+    const api = await mount({ entries: vi.fn(() => listing.promise) });
+    typeNewNote();
+    await act(async () => listing.resolve(scan([TARGET])));
+    expect(screen.getByRole("button", { name: "target.md" })).toBeTruthy();
+    expect(editor()?.value).toBe("an hour of typing");
+    expect(api.note).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new note typed after the first listing failed, when a search finds the ref", async () => {
+    const api = await mount({ entries: failsOnce() });
+    typeNewNote();
+    await search();
+    expect(api.entries).toHaveBeenCalledTimes(2);
+    expect(editor()?.value).toBe("an hour of typing");
+    expect(api.note).not.toHaveBeenCalled();
+  });
+
+  it("does not open the ref after a new note was begun and cancelled", async () => {
+    const api = await mount({ entries: failsOnce() });
+    typeNewNote();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await search();
+    expect(api.note).not.toHaveBeenCalled();
+  });
+
+  it("keeps the edit of a note opened from the front page before the listing", async () => {
+    const listing = deferred<Record<string, unknown>>();
+    const other = "30-knowledge/other.md";
+    const api = await mount({
+      entries: vi.fn(() => listing.promise),
+      overview: vi.fn(async () => ({
+        notes: [
+          {
+            ref: other,
+            state: "ready" as const,
+            title: "Other",
+            type: null,
+            status: null,
+            confidence: null,
+            tags: null,
+            created: "2026-10-18",
+            modified: null,
+            summary: "Read me.",
+            links: null,
+            complete: true,
+          },
+        ],
+        partial: false,
+        partial_reasons: [],
+        omitted: 0,
+        read_bytes: 0,
+      })),
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Other" })));
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+    fireEvent.change(editor() as HTMLTextAreaElement, { target: { value: "my edit" } });
+    await act(async () => listing.resolve(scan([TARGET, { ref: other, title: "other.md" }])));
+    expect(editor()?.value).toBe("my edit");
+    expect(api.note).toHaveBeenCalledExactlyOnceWith(W1, other, expect.anything());
+  });
+
+  it("still opens the ref after a failed listing when nothing was begun", async () => {
+    const api = await mount({ entries: failsOnce() });
+    expect(api.note).not.toHaveBeenCalled();
+    await search();
+    expect(api.note).toHaveBeenCalledExactlyOnceWith(W1, TARGET.ref, expect.anything());
+  });
+});
+
+describe("VaultBrowser reads again after a failed read", () => {
+  const A = { ref: "a.md", title: "a.md" };
+  const BUSY = "The vault is busy. Wait a moment and try again.";
+
+  it("reads the note on screen again when its row is pressed, and keeps a new note's draft", async () => {
+    const read = vi
+      .fn<VaultReadApi["note"]>()
+      .mockRejectedValueOnce(new Error("overloaded"))
+      .mockImplementation(async (_id, ref) => note(ref, "the body"));
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={vaultApi({ entries: vi.fn(async () => scan([A])), note: read })}
+        write={write(writeApi())}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    const row = screen.getByRole("button", { name: "a.md" });
+    await act(async () => fireEvent.click(row));
+    expect(screen.getByText(BUSY)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Markdown" });
+    fireEvent.change(editor, { target: { value: "typed meanwhile" } });
+    await act(async () => fireEvent.click(row));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("the body")).toBeTruthy();
+    expect(screen.queryByText(BUSY)).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Markdown" })).toBe(editor);
+    expect(editor.value).toBe("typed meanwhile");
+  });
+
+  it("asks a busy listing again after a second", async () => {
+    const entries = vi
+      .fn<VaultReadApi["entries"]>()
+      .mockRejectedValueOnce(new Error("overloaded"))
+      .mockResolvedValue(scan([A]));
+    render(<VaultBrowser workspaceId={W1} api={vaultApi({ entries })} onOpenUrl={vi.fn()} />);
+    await debounce();
+    expect(screen.queryByText(BUSY)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
+    expect(entries).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers Try again for a failed listing, and keeps a new note's draft", async () => {
+    const entries = vi
+      .fn<VaultReadApi["entries"]>()
+      .mockRejectedValueOnce(new Error("overloaded"))
+      .mockResolvedValue(scan([A]));
+    // Every retry of a busy listing but the last is refused too.
+    for (let retry = 0; retry < 5; retry += 1)
+      entries.mockRejectedValueOnce(new Error("overloaded"));
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={vaultApi({ entries })}
+        write={write(writeApi())}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByText(BUSY)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Markdown" });
+    fireEvent.change(editor, { target: { value: "typed meanwhile" } });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    await debounce();
+    expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
+    expect(editor.value).toBe("typed meanwhile");
+  });
+});
+
+describe("VaultBrowser list after a save", () => {
+  it.each([
+    ["saved", ["old.md", "new.md"]],
+    ["no_change", ["new.md", "old.md"]],
+  ] as const)(
+    "orders Last modified after %s without reading the list again",
+    async (status, order) => {
+      const api = vaultApi({
+        entries: vi.fn(async () =>
+          complete({
+            entries: [
+              { ref: "new.md", title: "new.md", modified: 200 },
+              { ref: "old.md", title: "old.md", modified: 100 },
+            ],
+          }),
+        ),
+      });
+      const writer = writeApi({
+        saveNote: vi.fn(async () => ({ operation_id: W1, status, cleanup_pending: false })),
+      });
+      render(<VaultBrowser workspaceId={W1} api={api} write={write(writer)} onOpenUrl={vi.fn()} />);
+      await debounce();
+      fireEvent.change(screen.getByRole("combobox", { name: /Sort/ }), {
+        target: { value: "recent" },
+      });
+      const refs = () =>
+        Array.from(
+          screen
+            .getByRole("navigation", { name: "Notes" })
+            .querySelectorAll<HTMLElement>("[data-vault-ref]"),
+          (row) => row.dataset.vaultRef,
+        );
+      expect(refs()).toEqual(["new.md", "old.md"]);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "old.md" })));
+      fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+        target: { value: "changed" },
+      });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
+      await debounce();
+      expect(writer.saveNote).toHaveBeenCalledTimes(1);
+      expect(refs()).toEqual(order);
+      expect(api.entries).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("VaultBrowser history", () => {
@@ -2298,7 +2613,7 @@ describe("VaultBrowser excerpt attach", () => {
     setLine("Last line", "2");
     await flush();
     expect(
-      screen.getByText("This content is attached after your message and sent to Claude."),
+      screen.getByText("This content is attached after your message and sent with it."),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Attach" }));
     expect(onAttach).toHaveBeenCalledTimes(1);
@@ -2328,7 +2643,7 @@ describe("VaultBrowser excerpt attach", () => {
     );
     setLine("Last line", "99");
     await flush();
-    expect(alertText()).toBe("Check the line range.");
+    expect(alertText()).toBe("Check the line range. An excerpt holds at most 200 lines.");
     expect(screen.queryByRole("button", { name: "Attach" })?.hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Attach" }));
     expect(onAttach).not.toHaveBeenCalled();
@@ -2439,7 +2754,7 @@ describe("VaultBrowser excerpt attach", () => {
       screen.getAllByRole("button", { name: /bookmark.*bot-memory\/MEMORY.md/i }),
     ).toHaveLength(2);
     expect(
-      screen.getByText("Bot memory is read-only in Vault. Ask the Bot to change it from its page."),
+      screen.getByText("Bot memory is read-only in Vault. Change it in your own editor."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit note" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Markdown" })).toBeNull();
@@ -2912,6 +3227,188 @@ describe("VaultBrowser note editor never overwrites a change it has not shown", 
       "b".repeat(64),
     );
   });
+
+  it("moves the draft to the name on disk after a letter-case rename, and saves it there", async () => {
+    const readNote = vi.fn<VaultReadApi["note"]>(async (_id, ref) => note(ref, "original"));
+    const saveNote = vi
+      .fn<VaultWriteApi["saveNote"]>()
+      .mockResolvedValueOnce({ ...CONFLICT, renamed_to: "One.md" })
+      .mockResolvedValue(SAVED);
+    const { read } = mountEditor(readNote, saveNote);
+    await startEdit("my draft");
+    await press("Save note");
+    expect(area().value).toBe("my draft");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Another program renamed this note to One.md. Your draft is still here. Save again to save it there.",
+    );
+    // The list names the note as it is on disk.
+    await debounce();
+    expect(read.entries).toHaveBeenCalledTimes(2);
+    expect(area().value).toBe("my draft");
+    // The draft keeps its base, so a note that also changed still conflicts.
+    await press("Save note");
+    expect(saveNote).toHaveBeenNthCalledWith(
+      2,
+      W1,
+      4,
+      "12:34",
+      "One.md",
+      "my draft",
+      "a".repeat(64),
+    );
+    expect(readNote.mock.calls.map(([, ref]) => ref)).toEqual(["one.md", "One.md"]);
+  });
+
+  describe("a save whose answer was lost", () => {
+    const timedOut = () => new DOMException("timed out", "AbortError");
+
+    it("is saved when the note holds the draft", async () => {
+      const readNote = vi
+        .fn<VaultReadApi["note"]>()
+        .mockResolvedValueOnce(note("one.md", "original"))
+        .mockResolvedValue(noteWithHash("one.md", "my draft", "b".repeat(64)));
+      const saveNote = vi.fn<VaultWriteApi["saveNote"]>().mockRejectedValue(timedOut());
+      mountEditor(readNote, saveNote);
+      await startEdit("my draft");
+      await press("Save note");
+      expect(screen.getByText("Saved.")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Note content" })).toBeNull();
+    });
+
+    it("was not saved when the note holds the old text, and may still land later", async () => {
+      const readNote = vi
+        .fn<VaultReadApi["note"]>()
+        .mockResolvedValueOnce(note("one.md", "original"))
+        .mockResolvedValueOnce(note("one.md", "original"))
+        .mockResolvedValue(noteWithHash("one.md", "my draft", "b".repeat(64)));
+      const saveNote = vi
+        .fn<VaultWriteApi["saveNote"]>()
+        .mockRejectedValueOnce(timedOut())
+        .mockResolvedValue(CONFLICT);
+      mountEditor(readNote, saveNote);
+      await startEdit("my draft");
+      await press("Save note");
+      expect(screen.getByRole("alert").textContent).toBe(
+        "The note was not saved. Your draft is still here. Try again.",
+      );
+      expect(area().value).toBe("my draft");
+      expect(screen.queryByRole("region", { name: "Disk version" })).toBeNull();
+      // It landed after that read, so the retry conflicts with the user's own text.
+      await press("Save note");
+      expect(screen.getByText("Saved.")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Disk version" })).toBeNull();
+    });
+
+    it("is a conflict when the note holds another text", async () => {
+      const readNote = vi
+        .fn<VaultReadApi["note"]>()
+        .mockResolvedValueOnce(note("one.md", "original"))
+        .mockResolvedValue(noteWithHash("one.md", "someone else wrote this", "b".repeat(64)));
+      const saveNote = vi.fn<VaultWriteApi["saveNote"]>().mockRejectedValue(timedOut());
+      mountEditor(readNote, saveNote);
+      await startEdit("my draft");
+      await press("Save note");
+      expect(within(diskPane()).getByText("someone else wrote this")).toBeTruthy();
+      expect(area().value).toBe("my draft");
+    });
+
+    it("claims neither when the note cannot be read again, and takes no text meanwhile", async () => {
+      const held = deferred<Awaited<ReturnType<VaultReadApi["note"]>>>();
+      const readNote = vi
+        .fn<VaultReadApi["note"]>()
+        .mockResolvedValueOnce(note("one.md", "original"))
+        .mockReturnValue(held.promise);
+      const saveNote = vi.fn<VaultWriteApi["saveNote"]>().mockRejectedValue(timedOut());
+      mountEditor(readNote, saveNote);
+      await startEdit("my draft");
+      await press("Save note");
+      expect(area().readOnly).toBe(true);
+      await act(async () => held.reject(new Error("unavailable")));
+      expect(screen.getByRole("alert").textContent).toBe(
+        "The app can't tell whether the note was saved. Your draft is still here. Save again.",
+      );
+      expect(area().value).toBe("my draft");
+      expect(area().readOnly).toBe(false);
+    });
+
+    it.each([
+      ["the new note's text", () => Promise.resolve(note("new.md", "typed words")), "Saved."],
+      [
+        "nothing",
+        () => Promise.reject(new Error("not_found")),
+        "The note was not saved. Your draft is still here. Try again.",
+      ],
+      [
+        "another text",
+        () => Promise.resolve(note("new.md", "theirs")),
+        "A note already exists at this path.",
+      ],
+    ])("a create finds %s at its path", async (_holds, read, says) => {
+      const createNote = vi.fn<VaultWriteApi["createNote"]>().mockRejectedValue(timedOut());
+      render(
+        <VaultBrowser
+          workspaceId={W1}
+          api={vaultApi({ note: vi.fn(read) })}
+          write={write(writeApi({ createNote }))}
+          onOpenUrl={vi.fn()}
+        />,
+      );
+      await debounce();
+      await press("New note");
+      fireEvent.change(screen.getByLabelText("Note path"), { target: { value: "new.md" } });
+      fireEvent.change(area(), { target: { value: "typed words" } });
+      await press("Create note");
+      expect(screen.getByText(says)).toBeTruthy();
+      if (says !== "Saved.") expect(area().value).toBe("typed words");
+    });
+  });
+
+  it("shows the version on disk when the renamed note changed as well", async () => {
+    const readNote = vi
+      .fn<VaultReadApi["note"]>()
+      .mockResolvedValueOnce(note("one.md", "original"))
+      .mockResolvedValue(noteWithHash("One.md", "someone else wrote this", "b".repeat(64)));
+    const saveNote = vi
+      .fn<VaultWriteApi["saveNote"]>()
+      .mockResolvedValueOnce({ ...CONFLICT, renamed_to: "One.md" })
+      .mockResolvedValue(CONFLICT);
+    mountEditor(readNote, saveNote);
+    await startEdit("my draft");
+    await press("Save note");
+    await press("Save note");
+    expect(within(diskPane()).getByText("someone else wrote this")).toBeTruthy();
+    expect(area().value).toBe("my draft");
+  });
+
+  it.each(["fails", "is refused"])(
+    "keeps the new note's Cancel off until its create %s, then drops the message with the draft",
+    async (end) => {
+      const held = deferred<Awaited<ReturnType<VaultWriteApi["createNote"]>>>();
+      render(
+        <VaultBrowser
+          workspaceId={W1}
+          api={vaultApi()}
+          write={write(writeApi({ createNote: vi.fn(() => held.promise) }))}
+          onOpenUrl={vi.fn()}
+        />,
+      );
+      await debounce();
+      await press("New note");
+      fireEvent.change(screen.getByLabelText("Note path"), { target: { value: "new.md" } });
+      fireEvent.change(area(), { target: { value: "typed words" } });
+      await press("Create note");
+      expect(button("Cancel").disabled).toBe(true);
+      await act(async () =>
+        end === "fails" ? held.reject(new Error("offline")) : held.resolve(CONFLICT),
+      );
+      expect(area().value).toBe("typed words");
+      expect(screen.getByRole("alert")).toBeTruthy();
+      await press("Cancel");
+      expect(screen.queryByRole("region", { name: "New note editor" })).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
 
   it("disables Cancel while a save is in flight, and shows the saved text once it lands", async () => {
     const readNote = vi
@@ -3400,8 +3897,10 @@ describe("VaultBrowser proposals", () => {
 
   it("proposes the draft against the note's sha and records it on a 201", async () => {
     const createProposal = vi.fn<Create>(async () => created());
-    await openEditor({ proposalApi: { createProposal } });
+    const onProposed = vi.fn();
+    await openEditor({ proposalApi: { createProposal }, onProposed });
     await propose();
+    expect(onProposed).toHaveBeenCalledOnce();
     expect(createProposal).toHaveBeenCalledWith(W1, "one.md", "changed", "a".repeat(64));
     expect(screen.getByRole("status").textContent).toBe(
       "Recorded the proposal. It waits under Needs you in the Chat view's right panel.",
@@ -3452,13 +3951,16 @@ describe("VaultBrowser proposals", () => {
     expect(screen.getByRole("button", { name: "Propose" }).hasAttribute("disabled")).toBe(false);
   });
 
-  it("shows the unavailable line for a failure that is not a typed error", async () => {
+  it("does not say a proposal failed when no answer came", async () => {
     const createProposal = vi.fn<Create>(async () => {
       throw new Error("network");
     });
     await openEditor({ proposalApi: { createProposal } });
     await propose();
-    expect(screen.getByRole("alert").textContent).toBe("Can't process the proposal.");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "VIKI Agent did not hear back. If the proposal was recorded, it waits under Needs you in the Chat view's right panel.",
+    );
+    expect(draftValue()).toBe("changed");
   });
 
   it("offers a reload on stale_revision that re-reads the note after a confirm", async () => {
@@ -3648,6 +4150,44 @@ describe("VaultBrowser note operations", () => {
     );
   });
 
+  it.each([
+    [
+      "the starter's 90-archive while a search shows only a note outside its folders",
+      "30-knowledge/a.md",
+      "90-archive/one.md",
+    ],
+    [
+      "archive in a plain vault with a numbered folder of its own",
+      "10-Work/a.md",
+      "archive/one.md",
+    ],
+  ])("offers %s", async (_name, other, target) => {
+    const api = vaultApi({
+      ...read(),
+      overview: vi.fn(async () => overviewWithRef(other)),
+      entries: vi.fn(async (_id: string, query: string) =>
+        scan([{ ref: "one.md", title: "One" }, ...(query ? [] : [{ ref: other, title: "Other" }])]),
+      ),
+    });
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={api}
+        write={{ ...write(writeApi()), ops: opsApi() }}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search note contents" }), {
+      target: { value: "one" },
+    });
+    await debounce();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "One" })));
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    expect(screen.getByDisplayValue(target)).toBeTruthy();
+  });
+
   it.each([["Rename"], ["Delete"]])(
     "closes the note and its open editor once %s is done",
     async (kind) => {
@@ -3680,6 +4220,44 @@ describe("VaultBrowser note operations", () => {
     await debounce();
     expect(api.entries).toHaveBeenCalledTimes(2);
     expect(save.recovery).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<[string, VaultWriteApi["saveNote"]]>([
+    [
+      "meets an unfinished one",
+      async () => Promise.reject(new VaultWriteError("publication_busy")),
+    ],
+    ["stopped", async () => Promise.reject(new VaultWriteError("recovery_required", W2))],
+    ["collided", async () => ({ operation_id: W2, status: "conflict", cleanup_pending: true })],
+    [
+      "kept its old copy",
+      async () => ({ operation_id: W2, status: "saved", cleanup_pending: true }),
+    ],
+  ])("lists a save that %s under Recovery at once", async (_name, saveNote) => {
+    const recovery = vi
+      .fn<VaultWriteApi["recovery"]>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([row(W1, "left.md")]);
+    await openNote({ save: writeApi({ saveNote: vi.fn(saveNote), recovery }) });
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "local draft" },
+    });
+    expect(screen.queryByText("left.md")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save note" })));
+    expect(screen.getByText("left.md")).toBeTruthy();
+  });
+
+  it("says a failed read of the save records, and lists them after Retry", async () => {
+    const recovery = vi
+      .fn<VaultWriteApi["recovery"]>()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue([row(W1, "left.md")]);
+    await openNote({ save: writeApi({ recovery }) });
+    const panel = within(screen.getByRole("region", { name: "Recovery" }));
+    expect(panel.queryByText("There are no unfinished save records.")).toBeNull();
+    await act(async () => fireEvent.click(panel.getByRole("button", { name: "Retry" })));
+    expect(panel.getByText("left.md")).toBeTruthy();
   });
 
   it("reads the recovery lists again after a delete, through the ops client", async () => {
@@ -3867,6 +4445,61 @@ describe("VaultBrowser note operations", () => {
       expect(screen.getByText("A save or note operation didn't finish.")).toBeTruthy();
       const details = screen.getByText("Recovery", { selector: "summary" }).closest("details");
       expect(details?.open).toBe(true);
+    },
+  );
+
+  it.each(["a stuck operation's record", "a save whose record is gone"] as const)(
+    "keeps Recovery open with the outcome after the last button: %s",
+    async (kind) => {
+      const stuck = {
+        operation_id: W2,
+        kind: "move" as const,
+        state: "recovery_required",
+        paths: ["a.md", "b.md"],
+      };
+      const isStuck = kind === "a stuck operation's record";
+      const save = writeApi({
+        recovery: vi
+          .fn<VaultWriteApi["recovery"]>()
+          .mockResolvedValueOnce(
+            isStuck ? [] : [{ ...row(W1, "mine.md"), resolvable: ["finish" as const] }],
+          )
+          .mockResolvedValue([]),
+      });
+      const ops = {
+        ...opsApi(),
+        recovery: vi
+          .fn()
+          .mockResolvedValueOnce({ entries: [], stuck: isStuck ? [stuck] : [] })
+          .mockResolvedValue({ entries: [], stuck: [] }),
+        forgetOperation: vi.fn(async () => ({ stage_retained: false })),
+        resolve: vi.fn(async () => {
+          throw new VaultOpsError("unknown_publication");
+        }),
+      } as unknown as VaultOpsApi;
+      render(
+        <VaultBrowser
+          workspaceId={W1}
+          api={read()}
+          write={{ ...write(save), ops }}
+          onOpenUrl={vi.fn()}
+        />,
+      );
+      await debounce();
+      await act(async () => Promise.resolve());
+      const panel = screen.getByRole("region", { name: "Recovery" });
+      fireEvent.click(
+        within(panel).getByRole("button", {
+          name: isStuck ? "Discard record" : vaultCatalog.en["vault.recovery.finish"],
+        }),
+      );
+      await act(async () => fireEvent.click(within(panel).getByRole("button", { name: "Apply" })));
+      await act(async () => Promise.resolve());
+      expect(screen.queryByText("A save or note operation didn't finish.")).toBeNull();
+      expect(panel.closest("details")?.open).toBe(true);
+      expect(within(panel).getByRole("status").textContent).toBe(
+        isStuck ? "Done: Discard record." : vaultCatalog.en["vault.recovery.finish_gone"],
+      );
     },
   );
 
@@ -4408,7 +5041,7 @@ describe("VaultBrowser initial Back restoration", () => {
             api={api}
             onOpenUrl={vi.fn()}
             initialNavigation={snapshot}
-            initialRef="other.md"
+            {...(workspaceId === W1 ? { initialRef: "other.md" } : {})}
             onNavigation={navigation}
           />
         </div>,
@@ -4675,7 +5308,7 @@ it.each(["proposal", "recovery"])(
     const writer = writeApi({
       recovery,
       saveNote: vi.fn(async () => {
-        throw new VaultWriteError("publication_busy");
+        throw new VaultWriteError("recovery_required", W2);
       }),
     });
     const api = vaultApi({
@@ -6145,7 +6778,7 @@ it.each([false, true])(
     );
     expect(api.entries).toHaveBeenCalledTimes(1);
     await act(async () => {
-      if (rejection) held.reject(new Error("restore refused"));
+      if (rejection) held.reject(new VaultOpsError("target_exists"));
       else
         held.resolve({
           operation_id: W1,
@@ -6749,7 +7382,9 @@ it("Vault split keeps literal long duplicate refs selectable and current CSS bou
     expect(css).toMatch(
       /\.vault-list,\s*\.vault-browse,\s*\.vault-inspector,[^{]*\{[^}]*overflow:\s*auto;[^}]*min-height:\s*0/,
     );
-    expect(css).toMatch(/\.vault-browser\[data-open\] \.vault-list\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(
+      /\.vault-browser\[data-open\]:not\(\[data-list\]\) \.vault-list\s*\{[^}]*display:\s*none/,
+    );
     expect(css).toMatch(/\.vault-ref\s*\{[^}]*overflow-wrap:\s*anywhere/);
   } finally {
     cleanSizedVault();
@@ -6904,6 +7539,56 @@ describe("VaultBrowser overview", () => {
     opener: null,
     scroll: { top: 0, left: 0 },
     ...fields,
+  });
+
+  it("says a failed listing on the Front page, and opens the asked note once it is read", async () => {
+    const entries = vi.fn<BrowserApi["entries"]>().mockRejectedValue(new Error("overloaded"));
+    const api = read({ entries });
+    render(<VaultBrowser workspaceId={W1} api={api} initialRef={KNOWLEDGE} onOpenUrl={vi.fn()} />);
+    await debounce();
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(recent()).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The vault is busy. Wait a moment and try again.",
+    );
+    expect(screen.queryByText("No older knowledge notes found.")).toBeNull();
+    expect(api.note).not.toHaveBeenCalled();
+
+    entries.mockResolvedValue(scan([{ ref: KNOWLEDGE, title: "deny-rules.md" }]));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await debounce();
+    expect(api.note).toHaveBeenCalledExactlyOnceWith(W1, KNOWLEDGE, expect.anything());
+  });
+
+  it("ends a search when a tag is pressed in the reader", async () => {
+    const api = read({
+      entries: vi.fn(async (_id, query) =>
+        query
+          ? complete({ hits: [{ ref: KNOWLEDGE, line: 1, excerpt: "deny" }] })
+          : scan([
+              { ref: KNOWLEDGE, title: "deny-rules.md" },
+              { ref: SOURCE, title: "paper.md" },
+            ]),
+      ),
+      note: vi.fn(async () => noteProjection(KNOWLEDGE, displayProjection({ tags: ["pharma"] }))),
+      overview: vi.fn(async () =>
+        overviewOf([overviewRow(KNOWLEDGE, { tags: ["pharma"] }), overviewRow(SOURCE)]),
+      ),
+    });
+    const { container } = render(<VaultBrowser workspaceId={W1} api={api} onOpenUrl={vi.fn()} />);
+    await debounce();
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Search note contents" });
+    fireEvent.change(input, { target: { value: "deny" } });
+    await debounce();
+    await act(async () =>
+      fireEvent.click(container.querySelector(`[data-vault-ref="${KNOWLEDGE}"]`) as Element),
+    );
+    const head = container.querySelector(".vault-reader-head") as HTMLElement;
+    fireEvent.click(within(head).getByRole("button", { name: "#pharma" }));
+    await debounce();
+    expect(input.value).toBe("");
+    expect(screen.getByText("Tagged #pharma")).toBeTruthy();
+    expect(container.querySelector(`[data-vault-ref="${SOURCE}"]`)).toBeNull();
   });
 
   it("opens on the overview", async () => {
@@ -7149,6 +7834,119 @@ describe("VaultBrowser overview", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });
 
+  const tab = (name: string) =>
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Vault view" })).getByRole("button", { name }),
+    );
+  const tagged = () =>
+    read({
+      overview: vi.fn(async () =>
+        overviewOf([overviewRow(KNOWLEDGE, { title: "Deny rules hold", tags: ["policy"] })]),
+      ),
+    });
+  const listed = (name: string) =>
+    within(screen.getByRole("navigation", { name: "Notes" })).queryByRole("button", { name });
+
+  it("Show all on a folder drops an earlier tag filter", async () => {
+    render(<VaultBrowser workspaceId={W1} api={tagged()} onOpenUrl={vi.fn()} />);
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "#policy (1)" }));
+    tab("Everything else");
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(listed("plain.md")).toBeTruthy();
+    expect(listed("Deny rules hold")).toBeNull();
+    expect(screen.queryByText("Tagged #policy")).toBeNull();
+  });
+
+  it.each([
+    ["Browse inbox", "capture.md"],
+    ["#policy (1)", "Deny rules hold"],
+  ])("%s drops an earlier Bookmarks only", async (button, name) => {
+    render(<VaultBrowser workspaceId={W1} api={tagged()} onOpenUrl={vi.fn()} />);
+    await debounce();
+    tab("All notes");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Bookmarks only" }));
+    tab("Front page");
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(listed(name)).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Bookmarks only" }).checked).toBe(
+      false,
+    );
+  });
+
+  it("says there are no bookmarks only once they are read", async () => {
+    const held = deferred<Record<string, unknown>>();
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read({ bookmarks: vi.fn(() => held.promise) })}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    expect(recent()).toBeTruthy();
+    expect(screen.queryByText("No bookmarks yet.")).toBeNull();
+    await act(async () => held.resolve({ bookmarks: [] }));
+    expect(screen.getByText("No bookmarks yet.")).toBeTruthy();
+  });
+
+  it("leaves the tabs working when a reload removes the focused Folder select", async () => {
+    render(
+      <VaultBrowser workspaceId={W1} api={read()} write={write(writeApi())} onOpenUrl={vi.fn()} />,
+    );
+    await debounce();
+    tab("All notes");
+    act(() => screen.getByRole("combobox", { name: /Folder/ }).focus());
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note path" }), {
+      target: { value: "30-knowledge/new.md" },
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create note" })));
+    expect(screen.queryByRole("combobox", { name: /Folder/ })).toBeNull();
+    await debounce();
+    tab("Knowledge");
+    expect(pressed("Knowledge")).toBe("true");
+    expect(screen.getByRole("list", { name: "Notes in 30-knowledge" })).toBeTruthy();
+  });
+
+  it("in a narrow window a tab or a search shows the list, and a note hides it again", async () => {
+    // jsdom applies no stylesheet, so ask the narrow block's own hiding selectors.
+    const narrow = narrowBlock(readCss(import.meta.url, "VaultBrowser.css"));
+    const hiding = [...narrow.matchAll(/([^{}]+)\{\s*display: none;\s*\}/g)].map((rule) =>
+      (rule[1] ?? "").trim(),
+    );
+    const hidden = (selector: string) => {
+      const element = document.querySelector(selector);
+      if (!element) throw new Error(`no ${selector}`);
+      return hiding.some((rule) => element.matches(rule));
+    };
+    render(
+      <VaultBrowser workspaceId={W1} api={read()} write={write(writeApi())} onOpenUrl={vi.fn()} />,
+    );
+    await debounce();
+    await act(async () => fireEvent.click(recent()));
+    expect(hidden(".vault-overview-host")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Markdown" });
+    fireEvent.change(editor, { target: { value: "half an edit" } });
+
+    tab("Knowledge");
+    expect(hidden(".vault-section-host")).toBe(false);
+    const row = () =>
+      within(screen.getByRole("list", { name: "Notes in 30-knowledge" })).getByRole("button", {
+        name: "Deny rules hold",
+      });
+    fireEvent.click(row());
+    expect(hidden(".vault-section-host")).toBe(true);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search note contents" }), {
+      target: { value: "deny" },
+    });
+    expect(hidden(".vault-browse")).toBe(false);
+    expect(screen.getByRole("textbox", { name: "Markdown" })).toBe(editor);
+    expect(editor.value).toBe("half an edit");
+  });
+
   it("hands captures and onTriage to the overview's inbox", async () => {
     const captures: CapturesApi = {
       list: vi.fn(async () => ({
@@ -7167,6 +7965,7 @@ describe("VaultBrowser overview", () => {
         projects: [],
         partial: false,
         omitted: 0,
+        omitted_projects: 0,
         run: null,
       })),
       run: vi.fn(async () => null),
@@ -7617,6 +8416,21 @@ describe("VaultBrowser overview", () => {
       expect(recent()).toBeTruthy();
     });
 
+    it("Reload front page shows the new answer although its button had the focus", async () => {
+      const overview = vi
+        .fn<NonNullable<BrowserApi["overview"]>>()
+        .mockResolvedValueOnce({ ...reviewed(), partial: true, omitted: 1 })
+        .mockResolvedValue(reviewed());
+      render(<VaultBrowser workspaceId={W1} api={read({ overview })} onOpenUrl={vi.fn()} />);
+      await debounce();
+      const reload = screen.getByRole("button", { name: "Reload front page" });
+      reload.focus();
+      fireEvent.click(reload);
+      await debounce();
+      expect(screen.queryByText(/counts are partial/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show latest" })).toBeNull();
+    });
+
     it("a failed refresh keeps the overview's rows, shows the out-of-date line, and Try again re-reads", async () => {
       const overview = vi
         .fn<NonNullable<BrowserApi["overview"]>>()
@@ -8049,6 +8863,7 @@ describe("VaultBrowser overview", () => {
       });
       render(<VaultBrowser workspaceId={W1} api={api} onOpenUrl={vi.fn()} />);
       await debounce();
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
       expect(recent()).toBeTruthy();
       openKnowledge();
 
@@ -8056,7 +8871,7 @@ describe("VaultBrowser overview", () => {
         "Knowledge",
       );
       // The overview's count sits in the reader pane beside the list, not in the list.
-      expect(screen.getByRole("heading", { name: "1 knowledge notes" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "1 knowledge note" })).toBeTruthy();
       expect(within(sectionPage()).getByRole("alert").textContent).toBe(
         "The vault is busy. Wait a moment and try again.",
       );
@@ -8113,5 +8928,119 @@ describe("VaultBrowser overview", () => {
       await debounce();
       expect(within(sectionPage()).getByText("1 note")).toBeTruthy();
     });
+  });
+});
+
+describe("VaultBrowser reads and focus around the open note", () => {
+  const SHA = "b".repeat(64);
+  const read = (overrides: Partial<BrowserApi> = {}) =>
+    vaultApi({
+      entries: vi.fn(async () => scan([{ ref: "one.md", title: "One" }])),
+      note: vi.fn(async (_id, ref) => noteWithHash(ref, "original", SHA)),
+      ...overrides,
+    });
+  const openOne = async (): Promise<void> => {
+    await debounce();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "One" })));
+  };
+  const wait = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  const AT = "2026-10-01T00:00:00+00:00";
+  const answers = {
+    backlinks: complete({ backlinks: [{ source: "src.md" }] }),
+    history: complete({ state: "ready", commits: [{ short: "abc", at: AT, subject: "kept" }] }),
+  };
+  const busy = () => {
+    throw new Error("overloaded");
+  };
+
+  it.each(["backlinks", "history"] as const)(
+    "asks a busy %s read again after a second, saying it is still reading",
+    async (kind) => {
+      const ask = vi.fn(async () => answers[kind]).mockImplementationOnce(async () => busy());
+      render(<VaultBrowser workspaceId={W1} api={read({ [kind]: ask })} onOpenUrl={vi.fn()} />);
+      await openOne();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(
+        screen.getByText(kind === "history" ? "Loading the history…" : "Loading…"),
+      ).toBeTruthy();
+      await wait(1000);
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it.each(["backlinks", "history"] as const)(
+    "shows the %s error after five retries, and asks again when the note is opened again",
+    async (kind) => {
+      const ask = vi.fn(async () => busy() as Record<string, unknown>);
+      render(<VaultBrowser workspaceId={W1} api={read({ [kind]: ask })} onOpenUrl={vi.fn()} />);
+      await openOne();
+      await wait(5000);
+      expect(ask).toHaveBeenCalledTimes(6);
+      expect(screen.getByRole("alert", { hidden: true })).toBeTruthy();
+      ask.mockImplementation(async () => answers[kind]);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "One" })));
+      expect(ask).toHaveBeenCalledTimes(7);
+      expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+    },
+  );
+
+  it("moves focus to the editor on Edit, and back to Edit on Save and on Cancel", async () => {
+    render(
+      <VaultBrowser workspaceId={W1} api={read()} write={write(writeApi())} onOpenUrl={vi.fn()} />,
+    );
+    await openOne();
+    const edit = () => screen.getByRole("button", { name: "Edit note" });
+    for (const leave of ["Cancel", "Save note"]) {
+      fireEvent.click(edit());
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Markdown" }));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: leave })));
+      await act(async () => Promise.resolve());
+      expect(document.activeElement).toBe(edit());
+    }
+  });
+
+  it("records a created note as a step in the window's history", async () => {
+    const navigation = vi.fn(() => true);
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read()}
+        write={write(writeApi())}
+        onNavigation={navigation}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await debounce();
+    fireEvent.click(screen.getByRole("button", { name: "New note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note path" }), {
+      target: { value: "new.md" },
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create note" })));
+    expect(navigation).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: null }),
+      expect.objectContaining({ ref: "new.md" }),
+      expect.anything(),
+    );
+  });
+
+  it("reports a memory being written as unsaved work", async () => {
+    const knowledge = {
+      memories: vi.fn(async () => ({ items: [], invalid: [], partial: false })),
+    } as unknown as VaultKnowledgeApi;
+    render(
+      <VaultBrowser
+        workspaceId={W1}
+        api={read()}
+        memory={{ api: knowledge, policyRevision: 4, rootPhysicalId: "12:34", protected: false }}
+        onOpenUrl={vi.fn()}
+      />,
+    );
+    await openOne();
+    const content = screen.getByRole("textbox", { name: "Content", hidden: true });
+    fireEvent.change(content, { target: { value: "remember this" } });
+    expect(hasUnsavedWork()).toBe(true);
+    fireEvent.change(content, { target: { value: "" } });
+    expect(hasUnsavedWork()).toBe(false);
   });
 });

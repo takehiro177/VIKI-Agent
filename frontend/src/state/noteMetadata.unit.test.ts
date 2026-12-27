@@ -88,10 +88,10 @@ describe("display metadata wire", () => {
       expect(parseDisplayMetadata(header({ [field]: "🧠".repeat(65) }))).toBeNull();
     }
     expect(
-      parseDisplayMetadata(header({ tags: Array.from({ length: 16 }, (_, i) => `t${i}`) })),
+      parseDisplayMetadata(header({ tags: Array.from({ length: 64 }, (_, i) => `t${i}`) })),
     ).not.toBeNull();
     expect(
-      parseDisplayMetadata(header({ tags: Array.from({ length: 17 }, (_, i) => `t${i}`) })),
+      parseDisplayMetadata(header({ tags: Array.from({ length: 65 }, (_, i) => `t${i}`) })),
     ).toBeNull();
     expect(parseDisplayMetadata(header({ tags: ["🧠".repeat(64)] }))).not.toBeNull();
     expect(parseDisplayMetadata(header({ tags: ["🧠".repeat(65)] }))).toBeNull();

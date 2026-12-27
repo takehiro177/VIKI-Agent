@@ -110,8 +110,7 @@ _SLOT = re.compile(r"\{([^{}]*)\}")
 # matched as a whole word (so "keyboard" passes) and assembled here because the legacy-name guard
 # bans the literal in every file.
 _BANNED = re.compile(r"jev|decision engine|\b" + "bo" + "ard\\b", re.IGNORECASE)
-# Draft texts, put in the chat's box as written. `_HANDOFF` equals `templates._HANDOFF_DRAFT`, which
-# this module cannot import (`templates` imports it).
+# Draft texts, put in the chat's box as written.
 _CARRY_ON = (
     "Your last turn stopped with an error. Tell me in a few lines what is done and what is left, "
     "then carry on from where you stopped."
@@ -128,6 +127,9 @@ _STEP_BACK = (
     "what you think the cause is, then wait for my reply."
 )
 _STATUS = "Tell me in a few lines where this stands and what is left. Do not change any file."
+# How a saved action's `why` ends, by whether its plan starts by itself.
+WHY_ASKS = " Nothing happens until you press a button."
+WHY_ITSELF = " Its plan-only chat starts by itself; you can switch that to ask first."
 # The messages an idea may offer to put in a chat's box, chosen by id; its run never writes one.
 DRAFTS: Mapping[str, str] = MappingProxyType(
     {"carry_on": _CARRY_ON, "handoff": _HANDOFF, "step_back": _STEP_BACK, "status": _STATUS}
@@ -146,8 +148,8 @@ class When:
 
 @dataclass(frozen=True)
 class Step:
-    """One button: `type` is one of `STEP_TYPES`; `text` is the message a `draft_chat` step puts
-    in the chat's box and is None for `open_chat`."""
+    """One button: `type` is one of `STEP_TYPES`, or of `SAVED_STEPS` in a saved action; `text` is
+    the message a `draft_chat` step puts in the chat's box and is None for the others."""
 
     type: str
     label: str

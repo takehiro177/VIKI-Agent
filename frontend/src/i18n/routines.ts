@@ -45,11 +45,11 @@ export const catalog = defineCatalog({
       "Waiting for your confirmation. It is denied if you do not answer by about {time}.",
     "routines.attention.waiting_untimed":
       "Waiting for your confirmation. It is denied if you do not answer by the stop time.",
-    "routines.attention.blocked": "The last run could not start: {reason}",
+    "routines.attention.blocked": "A recent run could not start: {reason}",
     "routines.attention.expired":
-      "The last run reached its stop time while waiting for confirmation. Open the session to ask it to continue.",
+      "A recent run reached its stop time while waiting for confirmation. Open its session to ask it to continue.",
     "routines.attention.needs_decision":
-      "The last run stopped at a step that needs your decision. Open its session for the draft and the report.",
+      "A recent run stopped at a step that needs your decision. Open its session for the draft and the report.",
     "routines.run.stop_by": "Stops by about {time}",
     "routines.when.tomorrow": "Tomorrow {time}",
 
@@ -63,6 +63,8 @@ export const catalog = defineCatalog({
     "routines.reason.session_closed": "The session was closed",
     "routines.reason.app_closed": "The app was closed",
     "routines.reason.restarted": "VIKI restarted, so the result is unknown",
+    "routines.reason.restarted_unsent":
+      "VIKI Agent closed before this run was sent, so nothing ran",
     "routines.reason.duplicate": "The same run had already been sent",
     "routines.reason.quota": "Usage limit reached",
     "routines.reason.cli_missing": "Claude was not found",
@@ -86,6 +88,17 @@ export const catalog = defineCatalog({
     "routines.reason.provider_disconnected": "The connection to Claude was lost",
     "routines.reason.turn_error": "An error during the run",
     "routines.reason.internal": "Internal error",
+    "routines.reason.frame_error": "Claude Code sent more data than VIKI Agent can process",
+    "routines.reason.start_failed": "Claude did not start",
+    "routines.reason.send_failed": "The prompt could not be sent to Claude",
+    "routines.reason.native_unconfirmed":
+      "Claude did not confirm the prompt, so the result is unknown",
+    "routines.reason.runtime_changed": "The chat changed before the prompt was sent",
+    "routines.reason.turn_running": "A reply was already running in this chat",
+    "routines.reason.closed": "The session was closed",
+    "routines.reason.no_target": "The session was closed",
+    "routines.reason.overloaded": "VIKI Agent was too busy to send the prompt",
+    "routines.reason.unavailable": "VIKI Agent could not read or save what the run needed",
     "routines.reason.draft_conflict": "Draft conflict",
     "routines.reason.no_card": "No card was waiting on Kanban",
     "routines.reason.no_change": "No note changed in its folder",
@@ -110,9 +123,13 @@ export const catalog = defineCatalog({
     "routines.error.unavailable":
       "It cannot run right now (the scheduler is not running, or the records are unavailable).",
     "routines.error.conflict": "It was changed elsewhere. Reload and try again.",
+    "routines.error.changed":
+      "It was changed elsewhere, so nothing was done. Check it below as it is now, then try again.",
     "routines.error.command_conflict":
       "This action does not match the previous submission. Reload and try again.",
     "routines.error.invalid_transition": "That is not possible in this state.",
+    "routines.error.already_created":
+      "An earlier save went through, so nothing new was made. Open that routine in the list to change it.",
     "routines.error.capacity": "The storage limit has been reached.",
     "routines.error.invalid_schedule": "Check the schedule.",
     "routines.error.invalid_timezone": "Check the time zone.",
@@ -130,9 +147,11 @@ export const catalog = defineCatalog({
     "routines.preview.workspace": "Vault",
     "routines.preview.not_active": "Not the currently active vault",
     "routines.preview.deadline": "Stops after at most {minutes} minutes",
+    "routines.preview.deadline.one": "Stops after at most {minutes} minute",
     "routines.preview.first_turn": "First message sent",
     "routines.preview.system_prompt": "Bot instructions (system prompt)",
     "routines.preview.next": "Next runs",
+    "routines.preview.if_enabled": "Runs at these times only if you turn the routine on.",
     "routines.preview.none": "No upcoming runs. Check the start and end dates.",
     "routines.preview.manual": "Runs only by hand",
     "routines.preview.card":
@@ -213,6 +232,8 @@ export const catalog = defineCatalog({
     "routines.editor.enabled_note":
       "What you save is used from the next scheduled run. A run in progress continues with its original content.",
     "routines.editor.no_profiles": "There are no profiles. Create one on the Agents screen.",
+    "routines.editor.profiles_failed": "Could not load your profiles.",
+    "routines.retry": "Retry",
     "routines.editor.discard": "Discard unsaved changes?",
     "routines.editor.invalid": "Check your input: {field}",
 

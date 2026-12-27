@@ -233,6 +233,29 @@ def test_page_is_the_latest_reported_value_and_sticky() -> None:
     assert rig.current().page == PAGE_2
 
 
+def test_a_window_without_a_chat_does_not_hide_what_another_window_counts() -> None:
+    clock = FakeClock()
+    rig = make_tracker(clock)
+    mine = replace(PAGE, runs_review=1, git_state="unknown")
+    rig.report("w1", presence(focused=True, chat_id="chat-1", page=mine))
+    rig.report("w2", presence(page=replace(PAGE, native_waiting=0, runs_working=3)))
+    page = rig.current().page
+    assert page == replace(mine, runs_working=3)  # w1's own facts, the largest counts
+    clock.advance(WINDOW_TIMEOUT_S)
+    assert rig.current().page == page  # still known once every window is dropped
+
+
+def test_heartbeats_of_two_unfocused_windows_change_nothing() -> None:
+    rig = make_tracker(FakeClock())
+    rig.report("w1", presence(chat_id="chat-1"))
+    rig.report("w2", presence(chat_id="chat-2"))
+    for _ in range(2):
+        assert rig.report("w1", presence(chat_id="chat-1")) is False
+        assert rig.report("w2", presence(chat_id="chat-2")) is False
+    assert rig.report("w1", presence(chat_id="chat-3")) is True
+    assert rig.current().chat_id == "chat-3"
+
+
 def test_a_page_only_change_is_not_a_change() -> None:
     rig = make_tracker(FakeClock())
     rig.report("w1", presence(page=PAGE))

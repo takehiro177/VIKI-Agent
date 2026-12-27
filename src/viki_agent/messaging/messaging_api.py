@@ -259,7 +259,7 @@ def messaging_settings_routes(
             saved = await asyncio.to_thread(settings.load, provider)
         except MessagingStoreError as error:
             logger.warning("messaging settings unavailable (%s)", error.code)
-            return {"source": "unreadable", "values": {}}
+            return {"source": "busy" if error.code == "busy" else "unreadable", "values": {}}
         if saved is None:
             return {"source": "none", "values": {}}
         return {"source": "saved", "values": public_values(saved.config)}
@@ -321,7 +321,9 @@ def messaging_settings_routes(
             if kept:
                 try:
                     saved = await asyncio.to_thread(settings.load, provider)
-                except MessagingStoreError:
+                except MessagingStoreError as error:
+                    if error.code == "busy":
+                        return failure("unavailable", UNAVAILABLE, 503)
                     saved = None
                 if saved is None:
                     return invalid_config()

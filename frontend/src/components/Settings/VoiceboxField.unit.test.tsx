@@ -295,3 +295,34 @@ test("the row renders on Chat, wired to the Voicebox url setting", async () => {
   expect(row?.querySelector("select")).not.toBeNull();
   expect(row?.querySelector("button")?.textContent).toBe("Check again");
 });
+
+test.each(["unreachable", "unexpected", "no_settings"] as const)(
+  "a %s answer does not say the chosen voice is missing from Voicebox",
+  async (state) => {
+    const api = fakeApi(async () => ({ state, gpu: null, profiles: [] }));
+    await renderField({ value: "p1", api });
+    expect(screen.getByRole("option", { name: "Chosen voice" })).toBeTruthy();
+  },
+);
+
+test("an answer is dropped once the address changes", async () => {
+  const api = fakeApi(async () => ready([AIKO]));
+  const field = (url: string) => (
+    <VoiceboxField
+      value="p1"
+      url={url}
+      labelId="label"
+      readOnlyNoticeId={null}
+      engine="voicebox"
+      onChange={() => {}}
+      api={api}
+    />
+  );
+  const view = render(field(URL));
+  await act(async () => {});
+  expect(screen.getByText("Voicebox is running.")).toBeTruthy();
+  view.rerender(field("http://127.0.0.1:9999"));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("button", { name: "Check Voicebox" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Aiko (Japanese)" })).toBeNull();
+});

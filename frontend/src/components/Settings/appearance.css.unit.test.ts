@@ -23,8 +23,8 @@ test("floating menus cancel the root zoom on the wrapper and take it back on the
 });
 
 test("compact density overrides exactly the five surfaces the record names, each -4px off its own base", () => {
-  // Shell.css: `.conversation-scroll { padding: 24px 24px 0 }`.
-  expect(ruleIn(css, 'html[data-density="compact"] .conversation-scroll')).toMatch(
+  // Shell.css: `.conversation-messages { padding: 24px 24px 0 }`.
+  expect(ruleIn(css, 'html[data-density="compact"] .conversation-messages')).toMatch(
     /padding:\s*16px 16px 0/,
   );
   // Conversation.css: `.conversation-list { gap: 16px }` — the record calls this ".turn gap",

@@ -47,16 +47,15 @@ def test_a_windows_device_name_is_refused_on_every_os() -> None:
 
 
 def test_a_name_the_posix_volume_cannot_hold_is_refused() -> None:
-    """Off Windows a part over NAME_MAX (255 UTF-8 bytes) or with a lone surrogate is refused;
-    Windows counts UTF-16 units, so it still admits the 86-character CJK name."""
+    """Off Windows a part over NAME_MAX (255 UTF-8 bytes) is refused; Windows counts UTF-16
+    units, so it still admits the 86-character CJK name."""
     cjk = "日" * 86 + ".md"  # 261 UTF-8 bytes, 178 UTF-16 bytes
     if sys.platform == "win32":
         assert _safe_ref(cjk) == (cjk,)
         return
-    for name in (cjk, "a\ud800.md"):
-        with pytest.raises(MutationError) as caught:
-            _safe_ref(name)
-        assert caught.value.code == "invalid_ref", name
+    with pytest.raises(MutationError) as caught:
+        _safe_ref(cjk)
+    assert caught.value.code == "invalid_ref"
 
 
 def _snapshot(root: Path) -> list[tuple[str, int, int, str]]:

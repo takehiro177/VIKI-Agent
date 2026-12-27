@@ -208,7 +208,7 @@ async def test_the_scans_marks_decide_failed_not_its_flags() -> None:
         prompt=True,
         command_done=1,
         marks=("f", "a", "a"),
-        boundary=live.end_offset + len(chunk),
+        boundary=live._ring.end_offset + len(chunk),
     )
     pump.on_output(chunk, scan, Modes())
     assert live.row().failed is False
@@ -225,8 +225,8 @@ async def test_plain_output_feeds_the_ring_and_listeners_with_no_row_change() ->
     heard: list[None] = []
     live.add_listener(lambda: heard.append(None))
     chunk = b"hello"
-    pump.on_output(chunk, Scan(boundary=live.end_offset + len(chunk)), Modes())
-    assert (live.start_offset, live.end_offset) == (0, 5)
+    pump.on_output(chunk, Scan(boundary=live._ring.end_offset + len(chunk)), Modes())
+    assert (live.start_offset, live._ring.end_offset) == (0, 5)
     assert live.read_from(0, 1024) == (0, b"hello")
     assert heard == [None]
     assert changes == []  # title/activity/failed/exit_code/ended/cols/rows: none of it moved
@@ -235,7 +235,9 @@ async def test_plain_output_feeds_the_ring_and_listeners_with_no_row_change() ->
 async def test_replay_delegates_to_the_ring() -> None:
     live, pump, _pty, _changes = _rig(_Clock())
     chunk = b"hi\n"
-    pump.on_output(chunk, Scan(boundary=live.end_offset + len(chunk)), Modes())  # fully parsed
+    pump.on_output(
+        chunk, Scan(boundary=live._ring.end_offset + len(chunk)), Modes()
+    )  # fully parsed
     assert live.replay().startswith(b"hi\n")
 
 
@@ -251,8 +253,8 @@ async def test_replay_end_tracks_the_scanners_boundary_not_the_chunk_end() -> No
     assert live.read_from(live.replay_end, 1024) == (6, b"\x1b[38;5;12")
 
     second = b"3mworld"  # completes the CSI (SGR, left alone) and "world": fully parsed through
-    pump.on_output(second, Scan(boundary=live.end_offset + len(second)), Modes())
-    assert live.replay_end == live.end_offset
+    pump.on_output(second, Scan(boundary=live._ring.end_offset + len(second)), Modes())
+    assert live.replay_end == live._ring.end_offset
 
 
 async def test_replay_end_is_none_while_a_sequence_older_than_the_ring_is_open() -> None:
@@ -263,8 +265,8 @@ async def test_replay_end_is_none_while_a_sequence_older_than_the_ring_is_open()
     assert live.replay_end is None
     assert live.replay() == fixup(Modes())
     end = b"\x07$ "  # the copy ends: fully parsed through
-    pump.on_output(end, Scan(boundary=live.end_offset + len(end)), Modes())
-    assert live.replay_end == live.end_offset
+    pump.on_output(end, Scan(boundary=live._ring.end_offset + len(end)), Modes())
+    assert live.replay_end == live._ring.end_offset
 
 
 async def test_activity_from_a_claude_title_glyph_decays_to_idle_through_call_later(
@@ -275,7 +277,7 @@ async def test_activity_from_a_claude_title_glyph_decays_to_idle_through_call_la
     live, pump, _pty, changes = _rig(clock)
     chunk = b"x"  # Claude Code's glyph; a stand-in, fully parsed
     pump.on_output(
-        chunk, Scan(title="✦ compacting", boundary=live.end_offset + len(chunk)), Modes()
+        chunk, Scan(title="✦ compacting", boundary=live._ring.end_offset + len(chunk)), Modes()
     )
     assert (live.row().activity, live.row().title) == ("working", "compacting")
     assert len(changes) == 1
@@ -293,7 +295,7 @@ async def test_program_ended_from_the_foreground_poll(monkeypatch: pytest.Monkey
     pty.in_foreground = True  # the child program has already exited by the time we poll
     chunk = b"x"  # fully parsed
     pump.on_output(
-        chunk, Scan(status=("state=working",), boundary=live.end_offset + len(chunk)), Modes()
+        chunk, Scan(status=("state=working",), boundary=live._ring.end_offset + len(chunk)), Modes()
     )
     assert live.row().activity == "working"
     assert terminal_live.FOREGROUND_POLL_S in timers.delays()
@@ -326,7 +328,7 @@ async def test_late_output_after_on_exit_arms_no_timer(monkeypatch: pytest.Monke
     # both the tick and the foreground poll.
     chunk = b"final frame"  # fully parsed
     pump.on_output(
-        chunk, Scan(title="✦ still going", boundary=live.end_offset + len(chunk)), Modes()
+        chunk, Scan(title="✦ still going", boundary=live._ring.end_offset + len(chunk)), Modes()
     )
 
     assert scheduled[before:] == []  # neither _reschedule_tick nor _ensure_poll armed anything
@@ -341,7 +343,7 @@ async def test_output_racing_end_leaves_nothing_armed_after_on_exit(
     live, pump, _pty, _changes = _rig(_Clock(), auto_fire=False)
     chunk = b"x"
     pump.on_output(
-        chunk, Scan(title="✦ doing work", boundary=live.end_offset + len(chunk)), Modes()
+        chunk, Scan(title="✦ doing work", boundary=live._ring.end_offset + len(chunk)), Modes()
     )
     assert live.row().activity == "working"
 
@@ -351,7 +353,7 @@ async def test_output_racing_end_leaves_nothing_armed_after_on_exit(
     assert live.row().ended is False  # on_exit has not run yet: this chunk may legitimately re-arm
     chunk = b"racing before exit"
     pump.on_output(
-        chunk, Scan(title="✦ still going", boundary=live.end_offset + len(chunk)), Modes()
+        chunk, Scan(title="✦ still going", boundary=live._ring.end_offset + len(chunk)), Modes()
     )
 
     pump.on_exit(0)  # _ended is True from here on; _on_exit already cancelled both timers
@@ -359,7 +361,7 @@ async def test_output_racing_end_leaves_nothing_armed_after_on_exit(
     # land after the supervisor's -- must not re-arm anything either.
     chunk = b"final frame after exit"
     pump.on_output(
-        chunk, Scan(title="✦ still going", boundary=live.end_offset + len(chunk)), Modes()
+        chunk, Scan(title="✦ still going", boundary=live._ring.end_offset + len(chunk)), Modes()
     )
     pump.on_released()
     await end_task
@@ -376,6 +378,18 @@ async def test_send_forwards_to_the_pump_until_ended_then_is_refused() -> None:
     assert live.row().ended is True
     assert live.send(b"too late") is False
     assert pump.sent == [b"echo hi"]
+
+
+async def test_a_focus_report_reaches_the_program_but_is_no_answer_to_a_bell() -> None:
+    live, pump, _pty, _changes = _rig(_Clock())
+    pump.on_output(b"\x07", Scan(bells=1), Modes())
+    assert live.row().activity == "waiting"
+    for report in (b"\x1b[I", b"\x1b[O"):
+        assert live.send(report) is True
+        assert live.row().activity == "waiting"
+    live.send(b"y")
+    assert live.row().activity != "waiting"
+    assert pump.sent == [b"\x1b[I", b"\x1b[O", b"y"]
 
 
 async def test_resize_updates_the_row_and_the_pump() -> None:
@@ -399,10 +413,10 @@ async def test_add_listener_fires_on_output_and_remove_stops_it() -> None:
     live, pump, _pty, _changes = _rig(_Clock())
     heard: list[None] = []
     remove = live.add_listener(lambda: heard.append(None))
-    pump.on_output(b"a", Scan(boundary=live.end_offset + 1), Modes())
+    pump.on_output(b"a", Scan(boundary=live._ring.end_offset + 1), Modes())
     assert heard == [None]
     remove()
-    pump.on_output(b"b", Scan(boundary=live.end_offset + 1), Modes())
+    pump.on_output(b"b", Scan(boundary=live._ring.end_offset + 1), Modes())
     assert heard == [None]
 
 

@@ -255,7 +255,10 @@ describe("skillRefusal", () => {
     ["too_large", "This skill is over 128 KiB."],
     ["no_vault", "Open a vault to propose skills."],
     ["not_active", "Open this proposal's vault to act on it."],
-    ["catalog_partial", "VIKI Agent could not read this vault's skills in full. Try again."],
+    [
+      "catalog_partial",
+      "VIKI Agent could not read every skill in this vault. Check that each SKILL.md starts with a name and a description, then try again.",
+    ],
     ["no_change", "The vault already has this exact skill."],
     [
       "proposal_conflict",

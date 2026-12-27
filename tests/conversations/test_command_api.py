@@ -332,12 +332,27 @@ async def test_exact_input_contract(rig, changes) -> None:
         "?limit=1&limit=2",
         "?scope=other",
         "?after=bad",
+        "?newest=0",
+        "?newest=1&after=" + CID,
         "?limit=" + "9" * 300,
     ],
 )
 async def test_bounded_query(rig, query) -> None:
     _, client, *_ = rig
     assert (await client.get(PATH + query, headers=AUTH)).status_code == 400
+
+
+async def test_the_list_answers_in_id_order_unless_the_newest_are_asked_for(rig) -> None:
+    app, client, _, manager, _, drafts = rig
+    _, value = prepare(manager, drafts)
+    assert (await client.post(PATH, headers=WRITE, json=value)).status_code == 202
+    await settle(app.state.commands)
+    row = (await client.get(PATH, headers=AUTH)).json()["commands"][0]
+    recent = await client.get(PATH + "?newest=1&limit=1", headers=AUTH)
+    assert recent.json() == {"commands": [row], "next_after": None}
+    cursor = f"{row['created_at']}_{row['command_id']}"
+    after = await client.get(PATH, headers=AUTH, params={"newest": "1", "after": cursor})
+    assert after.json() == {"commands": [], "next_after": None}
 
 
 async def raw_post(app, *, headers: dict[str, str], chunks: list[bytes], slow: bool = False):

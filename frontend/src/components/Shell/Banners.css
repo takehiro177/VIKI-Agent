@@ -43,7 +43,7 @@
 }
 
 /* AgentChanges' Apply/Reject sit in their own `.chat-only-banner-actions` row so the pair stays
-   side by side at every width (U3); this, not the rule above (written for a lone button, such as
+   side by side at every width; this, not the rule above (written for a lone button, such as
    ReadinessBanner's), is what pushes that row to the edge, so the buttons inside it keep their
    own natural width and gap-based spacing instead of each fighting for the full row. Specificity
    (two classes) beats `.readiness-banner button` (one class) outright, in and out of the narrow

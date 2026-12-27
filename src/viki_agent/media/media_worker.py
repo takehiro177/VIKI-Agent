@@ -296,7 +296,12 @@ def _avatar(path: Path, x: int, y: int, edge: int, rotation: int) -> dict[str, o
             finally:
                 image.close()
     try:
-        master = cropped.convert("RGBA")
+        if cropped.mode == "I;16":
+            # Pillow's own conversion clips 16-bit grey to white instead of scaling it.
+            master = cropped.convert("I").point(lambda level: level * (1 / 256)).convert("L")
+            master = master.convert("RGBA")
+        else:
+            master = cropped.convert("RGBA")
     finally:
         cropped.close()
     master.info.clear()

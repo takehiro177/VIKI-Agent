@@ -21,6 +21,18 @@ export function tf(key: Key, vars: Readonly<Record<string, unknown>>): string {
   );
 }
 
+/** A key that has a `<key>.one` row beside it. */
+type CountedKey = { [K in Key]: `${K}.one` extends Key ? K : never }[Key];
+
+/** `tf` of the `<key>.one` row for a count of one, of `key` otherwise. */
+export function tn(
+  key: CountedKey,
+  count: number,
+  vars: Readonly<Record<string, unknown>>,
+): string {
+  return tf(count === 1 ? (`${key}.one` as Key) : key, vars);
+}
+
 /**
  * `tf("error.<code>", error.extra)` when the catalog has a row for that code; otherwise the
  * generic fallback with the code substituted in. `error.extra` is always a frozen object
@@ -32,9 +44,8 @@ export function tf(key: Key, vars: Readonly<Record<string, unknown>>): string {
  * this string's tail; this module has no JSX to do that with.
  */
 export function errorText(error: ShellApiError): string {
-  if (error.code === "protected_moved" && error.extra.in_bin === true) {
-    return tf("error.protected_moved_in_bin", error.extra);
-  }
-  const key = `error.${error.code}` as Key;
+  // The server words a folder found in the Recycle Bin apart from one that merely moved.
+  const binned = `error.${error.code}_in_bin`;
+  const key = (error.extra.in_bin === true && binned in en ? binned : `error.${error.code}`) as Key;
   return key in en ? tf(key, error.extra) : tf("error.unknown" as Key, { code: error.code });
 }

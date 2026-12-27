@@ -88,6 +88,19 @@ test("a diff holding script tags and markdown stays literal text", async () => {
   );
 });
 
+test("a change of line breaks alone shows words instead of an empty diff", async () => {
+  setup(detail({ diff: "", diff_reason: null }));
+  await settled();
+  expect(screen.getByText("No line of text changes, only line breaks.")).toBeTruthy();
+  expect(document.querySelector("pre")).toBeNull();
+});
+
+test("an applied proposal says that the note has its text", async () => {
+  setup(detail({ diff: "", diff_reason: null, state: "applied" }));
+  await settled();
+  expect(screen.getByText("The note already has this text.")).toBeTruthy();
+});
+
 test("a too-large diff shows the one line and no pre", async () => {
   setup(detail({ diff: "", diff_reason: "too_large" }));
   await settled();
@@ -100,7 +113,7 @@ test.each([
   ["handed", "w1", true, true],
   ["stale", "w1", false, true],
   ["applied", "w1", false, true],
-  ["source_missing", "w1", false, true],
+  ["source_missing", "w1", false, false],
   ["unknown", "w1", false, true],
   ["open", "w2", false, false],
   ["handed", null, false, false],
@@ -140,14 +153,45 @@ test("hand-off records it, then passes the message on, and shows the returned st
   expect(document.querySelector(".state-chip")?.textContent).toBe("Draft created");
 });
 
-test("a failed hand-off passes nothing on and says so", async () => {
-  const { proposalAct, onHandoff } = setup(detail());
-  proposalAct.mockRejectedValue(new DecisionsApiError("unavailable"));
+test.each([
+  [
+    new DecisionsApiError("unknown_proposal"),
+    "This proposal was already answered or withdrawn. There is nothing more to do.",
+  ],
+  [
+    new DecisionsApiError("stale_proposal"),
+    "The note changed after this was proposed, so it can't be used. Ask VIKI for a new proposal.",
+  ],
+  [
+    new Error("connection dropped"),
+    "VIKI Agent did not hear back, so it can't tell whether this was recorded. The list shows what was recorded.",
+  ],
+  [new DecisionsApiError("something_else"), "Could not do that."],
+])(
+  "a failed hand-off (%s) passes nothing on, says why and reads the list again",
+  async (error, line) => {
+    const { proposalAct, onHandoff, onChanged } = setup(detail());
+    proposalAct.mockRejectedValue(error);
+    await settled();
+    fireEvent.click(button(HANDOFF));
+    await settled();
+    expect(onHandoff).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe(line);
+    expect(onChanged).toHaveBeenCalled();
+  },
+);
+
+test.each([
+  [{ base_revision: null, state: "open" as const }, true],
+  [{ state: "source_missing" as const }, true],
+  [{ base_revision: null, state: "applied" as const }, false],
+])("the editor button is off while there is no note yet: %o", async (over, off) => {
+  setup(detail({ origin_kind: "memory_promotion", ...over }));
   await settled();
-  fireEvent.click(button(HANDOFF));
-  await settled();
-  expect(onHandoff).not.toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toBe("Could not do that.");
+  expect(button(EDITOR).disabled).toBe(off);
+  expect(button(EDITOR).title).toBe(
+    off ? "This proposal is for a note that does not exist yet." : "",
+  );
 });
 
 test("the editor button hands the loaded proposal to the caller", async () => {

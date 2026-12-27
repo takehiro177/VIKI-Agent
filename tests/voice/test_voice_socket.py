@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -36,7 +36,7 @@ from tests.voice.test_voice_socket_deadline import authenticate as admit
 from viki_agent.server import SecurityMiddleware
 from viki_agent.voice import voice_engine, voice_socket
 from viki_agent.voice.voice_engine import VoiceResult
-from viki_agent.voice.voice_service import VoiceService
+from viki_agent.voice.voice_service import Capturing, VoiceService
 from viki_agent.voice.voice_socket import (
     MAX_AUDIO_BYTES,
     MAX_TEXT_BYTES,
@@ -587,3 +587,85 @@ def test_a_capture_writes_no_file_and_logs_no_text(
     assert tree(tmp_path) == before
     for text in ("partial-", "final-", CAPTURE):
         assert text not in caplog.text
+
+
+class SlowStart(Service):
+    """An engine that loads until `gate` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+        self.received: list[bytes | str] = []
+
+    async def begin(self, capture_id: str, *, starting: Callable[[], Awaitable[None]]) -> Capturing:
+        if not self.gate.is_set():
+            await starting()
+            await self.gate.wait()
+        return await super().begin(capture_id, starting=starting)
+
+    async def audio(self, _capture_id: str, pcm: bytes) -> None:
+        self.received.append(pcm)
+
+    async def end(self, capture_id: str) -> None:
+        self.received.append("end")
+        self.queue.put_nowait(VoiceResult("done", capture_id))
+
+
+def said(wire: Wire) -> list[str]:
+    return [json.loads(m["text"])["type"] for m in wire.attempts if m.get("text")]
+
+
+async def until_said(wire: Wire, kind: str) -> None:
+    while kind not in said(wire):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("leaves", ["cancel", "disconnect"])
+async def test_a_press_given_up_while_the_engine_loads_leaves_it_to_the_next(leaves: str) -> None:
+    service = SlowStart()
+    first = Wire(commands=("begin", "cancel") if leaves == "cancel" else ("begin",))
+    if leaves == "disconnect":
+        first.incoming.put_nowait({"type": "websocket.disconnect"})
+    second = Wire(commands=("begin",), capture_id=OTHER)
+    route = voice_socket_route(cast(VoiceService, service), authenticate=admit)
+    async with asyncio.timeout(HANG_GUARD_S):
+        await route.endpoint(first.socket)  # over although the engine still loads
+        assert said(first) == ["starting", "cancelled"][: 2 if leaves == "cancel" else 1]
+        pressed = asyncio.create_task(route.endpoint(second.socket))
+        await until_said(second, "starting")
+        service.gate.set()
+        await until_said(second, "capturing")
+        second.incoming.put_nowait(
+            {
+                "type": "websocket.receive",
+                "text": json.dumps({"type": "cancel", "capture_id": OTHER}),
+            }
+        )
+        await pressed
+    assert said(second) == ["starting", "capturing", "cancelled"]
+    assert service.begins == service.cancels == service.finishes == 2
+
+
+async def test_audio_sent_while_the_engine_loads_arrives_in_order() -> None:
+    service = SlowStart()
+    wire = Wire(commands=("begin",), capture_id=CAPTURE)
+    chunks = [bytes([n]) * 4 for n in range(1, 5)]
+    for chunk in chunks:
+        wire.incoming.put_nowait({"type": "websocket.receive", "bytes": chunk})
+    route = voice_socket_route(cast(VoiceService, service), authenticate=admit)
+    async with asyncio.timeout(HANG_GUARD_S):
+        serving = asyncio.create_task(route.endpoint(wire.socket))
+        await until_said(wire, "starting")
+        while not wire.incoming.empty():
+            await asyncio.sleep(0)
+        service.gate.set()
+        await until_said(wire, "capturing")
+        wire.incoming.put_nowait(
+            {
+                "type": "websocket.receive",
+                "text": json.dumps({"type": "end", "capture_id": CAPTURE}),
+            }
+        )
+        await serving
+    assert service.received == [*chunks, "end"]
+    assert said(wire) == ["starting", "capturing", "done"]

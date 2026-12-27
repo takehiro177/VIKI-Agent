@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import type { JsonObject, ShellApi } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
-import type { CommandState, Navigation } from "../../commands";
+import type { Navigation } from "../../commands";
 import { commandFor } from "../../commands";
 import { errorText, t } from "../../i18n/t";
 import { DATA_FLOWS, NOT_AFFILIATED, PRODUCT_LINE } from "../../productFacts";
@@ -15,6 +15,8 @@ import { Loading } from "../Loading/Loading";
 import "./Settings.css";
 import { openHelp, useHelpAvailable } from "../Help/helpStore";
 import { JsonTree } from "./JsonTree";
+import { localTime } from "./localTime";
+import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 import { UpdatesCard, type UpdatesCardProps } from "./UpdatesCard";
 
 /** No `onCommand`: this page issues no command a dispatcher needs to see. `onNavigate` stays —
@@ -37,34 +39,6 @@ export interface DiagnosticsPageProps {
   /** Absent, the Updates card does not render. Its `onCheckNow` is there only when the window
    * hosts a release check (`capabilities.features.updates`). */
   updates?: UpdatesCardProps | undefined;
-}
-
-/** The reason a disabled control is off (the same pattern as `ProvidersPage` and
- * `VaultPage` — deliberately re-declared per page rather than shared). */
-function ReasonHint({ id, state }: { id: string; state: CommandState }) {
-  if (state.enabled || state.reason === null) return null;
-  return (
-    <span id={id} className="sr-only">
-      {t(state.reason)}
-    </span>
-  );
-}
-
-function describedBy(id: string, state: CommandState): string | undefined {
-  return state.enabled || state.reason === null ? undefined : id;
-}
-
-function reasonTitle(state: CommandState): string | undefined {
-  return state.enabled || state.reason === null ? undefined : t(state.reason);
-}
-
-/** `en-US`, medium date / short time (e.g. "Oct 9, 2026, 12:00 PM"); the raw string stands in for
- * a value `Date` cannot parse. Re-declared per page rather than shared, same as `ReasonHint`. */
-function localTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
 type ApprovalsStatus = NonNullable<DiagnosticsPageProps["approvalsRead"]>["status"];
@@ -240,7 +214,11 @@ export function DiagnosticsPage({
                 <time dateTime={approvalsRead.readAt}>{localTime(approvalsRead.readAt)}</time>
               ) : null}
               {approvalsRead.attention !== null ? (
-                <> · {approvalsRead.attention} need attention</>
+                <>
+                  {" "}
+                  · {approvalsRead.attention} {approvalsRead.attention === 1 ? "needs" : "need"}{" "}
+                  attention
+                </>
               ) : null}
               {approvalsRead.workspaceId ? (
                 <>

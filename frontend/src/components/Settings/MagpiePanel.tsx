@@ -85,6 +85,17 @@ export function MagpiePanel({
     }
   }
 
+  function readStatus(signal?: AbortSignal) {
+    void api?.status(signal).then(
+      (next) => {
+        if (!signal?.aborted) setStatus(next);
+      },
+      () => {
+        if (!signal?.aborted) setFailed(true);
+      },
+    );
+  }
+
   // The API identity owns these requests; cleanup closes only this component's view generation.
   // biome-ignore lint/correctness/useExhaustiveDependencies: request/view refs carry the current generation.
   useEffect(() => {
@@ -97,15 +108,7 @@ export function MagpiePanel({
       }
     };
     window.addEventListener("viki-magpie-closed", closed);
-    if (api)
-      void api.status(controller.signal).then(
-        (next) => {
-          if (!controller.signal.aborted) setStatus(next);
-        },
-        () => {
-          if (!controller.signal.aborted) setFailed(true);
-        },
-      );
+    readStatus(controller.signal);
     return () => {
       controller.abort();
       request.current?.abort();
@@ -223,7 +226,25 @@ export function MagpiePanel({
           </button>
         </div>
         <p className="settings-row-desc">{t("magpie.connect_help")}</p>
-        {failed && <p role="alert">{t("magpie.failed")}</p>}
+        {failed &&
+          (status ? (
+            <p role="alert">{t("magpie.failed")}</p>
+          ) : (
+            // With no status, Open Magpie is off: offer the read again instead.
+            <>
+              <p role="alert">{t("magpie.unread")}</p>
+              <button
+                type="button"
+                className="btn txt sm"
+                onClick={() => {
+                  setFailed(false);
+                  readStatus();
+                }}
+              >
+                {t("magpie.reread")}
+              </button>
+            </>
+          ))}
       </div>
     </>
   );

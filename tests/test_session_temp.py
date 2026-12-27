@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from tests.conversations.test_session import FORK, HANG_GUARD_S, eventually, watch
-from viki_agent import protection, session_temp, winproc
+from viki_agent import osfs, protection, session_temp, winproc
 from viki_agent import session as session_module
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import ClaudeDriver, DriverConfig
@@ -343,6 +343,23 @@ def test_release_is_once_and_deletes_read_only_files_and_inner_links_as_links(
     made.release()
     assert not made.path.exists()
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_release_and_purge_delete_a_folder_with_a_path_past_max_path(tmp_path: Path) -> None:
+    root = tmp_path / "session-tmp"
+    leftover = root / "0123abcd"
+    leftover.mkdir(parents=True)
+    temp = SessionTemp(root)
+    made = temp.make()
+    assert made is not None
+    for folder in (made.path, leftover):
+        deep = folder / "node_modules" / ("p" * 120) / ("q" * 120)
+        os.makedirs(osfs.long_path(deep))
+        Path(osfs.long_path(deep / "index.js")).write_text("x", encoding="utf-8")
+        assert len(str(deep / "index.js")) > 260
+    made.release()
+    temp.purge_leftovers()
+    assert list(root.iterdir()) == []
 
 
 def test_release_never_follows_a_folder_turned_into_a_link(tmp_path: Path) -> None:

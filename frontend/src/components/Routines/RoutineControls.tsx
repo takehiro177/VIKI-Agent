@@ -4,7 +4,6 @@
  * browser permission is undecided asks for it first.
  */
 import { type ReactElement, useState } from "react";
-import type { SchedulerStatus } from "../../clients/automation/routinesApi";
 import { t } from "../../i18n/t";
 
 export interface RoutineControlValues {
@@ -16,14 +15,14 @@ export interface RoutineControlValues {
 }
 
 export interface RoutineControlsProps {
-  scheduler: SchedulerStatus | null;
   controls: RoutineControlValues;
   onSettings(changes: Record<string, boolean | string | null>): Promise<void>;
   onRequestPermission(): Promise<void>;
   onRefresh(): void;
 }
 
-const QUIET_TIMES = Array.from({ length: 48 }, (_, i) => {
+/** The half-hour marks a quiet-hours select offers. */
+export const QUIET_TIMES = Array.from({ length: 48 }, (_, i) => {
   const hour = String(Math.floor(i / 2)).padStart(2, "0");
   return `${hour}:${i % 2 ? "30" : "00"}`;
 });

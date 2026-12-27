@@ -81,7 +81,10 @@ export interface LauncherPanelProps {
   returnFocus: () => HTMLElement | null;
   onClose: () => void;
   onAction: (action: ItemAction, item: ItemView) => void;
-  onFeedback: (item: ItemView, value: FeedbackValue, reason?: FeedbackReason) => void;
+  /** Answers whether the server saved it. */
+  onFeedback: (item: ItemView, value: FeedbackValue, reason?: FeedbackReason) => Promise<boolean>;
+  /** ItemCard's `startKey`s of the actions still on their way. */
+  pending?: ReadonlySet<string>;
   onMenu: (choice: LauncherMenuChoice) => void;
   /** The weekly check card's Check/Skip this week, shown only while `view.review.due`. */
   onReview: (choice: ReviewChoice) => void;
@@ -292,6 +295,7 @@ export function LauncherPanel({
   onClose,
   onAction,
   onFeedback,
+  pending,
   onMenu,
   onReview,
   chat,
@@ -605,6 +609,7 @@ export function LauncherPanel({
                 item={item}
                 onAction={(action) => onAction(action, item)}
                 onFeedback={(value, reason) => onFeedback(item, value, reason)}
+                pending={pending}
               />
             ))}
           </div>

@@ -6,7 +6,8 @@
 By default it writes a synthetic corpus under `--out` (invented Japanese and English text from
 tests/synthetic_transcripts.py — never a transcript of the user's) and times a listing, a cold
 parse, a page, concurrent parses and the worst-case search over it, with heap figures from
-tracemalloc. It writes nothing outside `--out`.
+tracemalloc. It writes nothing outside `--out`. `--images` times one history page full of synthetic
+images instead, in a system temporary folder it removes at the end.
 
 `--real` reads the user's own `~/.claude` transcripts of the sessions run in `<vault>` instead,
 to settle the two numbers a synthetic corpus cannot: the heap multipliers on real transcripts and
@@ -27,6 +28,7 @@ import gc
 import io
 import json
 import logging
+import math
 import shutil
 import statistics
 import struct
@@ -44,11 +46,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))  # the one generator lives beside the tests that use it
 
+from compiled_smoke import png_chunk  # noqa: E402
 from synthetic_transcripts import ABSENT, session_id, write_corpus  # noqa: E402
 
 from viki_agent import catalog as cat  # noqa: E402
 from viki_agent import config, protection  # noqa: E402
 from viki_agent.catalog import Catalog, Event, project_dir  # noqa: E402
+from viki_agent.conversations.conversation_search import Budget  # noqa: E402
 from viki_agent.media import assets as assets_mod  # noqa: E402
 from viki_agent.media.assets import AssetService, DecodedImage  # noqa: E402
 from viki_agent.storage import SessionStore  # noqa: E402
@@ -227,10 +231,10 @@ def measure_synthetic(out: Path, total_mib: int, largest_mib: int) -> None:
     # The worst case for one file: the prefilter's probe matches thousands of lines, so each is
     # parsed and mapped, and the whole query never matches any of them.
     listed = next(r for r in cold.sessions if r.session_id == sid)
-    needle, probe = b"dentist thursday", b"thursday"
+    unbounded = Budget(math.inf, lambda: False, lambda: 0.0)
     start = time.perf_counter()
     warm._search_transcript(  # noqa: SLF001
-        biggest, biggest.stat().st_size, listed, needle, probe, probe, "dentist thursday", 3
+        biggest, biggest.stat().st_size, listed, "dentist thursday", (b"thursday",), unbounded, 3
     )
     row(f"one worst-case file scan ({big_mib:.0f} MiB)", f"{time.perf_counter() - start:.3f} s")
     print()
@@ -376,10 +380,6 @@ else:
         return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
 
 
-def _png_chunk(tag: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-
-
 def _build_png(index: int, target_bytes: int) -> bytes:
     """A valid grayscale PNG of about `target_bytes`, built with zlib/struct only (no Pillow).
 
@@ -391,13 +391,13 @@ def _build_png(index: int, target_bytes: int) -> bytes:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
     compressor = zlib.compressobj(level=0)
     idat = compressor.compress(raw) + compressor.flush()
-    comment = _png_chunk(b"tEXt", f"cmt\x00image-{index}".encode("ascii"))
+    comment = png_chunk(b"tEXt", f"cmt\x00image-{index}".encode("ascii"))
     return (
         b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"IHDR", ihdr)
         + comment
-        + _png_chunk(b"IDAT", idat)
-        + _png_chunk(b"IEND", b"")
+        + png_chunk(b"IDAT", idat)
+        + png_chunk(b"IEND", b"")
     )
 
 
@@ -659,7 +659,8 @@ def measure_images(turns: int, images_per_turn: int) -> None:
         # FULL_READ_BYTES, or a TAIL_WINDOW_BYTES tail past that. Project the read's
         # peak against that cap, not against turns directly, or the guard would refuse a page a
         # real read handles fine by falling back to the tail window.
-        read_cap = write_bytes if write_bytes <= cat.FULL_READ_BYTES else cat.TAIL_WINDOW_BYTES
+        file_bytes = turns * per_turn_bytes
+        read_cap = file_bytes if file_bytes <= cat.FULL_READ_BYTES else cat.TAIL_WINDOW_BYTES
         small_file_bytes = max(small_turns * per_turn_bytes, 1)
         projected_peak = small.bound_peak * (read_cap / small_file_bytes)
         if projected_peak > free_mem / 2:
@@ -714,7 +715,7 @@ def main() -> int:
         measure_real(args.real.absolute())
         return 0
     if args.out is None:
-        parser.error("--out is required: nothing is written outside it")
+        parser.error("--out is required: the synthetic corpus goes there")
     measure_synthetic(args.out, args.mib, args.largest)
     return 0
 

@@ -1,6 +1,12 @@
+// @ts-expect-error no @types/node in this browser-focused tsconfig; Node itself is present
+// under Vitest, which runs tests through Node, not a bundled browser.
+import { readFileSync } from "node:fs";
+// @ts-expect-error see above
+import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createVaultOpsApi,
   type OperationOutcome,
   type OperationPlan,
   type OperationRequest,
@@ -8,6 +14,7 @@ import {
   VaultOpsError,
 } from "../../state/vaultOpsApi";
 import { NoteActions, OPERATION_COPY } from "./NoteActions";
+import { REFUSALS } from "./RecoveryPanel";
 
 const W = "00000000-0000-4000-8000-000000000001";
 const OUTCOME: OperationOutcome = {
@@ -25,7 +32,8 @@ const PLAN: OperationPlan = {
   creates_folders: ["b"],
   recovery_days: 30,
 };
-const GENERIC_LINE = "The operation failed. Check the vault's status.";
+const UNHEARD_LINE =
+  "No answer came. It may have finished. Select Apply again to see how it ended.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Off Windows, read_only_target names a POSIX remedy; on Windows it names the Properties
 // dialog (its OPERATION_COPY line).
@@ -122,12 +130,29 @@ describe("NoteActions", () => {
   it("offers the four actions in one menu", () => {
     mount(fakeApi().api);
     fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    expect(screen.getByRole("menu", { name: "Note actions" })).toBeTruthy();
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Rename",
       "Move",
       "Archive",
       "Delete",
     ]);
+  });
+
+  it("Archive starts in the vault's own archive folder", () => {
+    render(
+      <NoteActions
+        workspaceId={W}
+        noteRef="a/n.md"
+        noteSha256={SHA}
+        revision={{ policyRevision: 3, rootPhysicalId: "1:2" }}
+        api={fakeApi().api}
+        archiveFolder="90-archive"
+        onDone={vi.fn()}
+      />,
+    );
+    open("Archive");
+    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("90-archive/a/n.md");
   });
 
   it("renders an extra-only menu: no api, button still shows, click closes it and calls onSelect", () => {
@@ -223,14 +248,14 @@ describe("NoteActions", () => {
     click("Review");
     await screen.findByText("Folders to create: b");
     click("Apply");
-    await screen.findByText(GENERIC_LINE);
+    await screen.findByText(UNHEARD_LINE);
     expect(apply).toHaveBeenCalledTimes(1);
     click("Apply");
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
     const first = apply.mock.calls[0]?.[2];
     expect(first).toMatch(UUID);
     expect(apply.mock.calls[1]?.[2]).toBe(first);
-    await screen.findByText(GENERIC_LINE);
+    await screen.findByText(UNHEARD_LINE);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "c/n.md" } });
     click("Review");
     await screen.findByText("Folders to create: b");
@@ -266,6 +291,14 @@ describe("NoteActions", () => {
     open("Delete");
     click("Review");
     expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+  });
+
+  it("has a sentence here and in Recovery for every busy code the routes answer", () => {
+    const path = "../../../../src/viki_agent/vaults/vault_ops_api.py";
+    const routes: string = readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf-8");
+    const busy = /423,\s*\(([^)]*)\)/.exec(routes)?.[1]?.match(/\w+/g) ?? [];
+    expect(busy).toContain("publication_busy");
+    expect(busy.filter((code) => !OPERATION_COPY[code] || !REFUSALS[code])).toEqual([]);
   });
 
   it.each(READ_ONLY_TARGET_CASES)(
@@ -488,6 +521,30 @@ describe("NoteActions", () => {
     expect(two).toBe(one);
   });
 
+  it.each([
+    ["a network failure", new TypeError("Failed to fetch")],
+    ["an unavailable answer", new VaultOpsError("unavailable")],
+    ["an op_in_progress answer", new VaultOpsError("op_in_progress")],
+  ])("says it may have finished and refreshes the lists after %s", async (_name, failure) => {
+    const view = mount(fakeApi({ apply: vi.fn().mockRejectedValue(failure) }).api);
+    open("Delete");
+    click("Review");
+    await screen.findByText("Can be restored for 30 days.");
+    click("Apply");
+    expect((await screen.findByRole("alert")).textContent).toBe(UNHEARD_LINE);
+    expect(view.onRefresh).toHaveBeenCalledOnce();
+    expect(view).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the lists when Review already finds the note gone", async () => {
+    const preview = vi.fn(async () => ({ ...PLAN, refusal: "missing_target" }));
+    const view = mount(fakeApi({ preview }).api);
+    open("Delete");
+    click("Review");
+    await screen.findByText(/This note can't be found/);
+    expect(view.onRefresh).toHaveBeenCalledOnce();
+  });
+
   it("says a missing note is gone and refreshes the lists", async () => {
     const apply = vi.fn().mockRejectedValue(new VaultOpsError("missing_target"));
     const view = mount(fakeApi({ apply }).api);
@@ -644,4 +701,48 @@ it("NoteActions releases the captured owner after its pending callback is replac
   expect(nextRelease).not.toHaveBeenCalled();
   expect(api.preview).toHaveBeenCalledTimes(1);
   expect(onDone).not.toHaveBeenCalled();
+});
+
+it("Escape closes the menu while focus is still on the button that opened it", () => {
+  mount(fakeApi().api);
+  const button = screen.getByRole("button", { name: "Note actions" });
+  button.focus();
+  fireEvent.click(button);
+  fireEvent.keyDown(button, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+describe("NoteActions names and focus", () => {
+  it("says why a new name without .md is refused", async () => {
+    const { api } = fakeApi();
+    vi.mocked(api.preview).mockImplementation(createVaultOpsApi("tok", vi.fn()).preview);
+    mount(api);
+    open("Rename");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "plan.txt" } });
+    await act(async () => click("Review"));
+    expect(screen.getByRole("alert").textContent).toBe("Note paths end in .md.");
+  });
+
+  it("leaves focus on the menu's button for an extra item's dialog to give back", () => {
+    let focused: Element | null = null;
+    render(
+      <NoteActions
+        workspaceId={W}
+        noteRef="a/n.md"
+        noteSha256={SHA}
+        revision={{ policyRevision: 3, rootPhysicalId: "1:2" }}
+        extra={[
+          {
+            label: "Attach excerpt",
+            onSelect: () => {
+              focused = document.activeElement;
+            },
+          },
+        ]}
+        onDone={vi.fn()}
+      />,
+    );
+    open("Attach excerpt");
+    expect(focused).toBe(screen.getByRole("button", { name: "Note actions" }));
+  });
 });

@@ -396,3 +396,26 @@ describe("publish lifecycle", () => {
     expect(result.current).not.toBe(first);
   });
 });
+
+test("save as note resolves past the lookup's 16 ids", async () => {
+  const toolSources = vi.fn(async (_sid: string, ids: readonly string[]) => ({
+    state: "ready",
+    reason: "",
+    request_id: "r",
+    items: ids.map((id) => ({
+      tool_use_id: id,
+      tool: "WebFetch" as const,
+      url: `https://example.com/${id}`,
+    })),
+  }));
+  const openDraft = vi.fn();
+  const rows = Array.from({ length: 17 }, (_, i) => toolRow(`w${i}`, "WebFetch", "example.com"));
+  const env = publish({
+    save: "editor",
+    openDraft,
+    search: fakeSearch(toolSources as unknown as ConversationSearchApi["toolSources"]),
+  });
+  await env.saveAsNote?.("s1", turn([textBlock("Answer"), toolsBlock(...rows)]));
+  expect(toolSources.mock.calls.map((call) => call[1].length)).toEqual([16, 1]);
+  expect(openDraft.mock.calls[0]?.[0].content).toContain("- https://example.com/w16");
+});

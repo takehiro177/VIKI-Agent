@@ -97,3 +97,7 @@ test("the panel's own two resize handles drop ResizeHandle.css's centring and si
     ),
   ).toMatch(/bottom:\s*0/);
 });
+
+test("the status line wraps, so its last part is never cut off", () => {
+  expect(ruleIn(panelCss, ".dloop-panel-status")).not.toMatch(/nowrap|ellipsis|hidden/);
+});

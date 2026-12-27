@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { t, tf } from "../../i18n/t";
 import type { GitChip } from "../../protocol";
 import { shortAge } from "../../state/shortAge";
+import { NOTE_PATH } from "../../state/sources";
 import { type VaultRow, vaultRows } from "../../state/vaultRows";
 import { ShowAll, WorkFold } from "./WorkFold";
 import "./WorkRows.css";
@@ -48,8 +49,8 @@ function NoteRow({
       ) : null}
     </>
   );
-  // A deleted note has nothing to open.
-  if (row.change === "deleted") {
+  // The Vault view opens notes and folders only, and a deleted note is not there any more.
+  if (row.change === "deleted" || !(row.folder || NOTE_PATH.test(row.path))) {
     return (
       <li className="work-row" title={row.path}>
         {inner}

@@ -2,7 +2,9 @@
 // under Vitest, which runs tests through Node, not a bundled browser.
 import { createHash } from "node:crypto";
 import { expect, test, vi } from "vitest";
+import { AssetsApiError } from "../clients/media/assetsApi";
 import { emptyView, type Turn } from "../state/view";
+import { withSpokenAnswerRequest } from "../voice/spokenAnswer";
 import {
   ArchiveParseError,
   deriveArchiveId,
@@ -32,11 +34,20 @@ const archive: ReadOnlyConversationArchive = {
   ],
 };
 
-test("quote preserves line boundaries and stable source target", () => {
-  const first = archive.turns[0];
-  if (!first) throw new Error("fixture");
-  const target = { sessionId: archive.session.sessionId, turnId: first.turnId };
-  expect(quoteTurn(target, "a\r\nb")).toEqual({ text: "> a\n> b", source: target });
+test("quote preserves line boundaries", () => {
+  expect(quoteTurn("a\r\nb")).toBe("> a\n> b");
+});
+
+test("a long name is cut to what an import takes, never inside a character", () => {
+  // 512 bytes end two bytes into the 171st three-byte character.
+  const named = { ...archive, session: { ...archive.session, title: "会".repeat(200) } };
+  const imported = parseReadOnlyArchiveJson(exportConversationArchive(named));
+  expect(imported.session.title).toBe("会".repeat(170));
+});
+
+test("Markdown heads replies with the name the chat shows", () => {
+  const turns = archive.turns.map((turn) => ({ ...turn, role: "assistant" as const }));
+  expect(exportConversationMarkdown({ ...archive, turns }, "Ada")).toContain("## Ada\n");
 });
 
 test("selected export excludes unselected turns, thoughts and tool output", () => {
@@ -232,6 +243,34 @@ test("an export of 101 distinct images embeds 100 and still re-imports", async (
   expect(() => parseReadOnlyArchiveJson(exportConversationArchive(withMedia))).not.toThrow();
 });
 
+test("a picture that is no longer stored takes no room in the export", async () => {
+  const large = (images: number, byteSize: number) => {
+    const { media: _unused, ...parsed } = parseReadOnlyArchiveJson(
+      JSON.stringify(imageArchive(images)),
+    );
+    for (const turn of parsed.turns)
+      for (const item of turn.attachments ?? []) Object.assign(item, { byte_size: byteSize });
+    return parsed;
+  };
+  const expired = {
+    upload: vi.fn(),
+    read: vi.fn().mockRejectedValue(new AssetsApiError(410, "expired")),
+  };
+  for (const [images, byteSize] of [
+    [3, 3_000_000],
+    [1, 7_000_000],
+  ] as const) {
+    const result = await withArchiveMedia(large(images, byteSize), expired);
+    expect(result.media).toHaveLength(images);
+    expect(result.media?.every((entry) => "unavailable" in entry)).toBe(true);
+  }
+  const stored = {
+    upload: vi.fn(),
+    read: vi.fn(async () => new Blob([new Uint8Array(7_000_000)], { type: "image/png" })),
+  };
+  await expect(withArchiveMedia(large(1, 7_000_000), stored)).rejects.toThrow(/too large/);
+});
+
 test("media beyond the referenced images, a duplicate or a missing entry is refused", () => {
   const extra = { asset_id: "00000000-0000-4000-8000-0000000000ff", unavailable: true };
   const unreferenced = imageArchive(11);
@@ -266,6 +305,14 @@ test("deriveArchiveId differs for different bytes", async () => {
   const a = await deriveArchiveId(new TextEncoder().encode("one").buffer);
   const b = await deriveArchiveId(new TextEncoder().encode("two").buffer);
   expect(a).not.toBe(b);
+});
+
+test("an exported hands-free prompt leaves out the spoken-answer request", () => {
+  const turn = promptTurn("t1", false);
+  turn.user = { text: withSpokenAnswerRequest("What is due today?"), at: "", command: "" };
+  const view = { ...emptyView(archive.session.sessionId), turns: [turn] };
+  const exported = selectedArchive(view, new Set(["t1"]), "A chat");
+  expect(exported.turns[0]?.text).toBe("What is due today?");
 });
 
 test("an export names the agent that wrote a handed-over task, not the user", () => {

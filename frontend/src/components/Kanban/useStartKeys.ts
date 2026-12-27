@@ -1,8 +1,8 @@
 /**
  * `useStartKeys`: hashes the card texts a runner needs keys for, and derives the keyed session id
  * of each (`cardStarts.keyedSession`). Both are done once per text and per attempt, never twice
- * while one is pending, and a render follows each result. Moved out of `CardStartRunner.tsx`
- * unchanged so the start runner and the heal runner share one hasher.
+ * while one is pending, and a render follows each result. The start runner and the heal runner
+ * share this one hasher.
  *
  * `texts` is every text to SHA-256 (`cardChecks.reviewKey`); `sessionFor` names the cards whose
  * keyed session to derive, each with the text its key hashes. `hashes` maps a text to its hash;

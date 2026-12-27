@@ -118,6 +118,26 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test.each([
+  [1, "1 earlier entry is not shown."],
+  [2, "2 earlier entries are not shown."],
+])("counts %i left-out line in words", async (omitted, words) => {
+  const { api, pending } = fakeApi();
+  render(
+    <RunPeek
+      row={makeRow()}
+      chat="Research session"
+      api={api}
+      nowMs={0}
+      onBack={vi.fn()}
+      onJump={vi.fn()}
+    />,
+  );
+  pending[0]?.resolve(transcript({ omitted }));
+  await settle();
+  expect(screen.getByText(words)).toBeTruthy();
+});
+
 test("shows the pending note, then the transcript once the read resolves", async () => {
   const { api, pending } = fakeApi();
   render(
@@ -356,6 +376,55 @@ test("a later failure keeps the transcript and adds a paused note", async () => 
   expect(screen.getByText("Live updates paused: the transcript could not be read.")).toBeTruthy();
 });
 
+test("the read that holds the result is tried again when it fails, and nothing is called the Result before it", async () => {
+  const { api, calls, pending } = fakeApi();
+  const props = peekProps(api);
+  const { rerender } = render(<RunPeek {...props} row={makeRow()} />);
+  pending[0]?.resolve(
+    transcript({ lines: [{ id: "l1", kind: "text", text: "half way" } as PeekLine] }),
+  );
+  await settle();
+  rerender(<RunPeek {...props} />);
+  await advance(PEEK_POLL_MS);
+  expect(calls).toHaveLength(2);
+
+  pending[1]?.reject(new Error("overloaded"));
+  await settle();
+  expect(screen.queryByText("Result")).toBeNull();
+  // Nothing is live any more, and the read is tried again.
+  expect(screen.queryByText(/Live updates paused/)).toBeNull();
+  expect(screen.getByText("The end of this run could not be read yet. Trying again…")).toBeTruthy();
+
+  await advance(PEEK_POLL_MS);
+  expect(calls).toHaveLength(3);
+  pending[2]?.resolve(
+    transcript({ lines: [{ id: "l2", kind: "text", text: "all done" } as PeekLine] }),
+  );
+  await settle();
+  expect(screen.getByText("Result")).toBeTruthy();
+  await advance(PEEK_POLL_MS * 3);
+  expect(calls).toHaveLength(3);
+});
+
+test("an ended run whose transcript has gone says so and is not read again", async () => {
+  const { api, calls, pending } = fakeApi();
+  const props = peekProps(api);
+  const { rerender } = render(<RunPeek {...props} row={makeRow()} />);
+  pending[0]?.resolve(
+    transcript({ lines: [{ id: "l1", kind: "text", text: "half way" } as PeekLine] }),
+  );
+  await settle();
+  rerender(<RunPeek {...props} />);
+  await advance(PEEK_POLL_MS);
+  pending[1]?.reject(new Error("not_found"));
+  await settle();
+  expect(
+    screen.getByText("This run's transcript is gone. Showing what was read before."),
+  ).toBeTruthy();
+  await advance(PEEK_POLL_MS * 3);
+  expect(calls).toHaveLength(2);
+});
+
 test("Back is focused on mount and calls onBack; Jump to chat calls onJump", async () => {
   const { api, pending } = fakeApi();
   const onBack = vi.fn();
@@ -553,9 +622,9 @@ test("stop renders RunStop right after Jump to chat, wired to onAsk/onCancel/onS
 
   const jump = screen.getByText("Jump to chat");
   const header = jump.closest("header") as HTMLElement;
-  const children = [...header.children];
   const stopButton = screen.getByRole("button", { name: "Stop researcher in Research session" });
-  expect(children.indexOf(stopButton)).toBeGreaterThan(children.indexOf(jump));
+  expect(header.contains(stopButton)).toBe(true);
+  expect(jump.compareDocumentPosition(stopButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
   fireEvent.click(stopButton);
   expect(onAsk).toHaveBeenCalledTimes(1);
@@ -582,7 +651,7 @@ test("without stop, no Stop control renders", async () => {
 
 test("requests renders one RequestActions per tool-kind item, labelled Waiting for you", async () => {
   const { api, pending } = fakeApi();
-  const onDecide = vi.fn(async () => "applied" as const);
+  const onDecide = vi.fn(async () => {});
   const toolRequest = permissionRequest({ tool_use_id: "tu-1" });
   const planRequest = permissionRequest({ tool_use_id: "tu-2", kind: "plan" });
   render(
@@ -697,12 +766,12 @@ function peekProps(api: SubagentsApi) {
 const waitingList = (): HTMLElement =>
   screen.getByRole("region", { name: "Waiting for you" }) as HTMLElement;
 
-test.each(["idle", "pending", "unknown"])(
+test.each(["idle", "pending", "answered"])(
   "a focused request leaving hands focus to the list, never to an earlier %s request's buttons",
   async (phase) => {
     const { api } = fakeApi();
     const onDecide = vi.fn(() =>
-      phase === "pending" ? new Promise<"unknown">(() => {}) : Promise.resolve("unknown" as const),
+      phase === "pending" ? new Promise<void>(() => {}) : Promise.resolve(),
     );
     const earlier = permissionRequest({ tool_use_id: "earlier", summary: "earlier" });
     const removed = permissionRequest({ tool_use_id: "removed", summary: "removed" });
@@ -748,17 +817,39 @@ test("the last request leaving takes the list with it, and focus goes to Back", 
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
 });
 
-test("the list shows where focus was put: the rail's ring, inside the box Peek clips, and Highlight in forced colours", () => {
+test("the list shows where focus was put: the rail's ring, drawn inside its box, and Highlight in forced colours", () => {
   const css = readCss(import.meta.url, "RunPeek.css");
   const forced = narrowBlock(css, "@media (forced-colors: active) {");
   const ring = ruleIn(css.replace(forced, ""), ".run-peek-requests:focus-visible");
   expect(ring).toMatch(/outline:\s*2px solid var\(--or\)/);
-  // `.run-peek` hides its overflow, so a ring drawn outside the list would lose its sides.
-  expect(ruleIn(css, ".run-peek")).toMatch(/overflow:\s*hidden/);
+  // The section that scrolls clips its sides, so a ring drawn outside the list would lose them.
   expect(ring).toMatch(/outline-offset:\s*-\d+px/);
   expect(ruleIn(forced, ".run-peek-requests:focus-visible")).toMatch(
     /outline:\s*2px solid Highlight/,
   );
+});
+
+test("the header and the waiting requests stick to the section that scrolls the transcript", async () => {
+  const item = permissionRequest({ tool_use_id: "only", summary: "only" });
+  render(
+    <RunPeek
+      {...peekProps(fakeApi().api)}
+      requests={{ items: [item], waitingSince: null, onDecide: vi.fn() }}
+    />,
+  );
+  await settle();
+  const sticky = document.querySelector(".run-peek-top");
+  expect(sticky?.querySelector(".run-peek-header")).toBeTruthy();
+  expect(sticky?.querySelector(".run-peek-requests")).toBeTruthy();
+  expect(sticky?.querySelector(".run-peek-body")).toBeNull();
+  const css = readCss(import.meta.url, "RunPeek.css");
+  const top = ruleIn(css, ".run-peek-top");
+  expect(top).toMatch(/position:\s*sticky/);
+  expect(top).toMatch(/top:\s*0/);
+  expect(top).toMatch(/background:\s*var\(--g0\)/);
+  // Overflow of its own on Peek or its body would take the sticking away from that section.
+  expect(ruleIn(css, ".run-peek")).not.toMatch(/overflow/);
+  expect(ruleIn(css, ".run-peek-body")).not.toMatch(/overflow/);
 });
 
 /** Stands for the browser's layout: the list's requests are stacked a hundred pixels each. */
@@ -774,7 +865,7 @@ function stackRequests(): void {
 
 test("Peek's own buttons are held when they appear: the second click of the double-click that opened it answers nothing", async () => {
   const { api } = fakeApi();
-  const onDecide = vi.fn(async () => "applied" as const);
+  const onDecide = vi.fn(async () => {});
   const only = permissionRequest({ tool_use_id: "only", summary: "only" });
   render(
     <RunPeek {...peekProps(api)} requests={{ items: [only], waitingSince: null, onDecide }} />,
@@ -795,7 +886,7 @@ test("Peek's own buttons are held when they appear: the second click of the doub
 test("a request answered in Peek leaves, and the one that moves up under the pointer is held; the keyboard is not", async () => {
   stackRequests();
   const { api } = fakeApi();
-  const onDecide = vi.fn(async () => "applied" as const);
+  const onDecide = vi.fn(async () => {});
   const first = permissionRequest({ tool_use_id: "first", summary: "first" });
   const second = permissionRequest({ tool_use_id: "second", summary: "second" });
   const props = peekProps(api);
@@ -842,4 +933,39 @@ test("a request in Peek shows hidden characters as codes, with the line that say
   expect(list.querySelector(".decision-notes")?.textContent).toContain(
     "Hidden or text-reordering characters are in this text.",
   );
+});
+
+test("a finished run that starts again is read again, and shows its new result", async () => {
+  const { api, calls, pending } = fakeApi();
+  const peek = (status: RoutingBlock["status"]) => (
+    <RunPeek
+      row={makeRow({ status })}
+      chat="Research session"
+      api={api}
+      nowMs={0}
+      onBack={vi.fn()}
+      onJump={vi.fn()}
+    />
+  );
+  const answer = (text: string) =>
+    pending.at(-1)?.resolve(transcript({ lines: [{ kind: "text", id: text, text }] }));
+  const { rerender } = render(peek("completed"));
+  answer("First answer");
+  await settle();
+  await advance(PEEK_POLL_MS * 2);
+  expect(calls).toHaveLength(1);
+
+  rerender(peek("running"));
+  await settle();
+  expect(calls).toHaveLength(2);
+  rerender(peek("completed"));
+  answer("Half way");
+  await settle();
+  await advance(PEEK_POLL_MS);
+  expect(calls).toHaveLength(3);
+  answer("Second answer");
+  await settle();
+  expect(document.querySelector(".run-peek-result")?.textContent).toBe("ResultSecond answer");
+  await advance(PEEK_POLL_MS * 2);
+  expect(calls).toHaveLength(3);
 });

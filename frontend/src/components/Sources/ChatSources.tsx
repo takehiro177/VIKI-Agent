@@ -79,7 +79,10 @@ function FileCell({
         type="button"
         className="digest-open"
         title={path}
-        onClick={() => onOpenCode(path, group === "changed", "preview")}
+        onClick={(event) => {
+          // The second click of a double click, which keeps the file.
+          if (event.detail < 2) onOpenCode(path, group === "changed", "preview");
+        }}
         onDoubleClick={() => onOpenCode(path, group === "changed", "keep")}
       >
         {content}
@@ -122,7 +125,11 @@ function EntryRow({
         <span className="digest-text">{entry.label}</span>
       )}
       {entry.count > 1 && <span className="digest-times">{`×${entry.count}`}</span>}
-      {entry.agents.length > 0 && <span className="digest-agent">{entry.agents.join(", ")}</span>}
+      {entry.agents.length > 0 && (
+        <span className="digest-agent" title={entry.agents.join(", ")}>
+          {entry.agents.join(", ")}
+        </span>
+      )}
     </li>
   );
 }

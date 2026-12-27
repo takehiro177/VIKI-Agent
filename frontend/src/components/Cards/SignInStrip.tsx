@@ -11,6 +11,8 @@ import "./Errors.css";
 
 export interface SignInStripProps {
   api: ProviderLoginApi;
+  /** The extra Claude account's id to sign in; absent, the default account. */
+  account?: string | undefined;
   /** "setup" words the line and the opened status for the setup guide; chat is the default. */
   context?: "chat" | "setup";
 }
@@ -33,7 +35,7 @@ const OPENED_KEY: Readonly<Record<"chat" | "setup", Key>> = {
   setup: "onboarding.signin.opened",
 };
 
-export function SignInStrip({ api, context = "chat" }: SignInStripProps): ReactElement {
+export function SignInStrip({ api, account, context = "chat" }: SignInStripProps): ReactElement {
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -48,10 +50,10 @@ export function SignInStrip({ api, context = "chat" }: SignInStripProps): ReactE
     setOpened(false);
     setRefusal(null);
     try {
-      await api.open(controller.signal);
+      await api.open(controller.signal, account);
       setOpened(true);
     } catch (error) {
-      setRefusal(error instanceof ProviderLoginApiError ? error.code : "unavailable");
+      setRefusal(error instanceof ProviderLoginApiError ? error.code : "no_answer");
     }
     setBusy(false);
   }
@@ -71,7 +73,11 @@ export function SignInStrip({ api, context = "chat" }: SignInStripProps): ReactE
         <p role="alert">
           {refusal === "provider_unavailable"
             ? t("shell.signin.provider")
-            : t("shell.signin.failed")}
+            : refusal === "unknown_account"
+              ? t("accounts.sign_in_unknown")
+              : refusal === "no_answer"
+                ? t("shell.signin.no_answer")
+                : t(account === undefined ? "shell.signin.failed" : "accounts.sign_in_failed")}
         </p>
       ) : null}
     </div>

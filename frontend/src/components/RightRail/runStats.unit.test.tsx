@@ -99,6 +99,19 @@ test("the second run is read once the first settles", async () => {
   expect(result.current.get(run1.key)).toEqual({ startedAt: 100, tokens: 5, at: 0 });
 });
 
+test("a run never read comes before one that is due again", async () => {
+  const { api, calls, pending } = fakeApi();
+  const { rerender } = renderStats(api, { runs: [run1, run2], nowMs: 0 });
+  await settle();
+  // The first read is slower than the refresh time: run1 is due again when run2 was never read.
+  rerender({ runs: [run1, run2], nowMs: ROW_REFRESH_MS });
+  pending[0]?.resolve(transcript({ startedAt: 1, tokens: 1 }));
+  await settle();
+  rerender({ runs: [run1, run2], nowMs: ROW_REFRESH_MS * 3 });
+  await settle();
+  expect(calls[1]).toMatchObject({ sessionId: run2.sessionId });
+});
+
 test("a run is not re-read before ROW_REFRESH_MS, and is re-read once it elapses", async () => {
   const { api, calls, pending } = fakeApi();
   const { rerender } = renderStats(api, { runs: [run1], nowMs: 0 });

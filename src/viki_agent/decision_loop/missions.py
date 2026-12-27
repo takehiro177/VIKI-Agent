@@ -91,13 +91,15 @@ mission failed with reason "not_sent".
 
 An open row is stored only once its chat exists, so no session id is handed out before its
 actor; the brief is sent outside the lock, so Stop and Stop all answer while a chat
-spawns. Each started chat is watched by a subscriber that notes its first turn end, its last
-error code, a close, the cards waiting for the user and whether the user answered one, read
-from the same stream events the browser's Approvals and Needs you read. `poll` ends a watched
-mission when its turn ends (done, or failed with the error code or turn status), when its chat
-closes or its actor is gone (unknown: "closed", or "app_closed" when the app closed it), or once
-its deadline, `MISSION_MINUTES` after the start, has passed while no card waits and before the
-user has answered one it saw open (stopped: "deadline", interrupting a running turn). While a
+spawns. Each started chat is watched by a subscriber that notes the turn end that leaves no
+background agent at work, its last error code, a close, the cards waiting for the user and whether
+the user answered one, read from the same stream events the browser's Approvals and Needs you
+read. `poll` ends a watched mission when that turn ends (done, or failed with the error code or
+turn status), when its chat closes or its actor is gone (unknown: "closed", or "app_closed" when
+the app closed it), or once
+its deadline, `MISSION_MINUTES` after the start and the sleep since (`slept`), has passed while no
+card waits and before the user has answered one it saw open (stopped: "deadline", interrupting a
+running turn). While a
 card waits the mission waits for the user, and once the user answers a card it saw open
 (`request.answered` for that card, not a withdrawal, an exit, or the app's own automatic denial
 of a card it never saw) the chat is theirs, so the deadline leaves a prepare mission's plan
@@ -106,9 +108,11 @@ card waiting answers the mission, still running, with reason "ready" (once per m
 report can point the user at it, unless it is a second look or a project plan, whose waiting
 plan is a finding instead. `stop` and `stop_all` interrupt a running turn, a waiting card
 or not, and mark the mission stopped ("owner"), except that a watched one whose turn already
-ended or whose chat is gone keeps that ending; the chat stays open. `reconcile`, at startup,
-makes every mission left starting or running unknown ("app_closed"). `poll` answers each
-mission that ended, by any of these paths, once.
+ended or whose chat is gone keeps that ending; the chat stays open, unless an agent or a background
+command it started still runs, which only its close ends. `reconcile`, at startup,
+makes every mission left starting or running unknown ("app_closed"), and takes up again the
+reports of missions that ended before the restart and the user has not closed (`_unclosed`).
+`poll` answers each mission that ended, by any of these paths, once.
 
 A watched mission that ends quietly frees its chat's process: its turn ended done, or failed
 other than by a turn interrupted in the chat, or its brief was not sent, or its deadline passed,
@@ -116,9 +120,10 @@ while the user answered no card and none waits. Its ending is written under the 
 next `poll` closes the chat (`host.close`) once the lock is released, so Stop, Stop all and a
 start never wait on a close; each close is bounded by `CLOSE_S`, and one that fails or times out
 is logged and leaves the chat open. A chat in which a turn runs again by then (someone sent
-there after the end) stays open, unless its deadline ended it. The chat stays listed and
-reopens from its transcript. A chat the user answered a card in, or stopped, keeps its process,
-as the user's own chats do; so do a closed chat and one the app closed.
+there after the end) stays open, unless its deadline or Stop ended it. The chat stays listed and
+reopens from its transcript. A chat the user answered a card in, or stopped with nothing in the
+background, keeps its process, as the user's own chats do; so do a closed chat and one the app
+closed.
 
 A second look's, a project plan's or a saved plan's outcome is read from its own chat's stream,
 in memory. Its first main-thread plan card names the finding's kind (`second_looks.kind_of` on
@@ -180,7 +185,7 @@ from anyio.to_thread import run_sync
 
 from viki_agent import protection
 from viki_agent.api_json import unique_object
-from viki_agent.automation.brief import _with_inline_tags, tags_of
+from viki_agent.automation.brief import SOON_DAYS, _with_inline_tags, tags_of
 from viki_agent.automation.routines import parse_stamp
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop import action_registry
@@ -215,6 +220,7 @@ from viki_agent.decision_loop.contracts import (
     MissionRecord,
     MissionSession,
     _canonical_uuid,
+    item_key,
 )
 from viki_agent.decision_loop.second_looks import admitted, kind_of
 from viki_agent.decision_loop.state import _held, _Rules, _rules, _under
@@ -243,6 +249,10 @@ BRIEF_EVIDENCE = 10
 BRIEF_CHARS = 300  # the characters a brief keeps of the item's title, "what" and each label
 MISSION_BODY_BYTES = 65_536  # the sealed body bound of `decision_missions`
 MAX_LOOK_ROWS = 400
+# How long after its end a report the launcher never listed is still news. It stays under
+# `agenda.CLOSED_KEEP_DAYS`, so a report the user closed still has its row and is not mistaken
+# for one never listed.
+UNREAD_DAYS = 7
 CLOSE_S = 15.0  # bounds one chat's close, as `session.CLOSE_TIMEOUT_S` bounds each at app close
 
 _CONTEXT = b"VIKI decision mission v1\x00"
@@ -334,6 +344,7 @@ _FOLLOW_DECISIONS = (
 # The looks whose waiting plan is a finding (`findings`); they, and the saved plans, are the types
 # whose reconcile and Stop ends go unreported (`_quiet`).
 _FOUND = SECOND_LOOKS + PROJECT_PLANS
+_LOOK_TITLE = "Second look: "  # before the looked-at chat's title, in a second look's own
 _OWNER = ("stopped", "owner")
 _DEADLINE = ("stopped", "deadline")
 _NOT_SENT = ("failed", "not_sent")
@@ -479,7 +490,7 @@ def mission_spec(
     text = brief(item, work, deadline, leave_out, held=held)
     prepare = work == "prepare"
     if item.candidate in SECOND_LOOKS:
-        title = f"Second look: {_chat_title(item)}"
+        title = _LOOK_TITLE + _chat_title(item)
         return MissionSpec(
             title, text, prepare, None, "grant_second_look", SECOND_LOOKS, "limit_second_look"
         )
@@ -489,15 +500,12 @@ def mission_spec(
         return MissionSpec(
             title, text, prepare, None, "grant_project_plan", PROJECT_PLANS, "limit_project_plan"
         )
+    folder = start_folder(item)
     if item.candidate in LOOK_MISSIONS:
         # A look's title is the type words, the same for every folder: its "what" names the folder.
         title = _line(item.body.what) or _line(item.body.title)
-        return MissionSpec(
-            title, text, prepare, _folder(item), "grant_look", LOOK_MISSIONS, "limit_look"
-        )
+        return MissionSpec(title, text, prepare, folder, "grant_look", LOOK_MISSIONS, "limit_look")
     if item.candidate == IDEA or action_registry.is_saved_name(item.candidate):
-        coded = any(action.type == "open_code" for action in item.body.actions)
-        folder = _folder(item) if coded else None
         fallback = "Idea" if item.candidate == IDEA else "Saved action"
         title = _line(item.body.title) or fallback
         return MissionSpec(title, text, True, folder, "grant_prepare", None, "limit_drafts")
@@ -547,6 +555,18 @@ def _sessions(item: ItemRecord) -> list[str]:
     return sorted({entry.session_id for entry in entries if entry.session_id})
 
 
+def start_folder(item: ItemRecord) -> str | None:
+    """The code folder a mission of `item` runs in: a look's own, or the one an idea or a saved
+    plan opens in Code; None for the vault, "" when a look or such an action names no folder."""
+    if item.candidate in LOOK_MISSIONS:
+        return _folder(item)
+    if (item.candidate == IDEA or action_registry.is_saved_name(item.candidate)) and any(
+        action.type == "open_code" for action in item.body.actions
+    ):
+        return _folder(item)
+    return None
+
+
 def _folder(item: ItemRecord) -> str:
     """A look's code folder: the canonical id in its first `open_code` action, or ""."""
     for action in item.body.actions:
@@ -559,6 +579,16 @@ def _quiet(candidate: str) -> bool:
     """Whether a mission of an item of type `candidate` goes unreported when `reconcile` or Stop
     ends it: a second look, a project plan or a saved plan."""
     return candidate in _FOUND or action_registry.is_saved_name(candidate)
+
+
+def _reported(candidate: str, state: str, reason: str) -> bool:
+    """Whether `_settle` and `_stop` report a mission of an item of type `candidate` that ended
+    so, told from its row alone."""
+    if not _quiet(candidate):
+        return True
+    if candidate in SECOND_LOOKS and (state, reason) == ("done", "nothing"):
+        return True
+    return state == "failed" and reason != "cancelled"
 
 
 def _saved_names(types: object) -> bool:
@@ -647,13 +677,22 @@ def _started_on(
 
 @dataclass(eq=False)  # hashable by identity: the actor keeps its subscribers in a set
 class _Recorder:
-    """A mission chat's subscriber: it notes the first turn end, the last error code, a close,
-    the cards waiting for the user and whether the user answered one, and calls nothing.
+    """A mission chat's subscriber: it notes the turn end that ends the mission, the last error
+    code, a close, the cards waiting for the user and whether the user answered one, and calls
+    nothing.
+
+    `status` is that turn end: the first one that leaves no background agent at work (`agents`,
+    the chat's last count), or a stopped turn's, whatever it leaves. Any other is held in `turn`:
+    an agent's end wakes the chat for one more turn, whose end counts instead, and if the count
+    falls to 0 with no such turn, the held one counts. A chat that lets go of its process
+    (`live`) drops the count too, but that is a close. `shells` says a background command runs; it
+    may never end, so only Stop looks at it.
 
     `cards` follows the chat's stream as the browser's Approvals and Needs you do: a
     `permission.requested` or `question.asked` opens a card under its tool-use id (True for a
     plan card); `request.answered`, `request.cancelled` and the `tool.done` of the same id close
-    it; a turn end or a close ends them all, the mission with them. `engaged` is set by the
+    it; a close ends them all, and a turn end all but those of agents still at work (`runs`).
+    `engaged` is set by the
     first `request.answered` for a card this recorder saw open and has not since seen closed: the
     user has taken the chat over. The app also answers its own automatic denials this way (an
     oversize card refused, or `deny_pending` when the last window closes) for requests this
@@ -666,10 +705,16 @@ class _Recorder:
     open; and `left_plan`, set by a `status` that reports a mode other than plan after that first
     card, which is how an approved plan shows."""
 
+    live: Callable[[], bool]
     status: str | None = None
+    turn: str | None = None
+    agents: int = 0
+    shells: bool = False
+    waited: bool = False  # `status` came as the count fell to 0, not with its turn's end
     error: str | None = None
     closed: str | None = None
     cards: dict[str, bool] = field(default_factory=dict)
+    runs: set[str] = field(default_factory=set)
     engaged: bool = False
     finding: str | None = None
     plan_answered: bool = False
@@ -694,11 +739,14 @@ class _Recorder:
             if isinstance(card, str):
                 plan = data.get("kind") == "plan" and not data.get("agent")
                 self.cards[card] = plan
+                if data.get("agent"):
+                    self.runs.add(card)
                 if plan and self.finding is None:
                     self.finding = kind_of(data.get("plan"))
         elif kind in ("request.answered", "request.cancelled", "tool.done"):
             card = data.get("block_id" if kind == "tool.done" else "tool_use_id")
             shown = self.cards.pop(card, None) if isinstance(card, str) else None
+            self.runs.discard(str(card))
             if kind == "request.answered" and shown is not None:
                 self.engaged = True
                 self.plan_answered = self.plan_answered or shown
@@ -706,14 +754,33 @@ class _Recorder:
             mode = data.get("mode")
             if self.finding is not None and isinstance(mode, str) and mode not in ("", PLAN_MODE):
                 self.left_plan = True
+        elif kind == "turn.started":
+            self.turn = None
+        elif kind == "background.changed":
+            agents = data.get("agents")
+            self.agents = agents if type(agents) is int else 0
+            self.shells = bool(data.get("shells"))
+            if self.turn is not None and not self.agents:
+                if self.status is None and self.live():
+                    self.status, self.waited = self.turn, True
+                self.turn = None
         elif kind == "turn.done":
-            self.cards.clear()
+            # The actor drops the chat's own cards here without an event; a working agent's stay.
+            self.cards = {
+                c: plan for c, plan in self.cards.items() if self.agents and c in self.runs
+            }
+            status = data.get("status")
+            status = status if status in _STATUSES else "error"
             if self.status is None:
-                status = data.get("status")
-                self.status = status if status in _STATUSES else "error"
+                if self.agents and status != "cancelled":
+                    self.turn = status
+                else:
+                    self.status = status
         elif kind == "error":
             code = data.get("code")
             self.error = code if code in _ERRORS else "error"
+            if self.waited:
+                self.status = "error"  # a crash ends the count first, then tells its error
         elif kind == "session.closed":
             self.cards.clear()
             if self.closed is None:
@@ -762,8 +829,12 @@ def _failed(watch: _Watch) -> bool:
 
 def _frees(watch: _Watch) -> bool:
     """The watch's ending frees its chat's process: its turn ended done or failed (`_failed`), or
-    its deadline passed, while the user answered no card and none waits. A chat the user took
-    over, stopped, closed or interrupted, or the app closed, keeps whatever it has."""
+    its deadline passed, while the user answered no card and none waits; or Stop ended it while
+    an agent or a background command it started still runs, which only the close ends. Any
+    other chat the user took over, stopped, closed or interrupted, or the app closed, keeps
+    whatever it has."""
+    if watch.ending == _OWNER:
+        return watch.recorder.agents > 0 or watch.recorder.shells
     if watch.recorder.engaged or watch.recorder.waiting or watch.ending is None:
         return False
     return watch.ending == _DEADLINE or watch.ending[0] == "done" or _failed(watch)
@@ -785,7 +856,7 @@ class MissionService:
 
     `start`, `poll`, `stop`, `stop_all` and `reconcile` run on the event loop and reach the store
     in worker threads; `running`, `started_since`, `count_today`, `count_looks`,
-    `count_second_looks`, `count_project_plans`, `taken`, `is_mission` and `owner_chat` read the
+    `count_second_looks`, `count_project_plans`, `taken`, `missions_among` and `owner_chat` read the
     store on the caller's thread. `findings` and `plans_waiting` read the watches on the event
     loop; `second_look_rows` reads the store on the caller's thread and the kept looks' ids,
     rebound whole, from any thread. `roots(session_id, workspace_id)` records a new chat's root
@@ -815,6 +886,7 @@ class MissionService:
         self._pending: frozenset[str] = frozenset()
         self._reports: list[MissionRecord] = []
         self._closing: list[_Watch] = []  # ended quietly; `poll` closes their chats, unlocked
+        self._stop_alls = 0  # `stop_all` calls: a start still reading has no row to stop
 
     @contextlib.contextmanager
     def _transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
@@ -883,6 +955,12 @@ class MissionService:
             ).fetchall()
         return frozenset(key for (key,) in rows)
 
+    def held_keys(self) -> frozenset[str]:
+        """The keys that a stored mission of any scope, work or state holds."""
+        with self._transaction(write=False) as connection:
+            rows = connection.execute("SELECT DISTINCT item_key FROM decision_missions").fetchall()
+        return frozenset(key for (key,) in rows)
+
     def missions_among(self, session_ids: Iterable[str]) -> frozenset[str]:
         """The ids among `session_ids` that a stored mission of any scope, work or state names as
         its chat, in one read; an id that is not one is skipped."""
@@ -897,20 +975,6 @@ class MissionService:
                 (json.dumps(ids),),
             ).fetchall()
         return frozenset(session_id for (session_id,) in rows)
-
-    def is_mission(self, session_id: str) -> bool:
-        """Whether the chat is one VIKI started; False for anything that is not an id."""
-        try:
-            session_id = _id(session_id)
-        except DecisionLoopError:
-            return False
-        with self._transaction(write=False) as connection:
-            return (
-                connection.execute(
-                    "SELECT 1 FROM decision_missions WHERE session_id=?", (session_id,)
-                ).fetchone()
-                is not None
-            )
 
     def owner_chat(self, session_id: str) -> bool:
         """Whether the chat is the user's own: no profile binding, session root, routine
@@ -963,6 +1027,12 @@ class MissionService:
             if watch.ending is None and watch.recorder.plan_waiting
         )
 
+    def plan_waits(self, mission_id: str) -> bool:
+        """Whether the watched mission's plan card waits for the user's approval. Called on the
+        event loop, where the watches change."""
+        watch = self._watched.get(mission_id)
+        return watch is not None and watch.ending is None and watch.recorder.plan_waiting
+
     def second_look_rows(
         self, scope: str, since: datetime, *, types: tuple[str, ...] = SECOND_LOOKS
     ) -> list[LookRow]:
@@ -1010,6 +1080,55 @@ class MissionService:
                 if _quiet(candidate)
             }
         return [mission for mission in missions if mission.mission_id not in quiet]
+
+    def _unclosed(self, now: datetime) -> list[MissionRecord]:
+        """The ended missions whose report the user has not closed, oldest first: each whose
+        report item is open, and each that ended within `UNREAD_DAYS` with a report no cycle has
+        listed (no item, and no episode, as the user may have deleted the closed item), while the
+        item it started from is still the one it started from, which Delete all removes."""
+        since = _stamp(now - timedelta(days=UNREAD_DAYS))
+        with self._transaction(write=False) as connection:
+            items = {
+                (scope, key): state
+                for scope, key, state in connection.execute(
+                    "SELECT scope,item_key,state FROM decision_items "
+                    "WHERE candidate='mission_report'"
+                )
+            }
+            listed = set(
+                connection.execute(
+                    "SELECT scope,item_key FROM decision_episodes "
+                    "WHERE candidate='mission_report' AND created_at>=?",
+                    (since,),
+                )
+            )
+            rows = connection.execute(
+                "SELECT m.mission_id,m.scope,m.state,m.reason,m.finished_at,i.candidate "
+                "FROM decision_missions AS m LEFT JOIN decision_items AS i "
+                "ON i.scope=m.scope AND i.item_key=m.item_key AND i.created_at<=m.created_at "
+                "WHERE m.finished_at IS NOT NULL"
+            ).fetchall()
+        kept: list[str] = []
+        for mission_id, scope, state, reason, finished, candidate in rows:
+            report = (scope, item_key("mission_report", mission_id))
+            unread = (
+                report not in items
+                and report not in listed
+                and finished >= since
+                and candidate is not None
+                and _reported(candidate, state, reason)
+            )
+            if unread or items.get(report) == "open":
+                kept.append(mission_id)
+        if not kept:
+            return []
+        return [
+            # A second look that found nothing is reported under its chat's title (`_settle`).
+            replace(mission, title=mission.title.removeprefix(_LOOK_TITLE))
+            if mission.reason == "nothing"
+            else mission
+            for mission in self._read(kept)
+        ]
 
     def _read(self, mission_ids: Sequence[str]) -> list[MissionRecord]:
         with self._transaction(write=False) as connection:
@@ -1081,6 +1200,30 @@ class MissionService:
             if _started_on(connection, work, bounds, types=family) >= limit:
                 return "limit"
         return None
+
+    def _answered_undated(self, scope: str, item: ItemRecord, deadline: datetime) -> bool:
+        """Whether the due task `item` was answered under the key such a task had before the key
+        held its due date: VIKI started a chat for the same note and text, or the user closed
+        their item. Not before the first day the task is listed for this due date (`SOON_DAYS`
+        before it), since an older answer was for an earlier date of a repeated task."""
+        notes = item.body.evidence
+        if item.candidate != "tasks_due" or not notes or notes[0].ref is None:
+            return False
+        named = {
+            "scope": scope,
+            "key": item_key("tasks_due", notes[0].ref, item.body.title),
+            "since": _stamp(deadline - timedelta(days=SOON_DAYS + 1)),
+        }
+        with self._transaction(write=False) as connection:
+            found = connection.execute(
+                "SELECT 1 FROM decision_missions "
+                "WHERE scope=:scope AND item_key=:key AND created_at>=:since "
+                "UNION ALL SELECT 1 FROM decision_items "
+                "WHERE scope=:scope AND item_key=:key AND updated_at>=:since "
+                "AND state IN ('acted','dismissed','done') LIMIT 1",
+                named,
+            ).fetchone()
+        return found is not None
 
     def _insert(
         self, mission: MissionRecord, state_hash: str | None, body: bytes, now: datetime
@@ -1217,14 +1360,14 @@ class MissionService:
         """Close the chats `_settle` set aside, each within `CLOSE_S`; call it without the lock,
         as a close waits for the process to end. A chat that is no longer that watch's, or in
         which a turn runs again (someone sent there after the end), stays open, unless the
-        deadline ended it, whose turn the close interrupts. A failed close leaves the chat
+        deadline or Stop ended it, whose turn the close interrupts. A failed close leaves the chat
         open."""
         closing, self._closing = self._closing, []
         for watch in closing:
             session_id = watch.mission.session_id
             if self._host.get(session_id) is not watch.session:
                 continue
-            if watch.session.busy and watch.ending != _DEADLINE:
+            if watch.session.busy and watch.ending not in (_DEADLINE, _OWNER):
                 continue
             try:
                 await asyncio.wait_for(self._host.close(session_id), CLOSE_S)
@@ -1317,8 +1460,11 @@ class MissionService:
         saved = action_registry.is_saved_name(item.candidate)
         if scope == SCRATCH_WORKSPACE_ID:
             raise MissionError("no_folder")
+        stop_alls = self._stop_alls
         async with self._lock:
             settings = await run_sync(self._read_settings)
+            if self._stop_alls != stop_alls:
+                raise MissionError("busy")
             rules = _rules(settings.never_send, settings.never_send_invalid)
             # An unusable list holds every note back, as a Never send folder "/" would.
             held = ((),) if rules is None else rules.folders
@@ -1347,6 +1493,13 @@ class MissionService:
                 limit,
                 spec.family,
             )
+            if (
+                refusal is None
+                and not by_owner
+                and deadline is not None
+                and await run_sync(self._answered_undated, scope, item, deadline)
+            ):
+                refusal = "tried"
             if refusal is not None:
                 raise MissionError(refusal)
             # A plan's goal points at "Evidence: none" without a note, so it fails closed; so does
@@ -1379,7 +1532,7 @@ class MissionService:
             # resolves the folder from it, and a refused root leaves nothing to clean up.
             if folder is not None and not await self._rooted(mission.session_id, folder):
                 raise MissionError("no_folder")
-            recorder = _Recorder()
+            recorder = _Recorder(live=lambda: session.live)
             try:
                 if spec.plan_only:
                     state = self._host.app_state
@@ -1399,7 +1552,10 @@ class MissionService:
             try:
                 await run_sync(self._insert, mission, state_hash, sealed, now)
             except BaseException:
+                # No row names this chat, so nothing could list, watch or stop it. It has had no
+                # message and so no process: its close waits for nothing.
                 unsubscribe()
+                await self._host.close(mission.session_id)
                 raise
         try:
             sent = bool(await session.send(text))
@@ -1444,6 +1600,23 @@ class MissionService:
         reports, self._reports = self._reports, []
         return reports
 
+    def next_deadline(self) -> datetime | None:
+        """The earliest deadline that would end a watched mission (`_ending`)."""
+        return min(
+            (
+                watch.deadline
+                for watch in self._watched.values()
+                if watch.ending is None and not (watch.recorder.waiting or watch.recorder.engaged)
+            ),
+            default=None,
+        )
+
+    def slept(self, gap: timedelta) -> None:
+        """The computer slept for `gap`: each watched mission's deadline moves by it, so a chat
+        keeps its minutes awake. Call it on the event loop, before the next `poll`."""
+        for watch in self._watched.values():
+            watch.deadline += gap
+
     async def _settle_watched(self, now: datetime) -> None:
         async with self._lock:
             for watch in list(self._watched.values()):
@@ -1475,14 +1648,17 @@ class MissionService:
             return stopped
 
     async def stop_all(self) -> list[MissionRecord]:
-        """Stop every open mission as `stop` does; answer them as stored after, oldest first."""
+        """Stop every open mission as `stop` does; answer them as stored after, oldest first. A
+        start that is still reading its settings starts nothing (`busy`)."""
+        self._stop_alls += 1
         async with self._lock:
             return await self._stop(await run_sync(self.running))
 
     async def _stop(self, missions: Sequence[MissionRecord]) -> list[MissionRecord]:
         """Interrupt each mission's running turn and mark it stopped ("owner"); a watched one
         whose turn already ended or whose chat is gone keeps that ending instead. The chats it
-        stops stay open; one whose turn had already ended quietly closes at the next `poll`."""
+        stops stay open; one whose turn had already ended quietly, or that left an agent or a
+        command running in the background, closes at the next `poll`."""
         now = self._wall()
         loose: list[str] = []  # open rows nobody watches yet: their briefs are on their way
         for mission in missions:
@@ -1509,8 +1685,15 @@ class MissionService:
 
     async def reconcile(self) -> int:
         """At startup, before any start: make every mission an earlier launch left starting or
-        running unknown ("app_closed"); `poll` answers each once. Answer how many."""
+        running unknown ("app_closed"); `poll` answers each once, after those that ended before
+        with a report the user has not closed (`_unclosed`). Answer how many it ended."""
         async with self._lock:
-            ended = await run_sync(self._finish, None, ("unknown", "app_closed"), self._wall())
+            now = self._wall()
+            ended = await run_sync(self._finish, None, ("unknown", "app_closed"), now)
             self._reports.extend(await run_sync(self._without_quiet, ended))
+            # Read after the missions ended, so that a failure here leaves none of them open,
+            # which would hold every start VIKI makes on its own (`busy`).
+            new = {mission.mission_id for mission in ended}
+            earlier = await run_sync(self._unclosed, now)
+            self._reports[:0] = [one for one in earlier if one.mission_id not in new]
         return len(ended)

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket, GENERATION } from "../accept/m3b/fakes";
 import { DurableApiError } from "../clients/conversations/durableApi";
-import type { BotRow, BotsApi } from "../clients/messaging/botsApi";
+import { type BotRow, type BotsApi, BotsApiError } from "../clients/messaging/botsApi";
 import { type SavedBotThread, savedBotThread } from "../clients/messaging/botThreadGroups";
 import { blankProfileDocument, type ProfileApi } from "../clients/profiles/profileApi";
 import type {
@@ -16,6 +16,7 @@ import {
   boundCard,
   createBotThreadStore,
   displayThreadTurn,
+  hasUnsent,
   isSteerWaiting,
   mergeCliTurns,
   REPAIR_INTRO,
@@ -308,14 +309,14 @@ function restore(
     startTimeoutMs: 50,
   });
   cleanups.push(() => store.dispose());
-  // The thread a pane would have in front: the last row, which the store also auto-picks.
+  // The thread a pane would have in front: the last row.
   if (showLast) store.show(rows.at(-1)?.thread_id ?? null);
   store.setContext(id(90), true);
   return store;
 }
 
 /** Two saved threads, each with one message: `shown` is the thread of the original request (its
- * source text names its id), `picked` is the one the store auto-selects (the last row). */
+ * source text names its id), `picked` is the last row. */
 async function shownAndPicked() {
   const f = setup(() => "Review the result.");
   await f.store.send(f.threadId, "original request");
@@ -509,6 +510,15 @@ describe("shared Bot threads", () => {
     expect(f.store.getSnapshot().busy).toBe(false);
   });
 
+  it("keeps the line about files its box closed on until the next send", async () => {
+    const f = setup();
+    const line = () => f.store.getSnapshot().threads.find((row) => row.id === f.threadId)?.leftNote;
+    f.store.leftBehind(f.threadId, "a.png was not attached.");
+    expect(line()).toBe("a.png was not attached.");
+    await f.store.send(f.threadId, "Keep working");
+    expect(line()).toBeNull();
+  });
+
   it("creates and toggles up to 64 participants without preparing their chats", () => {
     const f = setup();
     const members = threadMembers(
@@ -546,23 +556,6 @@ describe("shared Bot threads", () => {
     expect(threadDisplayOrder(threads, "a").map((row) => row.id)).toEqual(["new", "old"]);
     expect(threadDisplayOrder(threads, null)).toEqual([]);
     expect(threads.map((row) => row.id)).toEqual(["old", "other", "new"]);
-  });
-
-  it("selects newest on context change and keeps a valid selection on reload", async () => {
-    const f = setup();
-    const newest = f.store.create(f.members) as string;
-    f.store.setContext(id(91), true);
-    f.store.setContext(id(90), true);
-    expect(f.store.getSnapshot().selectedId).toBe(newest);
-
-    const rows = savedRows(f, 3);
-    const store = restore(f, rows);
-    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    const middle = threadDisplayOrder(store.getSnapshot().threads, id(90))[1]?.id as string;
-    store.select(middle);
-    store.reload();
-    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    expect(store.getSnapshot().selectedId).toBe(middle);
   });
 
   it.each(["fresh", "restored", "archived main"])(
@@ -741,7 +734,7 @@ describe("shared Bot threads", () => {
       };
       return current;
     });
-    store.edit(f.threadId, "reload discards this unsent draft");
+    store.edit(f.threadId, "reload keeps this unsent draft");
     store.toggle(f.threadId, f.members[0] as ThreadMember);
     await vi.waitFor(() => expect(f.api.saveGroup).toHaveBeenCalledTimes(1), WAIT);
     store.reload();
@@ -749,7 +742,10 @@ describe("shared Bot threads", () => {
     expect(groups).toHaveBeenCalledTimes(1);
     ack.resolve();
     await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    expect(store.getSnapshot().threads[0]).toMatchObject({ revision: 2, draft: "" });
+    expect(store.getSnapshot().threads[0]).toMatchObject({
+      revision: 2,
+      draft: "reload keeps this unsent draft",
+    });
     expect(store.getSnapshot().threads[0]?.members[0]?.enabled).toBe(false);
     store.toggle(f.threadId, f.members[1] as ThreadMember);
     await vi.waitFor(() => expect(f.api.saveGroup).toHaveBeenCalledTimes(2), WAIT);
@@ -834,77 +830,115 @@ describe("shared Bot threads", () => {
   });
 
   it.each([
-    ["first", 0, 3, id(201)],
-    ["middle", 1, 3, id(200)],
-    ["last", 2, 3, id(201)],
-    ["only", 0, 1, null],
-  ] as const)(
-    "selects next then previous display row after deleting %s",
-    async (_name, index, count, expected) => {
-      const f = setup();
-      const store = restore(f, savedRows(f, count));
-      await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-      const ordered = threadDisplayOrder(store.getSnapshot().threads, id(90));
-      const target = ordered[index]?.id as string;
-      if (index !== 0) store.select(target);
-      const emissions = vi.fn();
-      store.subscribe(emissions);
-      expect(await store.remove(target)).toBe(true);
-      expect(store.getSnapshot().selectedId).toBe(expected);
-      expect(store.getSnapshot().threads.some((row) => row.id === target)).toBe(false);
-      expect(emissions).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it("keeps selection when deleting an unselected row", async () => {
+    ["first", 0, 3],
+    ["middle", 1, 3],
+    ["last", 2, 3],
+    ["only", 0, 1],
+  ] as const)("removes the %s row alone and tells the window once", async (_name, index, count) => {
     const f = setup();
-    const store = restore(f, savedRows(f, 3));
+    const store = restore(f, savedRows(f, count));
     await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
     const ordered = threadDisplayOrder(store.getSnapshot().threads, id(90));
-    store.select(ordered[0]?.id as string);
-    const selected = store.getSnapshot().selectedId;
-    expect(await store.remove(ordered[1]?.id as string)).toBe(true);
-    expect(store.getSnapshot().selectedId).toBe(selected);
+    const target = ordered[index]?.id as string;
+    const emissions = vi.fn();
+    store.subscribe(emissions);
+    expect(await store.remove(target)).toBe(true);
+    expect(threadDisplayOrder(store.getSnapshot().threads, id(90)).map((row) => row.id)).toEqual(
+      ordered.map((row) => row.id).filter((row) => row !== target),
+    );
+    expect(emissions).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the selected neighbor when reload races a selected deletion", async () => {
-    const f = setup();
-    let rows = savedRows(f, 3);
-    const groups = vi.fn(async () => ({ threads: structuredClone(rows) }));
-    const store = restore(f, rows, groups);
-    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    const ordered = threadDisplayOrder(store.getSnapshot().threads, id(90));
-    const target = ordered[1]?.id as string;
-    const neighbor = ordered[2]?.id as string;
-    store.select(target);
-    const deleted = deferred<void>();
-    f.api.removeGroup = vi.fn(async () => {
-      await deleted.promise;
-      rows = rows.filter((row) => row.thread_id !== target);
-    });
-    const removing = store.remove(target);
-    await vi.waitFor(() => expect(f.api.removeGroup).toHaveBeenCalledTimes(1), WAIT);
-    store.reload();
-    deleted.resolve();
-    expect(await removing).toBe(true);
-    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    expect(store.getSnapshot().selectedId).toBe(neighbor);
-    expect(groups).toHaveBeenCalledTimes(2);
-  });
-
-  it("returns false and keeps selection when deletion fails", async () => {
+  it("returns false and keeps the thread when deletion fails", async () => {
     const f = setup();
     const store = restore(f, savedRows(f, 2));
     await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    const selected = store.getSnapshot().selectedId as string;
     f.api.removeGroup = vi.fn(async () => {
       throw new Error("delete failed");
     });
-    expect(await store.remove(selected)).toBe(false);
-    expect(store.getSnapshot()).toMatchObject({ selectedId: selected });
-    expect(store.getSnapshot().threads.find((row) => row.id === selected)?.note).toBe(
+    expect(await store.remove(id(200))).toBe(false);
+    expect(store.getSnapshot().threads.find((row) => row.id === id(200))?.note).toBe(
       "bots.thread.saveError",
     );
+  });
+
+  it("removes the thread on a second try after the first answer was lost", async () => {
+    const f = setup();
+    const store = restore(f, savedRows(f, 2));
+    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    // The server answers a removal of a thread that is already gone as done.
+    f.api.removeGroup = vi
+      .fn()
+      .mockRejectedValueOnce(new BotsApiError(408, "intake_timeout"))
+      .mockResolvedValueOnce(undefined);
+    expect(await store.remove(id(200))).toBe(false);
+    expect(await store.remove(id(200))).toBe(true);
+    expect(store.getSnapshot().threads.map((row) => row.id)).toEqual([id(201)]);
+  });
+
+  it("drops a new thread the server refuses for the limit, and names it", async () => {
+    const f = setup();
+    const store = restore(f, savedRows(f, 1));
+    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    f.api.saveGroup = vi.fn().mockRejectedValue(new BotsApiError(429, "capacity"));
+    const refused = store.create(f.members) as string;
+    await vi.waitFor(() => expect(store.getSnapshot().refused).toBe(refused), WAIT);
+    expect(store.getSnapshot().threads.map((row) => row.id)).toEqual([id(200)]);
+    // A thread the server already holds is not over the limit: any refusal there pauses it.
+    store.toggle(id(200), f.members[0] as ThreadMember);
+    await vi.waitFor(
+      () => expect(store.getSnapshot().threads[0]?.note).toBe("bots.thread.saveError"),
+      WAIT,
+    );
+    expect(store.getSnapshot().threads).toHaveLength(1);
+  });
+
+  it("keeps unsent text and files over a reload after a refused save, for threads that still exist", async () => {
+    const f = setup();
+    let rows = savedRows(f, 3);
+    const store = restore(f, rows, async () => ({ threads: structuredClone(rows) }));
+    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    store.edit(id(200), "typed here");
+    store.attach(id(201), [attachment(1)]);
+    store.edit(id(202), "its thread is removed elsewhere");
+    f.api.saveGroup = vi.fn().mockRejectedValue(new BotsApiError(409, "conflict"));
+    await store.send(id(200), "typed here");
+    expect(store.getSnapshot().threads[0]).toMatchObject({
+      note: "bots.thread.saveError",
+      draft: "typed here",
+    });
+    rows = rows.slice(0, 2);
+    store.reload();
+    await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
+    expect(store.getSnapshot().threads).toMatchObject([
+      { id: id(200), note: "bots.thread.restored", draft: "typed here" },
+      { id: id(201), draft: "", attachments: [attachment(1)] },
+    ]);
+  });
+
+  it("counts a vault's unreadable threads, and shows none for another vault", async () => {
+    const f = setup();
+    const rows = savedRows(f, 1);
+    const store = restore(f, rows, async (workspaceId) =>
+      workspaceId === id(90) ? { threads: rows, unreadable: 2 } : { threads: [] },
+    );
+    await vi.waitFor(() => expect(store.getSnapshot().loadedFor).toBe(id(90)), WAIT);
+    expect(store.getSnapshot()).toMatchObject({ unreadable: 2, error: null });
+    expect(store.getSnapshot().threads).toHaveLength(1);
+    store.setContext(id(91), true);
+    await vi.waitFor(() => expect(store.getSnapshot().loadedFor).toBe(id(91)), WAIT);
+    expect(store.getSnapshot().unreadable).toBe(0);
+    store.setContext(id(90), true);
+    expect(store.getSnapshot().unreadable).toBe(2);
+  });
+
+  it.each([
+    ["text", { draft: "a" }, true],
+    ["files", { draft: "", attachments: [attachment(1)] }, true],
+    ["blanks alone", { draft: " \n", attachments: [] }, false],
+  ] as const)("reads %s in the box as unsent: %o %s", (_name, box, expected) => {
+    const thread = setup().store.getSnapshot().threads[0] as TeamThread;
+    expect(hasUnsent({ ...thread, ...box })).toBe(expected);
   });
 
   it("show hydrates without the page", async () => {
@@ -925,14 +959,13 @@ describe("shared Bot threads", () => {
     expect(getSubmission).toHaveBeenCalledTimes(1);
   });
 
-  it("auto-pick does not hydrate", async () => {
+  it("hydrates the shown thread alone", async () => {
     const { f, shown, picked } = await shownAndPicked();
     const getSubmission = vi.spyOn(f.durable, "getSubmission");
     const store = restore(f, [shown, picked], undefined, false);
-    // Shown before the load ends: it hydrates once its thread arrives, the auto-pick never does.
+    // Shown before the load ends: it hydrates once its thread arrives, the other never does.
     store.show(shown.thread_id);
     await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    expect(store.getSnapshot().selectedId).toBe(picked.thread_id);
     await vi.waitFor(
       () =>
         expect(
@@ -940,7 +973,6 @@ describe("shared Bot threads", () => {
         ).toBe("ready"),
       WAIT,
     );
-    store.select(picked.thread_id);
     expect(getSubmission).toHaveBeenCalledTimes(1);
     expect(
       store.getSnapshot().threads.find((row) => row.id === picked.thread_id)?.sourceStatus,
@@ -1094,7 +1126,7 @@ describe("shared Bot threads", () => {
     store.invalidate(id(90));
     await vi.waitFor(() => expect(groups).toHaveBeenCalledTimes(2), WAIT);
     await vi.waitFor(() => expect(store.getSnapshot().loading).toBe(false), WAIT);
-    expect(store.getSnapshot()).toMatchObject({ threads: [], selectedId: null, error: null });
+    expect(store.getSnapshot()).toMatchObject({ threads: [], error: null });
   });
 
   it.each(["unselected draft", "attachments only"])(
@@ -1518,9 +1550,10 @@ describe("shared Bot threads", () => {
       f.store.stop();
       return result;
     });
-    await f.store.send(f.threadId, "unsent request");
+    await f.store.send(f.threadId, "unsent request", undefined, [], "@Chief unsent request");
     expect(f.send).not.toHaveBeenCalled();
-    expect(f.store.getSnapshot().threads[0]?.draft).toBe("unsent request");
+    // As typed, so the address still names the Bot.
+    expect(f.store.getSnapshot().threads[0]?.draft).toBe("@Chief unsent request");
     expect(
       Object.values(f.editors.getSnapshot().editors).every((row) => row.pendingCommand === null),
     ).toBe(true);
@@ -2158,7 +2191,6 @@ describe("shared Bot threads", () => {
     expect(restored.getSnapshot()).toMatchObject({
       loading: false,
       error: null,
-      selectedId: current.thread_id,
     });
     expect(restored.getSnapshot().threads[0]?.title).toBe("newest");
     expect(restored.create(f.members)).not.toBeNull();
@@ -2801,6 +2833,32 @@ describe("shared Bot threads", () => {
       // The handoff's own (empty) artifact list wins; the request is read only with no handoff.
       expect(boundCard(handoff([]), "kanban/other.md")).toBeNull();
     });
+    it("reads a card's name as it is written in a sentence", () => {
+      for (const [request, ref] of [
+        ["Finish kanban/My long card.md.", "kanban/My long card.md"],
+        ["kanban/card.mdを終わらせて", "kanban/card.md"],
+        ["「kanban/長い 名前.md」をお願い", "kanban/長い 名前.md"],
+        ["Read `90-archive/kanban/old.md` and kanban/ first", null],
+        ["Finish kanban/card.mdx", null],
+      ] as const)
+        expect(boundCard(null, request)).toBe(ref);
+    });
+    it("takes the card a new request names over the one the last request ended with", () => {
+      const last = handoff(["kanban/first.md"]);
+      expect(boundCard(last, "Now do kanban/second.md", true)).toBe("kanban/second.md");
+      expect(boundCard(last, "kanban/a.md and kanban/b.md", true)).toBeNull();
+      expect(boundCard(last, "Go on", true)).toBe("kanban/first.md");
+      expect(boundCard(last, "Now do kanban/second.md")).toBe("kanban/first.md");
+      for (const request of [
+        "Go on with kanban/first and update notes.md",
+        "See kanban/first, then README.md",
+        "kanban/firstを続けて、notes.mdも更新して",
+      ])
+        expect(boundCard(last, request, true)).toBe("kanban/first.md");
+      expect(boundCard(last, "Now kanban/first-aid.md", true)).toBe("kanban/first-aid.md");
+      const plan = handoff(["kanban/予定.md"]);
+      expect(boundCard(plan, "次は kanban/予定表.md", true)).toBe("kanban/予定表.md");
+    });
   });
 
   it("binds the named card to the member's session once its submit is accepted", async () => {
@@ -2819,7 +2877,7 @@ describe("shared Bot threads", () => {
     });
   });
 
-  it("an uncertain submit binds no card (R1-PG)", async () => {
+  it("an uncertain submit binds no card", async () => {
     const f = setup();
     const cardRun = vi.fn(async () => ({ run_id: id(500), replayed: false }));
     f.api.cardRun = cardRun;
@@ -2853,18 +2911,15 @@ describe("shared Bot threads", () => {
     });
   });
 
-  it("keeps drafts and prior messages when selection changes and limits new threads", async () => {
+  it("keeps drafts when another thread is made or the vault changes, and limits new threads", async () => {
     const { store, threadId, members } = setup();
     store.edit(threadId, "Keep this draft");
-    const other = store.create(members) as string;
-    store.select(threadId);
-    expect(store.getSnapshot().selectedId).toBe(threadId);
+    store.create(members);
     expect(store.getSnapshot().threads[0]?.draft).toBe("Keep this draft");
     store.setContext(id(91), true);
-    store.select(threadId);
     expect(store.create([])).toBeNull();
     store.setContext(id(90), true);
-    store.select(other);
+    expect(store.getSnapshot().threads[0]?.draft).toBe("Keep this draft");
     for (let n = 2; n < 20; n++) expect(store.create(members)).not.toBeNull();
     expect(store.create(members)).toBeNull();
     expect(store.getSnapshot().threads).toHaveLength(20);
@@ -3511,6 +3566,53 @@ describe("shared Bot threads", () => {
       draft: "one more",
       note: "bots.thread.steerRefused",
     });
+    answer(f.app, held.sessionId, asks("Done."));
+    await sending;
+  });
+
+  it("keeps a refused steer above what was typed since, until the next steer is taken", async () => {
+    const f = setup((n) => (n === 1 ? asks("Ask the user.") : ""));
+    const held = holdFirst(f);
+    const accepting = f.send.getMockImplementation() as NonNullable<
+      ReturnType<typeof f.send.getMockImplementation>
+    >;
+    refuseSteers(f, held);
+    const sending = f.store.send(f.threadId, "request");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    f.store.edit(f.threadId, "first thought");
+    const steering = f.store.steer(f.threadId, "first thought");
+    f.store.edit(f.threadId, "next thought");
+    expect(await steering).toBe(false);
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      draft: "first thought\n\nnext thought",
+      note: "bots.thread.steerRefused",
+    });
+    f.send.mockImplementation(accepting);
+    expect(await f.store.steer(f.threadId, "both")).toBe(true);
+    expect(f.store.getSnapshot().threads[0]?.note).toBeNull();
+    answer(f.app, held.sessionId, asks("Done."));
+    f.store.stop();
+    await sending;
+  });
+
+  it("does not offer a steer again when nobody knows whether the Bot has it", async () => {
+    const f = setup((n) => (n === 1 ? asks("Ask the user.") : ""));
+    const held = holdFirst(f);
+    const holding = f.send.getMockImplementation();
+    f.send.mockImplementation(async (input) => {
+      if (held.t1 && input.session_id === held.sessionId) throw new TypeError("network");
+      return holding?.(input) as ReturnType<typeof f.send>;
+    });
+    vi.spyOn(f.durable, "getCommand").mockRejectedValue(new TypeError("network"));
+    const sending = f.store.send(f.threadId, "request");
+    await vi.waitFor(() => expect(f.store.steerable(f.threadId)).toBe(true), WAIT);
+    f.store.edit(f.threadId, "did it land?");
+    expect(await f.store.steer(f.threadId, "did it land?")).toBe(false);
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({
+      draft: "",
+      note: "bots.thread.steerUnsure",
+    });
+    f.store.stop();
     answer(f.app, held.sessionId, asks("Done."));
     await sending;
   });

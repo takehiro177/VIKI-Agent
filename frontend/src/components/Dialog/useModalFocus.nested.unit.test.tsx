@@ -5,7 +5,6 @@ import type {
   QuestionProposalView,
   TrialRate,
 } from "../../clients/decisionLoop/types";
-import { BotMemoryDialog } from "../Bots/BotMemoryDialog";
 import { DecisionInbox } from "../Decisions/DecisionInbox";
 import { QuestionProposalInspector } from "../Decisions/QuestionProposalInspector";
 
@@ -128,51 +127,3 @@ test.each(["on its own", "in Approvals", "opened with Approvals"])(
     expect(document.activeElement).toBe(opener);
   },
 );
-
-test("the discard prompt inside Bot memory takes focus and returns it to the edit", async () => {
-  const bot = { bot_id: "22222222-2222-4222-8222-222222222222", name: "Mori" };
-  const ref = `bot-memory/${bot.bot_id}/MEMORY.md`;
-  const note = {
-    ref,
-    title: "MEMORY.md",
-    text: "Tea",
-    source: "Tea",
-    byte_size: 3,
-    sha256: "a".repeat(64),
-    frontmatter_error: null,
-  };
-  const onClose = vi.fn();
-  render(
-    <BotMemoryDialog
-      api={{
-        entries: async () => ({
-          entries: [{ ref }],
-          partial: false,
-          partial_reasons: [],
-          omitted: 0,
-        }),
-        note: async () => ({ note }),
-      }}
-      workspaceId="11111111-1111-4111-8111-111111111111"
-      bot={bot}
-      onClose={onClose}
-      onOpenUrl={vi.fn()}
-      onDraftReplacement={vi.fn()}
-    />,
-  );
-  await screen.findByText("Tea");
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  const editor = screen.getByRole("textbox");
-  editor.focus();
-  fireEvent.change(editor, { target: { value: "Coffee" } });
-  fireEvent.keyDown(editor, { key: "Escape" });
-  await act(async () => {});
-  const prompt = screen.getByRole("alertdialog", { name: "Discard this edit?" });
-  expect(prompt.closest("[inert]")).toBeNull();
-  expect(editor.closest("[inert]")).not.toBeNull();
-  expect(document.activeElement).toBe(within(prompt).getByRole("button", { name: "Cancel" }));
-  fireEvent.keyDown(prompt, { key: "Escape" });
-  expect(onClose).not.toHaveBeenCalled();
-  expect(editor.closest("[inert]")).toBeNull();
-  expect(document.activeElement).toBe(editor);
-});

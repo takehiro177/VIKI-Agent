@@ -123,7 +123,7 @@ export function MessagingConfigForm({
   const fields = MESSAGING_FIELDS[provider];
   const saved = config?.source === "saved";
   const unreadable = config?.source === "unreadable";
-  const removable = config !== null && (saved || unreadable);
+  const removable = saved || unreadable;
 
   // The server refuses a Mattermost save that changes Server URL while leaving Bot token empty:
   // an old token would otherwise travel to a new server silently. Compared as trimmed
@@ -211,6 +211,8 @@ export function MessagingConfigForm({
                   id={fieldId}
                   type={secret ? "password" : "text"}
                   value={values[field] ?? ""}
+                  // The form is refilled when a save lands, so text typed meanwhile would be lost.
+                  disabled={busy}
                   aria-describedby={hintId}
                   {...(secret ? { autoComplete: "new-password", spellCheck: false } : {})}
                   {...(placeholder !== undefined ? { placeholder } : {})}

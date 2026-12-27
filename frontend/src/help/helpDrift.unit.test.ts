@@ -95,8 +95,9 @@ test("every TOUR_REGIONS value appears in source as data-region attribute", () =
   const missing: string[] = [];
 
   for (const region of TOUR_REGIONS) {
-    const pattern = `data-region="${region}"`;
-    if (!source.includes(pattern)) {
+    // A region that is there only with its content is spread in as an object.
+    const patterns = [`data-region="${region}"`, `"data-region": "${region}"`];
+    if (!patterns.some((pattern) => source.includes(pattern))) {
       missing.push(region);
     }
   }

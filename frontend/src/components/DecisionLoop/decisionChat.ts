@@ -1,7 +1,13 @@
 /** The launcher answers from local settings and, for suggestion questions, a fresh view.
  * Free text never becomes a command, a provider prompt, a settings key or a preference value. */
 import { createRef, useState } from "react";
-import type { DecisionCandidate, ItemView, LauncherView } from "../../clients/decisionLoop/types";
+import {
+  type DecisionCandidate,
+  type ItemAction,
+  type ItemView,
+  isActionName,
+  type LauncherView,
+} from "../../clients/decisionLoop/types";
 import { t } from "../../i18n/t";
 import { emptyView, type SessionView } from "../../state/view";
 import { WATCH_ITEMS, watching } from "./rows/ReachRows";
@@ -28,12 +34,12 @@ interface Exchange extends DecisionAnswer {
 const TOPICS: Readonly<Record<string, { words: RegExp; candidates: DecisionCandidate[] }>> = {
   "decision.watch.tasks": {
     words: /\b(tasks?|due|overdue|deadlines?)\b/,
-    candidates: ["tasks_due", "overdue_tasks", "tasks_ticked"],
+    candidates: ["tasks_due", "overdue_tasks", "tasks_ticked", "stalled_project"],
   },
   "decision.watch.inbox": { words: /\b(inbox|captures?)\b/, candidates: ["inbox", "inbox_triage"] },
   "decision.watch.vault_changes": {
     words: /\b(vault changes?|uncommitted)\b/,
-    candidates: ["uncommitted", "note_link", "note_superseded"],
+    candidates: ["uncommitted", "note_link", "note_superseded", "code_look"],
   },
   "decision.watch.kanban": {
     words: /\b(kanban|cards?)\b/,
@@ -67,11 +73,14 @@ const TOPICS: Readonly<Record<string, { words: RegExp; candidates: DecisionCandi
       "send_uncertain",
       "mcp_context",
       "context_handoff",
+      "source_note",
+      "long_task_look",
+      "correction_look",
     ],
   },
   "decision.watch.routines": { words: /\b(routines?)\b/, candidates: ["routine"] },
   "decision.watch.messaging": { words: /\b(messaging|bridges?)\b/, candidates: ["bridge_stopped"] },
-  "decision.watch.pulls": { words: /\b(prs?|pull requests?)\b/, candidates: [] },
+  "decision.watch.pulls": { words: /\b(prs?|pull requests?)\b/, candidates: ["commit_checks"] },
   "decision.watch.improve": {
     words: /\b(self[- ]improvement|skills?)\b/,
     candidates: ["skill_offer", "skill_suggest", "learn_source", "retro_due", "question_tune"],
@@ -91,6 +100,21 @@ const CADENCE = [
     label: "every 15 minutes",
   },
 ] as const;
+
+/** The topic an action's card belongs to, told by what its button opens: the card's own type is
+ * the action's name, and a saved action's name says nothing about its topic. */
+function openedTopic(action: ItemAction): string | null {
+  if (action.session_id) return "decision.watch.chats";
+  if (action.type === "open_note")
+    return action.ref?.startsWith("kanban/") ? "decision.watch.kanban" : "decision.watch.tasks";
+  return action.type === "open_code" ? "decision.watch.pulls" : null;
+}
+
+function belongsTo(item: ItemView, key: string): boolean {
+  return isActionName(item.candidate)
+    ? item.actions.some((action) => openedTopic(action) === key)
+    : TOPICS[key]?.candidates.includes(item.candidate) === true;
+}
 
 function explain(item: ItemView): DecisionAnswer {
   const sources = item.evidence
@@ -164,10 +188,11 @@ export function answerDecision(
     const option =
       cadence.length === 1 && !negative && !questionOnly && !topics.length ? cadence[0] : undefined;
     const change = option && option.value !== current.value;
+    const paused = view && view.state !== "on" ? ` Proactive VIKI is ${view.state}.` : "";
     return {
       text: change
-        ? `Check all watched topics ${option.label} instead of ${current.label}? ${t("decision_page.watch.cadence_hint")}`
-        : `VIKI checks all watched topics ${current.label}. ${t("decision_page.watch.cadence_hint")}`,
+        ? `Check all watched topics ${option.label} instead of ${current.label}? ${t("decision_page.watch.cadence_hint")}${paused}`
+        : `VIKI checks all watched topics ${current.label}. ${t("decision_page.watch.cadence_hint")}${paused}`,
       link: "watch",
       ...(change
         ? { proposal: { key, value: option.value, before: values[key] } }
@@ -213,13 +238,14 @@ export function answerDecision(
     const key = "decision.nudges_per_hour";
     const raw = values[key];
     const current = raw === 0 || raw === 1 ? raw : 2;
+    const atMost = /\bmore than\b/.test(query); // "no more than 1" names the limit, not "none"
     const value =
       topics.length > 0 ||
       reverse ||
       questionOnly ||
       /\b(day|daily|minutes?|weekly|week)\b/.test(query)
         ? current
-        : negative || /\b(no|zero|0)\b/.test(query)
+        : /\b(zero|0)\b/.test(query) || (!atMost && (negative || /\bno\b/.test(query)))
           ? 0
           : /\b(one|1|once)\b/.test(query)
             ? 1
@@ -227,7 +253,7 @@ export function answerDecision(
               ? 2
               : /\b(less|fewer)\b/.test(query)
                 ? Math.max(0, current - 1)
-                : /\b(more)\b/.test(query)
+                : /\bmore\b/.test(query) && !atMost
                   ? Math.min(2, current + 1)
                   : current;
     return {
@@ -238,12 +264,15 @@ export function answerDecision(
             current +
             " to " +
             value +
-            "? Alerts stay as set.",
+            `? ${t("decision_page.reach.nudges_hint")}`,
       link: "reach",
       ...(current !== value ? { proposal: { key, value, before: raw } } : {}),
     };
   }
-  if (watch || /\b(watching|topics?|proactive|tracking)\b/.test(query)) {
+  if (
+    (watch && !/\balerts\b/.test(query)) ||
+    /\b(watching|topics?|proactive|tracking)\b/.test(query)
+  ) {
     const watched = WATCH_ITEMS.filter((item) => watching(item, values)).map((item) => item.label);
     return {
       text:
@@ -301,9 +330,8 @@ export function answerDecision(
     const next = view.items[prior + (/\b(next|else|another)\b/.test(query) ? 1 : 0)];
     return next ? explain(next) : { text: "That was the last open suggestion." };
   }
-  const match = topic && TOPICS[topic.key];
-  const item = match
-    ? view.items.find((entry) => match.candidates.includes(entry.candidate))
+  const item = topic
+    ? view.items.find((entry) => belongsTo(entry, topic.key))
     : /\b(suggest\w*|what needs|what should|why|attention|priorit\w*|next|recommend\w*|important|urgent|help me decide)\b/.test(
           query,
         )

@@ -1,29 +1,34 @@
 """Read-only data for the right rail and the status bar: the agents roster with their real last
-runs, the planned routines, the vault counts and the git chip. Nothing here writes, holds a
-file open, or reads outside the vault and the transcript project folder. Every function blocks:
+runs, three fixed routine rows, the vault counts and the git chip. Nothing here writes, holds a
+file open, or reads outside the vault and its transcript project folders. Every function blocks:
 the server calls them in a thread.
 
 Rules (tests/acceptance/test_rails_accept.py pins them):
-- agents(vault, last_runs): one AgentInfo per `<vault>/.claude/agents/*.md`, sorted by name.
+- agents(vault, last_runs): one AgentInfo per `.md` file at any depth under
+  `<vault>/.claude/agents/`, as Claude Code finds them, sorted by name.
   The frontmatter is the block between a first line `---` and the next `---` line, read as
   plain `key: value` lines (no YAML library; a value's surrounding quotes are dropped, and a
   bare YAML block-scalar indicator — `>`, `>-`, `|`, `|-`, ... — alone on the value's own line
   counts as an empty value, so its indented body folds in the same way as any wrapped plain
   value): `name` (the file stem when absent), `description` (one line: newlines collapsed to
-  single spaces, stripped), `tools` (a plain comma-separated value, or an indented YAML `- item`
-  sequence collected into that same comma-separated form, split and stripped, [] when absent),
+  single spaces, stripped), `tools` (a comma-separated value, a `[a, b]` list, or a YAML `- item`
+  sequence, split, stripped and unquoted; [] when absent, or one "all but ..." entry naming the
+  `disallowedTools` when only those are given),
   `model` ("" when absent). A file without frontmatter is skipped. `last_run` comes from
   `last_runs` by name ("" when the agent never ran). An agent file that is a link (a symbolic
-  link, a junction or another name-surrogate reparse point) is skipped, as is one replaced
+  link, a junction or another name-surrogate reparse point) is skipped, as are a linked folder and
+  a file replaced
   between that check and its read, and only the first 256 KiB of each file is read. When
   `.claude` or `.claude/agents` is a symbolic link or a junction, the list is []. The listing
   stops at 1,000 entries or 2 s and keeps the agents read so far.
-- last_runs(project_dir): {agentType: ISO 8601 UTC, second precision, "Z" suffix} of the newest
-  file per agentType over every `<project_dir>/*/subagents/**/*.meta.json` whose JSON object
+- last_runs(*project_dirs), one folder per Claude account home: {agentType: ISO 8601 UTC, second
+  precision, "Z" suffix} of the newest file per agentType over every
+  `<folder>/*/subagents/**/*.meta.json` whose JSON object
   has a string `agentType`; unreadable or malformed files are skipped; a missing folder gives {}.
   A meta file is read again only when its size or modification time changed. The walk stops at
   50,000 entries or 2 s and keeps the newest stamps found so far.
-- routines(): the three planned rows, in this order, all planned=True until a schedule exists:
+- routines(): three fixed rows, in this order, all planned=True. Like `gates`, the window shows
+  none of them and they stay for the wire shape; the real routines are in `automation.routines`:
   ("07:30", "/daily · morning brief"), ("22:00", "curator · nightly"),
   ("Sun 18:00", "/weekly + /retro").
 - counts(vault): files (not directories; any path part starting with "." excluded) anywhere under
@@ -34,7 +39,7 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   itself one counts 0. A cloud placeholder folder is a real folder and is walked. A folder that
   cannot be listed is skipped. The walks run in the server's shared thread pool and a thread
   cannot be cancelled, so each one is bounded whatever the folder holds: counts stops at
-  200,000 entries or 3 s over its three folders and then raises, which read() reports as
+  200,000 entries or 3 s over its three folders and then raises, which rails_read() reports as
   counts_state "error" (no partial numbers). A bound that is hit is logged once per launch.
 - git_chip(vault): through winproc.git, independently read the current branch, short HEAD,
   HEAD commit date, and status. Only a successful status read gives a dirty count, including
@@ -59,8 +64,8 @@ Rules (tests/acceptance/test_rails_accept.py pins them):
   git_chip(vault) is its first item. While `<vault>/.git/HEAD` (a plain file in a real `.git`
   folder) keeps its text the branch answer is reused, and while the short HEAD stays the same
   the commit time is reused; a failed lookup is never kept.
-- read(vault, project_dir): a Rails from the four parts, each computed on its own; a part that
-  raises is logged at WARNING (the exception type, never a path) and replaced by its empty
+- rails_read(vault, *project_dirs): a Rails from the four parts, each computed on its own; a part
+  that raises is logged at WARNING (the exception type, never a path) and replaced by its empty
   value ([], routines(), VaultCounts(0, 0, 0), the empty chip), so one bad file never blanks
   the whole rail. `gates` is always [] — retired, but kept on the wire for the frontend's Rails
   type and fakes.
@@ -289,7 +294,7 @@ def _parse_frontmatter(text: str) -> dict[str, str] | None:
     """The block between a first line `---` and the next `---` line, as plain `key: value`
     lines: an indented continuation line is space-joined onto the previous key — except that a
     YAML block-scalar indicator (`>`, `|`, ...) alone on the key's line first resets the value to
-    "", so its folded body joins in exactly the same way, and an indented `- item` continuation
+    "", so its folded body joins in exactly the same way, and an `- item` line, indented or not,
     under an empty value is instead collected into the same comma-separated form a plain
     `tools: a, b` line would produce. A value's surrounding quotes are dropped. None when the
     opening or closing marker is missing (no frontmatter); {} for a present-but-empty block."""
@@ -303,9 +308,10 @@ def _parse_frontmatter(text: str) -> dict[str, str] | None:
     key: str | None = None
     sequence_keys: set[str] = set()
     for line in lines[1:end]:
-        if key is not None and line.startswith((" ", "\t")):
+        listed = key is not None and (key in sequence_keys or fields[key] == "")
+        if key is not None and (line.startswith((" ", "\t")) or (listed and line.startswith("- "))):
             item = line.strip()
-            if item.startswith("- ") and (key in sequence_keys or fields[key] == ""):
+            if item.startswith("- ") and listed:
                 sequence_keys.add(key)
                 piece = item[2:].strip()
                 fields[key] = piece if fields[key] == "" else f"{fields[key]}, {piece}"
@@ -324,6 +330,39 @@ def _parse_frontmatter(text: str) -> dict[str, str] | None:
     return {key: _strip_quotes(value) for key, value in fields.items()}
 
 
+def _tool_names(value: str) -> list[str]:
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    return [name for part in value.split(",") if (name := _strip_quotes(part.strip()))]
+
+
+def _agent_files(top: Path, budget: _Budget) -> Iterator[os.DirEntry[str]]:
+    """The `.md` entries of `top` and of the folders below it, links not followed. Raises OSError
+    when `top` cannot be listed; a folder below it that cannot is left out."""
+    folders: list[str] = []
+    listing = _scandir(top)
+    while True:
+        with listing:
+            for entry in listing:
+                budget.spend()
+                if Path(entry.path).suffix == ".md":
+                    yield entry
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False) and not _is_link_entry(entry):
+                        folders.append(entry.path)
+                except OSError:
+                    continue
+        while folders:
+            try:
+                listing = _scandir(folders.pop())
+                break
+            except OSError:
+                continue
+        else:
+            return
+
+
 def agents(vault: Path, last_runs: dict[str, str]) -> list[AgentInfo]:
     folder = vault / ".claude" / "agents"
     # A link or a junction there would lead the read out of the vault. A missing or plain-file
@@ -331,41 +370,36 @@ def agents(vault: Path, last_runs: dict[str, str]) -> list[AgentInfo]:
     if _is_link_path(folder.parent) or _is_link_path(folder):
         return []
     budget = _Budget(_AGENTS_ENTRIES, _AGENTS_SECONDS)
-    try:
-        listing = _scandir(folder)
-    except FileNotFoundError:
-        return []
     out: list[AgentInfo] = []
     try:
-        with listing:
-            for entry in listing:
-                budget.spend()
-                path = Path(entry.path)
-                if path.suffix != ".md":
+        for entry in _agent_files(folder, budget):
+            try:
+                # The listing's own entry data carries no file identity on Windows, so the
+                # check and the identity come from one lstat of the path.
+                checked = os.lstat(entry.path)
+                if _is_link_entry(entry) or not S_ISREG(checked.st_mode):
                     continue
-                try:
-                    # The listing's own entry data carries no file identity on Windows, so the
-                    # check and the identity come from one lstat of the path.
-                    checked = os.lstat(entry.path)
-                    if _is_link_entry(entry) or not S_ISREG(checked.st_mode):
-                        continue
-                except OSError:
-                    continue
-                text = _agent_text(entry.path, checked)
-                fields = _parse_frontmatter(text) if text is not None else None
-                if fields is None:
-                    continue
-                name = fields.get("name") or path.stem
-                tools = [t.strip() for t in fields.get("tools", "").split(",") if t.strip()]
-                out.append(
-                    AgentInfo(
-                        name=name,
-                        description=fields.get("description", ""),
-                        tools=tools,
-                        model=fields.get("model", ""),
-                        last_run=last_runs.get(name, ""),
-                    )
+            except OSError:
+                continue
+            text = _agent_text(entry.path, checked)
+            fields = _parse_frontmatter(text) if text is not None else None
+            if fields is None:
+                continue
+            name = fields.get("name") or Path(entry.path).stem
+            tools = _tool_names(fields.get("tools", ""))
+            if not tools and (barred := _tool_names(fields.get("disallowedTools", ""))):
+                tools = [f"all but {', '.join(barred)}"]
+            out.append(
+                AgentInfo(
+                    name=name,
+                    description=fields.get("description", ""),
+                    tools=tools,
+                    model=fields.get("model", ""),
+                    last_run=last_runs.get(name, ""),
                 )
+            )
+    except FileNotFoundError:
+        return []
     except _WalkBudget:
         _log_budget_once("agents")
     out.sort(key=lambda agent: agent.name)
@@ -388,8 +422,8 @@ def _agent_type(text: str) -> str | None:
     return agent_type if isinstance(agent_type, str) else None
 
 
-# The last scan of one project folder: path -> (mtime_ns, size, agentType) of each meta file.
-_META_CACHE: tuple[Path, dict[Path, tuple[int, int, str | None]]] | None = None
+# The last scan of one set of project folders: path -> (mtime_ns, size, agentType) per meta file.
+_META_CACHE: tuple[tuple[Path, ...], dict[Path, tuple[int, int, str | None]]] | None = None
 
 
 def _meta_paths(project_dir: Path, budget: _Budget) -> Iterator[Path]:
@@ -420,14 +454,14 @@ def _meta_paths(project_dir: Path, budget: _Budget) -> Iterator[Path]:
                 yield Path(entry.path)
 
 
-def last_runs(project_dir: Path) -> dict[str, str]:
+def last_runs(*project_dirs: Path) -> dict[str, str]:
     global _META_CACHE
     budget = _Budget(_LAST_RUNS_ENTRIES, _LAST_RUNS_SECONDS)
-    cached = _META_CACHE[1] if _META_CACHE is not None and _META_CACHE[0] == project_dir else {}
+    cached = _META_CACHE[1] if _META_CACHE is not None and _META_CACHE[0] == project_dirs else {}
     fresh: dict[Path, tuple[int, int, str | None]] = {}
     newest: dict[str, float] = {}
     try:
-        for path in _meta_paths(project_dir, budget):
+        for path in (path for folder in project_dirs for path in _meta_paths(folder, budget)):
             try:
                 stat = path.stat()
             except OSError:
@@ -446,7 +480,7 @@ def last_runs(project_dir: Path) -> dict[str, str]:
     except _WalkBudget:
         # Keep what was found: the roster shows the newest runs seen, never an endless walk.
         _log_budget_once("last_runs")
-    _META_CACHE = (project_dir, fresh)
+    _META_CACHE = (project_dirs, fresh)
     return {agent_type: _iso_seconds(mtime) for agent_type, mtime in newest.items()}
 
 
@@ -692,15 +726,15 @@ def _proved_not_repository(vault: Path) -> bool:
     return True
 
 
-def rails_read(vault: Path, project_dir: Path) -> Rails:
-    """Everything the rails show; see the module rules (`read` in the text above)."""
+def rails_read(vault: Path, *project_dirs: Path) -> Rails:
+    """Everything the rails show; the module rules above say what each part holds."""
     agent_list: list[AgentInfo] = []
     count = VaultCounts(knowledge=0, sources=0, inbox=0)
     counts_state: Literal["ready", "error"] = "error"
     chip = GitChip(branch="", head="", committed_at="", dirty=None)
     changes: VaultChanges | None = None
     try:
-        agent_list = agents(vault, last_runs(project_dir))
+        agent_list = agents(vault, last_runs(*project_dirs))
     except Exception as exc:
         _LOGGER.warning("rails: agents failed (%s)", type(exc).__name__)
     try:

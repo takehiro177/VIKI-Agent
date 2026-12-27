@@ -16,7 +16,7 @@ import {
 } from "../../clients/code/storageApi";
 import { en } from "../../i18n";
 import type { Key } from "../../i18n/index";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { keptReasonText, type ProjectsTimers, type StorageRead } from "../../state/projects";
 import { formatBytes } from "../Data/formatBytes";
 import { ConfirmDialog, type ConfirmSection } from "../Dialog/ConfirmDialog";
@@ -68,7 +68,7 @@ type Step =
 const dateOf = (stamp: string | null): string => {
   if (stamp === null) return NONE;
   const at = new Date(stamp);
-  return Number.isNaN(at.getTime()) ? NONE : at.toLocaleDateString();
+  return Number.isNaN(at.getTime()) ? NONE : at.toLocaleDateString("en-US");
 };
 const sizeOf = (bytes: number | null): string => (bytes === null ? NONE : formatBytes(bytes));
 const labelOf = (name: StorageRowName | undefined): string | null =>
@@ -161,11 +161,14 @@ export function StoragePanel({
   const measuring = data?.measuring === true;
   const [reclaim, setReclaim] = useState<Step>({ step: "idle" });
   const [result, setResult] = useState("");
+  /** A preview with nothing to delete and worktrees it left out: each with why. */
+  const [passed, setPassed] = useState<string[]>([]);
   const [refusal, setRefusal] = useState("");
   const [saving, setSaving] = useState(false);
   const [settingFailed, setSettingFailed] = useState(false);
   const [budgetText, setBudgetText] = useState(budgetGb === null ? "" : String(budgetGb));
   const budgetId = useId();
+  const budgetInput = useRef<HTMLInputElement>(null);
   const alive = useRef<AbortController | null>(null);
   const latest = useRef(onChanged);
   latest.current = onChanged;
@@ -195,7 +198,7 @@ export function StoragePanel({
   }, [budgetGb]);
 
   async function save(changes: Record<string, unknown>): Promise<void> {
-    if (!canEdit || saving) return;
+    if (!canEdit) return;
     setSaving(true);
     setSettingFailed(false);
     try {
@@ -210,8 +213,12 @@ export function StoragePanel({
   function commitBudget(event?: FormEvent): void {
     event?.preventDefault();
     const text = budgetText.trim();
-    const value = text === "" ? null : /^\d+$/.test(text) ? Number(text) : Number.NaN;
+    // A number box holding half-typed text ("5e") reads as empty, which is not asking to clear.
+    const unread = budgetInput.current?.validity.badInput === true;
+    const value = unread || !/^\d*$/.test(text) ? Number.NaN : text === "" ? null : Number(text);
     if (value !== null && !(value >= BUDGET_MIN && value <= BUDGET_MAX)) {
+      // React sees the box as empty already, so it would leave the half-typed text on screen.
+      if (unread && budgetInput.current) budgetInput.current.value = "";
       setBudgetText(budgetGb === null ? "" : String(budgetGb));
       return;
     }
@@ -220,6 +227,7 @@ export function StoragePanel({
 
   async function preview(): Promise<void> {
     setResult("");
+    setPassed([]);
     setRefusal("");
     setReclaim({ step: "previewing" });
     const signal = alive.current?.signal;
@@ -227,7 +235,14 @@ export function StoragePanel({
       const plan = await api.preview(signal);
       if (signal?.aborted) return;
       if (plan.token === null) {
-        setResult(t("projects.storage.reclaim_none"));
+        setResult(
+          t(
+            plan.skipped.length === 0
+              ? "projects.storage.reclaim_none"
+              : "projects.storage.reclaim_all_skipped",
+          ),
+        );
+        setPassed(skippedWords(plan));
         setReclaim({ step: "idle" });
       } else {
         setReclaim({ step: "confirm", preview: plan, token: plan.token });
@@ -282,12 +297,18 @@ export function StoragePanel({
 
   const unnamed = (index: number): string => `${t("projects.storage.col.worktree")} ${index + 1}`;
 
+  const skippedWords = (plan: ReclaimPreviewJson): string[] =>
+    plan.skipped.map(
+      (row, index) =>
+        `${labelOf(names.get(row.worktree_id)) ?? unnamed(index)}: ${skipWords(row.reason)}`,
+    );
+
   function confirmSections(plan: ReclaimPreviewJson): ConfirmSection[] {
     const trees = plan.worktrees.map((tree, index) => ({
       heading: `${labelOf(names.get(tree.worktree_id)) ?? unnamed(index)} · ${formatBytes(tree.bytes)}`,
       items: [
         ...tree.entries.map((entry) => `${entry.name} · ${formatBytes(entry.bytes)}`),
-        ...(tree.more > 0 ? [tf("projects.storage.more", { n: tree.more })] : []),
+        ...(tree.more > 0 ? [tn("projects.storage.more", tree.more, { n: tree.more })] : []),
       ],
     }));
     // Inside the dialog, so the modal's description reaches it and nothing sits outside the modal.
@@ -297,10 +318,7 @@ export function StoragePanel({
           ...trees,
           {
             heading: t("projects.storage.skipped"),
-            items: plan.skipped.map(
-              (skip, index) =>
-                `${labelOf(names.get(skip.worktree_id)) ?? unnamed(index)}: ${skipWords(skip.reason)}`,
-            ),
+            items: skippedWords(plan),
           },
         ];
   }
@@ -387,7 +405,9 @@ export function StoragePanel({
           <input
             type="checkbox"
             checked={cleanupOn}
-            disabled={!canEdit || saving}
+            // Not off while the budget saves: pressing it leaves the budget box, which starts that
+            // save, and the press would be lost. The settings store writes one after the other.
+            disabled={!canEdit}
             onChange={() => void save({ [CLEANUP_KEY]: !cleanupOn })}
           />
           {t("projects.storage.cleanup_switch")}
@@ -395,6 +415,7 @@ export function StoragePanel({
         <form className="storage-budget" onSubmit={commitBudget}>
           <label htmlFor={budgetId}>{t("settings.key.code_storage_budget_gb.label")}</label>
           <input
+            ref={budgetInput}
             id={budgetId}
             type="number"
             inputMode="numeric"
@@ -446,9 +467,16 @@ export function StoragePanel({
           onCancel={() => setReclaim({ step: "idle" })}
         />
       )}
-      <p role="status" aria-live="polite">
-        {result}
-      </p>
+      <div role="status" aria-live="polite">
+        <p>{result}</p>
+        {passed.length > 0 && (
+          <ul className="storage-note">
+            {passed.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+      </div>
       {refusal !== "" && (
         <p role="alert" className="storage-warning">
           {refusal}

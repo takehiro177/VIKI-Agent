@@ -41,7 +41,8 @@ moves only a `tested` routine, checked inside the write (`RoutineService.enable`
 Pause that lands meanwhile is never undone; a held turn-on applies only at the revision whose
 prompt the card showed, and one that only replays a turn-on the chat already used, on a routine no
 longer on, gets 409 `conflict`. Pause, or Stop on the window's notice for a routine not on yet
-(`AgentChanges.stopped`, until the app restarts), is a stop only the owner undoes: a chat can't
+(`AgentChanges.stopped`, until the owner turns it on or the app restarts), is a stop only the
+owner undoes: a chat can't
 test such a routine (409 `routine_paused`), and turning it on waits for the window's Apply. Each
 routine a chat adds becomes a notice in the window (`AgentChanges.notice`, its whole prompt
 included) with Pause and Remove there, kept until the window dismisses it; the chat never sees a
@@ -125,7 +126,8 @@ three acts at once: each waits for the window's Apply (`worktree_change`, whose 
 `""` for none, the count, or `unknown`; a forget is a `remove`) and applies the same
 `WorktreeService` method the window's route calls. The registration, the listed path, the listed
 HEAD and the listed ignored count are taken when the chat asks, so a tree whose HEAD moved or
-that gained ignored entries since is kept by the service,
+that gained ignored entries since is kept by the service, which ends the Apply as failed
+(`worktree_kept`, with the reason in its message),
 and a moved row whose path or state changed is refused. A chat may ask for an unlock only inside
 the held removal, whose card then says the tree is locked; a locked tree without it is refused
 `locked`. A restore of a removed tree whose origin is `adopted` is held the same way, as an
@@ -144,7 +146,8 @@ routes are. An update or an abort names the head the chat read (`head_oid`); it 
 for a `cli` tree the calling chat owns (where that chat's own running turn does not count as
 busy), and for any other tree it waits for the window's Apply
 (`worktree_change`, action `update` or `abort`), which acts on that same head only while the tree
-is still ready in the same folder. A Bot's copy is refused everywhere. A refusal is the window
+is still ready in the same folder; an applied update that stops with conflicts ends as failed
+(`update_conflict`). A Bot's copy is refused everywhere. A refusal is the window
 route's own code, status and fixed message (`integration_api`).
 
 The chat operations start a worker chat in a worktree the calling chat made (`POST chats`, body
@@ -231,6 +234,7 @@ from viki_agent.code.worktree_ready import Included, WorktreeReady
 from viki_agent.code.worktree_rules import REASONS
 from viki_agent.code.worktrees import (
     CardLink,
+    OutsideReason,
     WorktreeError,
     WorktreeService,
     WorktreeView,
@@ -281,7 +285,10 @@ _CHAT_VIEW = {
 # Names the profile a chat's create makes: the same id for a retry, and never one a chat picks,
 # such as a team seat's fixed profile id.
 _PROFILE_NAMESPACE = uuid.UUID("5f0c1c5e-6a0b-4c1c-9d6e-0b7d4a3f2e18")
+# What a card shows of a routine's schedule.
+_SCHEDULE_CARD = ("kind", "times", "days", "timezone", "start_date", "end_date")
 _CHANGED = "It changed since the chat asked; ask the chat to look again."
+_WORKING = "It is still working. Wait or stop it, then ask the chat again."
 
 logger = logging.getLogger(__name__)
 
@@ -529,7 +536,10 @@ _REFUSALS = {
         "permission mode that skips asking (Accept edits or Auto), or for one whose Bot works in "
         "the routine's vault.",
     ),
-    "profile_archived": (422, "This profile is archived. The owner can restore it in Agents."),
+    "profile_archived": (
+        422,
+        "This profile is archived. The owner can unarchive it in Bot settings.",
+    ),
     "too_long_to_review": (422, "The value is too long to review on the Apply card."),
     "dictation_busy": (
         409,
@@ -542,8 +552,9 @@ _REFUSALS = {
 }
 
 CODE_WORK = (
-    "Code changes go in a worktree: run viki-agent worktree new --project <project> --name <name>, "
-    "then work in the folder it prints. viki-agent project list names the projects."
+    "Code changes go in a worktree: with the viki-agent command, whose path is in VIKI_AGENT_CLI, "
+    "run worktree new --project <project> --name <name>, then work in the folder it prints. "
+    "project list names the projects."
 )
 # A worktree or project refusal's status and fixed message, by code (never a path or Git's
 # output): the window's own table (`roots_api`) plus the work home's codes, and every cleanup
@@ -551,32 +562,35 @@ CODE_WORK = (
 _TREE_STATUS: dict[str, int] = {
     **roots_api._STATUS,
     **{reason: 409 for reason in REASONS if reason not in roots_api._STATUS},
-    "invalid_name": 400,
-    "invalid_purpose": 400,
-    "ref_not_found": 404,
-    "name_taken": 409,
     "work_home_unusable": 409,
     "project_unavailable": 409,
-    "pinned": 409,
-    "low_disk": 507,
 }
 _TREE_MESSAGES: dict[str, str] = {
     **roots_api._MESSAGES,
-    **{
-        reason: "VIKI Agent keeps this worktree for now."
-        for reason in REASONS
-        if reason not in roots_api._STATUS
-    },
-    "pr_open": "Its pull request is still open. VIKI Agent removes it after the PR merges.",
+    **roots_api._KEPT,
+    "adopted": "The owner adopted this worktree, so VIKI Agent doesn't clean it up.",
     "not_merged": "Its commits aren't proven merged, so VIKI Agent keeps its branch.",
     "invalid_name": "A name uses lowercase letters, numbers and . _ - (up to 64 characters).",
     "invalid_purpose": "A purpose is printable text of at most 200 characters.",
-    "ref_not_found": "Can't find that branch or commit.",
     "name_taken": "This project already has a worktree with that name. Choose another name.",
     "work_home_unusable": "VIKI Agent can't use its work home folder.",
     "project_unavailable": "VIKI Agent couldn't give this folder a project name.",
-    "pinned": "This worktree is pinned to keep. Unpin it first.",
-    "low_disk": "There isn't enough free disk space for a new worktree.",
+}
+# Why an applied outside removal kept the folder: the sentences the window's own list says
+# (`worktrees.outside.reason.*`).
+_OUTSIDE_KEPT: dict[OutsideReason, str] = {
+    "dirty": "It has uncommitted changes.",
+    "git_refused": "Git refused to remove it.",
+    "unknown_state": "VIKI couldn't read its state.",
+    "locked": "Git has it locked.",
+    "changed": "It changed after the list was read; refresh and try again.",
+    "in_use": "A program has a file or folder open inside it.",
+    "pr_open": "Its pull request is still open.",
+    "protected_inside": (
+        "A protected folder, such as a vault, is inside it. Move that folder out of the "
+        "worktree, then try again."
+    ),
+    "unknown": "It was kept for a reason this version can't name.",
 }
 # What a held removal's card adds to the name when Apply will unlock the tree first.
 _LOCKED_NOTE = " (locked; Apply unlocks it first)"
@@ -638,9 +652,26 @@ _CHAT_MESSAGES = {
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
 
 
+# Why a held setting's value is refused at Apply, for the codes only the stored state can give.
+_VALUE_REFUSALS = {
+    "account_folder_taken": (
+        "This folder belongs to the default account or to another account here."
+    ),
+    "avatar_missing": (
+        "This picture is not saved in VIKI Agent any more. Ask the chat to add it again."
+    ),
+}
+
+
 def _refused(code: str) -> AgentChangeError:
     status, message = _REFUSALS[code]
     return AgentChangeError(code, status, message)
+
+
+def _restore_refusal(raised: str) -> tuple[str, int, str]:
+    """`_tree_refusal` for a restore, which takes no name: the branch in the way has to go."""
+    code, status, message = _tree_refusal(raised)
+    return code, status, roots_api._RESTORE_BRANCH_EXISTS if code == "branch_exists" else message
 
 
 def _tree_refusal(raised: str) -> tuple[str, int, str]:
@@ -729,12 +760,16 @@ def _answer(error: Exception) -> Response:
 @contextmanager
 def _applying(failed: str) -> Iterator[None]:
     """Inside a held change's Apply: a routine, Bot or profile service's refusal becomes the
-    window's, with its own code and status and the message `failed`."""
+    window's, with its own code and status and why, or the message `failed`."""
     try:
         yield
     except (RoutineError, BotError, ProfileError, ProfileDocumentError) as error:
         code, status, _message, _extra = _refusal(error)
-        raise AgentChangeError(code, status, _CHANGED if code == "conflict" else failed) from None
+        if code in ("conflict", "profile_changed", "invalid_transition"):
+            failed = _CHANGED
+        elif code == "run_active" or (code == "busy" and isinstance(error, BotError)):
+            failed = _WORKING
+        raise AgentChangeError(code, status, failed) from None
 
 
 def _edits(changes: object, fields: Collection[str]) -> dict[str, Any]:
@@ -746,7 +781,7 @@ def _edits(changes: object, fields: Collection[str]) -> dict[str, Any]:
 
 def _unchanged() -> AgentChangeError:
     """An edit to what is saved already: a new revision would only ask for a new test."""
-    return AgentChangeError("invalid_input", 400, "That is saved already; nothing would change.")
+    return AgentChangeError("unchanged", 400, "That is saved already; nothing would change.")
 
 
 def _reviewable(shown: dict[str, Any]) -> dict[str, Any]:
@@ -819,7 +854,8 @@ async def _body(request: Request, keys: frozenset[str], cap: int) -> dict[str, A
 
 def takes_cards(document: dict[str, Any]) -> bool:
     """Whether the routine starts waiting Kanban cards. Its run counts as a card's first start,
-    which is the owner's, so a chat never turns one on, or changes one that is on, by itself."""
+    which is the owner's, so a chat never turns one on by itself, and of one that is on it changes
+    only what `agent_manage.light_edit` allows."""
     return cards_seat(document) is not None
 
 
@@ -910,6 +946,7 @@ def agent_routes(
     storage: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     chats: Callable[[], WorkerChats | None] = lambda: None,
     history: Callable[[str], Awaitable[HistoryPage]] | None = None,
+    chat_busy: Callable[[str], bool] = lambda _session_id: False,
     revoke_bot: Callable[[str], None] | None = None,
     copies_released: Callable[[], None] | None = None,
 ) -> list[Route]:
@@ -930,7 +967,8 @@ def agent_routes(
     `unavailable`. `chats` gives the worker chat service the same way as `projects`, and
     `history` reads one page of a session's native conversation for `GET
     chats/{id}`; without the service every chat operation, and without `history` that read,
-    answers 503 `unavailable`. `revoke_bot` ends a Bot's delivery consent and `copies_released`
+    answers 503 `unavailable`. `chat_busy` says whether a chat is working, which keeps its Bot from
+    being deleted. `revoke_bot` ends a Bot's delivery consent and `copies_released`
     settles the code copies it held, as `bots_api.bot_routes` takes them; without `revoke_bot`,
     deleting a Bot answers 503 `unavailable`."""
     capacity = anyio.CapacityLimiter(MAX_IN_FLIGHT)
@@ -998,7 +1036,7 @@ def agent_routes(
         schedule = document["schedule"]
         return {
             "name": document["name"],
-            "schedule": {key: schedule[key] for key in ("kind", "times", "days", "timezone")},
+            "schedule": {key: schedule[key] for key in _SCHEDULE_CARD},
             "profile": {"profile_id": profile_id, "name": profile_name(profile_id)},
             "workspace": {"workspace_id": workspace_id, "name": vault_name(workspace_id)},
             "runs_as_bot": bot_in(profile_id, workspace_id),
@@ -1185,7 +1223,7 @@ def agent_routes(
             "routine_id": routine_id,
             "name": document["name"],
             "revision": routine["current_revision"],
-            "schedule": {key: schedule[key] for key in ("kind", "times", "days", "timezone")},
+            "schedule": {key: schedule[key] for key in _SCHEDULE_CARD},
             "profile": {
                 "profile_id": document["profile_id"],
                 "name": profile["document"]["identity"]["name"],
@@ -1254,7 +1292,9 @@ def agent_routes(
                     return await attempt()
             except SettingsError as error:
                 status = settings_api._STATUS.get(error.code, 503)
-                raise AgentChangeError(error.code, status, error.message) from None
+                # The card has no form to mark, so a refused value names its reason.
+                message = _VALUE_REFUSALS.get(error.fields.get(key, ""), error.message)
+                raise AgentChangeError(error.code, status, message) from None
 
         # Both whole: `from` the current value (a reset discards it), `to` as the store will keep
         # it (NFC, a re-spaced JSON list normalised), so the card shows what Apply writes.
@@ -1616,6 +1656,7 @@ def agent_routes(
                     409,
                     "This turn-on was already used; ask the chat to turn it on again.",
                 )
+            changes.resume(routine_id)
             scheduler.wake()
             return result
 
@@ -1778,6 +1819,7 @@ def agent_routes(
                         service,
                         bot_id,
                         expected,
+                        busy=chat_busy,
                         revoke=revoke,
                         wake=scheduler.wake,
                         released=copies_released or (lambda: None),
@@ -2087,10 +2129,6 @@ def agent_routes(
         owner = row.pop("owner_session")
         return {**row, "mine": owner == session_id}
 
-    def visible(found: list[WorktreeView]) -> list[WorktreeView]:
-        """`found` without a Bot's copy, which `views` already leaves out and a chat never sees."""
-        return [view for view in found if view.origin != "bot"]
-
     def project_list() -> dict[str, Any]:
         service, trees = project_service(), worktree_service()
         try:
@@ -2098,7 +2136,7 @@ def agent_routes(
         except ProjectError as refused:
             home, home_error = None, refused.code
         found = service.list()
-        counted = Counter(view.workspace_id for view in visible(trees.views(limit=_COUNTED)[0]))
+        counted = Counter(view.workspace_id for view in trees.views(limit=_COUNTED)[0])
         return {
             "work_home": home,
             "work_home_error": home_error,
@@ -2132,7 +2170,7 @@ def agent_routes(
             folder: str | None = str(service.work_home() / project.slug)
         except ProjectError:
             folder = None
-        found = visible(trees.views(workspace_id=project.workspace_id)[0])
+        found, _more = trees.views(workspace_id=project.workspace_id)
         archives = []
         for archive in trees.archives(project.workspace_id):
             view = trees.view(archive.worktree_id)
@@ -2178,12 +2216,11 @@ def agent_routes(
         setup waits for Apply on it, else its setup check's newest run there
         (`WorktreeReady.state`)."""
         found, truncated = worktree_service().views()
-        shown = visible(found)
-        rows = [tree_view(view, session_id) for view in shown]
+        rows = [tree_view(view, session_id) for view in found]
         service = ready()
         if service is not None:
             held = changes.pending_targets("worktrees.setup")
-            for row, view in zip(rows, shown, strict=True):
+            for row, view in zip(rows, found, strict=True):
                 row["setup"] = setup_state(service, held, view)
         return {"worktrees": rows, "truncated": truncated}
 
@@ -2400,6 +2437,8 @@ def agent_routes(
         found = not_a_bot_copy(await run_sync(trees.view, worktree_id))
         if found.state != "ready":
             raise WorktreeError("worktree_not_ready")
+        if found.origin == "adopted":  # refused at any Apply too, so the owner is not asked
+            raise WorktreeError("adopted")
         if found.origin == "cli" and found.owner_session == grant.session_id:
             decision = await trees.done(worktree_id)
             changes.record(grant.id, grant.session_id, "worktrees.done", worktree_id)
@@ -2473,7 +2512,7 @@ def agent_routes(
                     await run_sync(project_service().require_space, Path(now.path))
                     await trees.restore(worktree_id, revision, physical_id)
                 except (ProjectError, WorktreeError) as refused:
-                    raise AgentChangeError(*_tree_refusal(refused.code)) from None
+                    raise AgentChangeError(*_restore_refusal(refused.code)) from None
                 return {"worktree_id": worktree_id}
 
             summary = change_summary(
@@ -2481,7 +2520,10 @@ def agent_routes(
             )
             return hold_change(grant, "worktrees.restore", worktree_id, summary, apply)
         await run_sync(space, Path(found.path))
-        await trees.restore(worktree_id, revision, physical_id)
+        try:
+            await trees.restore(worktree_id, revision, physical_id)
+        except WorktreeError as refused:
+            raise AgentChangeError(*_restore_refusal(refused.code)) from None
         changes.record(grant.id, grant.session_id, "worktrees.restore", worktree_id)
         after = await run_sync(trees.view, worktree_id) or found
         extra = await setup_for(grant, after, restored=True)
@@ -2641,6 +2683,9 @@ def agent_routes(
                 )
             except WorktreeError as refused:
                 raise AgentChangeError(*_tree_refusal(refused.code)) from None
+            if removal.outcome == "kept":  # Apply must not end as done with the folder there
+                words = _OUTSIDE_KEPT[removal.reason or "unknown"]
+                raise AgentChangeError("worktree_kept", 409, f"Kept. {words}")
             return removal.as_json()
 
         shown = folder_name(path) + (_LOCKED_NOTE if unlocking else "")
@@ -2702,10 +2747,8 @@ def agent_routes(
     def project_health(ref: str) -> dict[str, Any]:
         """The project's health as the window reads it, without a Bot's copy's row."""
         project = resolved(project_service(), ref)
-        shown = {
-            view.worktree_id
-            for view in visible(worktree_service().views(workspace_id=project.workspace_id)[0])
-        }
+        trees, _more = worktree_service().views(workspace_id=project.workspace_id)
+        shown = {view.worktree_id for view in trees}
         try:
             found = health_service().read(project.workspace_id)
         except CodeError as refused:
@@ -2731,10 +2774,8 @@ def agent_routes(
         reader = pulls()
         if reader is None:
             raise AgentChangeError("unavailable", 503, "Projects aren't available.")
-        shown = {
-            view.worktree_id
-            for view in visible(worktree_service().views(workspace_id=project.workspace_id)[0])
-        }
+        trees, _more = worktree_service().views(workspace_id=project.workspace_id)
+        shown = {view.worktree_id for view in trees}
         try:
             rows = reader.project(project.workspace_id)
         except CodeError as error:
@@ -2806,7 +2847,14 @@ def agent_routes(
             now = await run_sync(trees.view, worktree_id)
             if now is None or now.origin == "bot" or now.state != "ready" or now.path != found.path:
                 raise AgentChangeError(*_tree_refusal("worktree_not_ready"))
-            return {"worktree_id": worktree_id, **await act()}
+            result = await act()
+            if result["outcome"] == "conflict":  # merged in part: neither side may read "applied"
+                count = result["conflicts"]
+                stopped = "1 conflict. Fix it" if count == 1 else f"{count} conflicts. Fix them"
+                raise AgentChangeError(
+                    "update_conflict", 409, f"The merge stopped with {stopped} in a chat."
+                )
+            return {"worktree_id": worktree_id, **result}
 
         summary: dict[str, str] = change_summary(
             action, found.name, found.project or "", found.branch, found.path
@@ -2851,7 +2899,8 @@ def agent_routes(
     ) -> dict[str, Any]:
         """`row` for its parent chat, with its live actor's state (`worker_read.row_view`)."""
         tree = None if row.worktree_id is None else trees[row.worktree_id]
-        return dict(row_view(row, service.session(row.session_id), tree))
+        sending = service.sending(row.session_id)
+        return dict(row_view(row, service.session(row.session_id), tree, sending=sending))
 
     def tree_setup(worktree_id: str) -> str | None:
         """The tree's `setup` as `tree_list` gives it; None without the setup service or the

@@ -402,7 +402,9 @@ test.each([
     expect(go.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(go);
     expect(box().value).toBe("");
-    expect(agent === "codex" ? get : limits).toHaveBeenCalled();
+    // Claude's limit is that of the account this chat would run on.
+    if (agent === "codex") expect(get).toHaveBeenCalledWith(undefined, { sessionId: ID });
+    else expect(limits).toHaveBeenCalled();
   },
   TEST_HANG_GUARD_MS,
 );

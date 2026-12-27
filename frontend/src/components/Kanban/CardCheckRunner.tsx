@@ -1,5 +1,5 @@
 /**
- * CardCheckRunner: the window-side Checker launcher (SN section 4, "Checker launcher"). Renders
+ * CardCheckRunner: the window-side Checker launcher. Renders
  * nothing. It reads the vault's Kanban with its own `useKanbanRead` and acts only on a ready read
  * that is neither `reading` nor `stale` and whose listing is complete (not `partial`, nothing
  * `omitted`): it hashes each review card's Handoff lines (`reviewKey` of `handoffKeyText`, cached
@@ -13,7 +13,8 @@
  * remount does not ask again. A `busy` answer is dropped from it instead and tried again on the
  * next read (a new listing) or `CHECK_RETRY_MS` later on the same read while that read is still
  * ready, whichever comes first: one retry timer at most, dropped on unmount and on a new read.
- * Unmounting aborts the in-flight launch's signal, and the runner starts nothing after that. The
+ * Unmounting aborts the in-flight launch's signal, and the runner starts nothing after that; a
+ * launch that settles `failed` after it counts as busy, so the next mount asks again. The
  * server's claim is what bounds starts across windows and reloads; this memory only keeps one
  * window from asking twice.
  *
@@ -229,6 +230,8 @@ export function CardCheckRunner({
         result = "failed";
       }
       inFlight.current = false;
+      // Cut short by the unmount, with its claim given back: the next mount asks again.
+      if (signal.aborted && result === "failed") result = "busy";
       if (result === "busy" || result === "held") {
         tried.delete(id);
         busy.current.set(id, listing);

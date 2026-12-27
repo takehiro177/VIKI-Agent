@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import type { CardLineApi } from "../../clients/code/cardLineApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import { type RootsApi, RootsApiError, type WorktreeJson } from "../../clients/code/rootsApi";
 import type { HealthJson, SyncApi } from "../../clients/code/syncApi";
@@ -22,6 +23,7 @@ import type {
   ProfileLaunchApi,
 } from "../../clients/profiles/profileLaunchApi";
 import { botTaskLabel, taskCopies } from "../../components/Bots/botTaskLabel";
+import { reviewKey } from "../../components/Kanban/cardChecks";
 import { t } from "../../i18n/t";
 import { refreshRoots, resetRoots } from "../../state/sessionRoots";
 import type { VaultApi } from "../../state/vaultApi";
@@ -52,6 +54,8 @@ const BASE_OID = "b".repeat(40);
 const HEAD = "c".repeat(40);
 const BRANCH = "viki/bot-20261205-a1b2c3";
 const UP_ARROW = "\u2191";
+const REVIEW_LINE = "- 2026-10-14 · research · review · this card · ready for review · none";
+const REVIEW_KEY = await reviewKey(REVIEW_LINE);
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -207,16 +211,20 @@ function syncApi() {
   } as unknown as SyncApi & { health: ReturnType<typeof vi.fn> };
 }
 
-/** The vault's cards, all tagged for the research Bot: one working, one done. The done card's body
- * carries the Checker's verdict. */
-function cardVault() {
+/** The vault's cards, all tagged for the research Bot: one working (or in review), one done.
+ * Their body carries the Checker's verdict. */
+function cardVault(review = false) {
   const cards = [
-    { ref: LIVE_REF, title: "Fix the login", status: "working" },
+    { ref: LIVE_REF, title: "Fix the login", status: review ? "review" : "working" },
     { ref: DONE_REF, title: "Ship the report", status: "done" },
   ];
   const api = {
     entries: vi.fn().mockResolvedValue({
-      entries: cards.map((card) => ({ ref: card.ref, title: card.title, modified: 1 })),
+      entries: cards.map((card) => ({
+        ref: card.ref,
+        title: card.title,
+        modified: review ? Date.parse(STAMP) / 1000 : 1,
+      })),
       partial: false,
       partial_reasons: [],
       omitted: 0,
@@ -250,7 +258,8 @@ function cardVault() {
       note: {
         source:
           "---\ntype: card\nstatus: done\nmodified: 2026-12-05\n---\n\n" +
-          "## Summary\nWhat: Ship it.\n\n## Check\nVerdict: PASS\n",
+          "## Summary\nWhat: Ship it.\n\n## Check\nVerdict: PASS\n" +
+          (review ? `\n## Handoff\n${REVIEW_LINE}\n` : ""),
         sha256: "a".repeat(64),
       },
     })),
@@ -366,14 +375,35 @@ function shellApi() {
   });
 }
 
-function mount(withTask = false, otherRuns: BotCardRun[] = []) {
-  const row: BotRow = { ...bot, card_runs: [liveRun, ...otherRuns] };
+/** A Checker whose ended check passed the card's current Handoff line. */
+const checker: BotRow = {
+  ...bot,
+  bot_id: "00000000-0000-4000-8000-0000000000c1",
+  profile_id: "00000000-0000-4000-8000-0000000000c2",
+  chat_session_id: "00000000-0000-4000-8000-0000000000c3",
+  profile: { revision: 1, archived: false, identity: { ...identity, name: "Checker" } },
+  card_runs: [
+    {
+      ...liveRun,
+      kind: "check",
+      review_key: REVIEW_KEY,
+      state: "ended",
+      ended_at: STAMP,
+      started_at: STAMP,
+      session_id: "00000000-0000-4000-8000-0000000000c4",
+    },
+  ],
+};
+
+function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false) {
+  const worked: BotCardRun = review ? { ...liveRun, state: "ended", ended_at: STAMP } : liveRun;
+  const row: BotRow = { ...bot, card_runs: [worked, ...otherRuns] };
   const bots = {
     groups: vi.fn(),
     removeGroup: vi.fn().mockResolvedValue(undefined),
     threads: vi.fn().mockResolvedValue({ bot_id: BOT, threads: [], has_more: false }),
     list: vi.fn().mockResolvedValue({
-      bots: [row],
+      bots: review ? [row, checker] : [row],
       scheduler: { state: "running", attended: true, paused: false },
     }),
     get: vi.fn().mockResolvedValue({
@@ -402,7 +432,7 @@ function mount(withTask = false, otherRuns: BotCardRun[] = []) {
     prepare: vi.fn(),
     inspect: vi.fn().mockResolvedValue(prepared),
   };
-  const vault = cardVault();
+  const vault = cardVault(review);
   if (withTask) {
     bots.threads.mockResolvedValue({
       bot_id: BOT,
@@ -458,6 +488,7 @@ function mount(withTask = false, otherRuns: BotCardRun[] = []) {
     botUsageApi: usage,
     limitsApi: limits,
     botLearningApi: learning,
+    ...(review ? { cardLineApi: {} as CardLineApi } : {}),
   };
   render(<App {...props} />);
   act(() => socket.open());
@@ -730,4 +761,11 @@ test("a failed worktree refresh withdraws a task PR until its binding is confirm
   vi.mocked(app.roots.roots).mockResolvedValueOnce({ roots: [], truncated: true });
   await act(() => refreshRoots(api));
   expect(bar.textContent).toContain("PR #41");
+});
+
+test("a Bot's Home says that a passed card's publish still waits", async () => {
+  mount(false, [], true);
+  await settled();
+  await openBotChat();
+  expect(await home().findByText(t("kanban.card.publish_waiting"))).toBeTruthy();
 });

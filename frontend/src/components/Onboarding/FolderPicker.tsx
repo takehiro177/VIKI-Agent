@@ -1,5 +1,5 @@
 /**
- * ADR-050's OS folder picker. `FolderPickerProvider` reads `ShellApi.folderPickerStatus()` once
+ * The OS folder picker. `FolderPickerProvider` reads `ShellApi.folderPickerStatus()` once
  * per `api` instance and hands the result down through context, so every `PathForm` that opts
  * into a Browse… button shares one status read instead of one each; unavailable with a null
  * reason until that read settles, or if it fails. `useFolderPicker` is the hook a field reads:

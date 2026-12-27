@@ -228,7 +228,21 @@ describe("catalog cache", () => {
     await next;
   });
 
-  it("refresh starts one read and swallows its failure", async () => {
+  it("a refresh during a read is followed by one more, which may hold the newer menu", async () => {
+    const { read, cache, answer } = setup();
+    const first = cache.models("claude");
+    cache.refresh("claude");
+    cache.refresh("claude");
+    expect(read.models).toHaveBeenCalledTimes(1);
+    await answer(1);
+    await first;
+    expect(read.models).toHaveBeenCalledTimes(2);
+    await answer(2);
+    expect((await cache.models("claude")).models[0]?.value).toBe("model-2");
+    expect(read.models).toHaveBeenCalledTimes(2);
+  });
+
+  it("refresh starts one read at a time and swallows its failure", async () => {
     const { read, capabilities, models, cache } = setup();
     cache.refresh("claude");
     cache.refresh("claude");

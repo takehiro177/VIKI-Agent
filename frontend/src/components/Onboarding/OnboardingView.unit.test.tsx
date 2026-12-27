@@ -160,6 +160,10 @@ describe("the first run is a three-step setup guide", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
     const signInButton = await screen.findByRole("button", { name: "Sign in with ChatGPT" });
+    // New chats start with the agent the guide was set to.
+    expect(JSON.stringify(api.calls.find((call) => call.method === "patchSettings"))).toContain(
+      '"chat.default_agent":"codex"',
+    );
     expect(stepNamed("Install Codex CLI").getAttribute("data-state")).toBe("done");
     expect(stepNamed("Sign in to Codex").getAttribute("data-state")).toBe("needed");
     expect(stepNamed("Create or open a vault")).toBeTruthy();
@@ -170,6 +174,30 @@ describe("the first run is a three-step setup guide", () => {
     expect(stepNamed("Sign in to Codex").getAttribute("data-state")).toBe("done");
     expect(codexProviderApi.startLogin).toHaveBeenCalledTimes(1);
     expect(claudeLogin).not.toHaveBeenCalled();
+  });
+
+  it("keeps the installed Codex CLI done while its browser sign-in runs", async () => {
+    const { store, api } = await readyStore({
+      capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),
+    });
+    let status: CodexStatus = { state: "signed_out", models: [], login_pending: false };
+    const codexProviderApi = {
+      status: vi.fn(async () => status),
+      limits: vi.fn(async () => ({ five_hour_limit: null, weekly_limit: null })),
+      startLogin: vi.fn(async () => {
+        status = { state: "unavailable", models: [], login_pending: true };
+      }),
+      cancelLogin: vi.fn(async () => {}),
+    };
+    renderView(store, api, { onOpenUrl: vi.fn(), codexProviderApi });
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
+    const signInButton = await screen.findByRole("button", { name: "Sign in with ChatGPT" });
+    await act(async () => {
+      fireEvent.click(signInButton);
+    });
+    expect(stepNamed("Install Codex CLI").getAttribute("data-state")).toBe("done");
+    expect(screen.queryByRole("button", { name: "Codex CLI setup" })).toBeNull();
   });
 
   it("with Claude Code missing: step 1 needed, guide link and provider setup, step 2 waits", async () => {
@@ -224,7 +252,7 @@ describe("the first run is a three-step setup guide", () => {
     fireEvent.click(within(model).getByRole("button", { name: "Sign in" }));
     await act(async () => {});
     expect(signIn.open).toHaveBeenCalledTimes(1);
-    within(model).getByText(/^Finish signing in in your browser/);
+    within(model).getByText(/^Use your browser to finish signing in/);
     expect(within(model).queryByRole("button", { name: "Choose a model provider" })).toBeNull();
     expect(onNavigate).not.toHaveBeenCalled();
   });
@@ -498,5 +526,14 @@ describe("a create hands its result up through onVaultCreated", () => {
     fireEvent.click(screen.getByText("Create"));
     await flush();
     expect(onVaultCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not open the vault before onVaultCreated has ended", async () => {
+    const { store, api } = await readyStore();
+    renderView(store, api, { mode: "create", onVaultCreated: () => new Promise(() => {}) });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Trip" } });
+    fireEvent.click(screen.getByText("Create"));
+    await screen.findByText("Making your team's Bots. Your vault opens when they are ready.");
+    expect(api.calls.some((call) => call.method === "selectWorkspace")).toBe(false);
   });
 });

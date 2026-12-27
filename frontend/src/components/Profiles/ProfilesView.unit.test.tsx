@@ -3,7 +3,7 @@ import { type ReactElement, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
-import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
+import { type BotRow, type BotsApi, BotsApiError } from "../../clients/messaging/botsApi";
 import {
   type ProfileApi,
   ProfileApiError,
@@ -335,9 +335,9 @@ describe("ProfilesView", () => {
     expect(within(overview).getByText("App default")).toBeTruthy();
     expect(within(row).getByText("Synthetic purpose")).toBeTruthy();
     expect(row.getAttribute("aria-current")).toBe("true");
-    expect(
-      (screen.getByRole("button", { name: "Save revision" }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    const save = screen.getByRole("button", { name: "Save revision" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    expect(save.className).toBe("btn go"); // unclassed buttons here get the plain outline
     expect(profiles.get).toHaveBeenCalledTimes(1);
     expect(profiles.revise).not.toHaveBeenCalled();
   });
@@ -1084,7 +1084,7 @@ describe("ProfilesView", () => {
   it("preserves advanced restrictions and reuses a command only for the exact retry", async () => {
     const revise = vi
       .fn<ProfileApi["revise"]>()
-      .mockRejectedValue(new ProfileApiError(409, "conflict"));
+      .mockRejectedValue(new ProfileApiError(503, "unavailable"));
     render(<ProfilesView api={api({ revise })} />);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: /Alpha — claude/ }));
@@ -1657,6 +1657,33 @@ describe("ProfilesView", () => {
     expect(
       (screen.getByRole("button", { name: "Save revision" }) as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it("repeats a duplicate whose answer was dropped by another choice with the same command", async () => {
+    const receipt = Promise.withResolvers<Awaited<ReturnType<ProfileApi["duplicate"]>>>();
+    const duplicate = vi.fn<ProfileApi["duplicate"]>(() => receipt.promise);
+    const profiles = api({
+      list: vi.fn(async () => [summary(A, "Alpha"), summary(B, "Beta")]),
+      duplicate,
+    });
+    render(<ProfilesView api={profiles} />);
+    await settle();
+    const choose = async (name: RegExp) => {
+      fireEvent.click(screen.getByRole("button", { name }));
+      await settle();
+    };
+    const press = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: t("profiles.duplicateAsClaudeCode"), hidden: true }),
+      );
+    await choose(/Alpha .* claude/);
+    press();
+    await choose(/Beta .* claude/);
+    await choose(/Alpha .* claude/);
+    press();
+    await settle();
+    expect(duplicate).toHaveBeenCalledTimes(2);
+    expect(duplicate.mock.calls[1]).toEqual(duplicate.mock.calls[0]);
   });
 
   it("shows a legacy provider until the explicit fix action is clicked", async () => {
@@ -2493,7 +2520,7 @@ describe("ProfilesView", () => {
       );
       await settle();
       expect(screen.getByRole("alert").textContent).toBe(
-        "The profile changed. Reload it before trying again.",
+        "This profile changed elsewhere, so your choice was not saved. This is the saved version now: choose again.",
       );
       expect(group().textContent).toContain("1 of its own");
     });
@@ -2707,6 +2734,19 @@ describe("ProfilesView", () => {
       ).toBeTruthy();
       expect(details.querySelector(".line-diff-del")?.textContent).toContain(OLD);
       expect(details.querySelector(".line-diff-add")).toBeTruthy();
+    });
+
+    it("asks before replacing instructions that were typed and not saved", async () => {
+      const { profiles } = chiefApi();
+      await open(profiles);
+      const box = () =>
+        screen.getByRole("textbox", { name: "Instructions" }) as HTMLTextAreaElement;
+      fireEvent.change(box(), { target: { value: "typed, not saved" } });
+      fireEvent.click(screen.getByRole("button", { name: t("bots.starter.use") }));
+      expect(box().value).toBe("typed, not saved");
+      expect(screen.getByRole("alertdialog").textContent).toContain("Your other changes stay.");
+      fireEvent.click(screen.getByRole("button", { name: t("bots.confirm.discardAction") }));
+      expect(box().value).toBe(chiefStarter.instructions);
     });
 
     it("fills only purpose and instructions, and revises after Save revision", async () => {
@@ -3249,6 +3289,34 @@ describe("ProfilesView MCP servers section", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("reads the profile again on Refresh after another window's save refused the Bot", async () => {
+    const profiles = api();
+    const bots = botsApi();
+    vi.mocked(bots.list).mockResolvedValue({
+      bots: [],
+      scheduler: { state: "running", attended: true, paused: false },
+    });
+    bots.create = vi.fn(async () => {
+      throw new BotsApiError(409, "profile_changed");
+    });
+    render(
+      <ProfilesView
+        api={profiles}
+        bots={bots}
+        initialSelectedId={A}
+        workspaceId={WORKSPACE}
+        onOpenBot={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Use as Bot" }));
+    const refused = await screen.findByText(/The Bot could not be opened/);
+    const before = vi.mocked(profiles.get).mock.calls.length;
+    fireEvent.click(within(refused).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(profiles.get).toHaveBeenCalledTimes(before + 1));
+    expect(await screen.findByRole("button", { name: "Use as Bot" })).toBeTruthy();
+    expect(screen.queryByText(/The Bot could not be opened/)).toBeNull();
+  });
+
   it("does not silently archive when the roster failed to load", async () => {
     const profiles = api();
     const bots = botsApi();
@@ -3616,7 +3684,11 @@ describe("ProfilesView MCP servers section", () => {
     await show(run.profiles);
     run.get.mockRejectedValueOnce(new ProfileApiError(0, "unavailable"));
     await add("https://example.com/mcp");
-    expect(screen.getByRole("alert").textContent).toBe("Profiles are unavailable.");
+    expect(screen.getByRole("alert").textContent).toContain(t("mcp.bot.own.saved_unread"));
+
+    fireEvent.click(screen.getByRole("button", { name: t("mcp.bot.own.read_again") }));
+    await settleAll();
+    expect(screen.queryByText(t("mcp.bot.own.saved_unread"), { exact: false })).toBeNull();
   });
 
   /** Holds the next revise until `release` is called; the held call then runs the service's own. */
@@ -3707,6 +3779,94 @@ describe("ProfilesView MCP servers section", () => {
     ).toBe(false);
   });
 
+  /** Another window saves `change` over revision 1. */
+  async function savedElsewhere(
+    run: ReturnType<typeof service>,
+    change: Partial<ProfileDocumentV1>,
+  ): Promise<void> {
+    await run.revise(A, "elsewhere", 1, { ...document(), ...change });
+  }
+
+  it("keeps the typed text over a revision saved elsewhere, and the next Save goes through", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    await savedElsewhere(run, { runtime: { ...document().runtime, model: "sonnet" } });
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe(t("profiles.conflict.kept"));
+    expect(instructions().value).toBe("edited instructions");
+    expect(run.revise).toHaveBeenCalledTimes(2);
+    fireEvent.click(saveButton());
+    await settleAll();
+    const sent = run.revise.mock.calls[2];
+    expect(sent?.[2]).toBe(2);
+    expect(sent?.[3].instructions).toBe("edited instructions");
+    expect(sent?.[3].runtime.model).toBe("sonnet");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names the part both sides changed and keeps the typed one", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    await savedElsewhere(run, { instructions: "their instructions" });
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe(
+      tf("profiles.conflict.both", { parts: "Instructions" }),
+    );
+    expect(instructions().value).toBe("edited instructions");
+  });
+
+  it("keeps the typed text and reads again on the next Save when the saved revision cannot be read", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    await savedElsewhere(run, {});
+    run.get.mockRejectedValueOnce(new ProfileApiError(429, "overloaded"));
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe(t("profiles.conflict.unread"));
+    expect(instructions().value).toBe("edited instructions");
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe(t("profiles.conflict.kept"));
+  });
+
+  it("keeps the typed text of a profile archived elsewhere through Unarchive", async () => {
+    const run = service([]);
+    await show(run.profiles);
+    edit();
+    run.revise.mockRejectedValueOnce(new ProfileApiError(409, "conflict"));
+    run.get.mockResolvedValueOnce({ ...definition(), archived: true, state_revision: 2 });
+    fireEvent.click(saveButton());
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe(t("profiles.conflict.archived"));
+    fireEvent.click(screen.getByText("Manage profile"));
+    fireEvent.click(screen.getByRole("button", { name: "Unarchive" }));
+    await settleAll();
+    expect(run.profiles.archive).toHaveBeenCalledWith(A, expect.any(String), 2, false);
+    expect(instructions().value).toBe("edited instructions");
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("shows the saved model when another window saved before a pick, and takes the next pick", async () => {
+    const run = service([]);
+    await show(run.profiles, { agents: agents(), launchApi: launchApi() });
+    await savedElsewhere(run, { runtime: { ...document().runtime, effort: "max" } });
+    fireEvent.change(overviewSelect("Model for Alpha"), { target: { value: "sonnet" } });
+    await settleAll();
+    expect(screen.getByRole("alert").textContent).toBe(t("profiles.conflict.pick"));
+    expect(overviewSelect("Thinking level for Alpha").value).toBe("max");
+    fireEvent.change(overviewSelect("Model for Alpha"), { target: { value: "sonnet" } });
+    await settleAll();
+    expect(run.revise.mock.calls[2]?.slice(2, 4)).toEqual([
+      2,
+      { ...document(), runtime: { ...document().runtime, effort: "max", model: "sonnet" } },
+    ]);
+  });
+
   it("changes nothing for a receipt of a profile that is not the chosen one", async () => {
     const run = service([], {
       revise: vi.fn(async () => ({ profile_id: B, revision: 2, state_revision: 1 })),
@@ -3718,4 +3878,88 @@ describe("ProfilesView MCP servers section", () => {
     expect(screen.getByText("No servers of its own yet.")).toBeTruthy();
     expect(addField().disabled).toBe(false);
   });
+});
+
+it("offers Retry for a list that could not be read", async () => {
+  const list = vi
+    .fn<ProfileApi["list"]>(async () => [summary()])
+    .mockRejectedValueOnce(new ProfileApiError(429, "overloaded"));
+  render(<ProfilesView api={api({ list })} />);
+  await settle();
+  expect(screen.getByRole("alert").textContent).toContain("Profile operations are busy.");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(screen.getByRole("button", { name: "Alpha — claude — revision 1" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("offers Retry for a profile that could not be read", async () => {
+  const get = vi
+    .fn<ProfileApi["get"]>(async (id) => definition(id))
+    .mockRejectedValueOnce(new ProfileApiError(429, "overloaded"));
+  render(<ProfilesView api={api({ get })} initialSelectedId={A} />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle();
+  expect(screen.getByRole("textbox", { name: "Name" })).toBeTruthy();
+});
+
+it("keeps the listed profiles when the read after a save fails", async () => {
+  const list = vi.fn<ProfileApi["list"]>(async () => [summary()]);
+  render(<ProfilesView api={api({ list })} initialSelectedId={A} />);
+  await settle();
+  list.mockRejectedValue(new ProfileApiError(429, "overloaded"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "New" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
+  await settle();
+  await settle();
+  expect(screen.getByRole("button", { name: "Alpha — claude — revision 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it.each([
+  ["capacity", "64 active profiles"],
+  ["archive_full", "256 archived profiles"],
+  ["revisions_full", "256 saved versions"],
+  ["storage_full", "Shorten the instructions"],
+] as const)("names what is full when a save is refused with %s", async (code, words) => {
+  const revise = vi.fn<ProfileApi["revise"]>().mockRejectedValue(new ProfileApiError(429, code));
+  render(<ProfilesView api={api({ revise })} initialSelectedId={A} />);
+  await settle();
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "New" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save revision" }));
+  await settle();
+  expect(screen.getByRole("alert").textContent).toContain(words);
+});
+
+it("drops a failed Compare's error when another profile is chosen or this one is copied", async () => {
+  render(
+    <ProfilesView
+      api={api({
+        list: vi.fn(async () => [summary(A, "Alpha"), summary(B, "Beta")]),
+        get: vi.fn(async (id) => definition(id, id === A ? "Alpha" : "Beta")),
+        compare: vi.fn(async () => {
+          throw new ProfileApiError(404, "not_found");
+        }),
+      })}
+    />,
+  );
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /Alpha .* claude/ }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  await settle();
+  expect(screen.getByRole("alert").textContent).toBe("The profile or revision was not found.");
+
+  fireEvent.click(screen.getByRole("button", { name: /Beta .* claude/ }));
+  await settle();
+  expect(screen.queryByText("The profile or revision was not found.")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  await settle();
+  expect(screen.getByText("The profile or revision was not found.")).toBeTruthy();
+  fireEvent.click(screen.getByText("Advanced"));
+  fireEvent.click(screen.getByRole("button", { name: t("profiles.duplicateAsClaudeCode") }));
+  await settle();
+  expect(screen.queryByText("The profile or revision was not found.")).toBeNull();
 });

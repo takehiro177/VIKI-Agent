@@ -408,6 +408,31 @@ def test_list_is_metadata_only_and_paginated(
     assert [row.command_id for row in second.commands] == [OTHER] and second.next_after is None
 
 
+def test_recent_pages_newest_first_without_a_gap_or_a_repeat(
+    service: CommandService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The ids run against the time, and the last two sends share one millisecond.
+    sends = [(9, 1), (8, 2), (1, 3), (2, 3)]
+    ids = []
+    for revision, (n, second) in enumerate(sends, start=1):
+        ids.append(f"00000000-0000-4000-8000-{n:012x}")
+        sid = f"00000000-0000-4000-8000-{n + 100:012x}"
+        drafts(tmp_path).save(sid, 0, f"message {revision}")
+        monkeypatch.setattr(commands, "_now", lambda s=second: f"2026-10-01T00:00:0{s}.000Z")
+        service.accept(CommandInput(ids[-1], sid, GEN, 1))
+
+    first = service.recent(limit=2)
+    assert [row.command_id for row in first.commands] == [ids[3], ids[2]]
+    assert first.next_after == f"2026-10-01T00:00:03.000Z_{ids[2]}"
+    second_page = service.recent(after=first.next_after, limit=2)
+    assert [row.command_id for row in second_page.commands] == [ids[1], ids[0]]
+    assert second_page.next_after is None
+    for after in ("new", ids[0], f"yesterday_{ids[0]}", "2026-10-01T00:00:03.000Z_new"):
+        with pytest.raises(CommandError) as failure:
+            service.recent(after=after)
+        assert failure.value.code == "invalid_page"
+
+
 @pytest.mark.parametrize("quota", ["MAX_COMMANDS", "MAX_SCOPE_BYTES"])
 def test_quota_refuses_without_eviction_and_duplicates_still_recover(
     service: CommandService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quota: str

@@ -12,7 +12,7 @@
   min-width: 0;
 }
 
-.dloop-card {
+.dloop-inventory-card {
   display: grid;
   align-content: start;
   gap: 6px;
@@ -23,13 +23,13 @@
   background: var(--s0);
 }
 
-.dloop-card h4,
-.dloop-card p,
+.dloop-inventory-card h4,
+.dloop-inventory-card p,
 .dloop-answer-group h4 {
   margin: 0;
 }
 
-.dloop-card h4,
+.dloop-inventory-card h4,
 .dloop-answer-group h4 {
   color: var(--t0);
   font-size: 13px;
@@ -308,7 +308,7 @@
     overflow-wrap: anywhere;
   }
 
-  .dloop-card {
+  .dloop-inventory-card {
     padding: 8px;
   }
 }

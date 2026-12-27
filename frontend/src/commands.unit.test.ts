@@ -6,8 +6,6 @@ import { capabilitiesFixture, fakeShellApi, listingFixture, workspaceFixture } f
 const ALL_IDS: CommandId[] = [
   "session.new",
   "search.conversations",
-  "search.vault",
-  "command.run",
   "workspace.create",
   "workspace.open",
   "workspace.later",
@@ -64,8 +62,6 @@ describe("the commandFor table", () => {
     expect(reasonsFor(snap())).toEqual({
       "session.new": "enabled",
       "search.conversations": "enabled",
-      "search.vault": "reason.vault_search_in_view",
-      "command.run": "enabled",
       "workspace.create": "reason.storage_not_ready",
       "workspace.open": "reason.storage_not_ready",
       "workspace.later": null,
@@ -86,8 +82,6 @@ describe("the commandFor table", () => {
     expect(reasonsFor(READY)).toEqual({
       "session.new": "enabled",
       "search.conversations": "enabled",
-      "search.vault": "reason.vault_search_in_view",
-      "command.run": "enabled",
       "workspace.create": "enabled",
       "workspace.open": "enabled",
       "workspace.later": null,
@@ -108,8 +102,6 @@ describe("the commandFor table", () => {
     expect(reasonsFor(RECOVERY)).toEqual({
       "session.new": "reason.provider_not_ready",
       "search.conversations": "reason.recovery",
-      "search.vault": "reason.vault_search_in_view",
-      "command.run": "reason.provider_not_ready",
       "workspace.create": "reason.recovery",
       "workspace.open": "reason.recovery",
       "workspace.later": null,
@@ -134,10 +126,6 @@ describe("the commandFor table", () => {
     expect(commandFor("session.new", blocked)).toEqual({
       enabled: true,
       reason: null,
-    });
-    expect(commandFor("command.run", blocked)).toEqual({
-      enabled: false,
-      reason: "reason.provider_not_ready",
     });
     expect(commandFor("provider.setup", blocked)).toEqual({ enabled: true, reason: null });
   });
@@ -171,14 +159,6 @@ describe("the commandFor table", () => {
     expect(commandFor("search.conversations", readOnly).enabled).toBe(true);
     expect(commandFor("data.open", readOnly).enabled).toBe(true);
     expect(commandFor("data.export_diagnostics", readOnly).enabled).toBe(true);
-  });
-
-  it("vault search is enabled only by a feature the backend does not serve yet", () => {
-    const later = snap({
-      capabilities: capabilitiesFixture({ features: { vault_search: true } }),
-      capabilitiesStatus: "ready",
-    });
-    expect(commandFor("search.vault", later)).toEqual({ enabled: true, reason: null });
   });
 
   it("workspace.select needs a vault registration", () => {
@@ -262,9 +242,7 @@ describe("the commandFor table", () => {
 
   it("shortcuts are key names, never server text", () => {
     expect(SHORTCUTS).toEqual({
-      "session.new": "Alt+N",
       "search.conversations": "Ctrl+K",
-      "search.vault": "Ctrl+Shift+K",
       "settings.open": "Ctrl+,",
     });
   });
@@ -279,6 +257,5 @@ describe("the commandFor table", () => {
     expect(reasonsFor(shell)["workspace.create"]).toBe("enabled");
     expect(reasonsFor(shell)["workspace.select"]).toBe("reason.no_workspaces");
     expect(reasonsFor(shell)["session.new"]).toBe("enabled");
-    expect(reasonsFor(shell)["search.vault"]).toBe("reason.vault_search_in_view");
   });
 });

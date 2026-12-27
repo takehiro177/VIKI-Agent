@@ -7,8 +7,17 @@ import {
   type SyncApi,
   SyncApiError,
 } from "../../clients/code/syncApi";
+import { gitFactsOf } from "../../state/projects";
+import type { PrPull } from "../../state/pullFacts";
 import type { GitFacts, ProjectFacts, Stage } from "../../state/stage";
-import { type GitRead, healthFacts, useHealth, WorktreeFacts, whyText } from "./WorktreeFacts";
+import {
+  type GitRead,
+  refusedKeepWords,
+  stageWhy,
+  useHealth,
+  WorktreeFacts,
+  whyText,
+} from "./WorktreeFacts";
 
 afterEach(cleanup);
 
@@ -34,7 +43,7 @@ const REMOTE: HealthBaseJson = { name: "origin/main", oid: "2".repeat(40), remot
 
 const ready = (r: HealthWorktreeJson, base: HealthBaseJson | null): GitRead => ({
   status: "ready",
-  facts: healthFacts(r, base),
+  facts: gitFactsOf(r, base),
   health: r,
   base,
 });
@@ -44,16 +53,16 @@ test("a truncated change count reads as a floor on the facts line", () => {
   render(
     <WorktreeFacts
       branch="viki/x"
-      git={{ status: "ready", facts: healthFacts(capped, LOCAL), health: capped, base: LOCAL }}
+      git={{ status: "ready", facts: gitFactsOf(capped, LOCAL), health: capped, base: LOCAL }}
       onRefresh={vi.fn()}
     />,
   );
   expect(screen.getByText("viki/x from main · 500+ changed")).toBeTruthy();
 });
 
-describe("healthFacts", () => {
+describe("gitFactsOf", () => {
   test("a clean row with a local base has no changes, nothing ahead or behind and may fast-forward", () => {
-    expect(healthFacts(row(), LOCAL)).toEqual({
+    expect(gitFactsOf(row(), LOCAL)).toEqual({
       changes: 0,
       committable: true,
       truncated: false,
@@ -61,7 +70,9 @@ describe("healthFacts", () => {
       behind: 0,
       remote: false,
       fastForward: true,
+      uncounted: false,
       base: "main",
+      baseCopy: "local",
       conflicts: 0,
       operation: null,
       upstream: null,
@@ -69,7 +80,7 @@ describe("healthFacts", () => {
   });
 
   test("counts changes, ahead and behind the base, and names the base", () => {
-    const facts = healthFacts(row({ changes: 2, base_ahead: 3, base_behind: 1 }), REMOTE);
+    const facts = gitFactsOf(row({ changes: 2, base_ahead: 3, base_behind: 1 }), REMOTE);
     expect(facts).toMatchObject({
       changes: 2,
       ahead: 3,
@@ -80,23 +91,34 @@ describe("healthFacts", () => {
   });
 
   test("a local base the branch is behind is not a fast-forward", () => {
-    expect(healthFacts(row({ base_ahead: 1, base_behind: 2 }), LOCAL).fastForward).toBe(false);
+    expect(gitFactsOf(row({ base_ahead: 1, base_behind: 2 }), LOCAL).fastForward).toBe(false);
   });
 
-  test("no base means no counts and no fast-forward", () => {
-    const facts = healthFacts(row({ base_ahead: null, base_behind: null }), null);
-    expect(facts).toMatchObject({ ahead: 0, behind: 0, base: "", fastForward: false });
+  test("a base with no copy from its remote goes by its local name and says it is unpushed", () => {
+    const unpushed: HealthBaseJson = { name: "origin/feature", oid: null, remote: "origin" };
+    expect(gitFactsOf(row({ base_ahead: 3 }), unpushed)).toMatchObject({
+      ahead: 3,
+      base: "feature",
+      baseCopy: "unpushed",
+      fastForward: false,
+    });
+    expect(gitFactsOf(row(), REMOTE)).toMatchObject({ base: "origin/main", baseCopy: "remote" });
+  });
+
+  test("no base means uncounted and no fast-forward", () => {
+    const facts = gitFactsOf(row({ base_ahead: null, base_behind: null }), null);
+    expect(facts).toMatchObject({ uncounted: true, base: "", fastForward: false });
   });
 
   test.each([
     ["an operation in progress", { operation: "merge" as const }],
     ["a truncated change list", { truncated: true }],
   ])("%s is not committable here", (_name, over) => {
-    expect(healthFacts(row({ changes: 1, ...over }), LOCAL).committable).toBe(false);
+    expect(gitFactsOf(row({ changes: 1, ...over }), LOCAL).committable).toBe(false);
   });
 
   test("conflicts and the operation carry over", () => {
-    expect(healthFacts(row({ conflicts: 2, operation: "merge" }), LOCAL)).toMatchObject({
+    expect(gitFactsOf(row({ conflicts: 2, operation: "merge" }), LOCAL)).toMatchObject({
       conflicts: 2,
       operation: "merge",
     });
@@ -104,15 +126,15 @@ describe("healthFacts", () => {
 
   test("a ready remote gives its counts as upstream; unsupported, none or never pushed give null", () => {
     const ready = { name: "origin", state: "ready" as const, ahead: 2, behind: 1 };
-    expect(healthFacts(row({ remote: ready }), LOCAL)).toMatchObject({
+    expect(gitFactsOf(row({ remote: ready }), LOCAL)).toMatchObject({
       remote: true,
       upstream: { ahead: 2, behind: 1 },
     });
     expect(
-      healthFacts(row({ remote: { ...ready, ahead: null, behind: null } }), LOCAL),
+      gitFactsOf(row({ remote: { ...ready, ahead: null, behind: null } }), LOCAL),
     ).toMatchObject({ remote: true, upstream: null });
     expect(
-      healthFacts(
+      gitFactsOf(
         row({ remote: { name: "origin", state: "unsupported", ahead: null, behind: null } }),
         LOCAL,
       ),
@@ -176,6 +198,7 @@ describe("whyText in review says which wait it is", () => {
   const pull = (
     checks: "passed" | "failed" | "pending",
     review: "required" | "approved" | "none",
+    noChecks = false,
   ) =>
     facts({
       branch: "b",
@@ -190,6 +213,7 @@ describe("whyText in review says which wait it is", () => {
           title: "Fix",
           base: "main",
           checks,
+          ...(noChecks ? { noChecks: true as const } : {}),
           review,
           mergeable: "yes",
           mergeState: "clean",
@@ -204,6 +228,7 @@ describe("whyText in review says which wait it is", () => {
       pull("passed", "required"),
       "Checks passed; waiting on review.",
     ],
+    ["no checks, review required", pull("passed", "required", true), "Waiting on review."],
     ["checks pending, review approved", pull("pending", "approved"), "Waiting on checks."],
     ["checks pending, no review", pull("pending", "none"), "Waiting on checks."],
     [
@@ -214,6 +239,12 @@ describe("whyText in review says which wait it is", () => {
     ["nothing known", facts(), "The pull request is open and waiting on checks or review."],
   ])("%s", (_name, f, words) => {
     expect(whyText(f, "in_review")).toBe(words);
+  });
+
+  test("ready to merge without checks does not say that checks passed", () => {
+    expect(whyText(pull("passed", "approved", true), "ready_to_merge")).toBe(
+      "The pull request is ready to merge.",
+    );
   });
 });
 
@@ -253,6 +284,19 @@ describe("whyText when the GitHub CLI cannot open the pull request", () => {
     expect(whyText(f, "idle")).toBe("Nothing is running here.");
   });
 
+  test("a base GitHub may not have says to push it first, only while commits wait for it", () => {
+    const f = unpublished({ read: "ok", pull: null });
+    const git = { ...(f.git as GitFacts), base: "feature", baseCopy: "unpushed" as const };
+    const words =
+      "VIKI Agent sees no copy of feature on GitHub. Push feature first (git push -u) to open a pull request from here.";
+    expect(whyText({ ...f, git }, "idle")).toBe(words);
+    expect(whyText({ ...f, git: { ...git, baseCopy: "local" } }, "idle")).toBe(words);
+    expect(whyText({ ...f, git: { ...git, ahead: 0 } }, "idle")).toBe("Nothing is running here.");
+    expect(whyText({ ...f, git, pr: { read: "not_github" } }, "idle")).toBe(
+      "Nothing is running here.",
+    );
+  });
+
   test("a read that worked says nothing about gh", () => {
     expect(whyText(unpublished({ read: "ok", pull: null }), "idle")).toBe(
       "Nothing is running here.",
@@ -286,12 +330,45 @@ describe("whyText for git that stopped", () => {
       { conflicts: 1, operation: "merge" },
       "A merge stopped with 1 conflict.",
     ],
-    ["conflicts and no operation", { conflicts: 3 }, "A merge stopped with 3 conflicts."],
+    ["conflicts and no operation", { conflicts: 3 }, "3 files have conflicts."],
+    ["one conflict and no operation", { conflicts: 1 }, "1 file has conflicts."],
     ["a merge without conflicts", { operation: "merge" }, "A merge is in progress."],
     ["a rebase", { conflicts: 2, operation: "rebase" }, "A rebase is in progress."],
     ["a cherry-pick", { operation: "cherry_pick" }, "A cherry-pick is in progress."],
   ])("%s", (_name, over, words) => {
     expect(whyText(facts({ git: git(over) }), "needs_you")).toBe(words);
+  });
+
+  test.each<[string, Partial<PrPull>, string]>([
+    ["failed checks", { checks: "failed" }, "Checks failed on the pull request."],
+    [
+      "a requested change",
+      { review: "changes_requested" },
+      "Changes were requested on the pull request.",
+    ],
+    ["a conflict", { mergeable: "conflicting" }, "The pull request conflicts with its base."],
+    ["a branch behind", { mergeState: "behind" }, "The pull request is behind its base."],
+  ])("%s on the pull request", (_name, over, words) => {
+    const pull: PrPull = {
+      number: 4,
+      state: "open",
+      draft: false,
+      headMatches: true,
+      headOid: "1".repeat(40),
+      title: "x",
+      base: "main",
+      checks: "passed",
+      review: "none",
+      mergeable: "yes",
+      mergeState: "clean",
+      url: "https://github.com/o/r/pull/4",
+      ...over,
+    };
+    const f = facts({ pr: { read: "ok", pull } });
+    expect(whyText(f, "needs_you")).toBe(words);
+    expect(stageWhy(f, "needs_you")).toBe(words);
+    const waiting = { ...f, chats: { count: 1, waitingId: "s1", runningId: null } };
+    expect(stageWhy(waiting, "needs_you")).toBe("A card waits in a chat here.");
   });
 
   test("a waiting card keeps its own words", () => {
@@ -401,6 +478,11 @@ describe("WorktreeFacts", () => {
     expect(screen.getByText("viki/x from main · 2 changed · ↑3 main")).toBeTruthy();
   });
 
+  test("counts against an unpushed base name the local branch", () => {
+    show(ready(row({ base_ahead: 3 }), { name: "origin/feature", oid: null, remote: "origin" }));
+    expect(screen.getByText("viki/x from feature · clean · ↑3 feature")).toBeTruthy();
+  });
+
   test("only behind shows only the down arrow", () => {
     show(ready(row({ base_behind: 4 }), REMOTE));
     expect(screen.getByText("viki/x from main · clean · ↓4 origin/main")).toBeTruthy();
@@ -413,7 +495,7 @@ describe("WorktreeFacts", () => {
 
   test("without a base the branch stands alone", () => {
     show(ready(row({ changes: 1, base_ahead: null, base_behind: null }), null));
-    expect(screen.getByText("viki/x · 1 changed")).toBeTruthy();
+    expect(screen.getByText("viki/x · 1 changed · ↑? ↓?")).toBeTruthy();
   });
 
   test("unreadable git says so and offers Refresh", () => {
@@ -442,4 +524,14 @@ describe("WorktreeFacts", () => {
     expect(container.textContent).toBe("viki/x");
     expect(screen.queryByRole("button")).toBeNull();
   });
+});
+
+test.each([
+  ["worktree_in_use", "A session, check or preview is using it."],
+  ["in_use", "A program has a file or folder open inside it."],
+  ["trust_required", "Its folder isn't trusted now."],
+  ["recent", "Changed recently."],
+  ["unavailable", null],
+])("a Clean up refused with %s reads as the reason that kept the tree", (code, words) => {
+  expect(refusedKeepWords(code)).toBe(words);
 });

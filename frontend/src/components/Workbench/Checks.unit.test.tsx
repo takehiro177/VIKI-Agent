@@ -8,9 +8,10 @@ import {
   ChecksApiError,
   type CodeCheckJson,
 } from "../../clients/code/checksApi";
-import { runLine } from "../../clients/code/checkWords";
+import { checksRefusal, runLine } from "../../clients/code/checkWords";
 import type { WorktreeJson } from "../../clients/code/rootsApi";
 import { noteWorktree, resetRoots } from "../../state/sessionRoots";
+import { hasUnsavedWork } from "../../state/unsavedWork";
 import { restoreDocumentVisibility, setDocumentHidden } from "../../testing/visibility";
 import { Checks } from "./Checks";
 
@@ -179,6 +180,23 @@ describe("the checkout", () => {
     expect(api.list).toHaveBeenLastCalledWith(W, one.worktree_id, expect.anything());
   });
 
+  test("a refused run says so only in its own checkout", async () => {
+    const one = worktree({ branch: "viki/one" });
+    noteWorktree(one);
+    const api = stub({
+      list: vi.fn().mockResolvedValue([check()]),
+      run: vi.fn().mockRejectedValue(new ChecksApiError("worktree_not_ready")),
+    });
+    render(<Checks api={api} folder={folder()} canRun initialWorktree={one.worktree_id} />);
+    await settle();
+    click("Run");
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe("This worktree is not ready.");
+    fireEvent.change(screen.getByRole("combobox", { name: "Run in" }), { target: { value: "" } });
+    await settle();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("initialWorktree preselects that ready worktree and lists there", async () => {
     const one = worktree({ branch: "viki/one" });
     noteWorktree(one);
@@ -261,7 +279,11 @@ describe("a check's row", () => {
     expect(
       screen.getByText("This check can't be read on this computer. Delete it and add it again."),
     ).toBeTruthy();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Delete", "Add"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Refresh",
+      "Delete",
+      "Add",
+    ]);
   });
 });
 
@@ -443,6 +465,7 @@ describe("earlier runs", () => {
     const api = stub({
       list: vi.fn().mockResolvedValue([check({ last_run: here })]),
       runs: vi.fn().mockResolvedValue([here, there, stray]),
+      output: vi.fn().mockResolvedValue(outputOf({ run: there, done: true })),
     });
     await show(api);
     click("Earlier runs");
@@ -458,9 +481,12 @@ describe("earlier runs", () => {
     click("Show output", items[1]);
     await settle();
     expect(api.output).toHaveBeenCalledWith(there.run_id, 0, expect.anything());
+    expect(screen.getByText(/^build — /)).toBeTruthy();
     click("Back to the list");
     await settle();
     expect(screen.getByRole("button", { name: "Earlier runs" })).toBeTruthy();
+    // The earlier run's result does not stay under the list.
+    expect(screen.queryByText(/^build — /)).toBeNull();
   });
 
   test("a failed read shows the failure words", async () => {
@@ -648,8 +674,10 @@ describe("the add form", () => {
     expect(add().disabled).toBe(true);
     fill("lint", "npm run lint");
     expect(add().disabled).toBe(false);
+    expect(hasUnsavedWork()).toBe(true);
     fireEvent.click(add());
     await settle();
+    expect(hasUnsavedWork()).toBe(false);
     expect(api.add).toHaveBeenCalledWith(W, {
       name: "lint",
       command: "npm run lint",
@@ -708,6 +736,21 @@ describe("the add form", () => {
     expect(screen.getAllByText("Runs in every new worktree")).toHaveLength(1);
   });
 
+  test("a waiting setup says so and is read again until it runs", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce([check({ setup: true, waiting: true })])
+      .mockResolvedValue([check({ setup: true, last_run: live() })]);
+    await show(stub({ list }));
+    expect(screen.getByText("Waiting for another run to end.")).toBeTruthy();
+    expect(screen.queryByText("Not run here yet.")).toBeNull();
+    expect((screen.getByRole("button", { name: "Run" }) as HTMLButtonElement).disabled).toBe(true);
+    await tick(1000);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Waiting for another run to end.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
   test("a setup_taken refusal says to delete the other check", async () => {
     const api = stub({ add: vi.fn().mockRejectedValue(new ChecksApiError("setup_taken")) });
     await show(api);
@@ -717,6 +760,31 @@ describe("the add form", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Another check already runs in every new worktree. Delete it first.",
     );
+  });
+
+  test("an Add with no answer says it may be stored and shows the stored check", async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([check({ name: "a" })]);
+    const api = stub({ list, add: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")) });
+    await show(api);
+    fill("a", "b");
+    fireEvent.click(add());
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The answer did not arrive. It may have finished; the list shows what is there now.",
+    );
+    expect(row("a")).toBeTruthy();
+  });
+
+  test("a server that refuses with unavailable is not told as a lost answer", async () => {
+    const api = stub({ add: vi.fn().mockRejectedValue(new ChecksApiError("unavailable", true)) });
+    await show(api);
+    fill("a", "b");
+    fireEvent.click(add());
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(checksRefusal("unavailable"));
   });
 
   test("a refusal shows its words and keeps what was typed", async () => {
@@ -738,5 +806,140 @@ describe("the add form", () => {
     fireEvent.click(add());
     await settle();
     expect(screen.getByRole("button", { name: "Adding…" })).toBeTruthy();
+    for (const field of ["Name", "Command"])
+      expect((screen.getByLabelText(field) as HTMLInputElement).readOnly, field).toBe(true);
   });
 });
+
+describe("a result line", () => {
+  /** One run of `build` that passed, and back at the list. */
+  async function passedOnce(api: ChecksApi) {
+    await show(api);
+    click("Run", row("build"));
+    await settle();
+    await settle();
+    await settle();
+    expect(screen.getByText("build — Passed")).toBeTruthy();
+    click("Back to the list");
+    await settle();
+  }
+  const passing = () => {
+    const second = live();
+    return stub({
+      list: vi.fn().mockResolvedValue([check()]),
+      run: vi.fn().mockResolvedValueOnce(live()).mockResolvedValue(second),
+      output: vi.fn(async (runId: string) =>
+        runId === second.run_id ? outputOf({ run: second }) : outputOf({ run: run(), done: true }),
+      ),
+    });
+  };
+
+  test("goes with the checkout it ran in", async () => {
+    const one = worktree();
+    noteWorktree(one);
+    await passedOnce(passing());
+    fireEvent.change(screen.getByRole("combobox", { name: "Run in" }), {
+      target: { value: one.worktree_id },
+    });
+    await settle();
+    expect(screen.queryByText("build — Passed")).toBeNull();
+  });
+
+  test("goes when the next run starts", async () => {
+    await passedOnce(passing());
+    click("Run", row("build"));
+    await settle();
+    expect(screen.queryByText("build — Passed")).toBeNull();
+  });
+});
+
+test("earlier runs that answer late do not replace the output of the run just started", async () => {
+  let started!: (value: CheckRunJson) => void;
+  let listed!: (value: CheckRunJson[]) => void;
+  const api = stub({
+    list: vi.fn().mockResolvedValue([check(), check({ check_id: id(2), name: "lint" })]),
+    run: vi.fn(() => new Promise<CheckRunJson>((resolve) => (started = resolve))),
+    runs: vi.fn(() => new Promise<CheckRunJson[]>((resolve) => (listed = resolve))),
+  });
+  await show(api);
+  click("Run", row("build"));
+  click("Earlier runs", row("lint"));
+  await act(async () => started(live()));
+  await act(async () => listed([]));
+  expect(screen.getByRole("heading", { name: "Output of build" })).toBeTruthy();
+});
+
+test("Refresh reads the list again and clears a read error", async () => {
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new ChecksApiError("vault_locked"))
+    .mockResolvedValue([check()]);
+  await show(stub({ list }));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  click("Refresh");
+  await settle();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("npm run build")).toBeTruthy();
+});
+
+test("a chosen worktree comes back when its removal is refused", async () => {
+  const one = worktree({ branch: "viki/one" });
+  noteWorktree(one);
+  await show(stub());
+  const picker = screen.getByRole("combobox", { name: "Run in" }) as HTMLSelectElement;
+  fireEvent.change(picker, { target: { value: one.worktree_id } });
+  await settle();
+  await act(async () => noteWorktree({ ...one, state: "removing" }));
+  expect(picker.value).toBe("");
+  expect(screen.queryByText(/is gone/)).toBeNull();
+  await act(async () => noteWorktree(one));
+  expect(picker.value).toBe(one.worktree_id);
+});
+
+test("a chosen worktree that goes away is said until the next choice", async () => {
+  const one = worktree({ branch: "viki/one" });
+  const two = worktree({ branch: "viki/two" });
+  noteWorktree(one);
+  noteWorktree(two);
+  const api = stub();
+  await show(api);
+  const picker = screen.getByRole("combobox", { name: "Run in" }) as HTMLSelectElement;
+  fireEvent.change(picker, { target: { value: one.worktree_id } });
+  await settle();
+  await act(async () => noteWorktree({ ...one, state: "removed" }));
+  const words = "The worktree viki/one is gone. This folder is selected now.";
+  expect(screen.getByText(words)).toBeTruthy();
+  expect(picker.value).toBe("");
+  expect(api.list).toHaveBeenLastCalledWith(W, null, expect.anything());
+  fireEvent.change(picker, { target: { value: two.worktree_id } });
+  await settle();
+  expect(screen.queryByText(words)).toBeNull();
+});
+
+test.each(["starts", "is refused"])(
+  'a run that %s after "Run in" changed leaves the chosen worktree on screen',
+  async (outcome) => {
+    const one = worktree({ branch: "viki/one" });
+    noteWorktree(one);
+    const started = Promise.withResolvers<CheckRunJson>();
+    const api = stub({
+      list: vi.fn().mockResolvedValue([check()]),
+      run: vi.fn().mockReturnValue(started.promise),
+    });
+    await show(api);
+    click("Run");
+    fireEvent.change(screen.getByRole("combobox", { name: "Run in" }), {
+      target: { value: one.worktree_id },
+    });
+    await settle();
+    await act(async () => {
+      if (outcome === "starts") started.resolve(live());
+      else started.reject(new ChecksApiError("unavailable"));
+    });
+
+    expect(screen.queryByRole("heading", { name: /Output of/ })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.list).toHaveBeenLastCalledWith(W, one.worktree_id, expect.anything());
+  },
+);

@@ -82,15 +82,6 @@ test("a fold click asks the parent for the opposite state", () => {
   expect(props.onFold).toHaveBeenCalledWith("home:working", false);
 });
 
-test("a group with no cards is not drawn", () => {
-  setup([
-    { id: "needs", cards: [] },
-    { id: "working", cards: [card("kanban/w1.md", "working")] },
-  ]);
-  expect(screen.queryByRole("button", { name: /^Needs you/ })).toBeNull();
-  expect(head(/^In progress/)).toBeTruthy();
-});
-
 test("six rows show whole with no button", () => {
   setup([{ id: "working", cards: cards("kanban/w", "working", 6) }]);
   expect(screen.getAllByRole("listitem")).toHaveLength(6);

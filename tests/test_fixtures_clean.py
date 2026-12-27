@@ -24,7 +24,8 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -60,6 +61,7 @@ from scrub_fixture import (  # noqa: E402
     DO_NOT_COMMIT,
     OWNER,
     cli,
+    joined_block_problems,
     kept_entries,
     problems,
     scrub_line,
@@ -122,9 +124,6 @@ ALLOWED: dict[str, frozenset[str]] = {
     # The data-locations catalog names the provider location kinds the API reports (`home`,
     # `credentials`) as keys; the values never carry a path or a file name.
     "frontend/src/i18n/data.ts": frozenset({CREDENTIALS}),
-    # The starter's CLAUDE.md imports AGENTS.md on its own line; JSON writes the line break
-    # before it as `\n`, so the import reads as an address once escaped.
-    "src/viki_agent/resources/starter-history.json": frozenset({"n@" + "AGENTS.md"}),
     # The scrubber is where the banned list lives.
     "scripts/scrub_fixture.py": frozenset(
         {CREDENTIALS, USERS_SLASH, USERS_JSON, USERS_JSON2, API_KEY, SLUG}
@@ -412,6 +411,14 @@ def _file_owner_problems(name: str, data: bytes) -> set[str]:
     return set(found)
 
 
+def _split_problems(name: str, data: bytes) -> set[str]:
+    """What a committed capture shows only once its streamed deltas are joined."""
+    if not name.startswith("tests/fixtures/") or not name.endswith(".jsonl"):
+        return set()
+    lines = data.decode("utf-8").split("\n")
+    return set(joined_block_problems([line for line in lines if line.strip()]))
+
+
 def _committed_files() -> list[str]:
     """Every path `git add -A && git commit` would capture, tracked or not yet — the set that
     can leave this machine on the next commit, not just the one after."""
@@ -471,12 +478,21 @@ def test_committed_files_carry_no_owner_data() -> None:
             if problem := certificate_bundle_problem(data):
                 found.add(problem)
         else:
-            found = _file_owner_problems(name, path.read_bytes())
+            data = path.read_bytes()
+            found = _file_owner_problems(name, data) | _split_problems(name, data)
         if extra := sorted(found - ALLOWED.get(name, frozenset())):
             offenders[name] = extra
     for area in MUST_REACH:
         assert any(name.startswith(area) for name in scanned), f"the scan never reached {area}"
     assert offenders == {}
+
+
+def test_the_scan_joins_a_fixtures_streamed_deltas(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scrub_fixture, "OWNER", "someone")
+    data = "\n".join(json.dumps(out(text_delta(half))) for half in ("some", "one")).encode()
+    name = "tests/fixtures/claude/synthetic.jsonl"
+    assert _file_owner_problems(name, data) == set()
+    assert _split_problems(name, data) == {"someone"}
 
 
 @pytest.mark.parametrize("name", ["README.md", "AGENTS.md"])
@@ -1203,12 +1219,17 @@ async def test_run_closes_the_session_a_broken_scenario_abandoned(
         await cap.open(rec, Launch("abandoned"))
         raise TimeoutError("the turn never finished")
 
+    async def passes(cap: capture.Capture, rec: capture.Recorder) -> capture.Obs:
+        return {"pass": True}
+
     monkeypatch.setitem(capture.SCENARIOS, "zz", ("abandons its session", abandons))
-    assert await capture.run(["zz"]) == 0
+    monkeypatch.setitem(capture.SCENARIOS, "zzz", ("passes", passes))
+    assert await capture.run(["zz", "zzz"]) == 1  # one failed scenario fails the run
     assert [control.closed for control in fake_claude["made"]] == [True]
     run_dir = next(cfg.captures_dir.iterdir())
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert "TimeoutError" in summary["results"]["zz"]["error"]
+    assert summary["results"]["zzz"]["pass"] is True  # and does not stop the ones after it
 
 
 async def test_run_seeds_a_scratch_folder_and_never_starts_in_the_vault(
@@ -1282,8 +1303,8 @@ async def test_run_refuses_a_set_claude_config_dir(
 HANG_GUARD_S = 30.0
 
 
-def _said(text: str) -> Entry:
-    message = {"role": "assistant", "content": [{"type": "text", "text": text}]}
+def _said(text: str, **extra: Any) -> Entry:
+    message = {"role": "assistant", "content": [{"type": "text", "text": text}], **extra}
     return out({"type": "assistant", "message": message, "session_id": SID})
 
 
@@ -1319,6 +1340,10 @@ def _turn(*middle: Entry, subtype: str = "success") -> list[Entry]:
     return [user_in(), out(init_frame()), *middle, out(result_frame(subtype=subtype))]
 
 
+def _mode(name: str) -> Entry:
+    return out({"type": "system", "subtype": "status", "permissionMode": name, "session_id": SID})
+
+
 _FETCH = {"url": "https://example.com"}
 _SUGGESTION = {
     "type": "addRules",
@@ -1346,14 +1371,27 @@ SCENARIO_SCRIPTS: dict[str, list[Entry]] = {
         *_asked("f1", "WebFetch", _FETCH, permission_suggestions=[_SUGGESTION]),
         _said("The fetch was declined."),
     ),
-    "09": [*_turn(out(text_delta("1")), subtype="error_during_execution"), *_turn(_said("done"))],
+    "09": [
+        user_in(),
+        out(init_frame()),
+        out(text_delta("1")),
+        out(
+            result_frame(subtype="error_during_execution")
+            | {"terminal_reason": "aborted_streaming"}
+        ),
+        *_turn(_said("done")),
+    ],
     "10": [*_turn(subtype="error_during_execution"), *_turn(_said("ok"))],
     "11": _turn(_said("B")),
-    "12": _turn(_said("hi")),
+    "12": _turn(_said("hi", model="claude-haiku-4-5")),
     "13": [],
     "22": _turn(_thought("twin primes below 200"), _said("3831")),
     "25": [*_turn(_said("warm")), *_turn(), *_turn(), *_turn()],
-    "26": _turn(*_asked("p1", "ExitPlanMode", {"plan": "1. list 2. report"})),
+    "26": _turn(
+        _mode("plan"),
+        *_asked("p1", "ExitPlanMode", {"plan": "1. list 2. report"}),
+        _mode("auto"),
+    ),
     "27": _turn(*_asked("a1", "WebFetch", _FETCH, agent_id="agent-1")),
     # The background agent's continuation turn arrives with no prompt of its own.
     "28": [
@@ -1438,6 +1476,86 @@ async def test_scenario_runs_through_the_real_transport(
     assert cap._open == []
 
 
+_ABORTED = {"type": "result", "subtype": "success", "terminal_reason": "aborted_streaming"}
+_ERRORED = {"type": "result", "subtype": "error_during_execution", "is_error": True}
+_ANSWERED = {"type": "result", "subtype": "success", "terminal_reason": "completed"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "passed"),
+    [
+        ([text_delta("1"), _ABORTED], _ANSWERED, True),
+        ([_ERRORED], _ANSWERED, False),  # no text, so no interrupt: the turn just failed
+        ([text_delta("1"), _ERRORED], _ANSWERED, False),
+        ([text_delta("1"), _ANSWERED], _ANSWERED, False),  # it ended before the interrupt
+        ([text_delta("1"), _ABORTED], _ERRORED, False),
+    ],
+)
+async def test_scenario_09_passes_only_when_the_interrupt_ended_the_turn(
+    tmp_path: Path, first: list[dict[str, Any]], second: dict[str, Any], passed: bool
+) -> None:
+    turns = AsyncMock(side_effect=[first, [second]])
+    cap = SimpleNamespace(open=AsyncMock(), turn=turns, close=AsyncMock())
+    rec = capture.Recorder(tmp_path / "09.jsonl", "09")
+    obs = await capture.s09(cast(capture.Capture, cap), rec)
+    rec.close()
+    assert obs["pass"] is passed
+
+
+def _scenario_cap(turns: list[list[dict[str, Any]]]) -> capture.Capture:
+    cap = SimpleNamespace(
+        cfg=SimpleNamespace(claude_home=Path("no-such-home")),
+        root=Path("scratch"),
+        open=AsyncMock(),
+        turn=AsyncMock(side_effect=turns),
+        close=AsyncMock(),
+    )
+    return cast(capture.Capture, cap)
+
+
+@pytest.mark.parametrize("broken", [None, 0, 1, 2])
+async def test_scenario_25_fails_when_a_command_ends_in_an_error(
+    tmp_path: Path, broken: int | None
+) -> None:
+    commands = [[_ERRORED if number == broken else _ANSWERED] for number in range(3)]
+    rec = capture.Recorder(tmp_path / "25.jsonl", "25")
+    obs = await capture.s25(_scenario_cap([[_ANSWERED], *commands]), rec)
+    rec.close()
+    assert obs["pass"] is (broken is None)
+
+
+@pytest.mark.parametrize(
+    ("model", "passed"), [("claude-haiku-4-5", True), ("claude-sonnet-5", False)]
+)
+async def test_scenario_12_passes_only_when_the_new_model_answered(
+    tmp_path: Path, model: str, passed: bool
+) -> None:
+    first = [_said("hi", model=model)["frame"], _ANSWERED]
+    rec = capture.Recorder(tmp_path / "12.jsonl", "12")
+    obs = await capture.s12(_scenario_cap([first, [_ANSWERED]]), rec)
+    rec.close()
+    assert obs["pass"] is passed
+
+
+@pytest.mark.parametrize(
+    ("modes", "passed"),
+    [(["plan", "auto"], True), (["plan"], False), (["auto", "plan"], False), ([], False)],
+)
+async def test_scenario_26_passes_only_when_the_mode_came_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, modes: list[str], passed: bool
+) -> None:
+    async def turn(_live: object, _text: str, *, on_ask: Any) -> list[dict[str, Any]]:
+        on_ask(await _ask("ExitPlanMode", {"plan": "1. list"}))
+        return [*(_mode(mode)["frame"] for mode in modes), _ANSWERED]
+
+    cap = _scenario_cap([])
+    monkeypatch.setattr(cap, "turn", turn)
+    rec = capture.Recorder(tmp_path / "26.jsonl", "26")
+    obs = await capture.s26(cap, rec)
+    rec.close()
+    assert obs["pass"] is passed
+
+
 def test_capture_never_reads_the_configured_vault(tmp_path: Path) -> None:
     assert "cfg.vault" not in inspect.getsource(capture)
     # The CLI's project folder replaces every non-ASCII-alphanumeric character, é included.
@@ -1449,11 +1567,11 @@ def test_capture_never_reads_the_configured_vault(tmp_path: Path) -> None:
 def test_scenario_23s_capture_is_named_so_the_scrubber_refuses_it(tmp_path: Path) -> None:
     poison = tmp_path / f"{capture._capture_name('23')}.jsonl"
     dest = tmp_path / "out.jsonl"
-    assert capture._capture_name("16") == "16"
+    assert capture._capture_name("09") == "09"
     # Neither file exists: a scenario whose capture may be committed is read (and fails on the
     # missing file), scenario 23's is refused before anything is read.
     with pytest.raises(FileNotFoundError):
-        scrub_main(tmp_path / "16.jsonl", dest, tmp_path)
+        scrub_main(tmp_path / "09.jsonl", dest, tmp_path)
     assert DO_NOT_COMMIT in poison.name
     assert scrub_main(poison, dest, tmp_path) == 1
     assert not dest.exists()

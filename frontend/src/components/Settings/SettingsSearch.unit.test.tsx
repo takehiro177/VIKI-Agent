@@ -103,3 +103,21 @@ test("opening a page from a result moves focus to that page's tab, never to the 
   expect(document.activeElement).toBe(document.getElementById("settings-tab-appearance"));
   expect(document.activeElement).not.toBe(document.body);
 });
+
+test("controls that are no document row are found on their page", () => {
+  for (const [query, page] of [
+    ["update", "diagnostics"],
+    ["licen", "diagnostics"],
+    ["setup", "general"],
+    ["microphone", "chat"],
+    ["git", "providers"],
+  ] as const)
+    expect(searchSettings(KEYS, query).map((group) => group.page)).toContain(page);
+  expect(searchSettings(KEYS, "preview").map((group) => group.page)).not.toContain("privacy");
+});
+
+test("full-width letters find what their half-width forms find", () => {
+  const wide = "\uff44\uff45\uff4e\uff53\uff49\uff54\uff59"; // "density"
+  expect(searchSettings(KEYS, wide)).toEqual(searchSettings(KEYS, "density"));
+  expect(searchSettings(KEYS, wide)).not.toEqual([]);
+});

@@ -1,7 +1,8 @@
 /**
  * A routine's recorded runs, newest first, 20 at a time. "Show more" asks for the rows before the
- * last one shown. A new `routineId` or `refreshKey` reloads from the top; leaving or changing
- * the id aborts what is in flight. Every server string is a text node.
+ * last one shown. A new `refreshKey` reads the first page again and keeps the older rows already
+ * loaded; a new `routineId` starts over; leaving or changing the id aborts what is in flight.
+ * Every server string is a text node.
  */
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import type { RoutineRun, RoutinesApi } from "../../clients/automation/routinesApi";
@@ -63,9 +64,18 @@ export function RunHistory({
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [more, setMore] = useState(false);
   const pending = useRef<AbortController | null>(null);
+  const shown = useRef(routineId);
+  const loaded = useRef(runs);
+  loaded.current = runs;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey only forces a reload
   useEffect(() => {
+    if (shown.current !== routineId) {
+      shown.current = routineId;
+      loaded.current = [];
+      setRuns([]);
+      setMore(false);
+    }
     load(undefined);
     return () => pending.current?.abort();
   }, [api, routineId, refreshKey]);
@@ -75,16 +85,17 @@ export function RunHistory({
     const mine = new AbortController();
     pending.current = mine;
     setStatus("loading");
-    if (before === undefined) {
-      setRuns([]);
-      setMore(false);
-    }
     api
       .runs(routineId, { limit: PAGE, ...(before === undefined ? {} : { before }) }, mine.signal)
       .then((page) => {
         if (mine.signal.aborted) return;
-        setRuns((current) => (before === undefined ? page : [...current, ...page]));
-        setMore(page.length === PAGE);
+        const ids = new Set(page.map((run) => run.occurrence_id));
+        const current = loaded.current;
+        // A first page that shares no row with what is shown would leave a gap, so it replaces all.
+        const joins = before !== undefined || current.some((run) => ids.has(run.occurrence_id));
+        const kept = joins ? current.filter((run) => !ids.has(run.occurrence_id)) : [];
+        setRuns(before === undefined ? [...page, ...kept] : [...kept, ...page]);
+        if (before !== undefined || kept.length === 0) setMore(page.length === PAGE);
         setStatus("ready");
       })
       .catch(() => {
@@ -104,7 +115,14 @@ export function RunHistory({
         </ul>
       ) : null}
       {status === "loading" ? <Loading>{t("routines.loading")}</Loading> : null}
-      {status === "error" ? <p role="alert">{t("routines.error.generic")}</p> : null}
+      {status === "error" ? (
+        <div role="alert">
+          <p>{t("routines.error.generic")}</p>
+          <button type="button" className="btn txt" onClick={() => load(undefined)}>
+            {t("routines.retry")}
+          </button>
+        </div>
+      ) : null}
       {status === "ready" && runs.length === 0 ? <p>{t("routines.history.empty")}</p> : null}
       {status !== "loading" && more && last ? (
         <button type="button" className="btn txt" onClick={() => load(last.occurrence_id)}>

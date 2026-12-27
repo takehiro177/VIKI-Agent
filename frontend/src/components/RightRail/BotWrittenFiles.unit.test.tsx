@@ -214,8 +214,21 @@ describe("states", () => {
   });
 
   test.each([
+    ["codex_chats", "Files written in Codex chats are not listed."],
+    ["read_failed", "A chat could not be read."],
+  ] as const)(
+    "a Bot whose chats were left out (%s) is not said to have written nothing",
+    async (reason, text) => {
+      await show(props({ botsApi: answering(answer([], { state: "partial", reason })).api }));
+      expect(screen.queryByText("Ada has not written any files yet.")).toBeNull();
+      expect(screen.getByText(text)).toBeTruthy();
+    },
+  );
+
+  test.each([
     ["time_budget", "Time ran out: from 3 of 7 chats."],
     ["scan_budget", "From 3 of 7 chats: the rest are too large to read now."],
+    ["codex_chats", "Files written in Codex chats are not listed."],
     ["chat_cap", "From the main chat and the newest 50 threads."],
     ["file_budget", "Long chats were read from their newest part only."],
     ["row_cap", "The newest 100 files."],

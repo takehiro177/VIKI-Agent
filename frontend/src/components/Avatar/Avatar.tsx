@@ -24,7 +24,7 @@ export function Avatar({
   fallback?: ReactNode;
 }) {
   const identity = useIdentity();
-  const { url } = useAvatarUrl(identity.urls, avatarId, variantFor(size));
+  const url = useAvatarUrl(identity.urls, avatarId, variantFor(size));
   const trimmed = name.trim();
   const initial = Array.from(trimmed)[0]?.toUpperCase() ?? "?";
   // No name to announce: an empty accessible label reads as "unlabelled image" to a screen

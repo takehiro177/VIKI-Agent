@@ -45,7 +45,7 @@
   color: var(--t1);
 }
 
-.bot-usage-table-num {
+.bot-usage-table .bot-usage-table-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

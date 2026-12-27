@@ -14,6 +14,6 @@ export function readerBody(text: string, title: string): string {
   const body = lines.slice(closeOffset + 2);
   let start = 0;
   while (start < body.length && (body[start] ?? "").trim() === "") start += 1;
-  if ((body[start] ?? "").trim() === `# ${title}`) start += 1;
+  if ((body[start] ?? "").trim() === `# ${title.trim()}`) start += 1;
   return body.slice(start).join("\n");
 }

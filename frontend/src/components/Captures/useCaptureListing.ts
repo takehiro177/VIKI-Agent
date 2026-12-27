@@ -88,6 +88,9 @@ export function useCaptureListing(
     };
   }, []);
 
+  // Counts the runs suggest() started, so a list read before one does not forget it.
+  const startsRef = useRef(0);
+
   // The listing: mount, an id change and reload() all land here, each aborting whatever list
   // call came before it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadGen is a trigger only — reload() bumps it to force a fresh list call; the effect body never reads its value.
@@ -96,10 +99,14 @@ export function useCaptureListing(
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    const starts = startsRef.current;
     api.list(workspaceId, controller.signal).then(
       (result) => {
         if (cancelled) return;
-        setListing(result);
+        const older = starts !== startsRef.current;
+        setListing((prev) => (older && prev?.run ? { ...result, run: prev.run } : result));
+        // The run a start with no answer began after all.
+        if (result.run?.state === "running") setStartError(null);
         setLoading(false);
       },
       (error: unknown) => {
@@ -125,6 +132,7 @@ export function useCaptureListing(
       api.run(workspaceId, controller.signal).then(
         (run) => {
           if (cancelled) return;
+          setError(null);
           if (run?.state !== "running") {
             api.list(workspaceId, controller.signal).then(
               (result) => {
@@ -143,6 +151,8 @@ export function useCaptureListing(
         (error: unknown) => {
           if (cancelled) return;
           setError(errorCode(error));
+          // The run goes on without this answer: a new `listing` starts the next poll.
+          setListing((prev) => (prev ? { ...prev } : prev));
         },
       );
     }, pollMs);
@@ -168,16 +178,16 @@ export function useCaptureListing(
       (run) => {
         if (!mountedRef.current || workspaceIdRef.current !== forId) return;
         setStarting(false);
+        startsRef.current += 1;
         setListing((prev) => (prev ? { ...prev, run } : prev));
       },
       (error: unknown) => {
         if (!mountedRef.current || workspaceIdRef.current !== forId) return;
         setStarting(false);
-        if (error instanceof CapturesApiError && error.code === "suggestion_running") {
-          reload();
-        } else {
-          setStartError(errorCode(error));
-        }
+        const code = errorCode(error);
+        // With no answer the run may be under way: the list says.
+        if (["suggestion_running", "unavailable", "invalid_response"].includes(code)) reload();
+        if (code !== "suggestion_running") setStartError(code);
       },
     );
   }, [api, workspaceId, reload]);

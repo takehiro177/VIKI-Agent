@@ -38,8 +38,14 @@ export class LimitsApiError extends Error {
   }
 }
 
+/** Whose Claude account is meant: a chat's, else a Bot's, else a new chat's. */
+export interface LimitsOf {
+  sessionId?: string | null | undefined;
+  botId?: string | null | undefined;
+}
+
 export interface LimitsApi {
-  get(signal?: AbortSignal): Promise<PlanLimitReading | null>;
+  get(signal?: AbortSignal, of?: LimitsOf): Promise<PlanLimitReading | null>;
 }
 
 const MAX_RESPONSE = 64 << 10;
@@ -140,7 +146,7 @@ function serverError(status_: number, body: unknown): LimitsApiError {
 }
 
 export function createLimitsApi(token: string, fetchImpl: typeof fetch = fetch): LimitsApi {
-  async function request(signal?: AbortSignal): Promise<unknown> {
+  async function request(signal?: AbortSignal, of: LimitsOf = {}): Promise<unknown> {
     if (signal?.aborted) throw new LimitsApiError(0, "cancelled");
     const controller = new AbortController();
     const relay = (): void => controller.abort();
@@ -151,7 +157,10 @@ export function createLimitsApi(token: string, fetchImpl: typeof fetch = fetch):
       controller.abort();
     }, TIMEOUT);
     try {
-      const response = await fetchImpl("/api/v2/limits", {
+      const query = new URLSearchParams();
+      if (of.sessionId) query.set("session_id", of.sessionId);
+      if (of.botId) query.set("bot_id", of.botId);
+      const response = await fetchImpl(`/api/v2/limits${query.size > 0 ? `?${query}` : ""}`, {
         method: "GET",
         signal: controller.signal,
         headers: { authorization: `Bearer ${token}` },
@@ -177,8 +186,8 @@ export function createLimitsApi(token: string, fetchImpl: typeof fetch = fetch):
     }
   }
   return {
-    async get(signal) {
-      const raw = await request(signal);
+    async get(signal, of) {
+      const raw = await request(signal, of);
       if (exact(raw, ["observation"]) && raw.observation === null) return null;
       const parsed = parseLimits(raw);
       if (parsed === null) throw new LimitsApiError(0, "invalid_response");

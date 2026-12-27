@@ -256,6 +256,21 @@ test("a replay reports Already in Approvals and opens with a null item", async (
   expect(onOpenProposal).toHaveBeenCalledWith(null);
 });
 
+test("a lost answer does not say that the skill was not added", async () => {
+  const t = turnWithSkill("t1");
+  const create = vi
+    .fn<SkillProposalsApi["create"]>()
+    .mockRejectedValue(new TypeError("Failed to fetch"));
+  setup({ turn: t, view: view([t]), api: fakeApi({ create }) });
+  fireEvent.click(screen.getByRole("button", { name: "Propose this skill" }));
+  await settled();
+  expect(
+    screen.getByText(
+      "VIKI Agent did not hear back. If the skill was added, it shows in Approvals.",
+    ),
+  ).toBeTruthy();
+});
+
 test("a refusal shows skillRefusal's line and keeps the Propose button", async () => {
   const t = turnWithSkill("t1");
   const error = new SkillProposalsApiError("no_vault");
@@ -361,7 +376,9 @@ test("a not_applicable refusal shows its own line and keeps the Propose button",
   fireEvent.click(screen.getByRole("button", { name: "Propose this wording" }));
   await settled();
   expect(
-    screen.getByText("Not added: another wording is being tried, or this one is already in use."),
+    screen.getByText(
+      "Not added: Decision takes one wording at a time and one is waiting in Approvals, or this one is already in use.",
+    ),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Propose this wording" })).toBeTruthy();
 });
@@ -384,12 +401,26 @@ test("any other refusal falls back to a generic line", async () => {
   const t = turnWithQuestion("t1");
   const createProposal = vi
     .fn<DecisionLoopApi["createProposal"]>()
-    .mockRejectedValue(new Error("boom"));
+    .mockRejectedValue(new DecisionLoopApiError("overloaded", 503));
   setup({ turn: t, view: view([t]), questions: fakeQuestions({ createProposal }) });
 
   fireEvent.click(screen.getByRole("button", { name: "Propose this wording" }));
   await settled();
   expect(screen.getByText("Couldn't add it to Approvals.")).toBeTruthy();
+});
+
+test("a lost answer does not say that the wording was not added", async () => {
+  const t = turnWithQuestion("t1");
+  const createProposal = vi
+    .fn<DecisionLoopApi["createProposal"]>()
+    .mockRejectedValue(new DecisionLoopApiError("network", 0));
+  setup({ turn: t, view: view([t]), questions: fakeQuestions({ createProposal }) });
+
+  fireEvent.click(screen.getByRole("button", { name: "Propose this wording" }));
+  await settled();
+  expect(
+    screen.getByText(/did not hear back\. If the wording was added, it shows in Approvals/),
+  ).toBeTruthy();
 });
 
 test("rerendering with the same turn object does not call skillBlock again", () => {

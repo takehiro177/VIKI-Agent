@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -56,6 +57,8 @@ from viki_agent.messaging.push_guard import (
 )
 from viki_agent.messaging.shell_paths import SESSION_TMP, vault_reason
 from viki_agent.winproc import run as winproc_run
+
+RESOURCE_TOOLS = ("ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool")
 
 HANG_GUARD_S = 30
 
@@ -113,6 +116,16 @@ def test_the_apps_data_folder_is_refused_in_every_session(roots: FenceRoots, ref
         assert fence_reason("Edit", _write(str(data / ref)), roots, tainted=tainted) == (
             MSG_DATA_WRITE
         )
+
+
+def test_a_folder_name_is_one_name_in_both_unicode_spellings(tmp_path: Path) -> None:
+    """macOS lists such a folder decomposed, and opens it by either spelling."""
+    name = "ヴォルト"
+    assert unicodedata.normalize("NFD", name) != name
+    vault = tmp_path / unicodedata.normalize("NFD", name)
+    roots = FenceRoots(cwd=vault, vault=vault, app_memory=tmp_path / "data" / "bot-memory")
+    typed = tmp_path / name / "bot-memory" / "x.md"
+    assert fence_reason("Write", _write(typed), roots, tainted=False) == MSG_BOT_MEMORY
 
 
 def test_the_session_temp_folders_stay_writable(roots: FenceRoots) -> None:
@@ -181,10 +194,20 @@ def test_other_tools_and_shapes_pass(roots: FenceRoots) -> None:
     assert fence_reason("Write", {"file_path": 3}, roots, tainted=True) is None
 
 
+def test_every_resource_tool_a_real_start_lists_is_an_mcp_tool() -> None:
+    folder = Path(__file__).parents[1] / "fixtures" / "claude"
+    listed = {
+        tool
+        for path in folder.glob("*.jsonl")
+        for tool in re.findall(r'"(\w*McpResource\w*)"', path.read_text(encoding="utf-8"))
+    }
+    assert listed == set(RESOURCE_TOOLS)
+
+
 def test_taint_sources_and_their_stored_spelling() -> None:
     assert taint_source("WebFetch") == taint_source("WebSearch") == "web"
     assert taint_source("mcp__viki_notes__search") == "mcp"
-    assert taint_source("ListMcpResourcesTool") == taint_source("ReadMcpResourceTool") == "mcp"
+    assert {taint_source(tool) for tool in RESOURCE_TOOLS} == {"mcp"}
     assert taint_source("Read") is None and taint_source(None) is None
     assert join_sources(["mcp", "web", "web"]) == "web,mcp"
     with pytest.raises(ValueError):
@@ -194,7 +217,7 @@ def test_taint_sources_and_their_stored_spelling() -> None:
 def test_the_taint_matcher_regex_matches_the_web_tools_and_leaves_mcp_to_the_gate() -> None:
     for tool in ("WebFetch", "WebSearch"):
         assert re.fullmatch(bot_fence.TAINT_MATCHER, tool) is not None
-    for tool in ("ListMcpResourcesTool", "ReadMcpResourceTool", "mcp__x__y"):
+    for tool in (*RESOURCE_TOOLS, "mcp__x__y"):
         assert re.fullmatch(bot_fence.TAINT_MATCHER, tool) is None
         assert re.fullmatch(bot_fence.MCP_MATCHER, tool) is not None
 
@@ -407,9 +430,7 @@ def _off(*names: str, every: bool = False) -> McpOff:
     return McpOff(all=every, names=frozenset(names))
 
 
-@pytest.mark.parametrize(
-    "tool", ["mcp__x__y", "mcp__a__b__c", "ListMcpResourcesTool", "ReadMcpResourceTool"]
-)
+@pytest.mark.parametrize("tool", ["mcp__x__y", "mcp__a__b__c", *RESOURCE_TOOLS])
 def test_the_mcp_matcher_matches_every_mcp_tool_and_no_other(tool: str) -> None:
     assert re.fullmatch(bot_fence.MCP_MATCHER, tool) is not None
     assert re.fullmatch(bot_fence.MCP_MATCHER, "WebFetch") is None
@@ -449,7 +470,7 @@ def test_a_character_outside_the_bmp_counts_as_two_underscores_as_the_cli_writes
 def test_reading_a_resource_of_an_off_server_with_an_astral_name_is_refused() -> None:
     name = "notes\U0001f4ddv2"
     read = {"server": name, "uri": "u"}
-    assert mcp_gate_reason("ReadMcpResourceTool", read, _off(name), frozenset()) == msg_mcp_off(
+    assert mcp_gate_reason("ReadMcpResourceDirTool", read, _off(name), frozenset()) == msg_mcp_off(
         name
     )
 
@@ -535,7 +556,7 @@ def test_listing_resources_must_name_its_server_while_anything_is_off(
 def test_a_resource_call_the_gate_cannot_parse_is_refused_while_anything_is_off(
     tool_input: object,
 ) -> None:
-    for tool in ("ListMcpResourcesTool", "ReadMcpResourceTool"):
+    for tool in RESOURCE_TOOLS:
         assert mcp_gate_reason(tool, tool_input, _off(CALENDAR), frozenset()) == MSG_MCP_FAILED
         assert mcp_gate_reason(tool, tool_input, NOTHING_OFF, frozenset()) is None
 

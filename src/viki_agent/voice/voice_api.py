@@ -6,8 +6,9 @@ WARNING and answers `{"ok": true}`. With a `Voicebox`, `GET /api/v2/voice/voiceb
 its status and `POST /api/v2/voice/voicebox/speech` synthesizes speech (ADR-047). With a
 `DictationSetup`, `GET /api/v2/voice/setup` reads its status, `POST /api/v2/voice/setup/install`
 installs one in-app dictation model (`{"model": id}`), and `POST /api/v2/voice/setup/cancel`
-cancels it. Each service call runs in a task of its own. A client that leaves cancels speech,
-while other operations, including engine close, finish. Every answer carries
+cancels it. `/voice/pack` and `/voice/speech-settings` read and change the voice pack and how
+replies are spoken. Each service call runs in a task of its own. A client that leaves cancels
+speech, while other operations, including engine close, finish. Every answer carries
 `Cache-Control: no-store`, and a refusal holds a fixed message, never an exception's text.
 """
 
@@ -61,7 +62,6 @@ _STATUS.update({code: 502 for code in CODES})
 _STATUS["voicebox_off"] = 409
 _STATUS["voicebox_busy"] = 429
 _STATUS["voicebox_pack_missing"] = 409
-_STATUS["voicebox_pack_failed"] = 502
 _SPEECH_FAILED = "Voicebox could not make the speech."
 _MESSAGES.update({code: _SPEECH_FAILED for code in CODES})
 _MESSAGES["voicebox_off"] = "Choose a Voicebox voice in Settings first."
@@ -149,8 +149,8 @@ _INSTALL_BODY = {"model": _in_app_model}
 _PACK_ACTIONS = ("check", "install", "repair", "cancel", "remove", "retry")
 # The pack states voicebox.warm() is allowed to run in (VoicePack.status()'s "state", once
 # installed): a server that is stopped, mid-start or already ready. An install that adds to a
-# working pack counts too. Everything else (not yet installed, removing, unsupported, failed) is
-# left alone.
+# working pack counts too, also once it failed or was cancelled. Everything else (not yet
+# installed, removing, unsupported, failed) is left alone.
 _WARM_STATES = frozenset({"stopped", "starting", "ready"})
 
 
@@ -184,7 +184,13 @@ def voice_routes(
         _query(request, frozenset(), frozenset())
         body = await _body(request, _REPORT_BODY, limit=MAX_BODY_BYTES)
         _LOGGER.warning("hands-free %s: %s", body["event"], body["code"])
-        if pack is not None and body["event"] == "fallback":
+        # The pack's status lists its own voices' fallbacks, not those of the user's Voicebox app.
+        if (
+            body["event"] == "fallback"
+            and pack is not None
+            and voicebox is not None
+            and voicebox.engine() == "pack"
+        ):
             pack.note_fallback(body["code"])
         return json_response({"ok": True})
 
@@ -321,8 +327,7 @@ def voice_routes(
             live = warm_task is not None and not warm_task.done()
             if voicebox is not None and not live and voicebox.engine() == "pack":
                 status = await natural.status()
-                adding = status["state"] == "installing" and status.get("installed") is True
-                if status["state"] in _WARM_STATES or adding:
+                if status["state"] in _WARM_STATES or status.get("installed") is True:
 
                     async def run_warm() -> None:
                         assert voicebox is not None

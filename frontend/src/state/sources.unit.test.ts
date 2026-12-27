@@ -195,7 +195,7 @@ test("vault=false suppresses note and search sources but keeps web", () => {
   expect(result).toEqual([
     {
       kind: "web",
-      key: "web:example.com",
+      key: "web:b3",
       label: "example.com",
       ref: "",
       toolUseId: "b3",
@@ -232,7 +232,7 @@ test("search and web sources appear only with a non-empty rest, under vault", ()
     },
     {
       kind: "web",
-      key: "web:example.com",
+      key: "web:b4",
       label: "example.com",
       ref: "",
       toolUseId: "b4",
@@ -322,7 +322,7 @@ test("chatDigest groups rows by kind and orders each group newest first", () => 
   expect(digest.search.map((entry) => entry.key)).toEqual(["search:Grep:TODO"]);
   expect(digest.web).toEqual([
     {
-      key: "web:example.com",
+      key: "web:b4",
       path: null,
       label: "example.com",
       count: 1,
@@ -330,7 +330,7 @@ test("chatDigest groups rows by kind and orders each group newest first", () => 
       viki: true,
       source: {
         kind: "web",
-        key: "web:example.com",
+        key: "web:b4",
         label: "example.com",
         ref: "",
         toolUseId: "b4",
@@ -429,28 +429,17 @@ test("chatDigest's search entry exists under vault=false but resolves a source o
   });
 });
 
-test("chatDigest keeps the newest row as a repeated web fetch's source", () => {
+test("each web fetch is a source of its own, two pages of one host included", () => {
   const first = toolRow("b1", "WebFetch", "example.com");
-  const second = toolRow("b2", "WebFetch", "EXAMPLE.com");
-  const digest = chatDigest([turn([toolsBlock(first, second)])], true);
-  expect(digest.web).toEqual([
-    {
-      key: "web:example.com",
-      path: null,
-      label: "EXAMPLE.com",
-      count: 2,
-      agents: [],
-      viki: true,
-      source: {
-        kind: "web",
-        key: "web:example.com",
-        label: "EXAMPLE.com",
-        ref: "",
-        toolUseId: "b2",
-        tool: "WebFetch",
-        agent: "",
-      },
-    },
+  const second = toolRow("b2", "WebFetch", "example.com");
+  const turns = [turn([toolsBlock(first, second)])];
+  expect(turnSources(turns[0] as Turn, true).map((source) => source.toolUseId)).toEqual([
+    "b1",
+    "b2",
+  ]);
+  expect(chatDigest(turns, true).web.map((entry) => [entry.label, entry.count])).toEqual([
+    ["example.com", 1],
+    ["example.com", 1],
   ]);
 });
 

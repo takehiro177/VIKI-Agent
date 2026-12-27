@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import secrets
+import sys
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import AsyncExitStack, aclosing
@@ -26,7 +28,13 @@ from viki_agent.llm.protocols import ReplyStream, event, request_body
 MAX_BODY = 32 * 1024 * 1024
 MAX_REPLY = 32 * 1024 * 1024
 MAX_EVENT = 2 * 1024 * 1024
-DEADLINE_S = 300
+# A model catalogue: a public one holds about 500 models in 1 MiB. `parseModels` in
+# frontend/src/clients/app/modelConnectionsApi.ts takes this many and the connection's own.
+MAX_CATALOGUE = 16 * 1024 * 1024
+MAX_MODELS = 4096
+# The longest an endpoint may stay silent, before its first byte or between two. A reply that keeps
+# arriving has no time limit.
+SILENCE_S = 300
 INTAKE_S = 10
 MAX_REQUESTS = 16
 
@@ -173,7 +181,15 @@ class RuntimeRoute:
 
     def environment(self) -> dict[str, str]:
         model = self.connection.model
+        # Claude Code asks only this list whether to go past a proxy, for this computer too: the
+        # conversation must not reach the proxy of the user's network.
+        given = os.environ.get("NO_PROXY") or os.environ.get("no_proxy")
+        # `*` alone means every address, and nothing once another follows it.
+        direct = given if given == "*" else f"{given},127.0.0.1" if given else "127.0.0.1"
+        lower = {} if sys.platform == "win32" else {"no_proxy": direct}
         return {
+            **lower,
+            "NO_PROXY": direct,
             "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:8765/api/llm/runtime/{self.id}",
             "ANTHROPIC_AUTH_TOKEN": self.token,
@@ -243,7 +259,7 @@ class Gateway:
         return httpx2.AsyncClient(
             transport=self.transport,
             headers=headers,
-            timeout=180,
+            timeout=httpx2.Timeout(180, read=SILENCE_S),
             follow_redirects=False,
             trust_env=False,
             limits=httpx2.Limits(max_connections=2),
@@ -262,7 +278,7 @@ class Gateway:
         try:
             if self.before_request is not None:
                 await self.before_request(connection)
-            outgoing = request_body(body, mode, connection.model)
+            outgoing = request_body(body, mode, connection.model, connection.origin)
             outgoing["stream"] = True
             path = {
                 "anthropic": "messages",
@@ -270,7 +286,7 @@ class Gateway:
                 "chat_completions": "chat/completions",
             }[mode]
             headers = {"anthropic-beta": beta} if beta and mode == "anthropic" else {}
-            async with asyncio.timeout(DEADLINE_S), self._capacity:
+            async with self._capacity:
                 stack = AsyncExitStack()
                 try:
                     client = await stack.enter_async_context(self._client(connection))
@@ -355,7 +371,7 @@ class Gateway:
                         if not complete:
                             raise ConnectionError("incomplete_response")
                     else:
-                        adapter = ReplyStream(connection.model, mode)
+                        adapter = ReplyStream(connection.model, mode, connection.origin)
                         yield adapter.start()
                         async for row in rows:
                             for part in adapter.accept(row):
@@ -366,7 +382,9 @@ class Gateway:
                     await finish_cleanup(stack.aclose())
         except ConnectionError:
             raise
-        except TimeoutError, httpx2.HTTPError, httpx2.InvalidURL:
+        except httpx2.ReadTimeout:
+            raise ConnectionError("endpoint_silent") from None
+        except httpx2.HTTPError, httpx2.InvalidURL:
             raise ConnectionError("endpoint_unreachable") from None
         except ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError:
             raise ConnectionError("invalid_response") from None
@@ -470,7 +488,7 @@ class Gateway:
             return [connection.model]
 
     async def models(self, connection: Connection) -> list[str]:
-        models: list[str] = []
+        models: dict[str, None] = {}
         try:
             if self.before_request is not None:
                 await self.before_request(connection)
@@ -486,17 +504,16 @@ class Gateway:
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
                         data.extend(chunk)
-                        if len(data) > 1024 * 1024:
-                            raise ConnectionError("response_too_large")
+                        if len(data) > MAX_CATALOGUE:
+                            raise ConnectionError("discovery_failed")
                     value = json.loads(data)
-                    for row in value.get("data", [])[:256]:
+                    for row in value.get("data", [])[:MAX_MODELS]:
                         name = row.get("id")
                         try:
                             valid = validate_model(name)
                         except ConnectionError:
                             continue
-                        if valid not in models:
-                            models.append(valid)
+                        models[valid] = None
                 finally:
                     await finish_cleanup(stack.aclose())
         except (
@@ -508,7 +525,7 @@ class Gateway:
             AttributeError,
         ):
             raise ConnectionError("discovery_failed") from None
-        return models
+        return list(models)
 
     def routes(self) -> list[Route]:
         async def handler(request: Request) -> Response:
@@ -602,12 +619,17 @@ class Gateway:
                             except ConnectionError as exc:
                                 if started:
                                     route.failure_code = exc.code
+                                cause = (
+                                    f"The model sent nothing for {SILENCE_S // 60} minutes"
+                                    if exc.code == "endpoint_silent"
+                                    else "Model connection failed"
+                                )
                                 yield event(
                                     "error",
                                     {
                                         "error": {
                                             "type": "api_error",
-                                            "message": f"Model connection failed ({exc.code}). "
+                                            "message": f"{cause} ({exc.code}). "
                                             "Close and reopen the chat to retry. "
                                             "Check Providers in Settings.",
                                         }

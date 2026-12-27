@@ -68,15 +68,27 @@ const chatBusy = { count: 1, waitingId: null, runningId: null };
 
 const rows: [string, Partial<ActionFacts>, PrimaryAction][] = [
   ["row 1 not trusted", { trusted: false }, { kind: "trust" }],
+  ["row 1 protected", { trusted: false, protected: true }, { kind: "none" }],
   ["row 1 beats setting up", { trusted: false, phase: "setting_up" }, { kind: "trust" }],
   ["row 2 setting up", { phase: "setting_up" }, { kind: "none" }],
   ["row 3 creation failed", { phase: "failed" }, { kind: "retry" }],
   ["row 4 folder gone", { missing: true }, { kind: "remove_from_list" }],
   ["row 5 merged", { merged: true }, { kind: "clean_up" }],
+  ["row 5 merged, adopted", { merged: true, adopted: true }, { kind: "remove_worktree" }],
   [
-    "row 5 beats a waiting card",
+    "row 5 a merged pull request, adopted",
+    open({ state: "merged" }, { adopted: true }),
+    { kind: "remove_worktree" },
+  ],
+  [
+    "a waiting card beats merged",
     { merged: true, chats: { count: 1, waitingId: "a", runningId: null } },
-    { kind: "clean_up" },
+    { kind: "answer_in_chat" },
+  ],
+  [
+    "a running reply beats merged",
+    { merged: true, chats: { count: 1, waitingId: null, runningId: "b" } },
+    { kind: "open_chat" },
   ],
   ["row 6 conflicts", withGit({ conflicts: 2 }), { kind: "fix_conflicts" }],
   ["row 6 merge in progress", withGit({ operation: "merge" }), { kind: "fix_conflicts" }],
@@ -138,6 +150,21 @@ const rows: [string, Partial<ActionFacts>, PrimaryAction][] = [
     "row 17 behind its remote, nothing ahead of base",
     withGit({ ahead: 0, remote: true, upstream: { ahead: 0, behind: 2 } }),
     { kind: "pull" },
+  ],
+  [
+    "row 18 ahead of its remote, nothing ahead of the base or nothing to count against",
+    withGit({ ahead: 0, uncounted: true, remote: true, upstream: { ahead: 2, behind: 0 } }),
+    { kind: "push", count: 2 },
+  ],
+  [
+    "row 14 not offered while the base has no copy from its remote to merge",
+    withGit({ ahead: 1, behind: 2, baseCopy: "unpushed" }),
+    { kind: "start_chat" },
+  ],
+  [
+    "row 14 behind a base of this computer only",
+    withGit({ ahead: 1, behind: 2, baseCopy: "local" }),
+    { kind: "update_from_base" },
   ],
   [
     "row 18 ahead of its remote",
@@ -217,9 +244,9 @@ const rows: [string, Partial<ActionFacts>, PrimaryAction][] = [
     { kind: "clean_up" },
   ],
   [
-    "row 5 a MERGED pull request beats a waiting card",
+    "a waiting card beats a MERGED pull request",
     pushed(pr({ state: "merged" }), { chats: { count: 1, waitingId: "a", runningId: null } }),
-    { kind: "clean_up" },
+    { kind: "answer_in_chat" },
   ],
   [
     "row 11 no pull request, nothing ahead",
@@ -236,9 +263,16 @@ const rows: [string, Partial<ActionFacts>, PrimaryAction][] = [
   [
     "row 12 beats row 18 push",
     pushed(pr({ mergeable: "conflicting" }), {
-      ...withGit({ ahead: 2, remote: true, upstream: { ahead: 1, behind: 0 } }),
+      ...withGit({ ahead: 2, behind: 1, remote: true, upstream: { ahead: 1, behind: 0 } }),
     }),
     { kind: "update_from_base" },
+  ],
+  [
+    "row 18 after an update from the base, while GitHub still answers for the old head",
+    pushed(pr({ mergeState: "behind" }), {
+      ...withGit({ ahead: 2, behind: 0, remote: true, upstream: { ahead: 1, behind: 0 } }),
+    }),
+    { kind: "push", count: 1 },
   ],
   [
     "row 12 beats row 21",
@@ -665,7 +699,10 @@ function* allFacts(): Generator<ProjectFacts> {
                   };
 }
 
-test("no input yields Merge, and Clean up appears only at merged", () => {
+/** A chat that waits or runs there comes before Clean up. */
+const busy = (f: ActionFacts) => f.chats.waitingId !== null || f.chats.runningId !== null;
+
+test("no input yields Merge, and Clean up appears only at merged, once no chat is at work", () => {
   let n = 0;
   for (const f of allFacts()) {
     n += 1;
@@ -674,7 +711,8 @@ test("no input yields Merge, and Clean up appears only at merged", () => {
     if (kind === "clean_up") {
       expect(f.merged && f.trusted && f.phase === "made" && !f.missing).toBe(true);
     }
-    if (f.merged && f.trusted && f.phase === "made" && !f.missing) expect(kind).toBe("clean_up");
+    if (f.merged && f.trusted && f.phase === "made" && !f.missing && !busy(f))
+      expect(kind).toBe("clean_up");
   }
   expect(n).toBeGreaterThan(1000);
 });
@@ -775,7 +813,8 @@ test("exhaustive pull request facts: Merge only at Ready to merge, Clean up only
     if ((a.kind === "clean_up") !== (s === "merged")) {
       violations.push(`clean_up and merged differ: ${why()}`);
     }
-    if (isMerged(f) !== (s === "merged")) violations.push(`isMerged and stage differ: ${why()}`);
+    if ((isMerged(f) && !busy(f)) !== (s === "merged"))
+      violations.push(`isMerged and stage differ: ${why()}`);
     if (f.bot && !f.card && !PLAIN_BOT_KINDS.has(a.kind)) {
       violations.push(`plain Bot row with a pull request or git kind: ${why()}`);
     }

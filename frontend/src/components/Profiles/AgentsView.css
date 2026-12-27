@@ -82,3 +82,14 @@
 .mcp-preview code {
   overflow-wrap: anywhere;
 }
+
+/* Forced colours paint a transparent border like the selected tab's. */
+@media (forced-colors: active) {
+  .agents-view-tabs > [role="tab"] {
+    border-bottom-color: Canvas;
+  }
+
+  .agents-view-tabs > [aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+}

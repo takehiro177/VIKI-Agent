@@ -42,6 +42,8 @@ EVENT = {
     "text": "Synthetic text",
     "ts": TS,
 }
+# What Slack adds to a message once it has read the page behind a link in it.
+PREVIEW = {"from_url": "https://example.com", "title": "The page"}
 
 
 class Stream(httpx2.AsyncByteStream):
@@ -300,7 +302,8 @@ def test_normalization_keeps_exact_timestamp_and_ignores_rich_text(api: Any) -> 
         ("edited", {}),
         ("thread_ts", TS),
         ("files", []),
-        ("attachments", []),
+        ("attachments", [{"text": "Not a preview"}]),
+        ("attachments", [PREVIEW, {"text": "Not a preview"}]),
         ("text", "\ud800"),
         ("text", "x" * (128 * 1024)),
         ("ts", "1791853323.999999"),
@@ -311,6 +314,42 @@ def test_normalization_keeps_exact_timestamp_and_ignores_rich_text(api: Any) -> 
 )
 def test_candidate_admission_matrix(api: Any, field: str, value: Any) -> None:
     assert api.normalize_post({**EVENT, field: value}, BINDING, CUTOFF) is None
+
+
+@pytest.mark.parametrize(
+    ("received", "typed"),
+    [
+        ("Why is a &lt; b &amp;&amp; b &gt; c?", "Why is a < b && b > c?"),
+        ("Write &amp;lt; for a bracket", "Write &lt; for a bracket"),
+        (
+            "Read <https://example.com|the page> &amp; reply",
+            "Read <https://example.com|the page> & reply",
+        ),
+        ("Read <https://example.com/?a=1&amp;b=2>", "Read https://example.com/?a=1&b=2"),
+        ("<http://example.com|example.com> is up", "example.com is up"),
+        ("Ask <mailto:a@example.com|a@example.com>", "Ask a@example.com"),
+    ],
+)
+async def test_the_three_characters_slack_escapes_arrive_and_confirm_as_typed(
+    http: Any, server: Server, received: str, typed: str
+) -> None:
+    await ready(http)
+    server.bodies["/conversations.history"]["messages"][0]["text"] = received
+    candidate = http.validate({**EVENT, "text": received}, CUTOFF)
+    assert candidate is not None and candidate.message == typed
+    assert await http.confirm(candidate) == candidate
+
+
+@pytest.mark.parametrize("preview", [PREVIEW, {"original_url": "https://example.com"}])
+async def test_a_link_preview_added_meanwhile_keeps_the_message(
+    http: Any, server: Server, preview: dict[str, str]
+) -> None:
+    await ready(http)
+    candidate = http.validate(EVENT, CUTOFF)
+    assert candidate == http.validate({**EVENT, "attachments": [preview]}, CUTOFF)
+    server.bodies["/conversations.history"]["messages"][0]["attachments"] = [preview]
+    assert await http.confirm(candidate) == candidate
+    assert candidate.message == EVENT["text"]
 
 
 async def test_confirmation_is_one_exact_live_window(http: Any, server: Server) -> None:
@@ -337,7 +376,8 @@ async def test_confirmation_is_one_exact_live_window(http: Any, server: Server) 
         ("user", BOT_USER),
         ("text", "Changed"),
         ("edited", {}),
-        ("attachments", []),
+        ("attachments", [{"text": "Not a preview"}]),
+        ("attachments", [PREVIEW, {"text": "Not a preview"}]),
         ("thread_ts", TS),
         ("channel", "D87654321"),
     ],
@@ -425,7 +465,7 @@ async def test_send_pacing_survives_runtime_disable_close_and_fresh_objects(
     "body",
     [
         {"channel": "D87654321"},
-        {"message": {"text": "changed", "bot_id": BOT, "ts": TS}},
+        {"message": {"text": "hello", "bot_id": BOT, "ts": "1791853324.000124"}},
         {"message": {"text": "hello", "bot_id": "B87654321", "ts": TS}},
     ],
 )
@@ -436,6 +476,17 @@ async def test_send_receipt_mutation_stops_client(
     server.bodies["/chat.postMessage"] = body
     with pytest.raises(api.SlackHttpError, match="^slack_post_invalid$"):
         await http.send("hello")
+
+
+async def test_send_accepts_an_emoji_that_slack_returns_as_its_name(
+    http: Any, server: Server
+) -> None:
+    await ready(http)
+    server.bodies["/chat.postMessage"] = {
+        "message": {"text": ":white_check_mark: done", "bot_id": BOT, "ts": TS}
+    }
+    await http.send("✅ done")
+    assert http.binding == BINDING and http.stop_reason is None
 
 
 @pytest.mark.parametrize(("part", "reply"), [("x" * 4001, ""), ("hello", TS), ("\ud800", "")])

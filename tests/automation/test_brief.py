@@ -24,6 +24,7 @@ from viki_agent.automation.brief import (
     MAX_INBOX_ITEMS,
     MAX_INBOX_NOTE_BYTES,
     MAX_INBOX_READS,
+    MAX_MORE_TASKS,
     MAX_TASK_FILES,
     MAX_TASK_ITEMS,
     SOON_DAYS,
@@ -39,6 +40,7 @@ from viki_agent.automation.brief import (
     read_goals,
     read_vault_facts,
 )
+from viki_agent.automation.routines import stamp
 from viki_agent.decision_loop.contracts import DecisionSettings
 from viki_agent.decision_loop.detectors import Observation, detect
 from viki_agent.decision_loop.engine import owner_of
@@ -95,20 +97,25 @@ def test_the_budgets_are_the_values_the_plan_names() -> None:
         MAX_TASK_ITEMS,
         SOON_DAYS,
         TEXT_MAX,
-    ) == (20, 65536, 32, 3, 7, 160)
+    ) == (20, 65536, 64, 5, 7, 160)
 
 
 def test_the_new_budgets_are_the_values_the_plan_names() -> None:
-    assert (MAX_INBOX_ITEMS, INBOX_EXCERPT_CHARS, MAX_GOAL_READS, MAX_GOALS) == (3, 2000, 16, 8)
+    assert (MAX_INBOX_ITEMS, INBOX_EXCERPT_CHARS, MAX_GOAL_READS, MAX_GOALS) == (3, 2000, 48, 24)
 
 
-def test_captured_at_unquotes_and_strips_then_requires_an_offset() -> None:
+def test_captured_at_unquotes_and_strips_and_reads_a_plain_date_as_local_time() -> None:
     aware = datetime(2026, 10, 9, tzinfo=UTC)
     assert captured_at("2026-10-09T00:00:00+00:00") == aware
     assert captured_at('  "2026-10-09T00:00:00+00:00"  ') == aware
     assert captured_at("'2026-10-09T00:00:00+00:00'") == aware
     assert captured_at("2026-10-09T09:00:00+09:00") == aware  # a non-UTC offset is still trusted
-    assert captured_at("2026-10-09T00:00:00") is None  # naive: no offset, fail closed
+    local = datetime(2026, 10, 9).astimezone()
+    for plain in ("2026-10-09", "2026-10-09T00:00", "2026-10-09T00:00:00"):
+        found = captured_at(plain)
+        assert found == local
+        assert found is not None and found.tzinfo is not None
+    assert captured_at("0001-01-01") is None
     assert captured_at("not a date") is None
     assert captured_at("") is None
     assert captured_at(None) is None
@@ -195,16 +202,18 @@ def test_inbox_notes_at_any_depth_resolve_and_oldest_is_the_minimum(tmp_path: Pa
     assert facts.oldest == "2026-10-01T00:00:00.000Z"
 
 
-def test_a_naive_or_missing_capture_is_undated_and_not_oldest(tmp_path: Path) -> None:
+def test_a_plain_date_can_be_the_oldest_and_a_missing_one_is_undated(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
-    write(vault / "00-inbox" / "naive.md", "---\ncaptured: 2026-10-02T00:00:00\n---\nbody\n")
+    write(vault / "00-inbox" / "naive.md", "---\ncaptured: 2026-10-02\n---\nbody\n")
+    late = "---\ncaptured: 2026-10-05T00:00:00Z\n---\nbody\n"
+    write(vault / "00-inbox" / "late.md", late)
     write(vault / "00-inbox" / "missing.md", "no frontmatter at all\n")
     facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert (facts.count, facts.checked, facts.undated, facts.oldest, facts.partial) == (
-        2,
-        2,
-        2,
-        None,
+        3,
+        3,
+        1,
+        stamp(datetime(2026, 10, 2).astimezone()),
         False,
     )
 
@@ -312,7 +321,8 @@ def test_inbox_item_tags_are_unknown_only_when_the_frontmatter_cannot_be_read(
     tmp_path: Path,
 ) -> None:
     # A capture is schema-exempt: no `tags` key reads as no tags, like `tags: []`. Only a
-    # frontmatter the display parser refuses (`c++` is no plain tag) leaves them unknown.
+    # frontmatter the display parser refuses (`work, home` can mean one tag or two) leaves them
+    # unknown.
     vault = tmp_path / "vault"
     write(vault / "00-inbox" / "none.md", "---\ncaptured: 2026-10-01T00:00:00+00:00\n---\nbody\n")
     write(
@@ -321,7 +331,7 @@ def test_inbox_item_tags_are_unknown_only_when_the_frontmatter_cannot_be_read(
     )
     write(
         vault / "00-inbox" / "odd.md",
-        "---\ncaptured: 2026-10-03T00:00:00+00:00\ntags: [c++]\n---\nbody\n",
+        "---\ncaptured: 2026-10-03T00:00:00+00:00\ntags: work, home\n---\nbody\n",
     )
     facts = read_vault_facts(service(vault), WID, TODAY).inbox
     assert {item.ref: item.tags for item in facts.items} == {
@@ -557,12 +567,14 @@ def test_items_are_ordered_overdue_then_today_then_soon_tie_broken_by_ref_then_l
         "- [ ] beta soon one 📅 2026-10-10\n",
     )
     facts = read_vault_facts(service(vault), WID, TODAY).tasks
-    assert (facts.overdue, facts.today, facts.soon) == (3, 2, 2)  # totals, not just the top 3
+    assert (facts.overdue, facts.today, facts.soon) == (3, 2, 2)  # totals, not just the listed
     assert len(facts.items) == MAX_TASK_ITEMS
     assert facts.items == (
         TaskItem("10-projects/alpha/tasks.md", 2, "alpha overdue one", date(2026, 9, 30), ()),
         TaskItem("10-projects/alpha/tasks.md", 1, "alpha overdue two", date(2026, 10, 1), ()),
         TaskItem("10-projects/beta/tasks.md", 1, "beta overdue same day", date(2026, 10, 1), ()),
+        TaskItem("10-projects/alpha/tasks.md", 3, "alpha today", date(2026, 10, 9), ()),
+        TaskItem("10-projects/beta/tasks.md", 2, "beta today", date(2026, 10, 9), ()),
     )
 
 
@@ -598,20 +610,32 @@ def test_a_task_read_error_sets_partial_and_excludes_that_file_from_items_and_th
     assert facts.files_key == expected
 
 
-def test_only_the_first_32_task_files_are_read(
+def test_only_the_most_recently_changed_task_files_are_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vault = tmp_path / "vault"
-    for i in range(MAX_TASK_FILES + 1):
-        write(vault / "10-projects" / f"proj-{i:02d}" / "tasks.md", "- [ ] t 📅 2026-10-09\n")
+    for i in range(MAX_TASK_FILES + 1):  # the last by name changed last, and is overdue
+        path = vault / "10-projects" / f"proj-{i:02d}" / "tasks.md"
+        write(path, f"- [ ] t{i} 📅 {'2026-10-09' if i < MAX_TASK_FILES else '2020-01-01'}\n")
+        os.utime(path, (1_000_000 + i, 1_000_000 + i))
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
     facts = read_vault_facts(reader, WID, TODAY).tasks
-    assert facts.files == MAX_TASK_FILES
+    assert (facts.files, facts.partial) == (MAX_TASK_FILES, True)
+    assert facts.items[0].text == f"t{MAX_TASK_FILES}"
     # The kept items' own project overviews (read for `tags`) add calls beyond the tasks files
-    # themselves; what this test pins is that only the first 32 *tasks.md* files are ever read.
-    assert len([c for c in calls if c.endswith("/tasks.md")]) == MAX_TASK_FILES
-    assert f"10-projects/proj-{MAX_TASK_FILES:02d}/tasks.md" not in calls
+    # themselves; what this test pins is which *tasks.md* files are ever read, in the scan's order.
+    assert [c for c in calls if c.endswith("/tasks.md")] == [
+        f"10-projects/proj-{i:02d}/tasks.md" for i in range(1, MAX_TASK_FILES + 1)
+    ]
+
+
+def test_as_many_task_files_as_are_read_leave_the_facts_whole(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    for i in range(MAX_TASK_FILES):
+        write(vault / "10-projects" / f"proj-{i:02d}" / "tasks.md", "- [ ] t 📅 2026-10-09\n")
+    facts = read_vault_facts(service(vault), WID, TODAY).tasks
+    assert (facts.files, facts.partial) == (MAX_TASK_FILES, False)
 
 
 def test_a_large_task_set_matches_a_plain_sort_in_items_and_counts(tmp_path: Path) -> None:
@@ -637,10 +661,48 @@ def test_a_large_task_set_matches_a_plain_sort_in_items_and_counts(tmp_path: Pat
     overdue = sorted((t for t in all_items if t.due < TODAY), key=lambda t: (t.due, t.ref, t.line))
     due_today = sorted((t for t in all_items if t.due == TODAY), key=lambda t: (t.ref, t.line))
     soon = sorted((t for t in all_items if t.due > TODAY), key=lambda t: (t.due, t.ref, t.line))
-    expected = tuple((overdue + due_today + soon)[:MAX_TASK_ITEMS])
+    ranked = tuple(overdue + due_today + soon)
+    expected = ranked[:MAX_TASK_ITEMS]
 
     assert (facts.overdue, facts.today, facts.soon) == (len(overdue), len(due_today), len(soon))
     assert facts.items == expected
+    assert facts.more == ranked[MAX_TASK_ITEMS : MAX_TASK_ITEMS + MAX_MORE_TASKS]
+
+
+def test_an_overdue_files_key_counts_every_overdue_task_of_that_file_alone(
+    tmp_path: Path,
+) -> None:
+    vault = tmp_path / "vault"
+    alpha, beta = "10-projects/alpha/tasks.md", "10-projects/beta/tasks.md"
+    late = [f"- [ ] alpha {n} 📅 2026-09-2{n}\n" for n in range(1, 7)]
+    write(vault / alpha, "".join(late))
+    write(vault / beta, "- [ ] beta 📅 2026-09-01\n")
+    before = dict(read_vault_facts(service(vault), WID, TODAY).tasks.overdue_keys)
+
+    write(vault / beta, "- [x] beta 📅 2026-09-01\n")
+    after = dict(read_vault_facts(service(vault), WID, TODAY).tasks.overdue_keys)
+    assert after == {alpha: before[alpha]}
+
+    write(vault / alpha, "".join(late[:-1]))  # the last one was never listed
+    fewer = dict(read_vault_facts(service(vault), WID, TODAY).tasks.overdue_keys)
+    assert fewer[alpha] != before[alpha]
+
+
+@pytest.mark.parametrize(
+    "span",
+    [
+        ["```npm test``` is the command"],
+        ["````", "```", "- [ ] shown 📅 2026-10-01", "```", "````"],
+        ["```", "~~~", "- [ ] shown 📅 2026-10-01", "~~~", "```"],
+        ["````", "```", "````"],
+        ["```", "```python", "- [ ] shown 📅 2026-10-01", "```"],
+    ],
+    ids=["one-line-span", "longer", "tilde", "unpaired-inner", "info-string"],
+)
+def test_only_a_commonmark_fence_hides_tasks_and_ticks(span: list[str]) -> None:
+    text = "\n".join([*span, "- [ ] real 📅 2026-10-01", "- [x] ticked"])
+    assert [line for _, line, _ in parse_tasks(text, TODAY)] == ["real"]
+    assert parse_ticked(text) == ["- [x] ticked"]
 
 
 def test_ticked_counts_and_digest(tmp_path: Path) -> None:
@@ -909,32 +971,37 @@ def test_overview_tags_gain_an_inline_tag_for_both_task_item_and_ticked_file(
     assert facts.ticked[0].tags == ("private",)
 
 
-def test_task_overview_is_read_once_per_project_and_only_for_kept_items(
+def test_task_overview_is_read_once_per_project_and_only_for_due_tasks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vault = tmp_path / "vault"
-    # alpha contributes two of the three kept (most-overdue) items; gamma's task is far enough
-    # in the future to fall outside the top MAX_TASK_ITEMS, so its overview must never be read.
+    # alpha contributes four of the five listed (most-overdue) items; gamma's task comes after
+    # them, and delta's is not due soon, so its overview must never be read.
     write(
         vault / "10-projects" / "alpha" / "tasks.md",
-        "- [ ] a1 📅 2026-09-01\n- [ ] a2 📅 2026-09-02\n",
+        "".join(f"- [ ] a{n} 📅 2026-09-0{n}\n" for n in (1, 2, 4, 5)),
     )
     write(vault / "10-projects" / "alpha" / "alpha.md", "---\ntags: [alpha]\n---\nOverview\n")
     write(vault / "10-projects" / "beta" / "tasks.md", "- [ ] b1 📅 2026-09-03\n")
     write(vault / "10-projects" / "beta" / "beta.md", "---\ntags: [beta]\n---\nOverview\n")
     write(vault / "10-projects" / "gamma" / "tasks.md", "- [ ] g1 📅 2026-10-15\n")
     write(vault / "10-projects" / "gamma" / "gamma.md", "---\ntags: [gamma]\n---\nOverview\n")
+    write(vault / "10-projects" / "delta" / "tasks.md", "- [ ] d1 📅 2026-12-15\n")
+    write(vault / "10-projects" / "delta" / "delta.md", "---\ntags: [delta]\n---\nOverview\n")
     reader = service(vault)
     calls = spy_reads(reader, monkeypatch)
     facts = read_vault_facts(reader, WID, TODAY).tasks
-    assert [item.ref for item in facts.items] == [
-        "10-projects/alpha/tasks.md",
-        "10-projects/alpha/tasks.md",
-        "10-projects/beta/tasks.md",
+    assert [item.ref.split("/")[1] for item in facts.items] == [
+        "alpha",
+        "alpha",
+        "beta",
+        "alpha",
+        "alpha",
     ]
     assert calls.count("10-projects/alpha/alpha.md") == 1
     assert "10-projects/beta/beta.md" in calls
-    assert "10-projects/gamma/gamma.md" not in calls
+    assert [(item.text, item.tags) for item in facts.more] == [("g1", ("gamma",))]
+    assert "10-projects/delta/delta.md" not in calls
 
 
 def built_under(
@@ -1070,7 +1137,7 @@ def test_a_capture_with_an_unclosed_frontmatter_has_unknown_tags_and_is_held(
 
 def test_a_capture_whose_tags_cannot_be_read_is_held_under_a_tag_rule(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
-    head = "---\ncaptured: 2026-10-01T00:00:00+00:00\ntags: [c++]\n---\n"
+    head = "---\ncaptured: 2026-10-01T00:00:00+00:00\ntags: work, home\n---\n"
     _capture(vault, "a.md", "private detail\n", head)
     facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.inbox.items] == [None]
@@ -1174,7 +1241,7 @@ def test_a_tasks_file_whose_tags_cannot_be_read_is_held_under_a_tag_rule(tmp_pat
     vault = tmp_path / "vault"
     write(
         vault / "10-projects" / "alpha" / "tasks.md",
-        "---\ntags: [c++]\n---\n- [ ] Pay the lawyer 📅 2026-10-09\n",
+        "---\ntags: work, home\n---\n- [ ] Pay the lawyer 📅 2026-10-09\n",
     )
     facts = read_vault_facts(service(vault), WID, TODAY)
     assert [item.tags for item in facts.tasks.items] == [None]
@@ -1238,9 +1305,9 @@ def test_read_goals_ignores_non_overview_project_files(tmp_path: Path) -> None:
     assert goals == ()
 
 
-def test_read_goals_keeps_at_most_8_most_recently_modified(tmp_path: Path) -> None:
+def test_read_goals_keeps_at_most_max_goals_most_recently_modified(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
-    for i in range(10):
+    for i in range(MAX_GOALS + 2):
         ref = vault / "10-projects" / f"proj-{i:02d}" / f"proj-{i:02d}.md"
         write(ref, "---\ntype: project\nstatus: active\n---\nOverview.\n")
         # Stagger modification times so "newest" is unambiguous and matches creation order.
@@ -1249,15 +1316,15 @@ def test_read_goals_keeps_at_most_8_most_recently_modified(tmp_path: Path) -> No
     goals = read_goals(reader, WID, reader.scan(WID))
     assert len(goals) == MAX_GOALS
     assert [g.ref for g in goals] == [
-        f"10-projects/proj-{i:02d}/proj-{i:02d}.md" for i in reversed(range(2, 10))
+        f"10-projects/proj-{i:02d}/proj-{i:02d}.md" for i in reversed(range(2, MAX_GOALS + 2))
     ]
 
 
-def test_read_goals_stops_reading_once_8_qualify(
+def test_read_goals_stops_reading_once_max_goals_qualify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vault = tmp_path / "vault"
-    for i in range(10):
+    for i in range(MAX_GOALS + 2):
         ref = vault / "10-projects" / f"proj-{i:02d}" / f"proj-{i:02d}.md"
         write(ref, "---\ntype: project\nstatus: active\n---\nOverview.\n")
         os.utime(ref, (1_700_000_000 + i, 1_700_000_000 + i))
@@ -1268,11 +1335,11 @@ def test_read_goals_stops_reading_once_8_qualify(
     assert len(calls) == MAX_GOALS
 
 
-def test_read_goals_reads_at_most_16_candidates(
+def test_read_goals_reads_at_most_max_goal_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vault = tmp_path / "vault"
-    for i in range(20):
+    for i in range(MAX_GOAL_READS + 4):
         ref = vault / "10-projects" / f"proj-{i:02d}" / f"proj-{i:02d}.md"
         # None qualify (wrong status), so every candidate is read until the cap stops it.
         write(ref, "---\ntype: project\nstatus: seed\n---\nOverview.\n")
@@ -1295,6 +1362,34 @@ def test_read_goals_skips_a_failed_read(tmp_path: Path) -> None:
     reader = service(vault)
     goals = read_goals(reader, WID, reader.scan(WID))
     assert [g.ref for g in goals] == ["10-projects/alpha/alpha.md"]
+
+
+@pytest.mark.parametrize("refusal", ["target_busy", "changed", "read_failed", "private_path"])
+def test_read_goals_keeps_a_busy_project_as_it_was_last_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """A project another program holds keeps its title and tags, with when its folder last changed
+    now; one that may no longer be read, or that was never read, does not."""
+    vault = tmp_path / "vault"
+    paths = [_active_overview(vault, slug) for slug in ("alpha", "beta")]
+    for path in paths:
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+    reader = service(vault)
+    last = read_goals(reader, WID, reader.scan(WID))
+    assert len(last) == 2
+    os.utime(paths[0], (1_700_000_100, 1_700_000_100))
+
+    def refused(workspace_id: str, ref: str) -> Note:
+        raise VaultError(refusal)
+
+    monkeypatch.setattr(reader, "read", refused)
+    known = [goal for goal in last if goal.ref.endswith("alpha.md")]
+    goals = read_goals(reader, WID, reader.scan(WID), known)
+    touched = datetime.fromtimestamp(1_700_000_100, UTC)
+    kept = () if refusal == "private_path" else (dataclasses.replace(known[0], touched=touched),)
+    assert goals == kept
+    (vault / "10-projects" / "alpha" / "alpha.md").unlink()
+    assert read_goals(reader, WID, reader.scan(WID), known) == ()
 
 
 def test_read_goals_never_scans_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

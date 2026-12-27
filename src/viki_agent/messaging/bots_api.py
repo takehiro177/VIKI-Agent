@@ -7,7 +7,7 @@ import contextlib
 import json
 import logging
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 import anyio
@@ -20,13 +20,18 @@ from viki_agent.api_json import failure, unique_object
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.bots import BotError, BotService, _id, _revision
+from viki_agent.messaging.card_runs import MAX_BOT_ROWS
 from viki_agent.protection import ProtectionError
+from viki_agent.storage import StateError
 
 MAX_BODY = 4 << 10
 MAX_RESPONSE = 256 << 10
 MAX_LIST_RESPONSE = 2 << 20
 MAX_CHAT_RESPONSE = 2 << 20
 MAX_REQUESTS = 4
+# Sent by a window that reads more than `MAX_BOT_ROWS` card runs for one Bot; an older window
+# refuses a longer list, so without it the answer keeps to that many.
+KANBAN_HEADER = "x-viki-card-runs"
 INTAKE_TIMEOUT_S = 5
 BASE = "/api/v2/bots"
 THREAD_BASE = "/api/v2/bot-threads"
@@ -54,6 +59,10 @@ _STATUS = {
             "card_line",
             "auto_held",
             "auto_unapproved",
+            # Why the Bot's profile can't start a chat (`ProfileLaunchService.launch_check`).
+            "models_unread",
+            "model_unlisted",
+            "launch_blocked",
         ),
         409,
     ),
@@ -193,17 +202,29 @@ def _preview(value: object, bot: dict[str, Any]) -> tuple[dict[str, Any], int]:
     return value, 200
 
 
+async def refuse_working(
+    service: BotService, bot_ids: Collection[str], busy: Callable[[str], bool]
+) -> None:
+    """Raise `busy` while a chat of these Bots works: removing the Bot frees its Kanban card,
+    and another Bot could take the card while that chat still writes it."""
+    owners = await storage_call(service.session_owners)
+    if any(bot_id in bot_ids and busy(sid) for sid, (bot_id, _role) in owners.items()):
+        raise BotError("busy")
+
+
 async def delete_bot(
     service: BotService,
     bot_id: str,
     expected_state_revision: int,
     *,
+    busy: Callable[[str], bool],
     revoke: Callable[[str], None],
     wake: Callable[[], None],
     released: Callable[[], None],
 ) -> dict[str, Any]:
-    """Delete a Bot as the window does; the caller holds the admission lock. Delivery is revoked
-    first, even when the revision turns out stale."""
+    """Delete a Bot as the window does; the caller holds the admission lock. Refuses while one of
+    its chats works. Delivery is revoked next, even when the revision turns out stale."""
+    await refuse_working(service, {bot_id}, busy)
     revoke(bot_id)
     result = await storage_call(lambda: service.remove(bot_id, expected_state_revision))
     wake()
@@ -307,17 +328,22 @@ def bot_routes(
                     raise BotError("not_found")
                 return _response(await read_files(request, files, bot_id), budget=MAX_RESPONSE)
             if bot_id is None:
-                rows = await storage_call(service.list)
+                kanban = request.headers.get(KANBAN_HEADER) == "kanban"
+                rows = await storage_call(lambda: service.list(kanban=kanban))
                 scheduler = await storage_call(scheduler_status)
                 projects = await storage_call(service.projects)
-                return _response(
-                    {
-                        "bots": [decorate(row) for row in rows],
-                        "scheduler": scheduler,
-                        "projects": projects,
-                    },
-                    budget=MAX_LIST_RESPONSE,
-                )
+                answer = {
+                    "bots": [decorate(row) for row in rows],
+                    "scheduler": scheduler,
+                    "projects": projects,
+                }
+                if kanban:
+                    try:
+                        return _response(answer, budget=MAX_LIST_RESPONSE)
+                    except BotError:  # too long: each Bot keeps its newest cards
+                        for row in answer["bots"]:
+                            row["card_runs"] = row["card_runs"][:MAX_BOT_ROWS]
+                return _response(answer, budget=MAX_LIST_RESPONSE)
             bot = await storage_call(lambda: service.get(bot_id))
             status = await chat_status(bot)
             if (
@@ -334,9 +360,10 @@ def bot_routes(
                 raw = _keys(value, {"workspace_id"})
                 workspace_id = _id(raw["workspace_id"])
                 rows = await storage_call(service.list)
-                for row in rows:
-                    if row["workspace_id"] == workspace_id:
-                        revoke(row["bot_id"])
+                bot_ids = {row["bot_id"] for row in rows if row["workspace_id"] == workspace_id}
+                await refuse_working(service, bot_ids, busy)
+                for each in bot_ids:
+                    revoke(each)
                 result = await storage_call(lambda: service.reset(workspace_id))
                 wake()
                 released()
@@ -363,7 +390,13 @@ def bot_routes(
                 raw = _keys(value, {"expected_state_revision"})
                 expected = _revision(raw["expected_state_revision"])
                 result = await delete_bot(
-                    service, bot_id, expected, revoke=revoke, wake=wake, released=released
+                    service,
+                    bot_id,
+                    expected,
+                    busy=busy,
+                    revoke=revoke,
+                    wake=wake,
+                    released=released,
                 )
                 return _response(result, budget=MAX_RESPONSE)
             if action == "card-run":
@@ -401,7 +434,9 @@ def bot_routes(
             code = (
                 "protection" if isinstance(error, ProtectionError) else getattr(error, "code", None)
             )
-            if not isinstance(code, str) or code not in _STATUS:
+            # A locked store says "busy" too, which here means a Bot whose chat is working.
+            locked = isinstance(error, StateError) and code == "busy"
+            if locked or not isinstance(code, str) or code not in _STATUS:
                 logger.warning("Bot operation failed: %s", type(error).__name__)
                 code = "unavailable"
             response = failure(code, "The Bot operation could not be completed.", _STATUS[code])

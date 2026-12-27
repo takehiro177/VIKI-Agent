@@ -4,7 +4,7 @@
  * supplies — this form never imports a Settings file — then the folder is selected through the
  * same guarded switch as Create.
  */
-import { type ReactElement, type ReactNode, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import {
   type PolicyInspection,
   pendingVaultId,
@@ -19,6 +19,7 @@ import {
   ambiguousFailure,
   fieldMessage,
   unionAcknowledgements,
+  useEscapeBack,
   useSelectAfterVaultAction,
 } from "./useVaultAction";
 
@@ -72,6 +73,8 @@ export function OpenVaultForm({
   const [released, setReleased] = useState(false);
   const busy = useRef(false);
   const select = useSelectAfterVaultAction(api, store);
+  const listed = useSyncExternalStore(store.subscribe, store.getSnapshot).workspaces?.workspaces;
+  useEscapeBack(onBack, submitting || select.outcome?.kind === "pending");
 
   // An ordinary retry (including Enter) replays only the same request. Neither confirmation
   // nor cancellation carries over to a retry, even if we lost the reply.
@@ -118,12 +121,16 @@ export function OpenVaultForm({
     // Bound to a local const so the narrowing below (`outcome.kind === "needs_ack"`) still holds
     // inside the onUse closure: a property access through `select.outcome` would not.
     const outcome = select.outcome;
+    // The panel below can change the policy, which the list then shows.
+    const policy =
+      listed?.find((row) => row.workspace_id === opened.workspaceId)?.policy ??
+      opened.inspection.policy;
     return (
       <div className="onboarding-form" data-region="open-vault-result">
         <p>
-          {opened.inspection.policy === "protected"
+          {policy === "protected"
             ? t("onboarding.open.protected")
-            : opened.inspection.policy === "ordinary"
+            : policy === "ordinary"
               ? t("onboarding.open.ordinary")
               : t("onboarding.open.registered_readonly")}
         </p>

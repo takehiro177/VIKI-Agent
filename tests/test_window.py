@@ -231,3 +231,22 @@ async def test_no_keep_icon_no_icon_task() -> None:
 
 async def _closed() -> None:
     return None
+
+
+@pytest.mark.parametrize("waiting", [True, False])
+async def test_a_launch_during_the_start_is_answered_by_the_first_window(waiting: bool) -> None:
+    signal, reply = Mock(), Mock()
+    signal.wait.side_effect = [True, *[False] * 1000]
+    spawn, closed = Spawner(), list[int]()
+    manager = _manager(spawn, closed)
+    manager._signal, manager._poll_ms = signal, 1
+    manager._reply = lambda: reply if waiting else None
+    await manager.start()
+    try:
+        assert len(spawn.windows) == 1
+        assert reply.set.call_count == int(waiting)
+    finally:
+        signal.wait.side_effect = None
+        signal.wait.return_value = False
+        await manager.stop()
+    assert len(spawn.windows) == 1

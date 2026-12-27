@@ -19,11 +19,18 @@ from viki_agent.messaging.push_guard import (
     MSG_PUSH,
     MSG_TOO_LONG,
     MSG_VAULT,
+    _pieces,
     command_of,
     expansion_variants,
     push_reason,
-    shell_variants,
 )
+
+
+def shell_variants(command: str) -> tuple[list[str], list[str]]:
+    """The command's two token lists: the backtick deleted, then as a separator."""
+    kept, split = (_pieces(command, tick_splits=ticks) for ticks in (False, True))
+    return [p.text for p in kept], [p.text for p in split]
+
 
 # AC-5's allowed rows first, then everyday reads and local work the guard must leave alone.
 ALLOWED = [
@@ -1347,8 +1354,8 @@ def _fill(unit: str) -> str:
     return (unit * (MAX_COMMAND // len(unit) + 1))[:MAX_COMMAND]
 
 
-# The review's slow shapes (`probe_time.py`): each git or gh word once read the rest of the
-# command, so 100k characters took up to 191 s on the event loop. The check is linear now.
+# Shapes that make a scanner slow when each git or gh word reads the rest of the command: 100k
+# characters would then hold the event loop for minutes.
 @pytest.mark.parametrize(
     "unit",
     [
@@ -1561,13 +1568,19 @@ def test_command_of(tool_input: object, expected: str | None) -> None:
 
 
 def test_messages() -> None:
-    assert MSG_PUSH == (
+    either = (
+        " If this command does neither, a pattern such as [..][..] or ?? in it may read as git or "
+        "gh: write that part another way, or use the Grep or Write tool."
+    )
+    assert (
         "Bots don't push. Commit on the card's branch; VIKI Agent publishes from the card."
-    )
-    assert MSG_GITHUB == (
+        + either
+        + ' Put quotes around a variable: git -C "$WT" status.'
+    ) == MSG_PUSH
+    assert (
         "Bots don't change anything on GitHub. Reading is fine (gh pr view, gh api GET); say in "
-        "your reply what should change."
-    )
+        "your reply what should change." + either
+    ) == MSG_GITHUB
     assert MSG_VAULT == (
         "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files, "
         "or its .agents and .codex folders once this chat read web or MCP content. Say in your "

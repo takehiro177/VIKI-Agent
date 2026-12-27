@@ -80,15 +80,28 @@ def proven_evidence(native_version: str) -> str:
 
 
 def baseline(native_version: str, *, models_observed: bool = False) -> list[dict[str, Any]]:
-    rows = []
-    names = _SUPPORTED | _UNSUPPORTED | {"skills_listing", "model_selection", "child_stop"}
-    proved: frozenset[str] = frozenset()
-    evidence: str | None = None
+    """This build's rows for a CLI version. START_CHECK_VERSION is a label, not a version, so a
+    CLI that reports it gets the unproven rows; `label_baseline` reads labels."""
     if native_version in PROVEN_VERSIONS:
         proved = frozenset(_SUPPORTED | {"model_selection"})
-        evidence = proven_evidence(native_version)
-    elif _start_checked(native_version):
-        proved, evidence = START_CHECKED, START_CHECK_EVIDENCE
+        return _rows(proved, proven_evidence(native_version), models_observed)
+    if _start_checked(native_version):
+        return label_baseline(START_CHECK_VERSION, models_observed=models_observed)
+    return _rows(frozenset(), None, models_observed)
+
+
+def label_baseline(label: str, *, models_observed: bool = False) -> list[dict[str, Any]]:
+    """This build's rows for a stored catalog's label."""
+    if label == START_CHECK_VERSION:
+        return _rows(START_CHECKED, START_CHECK_EVIDENCE, models_observed)
+    return baseline(label, models_observed=models_observed)
+
+
+def _rows(
+    proved: frozenset[str], evidence: str | None, models_observed: bool
+) -> list[dict[str, Any]]:
+    rows = []
+    names = _SUPPORTED | _UNSUPPORTED | {"skills_listing", "model_selection", "child_stop"}
     for name in sorted(names):
         # model_selection needs an observed model menu too.
         supported = name in proved and (name != "model_selection" or models_observed)

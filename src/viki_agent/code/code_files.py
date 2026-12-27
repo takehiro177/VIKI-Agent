@@ -6,6 +6,7 @@ resolved and kept inside the root, so a link pointing outside or at a private na
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import stat
@@ -28,6 +29,7 @@ MAX_REF_CHARS = 1024
 MAX_ENTRIES = 2000
 MAX_PREVIEW_BYTES = 1_048_576
 BINARY_SNIFF_BYTES = 8000
+_MAX_PATH = 260  # Windows' limit for a plain path, its end mark included
 
 # Credential and key files a code folder may hold, on top of the vault's private set.
 PRIVATE_NAMES = frozenset(
@@ -180,13 +182,22 @@ def _checked(ref: str) -> tuple[str, ...]:
     return parts
 
 
+def _resolve(path: Path, strict: bool) -> Path:
+    """`path.resolve`, also for a path past Windows' MAX_PATH, which resolves only in its
+    `\\\\?\\` form. The answer is the plain spelling either way, the one the checks compare."""
+    if not osfs.max_path_applies() or len(str(path)) < _MAX_PATH:
+        return path.resolve(strict=strict)
+    found = Path(osfs.long_path(path)).resolve(strict=strict)
+    return Path(str(found).removeprefix("\\\\?\\"))
+
+
 def resolve_path_at(root: Path, ref: str, *, strict: bool = True) -> tuple[Path, Path]:
     """The resolved root and ref, refusing outside and private targets. A non-strict ref
     may have a missing tail, but its existing ancestors still determine containment."""
     parts = _checked(ref)
     try:
         base = root.resolve(strict=True)
-        target = root.joinpath(*parts).resolve(strict=strict)
+        target = _resolve(root.joinpath(*parts), strict)
     except OSError as error:
         raise _os_error(error) from None
     if not target.is_relative_to(base):
@@ -202,7 +213,7 @@ def resolve_at(root: Path, ref: str, *, want: Literal["file", "dir"]) -> tuple[P
     is checked before any filesystem call."""
     base, target = resolve_path_at(root, ref)
     try:
-        mode = target.stat().st_mode
+        mode = os.stat(osfs.long_path(target)).st_mode
     except OSError as error:
         raise _os_error(error) from None
     if want == "file" and not stat.S_ISREG(mode):
@@ -255,13 +266,13 @@ def read_at(
     base, target = resolve_at(root, ref, want="file")
     try:
         root_info = base.stat()
-        target_info = target.stat()
+        target_info = os.stat(osfs.long_path(target))
         size = target_info.st_size
         if size > limit:
             return FileText(ref, size, None, None, None, None, "too_large")
 
         data = osfs.read_regular(
-            target,
+            osfs.long_path(target),
             limit + 1,
             follow_symlinks=False,
             pre_read=_validator(base, target, root_info, target_info),
@@ -308,14 +319,17 @@ class CodeFiles:
         entries: list[Entry] = []
         truncated = False
         try:
-            with os.scandir(target) as scan:
+            with os.scandir(osfs.long_path(target)) as scan:
                 for item in scan:
                     if _bad_part(item.name) or is_private((item.name,)):
                         continue
                     if len(entries) == MAX_ENTRIES:
                         truncated = True
                         break
-                    entries.append(_entry(item))
+                    # On macOS and Linux an entry's size is read apart from its name, so a build
+                    # can delete the file in between: the folder still lists.
+                    with contextlib.suppress(FileNotFoundError):
+                        entries.append(_entry(item))
         except OSError as error:
             raise _os_error(error) from None
         entries.sort(key=lambda entry: (entry.type != "dir", entry.name.casefold(), entry.name))
@@ -335,16 +349,20 @@ class CodeFiles:
             root_info = base.stat()
             if f"{root_info.st_dev}:{root_info.st_ino}" != root.physical_id:
                 raise CodeError("root_unavailable")
-            target_info = target.stat()
+            target_info = os.stat(osfs.long_path(target))
             validate = _validator(base, target, root_info, target_info)
 
             def read(offset: int, count: int) -> bytes:
                 data = osfs.read_regular(
-                    target, count, follow_symlinks=False, pre_read=validate, offset=offset
+                    osfs.long_path(target),
+                    count,
+                    follow_symlinks=False,
+                    pre_read=validate,
+                    offset=offset,
                 )
                 # An in-place save can change the encoding or the last character without
                 # changing the file's identity. Keep the prefix and window on one version.
-                current = target.stat(follow_symlinks=False)
+                current = os.stat(osfs.long_path(target), follow_symlinks=False)
                 if (
                     not os.path.samestat(target_info, current)
                     or target_info.st_size != current.st_size

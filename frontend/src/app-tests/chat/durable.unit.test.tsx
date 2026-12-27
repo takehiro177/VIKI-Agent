@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import { DurableApiError } from "../../clients/conversations/durableApi";
 import { fakeDurable } from "../../testDurable";
+import { FAKE_WORKSPACE_ID, fakeShellApi, settingsFixture } from "../../testShell";
 
 afterEach(() => {
   cleanup();
@@ -12,6 +13,7 @@ afterEach(() => {
 });
 
 const SOURCE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const SAVED_AT = "2026-08-18T09:00:00.000Z";
 async function forkEditor() {
   const api = fakeDurable();
   const { viki, socket } = fakeViki();
@@ -76,6 +78,47 @@ test("a lost fork receipt can adopt the already-created target on the next expli
   });
   expect(api.submissions).toHaveLength(1);
   expect(spy).toHaveBeenCalledTimes(1);
+  viki.client.close();
+});
+
+test.each([
+  ["its answer", 1],
+  ["a second Reset, after a lost answer,", 0],
+] as const)("%s empties the message box of the draft Reset removed", async (_name, count) => {
+  const durable = fakeDurable();
+  durable.drafts.set(SOURCE, { key: SOURCE, revision: 3, text: "old words", saved_at: SAVED_AT });
+  const shell = fakeShellApi({ settings: settingsFixture({ "onboarding.completed": true }) });
+  shell.reset = async () => {
+    durable.drafts.clear();
+    return { scope_of: FAKE_WORKSPACE_ID, results: { drafts: { status: "done", count } } };
+  };
+  const { viki, socket } = fakeViki();
+  render(
+    <App
+      viki={viki}
+      rest={fakeRest({ sessions: [sessionRow({ session_id: SOURCE, title: "Source" })] })}
+      durable={durable}
+      shell={shell}
+    />,
+  );
+  await act(async () => socket.open());
+  await act(async () => fireEvent.click(screen.getByText("Source")));
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await waitFor(() => expect(box().value).toBe("old words"));
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "App menu" })));
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Data locations" })));
+  fireEvent.click(screen.getByLabelText("Drafts"));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reset" })));
+  fireEvent.change(screen.getByLabelText("Type RESET to confirm."), { target: { value: "RESET" } });
+  const dialog = within(screen.getByRole("alertdialog"));
+  await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Reset" })));
+  await act(async () => fireEvent.click(screen.getByText("Source")));
+  await waitFor(() => expect(box().value).toBe(""));
+
+  fireEvent.change(box(), { target: { value: "new words" } });
+  await waitFor(() => expect(durable.drafts.get(SOURCE)?.text).toBe("new words"));
+  expect(screen.queryByText(/changed in another window/)).toBeNull();
   viki.client.close();
 });
 
@@ -182,5 +225,51 @@ test("the header never offers a command that replaces an unsent message", async 
     "my unsent work",
   );
   expect(api.submissions).toHaveLength(0);
+  viki.client.close();
+});
+
+test("Continue in a fork is off while the fork it armed waits for its message", async () => {
+  const { viki } = await forkEditor();
+  const button = screen.getByRole("button", { name: "Continue in a fork" });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  viki.client.close();
+});
+
+test("an upload stopped by a chat switch is named in that chat's own box", async () => {
+  const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const { viki, socket } = fakeViki();
+  const assets = { upload: vi.fn(() => new Promise<never>(() => {})), read: vi.fn() };
+  const { container } = render(
+    <App
+      viki={viki}
+      rest={fakeRest({
+        sessions: [
+          sessionRow({ session_id: SOURCE, title: "Source" }),
+          sessionRow({ session_id: OTHER, title: "Other" }),
+        ],
+      })}
+      durable={fakeDurable()}
+      assets={assets}
+    />,
+  );
+  await act(async () => {
+    socket.open();
+  });
+  const open = (id: string) =>
+    act(async () => {
+      fireEvent.click(container.querySelector(`[data-session-id="${id}"]`) as HTMLElement);
+    });
+  await open(SOURCE);
+  await act(async () => {
+    fireEvent.change(container.querySelector(".attachment-picker-input") as HTMLInputElement, {
+      target: { files: [new File([new Uint8Array([1])], "shot.png", { type: "image/png" })] },
+    });
+  });
+  await open(OTHER);
+  expect(container.querySelector(".composer-refusal")).toBeNull();
+  await open(SOURCE);
+  expect(container.querySelector(".composer-refusal")?.textContent).toBe(
+    "“shot.png” was not attached: the message box closed before it was ready. Add it again.",
+  );
   viki.client.close();
 });

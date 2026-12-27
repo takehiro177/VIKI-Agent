@@ -377,7 +377,6 @@ test.each([
     const docked = width / scale >= 800;
     expect(await topbar.count()).toBe(docked ? 0 : 1);
     expect(await topbar.getByRole("tablist", { name: "Primary", exact: true }).count()).toBe(0);
-    expect(await topbar.getByRole("combobox", { name: "Primary view" }).count()).toBe(0);
     expect(await topbar.getByRole("button", { name: "New session", exact: true }).count()).toBe(0);
     const hub = page.getByRole("region", { name: "Capabilities", exact: true });
     await hub.getByRole("list", { name: "Returned native skills" }).waitFor();
@@ -407,7 +406,6 @@ test.each([
     const row = await rail(page);
     await row.waitFor();
     const sidebar = page.getByRole("navigation", { name: "Navigation and sessions" });
-    expect(await sidebar.locator(".rail-brand, .rail-monogram").count()).toBe(0);
     expect(
       await sidebar.getByRole("button", { name: "New session", exact: true }).isVisible(),
     ).toBe(true);
@@ -591,7 +589,6 @@ test("restored split fits the conversation layout without starter buttons", asyn
   try {
     await waitForCount(page, "section.conversation.pane", 2);
     await page.getByText("New conversation", { exact: true }).first().waitFor();
-    expect(await page.getByRole("region", { name: "Conversation starters" }).count()).toBe(0);
     const panes = page.locator("section.conversation.pane");
     for (const index of [0, 1]) {
       const probe = await fits(panes.nth(index));

@@ -18,6 +18,7 @@
  */
 
 import {
+  lastAttempts,
   openRuns,
   type RoutineDocument,
   type RoutineItem,
@@ -147,26 +148,29 @@ export function createRoutinesStore(
   };
 }
 
+/** What a routine needs the user for. `sessionId` is the chat of the run it is about. */
 export type Attention =
   | { kind: "waiting"; stopBy: string | null; sessionId: string }
-  | { kind: "blocked"; reason: string | null }
-  | { kind: "expired" };
+  | { kind: "blocked"; reason: string | null; sessionId: string }
+  | { kind: "expired"; sessionId: string };
 
 /** The app snapshot's sessions: a routine run is waiting when its session holds an open card. */
 export type SessionCards = Readonly<Record<string, Pick<SessionView, "cards"> | undefined>>;
 
 /** First match wins. A paused or archived routine's last run needs nobody: the user has
  * already put the routine aside, so only a live waiting card still counts. Checks every open
- * run (`openRuns`, newest first) for a waiting card, not just the newest. The outcome is the
- * last attempt's, since a newer skip can stand in `last_run` while that run ends. */
+ * run (`openRuns`, newest first) for a waiting card, not just the newest. The outcome is that of
+ * the newest slot's first attempt that needs the user (`lastAttempts`): a card routine starts
+ * several runs at once, and a newer skip can stand in `last_run` while they end. */
 export function routineAttention(item: RoutineItem, sessions: SessionCards): Attention | null {
   const waiting = openRuns(item).find((run) => (sessions[run.session_id]?.cards.length ?? 0) > 0);
   if (waiting) return { kind: "waiting", stopBy: waiting.stop_by, sessionId: waiting.session_id };
   if (item.state === "paused" || item.state === "archived") return null;
-  const attempt = item.last_attempt?.attempt;
-  if (attempt?.outcome === "blocked") return { kind: "blocked", reason: attempt.reason };
-  if (attempt?.outcome === "expired" && attempt.reason === "waiting_for_user")
-    return { kind: "expired" };
+  for (const { outcome, reason, session_id: sessionId } of lastAttempts(item)) {
+    if (outcome === "blocked") return { kind: "blocked", reason, sessionId };
+    if (outcome === "expired" && reason === "waiting_for_user")
+      return { kind: "expired", sessionId };
+  }
   return null;
 }
 

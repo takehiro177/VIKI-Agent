@@ -8,20 +8,32 @@ from collections.abc import Iterator
 from contextlib import suppress
 
 from viki_agent.messaging.mattermost_format import (
-    _FENCE_CLOSE,
-    _FENCE_OPEN,
     _SHORTENED,
+    INERT_SIGN,
     MAX_POST_BYTES,
     _url_like,
 )
 from viki_agent.messaging.messaging_channel import Provider
 
+# The two fence lines `chat_text` and `final_posts` write; anything else is refused as prose.
+_FENCE_OPEN = re.compile(r"(`{3,8})([A-Za-z0-9_-]{0,32})(?:\n|$)")
+_FENCE_CLOSE = re.compile(r"(`{3,8})(?:\n|$)")
 _ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)", re.DOTALL)
 _LOW_SURROGATE = re.compile(r"\\u[dD][c-fC-F][0-9a-fA-F]{2}")
 _SAFE_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})")
 _CODE_RUN = re.compile(r"(?:`[^`\n]+`)+")
 _CODE_SPAN = re.compile(r"`([^`\n]+)`")
+# Markdown's emphasis, kept to what Slack also shows as emphasis: no space just inside the marks
+# and no letter or digit just outside them, so `2*3*4` and `*.py and *.ts` stay as written.
+_ITALIC = re.compile(r"(?<![A-Za-z0-9*])\*(?![\s*])([^*\n]*[^\s*])\*(?![A-Za-z0-9*])")
+_BOLD = re.compile(
+    r"(?<![A-Za-z0-9*])\*\*(?![\s*])([^*\n]*[^\s*])\*\*(?![A-Za-z0-9*])"
+    r"|(?<![A-Za-z0-9_])__(?![\s_])([^_\n]*[^\s_])__(?![A-Za-z0-9_])"
+)
+_BOLD_ITALIC = re.compile(r"(?<![A-Za-z0-9*])\*{3}(?![\s*])([^*\n]*[^\s*])\*{3}(?![A-Za-z0-9*])")
+_HEADING = re.compile(r"(?m)^#{1,6} +(\S(?:[^\n]*\S)?)[ \t]*$")
 _MAX_PARTS = 32
+_SLACK_ENTITIES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
 
 
 def _atoms(body: str) -> Iterator[str]:
@@ -41,17 +53,29 @@ def _width(value: str, provider: Provider) -> int:
     return len(value) if provider == "slack" else sum(1 + (ord(char) > 0xFFFF) for char in value)
 
 
-def _slack_prose(value: str) -> str:
-    value = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"_\1_", value)
-    value = re.sub(r"\*\*([^*\n]+)\*\*|__([^_\n]+)__", lambda m: "*" + (m[1] or m[2]) + "*", value)
-    return re.sub(r"(?m)^#{1,6} +([^\n]+)$", r"*\1*", value)
+def _marked(match: re.Match[str], before: str, after: str) -> str:
+    """The match in Slack's marks. Slack reads a mark only beside a space or punctuation, so a
+    zero-width space parts it from a letter that touches it, as in unspaced Japanese."""
+    line, start, end = match.string, match.start(), match.end()
+    left = "\u200b" if line[max(start - 1, 0) : start].isalnum() else ""
+    right = "\u200b" if line[end : end + 1].isalnum() else ""
+    return left + before + next(filter(None, match.groups())) + after + right
+
+
+def _slack_prose(line: str) -> str:
+    line = _ITALIC.sub(lambda m: _marked(m, "_", "_"), line)
+    line = _BOLD.sub(lambda m: _marked(m, "*", "*"), line)
+    line = _BOLD_ITALIC.sub(lambda m: _marked(m, "_*", "*_"), line)
+    # Slack has no headings: the whole line goes bold, so bold inside it loses its own stars.
+    return _HEADING.sub(lambda m: "*" + _ITALIC.sub(r"\1", m[1]) + "*", line)
 
 
 def _safe_content(value: str, *, code: bool = False) -> None:
-    if any(char in value for char in "@<>&") or (not code and any(c in value for c in "`~[]")):
+    if not code and any(char in INERT_SIGN.sub("", value) for char in "@<>&`~[]"):
         raise ValueError("messaging_render_invalid")
     for char in value:
-        if char != "\n" and unicodedata.category(char) in {"Cc", "Cf"}:
+        plain = char == "\n" or (code and char == "\t")
+        if not plain and unicodedata.category(char) in {"Cc", "Cf"}:
             raise ValueError("messaging_render_invalid")
     if not code:
         if any(
@@ -61,6 +85,13 @@ def _safe_content(value: str, *, code: bool = False) -> None:
         visible = _SAFE_ESCAPE.sub(" ", value)
         if any(_url_like(match.group()) for match in re.finditer(r"\S+", visible)):
             raise ValueError("messaging_render_invalid")
+
+
+def _shown(text: str, provider: Provider) -> Iterator[str]:
+    """The text's atoms as the provider is sent them: Slack reads `&`, `<` and `>` as its own
+    signs everywhere, code included, so each goes as its entity."""
+    for atom in _atoms(text):
+        yield atom.translate(_SLACK_ENTITIES) if provider == "slack" else atom
 
 
 def _chat_events(formatted: str, provider: Provider) -> list[tuple[str, str]]:
@@ -81,30 +112,28 @@ def _chat_events(formatted: str, provider: Provider) -> list[tuple[str, str]]:
                 _safe_content(line, code=True)
                 if "`" in line:
                     raise ValueError("messaging_render_invalid")
-                events.extend((atom, "body") for atom in _atoms(line))
+                events.extend((atom, "body") for atom in _shown(line, provider))
             continue
         opener = _FENCE_OPEN.fullmatch(line)
         if opener:
             fence_width = len(opener.group(1))
             events.append(("```\n" if provider == "slack" else line, "open"))
             continue
-        cursor = 0
-        for match in _CODE_RUN.finditer(line):
-            prose = line[cursor : match.start()]
+        # A NUL holds each code span's place while the line's marks are read: `_safe_content`
+        # refuses a NUL in the text itself.
+        runs = _CODE_RUN.findall(line)
+        for prose in _CODE_RUN.split(line):
             _safe_content(prose)
-            prose = _slack_prose(prose) if provider == "slack" else prose
-            events.extend((atom, "body") for atom in _atoms(prose))
-            spans = _CODE_SPAN.findall(match.group())
-            code = "".join(spans)
-            _safe_content(code, code=True)
-            events.append(("`", "open"))
-            events.extend((atom, "body") for atom in _atoms(code))
-            events.append(("`", "close"))
-            cursor = match.end()
-        prose = line[cursor:]
-        _safe_content(prose)
+        prose = _CODE_RUN.sub("\0", line)
         prose = _slack_prose(prose) if provider == "slack" else prose
-        events.extend((atom, "body") for atom in _atoms(prose))
+        for place, piece in enumerate(prose.split("\0")):
+            if place:
+                code = "".join(_CODE_SPAN.findall(runs[place - 1]))
+                _safe_content(code, code=True)
+                events.append(("`", "open"))
+                events.extend((atom, "body") for atom in _shown(code, provider))
+                events.append(("`", "close"))
+            events.extend((atom, "body") for atom in _shown(piece, provider))
     if fence_width:
         raise ValueError("messaging_render_invalid")
     return events
@@ -155,8 +184,6 @@ def render(provider: Provider, formatted: str) -> tuple[str, ...]:
         size = len(formatted.encode("utf-8"))
     if size is None or size > MAX_POST_BYTES:
         raise ValueError("messaging_render_invalid")
-    if provider == "mattermost":
-        return (formatted,)
     if provider not in ("slack", "discord"):
         raise ValueError("messaging_render_invalid")
     if not formatted.strip():
@@ -180,6 +207,8 @@ def render(provider: Provider, formatted: str) -> tuple[str, ...]:
     body = source[len(prefix) : -4]
     if source != formatted:
         body += _SHORTENED
+    if provider == "slack":
+        prefix = "```\n"  # Slack has no fence language: it would show the word as text
     complete = prefix + body + "\n```"
     if _width(complete, provider) <= limit:
         return (complete,)

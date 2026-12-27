@@ -244,10 +244,11 @@ def test_the_default_home_is_viki_work_in_the_user_home_and_is_not_made_by_askin
     assert not home.exists()
 
 
-def test_a_configured_home_is_used(rig: Rig) -> None:
-    rig.home_at(rig.tmp / "elsewhere")
+@pytest.mark.parametrize("name", ["elsewhere", "仕事\u3000場所"])
+def test_a_configured_home_is_used(rig: Rig, name: str) -> None:
+    rig.home_at(rig.tmp / name)
 
-    assert rig.service.work_home() == rig.tmp / "elsewhere"
+    assert rig.service.work_home() == rig.tmp / name
 
 
 def test_an_unreadable_setting_is_unusable(rig: Rig) -> None:

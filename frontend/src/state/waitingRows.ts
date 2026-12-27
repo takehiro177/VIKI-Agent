@@ -8,7 +8,7 @@
  * holds for a routine and its run's chat.
  */
 
-import type { RoutineItem } from "../clients/automation/routinesApi";
+import { lastAttempts, type RoutineItem } from "../clients/automation/routinesApi";
 import { t, tf } from "../i18n/t";
 import { cutLine, type LiveNowRow } from "./liveNow";
 import type { NeedRow, ProposalNeed } from "./needsYou";
@@ -105,9 +105,10 @@ function cardRow(card: CardNeed, { listed, open }: WaitingSources): LiveNowRow[]
 function routineRow(item: RoutineItem, { sessions, listed, open }: WaitingSources): LiveNowRow[] {
   const attention = routineAttention(item, sessions);
   // A waiting run is its chat's row.
-  if (attention === null || attention.kind === "waiting") return [];
-  const run = item.last_attempt?.attempt?.session_id;
-  if (run !== undefined && listed.has(run)) return [];
+  if (attention === null || attention.kind === "waiting" || listed.has(attention.sessionId))
+    return [];
+  // It has waited since that run ended, which can be long after it started.
+  const ended = lastAttempts(item).find((run) => run.session_id === attention.sessionId);
   const line =
     attention.kind === "expired"
       ? t("routines.attention.expired")
@@ -120,7 +121,7 @@ function routineRow(item: RoutineItem, { sessions, listed, open }: WaitingSource
       "routine",
       item.name,
       line,
-      item.last_attempt?.recorded_at,
+      ended?.finished_at ?? item.last_attempt?.recorded_at,
       () => open.routine(item.routine_id),
     ),
   ];

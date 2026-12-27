@@ -1,7 +1,6 @@
 /**
  * The Work tab's "Needs you" mark: a narrow exclamation stroke. `StateMark`'s own icon is 14 px
- * wide, which on a 240 px sidebar wraps the fourth tab onto a second row; this one is 4 px wide
- * (see the width sum under `.rail-tab-mark` in RailTabs.css). The words stay for assistive tech.
+ * wide, too much beside a tab's name on a 240 px sidebar; this one is 4 px wide. The words stay for assistive tech.
  */
 import type { ReactElement } from "react";
 import { t } from "../../i18n/t";

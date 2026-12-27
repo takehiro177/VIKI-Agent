@@ -8,7 +8,7 @@
  * answer arriving after the dialog has moved to a different session — gone to null, or
  * switched to a second session — must not act on the session it was sent for.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -261,6 +261,29 @@ test("a 409 not_running from GET shows the same sentence", async () => {
       "Claude Code is not running for this chat yet. Its MCP servers show here after you send a message.",
     ),
   ).toBeTruthy();
+});
+
+test("Refresh drops an earlier refusal under a row", async () => {
+  const inventoryApi = fakeInventoryApi(async () => inventory({ mcp_servers: [server()] }));
+  const api = fakeMcpApi({
+    setEnabled: vi.fn().mockRejectedValue(new McpServersApiError(504, "timeout")),
+  });
+  const onChanged = vi.fn();
+  render(
+    <McpServersButton
+      inventoryApi={inventoryApi}
+      api={api}
+      sessionId="s1"
+      running={false}
+      onChanged={onChanged}
+    />,
+  );
+  openDialog();
+  fireEvent.click(await screen.findByRole("switch"));
+  await screen.findByRole("alert");
+  expect(onChanged).toHaveBeenCalledTimes(1); // the change may have been made
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
 test.each([

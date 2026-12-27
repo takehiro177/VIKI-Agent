@@ -214,6 +214,7 @@ class Rig:
         self.grants = AgentGrants(tmp_path / "viki-agent")
         self.changes = AgentChanges(self.grants.live)
         self.on_bot_step: Callable[[str], None] = lambda _step: None
+        self.busy_chats: set[str] = set()
         grant = self.grants.issue(SESSION)
         assert grant is not None
         self.grant = grant
@@ -241,6 +242,7 @@ class Rig:
             code_health=lambda: cast(CodeHealth | None, code_health),
             code_update=lambda: cast(CodeUpdate | None, code_update),
             storage=cast(Callable[[], Awaitable[dict[str, Any]]] | None, storage),
+            chat_busy=lambda session_id: session_id in self.busy_chats,
             revoke_bot=lambda _bot_id: self.on_bot_step("revoke"),
             copies_released=lambda: self.on_bot_step("released"),
         )
@@ -269,7 +271,9 @@ class Rig:
         )
 
     def held(self) -> list[dict[str, Any]]:
-        return self.client.get("/api/v2/agent-changes", headers=WINDOW).json()["changes"]
+        """The changes that still wait for a decision; one that failed is listed with a `state`."""
+        listed = self.client.get("/api/v2/agent-changes", headers=WINDOW).json()["changes"]
+        return [change for change in listed if "state" not in change]
 
     def journal(self) -> list[dict[str, Any]]:
         return self.changes.for_session(SESSION)["recent"]
@@ -704,6 +708,17 @@ def test_a_held_setting_survives_unrelated_writes_but_not_a_change_to_its_own_ke
     assert rig.held() == []
 
 
+def test_a_held_value_the_store_refuses_says_why(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    held = rig.send("PATCH", "settings", setting("decision.enabled", True)).json()["pending"]
+
+    def refused(*_args: object) -> object:
+        raise SettingsError("invalid_settings", fields={"decision.enabled": "account_folder_taken"})
+
+    monkeypatch.setattr(rig.settings, "patch", refused)
+    error = rig.decide(held["change_id"]).json()["error"]
+    assert error["message"].startswith("This folder belongs to the default account")
+
+
 def test_two_settings_held_at_one_revision_both_apply(rig: Rig) -> None:
     first = rig.send("PATCH", "settings", setting("decision.enabled", True)).json()["pending"]
     second = rig.send("PATCH", "settings", setting("decision.grant.check", "allowed")).json()
@@ -841,9 +856,9 @@ def test_status_names_the_chat_and_what_its_commands_can_target(rig: Rig) -> Non
         "chat": {"session_id": SESSION},
         "app": {"version": VERSION, "starter_version": starter.STARTER_VERSION},
         "code_work": (
-            "Code changes go in a worktree: run viki-agent worktree new --project <project> "
-            "--name <name>, then work in the folder it prints. viki-agent project list names "
-            "the projects."
+            "Code changes go in a worktree: with the viki-agent command, whose path is in "
+            "VIKI_AGENT_CLI, run worktree new --project <project> --name <name>, then work in "
+            "the folder it prints. project list names the projects."
         ),
         "settings_revision": 0,
         "never_send": {"folders": 0, "tags": 0},

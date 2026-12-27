@@ -30,11 +30,13 @@ function RelinkControl({
       setError(null);
       onRelinked();
     } catch (thrown) {
-      setError(
-        thrown instanceof AssetsApiError && thrown.code === "asset_mismatch"
-          ? "mismatch"
-          : "failed",
-      );
+      const heard =
+        thrown instanceof AssetsApiError &&
+        thrown.status !== 0 &&
+        thrown.code !== "invalid_response";
+      // With no answer the file may be back, and reading the image again shows it.
+      if (heard) setError(thrown.code === "asset_mismatch" ? "mismatch" : "failed");
+      else onRelinked();
     } finally {
       setPending(false);
     }
@@ -125,8 +127,8 @@ function Preview({
                 </button>
                 <img src={url} alt={asset.name} />
                 <p>
-                  {asset.name} · {asset.width} × {asset.height} · {asset.byte_size.toLocaleString()}{" "}
-                  B
+                  {asset.name} · {asset.width} × {asset.height} ·{" "}
+                  {asset.byte_size.toLocaleString("en-US")} B
                 </p>
               </div>
             </div>,
@@ -181,7 +183,7 @@ export function AttachmentImages({
           <p>{unavailableReason(asset.reason)}</p>
           <small>
             {asset.media_type}
-            {asset.byte_size > 0 ? ` · ${asset.byte_size.toLocaleString()} B` : ""}
+            {asset.byte_size > 0 ? ` · ${asset.byte_size.toLocaleString("en-US")} B` : ""}
           </small>
         </figure>
       ))}

@@ -115,7 +115,7 @@ export function botsApi(bots: BotRow[]) {
     }),
     get: vi.fn(async (id: string) => ({
       bot: bots.find((row) => row.bot_id === id) as BotRow,
-      chat_status: "idle",
+      chat_status: { state: "unprepared", blockers: [] },
     })),
     create: vi.fn(),
     chat: vi.fn(),

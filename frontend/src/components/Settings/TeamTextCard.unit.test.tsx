@@ -58,7 +58,7 @@ test("lists only differing seats; Update all revises only purpose and instructio
   expect(screen.queryByRole("button", { name: "Compare" })).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: research.name }));
   fireEvent.click(screen.getByRole("button", { name: "Update all" }));
-  expect(await screen.findByText("Updated 1 Bots.")).toBeTruthy();
+  expect(await screen.findByText("Updated 1 Bot.")).toBeTruthy();
   expect(api.revise).toHaveBeenCalledTimes(1);
   expect(api.revise).toHaveBeenCalledWith(
     chief.profileId,
@@ -87,7 +87,7 @@ test("a moved revision or a conflict is skipped and the loop goes on", async () 
     return { profile_id: id, revision: 2, state_revision: 1 };
   });
   fireEvent.click(screen.getByRole("button", { name: "Update all" }));
-  expect(await screen.findByText("Updated 1 Bots.")).toBeTruthy();
+  expect(await screen.findByText("Updated 1 Bot.")).toBeTruthy();
   expect(
     screen.getByText(`${chief.name} changed since this page read it. Open it to compare.`),
   ).toBeTruthy();
@@ -95,6 +95,22 @@ test("a moved revision or a conflict is skipped and the loop goes on", async () 
     screen.getByText(`${ops.name} changed since this page read it. Open it to compare.`),
   ).toBeTruthy();
   expect(api.revise.mock.calls.map((call) => call[0])).toEqual([ops.profileId, research.profileId]);
+});
+
+test.each([
+  ["saved all the same", true, "Updated 1 Bot."],
+  ["not saved", false, `No answer came for ${chief.name}. The list shows what is there now.`],
+])("an update with no answer that was %s says so", async (_name, stored, words) => {
+  const defs = [definition(chief, { purpose: "old" })];
+  const api = apiOf(defs);
+  api.revise.mockImplementation(async () => {
+    if (stored) defs[0] = definition(chief, { revision: 2 });
+    throw new ProfileApiError(408, "intake_timeout");
+  });
+  render(<TeamTextCard bots={[bot(chief)]} profileApi={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Update all" }));
+  expect(await screen.findByText(words)).toBeTruthy();
+  expect(screen.queryByText(/Couldn't update/)).toBeNull();
 });
 
 test("another error says it could not update that Bot; Compare opens the profile", async () => {

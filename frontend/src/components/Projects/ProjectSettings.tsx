@@ -7,11 +7,12 @@ import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
+import { protectionOf } from "../../state/projects";
 import { MAX_SHARED, pruned, shareable, sharedIds, withShare } from "../../state/sharedProjects";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
 import { ClaudeAccountPicks } from "../Settings/ClaudeAccountPicks";
-import { accountPicking } from "../Settings/claudeAccounts";
+import { accountPicking, offersPick } from "../Settings/claudeAccounts";
 import "../Settings/Pages.css";
 import { PolicyPanel } from "../Settings/PolicyPanel";
 import { describedBy, ReasonHint, reasonTitle } from "../Settings/ReasonHint";
@@ -31,8 +32,8 @@ export interface ProjectSettingsProps {
    * a share write and a removal prune against. */
   snapshot: ShellSnapshot;
   /** True while a "Trust this project" request waits: focus moves to the panel's trust button
-   * once, then `onFocusDone` is called. A trusted or missing project has no such button, so it
-   * reports done at once. Pass a stable `onFocusDone`. */
+   * once, then `onFocusDone` is called. A trusted, protected or missing project has no such button,
+   * so it reports done at once. Pass a stable `onFocusDone`. */
   focusTrust?: boolean;
   onFocusDone?: () => void;
   /** Called after the project left the list (a 404 counts: it is already gone). */
@@ -47,12 +48,17 @@ function stateChip(folder: WorkspaceJson): string {
   return t(folder.policy === "ordinary" ? "projects.page.trusted" : "projects.not_trusted");
 }
 
-/** The line under the chip: where this project stands, or none for a protected one. */
-function stateLine(folder: WorkspaceJson): string | null {
+/** The line under the chip: where this project stands. */
+function stateLine(folder: WorkspaceJson): string {
   if (!folder.root_available) return t("projects.why.missing");
-  if (folder.policy === "ordinary") return t("projects.page.trusted_line");
-  if (folder.policy === "existing_readonly") return t("projects.why.untrusted");
-  return null;
+  if (protectionOf(folder) === "matched") return t("projects.why.protected_match");
+  return t(folder.policy === "ordinary" ? "projects.page.trusted_line" : untrustedReason(folder));
+}
+
+/** Why a project that is not trusted takes no work. */
+function untrustedReason(folder: WorkspaceJson): Key {
+  if (!folder.root_available) return "projects.why.missing";
+  return folder.policy === "protected" ? "projects.why.protected" : "projects.why.untrusted";
 }
 
 /** Why the switch is off, most specific first: the project's own state, then a blocked settings
@@ -64,8 +70,7 @@ function shareReason(
   atCap: boolean,
   blocked: boolean,
 ): Key | null {
-  if (!shareable(folder))
-    return folder.root_available ? "projects.why.untrusted" : "projects.why.missing";
+  if (!shareable(folder)) return untrustedReason(folder);
   if (blocked) return "error.read_only";
   if (!checked && atCap) return "projects.settings.share_cap";
   return null;
@@ -111,21 +116,20 @@ export function ProjectSettings({
     ? blocked
       ? "error.read_only"
       : null
-    : folder.root_available
-      ? "projects.why.untrusted"
-      : "projects.why.missing";
+    : untrustedReason(folder);
   const autoState: CommandState = { enabled: autoReason === null, reason: autoReason };
   const autoReasonId = `${ids}-auto-reason`;
   const autoTitleId = `${ids}-auto-title`;
   const autoDescId = `${ids}-auto-desc`;
   const picking = accountPicking(store, snapshot);
-  const canRemove = folder.policy !== "protected";
+  const accountTarget = `workspace:${id}`;
+  const canRemove = protectionOf(folder) !== "chosen";
 
   useLayoutEffect(() => {
     if (!focusTrust) return;
     const section = trustRef.current;
-    if (!folder.root_available) {
-      // A gone project has no trust button: its Remove from list is what the request is for.
+    if (!folder.root_available || folder.policy === "protected") {
+      // A gone or protected project has no trust button: its Remove from list is what the request is for.
       removeRef.current?.focus();
       onFocusDone?.();
       return;
@@ -205,8 +209,8 @@ export function ProjectSettings({
   /** Keeps the shared ids that are still trusted projects in `kept`. */
   const pruneShares = (kept: readonly WorkspaceJson[]): Promise<void> =>
     dropIds(SHARE_KEY, (now) => pruned(now, kept));
-  const dropAuto = (): Promise<void> =>
-    dropIds(AUTO_KEY, (now) => now.filter((other) => other !== id));
+  const dropOwn = (key: typeof SHARE_KEY | typeof AUTO_KEY): Promise<void> =>
+    dropIds(key, (now) => now.filter((other) => other !== id));
 
   function toggleShare(): void {
     if (!shareState.enabled) return;
@@ -238,7 +242,7 @@ export function ProjectSettings({
         // A project that is no longer trusted must not keep its auto id, or trusting it again
         // would turn auto back on unseen.
         const row = kept.find((candidate) => candidate.workspace_id === id);
-        if (row === undefined || !shareable(row)) return dropAuto();
+        if (row === undefined || !shareable(row)) return dropOwn(AUTO_KEY);
       });
     });
   }
@@ -253,8 +257,9 @@ export function ProjectSettings({
       } catch (error) {
         if (!(error instanceof ShellApiError && error.status === 404)) throw error;
       }
-      await pruneShares(rows.filter((row) => row.workspace_id !== id));
-      await dropAuto();
+      // Only this project's id: `rows` may lack one that was added and shared in another window.
+      await dropOwn(SHARE_KEY);
+      await dropOwn(AUTO_KEY);
       await store.afterMutation(["capabilities", "workspaces"]);
       setRemoving(false);
       onRemoved?.();
@@ -267,8 +272,6 @@ export function ProjectSettings({
     }
   }
 
-  const line = stateLine(folder);
-
   return (
     <div className="settings-page">
       <section className="settings-card" ref={trustRef}>
@@ -276,7 +279,7 @@ export function ProjectSettings({
           <h3>{t("projects.settings.trust")}</h3>
           <span className="chip dim">{stateChip(folder)}</span>
         </div>
-        {line !== null ? <p className="settings-note">{line}</p> : null}
+        <p className="settings-note">{stateLine(folder)}</p>
         {folder.root_available ? (
           <PolicyPanel
             workspaceId={id}
@@ -346,14 +349,14 @@ export function ProjectSettings({
         ) : null}
       </section>
 
-      {picking !== null ? (
+      {picking !== null && offersPick(picking, accountTarget) ? (
         <section className="settings-card">
           <div className="settings-card-head">
             <h3>{t("projects.settings.account")}</h3>
           </div>
           <ClaudeAccountPicks
             picking={picking}
-            rows={[{ target: `workspace:${id}`, label: t("projects.settings.account") }]}
+            rows={[{ target: accountTarget, label: t("projects.settings.account") }]}
             hint={t("projects.settings.account_hint")}
           />
         </section>

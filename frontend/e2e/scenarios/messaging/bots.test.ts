@@ -109,7 +109,6 @@ async function assertOpeningFits(page: Page): Promise<void> {
       .getByRole("img", { name: "VIKI Agent", exact: true })
       .count(),
   ).toBe(1);
-  expect(await page.locator(".empty-acronym").count()).toBe(0);
   const geometry = await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise<void>((resolve) =>
@@ -286,7 +285,6 @@ test("full Chief draft task thread opening fits beside the unsent main draft", a
     const threadId = await page.evaluate(() => sessionStorage.getItem("viki.selected"));
     expect(threadId).toBeTruthy();
     expect(threadId).not.toBe(sessionId);
-    expect(await page.locator(".local-drafts").count()).toBe(0);
 
     const textarea = page.getByRole("textbox", { name: "Message", exact: true });
     await longDraft(page, textarea, draft);
@@ -310,7 +308,6 @@ test("full Chief draft task thread opening fits beside the unsent main draft", a
     expect(overflow.scrollHeight).toBeGreaterThan(overflow.clientHeight + 1);
     await assertOpeningFits(page);
     expect(await review.isVisible()).toBe(true);
-    expect(await page.locator(".local-drafts").count()).toBe(0);
     await expect
       .poll(async () => (await privateJson(`/api/v2/drafts/${threadId}`)).text)
       .toBe(edited);

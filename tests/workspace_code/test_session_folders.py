@@ -413,6 +413,6 @@ async def test_a_session_root_on_a_removed_folder_refuses_with_the_removal_text(
         await roots.resolve(SESSION)
     assert (refusal.value.code, refusal.value.message) == (
         "bad_request",
-        "This session's folder is not trusted, or was removed from VIKI Agent, so it can't "
-        "start. Trust it in Settings and send again, or start a new chat.",
+        "This session's folder is not trusted, or was removed from VIKI Agent, so it can't start. "
+        "Trust it on its page in Projects, then send again. If it was removed, start a new chat.",
     )

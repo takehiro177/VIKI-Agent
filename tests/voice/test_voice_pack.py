@@ -288,10 +288,9 @@ def test_pins_match_the_primary_sources() -> None:
     assert kokoro_bytes == 348_674_884
     assert vp.DOWNLOAD_BYTES == archives_bytes + model_bytes + kokoro_bytes == 5_993_689_019
     assert vp.DISK_BYTES == vp.UNPACKED_BYTES + model_bytes + kokoro_bytes == 8_227_497_196
-    assert (
-        archives_bytes + vp.UNPACKED_BYTES + model_bytes + kokoro_bytes + 1024**3 == vp.NEED_BYTES
-    )
-    assert vp.NEED_BYTES == 12_447_864_763
+    need = vp.need_bytes(Path("nothing-installed-here"))
+    assert archives_bytes + vp.UNPACKED_BYTES + model_bytes + kokoro_bytes + 1024**3 == need
+    assert need == 12_447_864_763
 
 
 def test_small_constant_tables() -> None:
@@ -561,3 +560,16 @@ def test_free_bytes_none_on_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(vp.shutil, "disk_usage", boom)
     assert vp.free_bytes(tmp_path) is None
+
+
+def test_remove_tree_refuses_a_non_directory(tmp_path: Path) -> None:
+    target = tmp_path / "not_a_dir"
+    target.write_text("x", encoding="ascii")
+
+    with pytest.raises(ValueError):
+        vp.remove_tree(target)
+    assert target.exists()
+
+
+def test_remove_tree_is_fine_with_a_missing_path(tmp_path: Path) -> None:
+    vp.remove_tree(tmp_path / "missing")  # no error

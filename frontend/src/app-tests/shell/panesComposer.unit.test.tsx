@@ -449,12 +449,22 @@ test("quote actions focus the selected pane's box instead of the first textarea"
   });
   const leftFocus = vi.spyOn(box(0), "focus");
   const rightFocus = vi.spyOn(box(1), "focus");
+  const quote = (index: number) =>
+    within(pane(index)).getByRole("button", { name: "Quote test turn" });
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Quote test turn" }));
+    fireEvent.click(quote(1));
   });
   expect(box(1).value).toContain("quote Beta");
   expect(rightFocus).toHaveBeenCalled();
   expect(leftFocus).not.toHaveBeenCalled();
+  // The other pane shows its actions before it is the active one, so the first press on one lands.
+  const waiting = quote(0);
+  await activate(waiting);
+  expect(quote(0)).toBe(waiting);
+  await act(async () => {
+    fireEvent.click(waiting);
+  });
+  expect(box(0).value).toContain("quote Beta");
 });
 
 async function armAlphaFork(socket: ReturnType<typeof fakeViki>["socket"]) {
@@ -683,6 +693,44 @@ test("excerpts and a late refusal stay with their original editor after another 
   expect(socket.sent.filter((frame) => frame.type === "turn.send")).toHaveLength(0);
 });
 
+test("a closed chat's text opens in a new message box together with its excerpt", async () => {
+  const { socket } = await mount({
+    shell: fakeShellApi({
+      settings: settingsFixture({ "onboarding.completed": true }),
+      workspaces: {
+        ...listingFixture([workspaceFixture()]),
+        active_id: FAKE_WORKSPACE_ID,
+        chat_only: false,
+      },
+    }),
+    vaultApi: {} as VaultApi,
+    excerpts: { excerpt: () => new Promise(() => {}) },
+  });
+  await activate(box(0));
+  fireEvent.click(screen.getByRole("button", { name: "Vault" }));
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Attach test excerpt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+  await settled();
+  fireEvent.change(box(0), { target: { value: "cite Alpha" } });
+  act(() =>
+    socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      type: "session.closed",
+      session_id: A,
+      seq: 1,
+      data: { reason: "requested" },
+    }),
+  );
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Open in a new message box" }));
+  await settled();
+  expect(box(0).value).toBe("cite Alpha");
+  expect(within(pane(0)).getByLabelText("Excerpts to send")).toBeTruthy();
+});
+
 test("64 accepted excerpt sends allow another with an attachment, a plain send and a late refusal", async () => {
   // Keep App's composer and submission path; capacity seeding does not need the shell chrome.
   vi.spyOn(ShellModule, "Shell").mockImplementation(({ composer, banner, header }) => (
@@ -808,11 +856,8 @@ test("64 accepted excerpt sends allow another with an attachment, a plain send a
   expect(current?.attachments).toEqual([]);
   expect(service.submissions).toHaveLength(65);
   expect(await send("plain message", [])).toBe(true);
-  // The first page of Send history is ordered by command id. Choose a retained receipt on it.
-  settledCommand = service.submissions
-    .slice(1, 65)
-    .map((command) => command.command_id)
-    .sort()[0];
+  // The first page of Send history holds the newest sends. Choose a retained receipt on it.
+  settledCommand = service.submissions[63]?.command_id;
   await act(async () =>
     fireEvent.click(
       screen.getByRole("button", { name: /^(Send history|Find, select and export)/ }),

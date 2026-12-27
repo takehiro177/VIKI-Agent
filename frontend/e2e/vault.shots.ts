@@ -403,6 +403,7 @@ function answer(
       projects: [],
       partial: false,
       omitted: 0,
+      omitted_projects: 0,
       run: null,
     } satisfies CaptureListing;
   if (path === `/api/v2/vaults/${WORKSPACE}/notes/30-knowledge/summary.md`)

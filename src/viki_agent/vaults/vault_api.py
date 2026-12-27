@@ -5,10 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict
-from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import unquote_to_bytes
 
@@ -21,15 +19,15 @@ from starlette.routing import Route
 from viki_agent.api_json import failure, json_response, unique_object
 from viki_agent.text_pages import page_json, parse_before
 from viki_agent.vaults.vault import (
-    NOTE_SUFFIXES,
     MetadataBatch,
     Overview,
     VaultError,
     VaultService,
-    safe_ref,
+    private_metadata_refs,
 )
 
-MAX_QUERY_BYTES = 1_024
+# A ref of 512 characters, percent-encoded at up to 12 bytes each, and the line numbers.
+MAX_QUERY_BYTES = 12 * 512 + 64
 MAX_VAULT_REQUESTS = 4
 MAX_EXCERPT_REQUESTS = 2
 MAX_PAGE_REQUESTS = 2
@@ -189,23 +187,7 @@ async def _metadata_refs(request: Request) -> list[str]:
     if not isinstance(body, dict) or set(body) != {"refs"}:
         raise VaultError("invalid_metadata_request")
     refs = body["refs"]
-    if not isinstance(refs, list) or not 1 <= len(refs) <= 32:
-        raise VaultError("invalid_metadata_request")
-    seen: set[str] = set()
-    for ref in refs:
-        if (
-            not isinstance(ref, str)
-            or ref in seen
-            or any(unicodedata.category(char) in {"Cc", "Cs"} for char in ref)
-            or PurePosixPath(ref).suffix.casefold() not in NOTE_SUFFIXES
-        ):
-            raise VaultError("invalid_metadata_request")
-        try:
-            safe_ref(ref)
-        except VaultError as exc:
-            if exc.code != "private_path":
-                raise VaultError("invalid_metadata_request") from None
-        seen.add(ref)
+    private_metadata_refs(refs)  # refuse bad refs before a worker thread takes them
     return refs
 
 

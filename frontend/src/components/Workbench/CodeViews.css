@@ -41,10 +41,6 @@
   cursor: pointer;
 }
 
-.code-line-selected {
-  background: var(--b2);
-}
-
 .code-gutter {
   flex: none;
   min-width: 4ch;
@@ -56,17 +52,6 @@
 
 .code-text {
   white-space: pre;
-}
-
-/* Wrapped lines fit the view, so the rows shrink instead of scrolling sideways. */
-.workbench[data-wrap] .code-line {
-  min-width: 0;
-}
-
-.workbench[data-wrap] .code-text {
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .code-diff pre {

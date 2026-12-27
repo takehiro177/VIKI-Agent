@@ -170,7 +170,7 @@
   list-style: none;
   padding: 0;
   margin: 0;
-  max-height: clamp(200px, 54vh, 680px);
+  max-height: clamp(200px, 54vh / var(--font-scale, 1), 680px);
   overflow: auto;
 }
 
@@ -250,6 +250,11 @@
 
   .capabilities-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The detail stands under the list here, so the list leaves it room. */
+  .capabilities-list:has(+ .capabilities-detail) {
+    max-height: clamp(168px, 32vh / var(--font-scale, 1), 360px);
   }
 }
 

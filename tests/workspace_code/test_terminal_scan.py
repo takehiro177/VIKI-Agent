@@ -86,6 +86,10 @@ _A, _D1, _D0, _RIS = b"\x1b]133;A\x07", b"\x1b]133;D;1\x07", b"\x1b]133;D;0\x07"
         (_D1 + _A + _D0 + _A, ("f", "a", "a")),
         (_D0 + _RIS + _D0, ("r", "d")),
         (b"\x1b]133;D;\x07" + _A, ("a",)),  # no code: not a command done
+        (_D1 + b"\x1b]133;A;cl=m;aid=42\x07", ("f", "a")),
+        (_D1 + b"\x1b]133;A;click_events=1\x07", ("f", "a")),
+        (_A + b"\x1b]133;D;1;aid=42\x07", ("f",)),
+        (b"\x1b]133;AB\x07\x1b]133;DX;1\x07", ()),  # another letter: no mark of ours
     ],
 )
 def test_marks_keep_the_order_of_prompts_command_dones_and_resets_in_the_shortest_form(
@@ -99,6 +103,17 @@ def test_command_done_osc_133_d_needs_a_numeric_code() -> None:
     assert scanner.feed(b"\x1b]133;D\x07", 0).command_done is None
     assert scanner.feed(b"\x1b]133;D;9\x07", 7).command_done == 9
     assert scanner.feed(b"\x1b]133;D;0\x07\x1b]133;D;130\x07", 20).command_done == 130
+
+
+@pytest.mark.parametrize("sizes", [(4, 2), (4, 1, 1), (3, 1, 1, 1)])
+def test_the_boundary_stays_before_a_character_cut_between_two_reads(
+    sizes: tuple[int, ...],
+) -> None:
+    scanner, text, offset = OutputScanner(), "日本".encode(), 0
+    for size in sizes:
+        scan = scanner.feed(text[offset : offset + size], offset)
+        offset += size
+        assert scan.boundary == offset // 3 * 3
 
 
 def test_bell_inside_osc_or_dcs_is_not_counted() -> None:
@@ -200,15 +215,40 @@ def test_a_4301_digit_field_neither_raises_nor_changes_state_at_any_split(data: 
 
 def test_fixup_of_default_modes() -> None:
     assert fixup(Modes()) == (
-        b"\x1b[?7;25h\x1b[?1;1000;1002;1003;1004;1006;1015;1016;2004l\x1b>\x1b[?2026l"
+        b"\x1b[?1;1000;1002;1003;1004;1006;1015;1016;2004l\x1b[?7;25h\x1b>\x1b[?2026l"
     )
 
 
 def test_fixup_with_alt_and_keypad_on() -> None:
     modes = Modes(mode_1004=True, mode_2004=True, keypad=True, alt=True, alt_since=10)
     assert fixup(modes) == (
-        b"\x1b[?7;25;1004;2004h\x1b[?1;1000;1002;1003;1006;1015;1016l\x1b[?1049h\x1b=\x1b[?2026l"
+        b"\x1b[?1;1000;1002;1003;1006;1015;1016l\x1b[?7;25;1004;2004h\x1b[?1049h\x1b=\x1b[?2026l"
     )
+
+
+def _xterm_mouse(data: bytes) -> tuple[str, str]:
+    """The mouse protocol and encoding xterm.js 6 holds after `data`: a set names one protocol,
+    and a reset of any of 1000, 1002 and 1003 turns the mouse off; encodings 1006 and 1016 are
+    alike."""
+    protocol, encoding = "none", "default"
+    for match in re.finditer(rb"\x1b\[\?([0-9;]*)([hl])", data):
+        for code in match[1].split(b";"):
+            if code in (b"1000", b"1002", b"1003"):
+                protocol = code.decode() if match[2] == b"h" else "none"
+            if code in (b"1006", b"1016"):
+                encoding = code.decode() if match[2] == b"h" else "default"
+    return protocol, encoding
+
+
+@pytest.mark.parametrize(
+    "on",
+    [b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1002h\x1b[?1006h", b"\x1b[?1000;1002;1003;1006h"],
+    ids=["clicks", "drags", "every-move"],
+)
+def test_fixup_leaves_the_programs_mouse_on(on: bytes) -> None:
+    scanner = OutputScanner()
+    scanner.feed(on, 0)
+    assert _xterm_mouse(fixup(scanner.modes())) == _xterm_mouse(on)
 
 
 def test_an_oversized_osc_is_ignored_but_later_bytes_resume_normally() -> None:

@@ -123,6 +123,7 @@ from viki_agent.decision_loop.contracts import (
     MAX_OPEN_ITEMS,
     MAX_PER_MINUTE,
     MESSAGE_DRAFTS,
+    MISSION_MINUTES,
     MODEL_IDS,
     OBSERVE_S,
     PROJECT_PLANS,
@@ -336,6 +337,7 @@ class Rig:
         self.host = FakeHost()
         self.seats = FakeSeatHost()
         self.values = settings_values(**{"decision.enabled": True})
+        self.cap: int | None = None  # a daily cap in micro-dollars between the ones a user can pick
         self.missions = MissionService(
             self.state, self.host, self.settings, wall=self.clock.wall, roots=self.root
         )
@@ -345,6 +347,9 @@ class Rig:
         self.kanbans: list[bool] = []
         self.attended = True
         self.reading: Mapping[str, object] | None = LOW_USE
+        # the reading of a project's or a Bot's own account, by its id, where it has one
+        self.readings: dict[str, Mapping[str, object] | None] = {}
+        self.plan_threads: set[int] = set()  # the threads the engine read it on
         self.looks: FakeLookHost | None = None  # the app's Look host, none unless a test sets one
         self.code: FakeCodeHost | None = None  # the code folders' host, none unless a test sets one
         self.checks: FakeCheckHost | None = None  # the saved checks' host, none unless set
@@ -367,7 +372,7 @@ class Rig:
             clock=self.clock,
             attended=lambda: self.attended,
             zone=JST,
-            plan_reading=lambda: self.reading,
+            plan_reading=self.read_plan,
             seats=self.seats,
             looks=self.looks,
             code=self.code,
@@ -375,13 +380,25 @@ class Rig:
             inbox=self.inbox,
         )
 
+    def read_plan(
+        self, workspace_id: str | None, bot_id: str | None
+    ) -> Mapping[str, object] | None:
+        self.plan_threads.add(threading.get_ident())
+        return self.readings.get(bot_id or workspace_id or "", self.reading)
+
     async def root(self, session_id: str, workspace_id: str) -> bool:
         """The missions' `roots` port: a look's root is recorded in the host's calls."""
         self.host.calls.append(("root", session_id, workspace_id))
         return True
 
     def settings(self) -> DecisionSettings:
-        return parse_settings(self.values)
+        found = parse_settings(self.values)
+        return found if self.cap is None else replace(found, daily_cap_usd=self.cap / 1_000_000)
+
+    async def ask(self, run: _Run, request: ModelRequest) -> ModelReply | ModelError | None:
+        """The cycle's own ask, with the settings and the key stamp as they are now."""
+        stamp = self.keys.changed_at()
+        return await self.engine._ask(run, SCOPE, request, KEY, stamp, DAY, self.settings())
 
     def gather(self, page: PageFacts | None, today: date, kanban: bool = False) -> Observation:
         """`observation`, its Kanban left unread unless `kanban`, as `detectors.gather` does."""
@@ -406,6 +423,12 @@ class Rig:
         with self.state._connection() as connection:
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute(f"SELECT * FROM {table}")]
+
+
+@pytest.fixture(autouse=True)
+def every_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cycle here decides each task a test names, not the first few alone."""
+    monkeypatch.setattr(detectors, "MAX_ACTED_TASKS", 2 * MAX_OPEN_ITEMS)
 
 
 @pytest.fixture
@@ -451,8 +474,8 @@ def observation(
     return Observation(SCOPE, "vault", VaultFacts(inbox, task_facts), (), (), None, ())
 
 
-def key_of(text: str) -> str:
-    return item_key("tasks_due", TASKS, text)
+def key_of(text: str, due: date = TODAY) -> str:
+    return item_key("tasks_due", TASKS, f"{due.isoformat()} {text}")
 
 
 def titles(model: FakeModel) -> list[str]:
@@ -471,11 +494,12 @@ async def test_an_items_own_showings_reach_the_model_eleven_days_later(
 ) -> None:
     rig.keys.save(KEY)
     rig.model.answers = dict(STRONG)
-    base = observation(task("Task a", due=TODAY - timedelta(days=1)))
+    due = TODAY - timedelta(days=1)
+    base = observation(task("Task a", due=due))
     alpha = Goal("10-projects/a/a.md", "Alpha", ())
     rig.observation = replace(base, goals=(alpha,))
     await rig.engine.recheck()
-    shown = rig.agenda.item(SCOPE, key_of("Task a"))
+    shown = rig.agenda.item(SCOPE, key_of("Task a", due))
     assert shown is not None and shown.level != "silent"
     assert rig.model.requests[0].state["history"] == {"similar": [], "counts": {}}
     if answered:
@@ -718,10 +742,10 @@ async def test_overlapping_asks_reserve_the_last_estimate_and_release_it(
     rig: Rig, cancel: bool
 ) -> None:
     request = _small_request()
-    cap = 2 * cost_micro_usd(_estimate(request))
+    rig.cap = 2 * cost_micro_usd(_estimate(request))
 
     async def ask() -> ModelError | ModelReply | None:
-        return await rig.engine._ask(_Run("change"), SCOPE, request, KEY, None, DAY, cap)
+        return await rig.ask(_Run("change"), request)
 
     held = rig.model.gate = asyncio.Event()
     first = asyncio.create_task(ask())
@@ -814,9 +838,8 @@ async def test_key_charge_counts_once_while_its_worker_is_still_running(
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(probe, HANG_GUARD_S)
         monkeypatch.setattr(rig.store, "spent_on", observed)
-        pending = asyncio.create_task(
-            rig.engine._ask(_Run("change"), SCOPE, request, KEY, None, DAY, estimate + room)
-        )
+        rig.cap = estimate + room
+        pending = asyncio.create_task(rig.ask(_Run("change"), request))
         await asyncio.wait_for(reading.wait(), HANG_GUARD_S)
     finally:
         release.set()
@@ -847,11 +870,10 @@ async def test_a_waiting_ask_observes_a_new_backoff_before_sending(
 
     monkeypatch.setattr(rig.engine, "_slot", delayed)
     rig.model.script(ModelError("unreachable"))
-    ask = rig.engine._ask
-    pending = asyncio.create_task(ask(first, SCOPE, request, KEY, None, DAY, 100_000))
+    pending = asyncio.create_task(rig.ask(first, request))
     try:
         await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
-        result = await ask(_Run("change"), SCOPE, request, KEY, None, DAY, 100_000)
+        result = await rig.ask(_Run("change"), request)
         assert isinstance(result, ModelError) and result.code == "unreachable"
     finally:
         release.set()
@@ -888,7 +910,8 @@ async def test_failures_fall_back_without_retry(rig: Rig, caplog: pytest.LogCapt
     rig.clock.advance(WINDOW_S)
     await rig.engine.recheck()
     assert titles(rig.model)[4:] == ["Task d"]
-    assert await rig.status() == "ready"
+    status = await rig.engine.status()
+    assert (status.state, status.last_error) == ("ready", None)
 
     # A new state (the task moved to tomorrow) is asked again.
     rig.observation = observation(task("Task a", TODAY + timedelta(days=1)), *tasks("b", "c", "d"))
@@ -916,8 +939,8 @@ async def test_key_rejected_pauses_until_key_changes(rig: Rig) -> None:
     assert titles(rig.model)[1:] == ["Task a", "Task b", "Task c"]
     assert rig.model.keys == [KEY] * 4
 
-    # A key saved after the engine read the stamp but before it read the key is still tried:
-    # the pause names the stamp read first.
+    # A key saved after the engine read the stamp but before it read the key is asked with at the
+    # next check: this one's stamp is no longer the saved key's, and nothing is paused.
     class SavedWhileLoading(DecisionKeyStore):
         armed = False
 
@@ -932,14 +955,13 @@ async def test_key_rejected_pauses_until_key_changes(rig: Rig) -> None:
     rig.engine = rig.build(keys)
     rig.observation = observation(*tasks("e", "f"))
     keys.armed = True
-    rig.model.script(ModelError("key_rejected"))
     rig.clock.advance(WINDOW_S)
     await rig.engine.recheck()
-    assert titles(rig.model)[4:] == ["Task e"]
+    assert titles(rig.model)[4:] == []
     assert await rig.status() == "ready"
     rig.clock.advance(WINDOW_S)
     await rig.engine.recheck()
-    assert titles(rig.model)[5:] == ["Task e", "Task f"]
+    assert titles(rig.model)[4:] == ["Task e", "Task f"]
 
 
 @pytest.mark.parametrize(
@@ -1028,6 +1050,81 @@ async def test_sleep_gap_runs_one_cycle(rig: Rig, monotonic: bool) -> None:
     assert rig.store.get_json(SCOPE, "lambda") == pytest.approx(
         arbiter.pace(arbiter.START_LAMBDA, 0, 2)
     )
+
+
+async def test_a_chat_keeps_its_time_through_the_computers_sleep(rig: Rig) -> None:
+    """VIKI's chat gets `MISSION_MINUTES` awake: the hours the computer slept do not end it, and
+    the time after the wake still does."""
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"))
+    seen = len(rig.clock.waits)
+    rig.engine.start()
+    await rig.parked(seen)
+    (mission,) = rig.missions.running()
+
+    seen = len(rig.clock.waits)
+    rig.clock.advance(timedelta(hours=8).total_seconds())
+    await rig.parked(seen)
+    assert [one.mission_id for one in rig.missions.running()] == [mission.mission_id]
+
+    for _ in range(MISSION_MINUTES // 5):
+        seen = len(rig.clock.waits)
+        rig.clock.advance(HEARTBEAT_S)
+        await rig.parked(seen)
+    assert rig.missions.running() == []
+
+
+async def test_a_chat_keeps_its_time_when_the_computer_sleeps_during_a_beat(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"))
+    seen = len(rig.clock.waits)
+    rig.engine.start()
+    await rig.parked(seen)
+    (mission,) = rig.missions.running()
+    slept: list[bool] = []
+
+    async def beat() -> None:
+        if not slept:
+            slept.append(True)
+            rig.clock.advance(timedelta(hours=8).total_seconds())
+
+    monkeypatch.setattr(rig.engine, "_beat", beat)
+    seen = len(rig.clock.waits)
+    rig.clock.advance(HEARTBEAT_S)
+    await rig.parked(seen)
+    assert slept == [True]
+    assert [one.mission_id for one in rig.missions.running()] == [mission.mission_id]
+
+
+async def test_a_chat_ends_at_its_time_limit_between_two_checks(rig: Rig) -> None:
+    rig.keys.save(KEY)
+    rig.values["decision.cadence"] = "15m"
+    rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"))
+
+    async def after(seconds: float) -> None:
+        seen = len(rig.clock.waits)
+        rig.clock.advance(seconds)
+        await rig.parked(seen)
+
+    seen = len(rig.clock.waits)
+    rig.engine.start()
+    await rig.parked(seen)
+    await after(HEARTBEAT_S)
+    await after(HEARTBEAT_S)
+    seen = len(rig.clock.waits)
+    rig.engine.wake("change")  # a check now, so the later ones fall at 25 and 40 minutes
+    await rig.parked(seen)
+    await after(COALESCE_S)
+    for _ in range(MISSION_MINUTES // 5 - 3):
+        await after(HEARTBEAT_S)
+    assert len(rig.missions.running()) == 1
+    await after(HEARTBEAT_S)
+    assert rig.missions.running() == []
 
 
 async def test_a_beat_that_fails_unexpectedly_leaves_the_clock_running(
@@ -1220,12 +1317,44 @@ async def test_allowed_prepare_starts_a_mission(rig: Rig, monkeypatch: pytest.Mo
     assert starts == [key_of("Task a")]
     assert [call for call in rig.host.calls if call[0] == "create"] == [("create", session)]
 
-    # A new state (the task moved to tomorrow) is new work: a new chat.
-    rig.observation = observation(task("Task a", TODAY + timedelta(days=1)))
+    # A new state (a project became active) is new work: a new chat.
+    rig.observation = replace(rig.observation, goals=(Goal("10-projects/plan/plan.md", "P", ()),))
     await rig.engine.recheck()
     assert starts == [key_of("Task a")] * 2
     (again,) = rig.missions.running()
     assert again.session_id != session and again.item_key == key_of("Task a")
+
+
+async def test_a_slow_start_does_not_hold_the_recheck(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.values["decision.grant.prepare"] = "allowed"
+    rig.observation = observation(task("Task a"))
+    begun, release = asyncio.Event(), asyncio.Event()
+    start = rig.missions.start
+
+    async def slow(scope: str, item: Any, work: str, **options: Any) -> MissionRecord:
+        begun.set()
+        await release.wait()
+        return await start(scope, item, work, **options)
+
+    monkeypatch.setattr(rig.missions, "start", slow)
+    recheck = asyncio.ensure_future(rig.engine.recheck())
+    async with asyncio.timeout(HANG_GUARD_S):
+        await begun.wait()
+    rig.clock.advance(RECHECK_S)
+    await asyncio.wait_for(recheck, HANG_GUARD_S)
+    # The caller has its items, while the chat is still being made.
+    stored = rig.agenda.item(SCOPE, key_of("Task a"))
+    assert stored is not None and stored.state == "open"
+    assert rig.missions.running() == []
+
+    release.set()
+    # The start was not cut off, and stopping waits for it.
+    await asyncio.wait_for(rig.engine.stop(), HANG_GUARD_S)
+    assert [one.item_key for one in rig.missions.running()] == [key_of("Task a")]
 
 
 async def test_a_daily_limit_still_blocks_each_attempt(
@@ -1260,6 +1389,24 @@ async def test_a_refusal_for_a_tried_item_is_not_retried(
     await rig.engine.recheck()
     assert starts == [key_of("Task a")]
     assert rig.host.calls == [] and rig.missions.running() == []
+
+
+async def test_a_start_the_store_could_not_answer_is_asked_again(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"))
+
+    def busy(*args: object) -> str | None:
+        raise DecisionLoopError("unavailable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rig.missions, "_refusal", busy)
+        await rig.engine.recheck()
+    assert rig.missions.running() == []
+    await rig.engine.recheck()
+    assert [mission.item_key for mission in rig.missions.running()] == [key_of("Task a")]
 
 
 def plan_reading(
@@ -1451,6 +1598,38 @@ async def test_recheck_is_bounded_and_halts_cleanly(rig: Rig) -> None:
     assert titles(rig.model)[2:] == ["Task b", "Task c"]
 
 
+@pytest.mark.parametrize("opened", [1, 2])
+async def test_a_halted_cycle_hands_its_wake_back(rig: Rig, opened: int) -> None:
+    rig.values["decision.cadence"] = "15m"
+    rig.keys.save(KEY)
+    rig.observation = observation()
+    rig.engine.start()
+    await rig.parked(0)
+
+    # A task changes and wakes the engine; the launcher opens before the wake is due, each time
+    # with a model slower than it waits.
+    rig.observation = observation(task("Task a"))
+    rig.engine.wake("change")
+    rig.model.hold_at = 1
+    for _ in range(opened):
+        await rig.until(lambda: rig.clock.pending == 1 and rig.clock.waits[-1] == COALESCE_S)
+        recheck = asyncio.ensure_future(rig.engine.recheck())
+        await rig.until(lambda: rig.model.in_flight == 1 and rig.clock.pending == 2)
+        rig.clock.advance(RECHECK_S)
+        await asyncio.wait_for(recheck, HANG_GUARD_S)
+    assert rig.agenda.item(SCOPE, key_of("Task a")) is None
+
+    # The change is not lost, and no cycle follows before the wake's own delay.
+    await rig.until(lambda: rig.clock.pending == 1 and rig.clock.waits[-1] == COALESCE_S)
+    rig.model.hold_at, rig.model.gate = None, None
+    assert rig.gathered == 1 + opened
+    seen = len(rig.clock.waits)
+    rig.clock.advance(COALESCE_S)
+    await rig.parked(seen)
+    assert rig.gathered == 2 + opened
+    assert rig.agenda.item(SCOPE, key_of("Task a")) is not None
+
+
 async def test_stop_cancels_the_request_in_flight(rig: Rig) -> None:
     rig.keys.save(KEY)
     rig.observation = observation(task("Task a"))
@@ -1498,6 +1677,24 @@ async def test_test_key_asks_one_question_on_a_fixed_state(rig: Rig) -> None:
     assert await rig.status() == "key_rejected"
     assert isinstance(await rig.engine.test_key(), ModelReply)
     assert await rig.status() == "ready"
+
+
+async def test_the_last_error_goes_with_an_answer_or_a_saved_key(rig: Rig) -> None:
+    async def last_error() -> str | None:
+        return (await rig.engine.status()).last_error
+
+    rig.keys.save(KEY)
+    rig.model.script(ModelError("key_rejected"))
+    await rig.engine.test_key()
+    assert await last_error() == "key_rejected"
+    assert isinstance(await rig.engine.test_key(), ModelReply)
+    assert await last_error() is None
+
+    rig.model.script(ModelError("refused"))
+    await rig.engine.test_key()
+    assert await last_error() == "refused"
+    rig.keys.save(KEY)
+    assert await last_error() is None
 
 
 async def test_work_between_cycles_halts_the_clocks_cycle_and_the_clock_runs_on(rig: Rig) -> None:
@@ -1568,8 +1765,228 @@ async def test_candidates_are_capped_by_deadline_first(rig: Rig) -> None:
     await rig.engine.recheck()
     kept = sorted(items, key=lambda item: (item.due, item.text))[:MAX_OPEN_ITEMS]
     assert {row["item_key"] for row in rig.rows("decision_items")} == {
-        key_of(item.text) for item in kept
+        key_of(item.text, item.due) for item in kept
     }
+
+
+async def test_answered_items_take_none_of_the_fifty_places(rig: Rig) -> None:
+    late = [task(f"Late {n:02d}", TODAY - timedelta(days=1)) for n in range(20)]
+    due = [task(f"Task {n:02d}") for n in range(MAX_OPEN_ITEMS)]
+    rig.observation = observation(*late)
+    await rig.engine.recheck()
+    for item in late:
+        rig.agenda.set_state(SCOPE, key_of(item.text, item.due), "dismissed", rig.clock.wall())
+    rig.observation = observation(*late, *due)
+    await rig.engine.recheck()
+    assert {state_of(rig, key_of(item.text)) for item in due} == {"open"}
+    assert {state_of(rig, key_of(item.text, item.due)) for item in late} == {"dismissed"}
+
+
+async def test_the_next_due_task_shows_once_the_listed_ones_are_answered(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(detectors, "MAX_ACTED_TASKS", 3)
+    keys = [key_of(f"Task {name}") for name in "abcd"]
+    rig.observation = observation(*tasks(*"abcd"))
+    await rig.engine.recheck()
+    assert [state_of(rig, key) for key in keys] == ["open", "open", "open", None]
+    for key in keys[:3]:
+        rig.agenda.set_state(SCOPE, key, "dismissed", rig.clock.wall())
+    await rig.engine.recheck()
+    answered = ["dismissed", "dismissed", "dismissed", "open"]
+    assert [state_of(rig, key) for key in keys] == answered
+
+    # The answers outlive the prune of closed items while the tasks stay as they are.
+    for _ in range(2):
+        rig.clock.advance(timedelta(days=20).total_seconds())
+        await rig.engine.recheck()
+    assert [state_of(rig, key) for key in keys] == answered
+
+
+PAGE = PageFacts(0, 0, 0, "known", 0, None, None, None)
+APPROVALS = item_key("approvals", SCOPE)
+
+
+def waiting(*names: str) -> Observation:
+    """A workspace where these proposals wait for the user's approval."""
+    found = tuple(
+        {
+            "attention": True,
+            "ref": f"30-knowledge/{name}.md",
+            "title": name,
+            "origin": {"workspace_id": SCOPE},
+        }
+        for name in names
+    )
+    return replace(observation(), approvals=found, page=PAGE)
+
+
+async def test_a_new_approval_shows_after_the_last_was_answered(rig: Rig) -> None:
+    for shown, name in enumerate(("First", "Second"), start=1):
+        rig.observation = waiting(name)
+        await rig.engine.recheck()
+        found = rig.agenda.item(SCOPE, APPROVALS)
+        assert found is not None and (found.state, found.level) == ("open", "list")
+        assert rig.engine.glow == shown
+        rig.agenda.set_state(SCOPE, APPROVALS, "acted", rig.clock.wall())
+        await rig.engine.recheck()  # the same proposal still waits: the answer stands
+        assert state_of(rig, APPROVALS) == "acted"
+        rig.observation = waiting()
+        await rig.engine.recheck()
+        assert state_of(rig, APPROVALS) == "stale"
+
+    # Answered in its chat, not on the item: the next one is announced all the same.
+    for shown, name in enumerate(("Third", "Fourth"), start=3):
+        rig.observation = waiting(name)
+        await rig.engine.recheck()
+        assert rig.engine.glow == shown
+        rig.observation = waiting()
+        await rig.engine.recheck()
+        assert state_of(rig, APPROVALS) == "stale"
+
+    # Stop these still holds the kind for good.
+    rig.store.mute(SCOPE, "approvals", rig.clock.wall())
+    rig.observation = waiting("Fifth")
+    await rig.engine.recheck()
+    found = rig.agenda.item(SCOPE, APPROVALS)
+    assert found is not None and found.level == "silent"
+
+
+async def test_an_answer_covers_one_run_of_a_routine(rig: Rig) -> None:
+    def due(at: datetime) -> str:
+        page = replace(PAGE, routine_id=ROUTINE, next_run=at, routines_paused=False)
+        rig.observation = replace(observation(), page=page)
+        return item_key("routine", SCOPE, ROUTINE, stamp(at))
+
+    run = WALL + timedelta(hours=1)
+    first = due(run)
+    await rig.engine.recheck()
+    assert state_of(rig, first) == "open"
+    rig.agenda.set_state(SCOPE, first, "acted", rig.clock.wall())
+    await rig.engine.recheck()
+    assert state_of(rig, first) == "acted"
+
+    second = due(run + timedelta(days=1))
+    await rig.engine.recheck()
+    quiet = rig.agenda.item(SCOPE, second)
+    assert quiet is not None and quiet.level == "silent"  # more than twelve hours ahead
+    rig.clock.advance(timedelta(days=1).total_seconds())
+    await rig.engine.recheck()
+    found = rig.agenda.item(SCOPE, second)
+    assert found is not None and (found.state, found.level) == ("open", "list")
+
+
+async def test_runs_to_review_show_again_while_another_chat_works(rig: Rig) -> None:
+    def runs(review: int) -> Observation:
+        return replace(observation(), page=replace(PAGE, runs_working=1, runs_review=review))
+
+    key = item_key("agent_runs", SCOPE)
+    rig.observation = runs(1)
+    await rig.engine.recheck()
+    rig.agenda.set_state(SCOPE, key, "acted", rig.clock.wall())
+    await rig.engine.recheck()  # still waiting for review: the answer stands
+    assert state_of(rig, key) == "acted"
+    for review, state in ((0, "stale"), (1, "open")):
+        rig.observation = runs(review)
+        await rig.engine.recheck()
+        assert state_of(rig, key) == state
+
+
+async def test_a_second_finished_chat_of_a_day_is_a_decision_of_its_own(rig: Rig) -> None:
+    key = item_key("agent_runs", SCOPE)
+    answers = ("useful", "wrong")
+    episodes: list[str] = []
+    for answer in answers:
+        rig.observation = replace(observation(), page=replace(PAGE, runs_review=1))
+        await rig.engine.recheck()
+        item = rig.agenda.item(SCOPE, key)
+        assert item is not None and item.state == "open" and item.episode_id is not None
+        episodes.append(item.episode_id)
+        recorded, _ = rig.store.feedback(
+            SCOPE,
+            episode_id=item.episode_id,
+            value=answer,
+            reason=None,
+            source="launcher",
+            now=rig.clock.wall(),
+        )
+        assert recorded.feedback == answer
+        rig.agenda.set_state(SCOPE, key, "acted", rig.clock.wall())
+        rig.observation = replace(observation(), page=PAGE)
+        rig.clock.advance(60)
+        await rig.engine.recheck()
+        assert state_of(rig, key) == "stale"
+    assert len(set(episodes)) == 2
+    stored = {row["episode_id"]: row["feedback"] for row in rig.rows("decision_episodes")}
+    assert [stored[episode] for episode in episodes] == list(answers)
+
+
+async def test_an_answered_state_that_returns_on_an_open_item_is_a_new_decision(rig: Rig) -> None:
+    episodes: list[str] = []
+    for names in (("First",), ("First", "Second"), ("First",)):
+        rig.observation = waiting(*names)
+        await rig.engine.recheck()
+        item = rig.agenda.item(SCOPE, APPROVALS)
+        assert item is not None and item.state == "open" and item.episode_id is not None
+        episodes.append(item.episode_id)
+        if len(episodes) == 1:
+            rig.store.feedback(
+                SCOPE,
+                episode_id=item.episode_id,
+                value="useful",
+                reason=None,
+                source="launcher",
+                now=rig.clock.wall(),
+            )
+        rig.clock.advance(60)
+    assert len(set(episodes)) == 3
+    stored = {row["episode_id"]: row["feedback"] for row in rig.rows("decision_episodes")}
+    assert [stored[episode] for episode in episodes] == ["useful", None, None]
+
+
+async def test_a_card_never_send_blocks_is_a_new_decision_when_it_comes_back(rig: Rig) -> None:
+    rig.values["decision.never_send"] = json.dumps(["#private"])
+    key = card_key("01")
+    episodes: list[str] = []
+    for answer in ("useful", "wrong"):
+        rig.observation = kanban_observation(card("01"))
+        await rig.engine.recheck()
+        item = rig.agenda.item(SCOPE, key)
+        assert item is not None and (item.state, item.state_hash) == ("open", None)
+        assert item.episode_id is not None
+        episodes.append(item.episode_id)
+        rig.store.feedback(
+            SCOPE,
+            episode_id=item.episode_id,
+            value=answer,
+            reason=None,
+            source="launcher",
+            now=rig.clock.wall(),
+        )
+        rig.agenda.set_state(SCOPE, key, "acted", rig.clock.wall())
+        rig.observation = kanban_observation()
+        rig.clock.advance(60)
+        await rig.engine.recheck()
+        assert state_of(rig, key) == "stale"
+    stored = {row["episode_id"]: row["feedback"] for row in rig.rows("decision_episodes")}
+    assert [stored[episode] for episode in episodes] == ["useful", "wrong"]
+
+
+@pytest.mark.parametrize("why", ["failed_read", "no_page", "switch_off"])
+async def test_an_answered_approval_stays_closed_while_its_source_is_not_read(
+    rig: Rig, why: str
+) -> None:
+    rig.observation = waiting("First")
+    await rig.engine.recheck()
+    rig.agenda.set_state(SCOPE, APPROVALS, "dismissed", rig.clock.wall())
+    if why == "failed_read":
+        rig.observation = replace(waiting(), failures=("proposals_unknown",))
+    elif why == "no_page":
+        rig.observation = replace(waiting(), page=None)
+    else:
+        rig.values["decision.watch.approvals"] = False
+    await rig.engine.recheck()
+    assert state_of(rig, APPROVALS) == "dismissed"
 
 
 async def test_a_reorder_of_the_same_goals_keeps_every_items_state(rig: Rig) -> None:
@@ -1676,11 +2093,12 @@ async def test_beat_paces_by_attention(rig: Rig) -> None:
     rig.model.answers = dict(STRONG)
     rig.values["decision.alerts"] = True
     rig.values["decision.nudges_per_hour"] = 1
-    rig.observation = observation(task("Task a", TODAY - timedelta(days=1)), task("Task b"))
+    late = TODAY - timedelta(days=1)
+    rig.observation = observation(task("Task a", late), task("Task b"))
     seen = len(rig.clock.waits)
     rig.engine.start()
     await rig.parked(seen)
-    found = [rig.agenda.item(SCOPE, key_of(text)) for text in ("Task a", "Task b")]
+    found = [rig.agenda.item(SCOPE, key) for key in (key_of("Task a", late), key_of("Task b"))]
     assert [None if item is None else item.level for item in found] == ["alert", "badge"]
     assert rig.engine.nudge == 1
 
@@ -2554,7 +2972,7 @@ AUTHORITY_TABLES = (
 
 def note(ref: str, title: str | None = None, tags: tuple[str, ...] | None = ()) -> NoteFacts:
     """A note as `vault_watch` read it: its opening names it, and it links nothing."""
-    return NoteFacts(ref, title, tags, f"The opening of {ref}.", ())
+    return NoteFacts(ref, title, tags, f"The opening of {ref}.")
 
 
 def link(source: NoteFacts, target: NoteFacts) -> LinkPair:
@@ -3164,6 +3582,7 @@ async def test_a_closed_day_reads_the_changed_notes_alone(
     # Changed lately, A names B, has an alike older note beside it, and a project has ticked
     # tasks with an archive folder: an open day would read B, the older note and the archive.
     write(vault / NOTE_A, "Alpha planning names beta planning here.\n")
+    touch(vault / NOTE_A, datetime(TODAY.year, TODAY.month, TODAY.day, 10))
     for ref in (NOTE_B, "30-knowledge/alpha planning v1.md", "90-archive/placeholder.md"):
         write(vault / ref, "x\n")
         touch(vault / ref, old())
@@ -3616,6 +4035,51 @@ async def test_listed_cards_keep_their_places(rig: Rig) -> None:
     rig.observation = kanban_observation(card("00"), blocked[0], card("02", "done"), *blocked[2:])
     await rig.engine.recheck()
     assert open_cards(rig) == ["00", "01", "03", "04", "05", "06"]
+
+
+async def test_an_answered_card_gives_its_place_to_the_next(rig: Rig) -> None:
+    old_cards = [
+        replace(card(name, "todo"), changed=WALL - timedelta(days=4)) for name in CARD_NAMES[:4]
+    ]
+    keys = [item_key("card_stale", one.ref) for one in old_cards]
+    rig.observation = kanban_observation(*old_cards)
+    await rig.engine.recheck()
+    assert [state_of(rig, key) for key in keys] == ["open", "open", "open", None]
+    for key in keys[:3]:
+        rig.agenda.set_state(SCOPE, key, "dismissed", rig.clock.wall())
+    for _ in range(3):
+        await rig.engine.recheck()
+        assert [state_of(rig, key) for key in keys] == [*["dismissed"] * 3, "open"]
+        rig.clock.advance(timedelta(days=20).total_seconds())
+
+
+@pytest.mark.parametrize(
+    ("between", "expected"),
+    [("working", "open"), ("unread", "acted"), ("partial", "acted"), ("off", "acted")],
+)
+async def test_an_answered_card_shows_again_only_after_it_stopped_waiting(
+    rig: Rig, between: str, expected: str
+) -> None:
+    asking, other = card("01"), card("02")  # another card that waits all along changes nothing
+    rig.observation = kanban_observation(asking, other)
+    await rig.engine.recheck()
+    rig.agenda.set_state(SCOPE, card_key("01"), "acted", rig.clock.wall())
+    await rig.engine.recheck()
+    assert state_of(rig, card_key("01")) == "acted"
+
+    if between == "working":
+        rig.observation = kanban_observation(card("01", "working"), other)
+    elif between == "unread":
+        rig.observation = kanban_observation(other, unread=(asking.ref,))
+    elif between == "partial":
+        rig.observation = kanban_observation(other, complete=False)
+    else:
+        rig.values["decision.watch.kanban"] = False
+    await rig.engine.recheck()
+    rig.values["decision.watch.kanban"] = True
+    rig.observation = kanban_observation(asking, other)
+    await rig.engine.recheck()
+    assert state_of(rig, card_key("01")) == expected
 
 
 async def test_kanban_is_read_for_seats_while_kanban_is_off(
@@ -4980,6 +5444,19 @@ async def test_allowed_starts_a_check_of_overdue_tasks(
     assert "Prune" not in sent and starts == [OVERDUE]
 
 
+async def test_a_started_project_plan_makes_room_for_the_next_project(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.decision_loop.project_plans.MAX_PROJECT_PLANS", 1)
+    older = Goal("10-projects/shed/shed.md", "Shed", (), touched=WALL - timedelta(days=16))
+    waiting = item_key("stalled_project", older.ref, stamp(WALL - timedelta(days=16)))
+    rig.observation = projects(STALLED, older)
+    await rig.engine.recheck()
+    assert plan_of(rig, STALL).scope == SCOPE and state_of(rig, waiting) is None
+    await rig.engine.recheck()
+    assert state_of(rig, waiting) == "open"
+
+
 async def test_one_project_plan_per_key_in_any_scope(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -5909,6 +6386,24 @@ async def test_check_starts_read_the_settings_again(rig: Rig, change: dict[str, 
     assert check_starts(host) == []
 
 
+@pytest.mark.parametrize(("limit", "starts"), [(0, 0), (1, 1)])
+async def test_a_limit_of_0_also_holds_a_check_raised_the_day_before(
+    rig: Rig, limit: int, starts: int
+) -> None:
+    rig.values |= {
+        "decision.grant.check": "allowed",
+        "notifications.quiet_start": "17:00",
+        "notifications.quiet_end": "19:00",
+    }
+    host = checking(rig, WAITING)
+    await rig.engine.recheck()
+    assert state_of(rig, CHECKS) == "open" and check_starts(host) == []
+    rig.values["decision.limit.check"] = limit
+    rig.clock.advance(timedelta(hours=20).total_seconds())
+    await rig.engine.recheck()
+    assert len(check_starts(host)) == starts
+
+
 async def test_a_halt_during_a_check_start_stops_the_cycle(rig: Rig) -> None:
     """A recheck past `RECHECK_S` stops waiting on a check start still in progress, which the
     host is left to settle, and asks for no other start."""
@@ -5943,7 +6438,8 @@ async def test_a_halt_during_a_check_start_stops_the_cycle(rig: Rig) -> None:
     rig.clock.advance(RECHECK_S)
     await asyncio.wait_for(recheck, HANG_GUARD_S)
     (first,) = check_starts(host)
-    assert cancelled == [first[1]]
+    assert cancelled == []
+    gate.set()
     assert [state_of(rig, key) for key in (CHECKS, SHED_KEY)] == ["open", "open"]
 
 
@@ -6663,6 +7159,7 @@ async def test_a_halt_during_an_inbox_start_stops_the_cycle(rig: Rig) -> None:
             await asyncio.sleep(0)
     rig.clock.advance(RECHECK_S)
     await asyncio.wait_for(recheck, HANG_GUARD_S)
-    assert cancelled == [TRIAGE]
+    assert cancelled == []
+    gate.set()
     assert state_of(rig, TRIAGE) == "open"
     assert rig.engine._wake_due is None

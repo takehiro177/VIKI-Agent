@@ -7,6 +7,7 @@ import {
   CodexAccountMessage,
   CodexCheckButton,
   CodexLoginButton,
+  needsCodexCli,
 } from "../Cards/CodexSignIn";
 
 export function CodexAccountCard({
@@ -37,7 +38,7 @@ export function CodexAccountCard({
         <span
           className="settings-pill"
           data-tone={
-            state === "ready" && !pending ? "ready" : state === "missing" ? "error" : "attention"
+            state === "ready" && !pending ? "ready" : needsCodexCli(account) ? "error" : "attention"
           }
           role="status"
         >
@@ -66,7 +67,7 @@ export function CodexAccountCard({
         </div>
       </dl>
       <p className="provider-profile">{t("codex.account.about")}</p>
-      {Boolean(pending || account.error || state === "missing" || notify) && (
+      {Boolean(pending || account.error || needsCodexCli(account) || notify) && (
         <p>
           <CodexAccountMessage account={account} />
         </p>

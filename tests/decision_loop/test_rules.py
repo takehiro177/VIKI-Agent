@@ -17,7 +17,7 @@ NOW = datetime(2026, 10, 9, 9, 0, 0, tzinfo=UTC)
 
 
 def test_vocabularies_hold_every_value_the_design_names() -> None:
-    assert rules.ATTENTION == rules.ELIGIBLE == ("silent", "defer", "notify")
+    assert rules.ELIGIBLE == ("silent", "defer", "notify")
     assert rules.POLICY_VERSION == "rules-1"
 
 
@@ -591,3 +591,16 @@ def test_recorded_context_only_formats_recognised_counts_and_times() -> None:
     assert rules.recorded_context("tasks_due", '{"today":2,"secret":"text"}') == "2 due that day"
     assert rules.recorded_context("approvals", "bad data") == ""
     assert rules.recorded_context("routine", "[]") == ""
+
+
+def test_recorded_context_counts_one_in_the_singular_and_gives_local_times() -> None:
+    assert rules.recorded_context("uncommitted", '{"dirty":1}') == "1 change"
+    assert rules.recorded_context("uncommitted", '{"dirty":2}') == "2 changes"
+    assert rules.recorded_context("tasks_due", '{"today":1}') == "1 due that day"
+    local = datetime(2026, 12, 25, 22, 0, tzinfo=UTC).astimezone()
+    assert (
+        rules.recorded_context("routine", '{"next_run":"2026-12-25T22:00:00.000Z"}')
+        == f"Scheduled {local:%Y-%m-%d %H:%M}"
+    )
+    # A year this system cannot convert fails no page.
+    rules.recorded_context("routine", '{"next_run":"0001-01-01T00:00:00Z"}')

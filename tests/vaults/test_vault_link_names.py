@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.vaults.test_vault import service
+from viki_agent.vaults.vault import MAX_LINKS
 
 
 def _write(root: Path, ref: str, text: str) -> None:
@@ -29,6 +32,25 @@ def test_a_same_folder_exact_match_wins_over_the_name_lookup(tmp_path: Path) -> 
     links = vault.inspect("w", "30-knowledge/a.md").links
     assert [(link.state, link.candidates) for link in links] == [
         ("resolved", ("30-knowledge/B.md",))
+    ]
+
+
+@pytest.mark.parametrize("name", ["消費税8%10%の違い", "Keep 50%20 split", "売上50%ad費"])
+def test_a_name_that_holds_a_percent_code_resolves_as_written(tmp_path: Path, name: str) -> None:
+    _write(tmp_path, "a.md", f"[[{name}]]")
+    _write(tmp_path, f"notes/{name}.md", "Target")
+    links = service(tmp_path).inspect("w", "a.md").links
+    assert [(link.state, link.candidates) for link in links] == [
+        ("resolved", (f"notes/{name}.md",))
+    ]
+
+
+def test_a_percent_code_in_a_markdown_link_still_decodes(tmp_path: Path) -> None:
+    _write(tmp_path, "a.md", "[x](Permission%20notes.md)")
+    _write(tmp_path, "Permission notes.md", "Target")
+    links = service(tmp_path).inspect("w", "a.md").links
+    assert [(link.state, link.candidates) for link in links] == [
+        ("resolved", ("Permission notes.md",))
     ]
 
 
@@ -169,3 +191,57 @@ def test_a_target_with_the_note_suffix_resolves_exactly_as_before(tmp_path: Path
     assert [(link.state, link.candidates) for link in links] == [
         ("resolved", ("30-knowledge/Note.md",))
     ]
+
+
+@pytest.mark.parametrize(
+    "link", ["[[40-sources/B]]", "[[40-sources/B.md]]", "[b](40-sources/B.md)"]
+)
+def test_a_path_from_the_vault_root_names_one_of_two_same_named_notes(
+    tmp_path: Path, link: str
+) -> None:
+    _write(tmp_path, "30-knowledge/a.md", link)
+    _write(tmp_path, "40-sources/B.md", "One")
+    _write(tmp_path, "50-maps/B.md", "Two")
+    vault = service(tmp_path)
+    links = vault.inspect("w", "30-knowledge/a.md").links
+    assert [(item.state, item.candidates) for item in links] == [("resolved", ("40-sources/B.md",))]
+    assert [item.source for item in vault.backlinks("w", "40-sources/B.md")] == [
+        "30-knowledge/a.md"
+    ]
+
+
+def test_a_path_beside_the_note_wins_over_the_same_path_from_the_root(tmp_path: Path) -> None:
+    _write(tmp_path, "30-knowledge/a.md", "[[sub/B]] [[./other/C]]")
+    _write(tmp_path, "30-knowledge/sub/B.md", "Beside")
+    _write(tmp_path, "sub/B.md", "Root")
+    _write(tmp_path, "other/C.md", "A dot path starts beside the note")
+    links = service(tmp_path).inspect("w", "30-knowledge/a.md").links
+    assert [(link.state, link.candidates) for link in links] == [
+        ("resolved", ("30-knowledge/sub/B.md",)),
+        ("missing", ()),
+    ]
+
+
+def test_a_note_past_the_link_limit_says_its_links_are_cut(tmp_path: Path) -> None:
+    names = [f"n{index}" for index in range(MAX_LINKS + 1)]
+    _write(tmp_path, "50-maps/full.md", "\n".join(f"[[{name}]]" for name in names[:-1]))
+    _write(tmp_path, "50-maps/over.md", "\n".join(f"[[{name}]]" for name in names))
+    for name in ("n0", names[-1]):
+        _write(tmp_path, f"{name}.md", "Target")
+    vault = service(tmp_path)
+
+    full, over = vault.inspect("w", "50-maps/full.md"), vault.inspect("w", "50-maps/over.md")
+    assert (len(full.links), full.partial_reasons) == (MAX_LINKS, ())
+    assert (len(over.links), over.partial_reasons) == (MAX_LINKS, ("link_limit",))
+    first, last = vault.backlinks("w", "n0.md"), vault.backlinks("w", f"{names[-1]}.md")
+    assert (len(first), first.partial_reasons) == (2, ())
+    assert (len(last), last.partial, last.partial_reasons) == (0, True, ("link_limit",))
+
+
+def test_a_map_counts_every_link_past_the_reader_limit(tmp_path: Path) -> None:
+    names = [f"n{index}" for index in range(MAX_LINKS + 1)]
+    _write(tmp_path, "50-maps/m.md", "\n".join(f"[[{name}]]" for name in names))
+    for name in names:
+        _write(tmp_path, f"{name}.md", "Target")
+    (row,) = service(tmp_path).overview("w").notes
+    assert row.links == MAX_LINKS + 1

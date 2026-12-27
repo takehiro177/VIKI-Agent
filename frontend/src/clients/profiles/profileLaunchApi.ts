@@ -2,7 +2,7 @@
 
 import type { Accent, Shape } from "../../components/Avatar/identity";
 import { boundedJson } from "../boundedResponse";
-import { ACCENTS } from "./profileApi";
+import { ACCENTS, SHAPES } from "./profileApi";
 import { createCatalogCache } from "./providerCatalogCache";
 
 export type EvidenceStatus = "supported" | "unsupported" | "unverified";
@@ -96,7 +96,6 @@ export type ProfileLaunchErrorCode =
   | "provider_unavailable"
   | "settings_unavailable"
   | "workspace_unavailable"
-  | "capability_unverified"
   | "invalid_catalog"
   | "unauthorized"
   | "forbidden_origin"
@@ -149,7 +148,6 @@ const ERRORS = new Set<ProfileLaunchErrorCode>([
   "provider_unavailable",
   "settings_unavailable",
   "workspace_unavailable",
-  "capability_unverified",
   "invalid_catalog",
   "unauthorized",
   "forbidden_origin",
@@ -162,7 +160,6 @@ const MAX_RESPONSE = 2 << 20;
 // Matches the server's profile_document.MAX_STRING_BYTES, which a connection ref can approach.
 const MAX_PREFS_MODEL = 4096;
 const TIMEOUT = 15_000;
-const SHAPES: readonly string[] = ["circle", "rounded", "square"];
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -1,8 +1,13 @@
 import { useId } from "react";
 import { t, tf } from "../../i18n/t";
+import { plainSummary } from "../../state/plainSummary";
 import type { OverviewNote, VaultEntry } from "../../state/vaultApi";
-import { FOLDER_SECTIONS, fallbackTitle } from "../../state/vaultOverviewStats";
-import { Icon } from "../Icon/Icon";
+import {
+  FOLDER_SECTIONS,
+  fallbackTitle,
+  fileDay,
+  genericTitle,
+} from "../../state/vaultOverviewStats";
 import "./NoteCard.css";
 
 export type NoteCardKind =
@@ -22,9 +27,6 @@ export interface NoteCardProps {
   variant: "lead" | "card" | "compact";
   kind: NoteCardKind;
   onOpen: (noteRef: string, kind: NoteCardKind, origin: HTMLElement) => void;
-  marked?: boolean;
-  onToggleMark?: (noteRef: string) => void;
-  disabled?: boolean;
   /** The note open in the reader beside this list. */
   current?: boolean;
   /** Set where the list already names the section, so each card says only a non-default type. */
@@ -58,52 +60,13 @@ function refRepeatsTitle(noteRef: string, title: string): boolean {
   return parts.length === 2 && file.toLowerCase() === title.toLowerCase();
 }
 
-function linkLabels(text: string): string {
-  const link = /\[([^[\]\n]*)\]\(/g;
-  let result = "";
-  let start = 0;
-  for (let match = link.exec(text); match; match = link.exec(text)) {
-    let depth = 1;
-    for (let i = link.lastIndex; i < text.length; i++) {
-      if (text[i] === "\\") i++;
-      else if (text[i] === "(") depth++;
-      else if (text[i] === ")" && --depth === 0) {
-        result += text.slice(start, match.index) + match[1];
-        start = i + 1;
-        link.lastIndex = start;
-        break;
-      }
-    }
-    if (depth > 0) break;
-  }
-  return result + text.slice(start);
-}
-
-/** A summary as plain text: `[[Note|alias]]` reads "alias", `[[Note]]` reads "Note", links read as
- * their text and the inline marks `**`, `*`, `_` and backticks are dropped. */
-export function plainSummary(text: string): string {
-  return linkLabels(text)
-    .replace(
-      /\[\[([^[\]|#\n]+)(?:#[^[\]|\n]*)?(?:\|([^[\]]+))?\]\]/g,
-      (_m, name: string, alias?: string) => (alias ?? name).trim(),
-    )
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/\*(?!\s)([^*\n]+)(?<!\s)\*/g, "$1")
-    .replace(/(^|[^\w])_([^_\n]+)_(?![\w])/g, "$1$2")
-    .replace(/`+([^`]*)`+/g, "$1");
-}
-
-function genericLabel(value: string): boolean {
-  return /^(?:skill|readme|index)(?:\.(?:md|markdown))?$/i.test(value);
-}
-
 function titleOf(
   noteRef: string,
   listing: NoteCardProps["listing"],
   overview: OverviewNote | undefined,
 ): string {
   if (overview?.title && /\P{White_Space}/u.test(overview.title)) return overview.title;
-  if (listing?.title && /\P{White_Space}/u.test(listing.title) && !genericLabel(listing.title))
+  if (listing?.title && /\P{White_Space}/u.test(listing.title) && !genericTitle(listing.title))
     return listing.title;
   return fallbackTitle(noteRef);
 }
@@ -116,12 +79,6 @@ function sectionLabel(folder: string | null): string | null {
   if (entry.key === "sources") return t("vault.nav.sources");
   if (entry.key === "maps") return t("vault.nav.maps");
   return t(`vault.folder.${entry.key}`);
-}
-
-function changedAt(modified: number | undefined): string | null {
-  if (modified === undefined || !Number.isFinite(modified) || modified <= 0) return null;
-  const date = new Date(modified * 1000);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
 }
 
 function NoteDate({
@@ -155,7 +112,7 @@ function NoteDate({
         {tf("vault.time.updated", { date: modified })}
       </time>
     );
-  const changed = changedAt(listing?.modified);
+  const changed = fileDay(listing?.modified);
   return changed ? (
     <time className="note-card-time" dateTime={changed}>
       {tf("vault.time.changed", { date: changed })}
@@ -170,9 +127,6 @@ export function NoteCard({
   variant,
   kind,
   onOpen,
-  marked = false,
-  onToggleMark,
-  disabled = false,
   current = false,
   hideSection = false,
 }: NoteCardProps) {
@@ -237,18 +191,6 @@ export function NoteCard({
       </small>
       {unavailable ? <p className="note-card-quiet">{t("vault.card.header")}</p> : null}
       {!metadata ? <p className="note-card-quiet">{t("vault.card.unread")}</p> : null}
-      {onToggleMark ? (
-        <button
-          type="button"
-          className="note-card-bookmark"
-          aria-label={`${t(marked ? "vault.reader.remove_bookmark" : "vault.reader.bookmark")} ${noteRef}`}
-          aria-pressed={marked}
-          disabled={disabled}
-          onClick={() => onToggleMark(noteRef)}
-        >
-          <Icon name="star" size={14} />
-        </button>
-      ) : null}
     </article>
   );
 }

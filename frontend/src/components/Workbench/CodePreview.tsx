@@ -304,7 +304,6 @@ export function CodePreview({
             policyRevision={request.folder.policy_revision}
             rootPhysicalId={request.folder.root_physical_id ?? ""}
             file={file}
-            fileVerified
             fontSize={fontSize}
             wrap={lineWrap}
             onBlocked={() => {

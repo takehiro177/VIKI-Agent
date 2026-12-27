@@ -16,7 +16,8 @@ export interface NativeDecision {
   origin: { workspace_id: string | null; session_id: string; turn_id: string };
   revision: string;
   provider: "Claude Code" | "Codex";
-  actor: string;
+  /** Who asks: the card's own agent, else the chat's Bot; null is the assistant. */
+  actor: string | null;
   action: string;
   resource: string;
   inline: boolean;
@@ -52,6 +53,7 @@ function cutResource(value: string): string {
 export function collectDecisions(
   sessions: Readonly<Record<string, SessionView>>,
   workspaceId: string | null,
+  botNameOf?: (sessionId: string) => string | null,
 ): NativeDecision[] {
   const items: NativeDecision[] = [];
   for (const [sessionId, view] of Object.entries(sessions)) {
@@ -59,7 +61,8 @@ export function collectDecisions(
     for (const card of view.cards) {
       const nativeRequest = card.nativeRequest;
       if (!nativeRequest) continue;
-      const actor = card.kind === "permission" ? card.data.agent || "VIKI" : "VIKI";
+      const agent = card.kind === "permission" ? card.data.agent : "";
+      const actor = agent || (botNameOf?.(sessionId) ?? null);
       const action = card.kind === "permission" ? card.data.tool : "AskUserQuestion";
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");

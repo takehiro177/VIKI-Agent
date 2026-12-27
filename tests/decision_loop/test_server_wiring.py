@@ -31,13 +31,14 @@ from tests.decision_loop.test_engine import PREPARE
 from tests.decision_loop.test_service import PROPOSED
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import server
-from viki_agent.app.settings import SettingsService
+from viki_agent.accounts import ClaudeAccounts
+from viki_agent.app.settings import SettingsError, SettingsService
 from viki_agent.automation.routines import stamp
 from viki_agent.catalog import Catalog, HistoryPage
 from viki_agent.code.pulls import PullReader
 from viki_agent.config import Config
 from viki_agent.conversations.limits_api import PlanLimits
-from viki_agent.decision_loop import templates
+from viki_agent.decision_loop import action_registry, templates
 from viki_agent.decision_loop.changes import ChangeProposals
 from viki_agent.decision_loop.chat_watch import ChatWatch
 from viki_agent.decision_loop.contracts import (
@@ -60,6 +61,7 @@ from viki_agent.decision_loop.sight import Sight
 from viki_agent.domain import PolicyKind
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.events import TurnDone, TurnStarted, Usage
+from viki_agent.messaging.bot_reflect import AutoLearning
 from viki_agent.session import SessionActor, SessionManager
 from viki_agent.state import AppState, Prefs
 from viki_agent.vaults.capture_suggest import SuggestionRun
@@ -234,7 +236,7 @@ def build(
 class Rig:
     """The app over `build`, on `Model` and a fake Decision clock. The engine and the missions
     are the real ones, noting in `events` the reconcile, the engine's start and stop and (through
-    the model) the close; `polls` counts the missions' polls, one at the end of each cycle."""
+    the model) the close; `polls` counts the cycles by the missions' poll that ends each."""
 
     def __init__(
         self,
@@ -247,7 +249,7 @@ class Rig:
     ) -> None:
         self.events: list[str] = []
         self.engine: DecisionLoopEngine | None = None
-        self.polls = 0
+        self.polls = -1  # the clock polls once before its first cycle
         self.polled = asyncio.Event()
         rig = self
 
@@ -855,7 +857,7 @@ async def test_message_drafts_wait_in_the_launcher_and_nothing_about_the_chat_is
                 "label": "Draft a handoff",
                 "primary": True,
                 "session_id": CHAT,
-                "text": templates._HANDOFF_DRAFT,
+                "text": action_registry.DRAFTS["handoff"],
             }
         ]
         (note_action,) = items["source_note"]["actions"]
@@ -930,6 +932,75 @@ async def test_the_plan_reading_reaches_the_brake_and_the_page(
     assert page.status_code == missions.status_code == 200
     assert page.json()["missions"]["hold"] == {"until": until}
     assert missions.json()["hold"] == {"until": until}
+
+
+async def test_a_hold_follows_the_claude_account_the_start_runs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's plan readings are kept by account: a start in the vault, in a project or of a Bot
+    is held by the reading of the account a new chat there runs on, whichever reported last."""
+    recorded: list[PlanLimits] = []
+
+    class Recording(PlanLimits):
+        def __init__(self) -> None:
+            super().__init__()
+            recorded.append(self)
+
+    learning: list[AutoLearning] = []
+
+    class Learning(AutoLearning):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            learning.append(self)
+
+    monkeypatch.setattr(server, "PlanLimits", Recording)
+    monkeypatch.setattr(server, "AutoLearning", Learning)
+    account, project, bot = (str(uuid.uuid4()) for _ in range(3))
+    work = tmp_path / "work"
+    picks: dict[str, str] = {}
+
+    def read_picks() -> dict[str, str]:
+        if "unreadable" in picks:
+            raise SettingsError("storage_unavailable")
+        return picks
+
+    accounts = ClaudeAccounts(
+        tmp_path / "home",
+        [{"id": account, "label": "Work", "folder": str(work)}],
+        picks=read_picks,
+    )
+    real: Callable[..., Any] = server.create_app
+    monkeypatch.setattr(
+        server,
+        "create_app",
+        lambda **kwargs: real(**kwargs, accounts=accounts, denied_roots=list),
+    )
+    rig = Rig(tmp_path, monkeypatch)
+    assert rig.engine is not None
+    held = rig.engine.starts_held
+    (limits,) = recorded
+    free = {"observed_at": stamp(WALL), "status": "allowed", "utilization": 0.1}
+    full = {**free, "status": "rejected", "resets_at": int(WALL.timestamp()) + 3600}
+    picks.update({f"workspace:{project}": account, f"bot:{bot}": account})
+
+    limits.observe(free)
+    assert (held(), held(project), held(None, bot)) == (False, True, True)  # no report on Work
+    limits.observe(full, str(work))
+    assert (held(), held(project), held(None, bot)) == (False, True, True)
+    (auto,) = learning
+    assert auto._held(bot) is True  # the Bot's automatic learning waits too
+    limits.observe(free, str(work))
+    limits.observe(full)
+    assert (held(), held(project), held(None, bot)) == (True, False, False)
+    assert auto._held(bot) is False
+
+    # The vault's own pick moves a start with no project or Bot to that account.
+    picks[f"workspace:{active_scope(tmp_path, rig.state)}"] = account
+    assert held() is False
+    picks[f"bot:{bot}"] = str(uuid.uuid4())  # an account that is no longer set up
+    assert held(None, bot) is True
+    picks["unreadable"] = ""
+    assert held() is True
 
 
 async def test_the_seat_host_reaches_the_engine_the_page_and_the_card_watch(
