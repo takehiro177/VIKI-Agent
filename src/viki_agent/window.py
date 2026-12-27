@@ -77,7 +77,7 @@ class WindowManager:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._stopping: asyncio.Task[None] | None = None
-        self.first_failed = False  # start() could not open the first window
+        self.first_failed = False
 
     @property
     def count(self) -> int:

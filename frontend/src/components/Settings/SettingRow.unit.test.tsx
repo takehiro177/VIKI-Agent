@@ -217,7 +217,6 @@ test("the text field follows the document unless the user typed something of the
     onChange: vi.fn(),
   };
   const view = render(<SettingRow {...props} value="Synth User" />);
-  // Nothing typed: a reset arriving from the store empties the field.
   view.rerender(<SettingRow {...props} value="" />);
   expect((screen.getByLabelText("Display name") as HTMLInputElement).value).toBe("");
 

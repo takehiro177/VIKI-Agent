@@ -78,7 +78,7 @@ def find_program(names: Sequence[str], path: str | None) -> Path | None:
         entry = raw.strip()
         if windows:
             entry = entry.strip('"')
-        if not os.path.isabs(entry):  # an empty entry is not absolute either
+        if not os.path.isabs(entry):
             continue
         folder = Path(entry)
         for name in names:

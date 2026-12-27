@@ -114,7 +114,6 @@ function needWords(count: number): string {
 
 function line(row: SharedProject): string {
   const parts: string[] = [];
-  // Main's parts appear only when its state is known.
   if (row.main?.branch) {
     parts.push(row.main.branch);
     parts.push(

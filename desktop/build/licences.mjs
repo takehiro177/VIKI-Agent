@@ -45,8 +45,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
-// -- prodPackages ---------------------------------------------------------------------------
-
 /**
  * The packages an npm v3 lockfile actually ships in production: every `packages` entry but the
  * root (`""`), minus anything the lockfile itself marks `dev`, `devOptional` or `link` (a
@@ -74,8 +72,6 @@ export function prodPackages(lock) {
   });
 }
 
-// -- licenceFiles -----------------------------------------------------------------------------
-
 /**
  * The likely licence files directly inside `dir` (an npm package's own folder): regular files
  * (not subfolders) named "licence"/"license", "copying" or "notice", any case and any suffix.
@@ -88,8 +84,6 @@ export function licenceFiles(dir) {
     .map((entry) => entry.name)
     .sort();
 }
-
-// -- spdxIds / isAllowed ----------------------------------------------------------------------
 
 /**
  * The licence and exception ids named in an SPDX licence expression, dropping the `AND`/`OR`/
@@ -135,8 +129,6 @@ export function isAllowed(expr, allowed) {
   return spdxIds(expr).every((id) => allowedSet.has(id));
 }
 
-// -- mitText ----------------------------------------------------------------------------------
-
 /**
  * A generic MIT notice for a component that ships no licence file of its own: the table's `mit`
  * field supplies just the copyright line, and this fills in the standard rest.
@@ -147,8 +139,6 @@ export function isAllowed(expr, allowed) {
 export function mitText(copyright) {
   return ["MIT License", "", copyright, "", MIT_BODY].join("\n");
 }
-
-// -- loadTable --------------------------------------------------------------------------------
 
 /**
  * Whether a row's optional `by_platform` is well formed: an object with exactly one entry per
@@ -250,8 +240,6 @@ export function rowFor(row, platform) {
   return { ...row, texts, note };
 }
 
-// -- loadTexts --------------------------------------------------------------------------------
-
 /**
  * Reads every shared licence text `table.texts` names from `buildDir` (the folder
  * each entry's `file` is relative to — `desktop/build/` in production) and checks each one's
@@ -280,8 +268,6 @@ export function loadTexts(table, buildDir) {
   }
   return texts;
 }
-
-// -- reviewProblems ---------------------------------------------------------------------------
 
 /**
  * Flags gaps between `table` (`desktop/build/licences.json`) and the licence facts

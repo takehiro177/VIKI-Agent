@@ -32,7 +32,7 @@ from viki_agent.decision_loop.contracts import AWAY_S, TYPING_HOLD_S, PageFacts,
 
 WINDOW_TIMEOUT_S = 60  # a window with no report for this long is dropped
 MAX_WINDOWS = 16  # the most windows tracked at once; a new one evicts the stalest over this
-MAX_OPENED = 16  # opened_since() never keeps or answers more than this many entries
+MAX_OPENED = 16
 MAX_SEEN = 64  # seen_at() keeps at most this many chats, the least recently seen dropped first
 PRESENCE_HEARTBEAT_S = 15  # the client's presence heartbeat cadence (usePresence.ts HEARTBEAT_MS)
 TYPING_WINDOW_HOLD_S = PRESENCE_HEARTBEAT_S + TYPING_HOLD_S  # one missed heartbeat plus the hold

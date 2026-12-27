@@ -142,7 +142,7 @@ async def test_a_wake_clears_only_the_hold_it_was_armed_for() -> None:
         feed(spawner, task_notification("a1", "blk1"), text_delta("x"))
         await until(events, lambda: count(events, TextDelta) == 1)
         first = driver._hold
-        feed(spawner, task_notification("a2", "blk2"), text_delta("y"))  # arms it again
+        feed(spawner, task_notification("a2", "blk2"), text_delta("y"))
         await until(events, lambda: count(events, TextDelta) == 2)
         assert first is not None and driver._hold not in (None, first)
         driver._enqueue_frame({"type": WAKE, "token": first}, 0)  # the first arming's timer
@@ -152,7 +152,7 @@ async def test_a_wake_clears_only_the_hold_it_was_armed_for() -> None:
         driver._enqueue_frame({"type": WAKE, "token": driver._hold}, 0)
         await until(events, lambda: marks(events)[-1] == 0)
         assert marks(events) == [1, 2, "TurnDone", 1, 0]
-        assert driver._hold is None and driver._wake is None  # its own timer is cancelled
+        assert driver._hold is None and driver._wake is None
     finally:
         await driver.close()
 
@@ -237,7 +237,7 @@ async def test_a_resumed_agent_runs_in_the_background(signal: str) -> None:
         feed(spawner, agent("a1", "blk1", is_backgrounded=False), task_updated("a1", "stopped"))
         feed(spawner, task_updated("other", "running"), text_delta("x"))
         await until(events, lambda: count(events, TextDelta) == 1)
-        assert marks(events) == [] and driver._hold is None  # a foreground agent's end holds none
+        assert marks(events) == [] and driver._hold is None
         resume = (
             agent("a1", "blk1", is_backgrounded=False)
             if signal == "task_started"
@@ -289,8 +289,6 @@ async def test_a_model_switch_sends_no_count_of_its_own() -> None:
     finally:
         await driver.close()
 
-
-# --- background shells: listed on the same frame, never counted -----------------------------------
 
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
 
@@ -360,8 +358,8 @@ async def test_a_backgrounded_shell_is_listed_until_its_notification(status: str
         assert frame.data() == {"agents": 0, "shells": [dataclasses.asdict(entry)]}
         await settle(spawner, events, task_notification("b1", "toolu_b1", status))
         assert listed(events) == [["toolu_b1"], []]
-        assert frames(events)[-1].data() == {"agents": 0}  # the key left out once the list is empty
-        assert counted(events) == {0} and driver._hold is None  # no wake hold for a shell
+        assert frames(events)[-1].data() == {"agents": 0}
+        assert counted(events) == {0} and driver._hold is None
     finally:
         await driver.close()
 
@@ -397,7 +395,7 @@ async def test_a_foreground_shell_and_a_background_agent_are_not_listed() -> Non
         )
     ]
     assert [frame["type"] for frame in captured] == ["assistant", "system"]
-    assert captured[1]["is_backgrounded"] is False  # the captured foreground PowerShell task
+    assert captured[1]["is_backgrounded"] is False
     driver, spawner, events = await started()
     try:
         await settle(
@@ -434,7 +432,7 @@ async def test_a_second_task_for_a_listed_tool_use_id_is_not_listed() -> None:
         assert listed(events) == [["toolu_b1"]] and list(driver._shells) == ["b1"]
         await settle(spawner, events, task_notification("b1", "toolu_b1"))
         assert listed(events) == [["toolu_b1"], []]
-        await settle(spawner, events, shell("b3", "toolu_b1"))  # the id is free again
+        await settle(spawner, events, shell("b3", "toolu_b1"))
         assert listed(events)[-1] == ["toolu_b1"]
     finally:
         await driver.close()

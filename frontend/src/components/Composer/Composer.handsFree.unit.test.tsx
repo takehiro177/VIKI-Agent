@@ -70,7 +70,6 @@ function fakeApi() {
     microphones: vi.fn(async () => []),
     workletUrl: "/worklet.js",
   } satisfies DictationApi;
-  // The capture id of the latest `begin`.
   const id = () =>
     log
       .filter((line) => line.startsWith("begin "))

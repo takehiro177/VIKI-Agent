@@ -367,7 +367,6 @@ def workspace_routes(
         restart = switch_vault
         if restart is None:
             return await run(lambda: _json(_select(raw)))
-        # The launcher resolved the workspace before starting the window.
         active = workspaces.resolve_active()
         current = None if active.chat_only else active.workspace.workspace_id
         changing = current != raw["workspace_id"]

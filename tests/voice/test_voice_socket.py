@@ -182,7 +182,7 @@ def test_a_capture_streams_its_results_and_closes_1000(tmp_path: Path) -> None:
                 ],
                 1000,
             )
-        assert a_next_begin_reuses_the_engine(client, factory)  # running: no starting
+        assert a_next_begin_reuses_the_engine(client, factory)
 
 
 HEARD = {"voice.model": "fake-heard", "voice.backend": "cpu"}
@@ -226,7 +226,7 @@ def test_cancel_closes_1000(tmp_path: Path) -> None:
     with running(tmp_path) as (client, factory), connect(client) as ws:
         begin(ws)
         send(ws, "cancel")
-        send(ws, "cancel")  # a repeat is ignored
+        send(ws, "cancel")
         assert until_closed(ws) == ([{"type": "cancelled", "capture_id": CAPTURE}], 1000)
 
 

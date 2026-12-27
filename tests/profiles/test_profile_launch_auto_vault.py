@@ -65,9 +65,6 @@ def claim_plain(bot: Bot, kind: str) -> str:
     return session_id
 
 
-# --- Prepare ---------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_plain_card_session_in_a_switched_on_vault_is_auto(granted: Bot, kind: str) -> None:
     vault(granted, True)
@@ -143,9 +140,6 @@ def test_a_plain_card_run_that_cannot_be_read_at_prepare_is_not_auto(
 
     monkeypatch.setattr(granted.service, "_vault_run", unreadable)
     assert mode(granted, granted.prepare(session_id)) == "default"
-
-
-# --- Recheck ---------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("kind", KINDS)

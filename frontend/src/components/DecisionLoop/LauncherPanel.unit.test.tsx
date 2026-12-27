@@ -51,8 +51,6 @@ function renderPanel(overrides: Partial<LauncherPanelProps> = {}) {
   return { ...view, props };
 }
 
-// --- dialog shell ---
-
 test("the floating dialog leaves the main window interactive, including Tab", () => {
   const props = baseProps({ view: launcherWith({ items: [] }) });
   const { container } = render(
@@ -86,8 +84,6 @@ test("shows the status line from statusLine(view, nowMs)", () => {
   renderPanel({ view });
   expect(screen.getByText("Watching · 4 open")).toBeTruthy();
 });
-
-// --- Escape, focus and pointer dismissal ---
 
 test("Escape calls onClose and, once the caller unmounts the panel, returns focus to returnFocus's element", () => {
   function Harness(): ReactElement {
@@ -226,8 +222,6 @@ test("the floating panel has its own close button", () => {
   expect(props.onMenu).not.toHaveBeenCalled();
 });
 
-// --- checking / items / empty ---
-
 test("shows the loading kit while checking, not the items or the empty text", () => {
   renderPanel({ checking: true });
   expect(screen.getByRole("status").textContent).toContain("Checking…");
@@ -278,8 +272,6 @@ test("renders a planted <b> in an item's what as literal text, never as HTML", (
   expect(document.querySelector("b")).toBeNull();
 });
 
-// --- the weekly check card ---
-
 test("the weekly check card is absent while review.due is false", () => {
   renderPanel({ view: launcherWith({ review: { due: false, count: 3 } }) });
   expect(screen.queryByText("Check")).toBeNull();
@@ -312,8 +304,6 @@ test("Skip this week calls onReview with skip", () => {
   expect(props.onReview).toHaveBeenCalledWith("skip");
 });
 
-// --- threading onAction/onFeedback through to the right item ---
-
 test("Not now calls onFeedback with the item, later and no reason", () => {
   // Scoped to one item: every item's own "Not now" button carries the same generic text, so a
   // multi-item view (the fixture's default) would make this query ambiguous.
@@ -334,8 +324,6 @@ test("a primary action calls onAction with the action and its own item", () => {
   fireEvent.click(screen.getByRole("button", { name: primary.label }));
   expect(props.onAction).toHaveBeenCalledWith(primary, item);
 });
-
-// --- the header "⋯" menu, and "Turn on in Decision" while off ---
 
 describe("the header menu", () => {
   function openMenu(viewOverrides: Partial<LauncherView> = {}) {
@@ -409,8 +397,6 @@ test("off: Turn on in Decision appears under the status line and calls onMenu wi
   expect(props.onMenu).toHaveBeenCalledWith("open_decision");
 });
 
-// --- full-window sheet below 560x480, recomputed on resize ---
-
 test("only the full-window sheet traps focus and makes the rest of the window inert", () => {
   const props = baseProps();
   render(
@@ -463,8 +449,6 @@ test("fills the window below 560 width or 480 height, but not at the threshold i
   });
   expect(dialog().className).toContain("dloop-panel--full");
 });
-
-// --- font scale: the root zoom scales the anchor's pixels but not the window's ---
 
 describe.each([1, 1.15, 1.5])("at font scale %s in a 1440x900 window", (scale) => {
   beforeEach(() => {
@@ -522,8 +506,6 @@ test("changing the appearance scale while the panel is open repositions it witho
   expect(dialog.style.left).toBe(left);
   expect(onSaveSize).not.toHaveBeenCalled();
 });
-
-// --- placement: the side with more room, flipping near an edge ---
 
 test("opens above and to the left when that side has more room (1024x768, the default anchor)", () => {
   renderPanel({ anchor: { right: 20, bottom: 72, size: 60 } });
@@ -588,8 +570,6 @@ test("flips to open below and to the right when the launcher sits near the top-l
   expect(dialog.style.width).toBe("380px");
   expect(dialog.style.height).toBe("480px");
 });
-
-// --- resizing: savedSize, the two outer-edge handles, onSaveSize ---
 
 // jsdom has no pointer capture; the same tiny polyfill ResizeHandle.unit.test.tsx's own `pointer`
 // and `capture` helpers use.

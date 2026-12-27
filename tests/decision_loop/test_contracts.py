@@ -55,9 +55,6 @@ def _field(key: str) -> str:
     return key.removeprefix("decision.").replace(".", "_")
 
 
-# ---- vocabularies and limits ----------------------------------------------------------------
-
-
 def test_vocabularies_hold_every_value_the_design_names() -> None:
     assert contracts.CANDIDATES == (
         "approvals",
@@ -254,9 +251,6 @@ def test_model_ids_price_and_limits_match_the_design() -> None:
     assert contracts.EXCERPT == {"titles": 0, "excerpts": 200, "sections": 2000}
 
 
-# ---- canonical JSON, hashes and keys ---------------------------------------------------------
-
-
 def test_canonical_json_sorts_keys_compacts_and_escapes() -> None:
     value = {
         "b": [1, 2.5, None, True],
@@ -288,9 +282,6 @@ def test_sha256_hex_and_item_key() -> None:
     assert item_key("inbox", SESSION) == sha256_hex("inbox\x1f" + SESSION)
     assert item_key("ab") != item_key("a", "b") != item_key("b", "a")
     assert len(item_key("inbox")) == 64
-
-
-# ---- settings ---------------------------------------------------------------------------------
 
 
 def test_missing_values_read_as_the_registered_defaults() -> None:
@@ -672,9 +663,6 @@ def test_parse_settings_reads_learning_and_shadow() -> None:
     assert (defaulted.learning, defaulted.shadow) == (True, "off")
 
 
-# ---- self-improvement -------------------------------------------------------------------------
-
-
 def test_improve_contract() -> None:
     """The self-improvement types, the two draft actions and their text, the skill hint a page
     reports, a tried wording's numbers and the Self-improvement switch."""
@@ -846,9 +834,6 @@ def test_look_records_default_to_no_failures() -> None:
         contracts.CodeFolder("w", "api", WALL).name = "x"  # type: ignore[misc]
 
 
-# ---- quiet window ------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("quiet", "now", "ends"),
     [
@@ -886,9 +871,6 @@ def test_quiet_until_reads_the_local_wall_clock() -> None:
     assert ends is not None and ends.utcoffset() == timedelta(hours=9)
 
 
-# ---- errors -------------------------------------------------------------------------------------
-
-
 def test_errors_carry_their_code_and_nothing_else() -> None:
     error = ModelError("rate_limited", retry_after_s=60)
     assert (error.code, error.retry_after_s, str(error)) == ("rate_limited", 60, "rate_limited")
@@ -897,8 +879,6 @@ def test_errors_carry_their_code_and_nothing_else() -> None:
     assert (refusal.code, refusal.extra, str(refusal)) == ("limit", {"work": "run"}, "limit")
     assert DecisionLoopError("busy").extra == {}
 
-
-# ---- fakes --------------------------------------------------------------------------------------
 
 QUESTIONS: dict[str, dict[str, object]] = {
     "goal_link": {"type": "noul"},
@@ -947,7 +927,7 @@ async def test_fake_model_plays_its_script_in_order() -> None:
     assert second.answers["kind"] == ChoiceAnswer("ask", 0.8, {"ask": 0.8, "inform": 0.2})
     third = await model.ask(request(), key="k")
     assert third.answers["kind"] == QUIET_ANSWERS["kind"]
-    assert len(model.requests) == 3  # a failed ask is recorded too
+    assert len(model.requests) == 3
 
 
 async def test_fake_model_gate_holds_asks_in_flight() -> None:
@@ -994,7 +974,7 @@ async def test_fake_clock_wait_returns_on_its_event_its_deadline_or_a_tick() -> 
     await asyncio.sleep(0)
     clock.tick()
     await asyncio.wait_for(waiting, HANG_GUARD_S)
-    assert clock.monotonic() == 1060.0  # a tick moves no time
+    assert clock.monotonic() == 1060.0
 
     await asyncio.wait_for(clock.wait(event, 0), HANG_GUARD_S)
     event.set()
@@ -1013,7 +993,7 @@ async def test_fake_clock_wall_can_jump_without_monotonic_time() -> None:
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiting
-    assert clock.pending == 0  # a cancelled wait leaves nothing behind
+    assert clock.pending == 0
 
 
 async def test_fake_host_records_remember_create_and_close_in_order() -> None:

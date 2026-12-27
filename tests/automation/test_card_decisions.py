@@ -170,7 +170,6 @@ def test_a_card_another_open_run_holds_is_skipped(
     before = _stored(tasks)
     assert _code(lambda: _start(tasks, late, CARDS_WAITING[:3])) == "run_active"
     assert _stored(tasks) == before
-    # A run's end frees its card.
     assert tasks.finish(held.attempt_id, "succeeded", "", _at(1))
     assert _refs(_start(tasks, late, CARDS_WAITING[:3])) == [CARDS_WAITING[1][0]]
 

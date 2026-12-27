@@ -66,9 +66,6 @@ def tree_id(n: int) -> str:
     return uid(100 + n)
 
 
-# ---- fakes -----------------------------------------------------------------------------------
-
-
 class FakeSession:
     """`SessionActor` as the service reaches it: `send` records and answers `send_result` (a
     truthy answer starts a process and a turn), `interrupt` counts and raises `interrupt_error`
@@ -170,7 +167,7 @@ class FakeRoots:
         return None
 
     async def continue_in(self, source_id: str, target_id: str, *, primary: bool = False) -> object:
-        assert primary  # a worker gets one folder
+        assert primary
         self.order.append(("continue_in", source_id, target_id))
         return None
 
@@ -380,9 +377,6 @@ def store(tmp_path: Path) -> SessionStore:
 @pytest.fixture
 def rig(store: SessionStore, tmp_path: Path) -> Rig:
     return Rig(store, tmp_path)
-
-
-# ---- start -------------------------------------------------------------------------------------
 
 
 async def test_start_in_own_tree(rig: Rig) -> None:
@@ -618,7 +612,7 @@ async def test_a_refused_root_passes_its_code_and_deletes_the_row(rig: Rig) -> N
     assert (await rig.refused(rig.start())).code == "not_sent"
     assert rows(rig.store) == [] and rig.created() == []
     rig.roots.error = None
-    await rig.start()  # the tree is free again
+    await rig.start()
 
 
 async def test_a_failed_create_ends_the_row_rather_than_deleting_it(rig: Rig) -> None:
@@ -635,9 +629,6 @@ async def test_a_store_failure_is_unavailable(rig: Rig, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(rig.store, "session_origin", broken)
     assert (await rig.refused(rig.start())).code == "unavailable"
-
-
-# ---- limits ------------------------------------------------------------------------------------
 
 
 async def test_live_cap_race(rig: Rig) -> None:
@@ -734,9 +725,6 @@ async def test_the_total_is_read_inside_the_insert_transaction(
     assert landed and len(rows(rig.store)) == MAX_WORKERS_PER_CHAT
 
 
-# ---- send --------------------------------------------------------------------------------------
-
-
 async def _idle(rig: Rig, n: int = 1) -> str:
     sid = (await rig.start(n)).session_id
     rig.actor(sid).busy = False  # its first turn ended
@@ -778,7 +766,7 @@ async def test_send_refusals(rig: Rig) -> None:
     rig.missing.clear()
     rig.host.send_result = False
     assert (await rig.refused(service.send(CALLER, sid, "x"))).code == "not_sent"
-    assert rows(rig.store)[0].ended_at is None  # a refused send ends nothing
+    assert rows(rig.store)[0].ended_at is None
     assert rig.actor(sid).sent == ["x"]
 
 
@@ -810,11 +798,8 @@ async def test_worker_mode_changed(rig: Rig) -> None:
     assert await rig.service.send(CALLER, sid, "x") == "sent"
     rig.actor(sid).busy = False
     rig.settings.default_mode = "manual"
-    rig.state.modes[sid] = "manual"  # the owner picked a mode for the chat
+    rig.state.modes[sid] = "manual"
     assert await rig.service.send(CALLER, sid, "y") == "sent"
-
-
-# ---- Stop all races (B4) -----------------------------------------------------------------------
 
 
 _gates: list[threading.Event] = []
@@ -878,7 +863,7 @@ async def test_an_owner_stop_while_a_send_waits_sends_no_turn(rig: Rig) -> None:
 async def test_stop_all_while_a_start_waits_sends_no_first_turn(rig: Rig) -> None:
     task = await _waiting(rig, rig.start(1))
     rig.stops += 1
-    assert await rig.service.stop_all() == 0  # nothing to stop yet
+    assert await rig.service.stop_all() == 0
     _release()
     assert (await rig.refused(task)).code == "workers_held"
     [row] = rows(rig.store)
@@ -966,9 +951,6 @@ async def test_a_held_send_closes_the_worker_it_reopened(rig: Rig) -> None:
     assert rows(rig.store)[0].ended_by == "owner"
 
 
-# ---- stops -------------------------------------------------------------------------------------
-
-
 async def test_parent_stop_closes_and_is_idempotent(rig: Rig) -> None:
     sid = (await rig.start()).session_id
     actor = rig.actor(sid)
@@ -1040,9 +1022,6 @@ async def test_owner_stops_never_raise_on_a_store_failure(
     assert await rig.service.stop_owner(sid) is False
 
 
-# ---- reads -------------------------------------------------------------------------------------
-
-
 async def test_reads(rig: Rig) -> None:
     stamps = iter(["2026-12-07T10:00:00.000Z", "2026-12-07T10:05:00.000Z"])
     rig.service = WorkerChats(
@@ -1056,15 +1035,12 @@ async def test_reads(rig: Rig) -> None:
     assert [row.session_id for row in rig.service.rows(CALLER)] == [new, old]
     assert rig.service.rows(uid(999)) == []
     rig.host.actors.pop(old)
-    assert [row.session_id for row in rig.service.running()] == [new]  # live actors only
+    assert [row.session_id for row in rig.service.running()] == [new]
     assert rig.service.started_since(datetime(2026, 12, 7, 10, 0, tzinfo=UTC)) == [new, old]
     assert rig.service.started_since(datetime(2026, 12, 7, 10, 1, tzinfo=UTC)) == [new]
     with pytest.raises(WorkerError) as caught:
         rig.service.row(OTHER, new)
     assert caught.value.code == "unknown_chat"
-
-
-# ---- B3: end-only markers ----------------------------------------------------------------------
 
 
 async def test_a_failed_first_send_ends_the_row_and_stays_guarded(
@@ -1079,9 +1055,6 @@ async def test_a_failed_first_send_ends_the_row_and_stays_guarded(
     assert ("close", row.session_id) in rig.host.calls
     assert isinstance(rig.service.spawn_guard(row.session_id), WorkerLaunch)
     assert (await rig.refused(rig.start())).code == "worktree_taken"
-
-
-# ---- B6: the spawn check -----------------------------------------------------------------------
 
 
 async def test_spawn_guard_answers_none_without_reading_more(rig: Rig) -> None:
@@ -1160,7 +1133,7 @@ async def test_spawn_guard_refuses_an_unreadable_store(
     calls = _busy_for(rig, monkeypatch, 1, "corrupt")
     with pytest.raises(StartError):
         rig.service.spawn_guard(uid(999))
-    assert len(calls) == 1  # only busy is retried
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("broken", ["tree_error", "tree_gone", "vault_gone"])
@@ -1177,7 +1150,7 @@ async def test_spawn_guard_refuses_a_worker_whose_tree_or_vault_cannot_be_read(
     with pytest.raises(StartError) as caught:
         rig.service.spawn_guard(sid)
     assert caught.value.code == "bad_request"
-    assert rig.service.spawn_guard(uid(999)) is None  # other chats are untouched
+    assert rig.service.spawn_guard(uid(999)) is None
 
 
 @pytest.mark.parametrize(

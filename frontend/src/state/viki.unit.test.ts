@@ -16,7 +16,7 @@ function connected() {
   });
   viki.client.connect();
   socket.onopen?.({});
-  socket.sent.length = 0; // drop auth
+  socket.sent.length = 0;
   return { viki, socket };
 }
 
@@ -251,7 +251,7 @@ test("a close receipt with no session.closed keeps the id out of the window unti
     });
   vaultSessions([id]); // the poll has not caught up with the close yet
   expect(socket.sent).toEqual([]);
-  vaultSessions([]); // the poll catches up
+  vaultSessions([]);
   vaultSessions([id]); // live again elsewhere: discovered like any other session
   // Manual mode: reopening resubscribes but does not auto-synchronize, so only session.open
   // is sent (history.more waits for a session.synced this test never delivers).

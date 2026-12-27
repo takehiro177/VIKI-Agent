@@ -140,7 +140,7 @@ async def test_the_resume_after_a_crash_is_a_worker_again(
     assert f"--resume={SID}" in work.spawns.argvs[1]
     assert len(work.launches) == 2 and all(_is_worker(work, launch) for launch in work.launches)
     assert all(_no_key(env) for env in work.spawns.envs) and not work.grants._grants
-    assert work.calls.count(("worker", SID)) == 2  # asked again at every spawn
+    assert work.calls.count(("worker", SID)) == 2
 
 
 async def test_a_fork_of_a_worker_is_an_ordinary_chat(
@@ -220,7 +220,7 @@ async def test_a_worker_that_runs_already_answers_to_the_rule_at_each_message(
         work.auto_allowed = True
         assert await actor.send("hello")
     await seen.until("turn.done", count=2)
-    assert len(work.launches) == 1  # the same process all along
+    assert len(work.launches) == 1
     await actor.close()
 
 
@@ -257,7 +257,7 @@ async def test_a_resolver_that_cannot_answer_refuses_and_spawns_nothing(
     assert not await actor.start()
     assert (await seen.until("error"))["data"]["code"] == code
     assert not work.launches and not work.spawns.envs and not actor.live
-    assert work.calls == [("worker", SID)]  # nothing else was asked
+    assert work.calls == [("worker", SID)]
     assert not work.grants._grants
 
 

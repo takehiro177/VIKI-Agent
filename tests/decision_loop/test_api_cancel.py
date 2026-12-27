@@ -124,7 +124,6 @@ async def test_a_cancelled_requests_call_runs_to_its_end_and_reports_nothing(
                     (api.__name__, logging.WARNING, line) for line in lines
                 ]
                 assert KEY not in caplog.text
-                # The call ran to its end, and the admitted task ended with its mapped response.
                 assert stub.ended == 1 and not worker.cancelled()
                 assert worker.exception() is None
                 mapped = worker.result()

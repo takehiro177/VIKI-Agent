@@ -151,7 +151,6 @@ async function click(element: Element) {
   await settled();
 }
 
-/** App with the worktree's page open in Projects; `over` holds the client under test. */
 async function openWorktreePage(over: Partial<AppProps> = {}) {
   const fake = fakeViki();
   render(

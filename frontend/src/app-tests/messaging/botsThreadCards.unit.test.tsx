@@ -414,7 +414,6 @@ test("disconnecting a running Bot thread disables its native card and resync doe
     BOT,
   );
   const runningCard = screen.getByRole("region", { name: "Planner · Needs your answer" });
-  // A running thread's message box offers Steer; a paused one offers Send to team.
   expect(screen.getByRole("button", { name: "Steer" })).toBeTruthy();
   vi.useFakeTimers();
   await act(async () => socket.onclose?.({ code: 1006 }));

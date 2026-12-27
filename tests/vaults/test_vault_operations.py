@@ -110,9 +110,6 @@ def _refusal(code: str) -> Any:
     return pytest.raises(PublicationError, match=f"^{code}$")
 
 
-# ---------------------------------------------------------------- the operation journal
-
-
 def test_one_live_row_holds_every_path_its_steps_name_case_folded(tmp_path: Path) -> None:
     journal = _journal(tmp_path)
     row = journal.plan(
@@ -410,9 +407,6 @@ def test_a_sweep_with_an_unreadable_row_removes_nothing_and_still_answers(
     journal.delete_unparsed(_id(9))
     assert store.sweep(datetime.now(UTC)) == [kept]
     assert os.listdir(root) == [f"{kept.recovery_id}.bin"]
-
-
-# ---------------------------------------------------------------- the private recovery store
 
 
 def test_a_put_keeps_a_private_verified_copy_and_then_its_row(tmp_path: Path) -> None:
@@ -717,7 +711,6 @@ def test_forgetting_a_row_re_arms_the_expired_entry_it_kept(tmp_path: Path) -> N
     assert store.sweep(now) == [rearmed]
     assert store.read(entry.recovery_id) == (rearmed, b"stuck.md")
     assert store.sweep(now + timedelta(days=29)) == [rearmed]
-    # From there it meets the usual expiry.
     assert store.sweep(now + timedelta(days=31)) == []
     assert not (root / f"{entry.recovery_id}.bin").exists()
 

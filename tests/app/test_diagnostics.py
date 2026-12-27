@@ -143,7 +143,6 @@ def test_readiness_matrix_reports_each_fact_independently() -> None:
     assert caps.git.state == "missing"
     assert caps.storage.state == "unavailable"
 
-    # batch shim
     readiness = Readiness(
         config=_FakeConfig(cli=Path("claude.cmd"), cli_problem="batch_shim"),
         launch_id="l2",
@@ -349,7 +348,7 @@ async def test_provider_cli_check_is_unsupported_and_spawns_nothing_under_config
     )
     with pytest.raises(CheckUnsupported):
         await checks.run("provider_cli")
-    assert calls == []  # the probe was never invoked
+    assert calls == []
 
 
 async def test_checks_serialise_a_second_run_while_one_is_in_flight() -> None:
@@ -692,7 +691,7 @@ def test_redact_removes_planted_token_home_path_and_prompt_line() -> None:
     assert "Bearer " not in redacted
     assert "synthuser" not in redacted
     assert "<vault:1>\\notes.md" in redacted
-    assert "ok\n" in redacted  # an unrelated line survives untouched
+    assert "ok\n" in redacted
 
 
 def test_redact_handles_slash_case_and_json_escaped_root_spellings() -> None:
@@ -783,7 +782,7 @@ def test_redact_removes_username_from_a_real_traceback() -> None:
         raise FileNotFoundError(r"C:\Users\synthuser\.claude\.credentials.json")
     except FileNotFoundError:
         rendered = traceback.format_exc()
-    assert "synthuser" in rendered  # sanity: the planted name is really there before redaction
+    assert "synthuser" in rendered
     redacted, count = diagnostics.redact(rendered, roots=[])
     assert count > 0
     assert "synthuser" not in redacted

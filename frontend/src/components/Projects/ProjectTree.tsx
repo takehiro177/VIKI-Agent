@@ -152,7 +152,6 @@ function GroupBlock({
 }): ReactElement {
   const { selection } = props;
   const selected = selection?.kind === "project" && selection.workspaceId === group.workspaceId;
-  // The project's own button is the main button of its folder: Trust, or Remove from list.
   const own = primaryAction({
     trusted: group.trusted,
     phase: "made",

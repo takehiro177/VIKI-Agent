@@ -167,8 +167,8 @@ test("a PATCH result the live document adopts gates the very next start, with no
 test("the toast's Change limit opens Settings › Chat with the field focused, and the toast is gone", async () => {
   const { socket } = mount({ shell: shellWithLimit(1) });
   await settled();
-  await click(newSessionButton()); // fills the one slot
-  await click(newSessionButton()); // refused: the toast
+  await click(newSessionButton());
+  await click(newSessionButton());
   expect(document.querySelector(".toast")).not.toBeNull();
 
   await click(screen.getByRole("button", { name: t("shell.limit.change") }));
@@ -206,7 +206,6 @@ test("a focus key set while the document is still loading does not survive a pag
   // Switches away before the document, and so the field, ever arrives.
   await click(screen.getByRole("tab", { name: "General" }));
 
-  // The document loads.
   act(() => resolvePending(api, "settings", documentWithLimit(5)));
   await settled();
 

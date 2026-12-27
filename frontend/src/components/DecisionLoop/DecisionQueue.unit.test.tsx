@@ -136,7 +136,7 @@ function props(overrides: Partial<DecisionQueueProps> = {}): DecisionQueueProps 
 function mount(overrides: Partial<DecisionQueueProps> = {}) {
   const initial = props(overrides);
   const view = render(<DecisionQueue {...initial} />);
-  now += OPEN_HOLD_MS; // past the first hold
+  now += OPEN_HOLD_MS;
   return {
     ...view,
     update(next: Partial<DecisionQueueProps>) {
@@ -448,7 +448,7 @@ test("j and k move, digits choose and Enter submits", async () => {
   expect(onAnswer).not.toHaveBeenCalled();
   press("1");
   expect(pressed()).toEqual(["West", "Tonight"]);
-  press("1", {}, button(/^West/)); // the question the focus is in
+  press("1", {}, button(/^West/));
   expect(pressed()).toEqual(["East", "Tonight"]);
   press("Enter", { repeat: true });
   expect(onAnswer).not.toHaveBeenCalled();
@@ -470,7 +470,7 @@ test("Enter submits after a mouse click, and stays a control's own once Tab reac
   const saturday = focusOn(button("Saturday"), { ring: true });
   expect(press("Enter", {}, saturday)).toBe(true);
   expect(onAnswer).not.toHaveBeenCalled();
-  press("2", {}, saturday); // a shortcut takes Enter back
+  press("2", {}, saturday);
   expect(pressed()).toEqual(["West", "Saturday"]);
   await act(async () => void press("Enter", {}, saturday));
   expect(onAnswer).toHaveBeenCalledTimes(1);
@@ -500,7 +500,6 @@ test("keys do nothing while composing, with a modifier, in a text field or durin
   view.update({
     rows: [{ ...asking("a", "question", "q2") }, row("b", "terminal")],
   });
-  // The requests just changed.
   for (const target of [title(), button(/^East/)]) press("1", {}, target);
   expect(pressed()).toEqual([]);
 });
@@ -534,7 +533,6 @@ test("suggestions count as seen once, together, when most of an entry or of the 
   const shown = vi.fn();
   const ideas = ["i1", "i2", "i3"].map((key) => idea(key, `what ${key}`));
   mount({ launcher: store(ideas, { shown }) });
-  // The three entries, and the pane with the first one open.
   await waitFor(() => expect(observed).toHaveLength(4), { timeout: HANG_GUARD_MS });
   expect(options?.threshold).toBe(0.6);
   expect(shown).not.toHaveBeenCalled();

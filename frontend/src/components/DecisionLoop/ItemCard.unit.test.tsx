@@ -27,8 +27,6 @@ function mount(item: ItemView) {
   return { ...view, onAction, onFeedback };
 }
 
-// --- kind chip, what, why ---
-
 test("every example item shows its kind chip, its what line and a Why now line", () => {
   for (const item of EXAMPLE_ITEMS) {
     const { container, unmount } = mount(item);
@@ -38,8 +36,6 @@ test("every example item shows its kind chip, its what line and a Why now line",
     unmount();
   }
 });
-
-// --- evidence chips ---
 
 test("an evidence chip naming a note is a button that calls onAction with an open_note action built from it", () => {
   const item = baseItem(); // evidence: [{ label, workspace_id, ref }]
@@ -80,8 +76,6 @@ test("no evidence list renders when the item has none", () => {
   const { container } = mount(item);
   expect(container.querySelector(".dloop-item-evidence")).toBeNull();
 });
-
-// --- actions ---
 
 test("actions render primary first even when the server sends it out of order", () => {
   const actions: ItemAction[] = [
@@ -172,8 +166,6 @@ test("the card examples show their kind and an Open card button that hands onAct
   }
 });
 
-// --- Not now / Useful / Not useful ---
-
 test("Not now calls onFeedback with later and no reason", () => {
   const { onFeedback } = mount(baseItem());
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
@@ -232,8 +224,6 @@ test("Not useful calls onFeedback with wrong and no reason", () => {
   expect(onFeedback).toHaveBeenCalledWith("wrong");
   expect((onFeedback.mock.calls[0] as unknown[]).length).toBe(1);
 });
-
-// --- the "⋯" menu ---
 
 describe("the ⋯ menu", () => {
   function openMenu() {
@@ -296,9 +286,9 @@ describe("the ⋯ menu", () => {
     // window listener with a target the wrapper's `.contains()` guard recognizes as inside it —
     // firing straight on `window` would make the event's own target `window`, which nothing
     // contains, and the handler would ignore it.
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowUp" }); // wraps to the last
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowUp" });
     expect(document.activeElement).toBe(items[4]);
-    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" }); // wraps to the first
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
@@ -310,8 +300,6 @@ describe("the ⋯ menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 });
-
-// --- every example item, and text-node safety ---
 
 test("every example item's rendered card holds no jev text", () => {
   for (const item of EXAMPLE_ITEMS) {

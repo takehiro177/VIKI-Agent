@@ -62,7 +62,6 @@ def test_tokens_match_across_directories_and_case_and_basename_hits_come_first(
     )
     # Tokens may sit in different path parts, in any case.
     assert search(git, workspace_id, "  SRC  helpers ").hits == ("src/MAIN_helpers.py",)
-    # Equal rank and length fall back to the path.
     assert search(git, workspace_id, "mm").hits == ("a/mm.py", "b/mm.py")
     assert search(git, workspace_id, "no-such-name") == SearchResult((), False)
 

@@ -95,8 +95,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// ---- the debounced first post and later changes -------------------------------------------
-
 test("posts once, 1 s after mount, with the initial facts", async () => {
   const { api, calls } = fakeApi();
   renderHook(() => usePresence(api, options({ focused: true, launcher: true })));
@@ -164,8 +162,6 @@ test("an unrelated re-render with equal values never restarts the debounce", asy
   expect(calls.length).toBe(1);
 });
 
-// ---- the 15 s heartbeat ----------------------------------------------------------------------
-
 test("posts again on the 15 s heartbeat while visible, even with no change", async () => {
   const { api, calls } = fakeApi();
   renderHook(() => usePresence(api, options()));
@@ -176,8 +172,6 @@ test("posts again on the 15 s heartbeat while visible, even with no change", asy
   await advance(15_000); // total 30_000
   expect(calls.length).toBe(3);
 });
-
-// ---- hidden then visible ---------------------------------------------------------------------
 
 test("hiding reports the latest window as unfocused and idle immediately, then waits for visibility", async () => {
   const { api, calls } = fakeApi();
@@ -202,8 +196,6 @@ test("hiding reports the latest window as unfocused and idle immediately, then w
   await advance(15_000);
   expect(calls).toHaveLength(4);
 });
-
-// ---- the typing window -----------------------------------------------------------------------
 
 test("typing is true within 3 s of an input event, then false again", async () => {
   const { api, calls } = fakeApi();
@@ -259,8 +251,6 @@ test("returns lastInputMs, null before the first input and updated on each one",
   expect(result.current.lastInputMs).toBe(Date.now());
 });
 
-// ---- the in-flight guard ----------------------------------------------------------------------
-
 test("a slow answer delays the next post, and only the latest body stays queued behind it", async () => {
   const { api, calls, resolveOldest } = controlledApi();
   const { rerender } = renderHook((props: UsePresenceOptions) => usePresence(api, props), {
@@ -300,8 +290,6 @@ test("a rejected post is swallowed quietly, and the next cycle still runs", asyn
   expect(calls.length).toBe(2);
   expect(errorSpy).not.toHaveBeenCalled();
 });
-
-// ---- the exact wire body: trimming and the null fallbacks -------------------------------------
 
 describe("the exact wire body", () => {
   test("strips control characters from chat_title without otherwise changing it", async () => {
@@ -596,8 +584,6 @@ describe("the exact wire body", () => {
     expect(calls[0]?.page).toBeNull();
   });
 });
-
-// ---- unmount cleanup --------------------------------------------------------------------------
 
 test("removes its input and visibilitychange listeners, and its timers, on unmount", async () => {
   const { api, calls } = fakeApi();

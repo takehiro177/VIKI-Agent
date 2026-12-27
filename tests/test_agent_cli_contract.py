@@ -180,9 +180,6 @@ def test_bots_create_when_bots_exist(tmp_path: Path) -> None:
     assert (bot["profile_id"], bot["workspace_id"]) == (profile_id, agent.workspace_id)
 
 
-# --- P10b: dictation status/install against the real agent surface -----------------------------
-
-
 def test_dictation_status_and_install_agree_with_the_surface(tmp_path: Path) -> None:
     fake = FakeSetup()
     agent = _agent_app(tmp_path, dictation_setup=cast(DictationSetup, fake))
@@ -352,9 +349,6 @@ def test_bots_create_for_a_profile_that_runs_routines_is_held_with_exit_3(
     assert "pending" in json.loads(out)
 
 
-# --- P18: bots usage / trace against the window's own bot-usage routes ------------------------
-
-
 def test_bots_usage_matches_the_summary_window_route(tmp_path: Path) -> None:
     agent = _agent_app(tmp_path)
     with agent.client:
@@ -430,9 +424,6 @@ def test_bots_trace_matches_the_sessions_window_route(tmp_path: Path) -> None:
     assert cli_error["message"] == window_error["message"]
 
 
-# --- issues: the app's own reader behind the surface ------------------------------------------
-
-
 def test_issues_list_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None:
     """A vault is not a code folder, so the reader the app made refuses its id before any Git
     call or `gh` run, with the window route's own code. Without `--workspace` the CLI refuses
@@ -460,9 +451,6 @@ def test_pull_reaches_the_app_s_reader_and_its_admission(tmp_path: Path) -> None
         code, out = _run(agent, _ident(), ["pull", "--comments"])
     assert code == agent_cli.EXIT_REFUSED
     assert json.loads(out)["error"]["code"] == "workspace_required"
-
-
-# --- project and worktree: the operations exist on the surface --------------------------------
 
 
 def test_project_and_worktree_commands_reach_their_operations(tmp_path: Path) -> None:

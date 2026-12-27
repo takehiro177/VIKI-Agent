@@ -250,7 +250,6 @@ export function liveAutoCards(
   return refs.size;
 }
 
-/** Whether any Bot of this workspace shows a run of `ref` in `sessionId`. */
 function holdsSession(
   bots: readonly BotRow[],
   workspaceId: string,

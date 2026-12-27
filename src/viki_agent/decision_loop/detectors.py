@@ -58,19 +58,16 @@ from viki_agent.vaults.vault import ScanResult, VaultError, VaultService
 from viki_agent.workspaces import WorkspaceService
 
 if TYPE_CHECKING:
-    # Only for the type hint, as `vault_watch` holds it.
     from viki_agent.decision_loop.changes import Held
     from viki_agent.decision_loop.picture import Picture
 
 _ROUTINE_SOON_WORD = "soon"
 _ROUTINE_LATER_WORD = "later"
 _SKILL_NAME_CHARS = 64  # the longest skill name `native_assets` admits with `SKILL_NAME`
-# How long a card in each stale status sits unchanged before it reads stale.
 _STALE_AFTER: Mapping[str, timedelta] = {
     "working": contracts.CARD_STALE_WORKING,
     "todo": contracts.CARD_STALE_TODO,
 }
-# A card's status as the user reads it (`words["status"]`).
 _STATUS_WORDS: Mapping[str, str] = {
     "blocked": "blocked",
     "review": "ready for review",

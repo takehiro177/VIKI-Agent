@@ -33,9 +33,6 @@ def _in(scenario: str, frame: dict) -> dict:
     return {"scenario": scenario, "dir": "in", "t_ms": 1, "frame": frame}
 
 
-# --- label() --------------------------------------------------------------------------------
-
-
 def test_label_default_type_subtype():
     assert label({"type": "system", "subtype": "init"}) == "system/init"
     assert label({"type": "system"}) == "system/"
@@ -66,9 +63,6 @@ def test_label_result_with_and_without_terminal_reason():
     frame = {"type": "result", "subtype": "success", "terminal_reason": "completed"}
     assert label(frame) == "result/success/completed"
     assert label({"type": "result", "subtype": "error_max_turns"}) == "result/error_max_turns/"
-
-
-# --- compare() --------------------------------------------------------------------------------
 
 
 def _scenario_setup(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
@@ -197,9 +191,6 @@ def test_initialize_reply_diff_for_scenario_01(tmp_path, monkeypatch):
     assert init["commands_count"] == {"run": 2, "fixture": 2}
 
 
-# --- mapper replay ------------------------------------------------------------------------------
-
-
 def test_mapper_replay_reports_an_error_event(tmp_path, monkeypatch):
     fixtures_dir, run_dir = _scenario_setup(tmp_path, monkeypatch)
     monkeypatch.setattr(compare_capture, "FIXTURES", {"X": ("fx",)})
@@ -260,9 +251,6 @@ def test_mapper_replay_exception_is_reported_not_raised(tmp_path, monkeypatch):
     report = compare_capture.compare(run_dir)
     assert report["X"]["mapper"]["run_exception"] == "RuntimeError"
     assert report["X"]["mapper"]["fixture_exception"] == "RuntimeError"
-
-
-# --- history pass --------------------------------------------------------------------------------
 
 
 def _write_transcript(path: Path, entries: list[dict]) -> None:
@@ -428,9 +416,6 @@ def test_no_summary_scratch_root_omits_history(tmp_path, monkeypatch):
     assert "history" not in report["12"]
 
 
-# --- main() -----------------------------------------------------------------------------------
-
-
 def test_main_writes_only_compare_json(tmp_path, monkeypatch):
     fixtures_dir = tmp_path / "fixtures"
     run_dir = tmp_path / "run"
@@ -446,9 +431,6 @@ def test_main_writes_only_compare_json(tmp_path, monkeypatch):
     assert after - before == {run_dir / "compare.json"}
     written = json.loads((run_dir / "compare.json").read_text(encoding="utf-8"))
     assert written == {"12": {"pass": None, "error": None, "baseline": "M0b"}}
-
-
-# --- fixture-less run replay ---------------------------------------------------------------------
 
 
 def test_baseline_scenario_reports_a_run_mapper_exception(tmp_path, monkeypatch):

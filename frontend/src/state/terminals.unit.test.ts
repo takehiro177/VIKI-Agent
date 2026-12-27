@@ -147,7 +147,7 @@ test("same generation, seq no greater than the held one: ignored", () => {
   expect(terminals.getSnapshot().rows).toEqual([ROW]);
   socket.receive(listFrame(requestId, "gen-1", 4, { terminals: [] })); // older seq
   expect(terminals.getSnapshot().rows).toEqual([ROW]);
-  socket.receive(listFrame(requestId, "gen-1", 6, { terminals: [] })); // newer seq: replaces
+  socket.receive(listFrame(requestId, "gen-1", 6, { terminals: [] }));
   expect(terminals.getSnapshot().rows).toEqual([]);
 });
 

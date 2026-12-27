@@ -278,8 +278,6 @@ export function cardDate(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-// --- answerCard: a byte-keeping writer -------------------------------------------------------
-
 /** One physical source line, terminator (if any) still attached, so `.join("")` is lossless. */
 function splitKeepEnds(text: string): string[] {
   return text.length === 0 ? [] : text.split(/(?<=\n)/);
@@ -495,7 +493,6 @@ function appendOwnerLineAfterQuestion(
   return [...kept.slice(0, insertAt), ...ownerLines, ...kept.slice(insertAt)];
 }
 
-/** Approve/Send back: the section body becomes just that one line. */
 function replaceSectionBody(
   ownerLines: readonly string[],
   eol: string,

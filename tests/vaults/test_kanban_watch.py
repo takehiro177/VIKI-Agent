@@ -67,11 +67,11 @@ def test_folder_stamp_changes_when_a_card_is_added_edited_renamed_or_removed(
     row = ("a.md", info.st_ino, info.st_mode, info.st_nlink, info.st_size, info.st_mtime_ns)
     seen = [stamp(tmp_path)]
     assert seen == [((*row, getattr(info, "st_file_attributes", 0)),)]
-    assert stamp(tmp_path) == seen[0]  # nothing changed, nothing differs
+    assert stamp(tmp_path) == seen[0]
     (folder / "b.md").write_text("two", encoding="utf-8")
     seen.append(stamp(tmp_path))
     assert [name for name, *_ in seen[-1]] == ["a.md", "b.md"]
-    os.utime(card, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))  # edited in place
+    os.utime(card, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
     seen.append(stamp(tmp_path))
     (folder / "b.md").rename(folder / "c.md")
     seen.append(stamp(tmp_path))
@@ -197,8 +197,8 @@ async def test_the_watch_broadcasts_each_change_once() -> None:
     missing = VaultError("unsafe_path")  # a missing or linked folder: no stamp
     assert await watch(scripted(ONE, ONE), 2) == []  # the first pass is only the baseline
     steps = (ONE, ONE, TWO, TWO, missing, missing, ONE)
-    assert await watch(scripted(*steps), len(steps)) == ["w"] * 3  # changed, went, came back
-    assert await watch(scripted(missing, TWO), 2) == ["w"]  # a folder appearing is one change
+    assert await watch(scripted(*steps), len(steps)) == ["w"] * 3
+    assert await watch(scripted(missing, TWO), 2) == ["w"]
 
 
 async def test_watch_logs_once_per_failure_streak(caplog: pytest.LogCaptureFixture) -> None:
@@ -382,7 +382,7 @@ def test_a_card_written_on_disk_reaches_the_socket(
 
     monkeypatch.setattr(VaultService, "folder_stamp", observed)
     with TestClient(kanban_app(rig), base_url=BASE) as client, authed(client) as ws:
-        assert baseline.wait(HANG_GUARD_S)  # the first pass saw the empty folder
+        assert baseline.wait(HANG_GUARD_S)
         put(folder / "a.md", "---\nstatus: todo\n---\n")
         added = recv(ws, HANG_GUARD_S)
         put(folder / "a.md", "---\nstatus: review\n---\n")

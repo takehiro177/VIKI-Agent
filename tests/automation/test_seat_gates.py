@@ -83,9 +83,6 @@ async def test_a_bot_run_viki_starts_leaves_the_scheduled_slot_free(store: Sessi
     assert _start(runner.store, owners, stamp(clock.wall()), cards=None).kind == "decision"
 
 
-# ---- the user's Stop -------------------------------------------------------------------------
-
-
 def _stopped_seat(rig: Rig, reason: str) -> tuple[str, Attempt]:
     """A tested seat routine whose run VIKI started at minute 0 ended at minute 10 as
     (`cancelled`, `reason`), the way a run ends after its turn was cut off."""

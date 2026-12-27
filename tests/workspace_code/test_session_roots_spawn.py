@@ -132,7 +132,7 @@ async def test_the_root_is_resolved_again_for_the_respawn(tmp_path: Path) -> Non
     seen = watch(actor)
     await actor.send("hello")
     await seen.until("error")
-    assert not actor.live  # the crash dropped the driver
+    assert not actor.live
     await actor.send("again")
     await seen.until("error", count=2)
     assert spawner.cwds == [ROOT, OTHER] and roots.asked == [SID, SID]

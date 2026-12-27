@@ -30,7 +30,6 @@ export const BOT = "00000000-0000-4000-8000-000000000001";
 export const PROFILE = "00000000-0000-4000-8000-000000000002";
 export const SESSION = "00000000-0000-4000-8000-000000000003";
 export const SECOND = "00000000-0000-4000-8000-000000000004";
-/** The chat an In progress card's run works in. */
 const RUN_CHAT = "66666666-6666-4666-8666-666666666666";
 const STAMP = "2026-12-01T00:00:00.000Z";
 
@@ -242,8 +241,6 @@ export function botApp(options: BotAppOptions) {
   };
   return { props, socket };
 }
-
-// --- Chief's Bot Home: a Kanban with cards in every state ---------------------------------------
 
 interface Card {
   ref: string;

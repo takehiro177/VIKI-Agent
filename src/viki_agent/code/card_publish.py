@@ -111,8 +111,8 @@ class CheckStart:
     worktree_id: str
     branch: str
     head_oid: str
-    published: bool = False  # a publish of either kind succeeded since
-    turned: bool = False  # its session finished a turn
+    published: bool = False
+    turned: bool = False
 
 
 @dataclass(frozen=True)

@@ -275,14 +275,14 @@ def test_bounds() -> None:
     assert chat_watch.MAX_LOOP_KEYS == 16
     watch = ChatWatch(monotonic=clock)
     watch.observe("c1", False, TURN)
-    for n in range(10_000):  # distinct failing commands
+    for n in range(10_000):
         for event in fail(n, rest=f"run {n}"):
             watch.observe("c1", False, event)
-    for n in range(10_000):  # starts that never get a result
+    for n in range(10_000):
         watch.observe("c1", False, fail(20_000 + n)[0])
     record = watch._chats["c1"]
     assert len(record.fails) == 16
-    assert list(record.pending) == [f"t{n}" for n in range(29_984, 30_000)]  # the newest kept
+    assert list(record.pending) == [f"t{n}" for n in range(29_984, 30_000)]
 
 
 def test_closed_chats_leave_after_their_ttl() -> None:
@@ -328,11 +328,11 @@ def test_wake_rule() -> None:
     at(1_031.0, "c4", TURN, done("error"))
     assert wakes == [1_001.0, 1_031.0]
     at(1_100.0, "c4", env("error", code="crashed", message="m", recoverable=False))
-    assert wakes == [1_001.0, 1_031.0]  # still failed: no flag changed
+    assert wakes == [1_001.0, 1_031.0]
     at(1_200.0, "c4", TURN, ask(), env("background.changed", agents=1))
     assert wakes == [1_001.0, 1_031.0]  # not a task boundary
     at(1_300.0, "c5", TURN, done("success", context_percent=79))
-    assert wakes == [1_001.0, 1_031.0]  # nothing flagged before or after
+    assert wakes == [1_001.0, 1_031.0]
     at(1_400.0, "c5", TURN, done("success", context_percent=80))
     assert wakes == [1_001.0, 1_031.0, 1_400.0]  # context full
     at(1_500.0, "c6", env("error", code="crashed", message="m", recoverable=True))
@@ -386,9 +386,6 @@ def test_no_wake_bound_is_quiet() -> None:
     watch.waking = True
     watch.observe("c1", False, done("error"))
     assert watch.snapshot()[0].state == "failed"
-
-
-# ---- the loop rule ----------------------------------------------------------------------------
 
 
 def at(position: int) -> float:

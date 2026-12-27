@@ -33,7 +33,6 @@ import { type Server, startServer } from "../../server";
 import { navigateSidebar, openProjectsPage } from "../../sidebar-navigation";
 import { addProject } from "./addProject";
 
-/** The scratch folder of the server this test starts, set right after the start. */
 let SCRATCH = "";
 let CODE = "";
 
@@ -81,7 +80,6 @@ function makeRepository(): void {
 
 const read = (name: string) => readFileSync(join(CODE, name));
 
-/** Use the sidebar's docked or drawer presentation at the current width. */
 async function showView(page: Page, view: "Chat" | "Projects"): Promise<void> {
   await navigateSidebar(page, view);
 }
@@ -120,7 +118,6 @@ const editButton = (page: Page) => page.getByRole("button", { name: "Edit", exac
 const codemirrorRequests = (requests: string[]) =>
   requests.filter((url) => url.includes("/assets/codemirror-"));
 
-/** Opens a file from the project's tree and waits for the viewer's Edit button. */
 async function openFile(page: Page, name: string): Promise<void> {
   const files = await filesTab(page);
   await files.locator(".workbench-tree").getByRole("button", { name, exact: true }).click();
@@ -203,7 +200,6 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
   await saved(page);
   expect(read("notes.txt").toString("utf-8")).toBe("  item\n  next");
 
-  // A file indented with a tab gets a tab.
   await openFile(page, "tabs.txt");
   await startEditing(page, "tabs.txt");
   await page.keyboard.press("Enter");
@@ -223,7 +219,6 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
     .poll(() => page.evaluate(() => document.activeElement?.closest(".cm-editor") === null))
     .toBe(true);
 
-  // Find opens in the editor, and Escape closes it without leaving the view.
   await tabsEditor.click();
   await page.keyboard.press("Control+f");
   const find = page.getByRole("textbox", { name: "Find" });
@@ -233,7 +228,6 @@ test("an edit keeps encodings and indents, conflicts, survives a view change and
   await tabsEditor.waitFor();
   expect(await tabsEditor.isVisible()).toBe(true);
 
-  // Close (the buffer is clean after the save) puts the focus on the file's Edit button.
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe("Edit");
 

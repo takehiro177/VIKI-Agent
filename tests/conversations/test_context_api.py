@@ -86,7 +86,7 @@ def test_a_clean_report_passes_whole_and_is_never_mutated() -> None:
     result: dict[str, Any] = sanitize_context(document)
     expected = _document()
     expected["hidden"] = _no_hidden()
-    assert result == expected  # the unknown keys are gone, at the top and inside each object
+    assert result == expected
     assert document == before
 
 

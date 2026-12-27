@@ -182,7 +182,7 @@ async def test_a_window_profile_is_deleted_when_its_tree_ends(
     profile = spawn.calls[0].cwd
     (profile / "Default").mkdir()
     (profile / "Default" / "Preferences").write_text("{}", encoding="utf-8")
-    spawn.windows[0].ended.set()  # the user closed the window
+    spawn.windows[0].ended.set()
     await asyncio.wait_for(closed.wait(), HANG_GUARD_S)
     assert spawn.windows[0].releases == 1
     assert not profile.exists()

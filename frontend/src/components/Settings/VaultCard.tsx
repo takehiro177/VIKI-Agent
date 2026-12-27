@@ -112,7 +112,7 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
     try {
       const paths = await picker.pick(t("workspaces.vault.pick_title"), false);
       const path = paths[0];
-      if (path === undefined) return; // Cancelled: leave whatever vault is active alone.
+      if (path === undefined) return;
       const result = await api.openVault(crypto.randomUUID(), path);
       select.run(result.workspace.workspace_id);
     } catch (error) {

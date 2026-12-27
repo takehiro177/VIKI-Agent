@@ -261,7 +261,6 @@ async function click(name: string) {
 }
 async function openBotSettings() {
   await settled();
-  // The Bots page opens from the Bots section's "+" menu in the left rail.
   const trigger = sidebar().getByRole("button", { name: "Add or manage Bots" });
   trigger.focus();
   await act(async () => {

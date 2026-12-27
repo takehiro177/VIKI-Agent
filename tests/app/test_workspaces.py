@@ -119,9 +119,6 @@ def deny_free(path: Path) -> tuple[DenyEntry, ...]:
     )
 
 
-# --- canonicalisation ---------------------------------------------------------------------
-
-
 @windows_only
 def test_canonical_root_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert sys.platform == "win32"
@@ -341,9 +338,6 @@ def test_a_scrubbed_environment_still_denies_every_named_root(tmp_path: Path) ->
         assert failure.value.extra == expected
 
 
-# --- the scratch workspace ----------------------------------------------------------------
-
-
 def test_scratch_root_is_private_under_data_dir_and_never_home_or_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -354,14 +348,14 @@ def test_scratch_root_is_private_under_data_dir_and_never_home_or_cwd(
     data_dir.mkdir()
     assert workspaces.SCRATCH_CHAT == ("scratch", "chat")
     assert workspaces.scratch_path(data_dir) == data_dir.joinpath(*workspaces.SCRATCH_CHAT)
-    assert not workspaces.scratch_path(data_dir).exists()  # naming it creates nothing
+    assert not workspaces.scratch_path(data_dir).exists()
     root = workspaces.scratch_root(data_dir)
     assert root == workspaces.scratch_path(data_dir)
     assert root.is_dir()
     workspace = workspaces.scratch_workspace(data_dir)
     assert workspace.persistent is False and workspace.kind == "scratch"
     assert Path(workspace.root.display) == root
-    assert workspaces.scratch_root(data_dir) == root  # the second launch reuses it
+    assert workspaces.scratch_root(data_dir) == root
 
 
 @windows_only
@@ -373,9 +367,6 @@ def test_scratch_root_refuses_a_link_in_its_chain(tmp_path: Path) -> None:
     with pytest.raises(StateError) as failure:
         workspaces.scratch_root(data_dir)
     assert failure.value.code == "unsafe_path"
-
-
-# --- identity, aliases and overlap --------------------------------------------------------
 
 
 @windows_only
@@ -659,9 +650,6 @@ def test_overlapping_registrations_are_refused(tmp_path: Path) -> None:
     assert len(service.list()) == 1
 
 
-# --- policy -------------------------------------------------------------------------------
-
-
 def seed_instructions(root: Path) -> None:
     (root / "CLAUDE.md").write_text("# rules\nsynthetic instructions\n", encoding="utf-8")
     (root / ".claude").mkdir()
@@ -912,9 +900,6 @@ def test_policy_refuses_an_unavailable_root_and_an_unknown_transition(tmp_path: 
     assert unavailable.value.code == "root_unavailable"
 
 
-# --- protection -----------------------------------------------------------------------------
-
-
 def protected_at(service: WorkspaceService, root: Path) -> str:
     workspace, _ = service.register_existing(str(uuid.uuid4()), str(root))
     upgraded = service.set_policy(str(uuid.uuid4()), workspace.workspace_id, 1, "protected", [])
@@ -1084,9 +1069,6 @@ def test_identity_match_binds_protected_and_overlap_is_refused(
     assert {row.workspace_id for row in service.list()} == {protected_id, clone.workspace_id}
 
 
-# --- trusted identity re-probing (R4) ------------------------------------------------------
-
-
 def _committed_repo(path: Path) -> None:
     """A real one-commit repository at `path`, through real `git`."""
     winproc.git(path, "init")
@@ -1151,7 +1133,7 @@ def test_trust_re_probes_a_code_folders_identity_trusted(
         pytest.skip("git is not available for the identity probe")
     service = service_at(tmp_path, git=True)
     workspace, _ = service.register_existing(COMMAND, str(shared), kind="code")
-    assert workspace.identity.git_common_dir is None  # the untrusted probe found nothing
+    assert workspace.identity.git_common_dir is None
 
     inspection = service.inspect_policy(workspace.workspace_id)
     assert inspection.acknowledgements_required == ["git_present"]
@@ -1256,9 +1238,6 @@ def test_a_vault_with_alternates_stays_without_a_common_dir_at_any_policy(
     assert service.get(workspace.workspace_id).identity.git_common_dir is None
 
 
-# --- the environment override ---------------------------------------------------------------
-
-
 @windows_only
 def test_environment_override_runs_protected_precedence(tmp_path: Path) -> None:
     assert sys.platform == "win32"
@@ -1283,7 +1262,7 @@ def test_environment_override_runs_protected_precedence(tmp_path: Path) -> None:
     assert ephemeral.workspace.persistent is False
     assert ephemeral.workspace.policy == "existing_readonly"
     assert ephemeral.workspace.source == "environment"
-    assert len(service.list()) == 1  # the override is never persisted
+    assert len(service.list()) == 1
 
     inside = root / "inner"
     inside.mkdir()
@@ -1321,7 +1300,7 @@ def test_an_unusable_override_falls_back_to_the_selection_then_to_scratch(
     root.rename(tmp_path / "gone")
     fallen = service_at(tmp_path, store).resolve_active()
     assert fallen.workspace.kind == "scratch"
-    assert fallen.selected_id == workspace.workspace_id  # the registration is kept
+    assert fallen.selected_id == workspace.workspace_id
     assert fallen.selected_by == "builtin" and fallen.chat_only is True
 
 
@@ -1342,9 +1321,6 @@ def test_selection_is_recorded_and_the_launch_keeps_its_workspace(tmp_path: Path
     with pytest.raises(WorkspaceError) as unknown:
         service.select(COMMAND, str(uuid.uuid4()))
     assert unknown.value.code == "unknown_workspace"
-
-
-# --- choosing an opened vault -----------------------------------------------------------------
 
 
 def seed_hooks(root: Path) -> None:
@@ -1518,9 +1494,6 @@ def test_the_claude_home_claude_config_dir_names_is_denied(tmp_path: Path) -> No
     assert len(relative) == len(deny) - 1
 
 
-# --- every spelling of a denied folder ----------------------------------------------------------
-
-
 def _outcome(call: Any) -> str:
     try:
         return f"admitted {call()}"
@@ -1681,8 +1654,6 @@ def test_the_deny_set_is_read_once_per_service(
     other = service_at(tmp_path, env={variable: str(tmp_path / "elsewhere")})
     assert {entry.key for entry in other.deny()} != {entry.key for entry in service.deny()}
 
-
-# --- a protected vault that moved ---------------------------------------------------------------
 
 PROTECT = "33333333-3333-4333-8333-333333333333"
 TRUST = "44444444-4444-4444-8444-444444444444"
@@ -1939,9 +1910,6 @@ def test_the_search_never_runs_while_every_protected_row_on_the_drive_resolves(
     assert listed == []
 
 
-# --- a folder made again at its registered path -------------------------------------------------
-
-
 def _replace_folder(root: Path) -> None:
     """Give the replacement its own file id before the original releases its id."""
     replacement = root.with_name("Replacement")
@@ -1984,9 +1952,6 @@ def test_a_vault_folder_made_again_at_its_path_opens_again(
     assert again.root.physical_id != first.root.physical_id
     assert service.current_root(again) == again.root
     assert len(service.list(kind=None)) == 1
-
-
-# --- a protected vault keeps protecting its files wherever its folder is ------------------------
 
 
 def test_a_folder_made_again_where_a_protected_vault_moved_from_leaves_it_protected(
@@ -2161,7 +2126,7 @@ def test_a_deleted_protected_vault_blocks_nothing_and_its_path_opens_again_prote
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     private.rename(elsewhere / "Private")
-    shutil.rmtree(elsewhere / "Private")  # moved, then deleted
+    shutil.rmtree(elsewhere / "Private")
     big = tmp_path / "big"
     for index in range(21_000):
         (big / f"p{index // 100:03}" / f"c{index % 100:02}").mkdir(parents=True)
@@ -2170,7 +2135,6 @@ def test_a_deleted_protected_vault_blocks_nothing_and_its_path_opens_again_prote
 
     project, created = service.register_existing(COMMAND, str(big), kind="code")
     assert created and listed == []
-    # A launch-like check costs one lookup and no search.
     asked.clear()
     current = service.current_root(project)
     assert current is not None

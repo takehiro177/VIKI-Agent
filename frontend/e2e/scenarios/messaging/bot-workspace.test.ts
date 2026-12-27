@@ -149,8 +149,6 @@ test("a standalone thread starts a core Bot without settings and shows the real 
       new Set(submittedSessions),
     );
     await page.reload();
-    // The tab comes back from the saved layout; clicking it puts it in front whichever way the
-    // restore left the focus.
     await tab.waitFor();
     await tab.click();
     await page

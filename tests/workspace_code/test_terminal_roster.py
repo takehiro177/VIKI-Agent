@@ -131,7 +131,7 @@ def test_find_program_ignores_relative_and_empty_path_entries(
     # "." resolves (as cwd) to tmp_path, which does hold a match; it must still lose because it
     # is not absolute. A trailing empty entry (a doubled separator) must not match either.
     assert find_program(["name"], f".{os.pathsep}{os.pathsep}") is None
-    assert find_program(["name"], str(tmp_path)) == tmp_path / exe  # the absolute entry works
+    assert find_program(["name"], str(tmp_path)) == tmp_path / exe
 
 
 def test_installed_pairs_every_agent_in_order(

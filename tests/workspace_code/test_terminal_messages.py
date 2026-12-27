@@ -31,7 +31,6 @@ def _b64(payload: bytes) -> str:
     return base64.b64encode(payload).decode("ascii")
 
 
-# One good-form message per `terminal.*` client type, keyed by type.
 VALID: dict[str, dict[str, Any]] = {
     "terminal.list": {"type": "terminal.list", "request_id": _REQUEST_ID},
     "terminal.agents": {"type": "terminal.agents", "request_id": _REQUEST_ID},
@@ -142,7 +141,6 @@ def test_parse_rejects_a_missing_required_key() -> None:
     for missing in CLIENT_MESSAGES["terminal.start"]:
         raw = {k: v for k, v in VALID["terminal.start"].items() if k != missing}
         assert parse(raw) is None, missing
-    # The single-field case too.
     assert parse({"type": "terminal.close"}) is None
 
 

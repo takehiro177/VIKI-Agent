@@ -45,7 +45,7 @@ from viki_agent.storage import StateError
 
 stack = stack_fixture
 NOW = datetime(2026, 9, 27, 9, 0, tzinfo=UTC)
-DAY = NOW.astimezone().date().isoformat()  # the local day NOW falls on
+DAY = NOW.astimezone().date().isoformat()
 SCOPE = "ab" * 32
 OWNER = "44444444-4444-4444-8444-4444444444ab"
 OTHER_VAULT = "33333333-3333-4333-8333-3333333333ab"
@@ -505,8 +505,8 @@ def test_a_card_a_mission_chat_wrote_is_not_the_owners(rig: Rig) -> None:
     )
     assert (run.started, run.finished) == (NOW + timedelta(minutes=20), NOW + timedelta(minutes=30))
     assert facts.complete
-    assert not seats.owners(_card(12), facts)  # inside the open mission
-    assert not seats.owners(_card(25), facts)  # inside the finished mission
+    assert not seats.owners(_card(12), facts)
+    assert not seats.owners(_card(25), facts)
     assert seats.owners(_card(7), facts)  # outside every window
 
 
@@ -561,7 +561,7 @@ def test_free_is_vikis_share_less_the_open_runs(rig: Rig) -> None:
 def test_places_are_the_runs_one_routine_may_have_open(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 1  # no settings: one
+    assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 1
     monkeypatch.setattr(rig.service, "max_tasks", lambda: 3)
     assert rig.host.facts(WORKSPACE_ID, None, DAY).places == 3
 
@@ -704,7 +704,6 @@ async def test_start_claims_through_the_runner_and_maps_refusals(rig: Rig) -> No
         with pytest.raises(DecisionLoopError) as err:
             await _start(rig, routine)
         assert err.value.code == "unavailable"
-    # A refused claim wakes nobody.
     assert rig.scheduler.wakes == wakes
 
 
@@ -1002,7 +1001,6 @@ async def test_stop_interrupts_the_open_decision_run(
     manual = rig.attempt(rig.routine(), 5, kind="manual")
     rig.manager.sessions[manual.session_id] = _Session()
     assert not await rig.host.stop(manual.routine_id)
-    # An interrupt that raises answers False and logs a fixed line only.
     running.busy, running.fails = True, True
     with caplog.at_level(logging.WARNING):
         assert not await rig.host.stop(mine)

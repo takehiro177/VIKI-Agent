@@ -241,9 +241,6 @@ async def _until_dead(pid: int) -> None:
             await asyncio.sleep(0.05)  # kill-on-close is asynchronous; poll the real OS state
 
 
-# --- real processes (Windows) -------------------------------------------------------------------
-
-
 @windows_only
 async def test_a_preview_listens_in_its_job_and_stops_with_its_tree(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -358,9 +355,6 @@ async def test_close_ends_every_tree(tmp_path: Path) -> None:
     assert await _refusal(service.start(rig.workspace_id, None, PING, _free_port())) == (
         "unavailable"
     )
-
-
-# --- fake shells (every OS) ---------------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("windows")
@@ -606,7 +600,7 @@ async def test_the_newest_four_ended_previews_are_kept(tmp_path: Path) -> None:
         ids.append((await service.start(rig.workspace_id, None, "exit /b 0", 5000)).preview_id)
         await _ended(service, ids[-1])
     views = await service.list(rig.workspace_id)
-    assert [v.preview_id for v in views] == ids[:0:-1]  # newest first, the oldest dropped
+    assert [v.preview_id for v in views] == ids[:0:-1]
     assert {(v.state, v.exit_code) for v in views} == {("exited", 0)}
 
 
@@ -628,7 +622,7 @@ async def test_in_workspace_follows_a_live_preview_of_the_project(tmp_path: Path
     rig.worktree()
     service = rig.service(start=rig.fake(), listeners=_none)
     assert not service.in_workspace(rig.workspace_id)
-    preview = await service.start(rig.workspace_id, WORKTREE, PING, 5000)  # in a worktree of it
+    preview = await service.start(rig.workspace_id, WORKTREE, PING, 5000)
     assert service.in_workspace(rig.workspace_id) and not service.in_workspace(UNKNOWN)
     await service.stop(preview.preview_id)
     await _ended(service, preview.preview_id)

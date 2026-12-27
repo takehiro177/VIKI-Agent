@@ -38,9 +38,6 @@ FREE = 10_000
 FRAME_BYTES = FRAME_SAMPLES * 2
 
 
-# ---- fixtures and fakes ----------------------------------------------------------------------
-
-
 def _small(pin: voice_models.PinnedFile) -> voice_models.PinnedFile:
     return dataclasses.replace(pin, size=PIN_SIZE)
 
@@ -193,9 +190,6 @@ def ready(model: str, backend: str, device: str | None) -> dict[str, Any]:
 
 def error(code: str, detail: str | None = None) -> dict[str, Any]:
     return {"type": "error", "code": code} | ({} if detail is None else {"detail": detail})
-
-
-# ---- main in process ---------------------------------------------------------------------------
 
 
 def test_ready_first_then_partial_final_and_done(voice: Path) -> None:
@@ -544,9 +538,6 @@ def test_binding_elsewhere_is_refused(
     assert result == (5, [error("backend_unavailable", "binding_mismatch")])
 
 
-# ---- the engine adapter ----------------------------------------------------------------------
-
-
 @dataclasses.dataclass
 class EngineRecord:
     order: list[str] = dataclasses.field(default_factory=list)
@@ -649,9 +640,6 @@ def test_the_adapter_sets_the_decode_parameters_on_every_call(
     # Partials decode without the VAD, which empties the first short windows; finals keep it.
     params = {"audio_ctx": audio_ctx, "max_tokens": max_tokens, "vad": not partial}
     assert engine.calls == [expected | params | {"language": lang} for lang in ("ja", "auto")]
-
-
-# ---- the real process --------------------------------------------------------------------------
 
 
 GUARDED = f"""
@@ -863,8 +851,6 @@ def test_a_real_launch_with_an_unknown_model_is_invalid_input(tmp_path: Path) ->
     assert result.stdout == '{"type":"error","code":"invalid_input"}\n'
     assert result.stderr == ""
 
-
-# ---- import boundaries -------------------------------------------------------------------------
 
 ENGINE_MODULES = {"pywhispercpp", "numpy"}
 

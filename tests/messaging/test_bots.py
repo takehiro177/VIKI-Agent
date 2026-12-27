@@ -1013,7 +1013,7 @@ def test_bind_auto_cards_marks_remembered_runs_and_failures_read_empty(
     def runs() -> list[dict[str, Any]]:
         return service.get(bot["bot_id"])["card_runs"]
 
-    assert "auto" not in runs()[0]  # unbound
+    assert "auto" not in runs()[0]
     service.bind_auto_cards(lambda: frozenset({(bot["workspace_id"], key)}))
     assert runs()[0]["auto"] is True
     service.bind_auto_cards(lambda: frozenset())
@@ -1048,7 +1048,7 @@ def test_bind_published_cards_marks_runs_and_failures_read_empty(
     def runs() -> list[dict[str, Any]]:
         return service.get(bot["bot_id"])["card_runs"]
 
-    assert "auto_published" not in runs()[0]  # unbound
+    assert "auto_published" not in runs()[0]
     service.bind_published_cards(lambda: frozenset({(bot["workspace_id"], key)}))
     assert runs()[0]["auto_published"] is True
     assert service.list()[0]["card_runs"][0]["auto_published"] is True
@@ -1223,9 +1223,6 @@ async def test_owner_stop_survives_worker_removal_and_reset(
             ]
     finally:
         await watch.close()
-
-
-# --- code copies and projects -----------------------------------------------------------------
 
 
 def _grant(service: bots.BotService, bot_id: str, workspace_id: str) -> None:
@@ -1432,9 +1429,6 @@ def test_threads_exclude_known_routine_origin_after_prune_and_keep_unknown_histo
     listed = {row["session_id"] for row in service.threads(bot["bot_id"])["threads"]}
     assert listed == {unknown, interactive}
     assert service.store.profile_launch_origin(unknown) == "unknown"
-
-
-# --- routes -----------------------------------------------------------------------------------
 
 
 def _api() -> Any:

@@ -1,4 +1,3 @@
-/** WorkTab only places slots: order, the uncommitted fallback, and no empty wrappers. */
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { WorkTab } from "./WorkTab";

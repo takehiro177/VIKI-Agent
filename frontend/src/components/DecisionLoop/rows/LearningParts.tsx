@@ -28,7 +28,6 @@ function formatNumber(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-/** A 0..1 rate as a whole-number percentage ("68%"). */
 function formatPercent(rate: number): string {
   return `${Math.round(rate * 100)}%`;
 }
@@ -130,7 +129,6 @@ const MOVED_THRESHOLD = 0.05;
 /** A tiny slack against floating-point rounding, so a difference the user's numbers intend to
  * be exactly `MOVED_THRESHOLD` (e.g. 0.55 fit minus a 0.5 start) is never missed by a hair. */
 const MOVED_EPSILON = 1e-9;
-/** At most this many movers are shown, largest first. */
 const MOVED_LIMIT = 5;
 
 const MINUTE_MS = 60_000;

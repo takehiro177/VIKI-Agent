@@ -168,7 +168,6 @@ button.run-open:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Jump: a quiet, right-aligned text button; it brightens on hover or focus. */
 .run-jump {
   flex: none;
   margin-left: auto;

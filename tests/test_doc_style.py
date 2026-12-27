@@ -55,10 +55,6 @@ REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs"
 SEE = "see CONTRIBUTING.md, Write documentation"
 
-# ---------------------------------------------------------------------------------------------
-# The rules' data
-# ---------------------------------------------------------------------------------------------
-
 # Rule 2: the words CONTRIBUTING.md rule 6 lists, as listed. Whole words, any letter case, and
 # every inflected form (see `word_forms`).
 WORDS_ALL_PROSE = (
@@ -188,11 +184,6 @@ DASH_ALLOW = (
 WORD_ALLOW: tuple[Allow, ...] = ()
 
 
-# ---------------------------------------------------------------------------------------------
-# Which files are scanned
-# ---------------------------------------------------------------------------------------------
-
-
 @functools.cache
 def _paths() -> frozenset[Path]:
     return public_docs.inventory(REPO).paths
@@ -266,10 +257,6 @@ def attribute_pages() -> list[Path]:
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
-
-# ---------------------------------------------------------------------------------------------
-# Markdown: mask what is not prose, keep every offset
-# ---------------------------------------------------------------------------------------------
 
 _INLINE_CODE = re.compile(r"`[^`\n]+`")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -352,10 +339,6 @@ def markdown_headings(text: str) -> list[str]:
         for m in re.finditer(r"^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*$", _mask_fences(text), re.M)
     ]
 
-
-# ---------------------------------------------------------------------------------------------
-# HTML: one pass over a page
-# ---------------------------------------------------------------------------------------------
 
 _VOID = {"br", "hr", "img", "input", "link", "meta", "source", "track", "wbr", "area", "col"}
 _SKIP = {"code", "pre", "script", "style"}
@@ -440,7 +423,6 @@ class _Parser(HTMLParser):
         self._title_parts: list[str] = []
         self._style_parts: list[str] = []
 
-    # -- helpers
     def _text(self, text: str) -> None:
         text = re.sub(r"\s+", " ", text)
         if not text:
@@ -481,7 +463,6 @@ class _Parser(HTMLParser):
         if values.get("style"):
             page.styles.append(values["style"])
 
-    # -- parser hooks
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {k: v or "" for k, v in attrs}
         classes = frozenset(values.get("class", "").split())
@@ -563,10 +544,6 @@ def parse_html(text: str) -> HtmlPage:
     parser.page.prose = "".join(parser._chunks)
     return parser.page
 
-
-# ---------------------------------------------------------------------------------------------
-# Checkers (each returns offending text; empty means clean)
-# ---------------------------------------------------------------------------------------------
 
 _DASH = re.compile(rf"[{EM_DASH}―]|(?<=[\w)\]\"'*.,:;!?])[ \t](?:--|[-–])[ \t](?=[\w(\"'*\[`])")
 
@@ -730,11 +707,6 @@ def _prose_of(path: Path) -> str:
     return parse_html(text).prose if path.suffix == ".html" else markdown_prose(text)
 
 
-# ---------------------------------------------------------------------------------------------
-# Rule 1: no dash as punctuation
-# ---------------------------------------------------------------------------------------------
-
-
 def attribute_text(path: Path) -> str:
     """The alt, title and aria-label values and the meta description of an HTML page."""
     return "\n".join(parse_html(_read(path)).attributes)
@@ -808,7 +780,6 @@ def test_dash_rule_on_synthetic_text() -> None:
     assert dash_hits("It runs ― slowly.")
     assert dash_hits("It runs -- slowly.")
     assert not dash_hits("| a | b |\n|--|--|\n| x | y |\n| -- | -- |")
-    # An entity is decoded after code is masked.
     assert dash_hits(markdown_prose("It runs &mdash; slowly."))
     assert dash_hits(markdown_prose("It runs &#8212; slowly."))
     assert not dash_hits(markdown_prose("It runs `&mdash;` slowly."))
@@ -816,16 +787,10 @@ def test_dash_rule_on_synthetic_text() -> None:
     scoped = [Allow("Merged — Approve", "app", pages=("docs/a.md",))]
     assert not dash_hits("Merged — Approve", scoped, "docs/a.md")
     assert dash_hits("Merged — Approve", scoped, "docs/b.md")
-    # Attribute text of an HTML page is read.
     html_in = '<meta name="description" content="A — b"><img alt="c — d">'
     html_in += '<a title="e — f" aria-label="g">x</a>'
     assert parse_html(html_in).attributes == ["A — b", "c — d", "e — f", "g"]
     assert not parse_html("<p>a — b</p>").attributes
-
-
-# ---------------------------------------------------------------------------------------------
-# Rule 2: listed words
-# ---------------------------------------------------------------------------------------------
 
 
 def test_prose_has_no_listed_words() -> None:
@@ -894,11 +859,6 @@ def test_word_rule_on_synthetic_text() -> None:
     assert not word_hits(markdown_prose("see [powerful](http://x/powerful) `robust`"), ["robust"])
 
 
-# ---------------------------------------------------------------------------------------------
-# Rule 3: links name where they go
-# ---------------------------------------------------------------------------------------------
-
-
 def _page_links(path: Path) -> list[tuple[str, str]]:
     text = _read(path)
     if path.suffix == ".md":
@@ -953,11 +913,6 @@ def test_link_rule_on_synthetic_text() -> None:
     assert [lnk[0] for lnk in page.links] == ["/x", "https://e"]
     chrome = parse_html('<a href="a">One</a><article><a href="b">Two</a></article>')
     assert [(lnk[1], lnk[2]) for lnk in chrome.links] == [("One", False), ("Two", True)]
-
-
-# ---------------------------------------------------------------------------------------------
-# Rule 4: the front page is quiet
-# ---------------------------------------------------------------------------------------------
 
 
 def heading_problems(headings: Iterable[tuple[str, str]]) -> list[str]:
@@ -1056,11 +1011,6 @@ def test_quiet_rule_on_synthetic_text() -> None:
     assert "kicker" in QUIET_CLASSES
 
 
-# ---------------------------------------------------------------------------------------------
-# Rule 5: titles
-# ---------------------------------------------------------------------------------------------
-
-
 def test_titles_have_no_em_dash() -> None:
     problems = []
     for path in _one("docs", "index.html") + blog_pages():
@@ -1078,11 +1028,6 @@ def test_title_rule_on_synthetic_text() -> None:
     assert "A | B" in parse_html("<title>A | B</title><p>x</p>").prose
     svg = "<title>Page</title><svg><title>Figure</title></svg><p>x</p>"
     assert parse_html(svg).title == "Page"
-
-
-# ---------------------------------------------------------------------------------------------
-# Rule 6: stylesheets stay flat
-# ---------------------------------------------------------------------------------------------
 
 
 def inline_css(path: Path) -> list[str]:
@@ -1121,7 +1066,6 @@ def test_stylesheet_rule_on_synthetic_text() -> None:
     assert not css_problems("/* linear-gradient( @keyframes */ a{color:red}")
     face = "@font-face{font-family:X;font-weight:700;src:url(x.woff2)} a{font-weight:400}"
     assert not css_problems(face)
-    # Vendor-prefixed keyframes and animation-name.
     assert css_problems("@-webkit-keyframes spin{to{opacity:1}}")
     assert css_problems("a{animation-name: spin}")
     assert css_problems("a{-webkit-animation: spin 1s}")
@@ -1138,11 +1082,6 @@ def test_stylesheet_rule_on_synthetic_text() -> None:
         "a{color:red}",
         "b{color:blue}",
     ]
-
-
-# ---------------------------------------------------------------------------------------------
-# Rule 7: no video
-# ---------------------------------------------------------------------------------------------
 
 
 def test_documentation_has_no_video() -> None:
@@ -1169,7 +1108,6 @@ def test_video_rule_on_synthetic_text() -> None:
     for phrase in ("a video tour", "Watch the video", "watch the\nfilm"):
         assert find_hits(phrase, VIDEO_PHRASES), phrase
     assert not find_hits("a short silent clip and a transcript of the chat", VIDEO_PHRASES)
-    # Raw media tags, in any letter case, in HTML and in Markdown.
     for tag in ("video", "AUDIO", "Track", "iframe", "embed", "object"):
         assert media_problems(f"<p>x</p><{tag} src=a></{tag}>", markdown=False), tag
         assert media_problems(f"Text.\n\n<{tag}>x</{tag}>", markdown=True), tag
@@ -1187,19 +1125,12 @@ def test_video_rule_on_synthetic_text() -> None:
     assert not media_problems(picture, markdown=True)
     assert media_problems('<picture><source srcset="a.mp4"><img src="a.png"></picture>', True)
     assert not media_problems("[a page](a.md?x=mp4) and [b](https://e.com/mp4)", markdown=True)
-    # Video hosts.
     for host in ("youtube.com", "www.youtube.com", "youtu.be", "vimeo.com", "loom.com"):
         assert media_problems(f"[x](https://{host}/abc)", markdown=True), host
         assert media_problems(f'<a href="https://{host}/abc">x</a>', markdown=False), host
     assert not media_problems("[x](https://notyoutube.example/abc)", markdown=True)
-    # Code is masked in Markdown.
     assert not media_problems("Use `<video>` or\n```html\n<video src=a.mp4>\n```\n", markdown=True)
     assert not media_problems("<!-- <video> -->\n[x](a.md)", markdown=True)
-
-
-# ---------------------------------------------------------------------------------------------
-# Rule 8: README and guide list the same features
-# ---------------------------------------------------------------------------------------------
 
 
 def test_readme_and_guide_list_the_same_features() -> None:
@@ -1222,11 +1153,6 @@ def test_feature_list_rule_on_synthetic_text() -> None:
         '<article class="feature wide"><div><h3>Two &amp; more</h3></div></article>'
     )
     assert parse_html(guide).feature_titles == ["One", "Two & more"]
-
-
-# ---------------------------------------------------------------------------------------------
-# Rule 9: no placeholder ships
-# ---------------------------------------------------------------------------------------------
 
 
 def placeholder_hits(text: str) -> list[str]:
@@ -1322,11 +1248,6 @@ def test_placeholder_rule_on_synthetic_text(tmp_path: Path) -> None:
     assert not duplicate_pictures(page, '<img src="a.png"> ![x](a.png?v=2) ![y](c.png)', True)
     assert not duplicate_pictures(page, "![x](b.png) ![y](c.png) ![z](gone.png)", True)
     assert duplicate_pictures(tmp_path / "index.html", '<img src="a.png"><img src="b.png">', False)
-
-
-# ---------------------------------------------------------------------------------------------
-# The scan itself
-# ---------------------------------------------------------------------------------------------
 
 
 def test_scan_finds_the_pages_it_is_meant_to_scan() -> None:

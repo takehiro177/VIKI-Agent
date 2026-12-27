@@ -165,9 +165,6 @@ async def left_ready(server: PackServer) -> None:
             await asyncio.sleep(0.02)
 
 
-# --- pure helpers -------------------------------------------------------------------------------
-
-
 def test_server_env_keeps_the_named_variables_and_points_the_model_cache_at_the_pack(
     tmp_path: Path,
 ) -> None:
@@ -217,9 +214,6 @@ async def test_a_missing_exe_is_refused_before_any_spawn(tmp_path: Path) -> None
         await server.close()
 
 
-# --- starting -----------------------------------------------------------------------------------
-
-
 async def test_address_starts_the_server_once_for_concurrent_callers(tmp_path: Path) -> None:
     server, spawns = make(tmp_path)
     try:
@@ -228,7 +222,7 @@ async def test_address_starts_the_server_once_for_concurrent_callers(tmp_path: P
         assert len(set(answers)) == 1 and answers[0][0] == "127.0.0.1"
         assert len(spawns.children) == 1
         assert server.status() == {"state": "ready", "error": None}
-        assert await server.address() == answers[0]  # ready: answered at once
+        assert await server.address() == answers[0]
         assert len(spawns.children) == 1
     finally:
         await server.close()
@@ -311,8 +305,8 @@ async def test_owns_port_holds_for_the_server_tree_only(tmp_path: Path) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.bind(("127.0.0.1", 0))
             sock.listen()
-            assert not voice_pack_server.owns_port(child, sock.getsockname()[1])  # foreign
-        assert not voice_pack_server.owns_port(child, voice_pack_server.free_port())  # none
+            assert not voice_pack_server.owns_port(child, sock.getsockname()[1])
+        assert not voice_pack_server.owns_port(child, voice_pack_server.free_port())
     finally:
         await server.close()
 
@@ -333,9 +327,6 @@ async def test_a_foreign_ipv6_listener_on_the_same_port_is_not_owned(tmp_path: P
         finally:
             await server.close()
         assert spawns.all_reaped()
-
-
-# --- crashes ------------------------------------------------------------------------------------
 
 
 async def test_a_ready_timeout_counts_as_a_crash(tmp_path: Path) -> None:
@@ -371,7 +362,7 @@ async def test_a_second_crash_fails_until_reset(tmp_path: Path) -> None:
         await refused(server.address(), "voicebox_pack_failed")
         assert server.status() == {"state": "failed", "error": "crashed"}
         await refused(server.address(), "voicebox_pack_failed")
-        assert len(spawns.children) == 2  # failed: no third start
+        assert len(spawns.children) == 2
         assert spawns.all_reaped()
 
         server.reset()
@@ -434,13 +425,10 @@ async def test_an_exit_after_ready_is_a_crash_that_clears_the_profiles(tmp_path:
         after = await server.profile("en", "Ryan")  # a new run: looked up again, not cached
         assert after != before
         assert len(spawns.children) == 2
-        assert spawns.children[0].active_at_release == 0  # reaped before the next start
+        assert spawns.children[0].active_at_release == 0
         assert server.status() == {"state": "ready", "error": None}
     finally:
         await server.close()
-
-
-# --- stopping -----------------------------------------------------------------------------------
 
 
 async def test_idle_stop_ends_the_server_without_counting_a_crash(tmp_path: Path) -> None:
@@ -483,12 +471,9 @@ async def test_close_cancels_a_start_and_leaves_no_process(tmp_path: Path) -> No
         await refused(caller, "voicebox_pack_failed")
         assert spawns.all_reaped()
         await gone([spawns.children[0].pid])
-        assert server.status() == {"state": "stopped", "error": None}  # no crash counted
+        assert server.status() == {"state": "stopped", "error": None}
     finally:
         await server.close()
-
-
-# --- profiles -----------------------------------------------------------------------------------
 
 
 async def test_profile_is_created_once_per_run_and_a_matching_one_is_reused(
@@ -498,7 +483,7 @@ async def test_profile_is_created_once_per_run_and_a_matching_one_is_reused(
     server, _ = make(tmp_path, request=requests)
     try:
         ja = await server.profile("ja", "Ono_Anna")
-        assert await server.profile("ja", "Ono_Anna") == ja  # cached for this run
+        assert await server.profile("ja", "Ono_Anna") == ja
         lookups = [request for request in requests.calls if request[1] == "/profiles"]
         assert lookups == [("GET", "/profiles"), ("POST", "/profiles")]
         _, port = await server.address()
@@ -521,7 +506,7 @@ async def test_profile_is_created_once_per_run_and_a_matching_one_is_reused(
         await call(port, "POST", "/profiles", {**en, "name": "Ryan"})  # not VIKI's name
         assert await server.profile("en", "Ryan") == json.loads(created)["id"]
         _, listed = await call(port, "GET", "/profiles")
-        assert len(json.loads(listed)) == 2  # reused: nothing created
+        assert len(json.loads(listed)) == 2
     finally:
         await server.close()
 
@@ -534,7 +519,7 @@ async def test_each_voice_gets_its_own_profile_in_one_run(tmp_path: Path) -> Non
         ryan = await server.profile("en", "Ryan")
         bella = await server.profile("en", "af_bella")
         assert ryan != bella
-        assert await server.profile("en", "Ryan") == ryan  # each cached separately
+        assert await server.profile("en", "Ryan") == ryan
         assert await server.profile("en", "af_bella") == bella
 
         _, port = await server.address()
@@ -601,7 +586,7 @@ async def test_profile_refusal_codes(tmp_path: Path) -> None:
         )
         refusal = server.profile("ko", "Sohee")
         await refused(refusal, "voicebox_refused")  # its name is taken by a mismatch
-        assert server.status() == {"state": "ready", "error": None}  # a refusal is no crash
+        assert server.status() == {"state": "ready", "error": None}
         assert len(spawns.children) == 1
     finally:
         await server.close()

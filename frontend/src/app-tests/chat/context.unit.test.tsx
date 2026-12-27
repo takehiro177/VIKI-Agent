@@ -1,4 +1,3 @@
-/** The composer owns context use, Work owns vault counts, and the footer shows plan usage. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";

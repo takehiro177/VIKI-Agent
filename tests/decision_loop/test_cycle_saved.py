@@ -174,9 +174,6 @@ def newest_episode(episodes: DecisionLoopStore, of: Candidate) -> dict[str, Any]
     return dict(zip(("level", "timing", "work", "reason", "policy", "candidate"), row, strict=True))
 
 
-# ---- rules --------------------------------------------------------------------------------------
-
-
 def verdict(name: str, prefs: rules.Prefs | None = None) -> rules.Verdict:
     return rules.decide(name, {"kind": "chat"}, NOW, prefs or rules.Prefs())
 
@@ -216,9 +213,6 @@ def test_shadow_holds_ahead_of_the_owners_mute_and_later(install: Callable[..., 
 def test_the_holds_stay_out_of_the_rendered_reasons() -> None:
     assert rules.SAVED_HOLDS == ("saved_shadow", "saved_unknown")
     assert not set(rules.SAVED_HOLDS) & set(rules.REASONS)
-
-
-# ---- the cycle: shadow and unknown --------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -268,9 +262,6 @@ async def test_shadow_stays_shadow_through_a_month_of_cycles(
     assert found is not None and found.status == "shadow"
 
 
-# ---- the cycle: by itself -----------------------------------------------------------------------
-
-
 async def test_a_by_itself_plan_action_takes_prepare(
     install: Callable[..., None], episodes: DecisionLoopStore
 ) -> None:
@@ -318,9 +309,6 @@ async def test_a_saved_action_takes_no_work_otherwise(
     assert result.committed[0].outcome.work == "none"
 
 
-# ---- held_start ---------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("holds", "timing", "grant", "held"),
     [
@@ -355,10 +343,7 @@ def test_a_saved_type_without_a_plan_step_takes_no_start_hold(
 ) -> None:
     install(saved(steps=(OPEN, DRAFT), by_itself=False))
     assert held_start(SAVED, "prepare", "allowed", "at", holds) is None
-    assert held_start(UNKNOWN, "prepare", "allowed", "at", holds) is None  # no record at all
-
-
-# ---- the weekly check ---------------------------------------------------------------------------
+    assert held_start(UNKNOWN, "prepare", "allowed", "at", holds) is None
 
 
 def test_the_weekly_check_leaves_held_saved_episodes_out(episodes: DecisionLoopStore) -> None:

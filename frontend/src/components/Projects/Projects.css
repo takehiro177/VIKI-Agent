@@ -40,7 +40,6 @@
   padding-inline-start: 0;
 }
 
-/* The tree */
 .projects-tree {
   display: grid;
   gap: 12px;
@@ -269,7 +268,6 @@ button.projects-row-name {
   color: var(--t3);
 }
 
-/* A worktree named in a card or a Live now row: "{name} · {stage}", one button. */
 .worktree-chip {
   display: inline-flex;
   align-items: center;
@@ -296,7 +294,6 @@ button.projects-row-name {
   outline-offset: 2px;
 }
 
-/* New worktree */
 .projects-dialog-backdrop {
   position: fixed;
   inset: 0;

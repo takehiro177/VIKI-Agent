@@ -70,8 +70,6 @@ function webMatch(toolUseId: string, url: string): [string, ToolSource] {
   return [toolUseId, entry];
 }
 
-// --- replyWords ----------------------------------------------------------------------------
-
 test("replyWords joins text blocks with a blank line and skips other block kinds", () => {
   const withNotice = turn([
     textBlock("Hello", "b1"),
@@ -88,8 +86,6 @@ test("replyWords trims the outer whitespace of the joined words", () => {
 test("replyWords is empty with no text blocks", () => {
   expect(replyWords(turn([]))).toBe("");
 });
-
-// --- title edge cases ------------------------------------------------------------------------
 
 test.each([
   ["# Deny rules hold even in bypass mode", "Deny rules hold even in bypass mode"],
@@ -135,8 +131,6 @@ test("falls back the ref, but not the title, when the title would not pass valid
   expect(draft?.content.startsWith("# CON\n")).toBe(true);
 });
 
-// --- sources section -------------------------------------------------------------------------
-
 test("lists a note, resolved and unresolved search, and resolved and unresolved web sources", () => {
   const sources = [
     noteSource("claim", "30-knowledge/claim.md", "b1"),
@@ -169,8 +163,6 @@ test("a turn with no sources gets the 'nothing read' sentence instead of a list"
     "No vault note or web page was read for this reply.",
   );
 });
-
-// --- hand-off text -----------------------------------------------------------------------------
 
 test("the hand-off asks VIKI to save the reply, lists sources with the note's ref, then fences the words", () => {
   const sources = [
@@ -213,8 +205,6 @@ test("the hand-off's sources section also falls back to the 'nothing read' sente
     ].join("\n"),
   );
 });
-
-// --- no words → null -------------------------------------------------------------------------
 
 test("noteDraft and handoffText are both null when the turn has no words", () => {
   const empty = turn([]);

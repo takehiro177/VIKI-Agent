@@ -241,7 +241,6 @@ const botRow = (id: string, over: Partial<ReturnType<typeof sessionRow>> = {}) =
   });
 const plainRow = () => sessionRow({ session_id: PLAIN, title: "Plain talk", modified: recently() });
 
-/** The chat tabs the window starts with, `active` selected. */
 function seedTabs(ids: string[], active: string): void {
   let layout = singlePane();
   for (const id of ids) layout = openTab(layout, id);

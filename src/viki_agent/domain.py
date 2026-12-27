@@ -83,7 +83,7 @@ Applies = Literal["now", "next_session", "next_launch"]
 @dataclass(frozen=True)
 class SettingSpec:
     key: str
-    scope: Literal["app"]  # the only scope
+    scope: Literal["app"]
     kind: Literal["enum", "bool", "string", "number"]
     allowed: tuple[object, ...] | None
     default: object

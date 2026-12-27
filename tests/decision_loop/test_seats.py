@@ -238,7 +238,6 @@ def test_run_reports_name_how_a_viki_run_ended(
     newest: SeatRun | None, cards: tuple[Card, ...], report: str | None
 ) -> None:
     assert run_report(newest, cards) == report
-    # The item that reports it words it, with the run's session to open.
     assert report is None or (
         report in templates._SEAT_REPORTS and report not in templates._SEAT_HOLDS
     )
@@ -263,8 +262,6 @@ def test_startable_needs_one_enabled_tested_card_gated_routine() -> None:
     assert startable(facts(routines=(ready, routine(OTHER, state="paused"))), RID) == ready
     assert startable(facts(routines=(ready, routine(OTHER, seat="writing"))), RID) == ready
 
-
-# ---- the plan ----------------------------------------------------------------------------------
 
 RESEARCH = "owner/research"
 WRITING = "owner/writing"
@@ -619,7 +616,6 @@ def test_no_progress_is_reported_only_over_a_whole_kanban() -> None:
     # A card the run moved may be one that went unread.
     assert reports(KanbanRead(cards, (), False)) == ()
     assert reports(KanbanRead(cards, ("kanban/b.md",), True)) == ()
-    # A report that reads no card stays.
     failed = facts(run(10, 20, outcome="failed"), routines=TEAM)
     assert plan(
         KanbanRead(cards, (), False), failed, (), chosen, policy="ordinary", hold=None, quiet=False

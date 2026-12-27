@@ -190,7 +190,6 @@ def _text(description: str) -> dict[str, str]:
     return {"type": "string", "description": description}
 
 
-# What a chat needs for work it handed over earlier.
 FOR_EARLIER_WORK = (
     AppTool(
         name="handover_result",

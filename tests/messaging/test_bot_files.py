@@ -72,9 +72,6 @@ def home(tmp_path: Path) -> Path:
     return tmp_path / "claude"
 
 
-# --- AC-3: places --------------------------------------------------------------------------------
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows path spellings")
 def test_places_for_a_windows_vault_and_folder() -> None:
     vault, code = Path(r"C:\work\vault"), Path(r"C:\work\code-wt")
@@ -144,9 +141,6 @@ def test_a_folder_chats_file_is_named_by_the_folders_last_name_only(
     ]
     # Never the folder's full path: its name only.
     assert not any("work" in str(row[key]) for row in answer["files"][:3] for key in _ROW_KEYS)
-
-
-# --- AC-2: rows ----------------------------------------------------------------------------------
 
 
 def test_one_row_per_file_with_its_newest_write_and_the_summed_count(
@@ -320,9 +314,6 @@ def test_the_answer_is_trimmed_from_the_oldest_row_to_the_response_budget(
     assert files.read(bot["bot_id"]) == {**three, "files": whole["files"][:2]}
 
 
-# --- reasons -------------------------------------------------------------------------------------
-
-
 def test_the_reason_is_the_first_that_applies(
     service: bots.BotService, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -386,9 +377,6 @@ def test_the_file_budget_outranks_the_row_cap(
         "file_budget",
         100,
     )
-
-
-# --- AC-6: which chats ---------------------------------------------------------------------------
 
 
 def test_the_main_chat_and_listed_threads_are_read_but_not_runs_or_shared_thread_turns(

@@ -65,7 +65,7 @@ async def test_a_live_switch_mid_turn_follows_the_clis_status_frame(tmp_path: Pa
     actor = manager.create(SID)
     seen = watch(actor)
     await actor.send("hello")
-    assert actor.busy  # the switch does not wait for the turn to end
+    assert actor.busy
     await actor.set_mode("acceptEdits")
     replayer = spawner.children[0].process.replayer
     asked = [f["request"] for f in replayer.seen if f["type"] == "control_request"]
@@ -156,9 +156,6 @@ async def test_a_switch_whose_runtime_changed_meanwhile_is_stale(tmp_path: Path)
     await actor.close()
 
 
-# --- the socket ------------------------------------------------------------------------------
-
-
 class ModeRecordingDriver(RecordingDriver):
     async def set_permission_mode(self, mode: str) -> None:
         self.calls.append(("mode", mode))
@@ -227,7 +224,7 @@ async def test_a_failed_save_without_a_process_shows_no_status(
 
     monkeypatch.setattr(actor._state, "remember", failing)
     await actor.set_mode("plan")
-    assert seen.types == ["error"]  # A failed save shows no change
+    assert seen.types == ["error"]
     assert actor._state.prefs(SID).mode == "auto"
 
 

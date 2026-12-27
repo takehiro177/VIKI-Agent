@@ -170,9 +170,6 @@ async def made(rig: HoldsRig, count: int = 1) -> None:
             await rig.manager.made.wait()
 
 
-# ---- with every hold open ----------------------------------------------------------------------
-
-
 async def test_with_every_hold_open_one_run_starts_and_the_pass_never_awaits_it(
     rig: HoldsRig,
 ) -> None:
@@ -215,9 +212,6 @@ async def test_a_line_that_has_not_waited_starts_no_run(rig: HoldsRig) -> None:
     assert not started(rig) and rig.store.get_json(SCOPE, "ideas") is None
 
 
-# ---- a hold saved while the pass is in flight --------------------------------------------------
-
-
 def saving(rig: HoldsRig, hold: str) -> tuple[Callable[[], None], Callable[[], None]]:
     """What the user does while the pass is in flight for `hold`, and how it is undone."""
     values: dict[str, dict[str, object]] = {
@@ -232,7 +226,7 @@ def saving(rig: HoldsRig, hold: str) -> tuple[Callable[[], None], Callable[[], N
     before = {name: rig.values.get(name) for name in values.get(hold, {})}
 
     def save() -> None:
-        if hold == "unattended":  # the last app window closed
+        if hold == "unattended":
             rig.attended = False
         elif hold == "brake":  # no plan reading holds every start that spends plan
             rig.reading = None
@@ -291,9 +285,6 @@ async def test_a_hold_saved_mid_pass_starts_nothing_and_is_not_remembered(
     assert started(rig)
 
 
-# ---- holds that stand before the pass ----------------------------------------------------------
-
-
 async def test_the_switch_off_starts_nothing(rig: HoldsRig) -> None:
     rig.values["decision.ideas"] = False
     await rig.recheck()
@@ -350,11 +341,11 @@ async def test_a_run_in_flight_holds_another_start(rig: HoldsRig) -> None:
     rig.clock.advance(60.0)
     await rig.recheck()
     await made(rig, 2)
-    assert tried(rig)[-1] == tried_hash(line_of(rig, LATER_CHAT))  # the first chat was tried
+    assert tried(rig)[-1] == tried_hash(line_of(rig, LATER_CHAT))
 
 
 async def test_a_tried_line_starts_no_second_run(rig: HoldsRig) -> None:
-    rig.manager.events = [text(NO_IDEAS), DONE]  # the run ends with no idea
+    rig.manager.events = [text(NO_IDEAS), DONE]
     await rig.recheck()
     assert started(rig)
     await rig.ended()
@@ -387,9 +378,6 @@ async def test_with_never_send_on_another_folder_the_card_is_tried(rig: HoldsRig
     await made(rig)
     assert set(tried(rig)) == {tried_hash(line_of(rig, CHAT)), tried_hash(line_of(rig, CARD_REF))}
     assert "card that needs you" in await sent_listing(rig)
-
-
-# ---- the service -------------------------------------------------------------------------------
 
 
 def service_of(rig: HoldsRig) -> DecisionLoopService:
@@ -449,9 +437,6 @@ async def test_the_calls_view_shows_a_finished_runs_record(rig: HoldsRig) -> Non
     assert last["dropped"] == {"reply_not_json": 1}
 
 
-# ---- the run's own session ---------------------------------------------------------------------
-
-
 async def test_the_idea_runs_own_session_never_shows_in_the_picture(
     rig: HoldsRig, tmp_path: Path
 ) -> None:
@@ -477,7 +462,7 @@ async def test_the_idea_runs_own_session_never_shows_in_the_picture(
                 await drivers.created.wait()
         (_driver, launch, _prefs, emit) = drivers.made[0]
         assert launch.read_only_tools and launch.no_tools
-        emit(TurnDone(status="error", usage=Usage()))  # the run's turn fails
+        emit(TurnDone(status="error", usage=Usage()))
         await rig.ended()
 
         rig.clock.advance(60.0)
@@ -489,9 +474,6 @@ async def test_the_idea_runs_own_session_never_shows_in_the_picture(
     finally:
         await asyncio.wait_for(host.close(), GUARD_S)
         await asyncio.wait_for(manager.close_all(), GUARD_S)
-
-
-# ---- the server --------------------------------------------------------------------------------
 
 
 async def test_the_server_builds_the_idea_host_for_the_engine_and_the_service(

@@ -261,9 +261,6 @@ def _page(settings: DecisionSettings = ON, **changes: Any) -> dict[str, Any]:
     return wire.page_view(settings, **arguments)
 
 
-# ---- the shared examples ----------------------------------------------------------------------
-
-
 def _examples() -> dict[str, Any]:
     return json.loads((CLIENT / "examples.json").read_text(encoding="utf-8"))
 
@@ -338,8 +335,6 @@ def test_the_shared_examples_hold_the_picture() -> None:
     del built["page"]["picture"]
     assert _all_misfits(built) == ["page.picture is missing"]
 
-
-# ---- the picture --------------------------------------------------------------------------------
 
 PICTURE_AT = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 PICTURE_KEYS = ["state", "at", "chats", "counts", "lines"]
@@ -1294,9 +1289,6 @@ def test_vocabularies_match_the_client_types() -> None:
     }
 
 
-# ---- versions, never model ids ----------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("model", "shown"),
     [
@@ -1336,9 +1328,6 @@ def test_views_show_versions_never_model_ids(setting: str, model: str) -> None:
         "setting": setting,
         "display": wire.display_version(MODEL_IDS[setting]),
     }
-
-
-# ---- the views' own rules ---------------------------------------------------------------------
 
 
 def test_item_view_leaves_unset_members_out() -> None:
@@ -1763,9 +1752,6 @@ def test_test_view() -> None:
     }
 
 
-# ---- learning ---------------------------------------------------------------------------------
-
-
 def _learned(**changes: Any) -> Learned:
     base = Learned(
         fitted_at=datetime(2026, 10, 20, 3, 0, tzinfo=UTC),
@@ -1865,7 +1851,6 @@ def test_learning_view_reports_start_and_learned_numbers() -> None:
         "now": round(learned.weights["topic.approvals"], 3),
         "support": learned.support["topic.approvals"],
     }
-    # reach list to alert, costs badge to alert.
     assert [r["level"] for r in view["reach"]] == ["list", "badge", "nudge", "alert"]
     assert view["reach"][0] == {
         "level": "list",
@@ -1891,7 +1876,6 @@ def test_learning_view_reports_start_and_learned_numbers() -> None:
         "mean_p": None,
         "rate": None,
     }
-    # questions in the given order, each with its playbook label.
     assert [q["name"] for q in view["questions"]] == ["goal_link", "owner_only"]
     assert view["questions"][0] == {
         "name": "goal_link",
@@ -2174,8 +2158,6 @@ def test_launcher_view_reports_the_given_review() -> None:
     assert _launcher(review=(True, 4))["review"] == {"due": True, "count": 4}
 
 
-# ---- a question proposal (GET proposals/{id}) -------------------------------------------------
-
 NEWS = playbook.questions()["news"]
 TRIED = TrialStats(
     "news",
@@ -2269,8 +2251,6 @@ def test_question_proposal_view_rounds_each_rate_and_keeps_a_missing_one() -> No
     }
 
 
-# ---- a change proposal act (POST changes/{id}) -------------------------------------------------
-
 CHANGE_ID = "bc21adb7-872b-5924-b52a-16a0476ff6a3"
 CHANGE_REVISION = "1f44767c51ab81c0e6531908fa99c5d713dbba08c2670dfaa6b84782902e60eb"
 CHANGE_DRAFT = (
@@ -2352,9 +2332,6 @@ def test_change_act_views_draft_is_cut_to_its_bound_keeping_newline_and_tab() ->
     view = wire.change_act_view(_change_item(), long_draft)
     assert _utf16_length(view["draft"]) == wire.MAX_DRAFT_TEXT and view["draft"].endswith("…")
     assert chr(0x0A) + chr(0x09) in view["draft"]
-
-
-# ---- every string fits the client's parser -----------------------------------------------------
 
 
 def _client_bounds() -> dict[str, int]:
@@ -2641,8 +2618,6 @@ def test_every_view_builder_output_fits_the_client_parser() -> None:
     assert _utf16_length(draft_text) == wire.MAX_DRAFT_TEXT and draft_text.endswith("…")
     assert chr(0x0A) + chr(0x09) in draft_text and chr(0x01) not in draft_text
 
-
-# ---- parsers ----------------------------------------------------------------------------------
 
 _DROP = object()
 

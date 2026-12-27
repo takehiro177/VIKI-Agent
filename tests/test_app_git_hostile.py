@@ -107,9 +107,6 @@ def _objects(root: Path) -> int:
     return sum(1 for path in (root / ".git" / "objects").rglob("*") if path.is_file())
 
 
-# --- the vault chip ---------------------------------------------------------------------------
-
-
 @needs_git
 def test_the_vault_chip_runs_no_fsmonitor_hook(tmp_path: Path) -> None:
     vault = _repo(tmp_path / "vault")
@@ -212,9 +209,6 @@ def test_the_vault_chip_stays_out_of_a_submodule_and_its_own_filters(tmp_path: P
     assert marker.exists()
 
 
-# --- the chip and a note's history ------------------------------------------------------------
-
-
 @needs_git
 def test_neither_the_chip_nor_a_note_history_starts_a_signature_program(tmp_path: Path) -> None:
     vault = _repo(tmp_path / "vault", commits=2)
@@ -299,7 +293,6 @@ def test_a_folder_without_a_git_entry_is_no_repository_to_the_app(tmp_path: Path
     assert marker.exists()
 
 
-# --- metadata that names another host ---------------------------------------------------------
 # Git opens such a path itself, and Windows then offers the account's credentials to that host.
 
 

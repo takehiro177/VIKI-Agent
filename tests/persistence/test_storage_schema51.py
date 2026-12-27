@@ -77,7 +77,7 @@ def test_v50_store_upgrades_with_backup(tmp_path: Path, monkeypatch: pytest.Monk
         assert _every_row(saved) == before
     (backup,) = tmp_path.glob("app.sqlite3.v50-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        store._validate(saved, (50,))  # the store's own check, at the version it names
+        store._validate(saved, (50,))
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert saved.execute("PRAGMA user_version").fetchone() == (50,)
         assert _every_row(saved) == before

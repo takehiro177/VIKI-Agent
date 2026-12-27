@@ -407,7 +407,6 @@ class ProfileLaunchService:
         try:
             return self._prepare(*args, launch_origin=launch_origin)
         except _SettingsMoved:
-            # ponytail: one re-run; settings rewritten faster than a prepare still answer conflict.
             return self._prepare(*args, launch_origin=launch_origin)
 
     def _prepare(
@@ -1562,7 +1561,6 @@ class ProfileLaunchService:
         if pinned is None:
             return
         try:
-            # The server names in the generated --mcp-config file this process was given.
             names = set(json.loads(config_bytes(pinned))["mcpServers"])
         except McpConfigError:
             raise ProfileError("mcp_config_unconfirmed") from None

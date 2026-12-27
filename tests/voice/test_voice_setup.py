@@ -324,7 +324,7 @@ def test_check_states(
     pins: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _act_as(monkeypatch, "win32", "AMD64")
-    assert _run("--check") == 1  # nothing installed
+    assert _run("--check") == 1
     assert "no model installed" in capsys.readouterr().out
     assert _run("--model", "small-q8_0", "--backend", "cuda", net=Net(_archive_bytes())) == 0
     capsys.readouterr()

@@ -193,7 +193,6 @@ async function mount(
     sessions?: SessionRow[];
     shell?: ReturnType<typeof fakeShellApi>;
     decisions?: DecisionsApi;
-    /** Gives the window its Decision page, the way to Approvals. */
     decisionPage?: boolean;
   } = {},
 ) {
@@ -369,7 +368,6 @@ test("Approve on a skill row in Approvals, after the 5 s undo, calls act approve
   expect(box().value).toContain(SKILL_BLOCK.trim());
   vi.useRealTimers();
   await screen.findByRole("button", { name: "Agent: Claude Code" });
-  // The Decision page that Approvals was opened from gave way to the draft.
   await closeApprovals();
   expect(document.activeElement).toBe(box());
   expect(durable.submissions).toEqual([]);

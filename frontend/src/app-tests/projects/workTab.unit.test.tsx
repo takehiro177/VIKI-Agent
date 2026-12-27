@@ -63,7 +63,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  // Hand the visibility getters back to the prototype's own.
   Reflect.deleteProperty(document, "visibilityState");
   Reflect.deleteProperty(document, "hidden");
   window.sessionStorage.clear();
@@ -201,7 +200,6 @@ function shellApi(policy: PolicyKind = "ordinary", shared = false) {
   });
 }
 
-/** A review answer: two changed files, one uncommitted, and two commits ahead of the base. */
 function reviewJson(): ReviewJson {
   return {
     workspace_id: CODE_ID,
@@ -432,7 +430,6 @@ async function reply(socket: { receive: (m: unknown) => void }, sessionId: strin
   await settled();
 }
 
-/** A viewport of `width` px, able to announce a resize the way a window does. */
 function stubViewport(width: number) {
   let current = width;
   const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();

@@ -80,7 +80,7 @@ def test_report_answers_false_for_nothing_notable_then_true_for_a_focus_change()
     rig = make_tracker(FakeClock())
     assert rig.report("w1", presence()) is False
     assert rig.report("w1", presence(focused=True)) is True
-    assert rig.report("w1", presence(focused=True)) is False  # repeats: no change
+    assert rig.report("w1", presence(focused=True)) is False
 
 
 def test_a_note_change_alone_is_a_change() -> None:
@@ -97,7 +97,7 @@ def test_a_launcher_open_change_alone_is_a_change() -> None:
 
 def test_focused_any_window_and_chat_note_come_from_the_focused_one() -> None:
     rig = make_tracker(FakeClock())
-    rig.report("w1", presence(chat_id="chat-1"))  # unfocused
+    rig.report("w1", presence(chat_id="chat-1"))
     rig.report("w2", presence(focused=True, note_ref=("ws-1", "notes/a.md")))
     current = rig.current()
     assert current.focused is True
@@ -138,9 +138,9 @@ def test_a_silent_windows_typing_stops_counting_after_typing_window_hold_s() -> 
 def test_typing_that_stays_on_is_not_a_change() -> None:
     clock = FakeClock()
     rig = make_tracker(clock)
-    assert rig.report("w1", presence(typing=True)) is True  # starts
+    assert rig.report("w1", presence(typing=True)) is True
     clock.advance(1.0)
-    assert rig.report("w1", presence(typing=True)) is False  # still within the hold
+    assert rig.report("w1", presence(typing=True)) is False
 
 
 def test_a_false_report_ends_typing_at_once() -> None:
@@ -148,7 +148,7 @@ def test_a_false_report_ends_typing_at_once() -> None:
     rig = make_tracker(clock)
     rig.report("w1", presence(typing=True))
     assert rig.current().typing is True
-    assert rig.report("w1", presence(typing=False)) is True  # ends at once: a change
+    assert rig.report("w1", presence(typing=False)) is True
     assert rig.current().typing is False
 
 
@@ -268,7 +268,7 @@ def test_opened_since_relogs_the_same_chat_after_losing_focus() -> None:
     rig.report("w1", presence(focused=True, chat_id="chat-a"))
     token, _ = rig.opened_since(0)
 
-    rig.report("w1", presence(focused=False, chat_id="chat-a"))  # focus lost
+    rig.report("w1", presence(focused=False, chat_id="chat-a"))
     token, opened = rig.opened_since(token)
     assert opened == []  # losing focus is never logged as an open
 
@@ -297,7 +297,7 @@ def test_seen_at_is_the_last_focused_report_of_the_chat_on_the_injected_clock() 
     clock = FakeClock()
     rig = make_tracker(clock)
     assert rig.seen_at("chat-a") is None
-    assert rig.report("w1", presence(focused=True, chat_id="chat-a")) is True  # answer unchanged
+    assert rig.report("w1", presence(focused=True, chat_id="chat-a")) is True
     assert rig.seen_at("chat-a") == clock.monotonic()
     clock.advance(5.0)
     rig.report("w1", presence(focused=True, chat_id="chat-a"))

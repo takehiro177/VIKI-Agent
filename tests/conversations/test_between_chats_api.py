@@ -105,7 +105,7 @@ async def test_refusals() -> None:
         bad_input = await client.get(PATH + "?q=1", headers=AUTH)
         assert (bad_input.status_code, bad_input.json()["error"]["code"]) == (400, "invalid_input")
         assert bad_input.headers["cache-control"] == "no-store"
-        for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):  # no Origin, or the app's own
+        for headers in (AUTH, {**AUTH, "Origin": ORIGIN}):
             answer = await client.get(PATH, headers=headers)
             assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
 

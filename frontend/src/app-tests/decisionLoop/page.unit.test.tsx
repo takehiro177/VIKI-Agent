@@ -75,13 +75,11 @@ const destinations = () =>
 const pageHeading = () => screen.queryByRole("heading", { level: 1, name: "Decision" });
 const click = async (element: Element) => act(async () => void fireEvent.click(element));
 
-/** Opens the page on its settings, the second tab. */
 async function openDecision(): Promise<void> {
   await click(sidebar().getByRole("button", { name: "Decision" }));
   await click(screen.getByRole("tab", { name: "How VIKI decides" }));
   await settled();
 }
-/** Expands the page's row named `name` and answers its section. */
 async function expandRow(name: string): Promise<HTMLElement> {
   const row = screen.getByRole("region", { name });
   await click(within(row).getByRole("button", { name }));
@@ -144,7 +142,6 @@ const permission = (sessionId: string) =>
     native_request: { runtime_id: GENERATION, request_id: "req-1", turn_id: REQUEST },
   }) as Envelope;
 
-/** The Decision page's lines, from the top. */
 const listed = () =>
   [...document.querySelectorAll(".dqueue-entry-line")].map((line) => line.textContent);
 

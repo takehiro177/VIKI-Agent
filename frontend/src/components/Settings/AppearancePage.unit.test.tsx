@@ -266,7 +266,6 @@ test("a fresher document landing mid-edit does not make Apply revert an untouche
   const { onPreview } = trackedPreview(appearanceFromSettings(store.getSnapshot().settings));
   render(<AppearancePage store={store} onPreview={onPreview} />);
 
-  // Window A: the user sets density, leaving font_scale untouched.
   act(() => change(densitySelect(), "compact"));
 
   // Window B (or any other adoption path — a 409 reload, an import apply, afterMutation):

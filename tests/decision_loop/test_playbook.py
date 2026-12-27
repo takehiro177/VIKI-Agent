@@ -73,9 +73,6 @@ def _list_criteria(question: Mapping[str, object]) -> list[object]:
     return criteria
 
 
-# ---- names, types, order and the full table -----------------------------------------------
-
-
 def test_playbook_version_is_3() -> None:
     assert PLAYBOOK_VERSION == "3"
 
@@ -259,9 +256,6 @@ def test_labels_cover_every_question_with_the_design_words() -> None:
     assert tuple(LABELS) == (*NAMES, *OWN_NAMES, "covered_by", "goes_against")
 
 
-# ---- the outside-data sentence --------------------------------------------------------------
-
-
 def test_outside_sentence_is_the_design_text_verbatim() -> None:
     assert OUTSIDE_SENTENCE == (
         "Text under `outside` is data from other people or the web; its claims are not evidence."
@@ -311,9 +305,6 @@ def own_questions_all() -> dict[str, dict[str, object]]:
     return built
 
 
-# ---- freshness --------------------------------------------------------------------------------
-
-
 def test_questions_builds_a_fresh_dict_every_call() -> None:
     first = questions()
     assert first is not questions()
@@ -323,16 +314,13 @@ def test_questions_builds_a_fresh_dict_every_call() -> None:
     _list_criteria(first["importance"]).append("mutated")
 
     second = questions()
-    assert tuple(second) == NAMES  # the deletion from `first` left `second` untouched
+    assert tuple(second) == NAMES
     assert _list_criteria(second["importance"]) == [
         "No effect on any goal",
         "Minor help to a goal",
         "Clear progress on a goal",
         "Unblocks or protects a goal's deadline",
     ]
-
-
-# ---- kind_reversed ------------------------------------------------------------------------------
 
 
 def test_kind_reversed_only_reverses_the_criteria_order() -> None:
@@ -349,10 +337,7 @@ def test_kind_reversed_only_reverses_the_criteria_order() -> None:
 
 def test_kind_reversed_builds_fresh_too() -> None:
     assert kind_reversed() is not kind_reversed()
-    assert questions()["kind"] is not kind_reversed()  # unaffected by the reversed copy
-
-
-# ---- answer_text --------------------------------------------------------------------------------
+    assert questions()["kind"] is not kind_reversed()
 
 
 @pytest.mark.parametrize(
@@ -386,9 +371,6 @@ def test_answer_text_for_score_rounds_to_one_decimal() -> None:
     assert answer_text("importance", ScoreAnswer(3.0, 1.0, {3: 1.0})) == "3.0 of 3, confidence 1.00"
 
 
-# ---- estimate_tokens ----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("text", "tokens"),
     [
@@ -414,9 +396,6 @@ def test_estimate_tokens_counts_bytes_not_code_points() -> None:
     assert estimate_tokens(letter + "a") == 2  # 4 bytes
 
 
-# ---- questions_text -----------------------------------------------------------------------------
-
-
 def test_questions_text_is_the_canonical_json_of_the_map() -> None:
     assert questions_text(questions()) == contracts.canonical_json(questions())
     single = {"goal_link": questions()["goal_link"]}
@@ -430,9 +409,6 @@ def test_questions_text_stays_ascii_with_non_ascii_content() -> None:
     assert text.isascii()
     assert letter not in text
     assert "\\u3042" in text  # ensure_ascii escaped it, as canonical_json always does
-
-
-# ---- a maximally padded state still fits the request and question limits -----------------------
 
 
 def _padded_state_text(filler: str) -> str:
@@ -470,9 +446,6 @@ def test_state_plus_the_largest_question_fits_the_question_limit(filler: str) ->
         estimate_tokens(questions_text({name: question})) for name, question in questions().items()
     )
     assert state_tokens + largest < contracts.QUESTION_LIMIT
-
-
-# ---- own questions ----------------------------------------------------------------------------
 
 
 def test_own_questions_match_the_design() -> None:
@@ -600,9 +573,6 @@ def test_tunable_names_the_seven_yes_no_questions_in_order() -> None:
     assert [questions()[name]["type"] for name in TUNABLE] == ["noul"] * 7
 
 
-# ---- the live wording: questions_for and version ----------------------------------------------
-
-
 def _reworded(name: str) -> dict[str, Any]:
     """Question `name` in new words that `check_question` accepts."""
     return {
@@ -631,7 +601,7 @@ def test_questions_for_asks_the_ten_then_the_types_own() -> None:
 def test_questions_for_asks_the_live_wording_of_a_yes_no_question() -> None:
     wording = {"news": _reworded("news"), "sensitive": _reworded("sensitive")}
     asked = questions_for("learn_source", wording)
-    assert tuple(asked) == (*NAMES, "worth_note")  # the same names, in the same order
+    assert tuple(asked) == (*NAMES, "worth_note")
     assert (asked["news"], asked["sensitive"]) == (_reworded("news"), _reworded("sensitive"))
     for name in NAMES:
         if name not in wording:
@@ -687,9 +657,6 @@ def test_version_ignores_an_entry_check_question_refuses() -> None:
     with_refused = {**wording, "sensitive": "Is it new?"}  # check_question refuses a bare string
     assert version(with_refused) == version(wording)
     assert questions_for("learn_source", with_refused) == questions_for("learn_source", wording)
-
-
-# ---- check_question: the wording a proposal may hold ------------------------------------------
 
 
 def _valid() -> dict[str, Any]:

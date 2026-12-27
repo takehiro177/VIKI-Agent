@@ -135,11 +135,9 @@ test("a pinned profile identity names the header, reply and composer; the deskto
   act(() => socket.receive(started("profile-session", 1)));
   await waitFor(() => expect(inspect).toHaveBeenCalledWith("profile-session", expect.anything()));
 
-  // The header: profile name, r1 and the Profile chip.
   await waitFor(() => expect(container.textContent).toContain("Planner"));
   const chipTexts = () =>
     Array.from(container.querySelectorAll(".chip")).map((el) => el.textContent);
-  // The header draws the pair.
   expect(chipTexts().filter((t) => t === "Planner · r1")).toHaveLength(1);
   expect(chipTexts().filter((t) => t === "Profile")).toHaveLength(1);
   expect(wordmark(container)).toBeNull();
@@ -150,15 +148,13 @@ test("a pinned profile identity names the header, reply and composer; the deskto
   expect(modeChip.disabled).toBe(true);
   expect(modeChip.getAttribute("title")).toBe("Set by the bound profile");
 
-  // A reply names the profile too, with its own r1/Profile chips.
   act(() => socket.receive(userMessage("profile-session", 2)));
   act(() => socket.receive(textDelta("profile-session", 3)));
   expect(container.querySelector(".reply-name")?.textContent).toBe("Planner");
-  expect(chipTexts().filter((t) => t === "Planner · r1")).toHaveLength(1); // the header
-  expect(chipTexts().filter((t) => t === "r1")).toHaveLength(1); // the reply
-  expect(chipTexts().filter((t) => t === "Profile")).toHaveLength(2); // header and reply
+  expect(chipTexts().filter((t) => t === "Planner · r1")).toHaveLength(1);
+  expect(chipTexts().filter((t) => t === "r1")).toHaveLength(1);
+  expect(chipTexts().filter((t) => t === "Profile")).toHaveLength(2);
 
-  // The composer placeholder names the profile.
   const textarea = container.querySelector("textarea");
   expect(textarea?.getAttribute("placeholder")).toContain("Planner");
 

@@ -214,8 +214,6 @@ test("End focus clears decision.focus_until, paused or not", async () => {
   await waitFor(() => expect(patch).toHaveBeenCalledWith({ "decision.focus_until": "" }));
 });
 
-// --- focus hand-off: rerender with the page the write produced, then read document.activeElement
-
 test("Turn on hands focus to the switch once the page shows it", async () => {
   const onRefresh = vi.fn();
   const off = pageWith({ ...ON, enabled: false });
@@ -289,8 +287,6 @@ test("a failed write hands focus to nothing", async () => {
   );
   expect(document.activeElement).not.toBe(button("Resume"));
 });
-
-// --- not writable and errors
 
 test("on, not writable: the switch is aria-disabled, every button is disabled, nothing is written", () => {
   const patch = vi.fn().mockResolvedValue(undefined);

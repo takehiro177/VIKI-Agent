@@ -131,7 +131,7 @@ def test_saved_checks_need_the_grant_and_an_ordinary_vault() -> None:
         (item,) = _detected(obs, **{"decision.grant.check": grant})
         assert item.work_allowed == ("run",), grant
     assert _detected(obs, **{"decision.grant.check": "off"}) == []
-    assert _detected(replace(obs, checks=None)) == []  # the cycle did not read the folders
+    assert _detected(replace(obs, checks=None)) == []
     # `detect` keeps the item under every policy; the cut takes only what the policy forbids.
     assert _detected(replace(obs, policy="protected"))[0].work_allowed == ()
     assert _detected(replace(obs, policy="existing_readonly"))[0].work_allowed == ()

@@ -104,9 +104,6 @@ def _done(client: TestClient, worktree_id: str, fields: dict[str, Any] | None = 
     return post(client, f"{WORKTREES}/{worktree_id}/done", {} if fields is None else fields)
 
 
-# --- New worktree -------------------------------------------------------------------------
-
-
 @needs_git
 def test_new_worktree_is_made_in_the_work_home_as_the_windows_own(tmp_path: Path) -> None:
     home = _home(tmp_path)
@@ -156,7 +153,7 @@ def test_a_branch_only_body_is_invalid_once_the_work_home_is_wired(tmp_path: Pat
     _refused(response, 400, "invalid_body")
     assert places.asked == []
     _untouched(home)
-    assert not home.rig.area.exists()  # no tree in the private area either
+    assert not home.rig.area.exists()
 
 
 @needs_git
@@ -312,9 +309,6 @@ async def test_create_named_refuses_an_origin_and_owner_that_do_not_match(
             owner_session=owner,
         )
     _untouched(home)
-
-
-# --- done ---------------------------------------------------------------------------------
 
 
 @needs_git

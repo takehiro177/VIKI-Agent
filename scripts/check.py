@@ -148,7 +148,7 @@ FE_SCRIPTS = [  # frontend/package.json; check:docs fails on a stale generated m
     "build",
     "e2e",
 ]
-DESKTOP_SCRIPTS = ["lint", "test"]  # npm scripts in desktop/package.json
+DESKTOP_SCRIPTS = ["lint", "test"]
 # Skip messages (searched, any letter case) of tests that skip because of this computer, each with
 # the reason printed in the `[NOT RUN]` line. Taken from the messages the tests give.
 # A message that names a platform is a fixed skip (it skips on every machine of that platform), not
@@ -177,14 +177,14 @@ TOTAL_LIMIT_S = 90 * 60
 DISK_START_MIN = 15 * 1024**3  # free bytes on pytest's temp drive under which pytest does not start
 DISK_KILL_MIN = 3 * 1024**3  # free bytes under which a running pytest is killed
 DISK_POLL_S = 10.0
-POLL_S = 1.0  # how often a waiting stage looks at its limits
+POLL_S = 1.0
 PUMP_JOIN_S = 5.0  # how long a finished stage waits for its output; a stray grandchild can hold it
 PYTEST_LASTFAILED = REPO / ".pytest_cache" / "v" / "cache" / "lastfailed"
 UNHANDLED_ERRORS = re.compile(r"Vitest caught (\d+) unhandled errors? during the test run")
 DEAD_WORKER = re.compile(
     r"Worker exited unexpectedly .* while running test file (\S.*?)\s*$", re.MULTILINE
 )
-_rerun = True  # main turns it off with --no-rerun
+_rerun = True
 _running: set[subprocess.Popen[bytes]] = set()
 _log_numbers = itertools.count(1)
 _console = Lock()
@@ -208,7 +208,7 @@ def _echo(text: str) -> None:
     with _console:
         try:
             sys.stdout.write(text)
-        except UnicodeEncodeError:  # a console codec that cannot show a stage's character
+        except UnicodeEncodeError:
             encoding = sys.stdout.encoding or "ascii"
             sys.stdout.write(text.encode(encoding, "replace").decode(encoding))
         sys.stdout.flush()
@@ -218,7 +218,7 @@ def _reset_check_dir() -> None:
     global _log_numbers
     CHECK_DIR.mkdir(exist_ok=True)
     for entry in CHECK_DIR.iterdir():
-        if entry.is_file() or entry.is_symlink():  # files and links only; a folder is left alone
+        if entry.is_file() or entry.is_symlink():
             with contextlib.suppress(OSError):  # another check of this repo may hold the log open
                 entry.unlink()
     _log_numbers = itertools.count(1)

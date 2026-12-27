@@ -252,7 +252,7 @@ def test_config_bytes_escapes_non_ascii_args_and_drops_the_note() -> None:
     result = config_bytes(doc(stdio(args=["café"], note="drop this note text")))
 
     assert result == b'{"mcpServers":{"viki_echo":{"args":["caf\\u00e9"],"command":"uvx"}}}'
-    result.decode("ascii")  # pure ASCII bytes
+    result.decode("ascii")
     assert b"note" not in result
     assert b"drop this" not in result
 
@@ -262,7 +262,7 @@ def test_an_invalid_value_raises_before_rendering(
     render: Callable[[object], tuple[bytes, ...] | bytes],
 ) -> None:
     with pytest.raises(McpConfigError):
-        render(doc())  # zero servers
+        render(doc())
 
 
 DATA = b'{"mcpServers":{"viki_echo":{"args":["tool-name"],"command":"uvx"}}}'

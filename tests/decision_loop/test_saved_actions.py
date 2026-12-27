@@ -45,7 +45,6 @@ STEP_SETS = [
 ]
 FULL = Shape("chat", "failed", ("open", "draft", "plan"), "status")
 OPEN_CHAT = ActionSpec("open_chat", "Open chat", False, session_id=CHAT)
-# What the idea card's `open` button says for each line kind's own open action.
 OPEN_LABELS = {
     "chat": templates.ACTION_LABELS["open_chat"],
     "terminal": templates.ACTION_LABELS["open_code"],
@@ -141,9 +140,6 @@ def use(*records: ActionRecord, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(action_registry, "REGISTRY", registry)
 
 
-# ---- constants
-
-
 def test_the_constants_are_the_planned_numbers() -> None:
     assert saved_actions.SHADOW_DAYS == 7
     assert saved_actions.SAVE_ACCEPTS == 3
@@ -156,9 +152,6 @@ def test_the_constants_are_the_planned_numbers() -> None:
 
 def test_the_level_cap_is_one_a_saved_record_may_have() -> None:
     assert saved_actions.LEVEL_CAP in ("list", "badge")
-
-
-# ---- shape_of
 
 
 def test_there_are_159_valid_shapes() -> None:
@@ -287,9 +280,6 @@ def test_two_hundred_and_fifty_seeded_hostile_evidences_never_raise_and_match_th
     assert 0 < kept < 250
 
 
-# ---- shape_hash
-
-
 def test_the_hash_is_64_lower_case_hex_and_stable() -> None:
     one = saved_actions.shape_hash(FULL)
     assert re.fullmatch(r"[0-9a-f]{64}", one)
@@ -324,9 +314,6 @@ def test_every_valid_shape_has_its_own_hash() -> None:
 )
 def test_each_of_the_four_fields_changes_the_hash(other: Shape) -> None:
     assert saved_actions.shape_hash(other) != saved_actions.shape_hash(FULL)
-
-
-# ---- the idea's shape
 
 
 def test_the_idea_names_are_public_and_unchanged() -> None:
@@ -450,9 +437,6 @@ def test_the_rest_of_an_idea_candidate_is_unchanged() -> None:
     assert found.work_allowed == () and found.evidence == () and found.related_chat is None
 
 
-# ---- the row
-
-
 def test_a_saved_row_has_exactly_the_tables_columns() -> None:
     assert [one.name for one in fields(SavedRow)] == [
         "name",
@@ -477,9 +461,6 @@ def test_a_saved_row_has_exactly_the_tables_columns() -> None:
 def test_a_saved_row_is_frozen() -> None:
     with pytest.raises(AttributeError):
         row_for().name = "act_my_x"  # type: ignore[misc]
-
-
-# ---- name_for
 
 
 def test_the_first_name_is_the_prefix_the_kind_and_the_flag() -> None:
@@ -538,9 +519,6 @@ def test_a_name_that_fits_only_without_its_suffix_gives_none_at_the_suffix() -> 
     assert len(base) == action_registry.MAX_NAME
     assert saved_actions.name_for(shape, ()) == base
     assert saved_actions.name_for(shape, {base}) is None
-
-
-# ---- record_of
 
 
 def test_a_shadow_row_makes_the_whole_record() -> None:
@@ -816,9 +794,6 @@ def test_two_hundred_seeded_random_rows_never_raise_and_any_record_is_one_the_re
             assert found.origin == "saved" and found.when is not None
             assert found.name == values["name"] and found.scope == values["scope"]
     assert made >= 1
-
-
-# ---- candidates
 
 
 def window_of(since: datetime) -> str:

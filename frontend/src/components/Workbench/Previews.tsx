@@ -21,7 +21,6 @@ import {
 import { rootRefusal } from "./rootRefusal";
 import "./Previews.css";
 
-/** How often the list is read again while a preview of it is live. */
 const LIST_POLL_MS = 1000;
 const PORT_MIN = 1024;
 const PORT_MAX = 65535;
@@ -271,7 +270,6 @@ function PreviewsPanel({
     load();
   }
 
-  /** The checkout a preview was started in, by its worktree id. */
   const checkoutOf = (id: string | null) => {
     if (id === null) return copy.thisFolder;
     const row = ready.find((worktree) => worktree.worktree_id === id);

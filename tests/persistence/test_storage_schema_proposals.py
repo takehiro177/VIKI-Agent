@@ -158,7 +158,7 @@ def test_v24_store_upgrades_with_backup(tmp_path: Path) -> None:
         }
     (backup,) = tmp_path.glob("app.sqlite3.v24-backup-*.sqlite3")
     with contextlib.closing(sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True)) as saved:
-        state.store._validate(saved, (24,))  # the store's own check, at the version it names
+        state.store._validate(saved, (24,))
         assert saved.execute("PRAGMA user_version").fetchone() == (24,)
         assert saved.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert _every_row(saved) == before

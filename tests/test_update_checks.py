@@ -83,12 +83,12 @@ def test_the_updates_check_key_defaults_on_and_applies_now(tmp_path: Path) -> No
 
 
 async def test_ask_update_check_writes_one_line_to_a_live_window_only(link: Link) -> None:
-    assert not link.host.ask_update_check(None, manual=False)  # no window yet
+    assert not link.host.ask_update_check(None, manual=False)
     await _open(link.host)
     await _open(link.host, URL.replace(UI, OTHER_UI))
     assert link.line() == OPEN_1
     link.line()
-    assert link.host.ask_update_check(None, manual=False)  # the newest window
+    assert link.host.ask_update_check(None, manual=False)
     assert link.line() == ASK_2_AUTO
     assert link.host.ask_update_check(UI, manual=True)
     assert link.line() == ASK_1_MANUAL
@@ -97,8 +97,8 @@ async def test_ask_update_check_writes_one_line_to_a_live_window_only(link: Link
     link.host._closed(2)
     assert not link.host.ask_update_check(OTHER_UI, manual=True)
     assert link.host.ask_update_check(None, manual=False)
-    assert link.line() == ASK_1_AUTO  # and none of the refused asks wrote a line before it
-    link.sent.close()  # the app reads no more
+    assert link.line() == ASK_1_AUTO
+    link.sent.close()
     assert not link.host.ask_update_check(UI, manual=True)
     assert not link.host.ask_update_check(None, manual=False)
 

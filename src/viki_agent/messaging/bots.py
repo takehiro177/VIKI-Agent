@@ -331,8 +331,6 @@ class BotService:
             pair = (row["profile_id"], row["workspace_id"])
             launch: dict[str, Any] = {}
             if (check := self._launch_check) is not None:
-                # ponytail: one launch check per active-vault Bot on every read (a few store
-                # reads each); share the catalog and settings reads if rosters grow.
                 launch["launch"] = (
                     self._launch(check, row["bot_id"]) if active_id == row["workspace_id"] else None
                 )

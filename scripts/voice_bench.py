@@ -52,8 +52,6 @@ CHAR_LANGUAGES = frozenset({"zh", "ja", "yue", "th"})
 SMI = ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
 MiB = 1024 * 1024
 
-# --- pure helpers -----------------------------------------------------------------------------
-
 
 def normalize(text: str, unit: str) -> list[str]:
     """NFKC, casefold, no Unicode punctuation; characters without whitespace, or words."""
@@ -170,8 +168,6 @@ def summarize(rows: Sequence[dict[str, Any]], *, latency: bool) -> dict[str, Any
         "capture_errors": sorted({r["capture_error"] for r in rows if r["capture_error"]}),
     }
 
-
-# --- Windows probes: worker memory, process table, TCP table --------------------------------------
 
 if sys.platform == "win32":
     import ctypes
@@ -327,9 +323,6 @@ else:
         return round(peak / (MiB if sys.platform == "darwin" else 1024), 1)
 
 
-# --- measurement helpers ----------------------------------------------------------------------
-
-
 class TcpWatch:
     """Polls the TCP table every 50 ms for a row owned by a spawned worker or its python child."""
 
@@ -418,12 +411,9 @@ def hash_seconds(data: Path, engine: voice_engine.VoiceEngine) -> float:
     return time.perf_counter() - started
 
 
-# --- captures ---------------------------------------------------------------------------------
-
-
 @dataclasses.dataclass
 class Capture:
-    sent: list[float] = dataclasses.field(default_factory=list)  # send time of each frame
+    sent: list[float] = dataclasses.field(default_factory=list)
     results: list[tuple[float, VoiceResult]] = dataclasses.field(default_factory=list)
     released: float = 0.0  # send time of `E`
     done: float | None = None
@@ -574,9 +564,6 @@ def read_wav(path: Path) -> bytes:
         return wav.readframes(wav.getnframes())
 
 
-# --- the two modes ----------------------------------------------------------------------------
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="voice_bench.py", description=__doc__)
     parser.add_argument("fixtures", nargs="?", type=Path, help="the fixtures folder")
@@ -597,7 +584,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 async def _smoke(engine: voice_engine.VoiceEngine) -> dict[str, Any]:
-    frames = [bytes(FRAME_BYTES)] * LEAD_FRAMES  # 1 s of zeros
+    frames = [bytes(FRAME_BYTES)] * LEAD_FRAMES
     capture = await run_capture(
         engine, "auto", frames, fast=True, wait_s=voice_engine.FINAL_TIMEOUT_S
     )

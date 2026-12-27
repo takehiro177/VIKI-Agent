@@ -173,9 +173,6 @@ def _snapshot(**overrides: Any) -> Learned:
     return Learned(**{**defaults, **overrides})
 
 
-# ---- settings ----------------------------------------------------------------------------------
-
-
 def test_the_fit_settings_follow_the_design() -> None:
     assert PRECISION == 4.0
     assert dict(BOUNDS) == {
@@ -183,9 +180,6 @@ def test_the_fit_settings_follow_the_design() -> None:
         **{name: (0.0, 2.0) for name in FEATURES},
         **{f"topic.{candidate}": (-1.5, 1.5) for candidate in CANDIDATES},
     }
-
-
-# ---- labelled ----------------------------------------------------------------------------------
 
 
 def test_labelled_keeps_model_rows_with_a_label_and_answers_that_decode() -> None:
@@ -208,9 +202,6 @@ def test_labelled_answers_the_newest_first_and_at_most_max_fit_rows() -> None:
     assert labelled(shuffled) == rows[:MAX_FIT_ROWS]
     tied = [_row(0, episode_id="a"), _row(0, episode_id="b")]
     assert labelled(tied) == tied[::-1]  # the same stamp: the larger episode id first
-
-
-# ---- relearn: the weights ----------------------------------------------------------------------
 
 
 def test_relearn_fits_only_with_enough_labels() -> None:
@@ -319,9 +310,6 @@ def test_relearn_is_deterministic_whatever_the_row_order() -> None:
     assert relearn(shuffled, now=NOW) == first
 
 
-# ---- relearn: T, C and support -----------------------------------------------------------------
-
-
 def test_relearn_without_rows_answers_the_start_values() -> None:
     learned = relearn([], now=NOW)
     assert learned == Learned(
@@ -389,9 +377,6 @@ def test_support_counts_the_rows_behind_each_number() -> None:
     assert learned.labels == 8
     topics = {candidate: learned.support[f"topic.{candidate}"] for candidate in CANDIDATES}
     assert topics == {**dict.fromkeys(CANDIDATES, 0), "inbox": 5, "routine": 3}
-
-
-# ---- encode and parse --------------------------------------------------------------------------
 
 
 def test_encode_writes_the_stored_form() -> None:
@@ -514,7 +499,7 @@ def _refusal_id(path: tuple[str, ...], value: object) -> str:
 def test_parse_refuses_anything_but_an_exact_bounded_snapshot(
     path: tuple[str, ...], value: object
 ) -> None:
-    assert parse(_changed(("labels",), 42)) == _snapshot()  # the copy itself reads back
+    assert parse(_changed(("labels",), 42)) == _snapshot()
     assert parse(_changed(path, value)) is None
 
 
@@ -536,9 +521,6 @@ def test_parse_reads_a_snapshot_an_earlier_version_wrote(lift: object) -> None:
     assert parse(_changed(("support", "labels.ja"), lift)) == _snapshot()
     assert parse({**older, "labels": -1}) is None
     assert parse({**older, "extra": lift}) is None
-
-
-# ---- inputs ------------------------------------------------------------------------------------
 
 
 def test_inputs_hand_the_arbiter_learned_numbers_or_the_start_values() -> None:

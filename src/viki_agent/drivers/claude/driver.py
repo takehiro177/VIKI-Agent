@@ -803,7 +803,7 @@ def card_text(tool: str, tool_input: dict[str, Any], vault: str) -> tuple[str, s
                 raise _CardTooLong
         row = tool_row(tool, tool_input, vault, limit=CARD_REST_LIMIT)
         if row.rest != tool_row(tool, tool_input, vault, limit=CARD_TEXT_LIMIT + 1).rest:
-            raise _CardTooLong  # the row had to be cut
+            raise _CardTooLong
         shown = ROW_KEYS[tool] if tool_input.get("path") else ROW_KEYS[tool][:1]
         lines = [row.rest, _others(tool_input, shown, CARD_TEXT_LIMIT)]
     else:  # MCP and any tool this module has no grammar for
@@ -831,7 +831,7 @@ class ClaudeDriver:
         self._model = model
         self._config = config
         self._emit = emit
-        self._cwd = launch.cwd or config.vault  # the session's root, else the vault
+        self._cwd = launch.cwd or config.vault
         self._frames: asyncio.Queue[tuple[dict[str, Any] | None, int]] = asyncio.Queue(
             maxsize=FRAME_QUEUE_ITEMS + 2
         )
@@ -935,7 +935,7 @@ class ClaudeDriver:
         self._in_turn = asyncio.Event()
         self._stop_wanted = False
         self._stop_task: asyncio.Task[None] | None = None  # an armed stop, kept off the GC
-        self._killed = False  # the stop had to kill the tree
+        self._killed = False
         # Set by _watch on an assistant frame whose top-level `error` is AUTH_FAILED; _finish_turn
         # reads it once per turn and always clears it, so a success or cancelled turn shows no card.
         self._auth_failed = False

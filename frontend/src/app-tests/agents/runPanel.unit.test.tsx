@@ -70,7 +70,6 @@ function userMessage(sessionId: string, seq: number): Envelope {
   });
 }
 
-/** A "researcher" run, block a1, starting in the session's current turn. */
 function researcherStarted(sessionId: string, seq: number): Envelope {
   return frame(sessionId, seq, "subagent.started", {
     block_id: "a1",
@@ -319,7 +318,6 @@ test("a finished run marked reviewed stays Done after leaving the chat view and 
   expect(runs()?.textContent).not.toContain("Ready for review");
   expect(doneSummary()).toBe("Done 1");
 
-  // Another view unmounts the whole right rail, the run list with it.
   fireEvent.click(
     within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole(
       "button",

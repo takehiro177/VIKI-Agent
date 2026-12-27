@@ -50,9 +50,6 @@ _REQUIRED_RESOURCES = (
 )
 
 
-# --- helpers reused by scripts/compiled_smoke_app.py --------------------------------------
-
-
 def _chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
@@ -230,9 +227,6 @@ def pe_subsystem(exe: str | os.PathLike[str]) -> int:
             raise ValueError(f"optional header too small: {path}")
         (subsystem,) = struct.unpack_from("<H", optional, 68)
         return subsystem
-
-
-# --- the checks ----------------------------------------------------------------------------
 
 
 def _compiled_env(probe_env: Mapping[str, str]) -> dict[str, str]:

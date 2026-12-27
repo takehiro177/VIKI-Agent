@@ -12,8 +12,6 @@ export const PROTOCOL_VERSION = 2;
 
 export type AgentProvider = "claude" | "codex";
 
-// --- nested shapes ------------------------------------------------------------------------------
-
 export interface Command {
   name: string;
   description: string;
@@ -221,8 +219,6 @@ export type ErrorCode =
   | "frame_error"
   | "bad_request"
   | "internal";
-
-// --- event data (one interface per event type) --------------------------------------------------
 
 export interface CodeCopy {
   path: string;
@@ -618,8 +614,6 @@ export type ServerMessage =
   | SessionSynced
   | HistoryPage
   | ControlReceipt;
-
-// --- client to server ---------------------------------------------------------------------------
 
 export type ClientMessage =
   | { type: "auth"; token: string; v: 2 }

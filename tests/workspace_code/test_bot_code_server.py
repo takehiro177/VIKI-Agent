@@ -349,9 +349,6 @@ def assert_code_only_logs(caplog: pytest.LogCaptureFixture, *secrets: str) -> No
             assert not any(secret in record.getMessage() for secret in secrets), record
 
 
-# --- no grant route ---------------------------------------------------------------------------
-
-
 async def test_the_grant_route_is_an_unknown_action_and_the_list_names_the_projects(
     stack: Stack,
 ) -> None:
@@ -369,9 +366,6 @@ async def test_the_grant_route_is_an_unknown_action_and_the_list_names_the_proje
     assert listed["bots"][0]["state_revision"] == bot["state_revision"]
 
 
-# --- copies at a spawn -----------------------------------------------------------------------
-
-
 async def test_main_chat_and_task_thread_each_run_in_their_own_hooks_off_copy_named_in_the_lists(
     stack: Stack, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -379,7 +373,7 @@ async def test_main_chat_and_task_thread_each_run_in_their_own_hooks_off_copy_na
     bot = await stack.bot()
     main = (await stack.chat(bot))["session_id"]
     injected = await stack.task(bot, launch_origin="routine")
-    assert injected.status_code == 400  # a body never names the origin
+    assert injected.status_code == 400
     prepared = await stack.task(bot)
     assert prepared.status_code == 200, prepared.text
     task = prepared.json()["session_id"]
@@ -539,9 +533,6 @@ async def test_a_routine_of_a_bot_gets_no_copy_before_or_after_prune(
     assert await asyncio.to_thread(stack.bindings) == {} and ready == []
 
 
-# --- release after commit --------------------------------------------------------------------
-
-
 async def test_a_deleted_bots_running_copy_is_kept_until_its_close_completes(
     stack: Stack, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -697,7 +688,7 @@ async def test_a_label_delete_notifies_only_after_its_transaction_committed(
     async with httpx.AsyncClient(transport=transport, base_url=BASE) as client:
         url = f"/api/v2/session-metadata/{session_id}"
         stale = await client.request("DELETE", url, headers=WRITE, json={"expected_revision": 9})
-        assert stale.status_code == 409 and seen == []  # rolled back: nothing to settle
+        assert stale.status_code == 409 and seen == []
         done = await client.request("DELETE", url, headers=WRITE, json={"expected_revision": 1})
     assert done.status_code == 204 and seen == [True]
 

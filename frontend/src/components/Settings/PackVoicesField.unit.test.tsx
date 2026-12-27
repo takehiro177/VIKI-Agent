@@ -137,8 +137,6 @@ async function renderField(props: RenderProps = {}): Promise<ReturnType<typeof v
   return onChange;
 }
 
-// ---- Structure: engine gate, rows, optgroups, defaults -----------------------------------------
-
 test("engine other than pack shows only the one-line description", async () => {
   await renderField({ engine: "system" });
   expect(
@@ -177,8 +175,6 @@ test("marks today's default option and selects it with no stored pick", async ()
   expect(labels).toContain("Heart — female, American");
 });
 
-// ---- Picking a voice ----------------------------------------------------------------------------
-
 test("picking a non-default voice stores it", async () => {
   const onChange = await renderField({});
   fireEvent.change(screen.getByLabelText("English"), { target: { value: "af_heart" } });
@@ -200,8 +196,6 @@ test("read-only keeps the select focusable, names the notice and drops a change"
   expect(onChange).not.toHaveBeenCalled();
 });
 
-// ---- Hints (c) and (d) --------------------------------------------------------------------------
-
 test("hint (c): once Kokoro is installed, the languages it doesn't speak say so in one line", async () => {
   await renderField({ services: fakeServices(status({ state: "ready", kokoro: true })) });
   expect(
@@ -214,7 +208,7 @@ test("hint (d): a natural pick with an installed system voice gets no fallback n
   await renderField({ controller: fakeVoiceController([voice("Fake David", "en-US")]) });
   const english = screen.getByLabelText("English");
   const previewSlot = english.nextElementSibling; // the Preview placeholder <span> (no api)
-  expect(previewSlot?.nextElementSibling?.tagName).toBe("LABEL"); // straight to the next row
+  expect(previewSlot?.nextElementSibling?.tagName).toBe("LABEL");
 });
 
 test("hint (d): a natural pick with no system voice installed says so", async () => {
@@ -255,8 +249,6 @@ test("a system-picked row is excluded from the Kokoro summary and keeps its own 
   ).toBeTruthy();
 });
 
-// ---- Preview: when it shows at all --------------------------------------------------------------
-
 test("no api renders no Preview button anywhere", async () => {
   await renderField({});
   expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
@@ -270,8 +262,6 @@ test("a system-voice row has no Preview button even with an api", async () => {
   const english = screen.getByLabelText("English");
   expect(english.nextElementSibling?.tagName).toBe("SPAN");
 });
-
-// ---- Preview: the flow itself -------------------------------------------------------------------
 
 test("Preview speaks the fixed sample once and plays it", async () => {
   const controller = realController();

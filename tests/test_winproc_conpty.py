@@ -95,7 +95,7 @@ def test_the_terminal_shell_answers_input_and_is_foreground_only_while_alone(
         program = winproc._powershell_command([sys.executable, "-c", "input()"])
         pty.write(f"{program}\r".encode())
         _settles(lambda: not pty.foreground_is_shell())  # the program runs in the Job too
-        pty.write(b"\r")  # its line of input
+        pty.write(b"\r")
         _settles(pty.foreground_is_shell)
         pty.write(b"echo ('up' + '-42')\r")  # only the answer, not the echoed line, holds up-42
         drain.join(HANG_GUARD_S)
@@ -125,7 +125,7 @@ def test_terminate_ends_the_job_and_a_waiting_read_and_release_closes_the_rest(
         reader.start()
         pty.terminate()
         reader.join(HANG_GUARD_S)
-        assert not reader.is_alive()  # the read waiting on the output returned b""
+        assert not reader.is_alive()
         _settles(lambda: pty.job.active_processes() == 0)
         assert pty.wait(HANG_GUARD_S) == 1  # the Job's termination code
         assert not pty.foreground_is_shell()

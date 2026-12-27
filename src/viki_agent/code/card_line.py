@@ -189,13 +189,12 @@ MSG_CARD_WORKTREE_STUCK = (
 _STARTABLE = frozenset({"todo", "working"})
 _FINISHED = frozenset({"done", "cancelled"})  # the Kanban statuses whose copy launch releases
 MAX_PENDING_RELEASES = 64
-MAX_AUTO_CARDS = 2  # cards started by themselves with a live run, at most
+MAX_AUTO_CARDS = 2
 MAX_AUTO_REMEMBERED = 64
 RETRY_WAIT_S = 60  # seconds a card's last run must have ended before its retry (`retry_early`)
 MAX_OPS_RUNS_DAY = 6  # task runs an Ops Bot may start within `OPS_DAY_S` (`ops_capped`)
 OPS_DAY_S = 86_400
 _START_KEY = re.compile("[0-9a-f]{64}")
-# A copy's creation refusal, by `bot_code`'s fixed sentence, under its code.
 _MADE_CODES = {message: code for code, message in bot_code._MESSAGES.items()}
 
 
@@ -366,7 +365,7 @@ class CardLine:
         if wake and auto:
             raise CodeError("invalid_body")
         key = card_key(vault_id, ref)
-        admitted = self._stop_count() if auto else None  # read before the hold is
+        admitted = self._stop_count() if auto else None
         # A replay of this session's earlier automatic Start: that Start owns the claim.
         replaying = auto and self._remembered_by((vault_id, key), session_id)
         try:
@@ -447,7 +446,7 @@ class CardLine:
         any status and is given no copy."""
         _require_body(vault_id, ref, bot_id, session_id, True, ops_key)
         key = card_key(vault_id, ref)
-        admitted = self._stop_count()  # read before the hold is
+        admitted = self._stop_count()
         replaying = self._remembered_by((vault_id, key), session_id)
         try:
             await _off_loop(self._admit_ops, vault_id, ref, bot_id)

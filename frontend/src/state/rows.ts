@@ -62,7 +62,6 @@ function parseTime(iso: string): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
-/** A key identifying `ms`'s local calendar day, comparable with === . */
 function localDayKey(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;

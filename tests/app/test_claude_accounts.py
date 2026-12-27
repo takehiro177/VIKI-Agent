@@ -69,9 +69,6 @@ def _refused(service: SettingsService, key: str, value: object) -> str:
     return failure.value.fields[key]
 
 
-# --- settings ------------------------------------------------------------------------------------
-
-
 def test_both_keys_are_personal_and_apply_as_their_readers_read_them() -> None:
     accounts, picks = KEYS[ACCOUNTS], KEYS[PICKS]
     assert (accounts.kind, accounts.default, accounts.applies, accounts.personal) == (
@@ -174,9 +171,6 @@ def test_a_settings_import_skips_both_keys(tmp_path: Path) -> None:
     }
 
 
-# --- resolution ----------------------------------------------------------------------------------
-
-
 def test_entries_that_name_no_usable_folder_are_dropped_with_one_pathless_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -214,8 +208,8 @@ def test_a_new_chat_takes_its_choice_then_its_bot_then_its_folder_then_the_defau
     assert accounts.for_new(None, BOT, FOLDER) == side
     picks[f"bot:{BOT}"] = WORK
     assert accounts.for_new(None, BOT, FOLDER) == work
-    assert accounts.for_new(None, None, FOLDER) == side  # a chat with no Bot
-    assert accounts.for_new(SIDE, BOT, FOLDER) == side  # the chat's own choice comes first
+    assert accounts.for_new(None, None, FOLDER) == side
+    assert accounts.for_new(SIDE, BOT, FOLDER) == side
     assert accounts.for_new("default", BOT, FOLDER) == default
     picks[f"bot:{BOT}"] = "default"  # an explicit default for the Bot beats the folder's pick
     assert accounts.for_new(None, BOT, FOLDER) == default
@@ -244,9 +238,6 @@ def test_views_list_the_default_first_and_name_no_path(tmp_path: Path) -> None:
         {"id": WORK, "label": "Work", "folder_exists": False},
     ]
     assert str(tmp_path) not in json.dumps(views)
-
-
-# --- safety --------------------------------------------------------------------------------------
 
 
 def test_a_vault_or_code_folder_inside_an_account_folder_is_denied(tmp_path: Path) -> None:
@@ -322,9 +313,6 @@ def test_the_launch_reads_the_accounts_before_the_workspaces_and_picks_live(
         ident(), settings.read().document.revision, {PICKS: json.dumps({f"bot:{BOT}": WORK})}
     )
     assert accounts.for_new(None, BOT, None) == work
-
-
-# --- exports, backups and restores never write into a protected vault, wherever it moved --------
 
 
 def _tree(root: Path) -> list[tuple[str, bytes | None]]:
@@ -455,8 +443,8 @@ async def test_a_moved_protected_vault_whose_place_is_unknown_is_denied_by_its_i
         )
     assert refused.value.code == "denied_destination"
     assert _tree(moved) == before
-    assert denied_destination(moved / "Notes", denied())  # a folder made inside it, too
-    assert not denied_destination(tmp_path / "Archive", denied())  # the folder beside it
+    assert denied_destination(moved / "Notes", denied())
+    assert not denied_destination(tmp_path / "Archive", denied())
 
 
 def test_a_folder_whose_id_cannot_be_read_is_denied(

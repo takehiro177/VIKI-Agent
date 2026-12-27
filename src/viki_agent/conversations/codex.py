@@ -208,7 +208,7 @@ class _Reading:
     newest_first: list[list[Event]] = field(default_factory=list)
     used: int = 2
     omitted: int = 0
-    empty: bool = False  # The thread answered with no turn at all.
+    empty: bool = False
     deadline: float = 0.0  # Event loop time.
     slowest: float = 0.0  # Seconds taken by the slowest read of turns.
 

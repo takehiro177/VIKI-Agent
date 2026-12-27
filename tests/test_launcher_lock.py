@@ -40,7 +40,7 @@ def test_the_runtime_folder_refusal_gives_up_with_its_message(
     assert launcher._main([], later) == 2
 
     assert later == [launcher.MSG_RUNTIME_DIR]
-    assert dict(os.environ) == before  # scrub_env's copy deletes nothing
+    assert dict(os.environ) == before
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])

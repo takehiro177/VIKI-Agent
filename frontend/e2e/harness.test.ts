@@ -187,7 +187,6 @@ test("only the two failures left evidence", async () => {
   );
   expect(lines.at(-1)?.text).toBe("probe line 59");
   expect(shot?.dropped.console).toBeGreaterThanOrEqual(10);
-  // One 600-character line went in; entries are cut to 500.
   const long = (shot?.console ?? []).filter((entry) => String(entry.text).startsWith("probe long"));
   expect(long.map((entry) => String(entry.text).length)).toEqual([500]);
   expect(shot?.pageErrors.map((entry) => entry.text)).toContain("probe page error");

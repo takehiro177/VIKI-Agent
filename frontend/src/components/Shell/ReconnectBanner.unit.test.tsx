@@ -1,6 +1,3 @@
-/**
- * Unit tests for ReconnectBanner covering the incompatible status and other scenarios.
- */
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { ReconnectBanner } from "./ReconnectBanner";

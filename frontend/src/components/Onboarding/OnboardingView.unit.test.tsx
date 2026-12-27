@@ -402,9 +402,9 @@ describe("the first run offers exactly three choices", () => {
     const group = screen.getByRole("group", { name: "Create or open a vault" });
     const buttons = within(group).getAllByRole("button");
     expect(buttons).toHaveLength(3);
-    screen.getByText("Create a vault"); // throws if absent
-    screen.getByText("Open a folder"); // throws if absent
-    screen.getByText("Set up later"); // throws if absent
+    screen.getByText("Create a vault");
+    screen.getByText("Open a folder");
+    screen.getByText("Set up later");
     expect(screen.queryByText(/git/i)).toBeNull();
   });
 

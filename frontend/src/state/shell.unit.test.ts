@@ -37,7 +37,6 @@ async function flush(): Promise<void> {
   for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
 }
 
-/** A snapshot with nothing read yet, for the two pure derivations. */
 function bareSnapshot(capabilities: Capabilities | null): ShellSnapshot {
   return {
     capabilities,

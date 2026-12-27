@@ -49,8 +49,8 @@ from viki_agent.profiles.service import ProfileError
 from viki_agent.profiles.service import _id as canonical_id
 from viki_agent.storage import SessionStore, StateError
 
-MAX_CAPTURE_BYTES = 64 * 1024 * 1024  # transcript bytes one capture reads
-MAX_CAPTURE_FILES = 4096  # transcript files one capture opens
+MAX_CAPTURE_BYTES = 64 * 1024 * 1024
+MAX_CAPTURE_FILES = 4096
 MAX_WRITE_ROWS = 100  # calls one write transaction records
 MAX_CALLS = 100_000
 MAX_AGE_DAYS = 90
@@ -312,7 +312,7 @@ class BotUsage:
             except ProfileError:
                 raise BotUsageError("corrupt") from None
             except ConnectionError:
-                continue  # a malformed model ref skips the session
+                continue
             connection_id = None if route is None else route[0]
             targets.append(
                 Attribution(

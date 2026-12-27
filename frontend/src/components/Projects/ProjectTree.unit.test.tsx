@@ -184,7 +184,6 @@ const prPull = (over: Partial<PrPull> = {}): PrFacts => ({
   },
 });
 
-/** The worktree's row with these pull request facts and this main button. */
 function prGroups(pr: PrFacts | undefined, action: ProjectGroup["rows"][number]["action"]) {
   const [group] = projectRows({
     folders: [folder],

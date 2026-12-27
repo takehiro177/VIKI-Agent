@@ -166,10 +166,10 @@ async def test_readiness_follows_auth_failures_and_successful_turns(tmp_path: Pa
     assert _login(readiness) == "signed_out"
 
     emit(TurnDone(status="error", usage=Usage()))
-    assert _login(readiness) == "signed_out"  # an unrelated error turn keeps it
+    assert _login(readiness) == "signed_out"
 
     emit(TurnDone(status="cancelled", usage=Usage()))
-    assert _login(readiness) == "signed_out"  # a cancelled turn keeps it too
+    assert _login(readiness) == "signed_out"
 
     emit(TurnDone(status="success", usage=Usage()))
     assert _login(readiness) == "signed_in"

@@ -155,14 +155,11 @@ def test_a_worktree_that_is_not_ready_is_refused_before_git_or_a_process(
 ) -> None:
     rig = _rig(tmp_path)
     folder = Path(tempfile.mkdtemp(dir=rig.short, prefix="w"))
-    if state == "missing":  # a ready row whose folder is gone
+    if state == "missing":
         folder.rmdir()
     rig.row(folder, state="ready" if state == "missing" else state, worktree_id=WORKTREE)
     response = _refused(rig, monkeypatch, route, rig.workspace_id, WORKTREE)
     assert _code(response, 409) == "worktree_not_ready"
-
-
-# --- what the modules hold ----------------------------------------------------------------------
 
 
 def _source(module: str) -> str:

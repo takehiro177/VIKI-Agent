@@ -291,10 +291,10 @@ async def test_40_not_logged_in_stops_before_send_with_the_same_cli_and_home(
 
     summary = runner.summary()
     assert set(summary) == SUMMARY_KEYS
-    assert summary["diagnosis"] == NO_DIAGNOSIS  # the same fixed keys, at zero and false
+    assert summary["diagnosis"] == NO_DIAGNOSIS
     assert summary["native_version"] == "2.1.290"
     assert summary["synthetic_author"] == AUTHOR
-    assert summary["argv"] == _shape(runner.spawned["argv"], runner.cli)  # what was spawned
+    assert summary["argv"] == _shape(runner.spawned["argv"], runner.cli)
     assert "--add-dir=<code-copy>" in summary["argv"] and "<redacted>" not in summary["argv"]
     assert {key for key, value in summary["observations"].items() if value} == {"not_logged_in"}
 
@@ -517,7 +517,7 @@ class _NativeStandIn:
     def _run_commit(self, mode: str) -> None:
         """What the approved command does, in the child's own Git environment."""
         env = {**os.environ, **self.overlay}
-        if mode == "stripped_env":  # Claude Code's Bash dropping the child's Git variables
+        if mode == "stripped_env":
             dropped = (
                 "GIT_CONFIG_COUNT",
                 "GIT_CONFIG_KEY_",

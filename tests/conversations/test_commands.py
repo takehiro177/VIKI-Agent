@@ -74,7 +74,7 @@ def test_acceptance_copies_encrypted_draft_without_changing_editor_or_session(
     with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
         cipher, digest = connection.execute("SELECT body,request_hash FROM commands").fetchone()
         assert cipher != SECRET.encode()
-        assert digest == commands._request_hash(INPUT)  # Identifiers/revision only, not text.
+        assert digest == commands._request_hash(INPUT)
 
 
 def test_duplicate_and_lookup_recover_immutable_copy_after_draft_clear(
@@ -837,7 +837,6 @@ def test_a_full_history_of_one_send_a_chat_refuses_with_the_remedy_that_works(
     # Each chat keeps its newest send, so nothing can be freed and nothing was deleted.
     assert refusal.value.code == "capacity" and refusal.value.message == FULL
     assert _send_ids(later) == before
-    # The remedy it names: reset Send history, then send again.
     later._store.delete_scope_rows("commands", later._scope, LATER)
     record, created = later.accept(value)
     assert created and record.text == "hello again"

@@ -111,7 +111,6 @@ export function ProjectsView({
   const [dialog, setDialog] = useState<NewWorktreeStart | null>(null);
   // Why a Create made nothing: the project it named can no longer take a worktree.
   const [notice, setNotice] = useState("");
-  // View state: the storage page, which a page chosen from the tree or elsewhere replaces.
   const [storageOpen, setStorageOpen] = useState(false);
 
   // Merged work is read for the projects a worktree can be cleaned up in, on open and on Refresh.

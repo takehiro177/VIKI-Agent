@@ -252,7 +252,7 @@ async def test_waiting_questions_are_posted_once_when_turned_on(rig: Rig, desk: 
     assert "Which?" in (await take(rig.http.sent))[0]
     assert "!viki answer" in (await take(rig.http.sent))[0]
     rig.post("!viki help")
-    assert (await take(rig.http.sent))[0] == chat_text(_HELP)  # Nothing else was posted.
+    assert (await take(rig.http.sent))[0] == chat_text(_HELP)
     assert sorted(card.tool_id for card in rig.bot._desktop.values()) == ["first", "second"]
     assert sorted(card.tool_id for card in rig.bot._cards.values()) == ["own", "own-later"]
     rig.post(f"!viki pick {nonce} 1")

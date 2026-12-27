@@ -21,7 +21,6 @@ function fakeApi(over: Partial<CodeApi>): CodeApi {
   };
 }
 
-/** A folder `src` whose first listing fails and whose later listings succeed. */
 function flaky() {
   let src = 0;
   return fakeApi({
@@ -41,8 +40,8 @@ test("a folder whose listing failed is read again when it is opened again", asyn
   fireEvent.click(dir);
   await settle();
   expect(screen.getByText("Couldn't read this folder.")).toBeTruthy();
-  fireEvent.click(dir); // close
-  fireEvent.click(dir); // open again
+  fireEvent.click(dir);
+  fireEvent.click(dir);
   await settle();
   expect(screen.queryByText("a.ts")).not.toBeNull();
 });

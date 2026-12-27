@@ -373,7 +373,6 @@ def test_no_vault_serves_the_scratch_root_with_no_registration(
     assert calls["app"]["config"].vault == scratch_root
     assert calls["services"]["active"].cwd == scratch_root
     assert calls["services"]["active"].chat_only is True
-    # Every route the launcher registers is registered here too.
     assert calls["app"]["settings"] == "synthetic-settings"
     assert calls["app"]["bootstrap"] == "synthetic-bootstrap"
     assert calls["app"]["checks"] == "synthetic-checks"
@@ -439,7 +438,7 @@ def test_a_store_that_cannot_be_opened_serves_the_recovery_shell(
     assert harness.main(["--scratch", "--damaged-store"]) == 0
 
     assert (scratch / "data" / "app.sqlite3").read_bytes() == b"not a database"
-    assert "app" not in calls  # create_app was never reached
+    assert "app" not in calls
     assert calls["recovery"]["storage_refusal"] == "corrupt"
     assert calls["recovery"]["windows"] is None
     assert calls["recovery"]["token"] == "synthetic-token"
@@ -583,8 +582,6 @@ def test_the_bound_socket_is_the_one_uvicorn_serves(
     assert calls["listen_args"] == (harness.config.HOST, harness.config.PORT)
     assert calls["run_kwargs"] == {"sockets": [calls["listen_socket"]]}
 
-
-# --- a free port, for the scratch server only ---------------------------------------------------
 
 PRODUCT_HOSTS = frozenset({"127.0.0.1:8765", "localhost:8765"})
 PRODUCT_ORIGINS = frozenset({"http://127.0.0.1:8765", "http://localhost:8765"})

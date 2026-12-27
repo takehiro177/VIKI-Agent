@@ -301,9 +301,6 @@ async def _settle() -> None:
         await asyncio.sleep(0)
 
 
-# ---- terminal.list ------------------------------------------------------------------------------
-
-
 async def test_nothing_is_enqueued_before_terminal_list() -> None:
     rig = _rig()
     terminal_id, live = rig.service.add()
@@ -345,7 +342,7 @@ async def test_a_repeated_list_answers_again_with_its_new_request_id() -> None:
     rig.take()
     second = _id()
     rig.send("terminal.list", request_id=second)
-    assert rig.take() == [_frame("terminal.list", second, _list_data())]  # equal, still answered
+    assert rig.take() == [_frame("terminal.list", second, _list_data())]
     assert rig.service.subscribe_calls == 1
     rig.loop.fire()
     terminal_id = _id()
@@ -373,13 +370,10 @@ async def test_list_pushes_are_coalesced_to_the_latest_list() -> None:
     assert rig.take() == []
     assert rig.loop.delays() == []  # nothing sent, so nothing held back
     rig.service.change([_row(terminal_id, title="five")])
-    assert len(rig.take()) == 1  # sent at once
+    assert len(rig.take()) == 1
     again = _id()
     rig.send("terminal.list", request_id=again)
-    assert [frame["request_id"] for frame in rig.take()] == [again]  # a reply is not held back
-
-
-# ---- terminal.agents and terminal.start ---------------------------------------------------------
+    assert [frame["request_id"] for frame in rig.take()] == [again]
 
 
 async def test_requests_past_max_pending_are_refused_overloaded() -> None:
@@ -434,9 +428,6 @@ async def test_a_refusal_answers_its_code_and_any_other_failure_unavailable(
     ]
 
 
-# ---- terminal.attach and the output stream ------------------------------------------------------
-
-
 async def test_attach_replays_from_a_reset_then_streams_from_replay_end() -> None:
     rig = _rig()
     terminal_id, live = rig.service.add()
@@ -446,7 +437,7 @@ async def test_attach_replays_from_a_reset_then_streams_from_replay_end() -> Non
     frames = rig.take()
     assert _flags(frames) == [(True, True), (False, True), (False, False)]
     assert _raw(frames[0]) + _raw(frames[1]) == REPLAY + b"x" * FRAME_BYTES
-    assert _raw(frames[2]) == b"\x1b[3"  # live output resumes exactly where the replay stopped
+    assert _raw(frames[2]) == b"\x1b[3"
     assert [len(_raw(frame)) for frame in frames] == [FRAME_BYTES, len(REPLAY), 3]
     for frame in frames:
         assert frame["request_id"] == request_id
@@ -481,7 +472,7 @@ async def test_a_new_attach_replaces_the_old_one() -> None:
     second = rig.attach(terminal_id)
     frames = rig.take()
     assert [frame["request_id"] for frame in frames] == [first, second]
-    assert _flags(frames) == [(True, True), (True, True)]  # each attachment replays on its own
+    assert _flags(frames) == [(True, True), (True, True)]
     assert len(live.listeners) == 1
     live.emit(CHUNK * 3)
     assert {frame["request_id"] for frame in rig.take()} == {second}
@@ -499,7 +490,7 @@ async def test_a_burst_without_acks_never_passes_either_window() -> None:
         rig.attach(terminal_id)
     rig.take()
     unacked = {terminal_id: 0 for terminal_id, _live in terminals}
-    for _ in range((5 << 20) // len(CHUNK)):  # 5 MiB into each terminal
+    for _ in range((5 << 20) // len(CHUNK)):
         for _terminal_id, live in terminals:
             live.emit(CHUNK)
             for frame in rig.take():
@@ -533,7 +524,7 @@ async def test_acks_resume_the_stream_and_never_count_past_what_was_sent() -> No
     rig.ack(terminal_id, request_id, 1)  # an older count takes nothing back
     for _ in range(3):
         live.emit(CHUNK)
-    assert _size(rig.take()) == WINDOW_BYTES  # one whole window, and no more
+    assert _size(rig.take()) == WINDOW_BYTES
 
 
 async def test_a_cursor_the_ring_dropped_restarts_from_a_reset_replay() -> None:
@@ -550,7 +541,7 @@ async def test_a_cursor_the_ring_dropped_restarts_from_a_reset_replay() -> None:
     frames = rig.take()
     assert _flags(frames) == [(True, True), (False, True), (False, False)]
     assert _raw(frames[0]) + _raw(frames[1]) == b"\x03" * (len(CHUNK) - 5)
-    assert _raw(frames[2]) == b"\x03" * 5  # live output resumes at replay_end
+    assert _raw(frames[2]) == b"\x03" * 5
 
 
 async def test_a_replay_longer_than_the_window_waits_for_acks() -> None:
@@ -575,7 +566,7 @@ async def test_an_attach_while_replay_end_is_none_waits_then_streams_from_it() -
     live.emit(CHUNK * 2)
     request_id = rig.attach(terminal_id)
     [replay] = rig.take()
-    assert (_flags([replay]), _raw(replay)) == ([(True, True)], REPLAY)  # no kept byte
+    assert (_flags([replay]), _raw(replay)) == ([(True, True)], REPLAY)
     rig.ack(terminal_id, request_id, 1 << 40)  # an ack while waiting sends nothing
     live.emit(CHUNK * 2)  # nor does an overrun: the waiting attachment has no cursor to lose
     assert rig.take() == []
@@ -596,7 +587,7 @@ async def test_a_waiting_attachment_resumes_at_the_first_replay_end_after_it(
     live.held = 1 << 40
     live.emit(b"QUJD" * 8)
     request_id = rig.attach(terminal_id)
-    assert [_raw(frame) for frame in rig.take()] == [REPLAY]  # the window is full now
+    assert [_raw(frame) for frame in rig.take()] == [REPLAY]
     live.held = 3
     live.emit(b"\x07$ \x1b[3")  # read while the window has no room
     live.held = 0
@@ -652,9 +643,6 @@ async def test_freed_room_goes_first_to_the_attachment_served_least_recently(
     assert served() == [second]
     rig.ack(first, requests[0], 2 * FRAME_BYTES)
     assert served() == [third]
-
-
-# ---- input, resize, detach and close ------------------------------------------------------------
 
 
 async def test_input_and_resize_reach_the_live_terminal() -> None:
@@ -723,7 +711,7 @@ async def test_close_cancels_requests_and_leaves_nothing_to_enqueue() -> None:
     await _settle()
     rig.take()
     rig.socket.close()
-    rig.socket.close()  # idempotent
+    rig.socket.close()
     await _settle()
     assert rig.service.cancelled == 2
     assert live.listeners == []
@@ -738,9 +726,6 @@ async def test_close_cancels_requests_and_leaves_nothing_to_enqueue() -> None:
     assert rig.frames == []
     assert live.listeners == []
     assert rig.service.subscribe_calls == 1
-
-
-# ---- invalid messages ---------------------------------------------------------------------------
 
 
 async def test_an_invalid_terminal_message_is_dropped_and_logged_by_type_only(

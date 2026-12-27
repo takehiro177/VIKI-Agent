@@ -293,9 +293,6 @@ def _seed_preferences(
         )
 
 
-# ---- record ------------------------------------------------------------------------------------
-
-
 def _data_rows(store: SessionStore) -> dict[str, str]:
     rows = [
         _row(
@@ -987,9 +984,6 @@ def test_the_prune_walks_the_scope_by_index_and_sorts_nothing(store: SessionStor
     assert not [step for step in plan if "TEMP B-TREE" in step], plan
 
 
-# ---- observe -----------------------------------------------------------------------------------
-
-
 def test_shown_counts_exposures_on_shown_episodes_only(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
@@ -1133,9 +1127,6 @@ def test_observe_resolves_by_episode_id_instead_of_walking_the_scope_index(
     assert not any("scope=?" in step for step in plan), plan
 
 
-# ---- report ------------------------------------------------------------------------------------
-
-
 def test_report_stores_a_missed_row_for_the_topic(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
@@ -1182,9 +1173,6 @@ def test_report_refuses_an_invalid_request_and_writes_nothing(
 ) -> None:
     assert _code(lambda: _report(episodes, **overrides)) == "invalid_request"
     assert _rows(store) == {}
-
-
-# ---- feedback ----------------------------------------------------------------------------------
 
 
 def test_later_defers_the_topic_and_counts_once(
@@ -1250,7 +1238,7 @@ def test_wrong_keeps_its_reason_and_a_relabel_clears_it(
     assert (
         _feedback(episodes, episode_id=recorded.episode_id, value="wrong").feedback_reason is None
     )
-    assert _preferences(store) == []  # useful and wrong set no preference
+    assert _preferences(store) == []
 
 
 @pytest.mark.parametrize("value", ["later", "mute"])
@@ -1271,7 +1259,7 @@ def test_a_failing_preference_upsert_writes_no_feedback(
     assert _code(lambda: _feedback(episodes, episode_id=recorded.episode_id, value=value)) == (
         "unavailable"
     )
-    assert _rows(store) == before  # the feedback and its revision are unchanged
+    assert _rows(store) == before
     assert _preferences(store) == []
 
 
@@ -1359,9 +1347,6 @@ def test_feedback_refuses_an_invalid_request_and_writes_nothing(
     assert _rows(store) == before
 
 
-# ---- preferences -------------------------------------------------------------------------------
-
-
 def test_preferences_reports_muted_and_later_ignoring_malformed_or_expired_rows(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
@@ -1425,9 +1410,6 @@ def test_review_seen_at_treats_a_malformed_stamp_as_absent(
 ) -> None:
     _seed_preferences(store, [("review_seen", "not-a-stamp")])
     assert episodes.review_seen_at(SCOPE) is None
-
-
-# ---- spend -------------------------------------------------------------------------------------
 
 
 def test_add_spend_adds_within_a_day_and_starts_again_on_another(
@@ -1518,9 +1500,6 @@ def test_spent_on_refuses_a_malformed_day(episodes: DecisionLoopStore) -> None:
     assert _code(lambda: episodes.spent_on(cast(str, None))) == "invalid_request"
 
 
-# ---- usage --------------------------------------------------------------------------------------
-
-
 def test_add_usage_counts_one_day_over_every_scope(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
@@ -1570,7 +1549,7 @@ def test_add_usage_restarts_the_count_on_a_new_day(
     )
     assert total == 9
     assert episodes.usage_on(next_day) == Usage(1, 0, 20, 0)
-    assert episodes.usage_on(DAY) == Usage(0, 0, 0, 0)  # the stored row now holds `next_day`
+    assert episodes.usage_on(DAY) == Usage(0, 0, 0, 0)
     assert (episodes.spent_on(next_day), episodes.spent_on(DAY)) == (9, 0)
 
 
@@ -1700,8 +1679,6 @@ def test_add_usage_refuses_an_invalid_request_and_writes_nothing(
     assert _preferences(store) == []
 
 
-# ---- the showings log --------------------------------------------------------------------------
-
 _SHOWN = "a" * 64
 _AGAIN = "b" * 64
 _GOOD = [_SHOWN, stamp(NOW - timedelta(minutes=5))]
@@ -1725,7 +1702,7 @@ def test_showings_since_counts_every_scopes_showings_from_since_leaving_out_one_
         [_SHOWN, stamp(NOW)],
     ]
     assert _preference(store, SCOPE, "loud") == (canonical_json(logged), 3)
-    assert _log(store, OTHER) == [[_SHOWN, stamp(NOW)]]  # each scope keeps its own log
+    assert _log(store, OTHER) == [[_SHOWN, stamp(NOW)]]
     hour = NOW - timedelta(hours=1)
     # The user's attention is one: every scope counts every scope's showings, its own or not.
     for scope in (SCOPE, OTHER, THIRD):
@@ -1738,7 +1715,7 @@ def test_showings_since_counts_every_scopes_showings_from_since_leaving_out_one_
     assert episodes.showings_since(SCOPE, NOW - timedelta(minutes=50)) == 4
     assert episodes.showings_since(SCOPE, NOW - timedelta(minutes=20)) == 3
     assert episodes.showings_since(SCOPE, NOW + timedelta(milliseconds=1)) == 0
-    assert episodes.preferences(SCOPE, NOW) == episodes.preferences(THIRD, NOW)  # no mute, no later
+    assert episodes.preferences(SCOPE, NOW) == episodes.preferences(THIRD, NOW)
 
 
 def test_the_hour_and_the_newest_showings_hold_per_scope_log(
@@ -1779,7 +1756,7 @@ def test_the_log_keeps_its_newest_showings_within_the_value_bound(
         episodes.add_showing(SCOPE, key, NOW + timedelta(minutes=n))
     logged = [[key, stamp(NOW + timedelta(minutes=n))] for n, key in enumerate(keys)]
     assert dl_store.MAX_SHOWINGS == 16
-    assert _log(store) == logged[-16:]  # the oldest dropped first
+    assert _log(store) == logged[-16:]
     value = cast(tuple[str, int], _preference(store, SCOPE, "loud"))[0]
     assert len(value) <= dl_store.MAX_JSON_BYTES
     assert episodes.showings_since(SCOPE, NOW) == 16
@@ -1829,8 +1806,6 @@ def test_the_showings_log_refuses_an_invalid_request_and_writes_nothing(
         assert _code(call) == "invalid_request"
     assert _preferences(store) == []
 
-
-# ---- each item's showings ----------------------------------------------------------------------
 
 _DAY_BEFORE = NOW - timedelta(hours=24)  # the window's start in these tests
 _THIRD_ITEM = "e" * 64
@@ -1973,9 +1948,6 @@ def test_exposures_since_refuses_an_invalid_request(episodes: DecisionLoopStore)
     )
 
 
-# ---- the arbiter's JSON values -----------------------------------------------------------------
-
-
 def test_set_json_and_get_json_round_trip_lambda_and_learned(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
@@ -1989,7 +1961,7 @@ def test_set_json_and_get_json_round_trip_lambda_and_learned(
     assert _preference(store, SCOPE, "learned") == ('{"b":-0.5,"goal_link":0.6,"news":0.5}', 1)
     episodes.set_json(SCOPE, "lambda", 1.25, NOW + timedelta(minutes=5))
     assert _preference(store, SCOPE, "lambda") == ("1.25", 2)
-    assert episodes.preferences(SCOPE, NOW) == episodes.preferences(OTHER, NOW)  # no mute, no later
+    assert episodes.preferences(SCOPE, NOW) == episodes.preferences(OTHER, NOW)
 
 
 def test_set_json_and_get_json_round_trip_the_second_looks_restarts(
@@ -2146,9 +2118,6 @@ def test_get_json_treats_an_unreadable_value_as_absent(
     assert episodes.get_json(SCOPE, "lambda") is None
 
 
-# ---- forget_learning and learn_since -----------------------------------------------------------
-
-
 def test_learn_since_is_unset_until_a_restart(episodes: DecisionLoopStore) -> None:
     assert episodes.learn_since(SCOPE) is None
 
@@ -2166,10 +2135,10 @@ def test_forget_learning_without_restart_at_drops_only_the_snapshot(
     episodes.forget_learning(SCOPE, restart_at=None)
 
     assert episodes.get_json(SCOPE, "learned") is None
-    assert episodes.get_json(SCOPE, "lambda") == 0.4  # untouched
-    assert episodes.learn_since(SCOPE) == NOW  # untouched
-    assert _preference(store, SCOPE, "mute:inbox") == ("1", 1)  # other preferences stay
-    assert recorded.episode_id in _rows(store)  # episodes stay
+    assert episodes.get_json(SCOPE, "lambda") == 0.4
+    assert episodes.learn_since(SCOPE) == NOW
+    assert _preference(store, SCOPE, "mute:inbox") == ("1", 1)
+    assert recorded.episode_id in _rows(store)
 
 
 def test_forget_learning_with_restart_at_also_forgets_lambda_and_stamps_learn_since(
@@ -2245,9 +2214,6 @@ def test_learn_since_refuses_an_invalid_request(episodes: DecisionLoopStore) -> 
     assert _code(lambda: episodes.learn_since(SCOPE[:-1])) == "invalid_request"
 
 
-# ---- counters ----------------------------------------------------------------------------------
-
-
 def test_counters_stop_at_their_columns_ceiling(
     episodes: DecisionLoopStore, store: SessionStore
 ) -> None:
@@ -2265,9 +2231,6 @@ def test_counters_stop_at_their_columns_ceiling(
     )
     assert _preference(store, SCOPE, "spend") == (f"{DAY}:12", CEILING)
     assert _preference(store, SCOPE, "lambda") == ("0.5", CEILING)
-
-
-# ---- delete, failures, logging -----------------------------------------------------------------
 
 
 def test_delete_episodes_removes_only_this_scope_and_keeps_preferences(

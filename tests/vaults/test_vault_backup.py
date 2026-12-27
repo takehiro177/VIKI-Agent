@@ -198,7 +198,7 @@ async def test_backup_is_verified_and_the_source_is_untouched(tmp_path: Path) ->
     assert (result.files, result.bytes, result.skipped) == (3, preview.bytes, ())
 
     folder = kit.dest / result.folder
-    assert sorted(item.name for item in kit.dest.iterdir()) == [result.folder]  # no .partial left
+    assert sorted(item.name for item in kit.dest.iterdir()) == [result.folder]
     document = manifest_of(folder)
     assert document["format"] == BACKUP_FORMAT
     assert document["version"] == BACKUP_VERSION
@@ -239,7 +239,7 @@ async def test_a_repeated_command_id_answers_the_first_copy(tmp_path: Path) -> N
     assert (again, replayed) == (first, True)
 
     assert [item.name for item in kit.dest.iterdir()] == [first.folder]
-    assert kit.lease.entered == 1  # the replay never took the lease again
+    assert kit.lease.entered == 1
     assert snapshot(kit.root) == before
 
 
@@ -273,7 +273,7 @@ async def test_a_denied_or_device_destination_refuses(tmp_path: Path, kind: str)
         assert excinfo.value.code == code, destination
 
     assert list(kit.dest.iterdir()) == []
-    assert list(appdata.parent.iterdir()) == [appdata]  # nothing was written into the deny set
+    assert list(appdata.parent.iterdir()) == [appdata]
     assert snapshot(kit.root) == before
 
 
@@ -299,7 +299,7 @@ async def test_a_reparse_point_is_skipped_and_never_followed(tmp_path: Path) -> 
     assert not (folder / "linked").exists()
     assert not (folder / "elsewhere.md").exists()
     assert snapshot(kit.root) == before
-    assert snapshot(outside) == outside_before  # the junction's target was never read or written
+    assert snapshot(outside) == outside_before
 
 
 # Names the manifest path rule refuses, so the restore would refuse a manifest that listed one.
@@ -408,7 +408,7 @@ async def test_a_copy_that_reads_back_wrong_refuses_and_renames_nothing(
     assert excinfo.value.code == "backup_unverified"
 
     partial = [item.name for item in kit.dest.iterdir()]
-    assert partial == [f"{VAULT_NAME} backup {STAMP}{PARTIAL_SUFFIX}"]  # never renamed
+    assert partial == [f"{VAULT_NAME} backup {STAMP}{PARTIAL_SUFFIX}"]
     assert not (kit.dest / partial[0] / MANIFEST_NAME).exists()  # the manifest is written last
     assert snapshot(kit.root) == before
 

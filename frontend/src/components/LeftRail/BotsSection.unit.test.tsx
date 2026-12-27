@@ -414,7 +414,6 @@ test("in a modal drawer every control that navigates hands the drawer over as th
   expect(lastCall(props.onOpenChat)).toEqual(["c1", drawer]);
   fireEvent.click(screen.getByRole("button", { name: /^Chat c2/ }));
   expect(lastCall(props.onShowBot)).toEqual([bot.bot, drawer]);
-  // The menu is portalled into the drawer, and its items name the drawer too.
   openMenu();
   expect(drawer.contains(screen.getByRole("menu"))).toBe(true);
   fireEvent.click(screen.getByRole("menuitem", { name: "New Bot" }));

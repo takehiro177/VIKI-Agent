@@ -263,7 +263,7 @@ async def test_43_observations(mode: str, tmp_path: Path) -> None:
             assert patterns == instruction_excludes(agents_only)
         assert turn["transcript_found"] is (mode != "no_transcript")
     ids = [launch.session_id for launch in cap.launches]
-    assert len(set(ids)) == len(STEPS)  # a fresh session for every turn
+    assert len(set(ids)) == len(STEPS)
 
     text = json.dumps(result)
     assert cap.run_dir.name not in text and "VAULT_RULES_" not in text and "vault" not in text

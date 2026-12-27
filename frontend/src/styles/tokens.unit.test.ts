@@ -354,8 +354,6 @@ test("the context meter's fill and the reconnect spinner's arc (--or) clear 3:1 
   }
 });
 
-// --- Session color labels (--label-*): one chromatic token per SESSION_COLORS key. ---
-
 const LABEL_TOKENS = SESSION_COLORS.map((key) => `--label-${key}`);
 
 /** sRGB (0-255 channels) to CIE Lab (D65 white), for CIE76 ΔE below. */
@@ -604,8 +602,6 @@ test("light-theme text clears 4.5:1 on each accent wash over every light surface
     }
   }
 });
-
-// --- Kanban status lanes (.kanban in tokens.css): each status is one session label hue. ---
 
 const KANBAN_STATUSES = ["todo", "working", "blocked", "review", "done"];
 const kanban = tokensOf(findBlock(css, ".kanban {").body);

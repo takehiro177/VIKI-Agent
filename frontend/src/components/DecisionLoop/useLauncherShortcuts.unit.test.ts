@@ -40,8 +40,6 @@ function fakeKeyboardEvent(init: {
   } as unknown as KeyboardEvent;
 }
 
-// --- launcherShortcutHint ---
-
 test("the panel hint is Alt+V, labelled ⌥V on macOS", () => {
   expect(launcherShortcutHint("panel", false)).toEqual({ aria: "Alt+V", label: "Alt+V" });
   expect(launcherShortcutHint("panel", true)).toEqual({ aria: "Alt+V", label: "⌥V" });
@@ -51,8 +49,6 @@ test("the voice hint is Alt+T, labelled ⌥T on macOS", () => {
   expect(launcherShortcutHint("voice", false)).toEqual({ aria: "Alt+T", label: "Alt+T" });
   expect(launcherShortcutHint("voice", true)).toEqual({ aria: "Alt+T", label: "⌥T" });
 });
-
-// --- launcherShortcutOf: the matcher table ---
 
 describe("launcherShortcutOf", () => {
   test.each([
@@ -83,8 +79,6 @@ describe("launcherShortcutOf", () => {
     expect(launcherShortcutOf(fakeKeyboardEvent(init))).toBe(expected);
   });
 });
-
-// --- useLauncherShortcuts: the hook itself ---
 
 test("Alt+V calls the panel handler and prevents default", () => {
   const onPanel = vi.fn();

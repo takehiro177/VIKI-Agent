@@ -110,9 +110,6 @@ def _lf(text: str) -> str:
     return text.replace("\r\n", "\n")
 
 
-# --- the digest ---------------------------------------------------------------------------------
-
-
 def test_digest_is_the_sha256_of_path_head_blob_worktree_bytes_mode_and_staged_blob() -> None:
     blob, sha, mode, staged = "b" * 40, "c" * 64, "100755", "d" * 40
     assert (
@@ -195,7 +192,7 @@ def test_a_new_files_digest_follows_the_mode_staged_for_it(tmp_path: Path) -> No
     assert first.kind == "text" and first.digest is not None
 
     _git(rig.folder, "add", "n.txt")
-    assert _entries(rig)["n.txt"].digest == first.digest  # the commit's own add moves nothing
+    assert _entries(rig)["n.txt"].digest == first.digest
 
     _git(rig.folder, "update-index", "--chmod=+x", "n.txt")
     second = _entries(rig)["n.txt"]
@@ -402,9 +399,6 @@ def test_a_clean_checkout_has_nothing_to_review(tmp_path: Path) -> None:
     assert _found(_rig(tmp_path)) == Entries((), False, False)
 
 
-# --- every kind ---------------------------------------------------------------------------------
-
-
 @needs_git
 def test_every_kind_in_one_checkout(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -591,9 +585,6 @@ def test_malformed_status_output_is_git_failed(
     assert refused.value.code == "git_failed"
 
 
-# --- caps ---------------------------------------------------------------------------------------
-
-
 @needs_git
 def test_501_changes_list_500_and_only_lists_exactly_the_asked_paths(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -737,9 +728,6 @@ def test_binary_and_decode_failures_still_charge_the_review_budget(
     }
 
 
-# --- the review ---------------------------------------------------------------------------------
-
-
 @needs_git
 def test_a_worktrees_review_carries_its_integration_and_the_folders_none(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
@@ -851,7 +839,7 @@ def test_a_worktree_on_a_known_host_gets_its_pull_request_page(tmp_path: Path) -
     assert (
         worktree.pull_request_url == f"https://github.com/o/r/compare/main...{BRANCH}?quick_pull=1"
     )
-    assert review.review(rig.workspace_id, None).pull_request_url is None  # the folder's own
+    assert review.review(rig.workspace_id, None).pull_request_url is None
 
 
 @needs_git
@@ -879,9 +867,6 @@ def test_a_detached_head_has_no_remote(tmp_path: Path) -> None:
     _git(rig.folder, "switch", "-q", "--detach")
     found = _review(rig).review(rig.workspace_id, None)
     assert (found.branch, found.remote, found.remote_state) == (None, None, "none")
-
-
-# --- the view -----------------------------------------------------------------------------------
 
 
 @needs_git

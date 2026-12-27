@@ -300,7 +300,6 @@ class Session:
             self._finish_segment()
             return
         elif len(self._buf) >= _seconds_to_bytes(MAX_SEGMENT_S):
-            # Speech goes on, so the next segment starts at once.
             self._finish_segment()
             self._open_segment(onset_offset=0)
             return

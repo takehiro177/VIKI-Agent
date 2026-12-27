@@ -404,7 +404,6 @@ def test_keep_memory_and_backup_wait_on_the_shared_lease(
             assert answer.json()["error"]["code"] == "vault_locked"
         assert trees(tmp_path) == before
         assert app.memory_states(workspace) == {record["ref"]: "candidate"}
-        # Released, the same keep finds its file.
         assert app.keep(workspace, asset_id).status_code == 200
 
 

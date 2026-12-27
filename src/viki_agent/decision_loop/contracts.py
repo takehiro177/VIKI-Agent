@@ -54,14 +54,8 @@ from typing import Any, Protocol
 # (A, B) note pair, as opposed to tasks_ticked's single ref.
 CHANGES = ("note_link", "note_superseded", "tasks_ticked")
 PAIRED = ("note_link", "note_superseded")
-# The self-improvement candidate types: offer a new skill, suggest one of the user's own skills
-# for the chat in view, learn a source, call for a retro, tune Decision's own questions, and
-# propose vault upkeep (`CHANGES`).
 IMPROVE = ("skill_offer", "skill_suggest", "learn_source", "retro_due", "question_tune") + CHANGES
-# The Kanban card types: a card that needs the user, and a card that has gone stale.
 CARDS = ("card_needs_you", "card_stale")
-# The routine-seat types: a run waiting on the user, a seat working, a seat ready to start, and
-# a report on a start VIKI held back.
 SEATS = ("seat_waiting", "seat_working", "seat_start", "seat_report")
 # The Look types, things VIKI sees without a chat in view. The vault ones: a save or recovery that
 # has stopped or runs short, a memory whose cited note changed after its review, and the recorded
@@ -79,14 +73,12 @@ LOOK_MISSIONS = ("code_look",)
 # The second looks: VIKI offers to look again, in plan mode, at a chat's finished work. One per
 # trigger: `long_task_look` after a long task, `correction_look` after work the user corrected.
 SECOND_LOOKS = ("long_task_look", "correction_look")
-# The chat skill triggers that offer a second look, and the type each one offers.
 SECOND_LOOK_TYPES: Mapping[str, str] = {
     "correction": "correction_look",
     "long_session": "long_task_look",
 }
 # What a second look may find, in the order the learning view lists them.
 FINDING_KINDS = ("flaw", "approach", "missing")
-# The title a second look uses for a chat without one.
 UNTITLED_CHAT = "This chat"
 # The project plans: VIKI offers to plan in plan mode, for an active project with no recent change
 # (`stalled_project`) or for a project's overdue tasks (`overdue_tasks`).
@@ -128,7 +120,6 @@ CANDIDATES = (
     + INBOX_TRIAGE
     + IMPROVE
 )
-# The only types whose items may start a mission.
 MISSION_TYPES = ("tasks_due",)
 # The items asked about beside the titles of the accepted decisions, at most this many titles a
 # request; an answer about them counts from `DECISION_SURE`.
@@ -255,8 +246,6 @@ UNCERTAIN_SEND_WINDOW = timedelta(days=1)
 MAX_UNCERTAIN_SENDS = 5
 MCP_CONTEXT_SHARE = 0.1
 MAX_MCP_CONTEXT = 3
-# The code look: a folder's changes idle this long are worth a look, the reader looks at one
-# folder this often, and at most `MAX_CODE_LOOKS` folders are listed.
 CODE_LOOK_IDLE = timedelta(days=1)
 CODE_LOOK_EVERY = timedelta(minutes=30)
 MAX_CODE_LOOKS = 3
@@ -279,9 +268,6 @@ SECOND_LOOK_WINDOW = timedelta(days=30)
 SECOND_LOOK_ANSWERED = 10
 SECOND_LOOK_ACCEPT_ONE_IN = 4
 SECOND_LOOK_KIND_REJECTS = 5
-# The project plans: a project is stalled once nothing in it changed for `PROJECT_STALL`, a task
-# is worth checking once its due date passed `OVERDUE_CHECK_AFTER` ago, and at most
-# `MAX_PROJECT_PLANS` stalled projects are listed.
 PROJECT_STALL = timedelta(days=14)
 OVERDUE_CHECK_AFTER = timedelta(days=3)
 MAX_PROJECT_PLANS = 3
@@ -882,9 +868,6 @@ class SeatHost(Protocol):
     async def stop(self, routine_id: str) -> bool: ...
 
     async def stop_all(self) -> int: ...
-
-
-# ---- the Look: what VIKI sees without a chat ---------------------------------------------------
 
 
 @dataclass(frozen=True)

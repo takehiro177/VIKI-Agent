@@ -135,9 +135,6 @@ def skip_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[str, tuple[object
     ]
 
 
-# ---- load
-
-
 def test_an_inserted_row_loads_as_the_record_install_takes(
     store: SessionStore, saved: SavedActions
 ) -> None:
@@ -145,7 +142,7 @@ def test_an_inserted_row_loads_as_the_record_install_takes(
     insert(store, row)
     loaded = saved.load()
     assert loaded == (saved_actions.record_of(row),)
-    assert action_registry.REGISTRY.get(row.name) is None  # load does not install
+    assert action_registry.REGISTRY.get(row.name) is None
     action_registry.install(loaded)
     assert action_registry.REGISTRY[row.name] == loaded[0]
 
@@ -203,9 +200,6 @@ def test_an_empty_table_loads_nothing(saved: SavedActions) -> None:
     assert saved.load() == ()
 
 
-# ---- rows, count, holds_shape
-
-
 def test_rows_are_the_scopes_own_in_creation_order_as_stored(
     store: SessionStore, saved: SavedActions
 ) -> None:
@@ -228,9 +222,6 @@ def test_count_and_holds_shape_read_all_states_on_the_callers_connection(
         assert not SavedActions.holds_shape(connection, SCOPE, second.shape)
         assert not SavedActions.holds_shape(connection, OTHER, first.shape)
         refused("invalid_request", lambda: SavedActions.holds_shape(connection, "x", first.shape))
-
-
-# ---- insert
 
 
 @pytest.mark.parametrize(
@@ -297,9 +288,6 @@ def test_insert_commits_and_rolls_back_with_the_callers_transaction(store: Sessi
     assert table(store) == []
     insert(store, row)
     assert table(store) == [row]
-
-
-# ---- turn_on, set_by_itself, retire
 
 
 def test_turn_on_before_the_shadow_week_ends_is_refused(
@@ -456,9 +444,6 @@ def test_an_owner_act_checks_the_scope_and_the_name(
     refused("invalid_request", lambda: OWNER_ACTS[act](saved, scope, name))
 
 
-# ---- shadow_tally
-
-
 def episode(n: int, key: str | None, **changes: Any) -> dict[str, Any]:
     episode_id = str(uuid.UUID(int=n))
     digest = hashlib.sha256(episode_id.encode()).hexdigest()
@@ -538,9 +523,6 @@ def test_the_tally_gives_the_five_newest_keys_by_their_newest_episode(
 def test_the_tally_checks_the_scope_and_the_name(saved: SavedActions) -> None:
     refused("invalid_request", lambda: saved.shadow_tally("x", "act_my_chat_failed", NOW))
     refused("invalid_request", lambda: saved.shadow_tally(SCOPE, "act_chat_failed", NOW))
-
-
-# ---- a store that does not work
 
 
 OPERATIONS: dict[str, Callable[[SavedActions, str], object]] = {

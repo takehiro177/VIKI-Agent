@@ -84,9 +84,6 @@ class FakeInstaller:
             await self.close_hold.wait()
 
 
-# --- status and create -----------------------------------------------------------------------
-
-
 async def test_status_lists_every_in_app_model_with_its_own_install_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -145,9 +142,6 @@ async def test_create_runs_the_setup_childs_dictation_action(
     assert calls == [("voice-pack-setup", args, SETUP_SCRIPT)]
 
 
-# --- one install at a time, cancel and close against real children ---------------------------
-
-
 async def test_a_second_install_is_refused_and_cancel_kills_the_child(tmp_path: Path) -> None:
     recorder = Recorder(_lines_env(_HELD, hold=True))
     setup = _setup(tmp_path, recorder)
@@ -198,9 +192,6 @@ async def test_close_kills_a_running_install_and_refuses_later_ones(tmp_path: Pa
             await setup.install(model)
         assert caught.value.code == "dictation_busy"
     assert len(recorder.calls) == 1
-
-
-# --- the lock and the closed flag, against fake installers -----------------------------------
 
 
 async def test_an_installer_refusal_is_dictation_busy(tmp_path: Path) -> None:

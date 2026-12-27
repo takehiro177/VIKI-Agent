@@ -74,9 +74,6 @@ class SlowCloseHost(FakeHost):
         self.actors.pop(session_id, None)
 
 
-# ---- a quiet end frees its chat's process --------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("events", "ending"),
     [
@@ -187,7 +184,7 @@ async def test_stop_keeps_its_chats_and_leaves_an_ended_one_to_the_next_poll(rig
     assert (await rig.service.stop(stopped.mission_id)).reason == "owner"
     assert closes(rig) == []
 
-    rig.host.actors[reopened.session_id] = FakeActor(reopened.session_id)  # opened again
+    rig.host.actors[reopened.session_id] = FakeActor(reopened.session_id)
     reports = await rig.service.poll(rig.clock.wall())
     assert [m.mission_id for m in reports] == [m.mission_id for m in (kept, reopened, stopped)]
     assert closes(rig) == [kept.session_id]
@@ -255,9 +252,6 @@ async def test_a_close_that_fails_or_hangs_is_logged_and_leaves_the_chat(
     assert all(record.exc_info is None and secret not in record.getMessage() for record in ours)
 
 
-# ---- VIKI's own chats take one place at most -----------------------------------------------------
-
-
 async def test_while_the_owners_chat_is_open_viki_starts_none_of_its_own(rig: Rig) -> None:
     await rig.start(1)
     for record in (item(2), second_look(), project_plan(3)):
@@ -266,11 +260,8 @@ async def test_while_the_owners_chat_is_open_viki_starts_none_of_its_own(rig: Ri
     await refused("busy", rig.start(5))
 
     assert len(await rig.service.stop_all()) == 2 and rig.service.running() == []
-    assert (await rig.start(2, by_owner=False)).state == "running"  # a busy refusal stored nothing
+    assert (await rig.start(2, by_owner=False)).state == "running"
     await refused("busy", rig.service.start(SCOPE, second_look(), "prepare", by_owner=False))
-
-
-# ---- a second look names no note Never send holds back ------------------------------------------
 
 
 async def test_a_second_look_names_no_note_under_a_never_send_folder(store: SessionStore) -> None:
@@ -355,9 +346,6 @@ async def test_a_project_plan_whose_note_a_never_send_folder_holds_is_refused(
     assert rig.host.calls == [] and rows(store) == []
 
 
-# ---- a failed second look reports its failure ---------------------------------------------------
-
-
 async def test_a_second_look_whose_turn_fails_reports_it(rig: Rig) -> None:
     mission = await second(rig)
     rig.actor(mission).emit(done("error"))
@@ -379,9 +367,6 @@ async def test_a_second_look_whose_brief_is_not_sent_reports_it(rig: Rig) -> Non
     (failed,) = await rig.service.poll(WALL)
     assert (failed.state, failed.reason) == ("failed", "not_sent")
     assert closes(rig) == [failed.session_id]
-
-
-# ---- an open plan keeps its place without its item -----------------------------------------------
 
 
 def overdue(n: int) -> ItemRecord:
@@ -411,9 +396,6 @@ async def test_an_open_plan_holds_vikis_next_plan_after_its_item_is_gone(
     await refused("busy", rig.service.start(SCOPE, grown, "prepare", by_owner=False))
     assert rig.service.running() == [first]
     assert (await rig.service.start(SCOPE, grown, "prepare", by_owner=True)).state == "running"
-
-
-# ---- the user's Stop holds an item against VIKI's own restarts ---------------------------------
 
 
 async def test_the_owners_stop_holds_the_item_against_vikis_own_restarts(
@@ -453,6 +435,5 @@ async def test_a_deadline_does_not_hold_the_item_past_its_state(rig: Rig) -> Non
     moved = replace(record, state_hash=NEW_STATE_HASH)
     started: MissionRecord = await rig.service.start(SCOPE, moved, "prepare", by_owner=False)
     assert started.state == "running"
-    # Another scope's item under the same key is another item.
     await rig.service.stop(started.mission_id)
     assert (await rig.service.start(OTHER, record, "prepare", by_owner=False)).state == "running"

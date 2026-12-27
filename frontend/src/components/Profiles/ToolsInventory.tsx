@@ -36,7 +36,6 @@ const REASON_TEXT: Record<InventoryReason, string> = {
   unavailable: "This is unavailable.",
 };
 
-// "disabled" is a chat's MCP switch turned off for the vault: Bot settings words it "Off in this vault".
 const STATUS_STATE: Record<McpServerRow["status"], BotMcpRowState> = {
   connected: "connected",
   failed: "failed",

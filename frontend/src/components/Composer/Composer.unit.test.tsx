@@ -326,7 +326,7 @@ test("a refused send's text comes back into the box it was cleared from", async 
   fireEvent.change(box, { target: { value: "A long paragraph" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await act(async () => {});
-  expect(box.value).toBe(""); // local handoff completed
+  expect(box.value).toBe("");
   rerender(
     <Composer running={false} onSend={vi.fn()} onStop={vi.fn()} refused="A long paragraph" />,
   );
@@ -1703,8 +1703,6 @@ test("opening a focused drafts panel preserves its position during content growt
   expect(slot.scrollTop).toBe(400);
   expect(document.activeElement).toBe(summary);
 });
-
-// --- the context ring's slot ---
 
 test("contextControl renders right after the model chip, outside it, before the send control", () => {
   const { container } = mount({

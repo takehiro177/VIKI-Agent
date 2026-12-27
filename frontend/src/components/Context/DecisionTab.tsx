@@ -93,7 +93,6 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-/** Local "HH:MM" for the tab's stamps. */
 function localClock(stamp: string): string {
   const at = new Date(stamp);
   return `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;

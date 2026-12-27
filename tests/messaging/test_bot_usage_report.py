@@ -278,7 +278,7 @@ def test_top_20_routes_fold_and_routes_omitted(store: SessionStore) -> None:
     assert len(result["routes"]) == 20
     assert result["routes_omitted"] == 3
     assert {route["model"] for route in result["routes"]} == {f"model-{n}" for n in range(4, 24)}
-    assert result["routes"][0]["model"] == "model-23"  # tokens desc
+    assert result["routes"][0]["model"] == "model-23"
 
 
 def test_summary_booleans_are_bool_not_int(store: SessionStore) -> None:

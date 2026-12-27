@@ -474,8 +474,6 @@ async def test_started_mode_is_the_mode_the_cli_reports() -> None:
         await driver.close()
 
 
-# --- what a permission card shows ----------------------------------------------------------------
-
 # The card text bound and the refusal the owner's chat shows, as the driver states them.
 CARD_TEXT_LIMIT = 16_000
 MSG_REQUEST_LIMIT = (
@@ -900,7 +898,6 @@ async def test_two_cards_without_a_tool_use_id_never_share_a_key() -> None:
         first, second = (e.tool_use_id for e in events if isinstance(e, PermissionRequested))
         [cancelled] = [e.tool_use_id for e in events if isinstance(e, RequestCancelled)]
         assert first and second and first != second and cancelled == first
-        # A late decision for the first card never answers the second.
         assert not driver.respond(first, PermissionAnswer(allow=True))
         assert driver.pending() == [second]
         assert driver.respond(second, PermissionAnswer(allow=False))
@@ -908,9 +905,6 @@ async def test_two_cards_without_a_tool_use_id_never_share_a_key() -> None:
     finally:
         await driver.close()
         await asyncio.gather(*tasks, return_exceptions=True)
-
-
-# --- what the owner reads, through the session's stream ---------------------------------------
 
 
 async def session_card(tmp_path: Path, tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -982,9 +976,6 @@ async def test_the_stream_card_shows_the_workflow_script(tmp_path: Path) -> None
     assert card["summary"] == f"Tidy the inbox\n{script}"
 
 
-# --- plan cards ---------------------------------------------------------------------------------
-
-
 def status(mode: str) -> dict[str, Any]:
     return {"type": "system", "subtype": "status", "permissionMode": mode, "session_id": SID}
 
@@ -1012,7 +1003,7 @@ async def test_plan_approval_does_not_widen_past_the_owners_latest_pick() -> Non
         assert driver.respond("toolu_plan", PermissionAnswer(allow=True))
         result = await task
         assert isinstance(result, PermissionResultAllow)
-        assert not result.updated_permissions  # the owner's pick stands
+        assert not result.updated_permissions
     finally:
         await driver.close()
         if task is not None:

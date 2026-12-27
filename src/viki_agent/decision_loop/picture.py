@@ -62,7 +62,6 @@ UNCOMMITTED_LIMIT_S = 7200
 BEHIND_LIMIT = 10
 # Five lines are about what the owner reads at a glance; the rest stays in the counts.
 MAX_LINES_PER_KIND = 5
-# A page of lines stays short whatever the app holds.
 MAX_LINES = 20
 
 CHAT_FLAGS = ("waiting", "failed", "stalled", "looping", "unopened", "context_full")

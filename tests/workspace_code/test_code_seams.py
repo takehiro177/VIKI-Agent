@@ -55,9 +55,6 @@ def _checkout_pair(tmp_path: Path) -> tuple[Path, Path]:
     return folder, worktree
 
 
-# --- the given checkout -----------------------------------------------------------------------
-
-
 @needs_git
 def test_read_at_reads_the_given_checkout(tmp_path: Path) -> None:
     folder, worktree = _checkout_pair(tmp_path)
@@ -74,9 +71,6 @@ def test_diff_at_reads_the_given_checkout(tmp_path: Path) -> None:
     changed = code_diff.diff_at(git, worktree, "a.txt")
     assert changed.text is not None and "-alpha\n+beta\n" in changed.text
     assert code_diff.diff_at(git, folder, "a.txt") == FileDiff("a.txt", None, "no_diff")
-
-
-# --- refs are checked before anything else ----------------------------------------------------
 
 
 def test_refused_refs_reach_no_filesystem_and_no_git(tmp_path: Path) -> None:
@@ -143,9 +137,6 @@ def test_a_link_out_of_the_root_is_refused(tmp_path: Path) -> None:
     assert code(code_files.resolve_at, root, "out", want="dir") == "invalid_path"
 
 
-# --- diffs between two commits ----------------------------------------------------------------
-
-
 @needs_git
 def test_between_diffs_two_commits_and_reads_no_worktree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -202,8 +193,6 @@ def test_between_a_side_over_the_limit_is_too_large_with_no_diff(
     assert result == FileDiff("a.txt", None, "too_large")
     assert "cat-file" in _subcommands(calls) and "diff" not in _subcommands(calls)
 
-
-# --- status records ---------------------------------------------------------------------------
 
 # One `git status` output with every shape: a link, a gitlink, an unmerged path, a nested
 # repository, a rename and a file removed from the index but left on disk.
@@ -277,9 +266,6 @@ def test_status_records_have_no_cap_and_refuse_a_malformed_output() -> None:
     ):
         with pytest.raises(ValueError):
             code_git.status_records(raw)
-
-
-# --- Git answers ------------------------------------------------------------------------------
 
 
 @needs_git

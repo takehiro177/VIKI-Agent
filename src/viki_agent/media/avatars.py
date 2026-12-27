@@ -664,7 +664,6 @@ class AvatarService:
     ) -> Mapping[str, object]:
         worker = Path(__file__).with_name("media_worker.py")
         env = media_worker._worker_env(sys.platform, os.environ)
-        # media_worker.main's avatar shape: source, --avatar, x, y, edge, rotation.
         argv = compiled.worker_argv(
             "media",
             [

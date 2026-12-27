@@ -80,7 +80,7 @@ test("a duplicate envelope leaves the snapshot identical and calls no listener",
   const listener = vi.fn();
   store.subscribe(listener);
   const before = store.getSnapshot();
-  store.dispatch(userMessage("a", 1)); // seq <= the view's own seq: a duplicate
+  store.dispatch(userMessage("a", 1));
   expect(store.getSnapshot()).toBe(before);
   expect(store.getSnapshot().sessions.a).toBe(before.sessions.a);
   expect(listener).not.toHaveBeenCalled();
@@ -194,7 +194,7 @@ test("a duplicate session.started commits nothing, report included", () => {
   const before = store.getSnapshot();
   const listener = vi.fn();
   store.subscribe(listener);
-  store.dispatch(sessionStarted("a", 2)); // seq <= the view's own seq
+  store.dispatch(sessionStarted("a", 2));
   expect(store.getSnapshot()).toBe(before);
   expect(listener).not.toHaveBeenCalled();
 });
@@ -280,7 +280,7 @@ test("kanban.changed commits kanban[id] = prev + 1, counted per workspace", () =
 test("kanban.changed drops a frame from another generation, and one whose seq is not ahead", () => {
   const store = new AppStore();
   store.dispatch(kanbanChanged("w1", 1, "11111111-1111-4111-8111-111111111111"));
-  store.dispatch(kanbanChanged("w1", 2, "33333333-3333-4333-8333-333333333333")); // wrong generation
+  store.dispatch(kanbanChanged("w1", 2, "33333333-3333-4333-8333-333333333333"));
   expect(store.getSnapshot().kanban).toEqual({ w1: 1 });
   store.dispatch(kanbanChanged("w1", 1, "11111111-1111-4111-8111-111111111111")); // seq <= last
   expect(store.getSnapshot().kanban).toEqual({ w1: 1 });

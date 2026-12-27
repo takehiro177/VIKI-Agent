@@ -103,7 +103,6 @@ function storeLayout(layout: PaneLayout): void {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(layout));
 }
 
-/** Alpha alone in the left pane, Beta in the right one, which has the focus. */
 function twoPanes(): PaneLayout {
   return moveTab(openTab(singlePane(), A), B, { group: "g1", zone: "right" });
 }

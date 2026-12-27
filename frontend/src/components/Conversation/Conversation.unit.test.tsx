@@ -130,8 +130,6 @@ test("a long session title is truncated to one line instead of wrapping into the
   expect(titleRule).toMatch(/min-width:\s*0/);
 });
 
-/* --- the conversation render path is memoized ------------------------------------------------- */
-
 /** Two finished turns' worth of prose and a third turn still streaming — the shape a resumed
  * session is in the moment the user sends a message. `view` opens a new turn at every
  * user.message, so the second `turn.started` needs an id of its own. */
@@ -278,8 +276,6 @@ test("a plain profile's reply keeps r3 and Profile", () => {
     "Profile",
   ]);
 });
-
-/* --- frontend-5: auto-follow reads position, not only the scroll event ------------------------- */
 
 /** The column as Shell composes it, with the ancestor's scroll metrics faked in (jsdom reports
  * zero heights). Returns the real scroll box and a way to commit another delta into it. */
@@ -495,7 +491,7 @@ test("narrowing the window keeps a followed column on its end, whichever comes f
   second.delta(" two");
   relayOut(second.host, { width: 529, height: 400 }, 200);
   act(() => {
-    second.host.dispatchEvent(new Event("scroll")); // the scroll event lands first
+    second.host.dispatchEvent(new Event("scroll"));
   });
   expect(second.container.querySelector(".jump-pill")).toBeNull();
   second.delta(" three");
@@ -574,8 +570,6 @@ test("content arriving under a followed column still follows it", () => {
   expect(container.querySelector(".jump-pill")).toBeNull();
 });
 
-/* --- containment: untrusted text cannot widen the column -------------------------------------- */
-
 test("a long unbroken token wraps instead of widening the centre column", () => {
   // Everything in this column is text the app did not write; one 400-character URL or hash would
   // otherwise paint through the 720px .message-column and turn on the conversation pane's own
@@ -608,8 +602,6 @@ test("the conversation passes its userLabel down to every sent message", () => {
   );
   expect(container.querySelector(".user-at")?.textContent).toMatch(/^Sora · \d\d:\d\d$/);
 });
-
-/* --- frontend-1: a page that does not fill the box asks for the one before it ----------------- */
 
 /** The column with a page already landed and `cursor` left to page through. */
 function paged(cursor: string | null, historyLoading = false): SessionView {
@@ -663,8 +655,6 @@ test("with no older page there is nothing to ask for", () => {
   expect(onLoadOlder).not.toHaveBeenCalled();
 });
 
-/* --- frontend-2: the prepend anchor follows content that streams in below ---------------------- */
-
 test("a page landing after content streamed in below restores what the user was reading", () => {
   const { host, delta } = mounted();
   delta(" two");
@@ -687,8 +677,6 @@ test("a page landing after content streamed in below restores what the user was 
   );
   expect(host.scrollTop).toBe(700);
 });
-
-/* --- turn actions: quote, new chat, the renamed reuse, and retry ------------------------------- */
 
 function failedTurn(status: "error" | "cancelled" = "error"): SessionView {
   return view([userMessage("hi"), turnStarted, textDone("x"), turnDone(status)]);
@@ -823,8 +811,6 @@ test("Retry… never offers on a history turn, even one carrying a live-looking 
   render(<Conversation view={historic} nowMs={NOW} onOpenUrl={vi.fn()} onRetryTurn={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Retry…" })).toBeNull();
 });
-
-/* --- the finished-turn "More actions" (⋯) menu ------------------------------------------------- */
 
 test("the turn menu trigger advertises itself as a menu and closes again on Escape", async () => {
   const v = failedTurn();
@@ -961,10 +947,6 @@ test("Conversation shows a sent excerpt as a citation once the api and workspace
   expect(container.querySelector(".user-turn pre")?.textContent).toBe("body");
 });
 
-/* --- renderBlock's `background` prop tracks the turn around the row, not the row itself ------- */
-
-/* --- a block-level jump moves the highlight to one routing row, not the whole turn ------------- */
-
 test("jumpTo with a blockId focuses and outlines that routing row, not the whole turn", () => {
   const withRouting = view([
     userMessage("hi"),
@@ -1072,8 +1054,6 @@ test("a running routing block reads Running while its turn runs, and Running in 
   );
 });
 
-/* --- turn-actions slot for custom actions on finished turns ------------------------------------ */
-
 test("renderTurnActions renders custom actions in the turn-actions row for a finished turn", () => {
   const v = failedTurn();
   const renderTurnActions = vi.fn((turn) => (
@@ -1116,8 +1096,6 @@ test("renderTurnActions appears in the turn-actions row even when no other actio
   expect(container.querySelector(".turn-actions")).not.toBeNull();
   expect(container.querySelector('[data-testid="only-action"]')).not.toBeNull();
 });
-
-/* --- waiting steers render below the last turn, and the announcer skips a folded turn ---------- */
 
 function steerPending(steerId: string, text: string, images = 0, at = AT): Item {
   return { type: "steer.pending", data: { steer_id: steerId, text, command: "", images, at } };

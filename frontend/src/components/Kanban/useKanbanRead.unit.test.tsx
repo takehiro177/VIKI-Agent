@@ -299,7 +299,7 @@ it(
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(entries).toHaveBeenCalledTimes(8); // the final, scripted success
+    expect(entries).toHaveBeenCalledTimes(8);
     expect(result.current.state).toMatchObject({ phase: "ready", stale: false });
     expect(outcomes).toHaveLength(0); // every scripted outcome was consumed, none left over
   },
@@ -333,7 +333,7 @@ it("marks stale after two consecutive hard failures and clears it on the next su
   expect(result.current.state).toMatchObject({ phase: "ready", stale: true });
 
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(2 * KANBAN_RETRY_MS); // next retry: the scripted success
+    await vi.advanceTimersByTimeAsync(2 * KANBAN_RETRY_MS);
   });
   expect(result.current.state).toMatchObject({ phase: "ready", stale: false });
 });
@@ -431,7 +431,7 @@ it("reads Bots every pass and keeps the last list when a read fails", async () =
   });
   expect(list).toHaveBeenCalledTimes(2);
   expect(result.current.bots).toEqual([botA]); // kept, not cleared, on the failed read
-  expect(result.current.projects).toEqual(projectsMap); // the projects map is kept too
+  expect(result.current.projects).toEqual(projectsMap);
 });
 
 it("botsRead is false until a Bots list read resolves, true after, and unchanged by a rejection", async () => {
@@ -742,7 +742,7 @@ it("a clean pass after a failed one schedules nothing more (F3, PE)", async () =
     await vi.advanceTimersByTimeAsync(0);
   });
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS); // the auto-retry succeeds: failures -> 0
+    await vi.advanceTimersByTimeAsync(KANBAN_RETRY_MS);
   });
   expect(entries).toHaveBeenCalledTimes(2);
 

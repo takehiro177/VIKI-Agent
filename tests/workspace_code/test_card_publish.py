@@ -379,9 +379,6 @@ def test_the_scans_catch_force_a_plus_refspec_the_base_and_other_values() -> Non
                          "--base=main", "--title=Something else", "--body="]) != []  # fmt: skip
 
 
-# --- publish ------------------------------------------------------------------------------------
-
-
 async def test_publish_pushes_that_commit_then_opens_the_draft_with_the_title_shown(
     rig: Rig,
 ) -> None:
@@ -514,11 +511,7 @@ async def test_a_push_whose_outcome_is_unknown_opens_no_pull_request(
     monkeypatch.setattr(rig.integration, "push", unknown)
     rig.answer(_out([]))
     assert await rig.refused() == "push_unknown"
-    # Only the read before the push ran: no create.
     assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"]]
-
-
-# --- the pins, each on its own, before any push -------------------------------------------------
 
 
 async def test_another_worktree_is_not_the_cards(rig: Rig) -> None:
@@ -801,8 +794,6 @@ async def test_a_bad_body_is_refused_before_anything(
     rig.nothing_left()
 
 
-# --- automatic Publish --------------------------------------------------------------------------
-
 KEY = (VAULT, card_key(VAULT, REF))
 NEXT = _id(3)  # a later run's session
 # The owner's kind of release workflow: it fires on a pushed tag or by hand, never on a branch
@@ -857,7 +848,6 @@ async def test_auto_publish(rig: Rig) -> None:
     assert rig.gated == [rig.code.workspace_id]
     assert rig.remote_branch().strip() == rig.head
     assert rig.publisher.published_cards() == frozenset({KEY})
-    # Marked: the same check never publishes by itself again.
     assert await rig.refused(auto=True) == "auto_done"
 
 
@@ -1177,7 +1167,6 @@ async def test_auto_refusals(
     await setup(rig, monkeypatch)
     pushes, calls = len(rig.pushes), len(rig.run.calls)
     assert await rig.refused(auto=True) == code
-    # Refused before anything is read from GitHub or pushed.
     assert (len(rig.pushes), len(rig.run.calls)) == (pushes, calls)
     assert rig.publisher.published_cards() == frozenset(
         {KEY} if setup is _published_by_itself else ()

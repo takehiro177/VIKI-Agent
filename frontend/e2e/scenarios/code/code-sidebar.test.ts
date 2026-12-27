@@ -24,7 +24,6 @@ const NEXT_REF = "src/a-long-file-name-that-stays-readable-in-the-narrow-code-si
 const DRAFT = "Keep this draft exactly.";
 const AT = "2026-01-01T00:00:00Z";
 let server: Server | undefined;
-/** The running server; a test that reads it before the start fails here. */
 function running(): Server {
   if (!server) throw new Error("the e2e server is not running");
   return server;

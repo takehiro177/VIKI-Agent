@@ -1,4 +1,3 @@
-/** Owned routines use the existing editor, rehearsal, controls and isolated run history. */
 import { type ReactElement, useMemo, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import {
