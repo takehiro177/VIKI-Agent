@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -361,37 +361,36 @@ class CommandRunner:
                 return text, turns
         raise CommandDispatchRejected("stale_generation")
 
-    def _recover(self, record: CommandRecord) -> CommandRecord:
-        if record.state in {"accepted", "dispatching"} and record.command_id not in self._owned:
+    def _recover[Told: CommandSummary](self, record: Told, owned: Set[str] = frozenset()) -> Told:
+        """A message that nobody sends any more has no known end. `owned` are those on their way
+        when the read began: one that ended meanwhile was read just before its last write."""
+        if (
+            record.state in {"accepted", "dispatching"}
+            and record.command_id not in self._owned
+            and record.command_id not in owned
+        ):
             return replace(record, state="unknown", reason="internal")
         return record
 
     async def get(self, command_id: str) -> CommandRecord:
+        owned = frozenset(self._owned)
         record = await storage_call(lambda: self.service.get(command_id))
-        return self._recover(record)
+        return self._recover(record, owned)
 
     async def list(
         self, *, after: str | None = None, limit: int = 50, newest: bool = False
     ) -> CommandPage:
         read = self.service.recent if newest else self.service.list
+        owned = frozenset(self._owned)
         page = await storage_call(lambda: read(after=after, limit=limit))
-        return replace(
-            page,
-            commands=[
-                replace(row, state="unknown", reason="internal")
-                if row.state in {"accepted", "dispatching"} and row.command_id not in self._owned
-                else row
-                for row in page.commands
-            ],
-        )
+        return replace(page, commands=[self._recover(row, owned) for row in page.commands])
 
     async def find_draft_command(self, session_id: str, draft_revision: int) -> CommandSummary:
+        owned = frozenset(self._owned)
         summary = await storage_call(
             lambda: self.service.find_draft_command(session_id, draft_revision)
         )
-        if summary.state in {"accepted", "dispatching"} and summary.command_id not in self._owned:
-            return replace(summary, state="unknown", reason="internal")
-        return summary
+        return self._recover(summary, owned)
 
     async def _stop_jobs(self, jobs: list[asyncio.Task[None]]) -> None:
         for job in jobs:

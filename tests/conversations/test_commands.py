@@ -708,6 +708,40 @@ async def test_a_refused_excerpt_ends_not_dispatched_with_its_own_reason(
     assert _query(service, "SELECT state,reason FROM commands") == [("not_dispatched", reason)]
 
 
+@pytest.mark.parametrize("read", ["get", "list", "recent", "find_draft_command"])
+async def test_a_message_that_ends_while_it_is_read_is_not_told_as_unknown(
+    service: CommandService, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """Its row said `dispatching`, and the runner had let go of it before it could answer."""
+    runner = CommandRunner(service, cast(Any, None))
+    service.accept(INPUT)
+    service.mark_dispatching(CID)
+
+    async def told() -> tuple[str, str]:
+        if read == "get":
+            row = await runner.get(CID)
+        elif read == "find_draft_command":
+            row = await runner.find_draft_command(SID, 1)
+        else:
+            row = (await runner.list(newest=read == "recent")).commands[0]
+        return row.state, row.reason
+
+    assert await told() == ("unknown", "internal")  # nobody sends it
+    runner._owned.add(CID)
+    stored = getattr(service, read)
+
+    def ends_meanwhile(*args: Any, **options: Any) -> Any:
+        found = stored(*args, **options)
+        service.finish(CID, "unknown", "native_unconfirmed")
+        runner._owned.discard(CID)
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(service, read, ends_meanwhile)
+        assert await told() == ("dispatching", "")
+    assert await told() == ("unknown", "native_unconfirmed")
+
+
 def test_uncertain_lists_earlier_launches_unknown_sends_only(
     service: CommandService, tmp_path: Path
 ) -> None:
