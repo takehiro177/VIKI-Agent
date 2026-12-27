@@ -312,7 +312,8 @@ test("the part above loads when the reader comes to the top, and nothing on scre
     if (!box) throw new Error("the conversation was not rendered");
     const pointer = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(pointer.x, pointer.y);
-    /** Goes to the top, lets more in, and says how far the turn under the pointer moved then. */
+    /** Goes to the top, lets more in, and says how far the turn at the pointer moved then: the next
+     * one down when the pointer is between two. */
     const moved = async (count: number) => {
       await expect
         .poll(async () => {
@@ -321,10 +322,12 @@ test("the part above loads when the reader comes to the top, and nothing on scre
         })
         .toBeLessThanOrEqual(120);
       await stableLayout(page, [".conversation-list"]);
-      const id = await page.evaluate(
-        ({ x, y }) =>
-          document.elementFromPoint(x, y)?.closest("[data-turn-id]")?.getAttribute("data-turn-id"),
-        pointer,
+      const id = await turns.evaluateAll(
+        (nodes, y) =>
+          nodes
+            .find((node) => node.getBoundingClientRect().bottom > y)
+            ?.getAttribute("data-turn-id"),
+        pointer.y,
       );
       const top = () =>
         page
