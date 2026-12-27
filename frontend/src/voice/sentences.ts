@@ -7,7 +7,7 @@ import type { HastNode, HastRoot, ParseResult } from "../components/Conversation
 import { parseMarkdown } from "../components/Conversation/markdownTree";
 import type { Block } from "../state/view";
 import { detectLanguage, type ReadAloudLanguage, speakable, speechChunks } from "./readAloudText";
-import { cleanLines, MAX_SPOKEN_CHARS, MAX_SPOKEN_SENTENCES } from "./spokenAnswer";
+import { cleanLines, MAX_SPOKEN_CHARS, MAX_SPOKEN_SENTENCES, spokenAnswer } from "./spokenAnswer";
 
 export const MIN_CHUNK_CHARS = 20;
 export const MIN_CJK_CHUNK_CHARS = 6;
@@ -204,7 +204,8 @@ function processStretch(
 }
 
 /** Tracks the spoken-text stream of one reply as its blocks grow. Each call hands back only the
- * chunks produced since the last call. */
+ * chunks produced since the last call. At the reply's end a last stretch with no paragraph to speak
+ * (only a list, say) gives what `spokenAnswer` reads of it. */
 export function createSpokenStream(parse: (text: string) => ParseResult = parseMarkdown) {
   const stretches: StretchState[] = [];
 
@@ -238,6 +239,15 @@ export function createSpokenStream(parse: (text: string) => ParseResult = parseM
           state.emitted = state.packer.out.length;
           for (const text of fresh) out.push({ text, group });
         }
+      }
+      const group = texts.length - 1;
+      const last = stretches[group];
+      if (done && last?.emitted === 0) {
+        const answer = spokenAnswer([parse((texts[group] as string).slice(0, MAX_PARSE_CHARS))]);
+        const lang = detectLanguage(answer?.prose ?? "") ?? "en";
+        const chunks = sentenceChunks(answer?.text ?? "", lang);
+        last.emitted = chunks.length;
+        for (const text of chunks) out.push({ text, group });
       }
       return out;
     },

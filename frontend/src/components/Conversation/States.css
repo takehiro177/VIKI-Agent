@@ -1,4 +1,5 @@
-/* EmptyState puts a Bot face in the mark's slot; bound chats show no portrait row or chips. */
+/* EmptyState puts a Bot face in the mark's slot; bound chats show no portrait row or chips.
+   The box keeps one line, so the face stays in view above a long draft. */
 
 .conversation:has(> .conversation-scroll .empty-brand-face) > .composer-slot .composer-box {
   max-height: 54px;
@@ -117,6 +118,11 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .empty-session-tile:hover {
@@ -157,14 +163,6 @@ html[data-density="compact"] .empty-interactive .empty-brand .empty-wordmark {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 8px;
-}
-
-.empty-session-tile {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  text-align: left;
-  overflow-wrap: anywhere;
 }
 
 .empty-session-tile strong {

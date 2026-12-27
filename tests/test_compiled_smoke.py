@@ -14,6 +14,7 @@ import os
 import struct
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -138,3 +139,24 @@ async def test_run_kills_and_returns_on_timeout(tmp_path: Path) -> None:
     )
     assert code != 0
     assert out == b""
+
+
+@pytest.mark.parametrize(
+    ("code", "line", "passed"),
+    [
+        (0, b'{"type":"ready","engine":"pywhispercpp"}', True),
+        (4, b'{"type":"error","code":"model_unavailable"}', True),
+        (1, b'{"type":"error","code":"internal"}', False),
+        (2, b'{"type":"error","code":"invalid_input"}', False),
+        (1, b"", False),  # killed at the time limit, or it died before its first line
+    ],
+)
+async def test_the_voice_check_needs_a_worker_that_reached_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, line: bytes, passed: bool
+) -> None:
+    # Both workers end alike, so only what that end was can tell a working engine from none.
+    monkeypatch.setattr(compiled_smoke, "fake_voice_models", lambda _folder: None)
+    monkeypatch.setattr(compiled_smoke, "run", AsyncMock(return_value=(code, line + b"\n", b"")))
+    ok, detail = await compiled_smoke._check_voice_worker(tmp_path / "app", tmp_path, {})
+    assert ok is passed
+    assert bool(detail) is not passed

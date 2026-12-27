@@ -17,7 +17,7 @@ import pytest
 
 from viki_agent import protection
 from viki_agent.automation.routines import stamp
-from viki_agent.decision_loop import action_registry, saved_actions
+from viki_agent.decision_loop import action_registry, saved_actions, saved_offers
 from viki_agent.decision_loop.action_registry import DRAFTS, LINE_FLAGS, MAX_SAVED
 from viki_agent.decision_loop.changes import ChangeProposals
 from viki_agent.decision_loop.contracts import DecisionLoopError, canonical_json
@@ -432,6 +432,28 @@ def test_a_declined_offer_blocks_its_shape_for_good(
     assert len(rows(store)) == 1
     seed(store, *ready(PLANLESS, prefix="other-"))
     assert offers.offer(SCOPE, NOW) is not None
+
+
+def test_only_a_shape_that_will_be_offered_is_sealed(
+    store: SessionStore, offers: SavedOffers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sealed: list[bytes] = []
+    real = saved_offers._seal
+
+    def counted(context: bytes, plain: bytes, limit: int) -> bytes:
+        sealed.append(context)
+        return real(context, plain, limit)
+
+    monkeypatch.setattr(saved_offers, "_seal", counted)
+    seed(store, *ready(), *ready(PLANLESS, prefix="other-"))
+    found = offers.offer(SCOPE, NOW)
+    assert found is not None and len(sealed) == 1
+    assert offers.offer(SCOPE, NOW) is None  # one is open
+    offers.act(SCOPE, found.proposal_id, "reject", found.revision, now=NOW)
+    second = offers.offer(SCOPE, NOW)
+    assert second is not None and second.shape != found.shape and len(sealed) == 2
+    offers.act(SCOPE, second.proposal_id, "reject", second.revision, now=NOW)
+    assert offers.offer(SCOPE, NOW) is None and len(sealed) == 2  # both were offered
 
 
 def test_a_retired_row_blocks_its_shape_for_good(

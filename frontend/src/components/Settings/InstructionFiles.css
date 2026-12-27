@@ -8,7 +8,7 @@
 
 .instruction-files-text {
   max-width: 100%;
-  max-height: min(60vh, 480px);
+  max-height: min(60vh / var(--font-scale, 1), 480px);
   overflow: auto;
   margin: 0;
   padding: 8px 12px;

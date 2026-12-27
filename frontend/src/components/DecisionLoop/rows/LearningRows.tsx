@@ -2,8 +2,8 @@
  * The Decision page's Learning row: placed between How VIKI is doing and Data, closed by default.
  * It composes the read-only parts (`rows/LearningParts.tsx`) around this row's own controls: the
  * on/off switch, a hidden settings key (`decision.learning`) read from `values` and saved through
- * `patch` exactly as `DoRow` reads and saves its own (`rows/DoingRows.tsx`'s `DecisionRowsProps`
- * and save pattern). The settings document updates `values` after `patch`; refreshing the page
+ * `patch` exactly as `DoRow` reads and saves its own (the save pattern
+ * of `rows/DoingRows.tsx`). The settings document updates `values` after `patch`; refreshing the page
  * also updates its learning status. Reset what VIKI learned asks the engine to forget its snapshot
  * (an `api.preference` call, not a settings write) and shares `SetupRows.tsx`'s `ConfirmLine`
  * rather than re-implementing the same confirm markup. `DecisionLoopPage.tsx` composes this row
@@ -21,9 +21,9 @@ import {
   type LearningView,
   type PreferenceBody,
 } from "../../../clients/decisionLoop/types";
-import { DecisionRow, Switch, useRowOpen } from "../DecisionRow";
-import { REASON_LABELS } from "../wording";
-import type { DecisionRowsProps } from "./DoingRows";
+import type { DecisionRowsProps } from "../DecisionRow";
+import { DecisionRow, focusRowHeading, SavingButton, Switch, useRowOpen } from "../DecisionRow";
+import { failureLine, formatNumber, REASON_LABELS } from "../wording";
 import {
   AllNumbers,
   CalibrationPart,
@@ -32,12 +32,6 @@ import {
   WhatChanged,
 } from "./LearningParts";
 import { ConfirmLine } from "./SetupRows";
-
-/** `n` with thousands separators, pinned to en-US so a test's locale never moves the digits
- * (matches `DoingRows.tsx` and `LearningParts.tsx`'s own `formatNumber`). */
-function formatNumber(n: number): string {
-  return n.toLocaleString("en-US");
-}
 
 /** "label"/"labels" for the count it follows (matches `Launcher.tsx`'s own `itemsNeedYou` and
  * `SetupRows.tsx`'s own `heldBackWords`, each singular only at exactly 1). */
@@ -171,24 +165,26 @@ export function LearningRow({
     try {
       await api.preference({ name: "reset_learning" });
       setResetConfirming(false);
+      focusRowHeading("learning");
       onRefresh();
-    } catch {
-      setError("Couldn't save that change.");
+    } catch (err) {
+      setError(failureLine(err, "Couldn't save that change.", onRefresh));
     } finally {
       setBusy(false);
     }
   }
 
-  // Like handleReset: a failed save shows the same line and leaves the page as it was.
+  // Like handleReset: a refused save shows the same line and leaves the page as it was.
   async function handlePreference(body: PreferenceBody): Promise<void> {
     if (!writable) return;
     setBusy(true);
     setError(null);
     try {
       await api.preference(body);
+      focusRowHeading("learning"); // the pressed button goes with its pause
       onRefresh();
-    } catch {
-      setError("Couldn't save that change.");
+    } catch (err) {
+      setError(failureLine(err, "Couldn't save that change.", onRefresh));
     } finally {
       setBusy(false);
     }
@@ -221,17 +217,17 @@ export function LearningRow({
         {entry.paused ? (
           <>
             <p className="dloop-hint">{`Paused: fewer than 1 in 4 ${words.paused}.`}</p>
-            <button
-              type="button"
+            <SavingButton
               className="btn alt sm"
-              disabled={disabled}
+              disabled={!writable}
+              saving={busy}
               aria-label={`Try again: ${label}`}
               onClick={() =>
                 void handlePreference({ name: "try_again", candidate: entry.candidate })
               }
             >
               Try again
-            </button>
+            </SavingButton>
           </>
         ) : null}
       </div>
@@ -311,15 +307,15 @@ export function LearningRow({
                 entry.paused ? " - suggestions paused" : ""
               }`}</p>
               {entry.paused ? (
-                <button
-                  type="button"
+                <SavingButton
                   className="btn alt sm"
-                  disabled={disabled}
+                  disabled={!writable}
+                  saving={busy}
                   aria-label={`Show these again: ${KIND_PLURALS[entry.kind]}`}
                   onClick={() => void handlePreference({ name: "raise_again", kind: entry.kind })}
                 >
                   Show these again
-                </button>
+                </SavingButton>
               ) : null}
             </div>
           ))}
@@ -364,19 +360,21 @@ export function LearningRow({
         <ConfirmLine
           text="Reset VIKI's learned values to their starting values? Your recorded decisions and feedback stay."
           confirmLabel="Reset"
+          openerId="learning-reset"
           busy={busy}
           onConfirm={() => void handleReset()}
           onCancel={() => setResetConfirming(false)}
         />
       ) : (
-        <button
-          type="button"
+        <SavingButton
+          id="learning-reset"
           className="btn txt sm"
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
           onClick={() => setResetConfirming(true)}
         >
           Reset what VIKI learned
-        </button>
+        </SavingButton>
       )}
     </DecisionRow>
   );

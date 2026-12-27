@@ -34,8 +34,8 @@ def test_large_file_opens_in_bounded_pages_without_edit_metadata(
     calls: list[tuple[int, int]] = []
     read = osfs.read_regular
 
-    def spy(target: Path, limit: int, **kwargs: Any) -> bytes:
-        if target == path.resolve():
+    def spy(target: str, limit: int, **kwargs: Any) -> bytes:
+        if target == osfs.long_path(path.resolve()):
             calls.append((kwargs["offset"], limit))
         return read(target, limit, **kwargs)
 
@@ -109,11 +109,11 @@ def test_rewriting_a_file_during_a_page_read_discards_the_page(
     read = osfs.read_regular
     rewritten = False
 
-    def rewrite_once(target: Path, limit: int, **kwargs: Any) -> bytes:
+    def rewrite_once(target: str, limit: int, **kwargs: Any) -> bytes:
         nonlocal rewritten
         data = read(target, limit, **kwargs)
         if (
-            target == path.resolve()
+            target == osfs.long_path(path.resolve())
             and not rewritten
             and (limit == SNIFF_BYTES) == (stage == "prefix")
         ):

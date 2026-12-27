@@ -1,12 +1,13 @@
 import { type ReactNode, useId } from "react";
 import type { ProfileSummary } from "../../clients/profiles/profileApi";
 import { BotFace } from "./BotFace";
-import type { BotStatus, TeamLive } from "./botStatus";
+import type { BotStatus } from "./botStatus";
+import { SeatError, seatErrorText } from "./seatBots";
 import { seatFace, type TeamSeat } from "./team";
 import "./SeatDesk.css";
 
-export const ROUTINES_NEED_ORDINARY =
-  "Scheduled routines need a vault whose policy is Ordinary in Settings → Vault; this conversation still works here.";
+export const READONLY_ROUTINES =
+  "Scheduled routines don't run in a read-only vault; they need an ordinary or protected one. This conversation still works here.";
 
 export function DeskHead({
   face,
@@ -40,6 +41,7 @@ function reuseLine(seat: TeamSeat, profile: ProfileSummary | null | undefined): 
     return `Creates a profile named ${seat.name} from the seat's job description.`;
   if (profile === undefined)
     return `Uses your profile named ${seat.name} if you have one; otherwise creates it from the seat's job description.`;
+  if (profile.archived) return seatErrorText(new SeatError(), seat);
   const name = profile.identity.name;
   return profile.profile_id === seat.profileId
     ? `Uses the seat's profile, ${name}.`
@@ -60,7 +62,6 @@ export function SeatDesk({
 }: {
   seat: TeamSeat;
   status: BotStatus;
-  live: TeamLive;
   vaultName: string;
   policy: string;
   profile: ProfileSummary | null | undefined;
@@ -91,7 +92,7 @@ export function SeatDesk({
         status={status.text}
         headingRef={headingRef}
       />
-      <p>{seat.starter?.purpose}</p>
+      <p>{seat.starter.purpose}</p>
       <h3>Opening this seat</h3>
       <ul>
         <li>{reuseLine(seat, profile)}</li>
@@ -105,10 +106,10 @@ export function SeatDesk({
       <p className="bots-note">
         {`${seat.name} uses the same profile in every vault, so editing it changes ${seat.name}'s next conversations everywhere.`}
       </p>
-      {policy !== "ordinary" && <p className="bots-note">{ROUTINES_NEED_ORDINARY}</p>}
+      {policy === "existing_readonly" && <p className="bots-note">{READONLY_ROUTINES}</p>}
       <details>
         <summary>Read the job</summary>
-        <pre className="bots-job">{seat.starter?.instructions}</pre>
+        <pre className="bots-job">{seat.starter.instructions}</pre>
       </details>
       <button
         type="button"

@@ -8,7 +8,6 @@ import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
   en: {
-    "issues.tab": "Issues",
     "issues.checkout": "Checkout",
     "issues.this_folder": "This folder",
     "issues.worktree": "{branch} (worktree)",

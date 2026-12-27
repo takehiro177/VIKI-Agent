@@ -17,6 +17,7 @@ from tests.workspace_code.test_code_git import _commit, _git, _repo, needs_git
 from viki_agent import osfs, winproc
 from viki_agent.code import code_review
 from viki_agent.code.code_files import CodeError, FileText
+from viki_agent.code.code_health import STATUS_TIMEOUT_S
 from viki_agent.code.code_review import (
     MAX_REVIEW_ENTRIES,
     CodeReview,
@@ -729,6 +730,24 @@ def test_binary_and_decode_failures_still_charge_the_review_budget(
 
 
 @needs_git
+def test_the_changes_get_the_time_the_health_read_gives_the_same_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    real = rig.git.git
+    limits: list[float] = []
+
+    def timed(root: Path, *args: str, timeout: float = 5.0) -> str:
+        if "status" in args:
+            limits.append(timeout)
+        return real(root, *args, timeout=timeout)
+
+    monkeypatch.setattr(rig.git, "git", timed)
+    _entries(rig)
+    assert limits == [STATUS_TIMEOUT_S]
+
+
+@needs_git
 def test_a_worktrees_review_carries_its_integration_and_the_folders_none(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     worktree_id, path = rig.worktree()
@@ -786,13 +805,26 @@ def test_against_base_compares_with_the_sync_base_and_answers_none_without_one(
 
 
 @needs_git
-def test_against_base_is_none_while_the_base_has_no_commit_yet(tmp_path: Path) -> None:
+def test_against_base_lists_commits_from_the_local_branch_while_the_remote_copy_is_missing(
+    tmp_path: Path,
+) -> None:
     rig = _rig(tmp_path)
     _git(rig.folder, "remote", "add", "origin", "https://github.com/o/r.git")  # never fetched
-    worktree_id, _ = rig.worktree()
+    worktree_id, path = rig.worktree()
+    (path / "new.txt").write_text("new\n", encoding="utf-8")
+    _commit(path, "in the worktree")
     review = _review(rig)
-    assert review.review(rig.workspace_id, worktree_id, against_base=True).integration is None
-    assert review.review(rig.workspace_id, worktree_id).integration is not None
+
+    based = review.review(rig.workspace_id, worktree_id, against_base=True)
+    assert based.integration is not None
+    assert (based.integration.target_branch, based.integration.target_oid) == (
+        "main",
+        _head(rig.folder),
+    )
+    assert "in the worktree" in [commit.subject for commit in based.integration.commits]
+    # The host may have no `main`, so neither read offers a page to open a pull request into it.
+    assert based.pull_request_url is None
+    assert review.review(rig.workspace_id, worktree_id).pull_request_url is None
 
 
 @needs_git
@@ -827,6 +859,7 @@ def test_a_local_bare_origin_is_ready_with_its_tracking_oid_and_no_page(tmp_path
 def test_a_worktree_on_a_known_host_gets_its_pull_request_page(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     _git(rig.folder, "remote", "add", "origin", f"https://user:token{AT}github.com/o/r.git")
+    _git(rig.folder, "update-ref", "refs/remotes/origin/main", "HEAD")  # as a fetch leaves it
     worktree_id, _ = rig.worktree()
     review = _review(rig)
 

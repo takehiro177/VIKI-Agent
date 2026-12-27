@@ -79,6 +79,7 @@ class Command:
     description: str
     argument_hint: str = ""
     skill: bool = False  # a vault skill (.claude/skills/*); listed first in the / menu
+    aliases: tuple[str, ...] = ()  # its other names, which Claude Code takes too
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -102,6 +103,7 @@ class CodexModelOption(ModelOption):
 class QuestionOption:
     label: str
     description: str = ""
+    preview: str = ""  # a mock-up or code sample to compare the options by
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -188,6 +190,9 @@ class SessionRow:
     bot: bool = False  # Bot ownership recorded by the app; the sessions route adds it
     bot_id: str | None = None  # the owning Bot; the sessions route sets it with bot_role
     bot_role: BotRole | None = None
+    # The user did not type its first message: a routine or VIKI's own work did (the sessions route
+    # adds these), or it is a fork, which holds its source's.
+    automatic: bool = False
     provider: AgentProvider = "claude"
     # The parts of a chat whose agent changed, oldest first; the last one is this session.
     parts: list[ChatPart] = field(default_factory=list)
@@ -217,11 +222,10 @@ class SessionsResult:
 
 @dataclass(frozen=True, kw_only=True)
 class SearchResult:
-    """A search as an observation. `superseded` means a newer query replaced this one
-    before it scanned; `partial` names the budget that stopped it."""
+    """A search as an observation. `partial` names the budget or cap that cut it short."""
 
     hits: list[SearchHit]
-    state: Literal["ready", "partial", "superseded", "error"]
+    state: Literal["ready", "partial", "error"]
     reason: Literal[
         "",
         "time_budget",
@@ -229,6 +233,7 @@ class SearchResult:
         "file_budget",
         "response_budget",
         "listing_partial",
+        "hit_limit",
         "cancelled",
         "read_failed",
         "project_unreadable",
@@ -652,8 +657,10 @@ class Status(Event):
     TYPE: ClassVar[str] = "status"
     state: str = ""  # "requesting", "compacting", ... ("" when only the mode changed)
     mode: str = ""  # the permission mode, when the CLI reports one
-    model: str = ""  # the model configured for the next Codex turn
+    model: str = ""  # the model saved for the next turn, when no running process reports it
     effort: str | None = None  # the effort configured for the next Codex turn
+    # Claude Code: the saved effort a later process starts with, "" once none waits.
+    next_effort: str | None = None
 
     def data(self) -> dict[str, Any]:
         data = super().data()
@@ -661,6 +668,8 @@ class Status(Event):
             del data["model"]
         if self.effort is None:
             del data["effort"]
+        if self.next_effort is None:
+            del data["next_effort"]
         return data
 
 
@@ -674,7 +683,8 @@ class Compacted(Event):
 @dataclass(frozen=True, kw_only=True)
 class RateLimit(Event):
     TYPE: ClassVar[str] = "rate_limit"
-    status: str  # "allowed" | "allowed_warning" | "rejected"
+    # "allowed_warning", "rejected", or "paid": past the limit, going on with paid extra usage.
+    status: str
     kind: str = ""  # e.g. "five_hour"
     resets_at: int = 0  # epoch seconds
 
@@ -707,6 +717,15 @@ class BackgroundChanged(Event):
         else:
             data.pop("shells")
         return data
+
+
+@dataclass(frozen=True, kw_only=True)
+class CommandsChanged(Event):
+    """The running chat's / menu, whole, in place of the one `session.started` gave: Claude Code
+    adds a connector's prompts once the connector answers."""
+
+    TYPE: ClassVar[str] = "commands.changed"
+    commands: list[Command]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -749,6 +768,15 @@ class Error(Event):
     code: ErrorCode
     message: str  # shown to the user
     recoverable: bool
+    # The extra Claude account (its id, never its folder) a sign-in or billing refusal is about.
+    # None, and left off the wire, for the default account and every other code.
+    account: str | None = None
+
+    def data(self) -> dict[str, Any]:
+        data = super().data()
+        if self.account is None:
+            del data["account"]
+        return data
 
 
 def _all_events() -> dict[str, type[Event]]:

@@ -134,6 +134,5 @@
   .toast {
     bottom: 8px;
     max-height: calc(100cqh - 16px);
-    overflow-y: auto;
   }
 }

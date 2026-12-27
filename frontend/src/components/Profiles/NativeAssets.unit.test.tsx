@@ -481,6 +481,25 @@ it("creates an app profile from an agent, mapping inherit to a null model", asyn
   });
 });
 
+it("a create answered after the view was left moves the user nowhere", async () => {
+  const api = fakeApi({ catalog: vi.fn(async () => catalog({ assets: [asset()] })) });
+  let answer!: (receipt: Awaited<ReturnType<ProfileApi["create"]>>) => void;
+  const create = vi.fn<ProfileApi["create"]>(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const onCreated = vi.fn();
+  const { unmount } = render(
+    <NativeAssets api={api} profileApi={fakeProfileApi({ create })} onCreated={onCreated} />,
+  );
+  fireEvent.click(await screen.findByText("Create an app profile from this agent"));
+  unmount();
+  await act(async () => answer({ profile_id: "new-profile", revision: 1, state_revision: 1 }));
+  expect(onCreated).not.toHaveBeenCalled();
+});
+
 it("a failed create keeps the minted ids for the retry", async () => {
   const api = fakeApi();
   const create = vi

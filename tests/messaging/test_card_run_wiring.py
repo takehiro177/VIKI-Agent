@@ -28,6 +28,7 @@ from viki_agent.decision_loop.engine import DecisionLoopEngine
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_runtime import BotRuntime
 from viki_agent.messaging.card_run_watch import CardRunWatch
+from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.profiles.service import ProfileService
 from viki_agent.session import SessionActor, SessionManager
 
@@ -90,11 +91,28 @@ class Stack:
                 await super().begin_attempt(attempt, document)
 
         class Engine(DecisionLoopEngine):
-            def starts_held(self, *, plan: bool = True) -> bool:
-                return stack.held  # Stop all or the plan pause, as the test sets it
+            # Stop all or the plan pause, as the test sets it
+            def starts_held(
+                self,
+                workspace_id: str | None = None,
+                bot_id: str | None = None,
+                *,
+                plan: bool = True,
+                reading: Any = None,
+            ) -> bool:
+                stack.asked.append((workspace_id, bot_id))
+                return stack.held
+
+        class Launches(ProfileLaunchService):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                stack.launches = self
 
         monkeypatch.setattr(server, "_VaultHub", Hub)
         monkeypatch.setattr(server, "DecisionLoopEngine", Engine)
+        monkeypatch.setattr(server, "ProfileLaunchService", Launches)
+        self.asked: list[tuple[str | None, str | None]] = []
+        self.launches: ProfileLaunchService
         # Decision's hold on automatic starts; off here, since a fresh app has no plan reading.
         self.held = False
         # Added when absent, so an app that never builds a watch fails an assertion, not setup.
@@ -391,6 +409,7 @@ async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_li
         # nothing, and the launcher retries it later.
         stack.held = True
         assert _code(await claim("check", checker)) == (409, "auto_held")
+        assert stack.asked[-1] == (None, bot["bot_id"])  # the Bot's own account decides
         assert stack.kinds() == [] and stack.notified == []
         stack.held = False
         claimed = await claim("check", checker)
@@ -406,6 +425,19 @@ async def test_check_and_fix_claims_wait_out_decisions_hold_and_claim_once_it_li
         fixed = await claim("fix", fixer)
         assert fixed.status_code == 201, fixed.text
         assert stack.run(fixed.json()["run_id"]) == ("fix", "live", 1)
+
+
+async def test_the_app_tells_from_the_catalog_whether_a_transcript_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = _id()
+    monkeypatch.setattr(
+        server.Catalog, "has_transcript_for_cleanup", lambda _self, session_id: session_id == held
+    )
+    stack = Stack(tmp_path, monkeypatch)
+    async with stack.serving():
+        assert not stack.launches.transcript_gone(held)
+        assert stack.launches.transcript_gone(_id())
 
 
 async def test_thread_and_task_binds_attach_while_decision_holds_starts(

@@ -6,10 +6,11 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, BinaryIO
 from unittest.mock import Mock
 
 import httpx2
@@ -183,6 +184,45 @@ def test_installed_payload_materializes_create_only_and_refuses_modified_runtime
     with pytest.raises(magpie.MagpieError, match="runtime_unavailable"):
         magpie.materialize(source, root)
     assert target.read_bytes() == b"changed"
+
+
+@pytest.mark.parametrize("cut", [0, 3])
+def test_a_short_file_a_killed_older_version_left_is_unpacked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: int
+) -> None:
+    source, payload = compressed_bundle(tmp_path, monkeypatch)
+    root = tmp_path / "private"
+    target = magpie.materialize(source, root)
+    target.write_bytes(payload[:cut])
+    assert magpie.materialize(source, root) == target
+    assert target.read_bytes() == payload
+
+
+def test_a_kill_while_unpacking_does_not_stop_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, payload = compressed_bundle(tmp_path, monkeypatch)
+    root = tmp_path / "private"
+    whole = magpie._payload
+
+    def cut(path: Path, expected: tuple[str, int], stream: BinaryIO | None = None) -> None:
+        if stream is None:
+            return whole(path, expected)
+        stream.write(payload[:3])
+        stream.flush()
+        folder = root / "runtime" / f"{magpie.VERSION}-{sys.platform}-{magpie._arch()}"
+        (written,) = folder.iterdir()
+        shutil.copyfile(written, folder / "killed.part")  # what a killed process leaves
+        assert written.suffix == ".part"
+        raise OSError
+
+    monkeypatch.setattr(magpie, "_payload", cut)
+    with pytest.raises(magpie.MagpieError, match="runtime_unavailable"):
+        magpie.materialize(source, root)
+    monkeypatch.setattr(magpie, "_payload", whole)
+    target = magpie.materialize(source, root)
+    assert target.read_bytes() == payload
+    assert list(target.parent.iterdir()) == [target]
 
 
 @pytest.mark.parametrize(

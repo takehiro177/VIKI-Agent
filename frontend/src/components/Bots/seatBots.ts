@@ -4,8 +4,7 @@
  * made. Nothing here starts a turn, a new chat or a routine.
  *
  * `fillTeam` runs that same find-or-make for every unclaimed seat of a vault, and
- * `fillStarterTeam` runs it once for a freshly created starter vault — never the chat prepare,
- * since that vault is not this launch's vault.
+ * `fillStarterTeam` runs it once for a freshly created starter vault. Neither prepares a chat.
  */
 import type { CreateVaultResult } from "../../clients/app/shellApi";
 import {
@@ -19,6 +18,8 @@ import {
   ProfileApiError,
   type ProfileSummary,
 } from "../../clients/profiles/profileApi";
+import { t } from "../../i18n/t";
+import { profileFullKey } from "../Profiles/profileCopy";
 import { starterDocument } from "../Profiles/seatStarters";
 import { botErrorText } from "./BotChatActivity";
 import { seatOf, TEAM, type TeamSeat, teamRoster } from "./team";
@@ -63,8 +64,6 @@ export async function fillSeat(
   workspaceId: string,
   signal: AbortSignal,
 ): Promise<BotRow> {
-  if (seat.profileId === null || seat.starter === null)
-    throw new Error(`${seat.name} has no conversation to open.`);
   const claimed = teamRoster((await api.list(signal)).bots, workspaceId).seats.find(
     (s) => s.seat.seat === seat.seat,
   )?.bot;
@@ -117,10 +116,10 @@ export async function openSeat(
 export const STARTER_KANBAN_FILE = ".claude/skills/kanban/SKILL.md";
 
 /**
- * Fills every Bot seat of a freshly created starter vault, once. No chat is prepared here: the
- * new vault is not this launch's vault, so the server refuses a prepare
- * (`workspace_restart_required`) until a restart. A seat whose fill fails is left: it stays on
- * Core team, where Open conversation tries again.
+ * Fills every Bot seat of a freshly created starter vault, once. The caller waits for it before it
+ * selects that vault: the select restarts the app, which would end the fill halfway. No chat is
+ * prepared, since the server refuses one (`workspace_restart_required`) until that restart. A seat
+ * whose fill fails is left to Add missing Bots, or to Open conversation on Core team.
  */
 export async function fillStarterTeam(
   api: BotsApi,
@@ -128,7 +127,6 @@ export async function fillStarterTeam(
   created: Pick<CreateVaultResult, "workspace" | "created_files">,
 ): Promise<void> {
   if (!created.created_files.includes(STARTER_KANBAN_FILE)) return;
-  // A seat whose fill fails stays on Core team, where Open conversation tries again.
   await fillTeam(api, profiles, created.workspace.workspace_id, new AbortController().signal).catch(
     () => undefined,
   );
@@ -153,7 +151,6 @@ export async function fillTeam(
 ): Promise<TeamFill> {
   const result: TeamFill = { added: [], present: [], failed: [] };
   for (const { seat, bot } of teamRoster((await api.list(signal)).bots, workspaceId).seats) {
-    if (seat.profileId === null) continue;
     if (bot) {
       result.present.push(seat);
       continue;
@@ -174,9 +171,9 @@ export async function fillTeam(
 export function seatErrorText(error: unknown, seat: TeamSeat): string {
   if (error instanceof SeatError)
     return `${seat.name}'s profile is archived. Unarchive it in Bots → Bot settings, then open the seat again.`;
-  if (error instanceof ProfileApiError)
-    return error.code === "capacity"
-      ? "VIKI Agent cannot store another profile. Add a Bot for one of your profiles with New Bot instead."
-      : "The seat's profile could not be created.";
+  if (error instanceof ProfileApiError) {
+    const full = profileFullKey(error.code);
+    return full ? t(full) : "The seat's profile could not be created.";
+  }
   return botErrorText(error);
 }

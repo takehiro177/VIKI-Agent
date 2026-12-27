@@ -1,6 +1,6 @@
 /**
  * StarterChoice: the "Start from" radios and the viki preview, whose assistant name and
- * address mirror `starter_fill`'s own normalisation, and whose persona replies in English.
+ * address mirror `starter_fill`'s own normalisation, and whose persona replies in English unless spoken to in another language.
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -94,7 +94,7 @@ describe("the viki preview", () => {
   it("falls back to VIKI/you/English before settings have ever loaded", () => {
     render(<StarterChoice store={makeStore()} template="viki" onChange={vi.fn()} />);
     screen.getByText(
-      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English.",
+      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English, or in the language you write in.",
     ); // throws if absent — no address clause when the address is "you"
   });
 
@@ -105,7 +105,7 @@ describe("the viki preview", () => {
     );
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
-      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called Ada, and addresses you as Sam Lee and replies in English.",
+      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called Ada, and addresses you as Sam Lee and replies in English, or in the language you write in.",
     );
   });
 
@@ -119,7 +119,7 @@ describe("the viki preview", () => {
     );
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
-      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called Ada Lovelace, and addresses you as Sam Lee and replies in English.",
+      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called Ada Lovelace, and addresses you as Sam Lee and replies in English, or in the language you write in.",
     );
   });
 
@@ -130,7 +130,7 @@ describe("the viki preview", () => {
     );
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
-      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English.",
+      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English, or in the language you write in.",
     );
   });
 
@@ -146,7 +146,7 @@ describe("the viki preview", () => {
     );
     render(<StarterChoice store={store} template="viki" onChange={vi.fn()} />);
     screen.getByText(
-      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English.",
+      "AGENTS.md and CLAUDE.md: the persona and the vault's rules. The assistant is called VIKI and replies in English, or in the language you write in.",
     ); // throws if absent — no address clause when the address falls back to "you"
   });
 
@@ -154,7 +154,7 @@ describe("the viki preview", () => {
     render(<StarterChoice store={makeStore()} template="viki" onChange={vi.fn()} />);
     screen.getByText("What Start with VIKI writes");
     screen.getByText(
-      "Home.md, 50-maps/, empty decisions/ and kanban/ folders, and 00-inbox to 90-archive",
+      "Welcome.md, Home.md, 50-maps/, and empty folders for your notes, decisions, cards, originals and attachments",
     );
     screen.getByText("_templates/: one template per note type");
     screen.getByText("system/: empty memory files, a retro folder and the log");

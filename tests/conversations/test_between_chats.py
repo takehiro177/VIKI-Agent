@@ -117,6 +117,30 @@ def _messages(result: dict[str, object]) -> list[Any]:
     return messages
 
 
+def test_a_message_without_a_time_of_its_own_takes_its_entrys() -> None:
+    """The shapes Claude Code writes: no `timestamp` on the element, and `hop-chain` only on the
+    queue entry."""
+
+    def tag(extra: str = "") -> str:
+        return (
+            f'<cross-session-message from="uds:/sock-a"{extra} from-name="chat-a" '
+            'from-mode="auto">\nhello there\n</cross-session-message>'
+        )
+
+    raw = _lines(
+        {**_enqueue(tag(' hop-chain="a"')), "timestamp": "2026-10-20T10:00:00.000Z"},
+        {**_queued_command(tag()), "timestamp": "2026-10-20T10:00:01.000Z"},
+        {**_meta_user(tag()), "timestamp": "2026-10-20T10:00:02.000Z"},
+        {**_enqueue(tag().replace("hello", "no time for")), "timestamp": None},
+    )
+    [message] = received_messages(raw)
+    assert (message.at, message.from_name, message.text) == (
+        "2026-10-20T10:00:00.000Z",
+        "chat-a",
+        "hello there",
+    )
+
+
 def test_tail_window_takes_a_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "t.jsonl"
     path.write_bytes(b"a\nbb\nccc\n")
@@ -315,8 +339,8 @@ def test_between_chats_resolves_paths_from_one_roots_snapshot(tmp_path: Path) ->
         def roots_for(self, session_ids: list[str]) -> dict[str, Path]:
             return {}
 
-        def transcript_roots(self) -> dict[str, Path]:
-            return {}
+        def transcript_roots_page(self) -> tuple[dict[str, Path], bool]:
+            return {}, False
 
     home, folder = _home(tmp_path)
     for n, sid in enumerate((R, R1, R2)):

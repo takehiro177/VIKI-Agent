@@ -90,6 +90,7 @@ def test_bot_tasks_share_memory_after_rename_and_service_restart(rig: Any) -> No
         service.readiness,
         vault,
         lambda _: False,
+        last_cli_version=lambda _: None,
         connections=service.connections,
         route_can_start=service.route_can_start,
     )

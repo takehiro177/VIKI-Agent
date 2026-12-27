@@ -126,12 +126,22 @@ def connection_routes(
                 connection = parse_connection(body["connection"])
                 if testing.locked():
                     raise ConnectionError("busy")
-                try:
-                    async with asyncio.timeout(90 if tools else 25), testing:
+
+                async def check() -> list[str]:
+                    # Magpie's start has its own limit, so it takes nothing from the check's.
+                    if gateway.before_request is not None:
+                        await gateway.before_request(connection)
+                    async with asyncio.timeout(90 if tools else 25):
                         if tools:
-                            await _connected(request, gateway.test_tools(connection))
+                            await gateway.test_tools(connection)
+                            return []
+                        return await gateway.test(connection)
+
+                try:
+                    async with testing:
+                        models = await _connected(request, check())
+                        if tools:
                             return json_response({"ok": True, "check": "tools"})
-                        models = await _connected(request, gateway.test(connection))
                 except TimeoutError:
                     raise ConnectionError("endpoint_unreachable") from None
                 return json_response({"ok": True, "models": models})

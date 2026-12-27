@@ -283,6 +283,20 @@ test("shows the No vault sources badge alongside a non-note chip", () => {
   expect(chip.getAttribute("title")).toBe("Searched confidence in 30-knowledge");
 });
 
+test("a Codex reply shows no badge, and its search is no button", () => {
+  publishSourcesEnv(fakeEnv({ inVault: () => true, resolve: vi.fn() }));
+  render(
+    <SourcesStrip
+      turn={turn([toolsBlock(toolRow("s1", "Search", "needle in src"))])}
+      sessionId={SID}
+      codex
+    />,
+  );
+  expect(screen.queryByText("No vault sources")).toBeNull();
+  expect(screen.getByText("needle in src")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
 test("shows no badge once a note was read", () => {
   publishSourcesEnv(fakeEnv({ inVault: () => true }));
   render(<SourcesStrip turn={turn([toolsBlock(readRow("r1", "a.md"))])} sessionId={SID} />);

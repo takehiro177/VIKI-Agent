@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
+from viki_agent.automation.card_body import fence_after
+
 type StructureState = Literal["ready", "absent", "unsupported", "truncated"]
 type TitleSource = Literal["title", "name", "h1"]
 
@@ -38,11 +40,16 @@ _BYTE_LIMIT = 32768
 _LINE_LIMIT = 256
 _SCALAR_LIMITS = {"title": 512, "name": 512, "type": 64, "status": 64}
 _PLAIN_LITERALS = {"null", "true", "false", "yes", "no", "on", "off"}
-_TAG_LIMIT = 16
+_PLAIN_INDICATORS = tuple("-?:,[]{}#&*!|>'\"%@`")
+_PLAIN_TIMESTAMP = re.compile(r"\d{4}-\d\d?-\d\d?(?:[Tt]| +)\d\d?:\d\d:\d\d.*")
+# Unassigned, private, line-breaking and invisible formatting characters.
+_PLAIN_HIDDEN = {"Cf", "Cn", "Co", "Zl", "Zp"}
+_TAG_LIMIT = 64  # as in frontend/src/state/noteMetadata.ts and vaultApi.ts
 _TAG_SIZE = 64
 
 
 def _scalar(raw: str, limit: int) -> str | None:
+    """One JSON-style quoted value, or a plain one YAML itself reads as this same text."""
     if any(unicodedata.category(char) in {"Cc", "Cs"} for char in raw):
         raise ValueError("Unsupported scalar control")
     value = raw.strip(" ")
@@ -51,10 +58,14 @@ def _scalar(raw: str, limit: int) -> str | None:
         if not isinstance(value, str):
             raise ValueError("Unsupported scalar type")
     elif value and (
-        value.startswith("-")
+        value.startswith(_PLAIN_INDICATORS)
+        or ": " in value
+        or " #" in value
+        or value.endswith(":")
         or value.lower() in _PLAIN_LITERALS
         or not any(char.isalpha() for char in value)
-        or any(not (char.isalpha() or char.isdigit() or char in " .-_/()") for char in value)
+        or _PLAIN_TIMESTAMP.fullmatch(value)
+        or any(unicodedata.category(char) in _PLAIN_HIDDEN for char in value)
     ):
         raise ValueError("Unsupported plain scalar")
     if len(value) > limit or any(unicodedata.category(char) in {"Cc", "Cs"} for char in value):
@@ -68,6 +79,8 @@ def _tags(raw: str) -> list[str]:
             values = json.loads(raw)
         except ValueError:
             return _flow_list_tags(raw)
+    elif "," in raw and not raw.startswith('"'):
+        raise ValueError("Unsupported tags")  # one YAML text, yet many mean two tags by it
     else:
         values = [_scalar(raw, _TAG_SIZE)]
     if len(values) > _TAG_LIMIT:
@@ -102,18 +115,17 @@ def _flow_list_tags(raw: str) -> list[str]:
     return tags
 
 
+def _fence_after(fence: str, line: str) -> str:
+    """The code fence open after `line`, "" when none; one indented by four spaces is text."""
+    text = line.lstrip(" ")
+    return fence if len(line) - len(text) > 3 else fence_after(fence, text, tildes=True)
+
+
 def _heading(lines: list[str], eof: bool) -> tuple[str | None, StructureState]:
     fence = ""
     for line in lines:
-        match = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
-        if match:
-            run, tail = match.groups()
-            if not fence:
-                fence = run
-            elif run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
-                fence = ""
-            continue
-        if fence or not line.startswith(("# ", "#\t")):
+        inside, fence = fence, _fence_after(fence, line)
+        if inside or fence or not line.startswith(("# ", "#\t")):
             continue
         title = line[2:]
         if (
@@ -237,41 +249,45 @@ def _confidence(raw: str | None) -> str | None:
         return None
 
 
+# A day, optionally with a time and an offset.
+_DATED = re.compile(
+    r"(\d{4}-\d{2}-\d{2})"
+    r"(?:(?:[Tt]| +)(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?"
+    r"(?: *(?:Z|[+-]\d\d(?::?\d\d)?))?)?"
+)
+
+
 def _date(raw: str | None) -> str | None:
     if raw is None:
         return None
     text = raw.strip(" ")
-    if text[:1] == '"' and text[-1:] == '"':
+    if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'":
         text = text[1:-1]
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+    match = _DATED.fullmatch(text)
+    if match is None:
         return None
+    day = match[1]  # as written: an offset never moves it
     try:
-        date.fromisoformat(text)
+        date.fromisoformat(day)
     except ValueError:
         return None
-    return text
+    return day
 
 
 # Each negated class excludes the delimiters, so a failed match stops at the next `[` instead of
 # scanning to the end of the line (mirrors vault.py's WIKI_NAME/WIKI_HEADING/LINK_TEXT).
+_INLINE_CODE = re.compile(r"((?<!`)`[^`]+`(?!`))")
+SUMMARY_SCAN = 1024
 SUMMARY_LINK_ALIAS = re.compile(r"\[\[([^\[\]|]*)\|([^\[\]]*)\]\]")
 SUMMARY_LINK_PLAIN = re.compile(r"\[\[([^\[\]|]*)\]\]")
 
 
 def _summary(lines: list[str]) -> str | None:
-    fence_re = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
     fence = ""
     body: list[str] | None = None
     for index, line in enumerate(lines):
-        match = fence_re.fullmatch(line)
-        if match:
-            run, tail = match.groups()
-            if not fence:
-                fence = run
-            elif run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
-                fence = ""
-            continue
-        if fence:
+        inside, fence = fence, _fence_after(fence, line)
+        if inside or fence:
             continue
         if re.fullmatch(r"##[ \t]+summary[ \t]*", line, re.IGNORECASE):
             body = lines[index + 1 :]
@@ -285,7 +301,7 @@ def _summary(lines: list[str]) -> str | None:
             if collected:
                 break
             continue
-        if line.startswith("#") or fence_re.fullmatch(line):
+        if re.match(r"#{1,6}(?:\s|$)", line) or _fence_after("", line):
             break
         for marker in ("- ", "* ", "> "):
             if line.startswith(marker):
@@ -298,15 +314,22 @@ def _summary(lines: list[str]) -> str | None:
     text = " ".join(collected)
     text = SUMMARY_LINK_ALIAS.sub(r"\2", text)
     text = SUMMARY_LINK_PLAIN.sub(r"\1", text)
-    for marker in ("**", "__", "`"):
-        text = text.replace(marker, "")
-    text = re.sub(r"\s+", " ", text).strip()
+    # Inline code reads as written, in its ticks, so that `src/__init__.py` keeps its name: the
+    # window shows it as code's text. The bound keeps the search for its ends short.
+    parts = _INLINE_CODE.split(text[:SUMMARY_SCAN])
+    for index in range(0, len(parts), 2):
+        parts[index] = parts[index].replace("**", "").replace("__", "")
+    text = re.sub(r"\s+", " ", "".join(parts)).strip()
     if not text or any(unicodedata.category(char) in {"Cc", "Cs"} for char in text):
         return None
     if len(text) > 200:
         window = text[:200]
         cut = window.rfind(" ", 121)
-        text = (text[:cut] if cut != -1 else text[:200]) + "…"
+        end = cut if cut != -1 else 200
+        # A cut inside code would leave it without its end, so the cut moves in front of it.
+        code = next((m for m in _INLINE_CODE.finditer(text) if m.start() < end < m.end()), None)
+        head = text[: code.start()].rstrip() if code else text[:end]
+        text = (head or text[:end].replace("`", "")) + "…"
     return text
 
 

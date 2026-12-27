@@ -38,6 +38,7 @@ _FORMS = (
     re.compile(rf"ssh://git@{_HOST}(?::[0-9]{{1,5}})?/{_PATH}/?"),
 )
 _NOT_SEGMENTS = (".", "..", "-")
+_REMOTE_SETTINGS = r"^(branch\..*\.(remote|pushremote)|remote\.pushdefault|remote\..*\.mirror)$"
 
 
 @dataclass(frozen=True)
@@ -81,37 +82,35 @@ def select_remote(git: CodeGit, root: Path, branch: str) -> tuple[Remote | None,
         return _select_remote(git, root, branch)
 
 
-def _push_remote(git: CodeGit, root: Path, branch: str) -> str | None | Literal[False]:
-    """The remote Git's own settings name for pushing `branch` (`branch.<b>.pushRemote`, else
-    `remote.pushDefault`); None when neither is set, False when the one that counts is not a
-    remote name."""
-    for key in (f"branch.{branch}.pushRemote", "remote.pushDefault"):
-        answer = git.answer(root, "config", "--get", key)
-        if answer is not None:
-            name = _one_line(answer)
-            return name if name is not None and REMOTE_NAME.fullmatch(name) else False
-    return None
+def _remote_settings(git: CodeGit, root: Path) -> dict[str, str]:
+    """Every setting of `_REMOTE_SETTINGS` in one Git process, under the name Git prints: its
+    section and last part in lowercase. The last value of a repeated setting counts, as in Git."""
+    raw = git.answer(root, "config", "-z", "--get-regexp", _REMOTE_SETTINGS) or ""
+    records = (record.partition("\n") for record in raw.split("\0") if record)
+    return {name: value for name, _, value in records}
 
 
 def _select_remote(git: CodeGit, root: Path, branch: str) -> tuple[Remote | None, RemoteState]:
-    answer = git.answer(root, "config", "--get", f"branch.{branch}.remote")
-    configured = answer is not None
-    name = DEFAULT_REMOTE if answer is None else _one_line(answer)
-    if name is None or REMOTE_NAME.fullmatch(name) is None:
+    settings = _remote_settings(git, root)
+    configured = settings.get(f"branch.{branch}.remote")
+    name = DEFAULT_REMOTE if configured is None else configured
+    if REMOTE_NAME.fullmatch(name) is None:
         return None, "unsupported"
-    pushes_to = _push_remote(git, root, branch)
-    if pushes_to is not None and pushes_to != name:
+    push_default = settings.get("remote.pushdefault", name)
+    if settings.get(f"branch.{branch}.pushremote", push_default) != name:
         return None, "unsupported"
     fetch = git.answer(root, "remote", "get-url", "--all", name)
     if fetch is None:
-        return None, "unsupported" if configured else "none"
+        return None, "none" if configured is None else "unsupported"
     push = git.answer(root, "remote", "get-url", "--push", "--all", name)
-    mirror = git.answer(root, "config", "--type=bool", "--get", f"remote.{name}.mirror")
     urls = fetch.splitlines()
     if len(urls) != 1 or not urls[0] or push is None or push.splitlines() != urls:
         return None, "unsupported"
-    if mirror is not None and mirror.strip() == "true":
-        return None, "unsupported"
+    mirror = f"remote.{name}.mirror"
+    if mirror in settings:  # Git reads the value: it has many spellings of true
+        answer = git.answer(root, "config", "--type=bool", "--get", mirror)
+        if answer is not None and answer.strip() == "true":
+            return None, "unsupported"
     return Remote(name, urls[0]), "ready"
 
 

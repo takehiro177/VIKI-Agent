@@ -159,11 +159,23 @@ def test_pack_status_route_never_spawns_warm() -> None:
     assert workers == set()
 
 
+def test_a_fallback_from_another_engine_is_not_listed_under_natural_voices() -> None:
+    pack = FakePack()
+    with TestClient(build(pack=pack, voicebox=FakeWarmBox(engine="voicebox"))) as client:
+        report = client.post(
+            REPORT_PATH,
+            json={"event": "fallback", "code": "voicebox_timeout"},
+            headers=POST_HEADERS,
+        )
+    assert (report.status_code, report.json()) == (200, {"ok": True})
+    assert pack.fallback_calls == []
+
+
 def test_fallback_reports_reach_pack_status() -> None:
     """A hands-free `fallback` report calls `pack.note_fallback`, and a later GET reflects it; any
     other event leaves the pack untouched."""
     pack = FakePack()
-    with TestClient(build(pack=pack)) as client:
+    with TestClient(build(pack=pack, voicebox=FakeWarmBox(engine="pack"))) as client:
         other = client.post(
             REPORT_PATH, json={"event": "dropped", "code": "esc"}, headers=POST_HEADERS
         )
@@ -268,11 +280,13 @@ def test_warm_skips_disallowed_states(state: str) -> None:
     assert box.warm_calls == 0
 
 
+@pytest.mark.parametrize("state", ["installing", "install_failed"])
 @pytest.mark.parametrize("installed", [True, False])
-def test_warm_during_an_install_needs_a_voice_that_works(installed: bool) -> None:
-    """While the fast voice is added, the installed one still speaks. In a repair it does not."""
+def test_warm_during_an_install_needs_a_voice_that_works(state: str, installed: bool) -> None:
+    """While the fast voice is added, and after that failed, the installed one still speaks. In a
+    repair it does not."""
     pack = FakePack()
-    pack.status_view = {"state": "installing", "installed": installed}
+    pack.status_view = {"state": state, "installed": installed}
     box = FakeWarmBox(engine="pack")
     with TestClient(build(pack=pack, voicebox=box)) as client:
         response = client.post(WARM_PATH, json={}, headers=POST_HEADERS)

@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -41,7 +40,7 @@ from typing import Any, Literal, TypeGuard
 from viki_agent.code.code_checkout import admit, is_bot_copy
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
-from viki_agent.code.code_health import sync_base
+from viki_agent.code.code_health import Base, sync_base
 from viki_agent.code.code_remote import github_repo, select_remote, tracking_oid
 from viki_agent.code.issues import (
     GH_TIMEOUT_S,
@@ -54,6 +53,7 @@ from viki_agent.code.issues import (
 )
 from viki_agent.code.merge_proof import PrAnswer, PrIndex
 from viki_agent.code.pulls import (
+    _OID,
     _PULL_URL,
     FAILED_CONCLUSIONS,
     LIST_FIELDS,
@@ -72,7 +72,6 @@ from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 Finish = Callable[[str, PrIndex], Awaitable[Decision]]
 
 _LOGGER = logging.getLogger(__name__)
-_OID = re.compile(r"[0-9a-f]{40}")
 _BLOCKING_REVIEWS = frozenset({"CHANGES_REQUESTED", "REVIEW_REQUIRED"})
 
 
@@ -173,7 +172,8 @@ class PullActions:
         folder's base branch on the same GitHub repository, titled `title` (hidden characters
         removed, then stripped: 1 to `MAX_TITLE_CHARS`), with an empty body. `base` is the base
         the window showed: the folder's base branch now must be the same (any letter case), else
-        `pr_changed`. Refuses `no_base`, `not_pushed`, `pr_exists` and `create_refused` besides
+        `pr_changed`. Refuses `no_base` (also while no copy of the base from the remote is here:
+        GitHub may have no such branch), `not_pushed`, `pr_exists` and `create_refused` besides
         the shared checks."""
         return await self._open_draft(
             worktree_id,
@@ -426,8 +426,10 @@ class PullActions:
             target, status = self._target(workspace_id, worktree_id, branch, head_oid)
             base = self._base(workspace_id, target)
             # The main checkout may have switched branch since the window showed its confirm.
-            if base.casefold() != shown.casefold():
+            if base.branch.casefold() != shown.casefold():
                 raise CodeError("pr_changed")
+            if base.oid is None:
+                raise CodeError("no_base")
             self._pushed(target)
             if _open_on_branch(status):
                 raise CodeError("pr_exists")
@@ -435,12 +437,12 @@ class PullActions:
                 before_create()
             repo = "/".join(target.repo)
             args = ["pr", "create", f"--repo={repo}", "--draft", f"--head={target.branch}"]
-            args += [f"--base={base}", f"--title={title}", "--body="]
+            args += [f"--base={base.branch}", f"--title={title}", "--body="]
             out = self._run(target, args, "create_refused")
-        return _created(out, target.repo)
+        return _created(out)
 
-    def _base(self, workspace_id: str, target: GhTarget) -> str:
-        """The folder's base branch, when it pushes to the target's own GitHub repository and
+    def _base(self, workspace_id: str, target: GhTarget) -> Base:
+        """The folder's base, when its branch pushes to the target's own GitHub repository and
         is not the target's branch."""
         with self._git.scope():
             folder = self._git.repository(workspace_id)
@@ -455,7 +457,7 @@ class PullActions:
             or base.branch.casefold() == target.branch.casefold()
         ):
             raise CodeError("no_base")
-        return base.branch
+        return base
 
     def _pushed(self, target: GhTarget) -> None:
         """The branch's remote-tracking copy is at the target's head."""
@@ -504,11 +506,14 @@ class PullActions:
             args += [f"--match-head-commit={head_oid}"]
             self._run(target, args, "merge_refused")
             try:
-                after = self._reader.status_of(target).pull
+                # By number: the branch may have another pull request, and an open one is shown
+                # before a merged one.
+                found = self._reader.status_of(target).candidates
+                after = next((pull for pull in found if pull.number == number), None)
             except CodeError as exc:
                 _LOGGER.warning("read after a merge failed: %s", exc.code)
                 raise CodeError("merge_unconfirmed") from None
-        if after is None or after.number != number or after.head_ref_oid != head_oid:
+        if after is None or after.head_ref_oid != head_oid:
             raise CodeError("gh_failed")
         if after.state not in ("MERGED", "OPEN"):
             raise CodeError("gh_failed")
@@ -578,21 +583,15 @@ def _passed(check: Check) -> bool:
 
 
 def _open_on_branch(status: PullStatus) -> bool:
-    """Whether the branch may already have an open pull request: the chosen one is open, or
-    there are other candidates (open ones, or others at the head, which the numbers alone do not
-    tell apart). `gh` refuses a second open one anyway."""
-    return (status.pull is not None and status.pull.state == "OPEN") or bool(status.others)
+    """Whether the branch already has an open pull request. `gh` refuses a second one anyway."""
+    return any(pull.state == "OPEN" for pull in status.candidates)
 
 
-def _created(out: str, repo: tuple[str, str]) -> Created:
-    """The first line of `gh`'s output that is a pull request link of `repo` (names in any
-    letter case)."""
+def _created(out: str) -> Created:
+    """The first line of `gh`'s output that is a pull request link. `gh` was asked for one
+    repository; a renamed one is linked under its new name."""
     for line in out.splitlines():
         link = _PULL_URL.fullmatch(line.strip())
-        if (
-            link is not None
-            and valid_number(int(link[3]))
-            and (link[1].lower(), link[2].lower()) == (repo[0].lower(), repo[1].lower())
-        ):
+        if link is not None and valid_number(int(link[3])):
             return Created(int(link[3]), link[0])
     return Created(None, None)

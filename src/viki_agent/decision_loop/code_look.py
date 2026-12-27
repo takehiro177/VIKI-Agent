@@ -30,12 +30,14 @@ never a path.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from viki_agent import osfs
 from viki_agent.code.code_files import CodeError, resolve_path_at
 from viki_agent.code.code_git import CodeGit
 from viki_agent.decision_loop.contracts import (
@@ -99,7 +101,10 @@ class CodeLookReader:
         for key in ids:
             if key not in self._memo:
                 return key
-        stale = [key for key in ids if now - self._memo[key].read_at >= self._every]
+        # A stamp later than now is a clock set back: due, not fresh until that time comes round.
+        stale = [
+            key for key in ids if not timedelta(0) <= now - self._memo[key].read_at < self._every
+        ]
         crossing = [key for key in stale if self._crossed(self._memo[key], now)]
         return min(crossing or stale, key=lambda key: self._memo[key].read_at, default=None)
 
@@ -141,7 +146,7 @@ class CodeLookReader:
             if entry.private:
                 continue
             _, target = resolve_path_at(Path(root.display), entry.path)
-            times.append(target.stat().st_mtime)
+            times.append(os.stat(osfs.long_path(target)).st_mtime)
         return datetime.fromtimestamp(max(times), UTC) if times else None
 
 

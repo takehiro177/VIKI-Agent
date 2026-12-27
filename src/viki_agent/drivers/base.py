@@ -50,6 +50,10 @@ class StartError(Exception):
         self.message = message
 
 
+class WorktreesMoved(StartError):
+    """The chat's folders are the same and still trusted, but a worktree inside one came or went."""
+
+
 class SteerRefused(Exception):
     """The active turn did not accept this message. Leave that turn running."""
 

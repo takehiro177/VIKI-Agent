@@ -1,7 +1,7 @@
 /** Cache reads use an input-only denominator. The other shares are independent comparisons
  * against all tokens; the largest conversation can also include routine and subagent calls. */
 import type { UsageSummary } from "../../../clients/messaging/botUsageApi";
-import { t, tf } from "../../../i18n/t";
+import { t, tf, tn } from "../../../i18n/t";
 import { formatCount, localDayLabel, percentText, tokensOf } from "./usageFormat";
 import "./UsageNotes.css";
 
@@ -55,7 +55,12 @@ function coverageGaps({ coverage }: UsageSummary): string[] {
           : "botUsage.notes.removedTranscripts.many",
         {
           count: formatCount(coverage.log_only_sessions),
-          calls: formatCount(coverage.log_only_calls),
+          calls: tf(
+            coverage.log_only_calls === 1
+              ? "botUsage.count.calls.one"
+              : "botUsage.count.calls.many",
+            { count: formatCount(coverage.log_only_calls) },
+          ),
         },
       ),
     );
@@ -155,7 +160,7 @@ export function UsageNotes({ summary }: UsageNotesProps) {
         </p>
         {coverage.oldest_at !== null ? (
           <p>
-            {tf("botUsage.notes.logHolds", {
+            {tn("botUsage.notes.logHolds", coverage.rows, {
               rows: formatCount(coverage.rows),
               date: localDayLabel(coverage.oldest_at),
             })}

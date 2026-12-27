@@ -9,9 +9,9 @@ import {
 import type { Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
 import { draftFits, trimTrailingNewlines } from "../../state/editors";
-import { useRoots } from "../../state/sessionRoots";
 import { reviewRefusal } from "./ReviewPanels";
 import { rootRefusal } from "./rootRefusal";
+import { useCheckout } from "./useCheckout";
 import "./Issues.css";
 
 export const GH_INSTALL_URL = "https://cli.github.com/";
@@ -85,12 +85,7 @@ export function Issues({
 }) {
   const ids = useId();
   const trusted = folder.policy === "ordinary";
-  const ready = useRoots().worktrees.filter(
-    (row) => row.workspace_id === folder.workspace_id && row.state === "ready",
-  );
-  const [chosen, setChosen] = useState<string | null>(null);
-  // A worktree that is gone or not ready falls back to the folder itself.
-  const worktreeId = ready.find((row) => row.worktree_id === chosen)?.worktree_id ?? null;
+  const { ready, worktreeId, choose, notice } = useCheckout(folder, null);
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
@@ -170,10 +165,7 @@ export function Issues({
       <div className="issues-bar">
         <label>
           {t("issues.checkout")}
-          <select
-            value={worktreeId ?? ""}
-            onChange={(event) => setChosen(event.target.value || null)}
-          >
+          <select value={worktreeId ?? ""} onChange={(event) => choose(event.target.value || null)}>
             <option value="">{t("issues.this_folder")}</option>
             {ready.map((row) => (
               <option key={row.worktree_id} value={row.worktree_id}>
@@ -186,6 +178,11 @@ export function Issues({
           {t("issues.refresh")}
         </button>
       </div>
+      {notice !== null && (
+        <p role="status" className="issues-reason">
+          {notice}
+        </p>
+      )}
       <form className="issues-search" onSubmit={submit}>
         <label htmlFor={`${ids}-search`} className="sr-only">
           {t("issues.search")}
@@ -244,7 +241,7 @@ export function Issues({
                   {issue.updated_at !== null && (
                     <time dateTime={issue.updated_at}>
                       {tf("issues.updated", {
-                        date: new Date(issue.updated_at).toLocaleString(),
+                        date: new Date(issue.updated_at).toLocaleString("en-US"),
                       })}
                     </time>
                   )}

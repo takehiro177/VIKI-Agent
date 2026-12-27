@@ -23,9 +23,8 @@ branch pushes to (never forced, hooks off for a Bot copy's branch) and `PullActi
 opens the draft with the title shown, after its own checks and a final check for a live card run
 (`card_busy`). A push whose outcome is unknown opens
 nothing (`push_unknown`). A retry pushes again, which changes nothing once the remote has the
-commit, and creates. The push moves the remote-tracking branch through the remote's fetch
-refspec, so the not-pushed check needs no fetch; a refspec that leaves the branch out makes
-creation refuse `not_pushed`.
+commit, and creates. The push leaves the remote-tracking branch at the commit, whatever the
+remote's fetch refspec names, so the not-pushed check needs no fetch.
 
 Both kinds run one at a time per card: a second publish of a card while one is past the pins is
 `pr_busy`. A success marks the card's noted check `published`.
@@ -133,8 +132,9 @@ class Published:
 class CardPublish:
     """A card's Publish. `reader` reads the card, `area` is `worktrees.worktree_area`, where each
     Bot copy is the child named by its id, and `live` says whether a session's process is live
-    (asked on the event loop). `auto_gate(folder_id)` raises an automatic publish's switch and
-    hold refusals, in a worker thread (unwired: `auto_off`)."""
+    (asked on the event loop). `auto_gate(folder_id, bot_id)` raises an automatic publish's
+    switch and hold refusals, `bot_id` being the Bot whose copy it is, in a worker thread
+    (unwired: `auto_off`)."""
 
     def __init__(
         self,
@@ -147,7 +147,7 @@ class CardPublish:
         *,
         area: Path,
         live: Callable[[str], bool],
-        auto_gate: Callable[[str], None] | None = None,
+        auto_gate: Callable[[str, str], None] | None = None,
     ) -> None:
         self._store = store
         self._git = git
@@ -237,7 +237,7 @@ class CardPublish:
             vault_id, ref, worktree_id, policy_revision, root_physical_id, branch, base, head_oid
         )
         exact_title(title)
-        row, sessions = await asyncio.to_thread(self._card, vault_id, ref, worktree_id)
+        row, sessions, bot_id = await asyncio.to_thread(self._card, vault_id, ref, worktree_id)
         if any(self._live(session_id) for session_id in sessions):
             raise CodeError("card_busy")
         workspace_id = row["workspace_id"]
@@ -247,7 +247,7 @@ class CardPublish:
             gate = self._auto_gate
             if gate is None:
                 raise CodeError("auto_off")
-            await asyncio.to_thread(gate, workspace_id)
+            await asyncio.to_thread(gate, workspace_id, bot_id)
             noted = await asyncio.to_thread(self._checked, card, worktree_id, branch, head_oid)
         remote = await asyncio.to_thread(
             self._tree, row, policy_revision, root_physical_id, branch, base, head_oid, auto=auto
@@ -340,9 +340,11 @@ class CardPublish:
                 while len(self._auto_published) > MAX_AUTO_PUBLISHED:
                     del self._auto_published[next(iter(self._auto_published))]
 
-    def _card(self, vault_id: str, ref: str, worktree_id: str) -> tuple[WorktreeRow, list[str]]:
-        """The card's bound copy's row, the card in review, no live run of the card, and the
-        sessions that reach its copy."""
+    def _card(
+        self, vault_id: str, ref: str, worktree_id: str
+    ) -> tuple[WorktreeRow, list[str], str]:
+        """The card's bound copy's row, the card in review, no live run of the card, the sessions
+        that reach its copy, and its Bot."""
         key = card_key(vault_id, ref)
         try:
             copy = self._store.card_copy(vault_id, key)
@@ -373,7 +375,7 @@ class CardPublish:
         ):
             raise CodeError("card_changed")
         self._require_idle((vault_id, key))
-        return row, self._store.card_sessions(vault_id, key)
+        return row, self._store.card_sessions(vault_id, key), copy["bot_id"]
 
     def _require_idle(self, card: tuple[str, str]) -> None:
         with self._store._connection() as connection:

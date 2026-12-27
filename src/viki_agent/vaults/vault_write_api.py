@@ -9,7 +9,6 @@ import json
 import logging
 import re
 import sys
-import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import asdict
 from typing import Any
@@ -31,6 +30,7 @@ from viki_agent.vaults.vault_publication import (
     REQUEST_LEASE_WAIT_S,
     PublicationError,
     VaultPublicationService,
+    _canonical_uuid,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,15 +43,6 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _PHYSICAL_ID = re.compile(r"[0-9]+:[0-9]+")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # every C0 control but tab, LF and CR
 _Action = Callable[[Request], Coroutine[Any, Any, Response]]
-
-
-def _canonical_uuid(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    try:
-        return str(uuid.UUID(value)) == value
-    except ValueError:
-        return False
 
 
 def _valid_ref(value: object) -> bool:

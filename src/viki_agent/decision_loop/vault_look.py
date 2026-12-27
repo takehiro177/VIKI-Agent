@@ -1,7 +1,7 @@
 """What Decision sees of one vault between chats: stuck saves and operations, deleted notes waiting
 in the recovery store, and memories whose cited notes changed.
 
-Read-only and bounded by the readers it calls: the two journals' `list_pending`, the recovery
+Read-only and bounded by the readers it calls: the two journals' rows of that vault, the recovery
 store's `entries` and `usage` (no sweep, no folder), and `memory_drift`. `read` never raises. Each
 part is read alone, so one failure leaves the others standing: the failed part answers None and
 its word joins `failures` (`saves_unknown`, `recovery_unknown`, `memory_unknown`; `memory_drift`
@@ -73,9 +73,9 @@ class VaultLookReader:
     def _saves(self, workspace_id: str) -> tuple[SaveRow, ...]:
         publications = (
             SaveRow(row.operation_id, False, False, _moment(row.updated_at))
-            for row in self._publications.list_pending()
-            if row.workspace_id == workspace_id
+            for row in self._publications.list_pending(workspace_id)
         )
+        rows, unreadable = self._operations.scan(workspace_id)
         operations = (
             SaveRow(
                 row.operation_id,
@@ -83,10 +83,11 @@ class VaultLookReader:
                 row.state == "recovery_required",
                 _moment(row.updated_at),
             )
-            for row in self._operations.list_pending()
-            if row.workspace_id == workspace_id
+            for row in rows
         )
-        return (*publications, *operations)
+        # The vault refuses every write until an unreadable row is forgotten.
+        blocked = (SaveRow(operation_id, True, True, None) for operation_id in unreadable)
+        return (*publications, *operations, *blocked)
 
     def _deleted(self, workspace_id: str) -> tuple[DeletedNote, ...]:
         return tuple(

@@ -32,15 +32,16 @@
 .memory-panel-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 50;
   display: grid;
   place-items: center;
   background: var(--scrim);
 }
 
 .memory-panel-dialog {
-  width: min(480px, 90vw);
-  max-height: 80vh;
+  /* A viewport unit ignores the text size's page zoom, so it is divided by it. */
+  width: min(480px, 90vw / var(--font-scale, 1));
+  max-height: calc(80vh / var(--font-scale, 1));
   overflow: auto;
   padding: 16px;
   box-sizing: border-box;

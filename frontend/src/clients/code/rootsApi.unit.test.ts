@@ -1,5 +1,11 @@
 import { expect, test, vi } from "vitest";
-import { createRootsApi, RootsApiError, type SessionRootJson, type WorktreeJson } from "./rootsApi";
+import {
+  createRootsApi,
+  parseWorktree,
+  RootsApiError,
+  type SessionRootJson,
+  type WorktreeJson,
+} from "./rootsApi";
 
 const S = "11111111-1111-4111-8111-111111111111";
 const W = "22222222-2222-4222-8222-222222222222";
@@ -188,8 +194,14 @@ test("worktrees parses rows and rejects a bad field", async () => {
 const BOT_KINDS = ["session", "task", "thread"] as const;
 const BODY = { policy_revision: 4, root_physical_id: "p" };
 
-test.each(BOT_KINDS)("a %s bot_copy keeps exactly its four fields", async (kind) => {
-  const bot_copy = { kind, bot_name: "<b>Ada</b>", title: "T\u2603", released: kind === "task" };
+test.each(BOT_KINDS)("a %s bot_copy keeps exactly its known fields", async (kind) => {
+  const bot_copy = {
+    kind,
+    bot_name: "<b>Ada</b>",
+    title: "T\u2603",
+    released: kind === "task",
+    bot_id: S,
+  };
   const rows = [tree({ bot_copy: { ...bot_copy, path: "C:\\leak", extra: 1 } }), tree()];
   const answer = await createRootsApi(
     "t",
@@ -243,6 +255,7 @@ test.each([
   ["missing title", { kind: "thread", bot_name: "A", released: false }],
   ["string released", { kind: "task", bot_name: "A", title: null, released: "yes" }],
   ["missing released", { kind: "task", bot_name: "A", title: null }],
+  ["bad Bot id", { kind: "task", bot_name: "A", title: null, released: false, bot_id: "x" }],
 ])("a bad bot_copy (%s) makes the whole answer unavailable", async (_, bot_copy) => {
   const rows = [tree({ bot_copy })];
   expect(
@@ -397,6 +410,7 @@ test("remove parses the outcome", async () => {
 });
 
 test.each([
+  "has_archive",
   "hidden_changes",
   "worktree_refs",
   "in_progress",
@@ -409,9 +423,37 @@ test.each([
   expect(await createRootsApi("t", reply(kept)).remove(T, body)).toEqual(kept);
 });
 
-test("a cleanup decision may keep a worktree for a protected folder inside it", async () => {
-  const kept = decision({ action: "keep", reason: "protected_inside" });
-  expect(await createRootsApi("t", reply({ decision: kept })).done?.(T)).toEqual(kept);
+test("remove reads the repository folder only with embedded_repo, as a path inside the tree", async () => {
+  const body = { policy_revision: 3, root_physical_id: "p" };
+  const kept = {
+    worktree: tree(),
+    outcome: "kept",
+    reason: "embedded_repo",
+    changes: null,
+    repository: "build/lib",
+  };
+  expect(await createRootsApi("t", reply(kept)).remove(T, body)).toEqual(kept);
+  const outside = ["", "/lib", "../lib", "build/../..", "build//lib", "C:/lib", "\\\\host\\lib", 7];
+  for (const bad of [
+    ...outside.map((repository) => ({ ...kept, repository })),
+    { ...kept, repository: undefined },
+    { ...kept, reason: "unpushed" },
+    { ...kept, outcome: "removed", reason: null },
+  ])
+    expect(await code(createRootsApi("t", reply(bad)).remove(T, body))).toBe("unavailable");
+});
+
+test.each(["protected_inside", "adopted"] as const)(
+  "a cleanup decision may keep a worktree as %s",
+  async (reason) => {
+    const kept = decision({ action: "keep", reason });
+    expect(await createRootsApi("t", reply({ decision: kept })).done?.(T)).toEqual(kept);
+  },
+);
+
+test("a kept worktree carries has_archive only when the server says so", () => {
+  expect(parseWorktree(tree({ state: "kept", has_archive: true })).has_archive).toBe(true);
+  expect(parseWorktree(tree({ state: "kept" }))).not.toHaveProperty("has_archive");
 });
 
 test("archives sends a Bearer GET and parses enabled plus rows", async () => {

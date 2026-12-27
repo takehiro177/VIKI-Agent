@@ -8,7 +8,7 @@
  * selection or view change): nothing aborts the signal it passes to `onStart`.
  */
 import { type ReactElement, useState } from "react";
-import { tf } from "../../i18n/t";
+import { tf, tn } from "../../i18n/t";
 import { splitTasks } from "../../state/taskSplit";
 
 export interface BotTaskSplitProps {
@@ -75,9 +75,9 @@ export function BotTaskSplit({
           </button>
         </>
       ) : null}
-      {attempt?.kind === "full" ? (
+      {attempt?.kind === "full" && messages && messages.length > room ? (
         <p className="composer-refusal jp" role="alert">
-          {tf("bots.tasks.full", { name, room, max })}
+          {tn("bots.tasks.full", room, { name, room, max })}
         </p>
       ) : null}
       {attempt?.kind === "done" ? (

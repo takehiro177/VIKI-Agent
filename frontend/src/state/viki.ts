@@ -2,10 +2,7 @@
  *
  * Card answers are not here. A permission or question answer is recorded in the
  * durable ledger over REST before it is delivered, so `state/approvals.ts` owns that path and
- * this store never sends `permission.respond` or `question.answer`. The two actions that did
- * had no caller left; the frozen `viki.accept.test.ts` was the only thing
- * still calling them, and it was amended (2026-09-18) so they could go. The server still
- * routes both message types as a compatibility transport, and nothing in this app produces one.
+ * this store never sends `permission.respond` or `question.answer`, which the server still routes.
  */
 import { useSyncExternalStore } from "react";
 import type { AgentProvider, ClientMessage, ControlReceipt, ServerMessage } from "../protocol";
@@ -35,6 +32,8 @@ export interface Actions {
   reloadHistory(sessionId: string): void;
   /** True is a completed local invocation, never durable or native acceptance. */
   send(sessionId: string, text: string): Promise<boolean>;
+  /** The same send, telling a refusal from a receipt that never came (`unknown`). */
+  sendTurn(sessionId: string, text: string): Promise<ControlOutcome>;
   fork(sourceId: string, text: string): Promise<string | null>;
   interrupt(sessionId: string): Promise<ControlOutcome>;
   setModel(sessionId: string, model: string): Promise<ControlOutcome>;
@@ -154,17 +153,24 @@ export function createViki(options: VikiOptions): Viki {
     trackSession(id, only);
   }
   function trackSession(id: string, only = false): void {
-    if (only) existingOnly.add(id);
+    const refused = view(id)?.openRefused;
+    // A store that was busy may have refused a chat that is not saved yet: ask for it as before.
+    const existing = existingOnly.has(id) || refused !== "storage_unavailable";
+    if (only && existing) existingOnly.add(id);
     if (tracked.has(id)) {
       if (only) {
         // Only this explicit action retries a refusal; ordinary global discovery does not.
         // One that is closing needs another subscription, for the close ends the one it has.
-        if (view(id)?.openRefused || leaving.get(id)?.subscription === client.subscriptionId(id))
+        if (refused || leaving.get(id)?.subscription === client.subscriptionId(id))
           client.untrack(id);
-        client.track(id, cursorOf(id), true);
+        client.track(id, cursorOf(id), existing);
         const requestId = client.subscriptionId(id);
+        // The server drops a history page of the subscription this one replaces, so its request
+        // is forgotten with it.
         store.update(id, (v) =>
-          v.requestId === requestId ? v : { ...v, requestId, synced: false, openRefused: null },
+          v.requestId === requestId
+            ? v
+            : { ...v, requestId, synced: false, openRefused: null, historyRequestId: null },
         );
       }
       return;
@@ -321,16 +327,14 @@ export function createViki(options: VikiOptions): Viki {
     if (message.type === "session.open.refused") {
       const modelReviewRequired = message.data?.reason === "model_review_required";
       const codexStart = client.hasProviderExpectation(id);
+      const storageBusy = message.data?.reason === "storage_unavailable";
       if (
         (modelReviewRequired
           ? !client.hasModelExpectation(id)
-          : !existingOnly.has(id) && !codexStart) ||
-        !client.isCurrentConnection(client.connectionId) ||
+          : !storageBusy && !existingOnly.has(id) && !codexStart) ||
         message.generation !== "" ||
         message.seq !== 0 ||
-        (message.data?.reason !== "unavailable" &&
-          message.data?.reason !== "storage_unavailable" &&
-          !modelReviewRequired)
+        (message.data?.reason !== "unavailable" && !storageBusy && !modelReviewRequired)
       )
         return;
       // A refused comparison waits for an explicit Reopen; reconnect must not retry it.
@@ -406,8 +410,16 @@ export function createViki(options: VikiOptions): Viki {
         if (!observers.delete(lease)) return;
         if (observers.size === 0 && historyObservers.get(id) === observers) {
           historyObservers.delete(id);
-          // A chat the window follows stays.
-          if (!explicit.has(id) && observed.has(id)) untrack(id, true);
+          // A chat the window follows stays. The server's live list follows one too, and names it
+          // again only when it changes.
+          const live = store.getSnapshot().live;
+          if (
+            !explicit.has(id) &&
+            observed.has(id) &&
+            !live?.ids.has(id) &&
+            !live?.startedSince.has(id)
+          )
+            untrack(id, true);
         }
       };
     },
@@ -470,25 +482,26 @@ export function createViki(options: VikiOptions): Viki {
     },
     reloadHistory(id) {
       if (!view(id)) return;
-      store.update(id, (v) => ({ ...v, historyError: null }));
+      store.update(id, (v) => ({
+        ...v,
+        historyError: null,
+        // "unavailable" cleared the cursor, so the page that failed is asked for again.
+        ...(v.historyError === "unavailable" ? { historyCursor: v.historyRetryCursor } : {}),
+      }));
       requestHistory(id);
     },
     async send(sessionId, text) {
-      const epoch = client.connectionId;
-      if (!(await waitReady(sessionId, epoch))) return false;
-      const generation = view(sessionId)?.generation;
-      if (!generation) return false;
-      const receipt = await command(
-        {
-          type: "turn.send",
-          session_id: sessionId,
-          generation,
-          command_id: crypto.randomUUID(),
-          text,
-        },
-        epoch,
-      );
-      return receipt?.data.status === "applied";
+      return (await actions.sendTurn(sessionId, text)) === "applied";
+    },
+    async sendTurn(sessionId, text) {
+      if (!(await waitReady(sessionId, client.connectionId))) return "rejected";
+      return control(sessionId, (generation, command_id) => ({
+        type: "turn.send",
+        session_id: sessionId,
+        generation,
+        command_id,
+        text,
+      }));
     },
     async fork(sourceId, text) {
       const epoch = client.connectionId;
@@ -541,14 +554,20 @@ export function createViki(options: VikiOptions): Viki {
         command_id,
         model,
       })),
-    setEffort: (id, effort) =>
-      control(id, (generation, command_id) => ({
+    async setEffort(id, effort) {
+      const asked = view(id)?.generation;
+      const outcome = await control(id, (generation, command_id) => ({
         type: "session.set_effort",
         session_id: id,
         generation,
         command_id,
         effort,
-      })),
+      }));
+      // The server sends no event for a pick, only this receipt; a reload reads it in the snapshot.
+      if (outcome === "applied" && asked !== undefined && view(id)?.generation === asked)
+        store.update(id, (v) => ({ ...v, nextEffort: v.info?.effort === effort ? "" : effort }));
+      return outcome;
+    },
     setMode: (id, mode) =>
       control(id, (generation, command_id) => ({
         type: "session.set_mode",

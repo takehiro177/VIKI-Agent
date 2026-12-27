@@ -297,7 +297,6 @@ describe("Bot usage API", () => {
     [401, "unauthorized"],
     [403, "forbidden_origin"],
     [400, "invalid_input"],
-    [429, "overloaded"],
     [404, "not_found"],
     [500, "unavailable"],
     [422, "corrupt"],
@@ -309,6 +308,41 @@ describe("Bot usage API", () => {
       status,
       code,
     });
+  });
+
+  it("asks once more, a second later, for a read the server refused as busy", async () => {
+    vi.useFakeTimers();
+    const busy = () => ok({ error: { code: "overloaded", message: "private" } }, 429);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(ok(summary(7)))
+      .mockImplementation(async () => busy());
+    const api = createBotUsageApi("secret", fetcher);
+    const read = api.summary(7);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await read).days).toBe(7);
+    expect(fetcher.mock.calls[1]?.[0]).toBe(fetcher.mock.calls[0]?.[0]);
+
+    const refused = expect(api.summary(7)).rejects.toMatchObject({
+      status: 429,
+      code: "overloaded",
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await refused;
+    expect(fetcher).toHaveBeenCalledTimes(4);
+
+    const controller = new AbortController();
+    const left = expect(api.summary(7, controller.signal)).rejects.toMatchObject({
+      code: "cancelled",
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    controller.abort();
+    await left;
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("folds an unlisted or missing server code and a network rejection into unavailable", async () => {

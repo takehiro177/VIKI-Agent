@@ -57,7 +57,6 @@ class FakeWindows:
         *,
         allow: tuple[str, ...],
         owner: str,
-        on_closed: Callable[[], None] | None = None,
     ) -> None:
         self.opened.append({"url": url, "allow": allow, "owner": owner})
         self.held.add(owner)
@@ -83,11 +82,10 @@ class HeldWindows(FakeWindows):
         *,
         allow: tuple[str, ...],
         owner: str,
-        on_closed: Callable[[], None] | None = None,
     ) -> None:
         self.entered.set()
         await self.release.wait()
-        await super().open(url, allow=allow, owner=owner, on_closed=on_closed)
+        await super().open(url, allow=allow, owner=owner)
 
 
 class FakeJob:
@@ -602,6 +600,22 @@ async def test_the_newest_four_ended_previews_are_kept(tmp_path: Path) -> None:
     views = await service.list(rig.workspace_id)
     assert [v.preview_id for v in views] == ids[:0:-1]
     assert {(v.state, v.exit_code) for v in views} == {("exited", 0)}
+
+
+@pytest.mark.usefixtures("windows")
+async def test_a_preview_that_just_ended_is_kept_however_early_it_started(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    service = rig.service(start=rig.fake(), listeners=_none)
+    first = (await service.start(rig.workspace_id, None, PING, 5000)).preview_id
+    ids: list[str] = []
+    for _ in range(MAX_ENDED_KEPT):
+        ids.append((await service.start(rig.workspace_id, None, PING, 5001)).preview_id)
+        await service.stop(ids[-1])
+        await _ended(service, ids[-1])
+    await service.stop(first)
+    await _ended(service, first)
+    kept = {view.preview_id for view in await service.list(rig.workspace_id)}
+    assert kept == {first, *ids[1:]}
 
 
 @pytest.mark.usefixtures("windows")

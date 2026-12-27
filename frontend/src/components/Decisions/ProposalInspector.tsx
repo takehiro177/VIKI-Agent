@@ -10,6 +10,7 @@ import { t } from "../../i18n/t";
 import type { DecisionsApi, ProposalDetail, VaultProposalItem } from "../../state/decisionsApi";
 import { CopyButton } from "../Conversation/Copy";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { sendRefusal } from "./approvalExecutor";
 import "./DecisionInbox.css";
 import { proposalHandoffText } from "./handoff";
 
@@ -53,7 +54,7 @@ export function ProposalInspector({
 }: ProposalInspectorProps): ReactElement {
   const [detail, setDetail] = useState<ProposalDetail | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [actionFailed, setActionFailed] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -73,10 +74,16 @@ export function ProposalInspector({
     return () => controller.abort();
   }, [api, item.id]);
 
+  // A refusal means the proposal is not what the list shows, so the list is read again.
+  function failed(error: unknown) {
+    setActionError(sendRefusal(error) ?? t("decisions.proposal.action_failed"));
+    onChanged(item);
+  }
+
   async function handoff() {
     if (!detail || busy) return;
     setBusy(true);
-    setActionFailed(false);
+    setActionError(null);
     try {
       const next = await api.proposalAct(detail.id, "handoff");
       if (next) {
@@ -84,8 +91,8 @@ export function ProposalInspector({
         onChanged(next);
       }
       onHandoff(proposalHandoffText(detail));
-    } catch {
-      setActionFailed(true);
+    } catch (error) {
+      failed(error);
     } finally {
       setBusy(false);
     }
@@ -94,13 +101,13 @@ export function ProposalInspector({
   async function withdraw() {
     if (!detail || busy) return;
     setBusy(true);
-    setActionFailed(false);
+    setActionError(null);
     try {
       await api.proposalAct(detail.id, "withdraw");
       onChanged(null);
       onClose();
-    } catch {
-      setActionFailed(true);
+    } catch (error) {
+      failed(error);
       setConfirming(false);
     } finally {
       setBusy(false);
@@ -109,6 +116,12 @@ export function ProposalInspector({
 
   const active = !!detail && detail.origin.workspace_id === activeWorkspaceId;
   const canHandoff = active && !!detail && HANDOFF_STATES.has(detail.state);
+
+  // A proposal with no base is for a new note, which exists once it is applied or changed.
+  const noNote =
+    !!detail &&
+    (detail.state === "source_missing" ||
+      (detail.base_revision === null && HANDOFF_STATES.has(detail.state)));
 
   return (
     <div className="decision-inbox-backdrop">
@@ -143,17 +156,28 @@ export function ProposalInspector({
               <p className="decision-inbox-note jp">{t("decisions.proposal.too_large")}</p>
             ) : detail.diff_reason === "no_source" ? (
               <p className="decision-inbox-note jp">{t("decisions.proposal.no_source")}</p>
+            ) : detail.diff === "" ? (
+              <p className="decision-inbox-note jp">
+                {t(
+                  detail.state === "applied"
+                    ? "decisions.proposal.in_note"
+                    : "decisions.proposal.line_breaks",
+                )}
+              </p>
             ) : (
-              <pre className="mono" style={{ maxHeight: "40vh", overflow: "auto" }}>
+              <pre
+                className="mono"
+                style={{ maxHeight: "calc(40vh / var(--font-scale, 1))", overflow: "auto" }}
+              >
                 {detail.diff}
               </pre>
             )}
             {active ? null : (
               <p className="decision-inbox-note jp">{t("decisions.proposal.other_vault")}</p>
             )}
-            {actionFailed ? (
+            {actionError ? (
               <p className="decision-inbox-note jp" role="status">
-                {t("decisions.proposal.action_failed")}
+                {actionError}
               </p>
             ) : null}
             {confirming ? (
@@ -190,7 +214,8 @@ export function ProposalInspector({
                 <button
                   type="button"
                   className="btn alt sm"
-                  disabled={!active}
+                  disabled={!active || noNote}
+                  title={noNote ? t("decisions.proposal.no_note") : undefined}
                   onClick={() => {
                     if (dialogRef.current) onOpenEditor(detail, dialogRef.current);
                   }}

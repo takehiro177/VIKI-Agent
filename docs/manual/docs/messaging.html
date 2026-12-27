@@ -69,6 +69,8 @@ boundary. Use an account you control, enable MFA, and review the service&#x27;s 
 <ul class="label-list">
 <li><strong class="label-term">Tokens</strong><div class="label-body">bot and app tokens are sealed in the local app database and are never shown again,
 only a placeholder.</div></li>
+<li><strong class="label-term">One computer per bot</strong><div class="label-body">use a separate bot for each computer that runs VIKI Agent. With one
+bot&#x27;s token on two computers, both can answer the same message.</div></li>
 <li><strong class="label-term">Status and settings card</strong><div class="label-body">Messaging status contains no tokens, account IDs, server URLs or
 message text. The settings card can show the saved non-secret values (such as a member or user
 ID), but never a token.</div></li>
@@ -102,7 +104,8 @@ describe <strong>More › Copy member ID</strong> in a profile.</li>
 </ol>
 <p>Send new top-level text there.</p>
 <ul class="label-list">
-<li><strong class="label-term">Refused</strong><div class="label-body">Slack thread replies, edited messages, files and attachments.</div></li>
+<li><strong class="label-term">Refused</strong><div class="label-body">Slack thread replies, edited messages, files and attachments other than Slack&#x27;s own
+link previews. A refused message gets no answer.</div></li>
 <li><strong class="label-term">Replies</strong><div class="label-body">replies from VIKI Agent stay top-level and use Slack mrkdwn for readable paragraphs,
 headings, emphasis and code.</div></li>
 <li><strong class="label-term">Links</strong><div class="label-body">URL-like text is kept inert; Slack link and media unfurls are disabled.</div></li>
@@ -140,7 +143,8 @@ credentials, whitespace or control characters.</li>
 <p>Send plain new top-level text.</p>
 <ul class="label-list">
 <li><strong class="label-term">Refused</strong><div class="label-body">guild messages, group DMs, webhooks and self-bot authentication. Edited messages,
-references/replies, forwarded messages, files, embeds, components and polls are refused too.</div></li>
+references/replies, forwarded messages, files, components and polls are refused too. A
+refused message gets no answer.</div></li>
 <li><strong class="label-term">Replies</strong><div class="label-body">replies are top-level posts with readable paragraphs, lists, emphasis and code.</div></li>
 <li><strong class="label-term">Inert text and size</strong><div class="label-body">URL-like text stays inert, mentions are suppressed, and posts are capped
 at 2000 UTF-16 units each.</div></li>

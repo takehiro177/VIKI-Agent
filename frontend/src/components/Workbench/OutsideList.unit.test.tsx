@@ -1,4 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type {
@@ -9,7 +17,7 @@ import type {
 } from "../../clients/code/outsideApi";
 import { RootsApiError } from "../../clients/code/rootsApi";
 import { en as EN } from "../../i18n/index";
-import { resetRoots } from "../../state/sessionRoots";
+import { resetRoots, useRoots } from "../../state/sessionRoots";
 import { OutsideList } from "./OutsideList";
 
 const W = "00000000-0000-4000-8000-0000000000a1";
@@ -460,14 +468,35 @@ test("a failed row does not stop the others and shows its refusal", async () => 
   expect(api.list).toHaveBeenCalledTimes(2);
 });
 
-test("an unnamed failure reads as a plain retry sentence", async () => {
+test("a removal whose answer was lost is not called kept", async () => {
   const a = row();
-  const remove = vi.fn().mockRejectedValue(new Error("boom"));
-  await setup(stub([a], { remove }));
+  const remove = vi.fn().mockRejectedValue(new Error("aborted"));
+  const onArchived = vi.fn();
+  await setup(stub([a], { remove }), true, onArchived);
   fireEvent.click(box(a.path));
   await click("Remove 1");
   await click("Remove");
-  expect(screen.getByText(`${a.path}: Kept. That did not work. Try again.`)).toBeTruthy();
+  expect(
+    screen.getByText(`${a.path}: The answer did not arrive. The list shows what is there now.`),
+  ).toBeTruthy();
+  expect(screen.getByText("Removed 0, archived 0, forgot 0, kept 0. No answer: 1.")).toBeTruthy();
+  // The server may have archived the tree.
+  expect(onArchived).toHaveBeenCalledTimes(1);
+});
+
+test("what a bulk Remove did stays on screen when the list cannot be read after it", async () => {
+  const a = merged();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce(listing([a]))
+    .mockRejectedValue(new RootsApiError("git_failed"));
+  await setup(stub([], { list }));
+  fireEvent.click(box(a.path));
+  await click("Remove 1");
+  await click("Remove");
+  expect(screen.getByRole("alert").textContent).toBe("Couldn't read the worktree list.");
+  expect(screen.getByText("Removed 1, archived 0, forgot 0, kept 0.")).toBeTruthy();
+  expect(screen.getByText(`${a.path}: Removed.`)).toBeTruthy();
 });
 
 test("a locked row is never removed by the bulk button", async () => {
@@ -549,7 +578,9 @@ test("Adopt runs the selected rows one by one and reports each", async () => {
     expect.any(AbortSignal),
   );
   expect(screen.getByText("Adopting 0 of 2…")).toBeTruthy();
-  await act(async () => first.resolve({}));
+  await act(async () => first.resolve({ worktree_id: "new" }));
+  const roots = renderHook(() => useRoots()).result.current;
+  expect(roots.worktrees.map((made) => made.worktree_id)).toEqual(["new"]);
   const results = within(screen.getByRole("list", { name: "Results" }));
   expect(results.getByText(`${a.path}: Adopted.`)).toBeTruthy();
   expect(
@@ -768,7 +799,7 @@ test("a removal that took ignored files with it says how many", async () => {
   ).toBeTruthy();
   expect(
     results.getByText(
-      `${b.path}: Archived for 30 days; its branch stays. 1 ignored files or folders went with it.`,
+      `${b.path}: Archived for 30 days; its branch stays. 1 ignored file or folder went with it.`,
     ),
   ).toBeTruthy();
   expect(results.getByText(`${c.path}: Removed.`)).toBeTruthy();

@@ -35,13 +35,3 @@
 .inventory-capabilities .capabilities-detail ul {
   padding-inline-start: 20px;
 }
-
-@media (width < 1000px) {
-  .capabilities-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .capabilities-list:has(+ .capabilities-detail) {
-    max-height: clamp(168px, 32vh, 360px);
-  }
-}

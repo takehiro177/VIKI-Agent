@@ -305,6 +305,7 @@ describe("the main button", () => {
     setup({}, healthOf(healthRow({ changes: 1 })));
     await settle();
     tab("Previews");
+    expect(screen.getByRole("tablist", { name: "Worktree sections" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe(
       "false",
     );
@@ -404,7 +405,7 @@ describe("Clean up and Remove from list", () => {
     expect(done).not.toHaveBeenCalled();
     expect(dialog().getAttribute("aria-label")).toBe("Clean up fix-login?");
     expect(dialog().textContent).toContain(
-      "This deletes the worktree's folder, including git-ignored files such as .env and build output. If its work is proven merged, VIKI Agent tries to delete the local branch viki/fix-login. Otherwise, it archives the work and keeps the branch.",
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. Its scratch folder, if it has one, is deleted too and is never archived. If its work is proven merged, VIKI Agent tries to delete the local branch viki/fix-login. Otherwise, it archives the work and keeps the branch.",
     );
     expect(document.activeElement).toBe(within(dialog()).getByRole("button", { name: "Cancel" }));
     inDialog("Cancel");
@@ -420,7 +421,11 @@ describe("Clean up and Remove from list", () => {
     cleanUp();
     await settle();
     expect(done).toHaveBeenCalledWith(T);
-    expect(screen.getByText("The worktree and its ignored files are removed.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted too, unless a program still had it open.",
+      ),
+    ).toBeTruthy();
     expect(onFinished).toHaveBeenCalledWith(decision());
   });
 
@@ -431,7 +436,9 @@ describe("Clean up and Remove from list", () => {
     cleanUp();
     await settle();
     expect(
-      screen.getByText("Its work is archived and its branch is kept. Ignored files were deleted."),
+      screen.getByText(
+        "Its work is archived and its branch is kept. Ignored files were deleted, and so was its scratch folder, if it had one, unless a program still had it open.",
+      ),
     ).toBeTruthy();
   });
 
@@ -472,6 +479,34 @@ describe("Clean up and Remove from list", () => {
     cleanUp();
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("A session, check or preview is using it.");
+  });
+
+  test("changed Git settings say where to confirm them", async () => {
+    const { done } = setup({ row: rowOf(facts({ merged: true })) });
+    done.mockRejectedValueOnce(new RootsApiError("git_settings_changed"));
+    await settle();
+    cleanUp();
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      en["worktrees.refusal.git_settings_changed"],
+    );
+  });
+
+  test("a Clean up whose answer never came says so and reads the list again", async () => {
+    const worktrees = vi.fn(async () => ({ worktrees: [], truncated: false }));
+    const done = vi.fn().mockRejectedValue(new DOMException("aborted", "AbortError"));
+    const roots = vi.fn(async () => ({ roots: [], truncated: false }));
+    setup({
+      row: rowOf(facts({ merged: true })),
+      api: { done, roots, worktrees } as unknown as RootsApi,
+    });
+    await settle();
+    cleanUp();
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The answer did not arrive. The worktree may already be removed or archived; the list shows what is there now.",
+    );
+    expect(worktrees).toHaveBeenCalledTimes(1);
   });
 
   test("a failure with no known reason says it could not be done, and the button works again", async () => {
@@ -701,7 +736,9 @@ describe("the main button runs the git action", () => {
     await settle();
     click("Update from base");
     await settle();
-    expect(statusText("Updated from the last fetched main. Fetch was offline.")).toBeTruthy();
+    expect(
+      statusText("Updated from the last fetched main. The remote could not be read."),
+    ).toBeTruthy();
   });
 
   test("up to date says so", async () => {
@@ -711,6 +748,32 @@ describe("the main button runs the git action", () => {
     click("Update from base");
     await settle();
     expect(statusText("Already up to date.")).toBeTruthy();
+  });
+
+  test("up to date with a remote that could not be read says so", async () => {
+    const { update } = setup({}, behindBase);
+    update.mockResolvedValueOnce(
+      updated({ outcome: "up_to_date", head_oid: OID, fetched: false, source: "main" }),
+    );
+    await settle();
+    click("Update from base");
+    await settle();
+    expect(
+      statusText("Already up to date with the last fetched main. The remote could not be read."),
+    ).toBeTruthy();
+  });
+
+  test("a Pull from the last fetched copy says so", async () => {
+    const { update } = setup({}, withRemote(0, 2));
+    update.mockResolvedValueOnce(updated({ fetched: false, source: "origin/viki/fix-login" }));
+    await settle();
+    click("Pull");
+    await settle();
+    expect(
+      statusText(
+        "Pulled from the last fetched origin/viki/fix-login. The remote could not be read.",
+      ),
+    ).toBeTruthy();
   });
 
   test("a conflict says how many and points to a chat", async () => {
@@ -805,7 +868,7 @@ describe("the main button runs the git action", () => {
 
   test.each([
     ["git_failed", "Git could not do this. Try again later."],
-    ["checkout_busy", "A chat runs there. Close it first."],
+    ["checkout_busy", "A chat is working in this folder. Try again once it stops."],
     ["something_new", "That did not work. Nothing changed. Try again."],
   ])("the refusal %s reads as its closest words", async (code, words) => {
     const { update } = setup({}, behindBase);
@@ -824,8 +887,35 @@ describe("the main button runs the git action", () => {
     click("Sync");
     await settle();
     expect(alertText()).toBe(
-      "Pulled from origin/viki/fix-login. The push did not go through: The remote rejected the push.",
+      "Pulled from origin/viki/fix-login. The push did not go through: Git, a hook or the remote refused the push. Run git push in a terminal to see why.",
     );
+  });
+
+  test.each([
+    ["a lost connection", new TypeError("Failed to fetch")],
+    ["an unreadable answer", new SyncApiError("unavailable")],
+  ])(
+    "Update from base with %s says the result is unknown and reads again",
+    async (_name, error) => {
+      const { update, health } = setup({}, behindBase);
+      update.mockRejectedValueOnce(error);
+      await settle();
+      click("Update from base");
+      await settle();
+      expect(alertText()).toBe(en["projects.sync.no_answer"]);
+      expect(alertText()).not.toContain("Nothing changed");
+      expect(health).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test("Sync whose push got no answer says the pull worked and the push is unknown", async () => {
+    const { update, push } = setup({}, withRemote(1, 1));
+    update.mockResolvedValueOnce(updated({ source: "origin/viki/fix-login" }));
+    push.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await settle();
+    click("Sync");
+    await settle();
+    expect(alertText()).toBe(`Pulled from origin/viki/fix-login. ${en["projects.sync.no_answer"]}`);
   });
 
   test("Push alone that is refused says only the refusal", async () => {
@@ -838,7 +928,10 @@ describe("the main button runs the git action", () => {
   });
 
   test.each([
-    ["push_rejected", "The remote rejected the push."],
+    [
+      "push_rejected",
+      "Git, a hook or the remote refused the push. Run git push in a terminal to see why.",
+    ],
     ["push_failed", "Couldn't connect to the remote."],
     ["stale_review", "This changed since you reviewed it. Review it again."],
     ["in_progress", "An operation such as a merge is in progress."],
@@ -945,6 +1038,21 @@ describe("⋯ More: Update from base and Abort merge", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(abort).not.toHaveBeenCalled();
+  });
+
+  test("a reply that starts closes the Abort merge card", async () => {
+    const { props, rerender } = setup(
+      {},
+      healthOf(healthRow({ operation: "merge", conflicts: 1 })),
+    );
+    await settle();
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Abort merge…" }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    const running = facts({ chats: { count: 1, waitingId: null, runningId: "s1" } });
+    rerender(<WorktreePage {...props} row={rowOf(running)} />);
+    await settle();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   test("confirming aborts, says so, reads again and tells the app", async () => {
@@ -1139,6 +1247,17 @@ describe("pull request actions", () => {
       },
     );
 
+    test("a refused create names no pull request to open, since there is none", async () => {
+      const { create } = publish();
+      create.mockRejectedValueOnce(new PrActionsApiError("create_refused"));
+      await settle();
+      click("Publish draft PR");
+      inDialog("Publish draft PR");
+      await settle();
+      expect(alertText()).toContain("The draft pull request wasn't opened.");
+      expect(alertText()).toContain("The branch is on GitHub");
+    });
+
     test("the title stays the one shown even when the row's title changes under the card", async () => {
       const { create, props, rerender } = publish();
       await settle();
@@ -1211,7 +1330,9 @@ describe("pull request actions", () => {
       inDialog("Publish draft PR");
       await settle();
       expect(create).not.toHaveBeenCalled();
-      expect(alertText()).toBe("The remote rejected the push.");
+      expect(alertText()).toBe(
+        "Git, a hook or the remote refused the push. Run git push in a terminal to see why.",
+      );
     });
 
     test("a push that may not have gone through stops before the pull request", async () => {
@@ -1792,7 +1913,9 @@ describe("pull request actions", () => {
       click("Push, then open on GitHub");
       await settle();
       expect(props.review.onOpenUrl).not.toHaveBeenCalled();
-      expect(alertText()).toBe("The remote rejected the push.");
+      expect(alertText()).toBe(
+        "Git, a hook or the remote refused the push. Run git push in a terminal to see why.",
+      );
     });
 
     test("Open on GitHub opens the compare page and pushes nothing", async () => {
@@ -2229,4 +2352,49 @@ describe("leaving the page while a write runs", () => {
     });
     expect(onFinished).not.toHaveBeenCalled();
   });
+});
+
+test("coming back to the window reads Git again, at most once in 10 seconds", async () => {
+  const { health } = setup({}, healthOf(healthRow({ changes: 2 })));
+  await settle();
+  expect(screen.getByRole("button", { name: "Commit…" })).toBeTruthy();
+  health.mockResolvedValue(healthOf(healthRow({ head_oid: NEW_OID })));
+  const back = async () => {
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await settle();
+  };
+  await back();
+  expect(health).toHaveBeenCalledTimes(1);
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
+  await back();
+  now.mockRestore();
+  expect(health).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "Commit…" })).toBeNull();
+});
+
+test("Changes reads again only when Git moved while the user was away", async () => {
+  const row = (changes: number) => async () => healthOf(healthRow({ changes }));
+  const { health, props, rerender } = setup({}, healthOf(healthRow({ changes: 2 })));
+  await settle();
+  const reads = () => seen.review.at(-1)?.reloadKey;
+  const first = reads();
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
+  const back = async (changes: number) => {
+    health.mockImplementation(row(changes));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await settle();
+  };
+  await back(2);
+  health.mockImplementation(row(3));
+  const chats = { ...props.row.facts.chats, runningId: "s1" };
+  rerender(
+    <WorktreePage {...props} row={{ ...props.row, facts: { ...props.row.facts, chats } }} />,
+  );
+  await settle();
+  expect(health).toHaveBeenCalledTimes(3);
+  expect(reads()).toBe(first);
+  now.mockReturnValue(Date.now() + 11_000);
+  await back(4);
+  now.mockRestore();
+  expect(reads()).not.toBe(first);
 });

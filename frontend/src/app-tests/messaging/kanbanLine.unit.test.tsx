@@ -20,6 +20,7 @@ import { type BotCardRun, type BotRow, BotsApiError } from "../../clients/messag
 import { keyedSession } from "../../components/Kanban/cardStarts";
 import { handoffThreadMessage, waitOverThreadMessage } from "../../components/Kanban/kanbanMessage";
 import { UNDO_MS } from "../../components/Kanban/useCardAnswer";
+import * as RailBotsModule from "../../components/LeftRail/useRailBots";
 import { t, tf } from "../../i18n/t";
 import { resetRoots } from "../../state/sessionRoots";
 import { FAKE_WORKSPACE_ID } from "../../testShell";
@@ -506,7 +507,7 @@ test("R1: a busy wake of a code card claims its run through Start, then opens th
 });
 
 test.each(["card_changed", "vault_not_ordinary", "untrusted"])(
-  "a busy wake whose Start answers %s goes the old way: a thread, then the late bind",
+  "a busy wake whose Start answers %s starts without a claim: a thread, then the late bind",
   async (code) => {
     const { line, launch, socket } = mount({ todoStatus: "blocked" });
     line.start.mockRejectedValueOnce(new CardLineApiError(code));
@@ -706,63 +707,69 @@ test("a plain card's Start claims the run, then opens the thread under that id",
   );
 });
 
-test("a routine's run of a card counts as its first Start, so its check follows by itself", async () => {
-  const { vault, bots, socket, launch } = mount({
-    tags: PLAIN,
-    bots: [engineer, checker([])],
-    check: "",
-    manualVaults: [FAKE_WORKSPACE_ID],
-  });
-  const status = changeStatus(vault, REVIEW_REF, "review");
-  const refresh = async (seq: number, run: Partial<BotCardRun>) => {
-    const card_runs: BotCardRun[] = [
-      {
-        ref: REVIEW_REF,
-        kind: "routine",
-        review_key: null,
-        fixes: 0,
-        state: "live",
-        started_at: "2026-12-05T09:00:00.000Z",
-        ended_at: null,
-        ...run,
-      },
-    ];
-    vi.mocked(bots.list).mockResolvedValue({
-      bots: [{ ...engineer, card_runs }, checker([])],
-      scheduler: { state: "running", attended: true, paused: false },
-      projects: [],
+test.each([
+  ["a routine's run", "routine"],
+  ["a Start in another window", "task"],
+] as const)(
+  "%s counts as a card's first Start, so its check follows by itself",
+  async (_, kind) => {
+    const { vault, bots, socket, launch } = mount({
+      tags: PLAIN,
+      bots: [engineer, checker([])],
+      check: "",
+      manualVaults: [FAKE_WORKSPACE_ID],
     });
-    await act(async () =>
-      socket.receive({
-        v: 2,
-        type: "kanban.changed",
-        session_id: "",
-        generation: GENERATION,
-        request_id: "",
-        seq,
-        data: { workspace_id: FAKE_WORKSPACE_ID },
-      }),
-    );
-    await settled();
-  };
-  const waits = t("kanban.needs.review_unapproved");
-  const ended = { state: "ended" as const, ended_at: "2026-12-05T09:30:00.000Z" };
-  bots.cardRun.mockRejectedValueOnce(new BotsApiError(409, "auto_unapproved"));
-  await openKanban();
-  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(1));
-  // A mention in a Bot thread is no Start: the card still waits.
-  await refresh(1, { kind: "thread", ...ended });
-  expect(tileOf(REVIEW_REF).getAllByText(waits).length).toBeGreaterThan(0);
-  expect(bots.cardRun).toHaveBeenCalledTimes(1);
-  status("working");
-  await refresh(2, {});
-  status("review");
-  await refresh(3, ended);
-  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(2));
-  expect(bots.cardRun.mock.calls[1]?.[1]).toMatchObject({ ref: REVIEW_REF, kind: "check" });
-  expect(tileOf(REVIEW_REF).queryByText(waits)).toBeNull();
-  expect(launch.prepare).toHaveBeenCalled();
-});
+    const status = changeStatus(vault, REVIEW_REF, "review");
+    const refresh = async (seq: number, run: Partial<BotCardRun>) => {
+      const card_runs: BotCardRun[] = [
+        {
+          ref: REVIEW_REF,
+          kind: "routine",
+          review_key: null,
+          fixes: 0,
+          state: "live",
+          started_at: "2026-12-05T09:00:00.000Z",
+          ended_at: null,
+          ...run,
+        },
+      ];
+      vi.mocked(bots.list).mockResolvedValue({
+        bots: [{ ...engineer, card_runs }, checker([])],
+        scheduler: { state: "running", attended: true, paused: false },
+        projects: [],
+      });
+      await act(async () =>
+        socket.receive({
+          v: 2,
+          type: "kanban.changed",
+          session_id: "",
+          generation: GENERATION,
+          request_id: "",
+          seq,
+          data: { workspace_id: FAKE_WORKSPACE_ID },
+        }),
+      );
+      await settled();
+    };
+    const waits = t("kanban.needs.review_unapproved");
+    const ended = { state: "ended" as const, ended_at: "2026-12-05T09:30:00.000Z" };
+    bots.cardRun.mockRejectedValueOnce(new BotsApiError(409, "auto_unapproved"));
+    await openKanban();
+    await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(1));
+    // A mention in a Bot thread is no Start: the card still waits.
+    await refresh(1, { kind: "thread", ...ended });
+    expect(tileOf(REVIEW_REF).getAllByText(waits).length).toBeGreaterThan(0);
+    expect(bots.cardRun).toHaveBeenCalledTimes(1);
+    status("working");
+    await refresh(2, { kind });
+    status("review");
+    await refresh(3, { kind, ...ended });
+    await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(2));
+    expect(bots.cardRun.mock.calls[1]?.[1]).toMatchObject({ ref: REVIEW_REF, kind: "check" });
+    expect(tileOf(REVIEW_REF).queryByText(waits)).toBeNull();
+    expect(launch.prepare).toHaveBeenCalled();
+  },
+);
 
 test("a vault with no manual list starts its plain todo card by itself, and no project switch is needed", async () => {
   const { line } = mount({ tags: PLAIN });
@@ -1161,6 +1168,21 @@ test.each([
   30_000,
 );
 
+test("Publish into a base with no copy from the remote says so and never asks", async () => {
+  const { line, sync } = mount();
+  await openKanban();
+  const publish = await waitFor(() => tileOf(REVIEW_REF).getByRole("button", { name: "Publish" }));
+  const read = await sync.health(CODE_ID, WORKTREE_ID);
+  sync.health.mockResolvedValue({
+    ...read,
+    base: { name: "origin/feature", oid: null, remote: "origin" },
+  });
+  await click(publish);
+  expect(await screen.findByText(t("projects.refusal.no_base"), { exact: false })).toBeTruthy();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(line.publish).not.toHaveBeenCalled();
+});
+
 test("the owner's Publish fetches nothing", async () => {
   const { line, sync } = mount();
   await openKanban();
@@ -1392,6 +1414,22 @@ test("a merged card whose save hits a conflict says to approve on Kanban and kee
   expect(line.release).not.toHaveBeenCalled();
 });
 
+test("a merged card whose save answer is lost is done when the card file says so", async () => {
+  const { line } = await openMergeConfirm(undefined, "merged", {
+    before: ({ vault: api }) => {
+      api.saveNote.mockImplementationOnce(async (...args: unknown[]) => {
+        const written = { note: { source: args[4], sha256: "b".repeat(64) } };
+        (api as unknown as { note: unknown }).note = vi.fn(async () => written);
+        throw new Error("lost");
+      });
+    },
+  });
+  expect(await screen.findByText(/The card is done\./)).toBeTruthy();
+  await waitFor(() =>
+    expect(line.release).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, { ref: REVIEW_REF }),
+  );
+});
+
 test("a merge that removes the worktree still tells the owner, on the Projects note, to approve a card that was not written", async () => {
   const { vault, line } = await openMergeConfirm(undefined, "merged", {
     cleanup: "remove",
@@ -1405,7 +1443,7 @@ test("a merge that removes the worktree still tells the owner, on the Projects n
   });
   const note = await screen.findByText(/The worktree and its ignored files are removed\./);
   expect(note.textContent).toBe(
-    "The worktree and its ignored files are removed. Approve the card on Kanban to finish.",
+    "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted too, unless a program still had it open. Approve the card on Kanban to finish.",
   );
   expect(note.className).toContain("projects-note");
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
@@ -1416,7 +1454,7 @@ test("a merge that removes the worktree says the card is done once it was writte
   const { vault } = await openMergeConfirm(undefined, "merged", { cleanup: "remove" });
   const note = await screen.findByText(/The worktree and its ignored files are removed\./);
   expect(note.textContent).toBe(
-    "The worktree and its ignored files are removed. The card is done.",
+    "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted too, unless a program still had it open. The card is done.",
   );
   expect(vault.saveNote).toHaveBeenCalledTimes(1);
 });
@@ -1439,4 +1477,51 @@ test("a merged card of another vault is not written, and the page says to approv
   expect(await screen.findByText(/Approve the card on Kanban to finish\./)).toBeTruthy();
   expect(vault.saveNote).not.toHaveBeenCalled();
   expect(line.release).not.toHaveBeenCalled();
+});
+
+test("a card waiting for its first Start still waits when the Bots list is first read with an old task run", async () => {
+  // The list beside the chats answers late, after the card's check was refused.
+  let rail: BotRow[] | null = null;
+  vi.spyOn(RailBotsModule, "useRailBots").mockImplementation(() => ({
+    bots: rail,
+    read: rail ? "ready" : "loading",
+    retry: () => {},
+  }));
+  const { vault, bots, socket } = mount({
+    tags: PLAIN,
+    bots: [engineer, checker([])],
+    check: "",
+    manualVaults: [FAKE_WORKSPACE_ID],
+  });
+  changeStatus(vault, REVIEW_REF, "review");
+  bots.cardRun.mockRejectedValueOnce(new BotsApiError(409, "auto_unapproved"));
+  await openKanban();
+  await waitFor(() => expect(bots.cardRun).toHaveBeenCalledTimes(1));
+  const waits = t("kanban.needs.review_unapproved");
+  expect(tileOf(REVIEW_REF).getAllByText(waits).length).toBeGreaterThan(0);
+
+  const old: BotCardRun = {
+    ref: REVIEW_REF,
+    kind: "task",
+    review_key: null,
+    fixes: 0,
+    state: "ended",
+    started_at: "2026-12-05T09:00:00.000Z",
+    ended_at: "2026-12-05T09:30:00.000Z",
+  };
+  rail = [{ ...engineer, card_runs: [old] }, checker([])];
+  await act(async () =>
+    socket.receive({
+      v: 2,
+      type: "kanban.changed",
+      session_id: "",
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { workspace_id: FAKE_WORKSPACE_ID },
+    }),
+  );
+  await settled();
+  expect(tileOf(REVIEW_REF).getAllByText(waits).length).toBeGreaterThan(0);
+  expect(bots.cardRun).toHaveBeenCalledTimes(1);
 });

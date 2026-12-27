@@ -21,6 +21,17 @@
   color: var(--err);
 }
 
+.previews-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 4px 8px;
+}
+
+.previews-bar label {
+  flex: 1 1 12em;
+}
+
 .previews-bar label,
 .previews-form label {
   display: grid;

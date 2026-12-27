@@ -39,7 +39,7 @@ export interface Capture {
   preview: string | null;
   cut: boolean;
   unread: string | null;
-  /** Present only when bound to this capture's current `revision`. */
+  /** Present only while it fits this capture: its `revision`, or `modified` for an unread one. */
   suggestion: CaptureSuggestion | null;
 }
 const RUN_STATES = ["running", "done", "failed"] as const;
@@ -59,6 +59,8 @@ export interface CaptureListing {
   projects: string[];
   partial: boolean;
   omitted: number;
+  /** Projects past the list's limit: a task can't be filed under them here. */
+  omitted_projects: number;
   run: SuggestionRun | null;
 }
 
@@ -144,6 +146,7 @@ function captureListing(value: unknown): value is CaptureListing {
     item.projects.every(isString) &&
     typeof item.partial === "boolean" &&
     nonNegInt(item.omitted) &&
+    nonNegInt(item.omitted_projects) &&
     (item.run === null || suggestionRun(item.run))
   );
 }

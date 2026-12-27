@@ -1,6 +1,6 @@
 /**
- * The `data` view: four panels in one column — Locations, Export, Import, Reset
- * — always mounted together (nothing here is a tab switch). `nav.panel` names which panel's own
+ * The `data` view: its panels in one column, all mounted together (nothing here is a tab
+ * switch). `nav.panel` names which panel's own
  * heading receives focus and a scroll-into-view on entry, exactly as `nav.page` does for
  * Settings; the view's own `<h1>` carries the "Back to chat" pattern every non-chat view uses,
  * reusing the `shell.nav.back_to_chat` catalog row.
@@ -19,25 +19,17 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  DataLocations,
-  ResetResult,
-  ShellApi,
-  ShellApiError,
-} from "../../clients/app/shellApi";
+import type { DataLocations, ResetResult, ShellApi } from "../../clients/app/shellApi";
 import type { DataPanel, Navigation } from "../../commands";
 import { t } from "../../i18n/t";
 import type { ShellStore } from "../../state/shell";
 import type { VaultKnowledgeApi } from "../../state/vaultKnowledgeApi";
 import { BackupPanel } from "./BackupPanel";
 import "./Data.css";
-import { ExportPanel, type PathFieldProps } from "./ExportPanel";
-import { ImportPanel } from "./ImportPanel";
+import { ExportPanel, type RenderPathField } from "./ExportPanel";
+import { ImportPanel, type RenderConflict } from "./ImportPanel";
 import { LocationsPanel } from "./LocationsPanel";
 import { ResetPanel } from "./ResetPanel";
-
-export type RenderPathField = (props: PathFieldProps) => ReactNode;
-export type RenderConflict = (error: ShellApiError) => ReactNode;
 
 export interface DataViewProps {
   store: ShellStore;
@@ -47,12 +39,14 @@ export interface DataViewProps {
   /** Mirrors App's own `navigate`: a partial `Navigation` merged into the current one. Used for
    * the one cross-view jump this view makes — "Back to chat" → `{ view: "chat" }`. */
   onNavigate: (nav: Partial<Navigation>) => void;
+  /** Changes with each navigation here, so asking for the same panel again returns to it. */
+  visit?: object;
   renderBack?: (onBack: () => void) => ReactNode;
   renderPathField: RenderPathField;
   renderConflict: RenderConflict;
   /** Absent hides the Backup panel. */
   knowledgeApi?: VaultKnowledgeApi | undefined;
-  onReset?: ((result: ResetResult) => void) | undefined;
+  onReset?: ((result: ResetResult, retried: boolean) => void) | undefined;
 }
 
 // Callers import this component as `DataView`;
@@ -63,6 +57,7 @@ export function DataView({
   store,
   api,
   panel,
+  visit,
   onNavigate,
   renderBack,
   renderPathField,
@@ -85,6 +80,7 @@ export function DataView({
           if (item.kind === "edge_profile") setEdgeProfilePath(item.path);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `visit` moves focus again
   useEffect(() => {
     const refs: Record<DataPanel, RefObject<HTMLHeadingElement | null>> = {
       locations: locationsHeadingRef,
@@ -101,7 +97,7 @@ export function DataView({
     } else {
       h1Ref.current?.focus();
     }
-  }, [panel]);
+  }, [panel, visit]);
 
   return (
     <div className="data-view">

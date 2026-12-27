@@ -26,7 +26,15 @@
  * the same stripped `childEnv` electron-builder's own child gets.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -564,7 +572,8 @@ async function main() {
   process.exit(code);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// Node gives this module its real path, while argv keeps the spelling of a linked folder.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main().catch((error) => {
     console.error(error);
     process.exit(1);

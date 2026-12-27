@@ -21,10 +21,6 @@ test("a long registered root wraps at any character, at any width", () => {
   expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
 });
 
-test("the layout and source labels are joined by a CSS-drawn separator, never a literal character", () => {
-  expect(ruleIn(css, ".workspace-source::before")).toMatch(/content:\s*" · "/);
-});
-
 test("policy markers lay out as a grid checklist", () => {
   const rule = ruleIn(css, ".policy-markers");
   expect(rule).toMatch(/display:\s*grid/);

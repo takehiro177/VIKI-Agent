@@ -65,7 +65,7 @@ def fetch(
     if _verified(directory / name, size, sha256):
         return None
     try:
-        return _publish(lambda: _Guarded(opener, url), name, size, sha256, directory)
+        return _publish(lambda: _Guarded(opener, url, size), name, size, sha256, directory)
     except _NetworkError:
         return "network"
     except OSError:
@@ -104,9 +104,14 @@ class _NetworkError(Exception):
 
 
 class _Guarded:
-    """The response stream, with its OSError and HTTPException turned into `_NetworkError`."""
+    """The response stream, with its OSError and HTTPException turned into `_NetworkError`.
 
-    def __init__(self, opener: Callable[[str], BinaryIO], url: str) -> None:
+    A body that ends before `size` bytes is one too: a sized read of a cut response only comes
+    back short, it does not raise.
+    """
+
+    def __init__(self, opener: Callable[[str], BinaryIO], url: str, size: int) -> None:
+        self._missing = size
         try:
             self._stream = opener(url)
         except (OSError, HTTPException) as exc:
@@ -114,9 +119,13 @@ class _Guarded:
 
     def read(self, n: int) -> bytes:
         try:
-            return self._stream.read(n)
+            chunk = self._stream.read(n)
         except (OSError, HTTPException) as exc:
             raise _NetworkError from exc
+        self._missing -= len(chunk)
+        if not chunk and self._missing > 0:
+            raise _NetworkError
+        return chunk
 
     def __enter__(self) -> _Guarded:
         return self

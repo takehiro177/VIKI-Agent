@@ -14,9 +14,11 @@ export const catalog = defineCatalog({
     "accounts.remove": "Remove",
     "accounts.remove_label": "Remove {label}",
     "accounts.sign_in_label": "Sign in to {label}",
-    "accounts.sign_in_opened": "Finish signing in in the window that opened.",
+    "accounts.sign_in_opened": "Use the window that opened to finish signing in.",
     "accounts.sign_in_unknown":
       "This account isn't in use in this launch. Restart VIKI Agent, then sign in.",
+    "accounts.sign_in_failed":
+      "The sign-in window could not open. In a terminal, set CLAUDE_CONFIG_DIR to this account's folder, then run claude auth login.",
     "accounts.folder_missing": "Folder not found yet. Sign in creates it.",
     "accounts.not_active": "Not in use until VIKI Agent restarts.",
     "accounts.add.heading": "Add an account",
@@ -28,7 +30,6 @@ export const catalog = defineCatalog({
     "accounts.add.full": "You can add up to 8 accounts.",
     "accounts.add.label_required": "Enter a name.",
     "accounts.add.folder_relative": "Choose a folder for this account.",
-    "accounts.add.folder_relative_posix": "Choose a folder for this account.",
     "accounts.add.folder_taken": "This folder is already listed.",
     "accounts.pick.label": "Claude account",
     "accounts.pick.gone": "An account that is no longer set up",

@@ -36,7 +36,6 @@ _ADORNMENTS = (
     "hidden",
     "deleted",
     "files",
-    "attachments",
     "thread_ts",
     "reply_count",
     "reply_users",
@@ -82,8 +81,47 @@ def _plain_blocks(value: object) -> bool:
     )
 
 
+def _link_previews(value: object) -> bool:
+    """Slack's previews of the links in a message; each one names the address it was made from."""
+    return isinstance(value, list) and all(
+        isinstance(item, dict) and (item.get("from_url") or item.get("original_url"))
+        for item in value
+    )
+
+
+_LINK = re.compile(r"<((?:https?://|mailto:)[^<>|]+)(?:\|([^<>]*))?>")
+
+
+def _typed_link(match: re.Match[str]) -> str:
+    """An address as it was typed; a link under other words stays as Slack writes it."""
+    address, label = match[1], match[2]
+    if label is None:
+        return address
+    return label if address in (label, f"http://{label}", f"mailto:{label}") else match[0]
+
+
+def _as_typed(text: str) -> str:
+    """The owner's own text: Slack puts an address in `<` and `>`, and escapes `&`, `<` and `>`.
+    `&amp;` goes last, so a typed `&lt;` stays one."""
+    text = _LINK.sub(_typed_link, text)
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def event_of(post: RemotePost, binding: RemoteBinding) -> dict[str, str]:
+    """A Slack event that `normalize_post` reads as `post`, to check an admitted post again."""
+    text = post.message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return {
+        "type": "message",
+        "channel_type": "im",
+        "channel": binding.channel_id,
+        "user": binding.owner_user_id,
+        "ts": post.id,
+        "text": text,
+    }
+
+
 def normalize_post(event: object, binding: RemoteBinding, cutoff: int) -> RemotePost | None:
-    """Keep admitted owner text and identity; ordinary rich-text blocks are unused."""
+    """Keep admitted owner text and identity; rich-text blocks and link previews are unused."""
     if (
         not isinstance(event, dict)
         or binding.provider != "slack"
@@ -103,12 +141,14 @@ def normalize_post(event: object, binding: RemoteBinding, cutoff: int) -> Remote
         or ("team" in event and event["team"] != binding.scope[0])
         or any(key in event for key in _ADORNMENTS)
         or ("blocks" in event and not _plain_blocks(event["blocks"]))
+        or ("attachments" in event and not _link_previews(event["attachments"]))
         or not isinstance(event.get("text"), str)
     ):
         return None
     created = timestamp_ms(event.get("ts"))
     if created is None or created < cutoff:
         return None
+    text = _as_typed(event["text"])
     admitted = {
         "provider": "slack",
         "scope": binding.scope,
@@ -116,7 +156,7 @@ def normalize_post(event: object, binding: RemoteBinding, cutoff: int) -> Remote
         "owner": binding.owner_user_id,
         "channel": binding.channel_id,
         "id": event["ts"],
-        "text": event["text"],
+        "text": text,
         "created_ms": created,
         "root_id": "",
         "edited": None,
@@ -130,9 +170,7 @@ def normalize_post(event: object, binding: RemoteBinding, cutoff: int) -> Remote
         return None
     if len(raw) > _POST_LIMIT:
         return None
-    return RemotePost(
-        event["ts"], event["text"], "", created, hashlib.sha256(raw).hexdigest(), len(raw)
-    )
+    return RemotePost(event["ts"], text, "", created, hashlib.sha256(raw).hexdigest(), len(raw))
 
 
 def _socket_url(value: object) -> str | None:
@@ -467,15 +505,7 @@ class SlackHttp:
         binding = self._binding
         if binding is None or not isinstance(candidate, RemotePost):
             return None
-        original = {
-            "type": "message",
-            "channel_type": "im",
-            "channel": binding.channel_id,
-            "user": binding.owner_user_id,
-            "ts": candidate.id,
-            "text": candidate.message,
-        }
-        if normalize_post(original, binding, self._cutoff) != candidate:
+        if normalize_post(event_of(candidate, binding), binding, self._cutoff) != candidate:
             return None
         body, _ = await self._request(
             "GET",
@@ -536,11 +566,11 @@ class SlackHttp:
                 },
             )
             message = response.get("message")
+            # The ids prove the receipt. The text does not: Slack returns an emoji as its name.
             if (
                 response.get("channel") != binding.channel_id
                 or timestamp_ms(response.get("ts")) is None
                 or not isinstance(message, dict)
-                or message.get("text") != part
                 or message.get("bot_id") != self._bot_id
                 or message.get("ts") != response["ts"]
                 or message.get("user", binding.bot_user_id) != binding.bot_user_id

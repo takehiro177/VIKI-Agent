@@ -8,7 +8,7 @@ ignore pattern matches is one entry, never walked), which a removal deletes with
 archive holds; a row carries their count and the first `IGNORED_SHOWN`, or a null count when they
 were not read. `row` is the same answer for one tree, probing no other. The probe of
 all trees shares one deadline (`LIST_DEADLINE_S`); a tree not reached reads `not_checked`. Each
-probe is two Git commands under the Git timeout, so one tree costs at most about 10 seconds.
+probe is three Git commands under the Git timeout, so one tree costs at most about 15 seconds.
 
 A tree whose probe found no changes is also asked whether its work is proven merged
 (`merge_proof`): the base commits are read once per list, the pull request index (a fresh one per
@@ -35,7 +35,7 @@ import re
 import stat
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -61,7 +61,6 @@ from viki_agent.code.outside_rules import (
     guard,
     verdict,
 )
-from viki_agent.code.worktree_archive import LONG_PATHS
 from viki_agent.code.worktree_probe import _unpushed
 from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.storage import SessionStore
@@ -283,7 +282,6 @@ def read_status(git: CodeGit, tree: Path) -> tuple[int, tuple[str, ...]]:
     or the reader fails."""
     raw = git.output(
         tree,
-        *LONG_PATHS,
         "--no-optional-locks",
         "status",
         "--porcelain=v2",
@@ -365,6 +363,11 @@ class OutsideService:
             managed = {
                 _listing_key(row["path"]) for row in self._store.worktrees_in_states(_LIVE_STATES)
             }
+            # A path is recorded once in all, so a tree made again where the app removed one can
+            # be neither removed nor adopted (`WorktreeService._recorded`).
+            removed = {
+                _listing_key(row["path"]) for row in self._store.worktrees_in_states(("removed",))
+            }
             entries = classify(listing, registered=registered, managed=managed, exists=_exists)
             main_branch = entries[0].entry.branch
             base = base_names(main_branch, self._remote_heads(root))
@@ -405,7 +408,10 @@ class OutsideService:
                 answer = verdict(
                     row, probe, timed_out=timed_out, guard=reason, merged=proof.kind is not None
                 )
-                rows.append(self._row(row, head, answer, ignored, proof))
+                shown = self._row(row, head, answer, ignored, proof)
+                if row.kind == "outside" and row.key in removed:
+                    shown = replace(shown, remove=False, adopt=False, unlock_needed=False)
+                rows.append(shown)
             claude = sum(1 for row in entries if row.kind == "claude")
         return rows, claude, base
 

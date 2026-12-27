@@ -71,14 +71,30 @@ export function UsageTables({ summary, onTrace, onOpen }: UsageTablesProps) {
               <thead>
                 <tr>
                   <th scope="col">{t("botUsage.field.bot")}</th>
-                  <th scope="col">{t("botUsage.field.tokens")}</th>
-                  <th scope="col">{t("botUsage.field.share")}</th>
-                  <th scope="col">{t("botUsage.field.input")}</th>
-                  <th scope="col">{t("botUsage.field.output")}</th>
-                  <th scope="col">{t("botUsage.field.cacheReads")}</th>
-                  <th scope="col">{t("botUsage.field.cacheWrites")}</th>
-                  <th scope="col">{t("botUsage.field.calls")}</th>
-                  <th scope="col">{t("botUsage.field.conversations")}</th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.tokens")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.share")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.input")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.output")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.cacheReads")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.cacheWrites")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.calls")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.conversations")}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -124,13 +140,27 @@ export function UsageTables({ summary, onTrace, onOpen }: UsageTablesProps) {
                 <tr>
                   <th scope="col">{t("botUsage.field.route")}</th>
                   <th scope="col">{t("botUsage.field.model")}</th>
-                  <th scope="col">{t("botUsage.field.tokens")}</th>
-                  <th scope="col">{t("botUsage.field.share")}</th>
-                  <th scope="col">{t("botUsage.field.input")}</th>
-                  <th scope="col">{t("botUsage.field.output")}</th>
-                  <th scope="col">{t("botUsage.field.cacheReads")}</th>
-                  <th scope="col">{t("botUsage.field.cacheWrites")}</th>
-                  <th scope="col">{t("botUsage.field.calls")}</th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.tokens")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.share")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.input")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.output")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.cacheReads")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.cacheWrites")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.calls")}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -164,9 +194,15 @@ export function UsageTables({ summary, onTrace, onOpen }: UsageTablesProps) {
           <thead>
             <tr>
               <th scope="col">{t("botUsage.field.kind")}</th>
-              <th scope="col">{t("botUsage.field.tokens")}</th>
-              <th scope="col">{t("botUsage.field.share")}</th>
-              <th scope="col">{t("botUsage.field.calls")}</th>
+              <th scope="col" className="bot-usage-table-num">
+                {t("botUsage.field.tokens")}
+              </th>
+              <th scope="col" className="bot-usage-table-num">
+                {t("botUsage.field.share")}
+              </th>
+              <th scope="col" className="bot-usage-table-num">
+                {t("botUsage.field.calls")}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -206,8 +242,12 @@ export function UsageTables({ summary, onTrace, onOpen }: UsageTablesProps) {
                 <tr>
                   <th scope="col">{t("botUsage.field.bot")}</th>
                   <th scope="col">{t("botUsage.field.kind")}</th>
-                  <th scope="col">{t("botUsage.field.tokens")}</th>
-                  <th scope="col">{t("botUsage.field.calls")}</th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.tokens")}
+                  </th>
+                  <th scope="col" className="bot-usage-table-num">
+                    {t("botUsage.field.calls")}
+                  </th>
                   <th scope="col">{t("botUsage.field.lastCall")}</th>
                   <th scope="col">{t("botUsage.tables.traceButton")}</th>
                   <th scope="col">{t("botUsage.tables.openButton")}</th>

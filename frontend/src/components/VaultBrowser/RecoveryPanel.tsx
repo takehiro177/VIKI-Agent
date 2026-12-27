@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import { type VaultRecoveryStatus, validWriteRef } from "../../state/vaultApi";
 import type {
   OperationKind,
@@ -10,6 +10,7 @@ import type {
   VaultOpsApi,
 } from "../../state/vaultOpsApi";
 import { VaultOpsError } from "../../state/vaultOpsApi";
+import { fileDay } from "../../state/vaultOverviewStats";
 import { formatBytes } from "../Data/formatBytes";
 import { Loading } from "../Loading/Loading";
 import { STOPPED } from "./NoteActions";
@@ -21,16 +22,28 @@ const REASON: Record<VaultRecoveryStatus["reason"], string> = {
   recovery_required: "Recovery is needed because the previous save didn't finish.",
 };
 
-// Both choices act on a half-finished save of one note, never on the restore of a deleted note.
+// Every choice acts on a half-finished save of one note, never on the restore of a deleted note.
 const CHOICE_LABEL: Record<ResolveChoice, string> = {
+  finish: t("vault.recovery.finish"),
   forget: "Discard record",
   drop_previous: "Delete previous version",
 };
 const CHOICE_CONFIRM: Record<ResolveChoice, string> = {
+  finish: t("vault.recovery.finish_confirm"),
   forget: "This discards only the record of this save. The note's file doesn't change.",
   drop_previous:
     "This deletes the previous version (the backup) of this save. This can't be undone.",
 };
+// Until a save reaches the note, its text may be only in its hidden file.
+const reasonText = (row: VaultRecoveryStatus) =>
+  row.state === "reserved" || row.state === "staged"
+    ? tf("vault.recovery.text_in_stage", { name: `.viki-stage-${row.operation_id}.tmp` })
+    : REASON[row.reason];
+const confirmText = (row: VaultRecoveryStatus, choice: ResolveChoice) =>
+  // Between a save's two renames the note's name is empty.
+  choice === "forget" && (row.state === "prepared" || row.state === "backed_up")
+    ? t("vault.recovery.discard_absent_confirm")
+    : CHOICE_CONFIRM[choice];
 const KIND_LABEL: Record<OperationKind | "unreadable", string> = {
   unreadable: "Unreadable record",
   rename: "Rename",
@@ -51,9 +64,18 @@ const GONE = ["unknown_publication", "unknown_operation", "recovery_missing"];
 const UNKNOWN_OUTCOME = ["unavailable", "op_in_progress"];
 const GENERIC = "Couldn't complete the operation. Try again in a moment.";
 // A refusal shows its typed sentence; a code not listed here shows GENERIC, never the code.
-const REFUSALS: Record<string, string> = {
+export const REFUSALS: Record<string, string> = {
   recovery_full: "The storage for deleted notes is full. Wait for one to expire.",
+  vault_recovery_required:
+    "An earlier operation stopped partway through. Resolve it under Unfinished operations first.",
+  recovery_corrupt: "The kept copy of this note is damaged, so it can't be restored.",
   target_busy: "Another app has this note open. Close it, then try again.",
+  parent_busy: "Another app briefly has this note's folder open. Try again.",
+  stage_busy: "Another app briefly has this note's temporary file open. Try again.",
+  operation_busy:
+    "An earlier operation on this note hasn't finished. Try again in a moment. If this stays, resolve it under Unfinished operations.",
+  publication_busy:
+    "A save of a note at that location hasn't finished. Try again in a moment. If this stays, resolve it under Saves stopped partway through.",
   overloaded: "The vault is busy. Try again in a moment.",
   conflict: "Can't restore because a note already exists at that location.",
   stale_revision: "The vault's settings changed. Open it again.",
@@ -65,7 +87,9 @@ const REFUSALS: Record<string, string> = {
   unknown_publication: "This record has already been handled. The list has been refreshed.",
   unknown_operation: "This record has already been handled. The list has been refreshed.",
   unsupported_filesystem: "This vault's drive can't save here.",
-  path_too_long: "That location's path is too long for Windows. Restore it to a shorter folder.",
+  // A vault folder moved on the same drive keeps its registration, and with it these records.
+  path_too_long:
+    "That path is too long for Windows. Move the vault folder to a shorter path on the same drive, open it again, then restore the note.",
 };
 const LOAD_ERROR = "Couldn't read the recovery list.";
 // A 200 answer that is not "done": the restore did not happen, and the sentence says why.
@@ -75,8 +99,14 @@ const notDone = ({ status, reason }: OperationOutcome): string =>
     : status === "recovery_required"
       ? STOPPED
       : (REFUSALS[reason ?? ""] ?? GENERIC);
+const unheard = (error: unknown): boolean =>
+  !(error instanceof VaultOpsError) || UNKNOWN_OUTCOME.includes(error.code);
 const refusal = (error: unknown): string =>
   error instanceof VaultOpsError ? (REFUSALS[error.code] ?? GENERIC) : GENERIC;
+
+/** The local calendar day of a server stamp. */
+const expiryDay = (stamp: string): string =>
+  fileDay(Date.parse(stamp) / 1000) ?? stamp.slice(0, 10);
 
 export function RecoveryPanel({
   api,
@@ -84,6 +114,8 @@ export function RecoveryPanel({
   policyRevision,
   rootPhysicalId,
   publications,
+  publicationsFailed = false,
+  onRetryPublications,
   refreshKey,
   onDone,
   onPending,
@@ -96,6 +128,9 @@ export function RecoveryPanel({
   policyRevision?: number;
   rootPhysicalId?: string;
   publications: readonly VaultRecoveryStatus[];
+  /** The save records could not be read, so `publications` may be out of date. */
+  publicationsFailed?: boolean;
+  onRetryPublications?: () => void;
   /** Changes whenever an operation elsewhere may have changed the lists. */
   refreshKey: number;
   onDone: () => void;
@@ -105,7 +140,7 @@ export function RecoveryPanel({
   onAttention?: (count: number) => void;
   /**
    * For a vault whose folder is not available: only the app's records can be cleared, so there is
-   * no restore and no Delete previous version, both of which read or write the folder.
+   * no restore, Finish this save or Delete previous version, which read or write the folder.
    */
   forgetOnly?: boolean;
 }) {
@@ -158,8 +193,10 @@ export function RecoveryPanel({
       await work();
       onDone();
     } catch (error) {
-      setMessage(refusal(error));
-      if (error instanceof VaultOpsError && GONE.includes(error.code))
+      setMessage(unheard(error) ? t("projects.table.no_answer") : refusal(error));
+      // It may be done, so the panel's owner reads the lists again.
+      if (unheard(error)) onDone();
+      else if (error instanceof VaultOpsError && GONE.includes(error.code))
         await reload().catch(() => {});
     } finally {
       setBusy(false);
@@ -187,8 +224,7 @@ export function RecoveryPanel({
           held,
         );
       } catch (error) {
-        if (error instanceof VaultOpsError && !UNKNOWN_OUTCOME.includes(error.code))
-          commands.current.delete(entry.recovery_id);
+        if (!unheard(error)) commands.current.delete(entry.recovery_id);
         throw error;
       }
       commands.current.delete(entry.recovery_id);
@@ -203,7 +239,8 @@ export function RecoveryPanel({
       try {
         const done = await api.resolve(id, choice);
         setConfirming(null);
-        setHandled((ids) => [...ids, id]);
+        // A finished save that kept its previous version keeps its row, with other choices.
+        if (choice !== "finish" || !done.backup_retained) setHandled((ids) => [...ids, id]);
         setMessage(
           withNotes(
             `Done: ${CHOICE_LABEL[choice]}.`,
@@ -215,6 +252,19 @@ export function RecoveryPanel({
         if (error instanceof VaultOpsError && GONE.includes(error.code)) {
           setConfirming(null);
           setHandled((ids) => [...ids, id]);
+        }
+        if (choice === "finish" && error instanceof VaultOpsError) {
+          // The save's text may not have reached the note.
+          if (error.code === "unknown_publication") {
+            setMessage(t("vault.recovery.finish_gone"));
+            return;
+          }
+          // The try may have changed what the row offers, so its list is read again.
+          if (error.code === "not_resolvable") {
+            setConfirming(null);
+            setMessage(t("vault.recovery.finish_refused"));
+            return;
+          }
         }
         throw error;
       }
@@ -230,7 +280,8 @@ export function RecoveryPanel({
       } finally {
         setConfirmingStuck(null);
       }
-      await reload();
+      // The record is gone either way: a failed read does not turn that into a failure.
+      await reload().catch(() => {});
     });
 
   const deleted = entries?.filter((entry) => entry.kind === "deleted") ?? [];
@@ -238,16 +289,23 @@ export function RecoveryPanel({
   useEffect(() => {
     onAttention?.(pending.length + stuck.length);
   }, [pending.length, stuck.length, onAttention]);
-  // Dropping the previous version reads the vault's folder, so a forget-only panel offers Discard record alone.
+  // Every other choice reads the vault's folder, so a forget-only panel offers only Discard record.
   const choicesOf = (row: VaultRecoveryStatus) =>
     forgetOnly ? row.resolvable.filter((choice) => choice === "forget") : row.resolvable;
 
   return (
     <section className="recovery-panel" aria-label="Recovery">
-      {loadError ? (
+      {loadError || publicationsFailed ? (
         <p role="alert">
           {LOAD_ERROR}{" "}
-          <button type="button" className="btn alt sm" onClick={() => setRetries((n) => n + 1)}>
+          <button
+            type="button"
+            className="btn alt sm"
+            onClick={() => {
+              setRetries((n) => n + 1);
+              if (publicationsFailed) onRetryPublications?.();
+            }}
+          >
             Retry
           </button>
         </p>
@@ -269,7 +327,7 @@ export function RecoveryPanel({
               <li key={entry.recovery_id}>
                 <span className="recovery-ref">{entry.ref}</span>
                 <span className="recovery-meta">
-                  {formatBytes(entry.byte_size)} · Expires {entry.expires_at.slice(0, 10)}
+                  {formatBytes(entry.byte_size)} · Expires {expiryDay(entry.expires_at)}
                 </span>
                 {validWriteRef(entry.ref) ? (
                   <button
@@ -293,16 +351,18 @@ export function RecoveryPanel({
         </>
       )}
       <h3>Saves stopped partway through</h3>
-      {pending.length === 0 ? <p>There are no unfinished save records.</p> : null}
+      {pending.length === 0 && !publicationsFailed ? (
+        <p>There are no unfinished save records.</p>
+      ) : null}
       <ul>
         {pending.map((row) => (
           <li key={row.operation_id}>
             <span className="recovery-ref">{row.ref}</span>
-            <span className="recovery-meta">{REASON[row.reason]}</span>
+            <span className="recovery-meta">{reasonText(row)}</span>
             {choicesOf(row).map((choice) =>
               confirming?.id === row.operation_id && confirming.choice === choice ? (
                 <span key={choice} className="recovery-confirm">
-                  <span>{CHOICE_CONFIRM[choice]}</span>
+                  <span>{confirmText(row, choice)}</span>
                   <button
                     type="button"
                     className="btn alt sm"
@@ -336,7 +396,11 @@ export function RecoveryPanel({
         ))}
       </ul>
       <h3>Unfinished operations</h3>
-      {stuck.length === 0 && !loadError ? <p>There are no unfinished operations.</p> : null}
+      {/* The Deleted notes part above has its own line while the same read runs. */}
+      {entries === null && forgetOnly ? <Loading announce={false}>Loading…</Loading> : null}
+      {entries !== null && stuck.length === 0 && !loadError ? (
+        <p>There are no unfinished operations.</p>
+      ) : null}
       <ul>
         {stuck.map((op) => (
           <li key={op.operation_id}>

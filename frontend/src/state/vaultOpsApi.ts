@@ -6,12 +6,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PHYSICAL_ID = /^[0-9]+:[0-9]+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX = 128 * 1024;
+// 256 kept notes and 64 unfinished operations of eight paths: up to 512 characters a path, and the
+// server writes a Japanese character as six bytes.
+const RECOVERY_MAX = 3 * 1024 * 1024;
 const TIMEOUT = 15_000;
 const KINDS = ["rename", "move", "archive", "delete", "restore"] as const;
 const ACTIONS = ["create", "move", "remove", "mkdir"] as const;
 const STATUSES = ["done", "failed", "conflict", "recovery_required"] as const;
 const RECOVERY_KINDS = ["deleted", "preimage"] as const;
-const CHOICES = ["forget", "drop_previous"] as const;
+const CHOICES = ["finish", "forget", "drop_previous"] as const;
 
 export type OperationKind = (typeof KINDS)[number];
 export type OperationStatus = (typeof STATUSES)[number];
@@ -134,6 +137,7 @@ export function createVaultOpsApi(token: string, fetchImpl: typeof fetch = fetch
     route: string,
     init: RequestInit,
     signal?: AbortSignal,
+    max = MAX,
   ): Promise<Record<string, unknown>> {
     if (signal?.aborted) throw new Error("cancelled");
     const controller = new AbortController();
@@ -146,7 +150,7 @@ export function createVaultOpsApi(token: string, fetchImpl: typeof fetch = fetch
         signal: controller.signal,
         headers: { authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
       });
-      const body = record(await boundedJson(response, MAX).catch(() => null));
+      const body = record(await boundedJson(response, max).catch(() => null));
       if (response.ok && body) return body;
       // Every refusal carries {error: {code, message}}; the code alone is acted on.
       const error = record(body?.error);
@@ -245,7 +249,12 @@ export function createVaultOpsApi(token: string, fetchImpl: typeof fetch = fetch
     },
     async recovery(id, signal) {
       if (!uuid(id)) throw new VaultOpsError("invalid_workspace");
-      const body = await call(`/api/v2/vaults/${id}/recovery`, { method: "GET" }, signal);
+      const body = await call(
+        `/api/v2/vaults/${id}/recovery`,
+        { method: "GET" },
+        signal,
+        RECOVERY_MAX,
+      );
       const { entries, stuck } = body;
       if (
         !Array.isArray(entries) ||

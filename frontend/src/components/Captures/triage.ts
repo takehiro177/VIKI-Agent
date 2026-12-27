@@ -51,19 +51,27 @@ export function captureHandoffText(choices: readonly TriageChoice[]): string {
   ].join("\n");
 }
 
+/** Whether `choice` still belongs to `capture`. Another revision means it changed; where either
+ * side has none (a file that was not read), another `modified` stamp does. */
+export function choiceFits(choice: TriageChoice, capture: Capture): boolean {
+  if (choice.revision !== null && capture.revision !== null) {
+    return choice.revision === capture.revision;
+  }
+  return choice.modified === capture.modified;
+}
+
+/** Drops a choice only on evidence: its capture changed, or a whole listing (not a `partial` one)
+ * no longer holds it. Answers the same array when nothing is dropped. */
 export function pruneChoices(
   choices: readonly TriageChoice[],
   captures: readonly Capture[],
+  partial: boolean,
 ): readonly TriageChoice[] {
   const captureMap = new Map(captures.map((c) => [c.ref, c]));
 
   const pruned = choices.filter((choice) => {
     const capture = captureMap.get(choice.ref);
-    if (!capture || capture.revision !== choice.revision) return false;
-    if (capture.revision !== null) return true;
-    // An unread/too-large capture has no revision hash, so `null === null` above always
-    // "matches": also require its recorded `modified` stamp to still match the current one.
-    return choice.modified === capture.modified;
+    return capture ? choiceFits(choice, capture) : partial;
   });
 
   return pruned.length === choices.length ? choices : pruned;

@@ -6,6 +6,8 @@ import io
 import json
 from typing import Any
 
+import pytest
+
 from viki_agent import agent_cli
 
 GRANT = "11111111-1111-4111-8111-111111111111"
@@ -147,3 +149,19 @@ def test_show_keeps_the_servers_refusal_in_text_and_json() -> None:
 def test_storage_needs_a_subcommand() -> None:
     code, _out, _err = _run(["storage"], _sender(_storage(), []))
     assert code == agent_cli.EXIT_USAGE
+
+
+@pytest.mark.parametrize("encoding", ["cp932", "ascii"])
+def test_show_prints_on_a_stream_that_cannot_encode_every_character(encoding: str) -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        if path.endswith("/worktrees"):
+            return 200, {"worktrees": [{"worktree_id": FIRST, "project": "demo", "name": "日本"}]}
+        return 200, _storage()
+
+    env = {"VIKI_AGENT_URL": f"http://127.0.0.1:8765/api/agent/{GRANT}", "VIKI_AGENT_KEY": "k" * 20}
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding=encoding)  # what Python opens for a pipe: strict
+    assert agent_cli.main(["storage", "show"], env=env, send=send, out=out, err=out) == 0
+    out.flush()
+    name = "demo › 日本".encode(encoding, "backslashreplace")
+    assert name + b"  2.0 GB  scratch 300.0 MB" in raw.getvalue()

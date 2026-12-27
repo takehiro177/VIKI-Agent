@@ -12,7 +12,7 @@
 
 export const VOICES_WAIT_MS = 3000;
 
-export type ReadAloudStatus = "idle" | "speaking" | "paused" | "failed";
+export type ReadAloudStatus = "idle" | "speaking" | "failed";
 
 type Voice = SpeechSynthesisVoice;
 
@@ -96,8 +96,6 @@ export interface ReadAloud {
   ): boolean;
   /** `play` for audio: `first`, then each chunk `feed` answers until null. */
   playAudio(ticket: number, owner: string, first: ArrayBuffer, feed: AudioFeed): boolean;
-  pause(): void;
-  resume(): void;
   stop(): void;
   stopIf(owner: string): void;
   statusOf(owner: string): ReadAloudStatus;
@@ -143,8 +141,8 @@ interface AudioPlayback {
 type Playback = SpeechPlayback | AudioPlayback;
 
 /** Hands-free's own playback (`speechOwner`'s `handsfree:<turn>`, and its card line) plays on
- * through a device change: no one in a hands-free conversation would press resume, and a headset
- * switching profile as the mic closes fires one. */
+ * through a device change: a headset switching profile as the mic closes fires one. Any other
+ * playback stops, so an unplugged headset never moves it to the speakers. */
 function handsFreeOwned(owner: string): boolean {
   return owner.startsWith("handsfree:");
 }
@@ -255,7 +253,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloud {
     listeningToWindow = true;
     deps.target.addEventListener("pagehide", () => stop());
     deps.devices?.addEventListener("devicechange", () => {
-      if (current !== null && !handsFreeOwned(current.owner)) pause();
+      if (current !== null && !handsFreeOwned(current.owner)) stop();
     });
   }
 
@@ -263,7 +261,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloud {
     stop();
     generation += 1;
     pending = owner;
-    // A listener learns who starts before anything plays (hands-free leaves for a reply's Read).
+    // A listener learns who starts before anything plays (hands-free leaves for another one).
     notify();
     return generation;
   }
@@ -346,34 +344,14 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloud {
     notify();
   }
 
-  function pause() {
-    if (current?.status !== "speaking") return;
-    if (current.kind === "audio") void audio?.suspend();
-    else synth?.pause();
-    current.status = "paused";
-    notify();
-  }
-
-  function resume() {
-    if (current?.status !== "paused") return;
-    if (current.kind === "audio") void audio?.resume();
-    else synth?.resume();
-    current.status = "speaking";
-    notify();
-  }
-
   function stop() {
     generation += 1;
     const had = current !== null || pending !== null;
-    if (current?.status === "speaking" || current?.status === "paused") {
+    if (current?.status === "speaking") {
       if (current.kind === "audio") {
         current.abort.abort();
         current.stopSource();
-      } else if (synth !== null) {
-        synth.cancel();
-        // A pause survives cancel in some engines, and the next Read would then stay silent.
-        if (synth.paused) synth.resume();
-      }
+      } else synth?.cancel();
     }
     current = null;
     pending = null;
@@ -392,8 +370,6 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloud {
     isCurrent: (ticket) => ticket === generation,
     play,
     playAudio,
-    pause,
-    resume,
     stop,
     stopIf,
     statusOf: (owner) => (current?.owner === owner ? current.status : "idle"),

@@ -69,6 +69,19 @@ def kanban_notes(scan: ScanResult) -> tuple[NoteEntry, ...]:
     )
 
 
+def shown_cards(reader: VaultService, workspace_id: str) -> frozenset[str]:
+    """The refs of the notes in `kanban/`, from one names-only listing. A `VaultError` propagates
+    (`missing_folder` without the folder)."""
+    notes = kanban_notes(reader.scan_folder(workspace_id, KANBAN_FOLDER))
+    return frozenset(entry.ref for entry in notes)
+
+
+def _listing(reader: VaultService, workspace_id: str, scan: ScanResult) -> ScanResult:
+    """`scan`, or `kanban/`'s own listing when `scan` was cut: the folder sorts late, so the
+    notes before it can use up the vault's limits."""
+    return reader.scan_folder(workspace_id, KANBAN_FOLDER) if scan.partial else scan
+
+
 def batches(
     reader: VaultService, workspace_id: str, refs: Sequence[str]
 ) -> Iterator[tuple[MetadataItem, ...]]:
@@ -86,7 +99,7 @@ def waiting_cards(reader: VaultService, workspace_id: str, seat: str) -> tuple[s
     frontmatter was read (`ready` or `absent`), none matched, and Kanban holds at most
     `MAX_KANBAN_NOTES` notes; None otherwise."""
     try:
-        scan = reader.scan(workspace_id)
+        scan = _listing(reader, workspace_id, reader.scan(workspace_id))
     except VaultError:
         return None
     if scan.partial:
@@ -129,20 +142,22 @@ _TRANSIENT_REASONS = frozenset({"target_busy", "read_failed"})
 
 def card_refusal(reader: VaultService, vault_id: str, ref: str, project: str) -> str | None:
     """Why `ref` cannot serve as a card of `project` in the vault `vault_id`, or None when it can.
-    `ref` is chat data and the caller has already checked `routines.card_nameable`. One scan and
-    one metadata call of `[ref]`, never a note read or a write. The answers:
+    `ref` is chat data and the caller has already checked `routines.card_nameable`. One scan (and
+    `kanban/`'s own when that was cut) and one metadata call of `[ref]`, never a note read or a
+    write. The answers:
     `card_not_found` (`ref` is not `kanban/<name>` with a note suffix, the scan does not list it,
     or the note itself cannot serve: its metadata item is absent, unsupported, truncated, not
     valid text, a private path or a missing file, or its frontmatter is not ready),
     `card_other_project` (it has `project/` tags and none is `project/<project>`, spelled exactly)
-    and `vault_unavailable` (the scan or the metadata call failed, the scan was partial without
+    and `vault_unavailable` (the scan or the metadata call failed, the listing was cut without
     `ref`, or the card cannot be read right now: its metadata state is `unknown` or `changed`, or
     `unreadable` with reason `target_busy` or `read_failed`); a card without frontmatter or
     without `project/` tags passes."""
     display = _card_display(reader, vault_id, ref)
     if isinstance(display, str):
         return display
-    tags = [tag for tag in display.tags or () if tag.startswith("project/")]
+    # A bare `project/` names no project, as `work_card` and Kanban read it.
+    tags = [tag for tag in display.tags or () if tag.startswith("project/") and tag != "project/"]
     if tags and f"project/{project}" not in tags:
         return "card_other_project"
     return None
@@ -159,7 +174,7 @@ def _card_display(reader: VaultService, vault_id: str, ref: str) -> DisplayMetad
     ):
         return "card_not_found"
     try:
-        scan = reader.scan(vault_id)
+        scan = _listing(reader, vault_id, reader.scan(vault_id))
     except VaultError:
         return "vault_unavailable"
     if ref not in {entry.ref for entry in kanban_notes(scan)}:
@@ -214,6 +229,7 @@ def work_card(
     if display.status is None:
         return PlainCard(ref, None)
     named = {tag[len("project/") :] for tag in display.tags or () if tag.startswith("project/")}
+    named.discard("")  # a bare `project/` names none, as Kanban reads it
     if not named:
         return PlainCard(ref, display.status)
     if len(named) > 1:
@@ -239,8 +255,10 @@ def read_kanban(reader: VaultService, workspace_id: str, scan: ScanResult) -> Ka
     """Every card among the first `MAX_KANBAN_NOTES` Kanban notes of `scan`. `unread` is every
     Kanban ref the scan lists that did not become a card, in scan order: the refs whose front
     matter, change time or batch could not be read, and the refs listed past the cap, which were
-    never read. `complete` says the listing was whole (the scan was not partial), so a ref
-    absent from it is gone; it does not say nothing is unread."""
+    never read. `complete` says the listing was whole (not partial), so a ref absent from it
+    is gone; it does not say nothing is unread."""
+    with contextlib.suppress(VaultError):  # else the cut scan's cards still count
+        scan = _listing(reader, workspace_id, scan)
     # Taken after the scan, so a file time it listed is later only when it is ahead of the clock.
     read_at = datetime.now(UTC)
     notes = kanban_notes(scan)

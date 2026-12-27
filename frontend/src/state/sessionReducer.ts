@@ -29,6 +29,7 @@ import { emptyView } from "./view";
 /** Projection metadata lives beside type/data; the frozen SnapshotItem does not declare it. */
 type BoundedSnapshotItem = SessionSnapshot["data"]["events"][number] & {
   original_bytes?: number;
+  original_chars?: number;
   source_seq?: unknown;
 };
 
@@ -185,7 +186,7 @@ function reduceEnvelope(
         turns: applyToTurns(view.turns, envelope, String(seq), false, undefined, completionSeq),
       };
     case "status": {
-      const { model, effort } = envelope.data;
+      const { model, effort, next_effort: nextEffort } = envelope.data;
       const codex = view.provider === "codex" || view.info?.provider === "codex";
       return {
         ...base,
@@ -202,10 +203,13 @@ function reduceEnvelope(
                     }
                   : null,
             }
-          : {}),
+          : model !== undefined && view.info
+            ? { info: { ...view.info, model } }
+            : {}),
         mode: envelope.data.mode || view.mode,
         ...(envelope.data.mode ? { modeSeq: seq } : {}),
         compacting: envelope.data.state === "compacting",
+        ...(nextEffort !== undefined ? { nextEffort } : {}),
       };
     }
     case "compacted":
@@ -218,6 +222,10 @@ function reduceEnvelope(
       return { ...base, rateLimit: envelope.data };
     case "context.updated":
       return { ...base, contextPercent: envelope.data.context_percent };
+    case "commands.changed":
+      return view.info
+        ? { ...base, info: { ...view.info, commands: envelope.data.commands } }
+        : base;
     case "background.changed":
       return {
         ...base,
@@ -251,6 +259,17 @@ function reduceEnvelope(
   }
 }
 
+/** A reply still being written that the snapshot cut: the words that arrive next do not follow the
+ * ones it kept, so a mark stands between them until the whole reply lands. */
+function marksCut(item: BoundedSnapshotItem): BoundedSnapshotItem {
+  if (item.original_chars === undefined) return item;
+  if (item.type === "text.delta")
+    return { ...item, data: { ...item.data, text: `${item.data.text}\n\n[\u2026]\n\n` } };
+  if (item.type === "thinking.delta")
+    return { ...item, data: { ...item.data, text: `${item.data.text}\n\n[\u2026]\n\n` } };
+  return item;
+}
+
 /** A snapshot reconstructs live turns and open requests; history conversion would close them. */
 export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): SessionView {
   const sameGeneration = before.generation === snapshot.generation;
@@ -264,7 +283,8 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     generation: snapshot.generation,
     requestId: snapshot.request_id,
   };
-  for (const [index, item] of snapshot.data.events.entries()) {
+  for (const [index, event] of snapshot.data.events.entries()) {
+    const item = marksCut(event);
     const sourceSeq = (item as BoundedSnapshotItem).source_seq;
     const turnsBeforeItem = view.turns;
     view = reduceEnvelope(
@@ -318,6 +338,7 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     closed: state.closed,
     error: state.error,
     compacting: state.compacting,
+    nextEffort: state.next_effort,
     contextPercent: state.context_percent,
     rateLimit: state.rate_limit,
     background: state.background ?? 0,
@@ -332,6 +353,7 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     historyRequestId: null,
     historyError: sameGeneration ? before.historyError : null,
     historyRetryCursor: sameGeneration ? before.historyRetryCursor : undefined,
+    ...(sameGeneration && before.historyGap ? { historyGap: true } : {}),
   };
 }
 

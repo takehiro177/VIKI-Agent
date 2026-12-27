@@ -19,10 +19,11 @@ and id ride only in `facts`; its title and `words` stay the type words and empty
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from datetime import datetime, time
 
 from viki_agent.decision_loop import contracts, words
-from viki_agent.decision_loop.contracts import Candidate, item_key
+from viki_agent.decision_loop.contracts import Candidate, item_key, within_cap
 from viki_agent.vaults.vault_operations import MAX_RECOVERY_BYTES, MAX_RECOVERY_ENTRIES
 
 # The only card kinds that may become a word for the model; anything else lists no item rather
@@ -141,13 +142,15 @@ def app_candidates(
     now: datetime,
     *,
     exclude: Collection[str] = frozenset(),
+    settled: AbstractSet[str] = frozenset(),
 ) -> list[Candidate]:
     """The Look items of the live app, in the order bridges, waiting chats, uncertain sends, heavy
     MCP servers. `exclude` holds sessions already answered elsewhere (a mission's chat, a seat
     waiting for an answer); their cards list nothing. A waiting chat lists once its card is
     `CHAT_WAIT` old, oldest first, at most `MAX_CHATS_WAITING`; sends are the newest per chat,
     newest first, at most `MAX_UNCERTAIN_SENDS`; servers are sorted by chat and name, at most
-    `MAX_MCP_CONTEXT`. `facts`: "workspace_id" on all; "provider", "restart" and "reason"
+    `MAX_MCP_CONTEXT`; an item whose key is in `settled` takes no place of these
+    (`contracts.within_cap`). `facts`: "workspace_id" on all; "provider", "restart" and "reason"
     (bridge_stopped); "session_id" and "kind" (chat_waiting); "session_id" and "command_id"
     (send_uncertain); "session_id" and "server" (mcp_context). `words`: "kind" and "wait" of a
     waiting chat only."""
@@ -181,7 +184,7 @@ def app_candidates(
         ),
         key=lambda chat: (chat.since, chat.session_id, chat.tool_use_id),
     )
-    found += [
+    chats = (
         _look(
             "chat_waiting",
             item_key("chat_waiting", chat.session_id, chat.tool_use_id),
@@ -189,34 +192,39 @@ def app_candidates(
             ("chat",),
             {"kind": chat.kind, "wait": words.wait_words(chat.since, now)},
         )
-        for chat in waiting[: contracts.MAX_CHATS_WAITING]
-    ]
-    found += [
+        for chat in waiting
+    )
+    found += within_cap(chats, contracts.MAX_CHATS_WAITING, settled)
+    sends = (
         _look(
             "send_uncertain",
             item_key("send_uncertain", send.command_id),
             {"workspace_id": scope, "session_id": send.session_id, "command_id": send.command_id},
             ("chat",),
         )
-        for send in _newest_per_chat(look.sends or ())[: contracts.MAX_UNCERTAIN_SENDS]
-    ]
-    heavy = sorted({(server.session_id, server.server) for server in look.heavy or ()})
-    found += [
+        for send in _newest_per_chat(look.sends or ())
+    )
+    found += within_cap(sends, contracts.MAX_UNCERTAIN_SENDS, settled)
+    servers = (
         _look(
             "mcp_context",
             item_key("mcp_context", session_id, server),
             {"workspace_id": scope, "session_id": session_id, "server": server},
             ("chat",),
         )
-        for session_id, server in heavy[: contracts.MAX_MCP_CONTEXT]
-    ]
+        for session_id, server in sorted({(one.session_id, one.server) for one in look.heavy or ()})
+    )
+    found += within_cap(servers, contracts.MAX_MCP_CONTEXT, settled)
     return found
 
 
-def code_candidates(look: contracts.CodeLook, scope: str, now: datetime) -> list[Candidate]:
+def code_candidates(
+    look: contracts.CodeLook, scope: str, now: datetime, settled: AbstractSet[str] = frozenset()
+) -> list[Candidate]:
     """The `code_look` items: folders whose newest change is `CODE_LOOK_IDLE` old, most recently
-    changed first (ties by folder id), at most `MAX_CODE_LOOKS`. `facts`: "workspace_id" (the
-    scope), "folder_id" and "folder" (its name). The item's one action opens the folder in Code."""
+    changed first (ties by folder id), at most `MAX_CODE_LOOKS` besides those whose key is in
+    `settled` (`contracts.within_cap`). `facts`: "workspace_id" (the scope), "folder_id" and
+    "folder" (its name). The item's one action opens the folder in Code."""
     idle = sorted(
         (
             folder
@@ -225,7 +233,7 @@ def code_candidates(look: contracts.CodeLook, scope: str, now: datetime) -> list
         ),
         key=lambda folder: (-folder.newest.timestamp(), folder.workspace_id),
     )
-    return [
+    found = (
         _look(
             "code_look",
             item_key("code_look", folder.workspace_id, folder.newest.isoformat()),
@@ -233,8 +241,9 @@ def code_candidates(look: contracts.CodeLook, scope: str, now: datetime) -> list
             ("code",),
             work_allowed=("prepare",),
         )
-        for folder in idle[: contracts.MAX_CODE_LOOKS]
-    ]
+        for folder in idle
+    )
+    return within_cap(found, contracts.MAX_CODE_LOOKS, settled)
 
 
 def _recovery_full(entries: int, size: int) -> bool:

@@ -340,6 +340,39 @@ async function openBotChat() {
 const activity = () => screen.queryByRole("region", { name: "Bot activity" });
 const reads = (vaultApi: VaultApi) => vi.mocked(vaultApi.entries).mock.calls.length;
 
+test("a routine the Bot gets while its chat is open shows in its Home", async () => {
+  const bare = { ...bot, routine_ids: [] };
+  const { bots, viki } = setup(cardVault([]), [], {
+    prepare: (fakes) => {
+      vi.mocked(fakes.bots.list).mockResolvedValue({
+        bots: [bare],
+        scheduler: { state: "running", attended: true, paused: false },
+      });
+    },
+  });
+  await settled();
+  await openBotChat();
+  await selectTab("Home");
+  expect(screen.queryByText("Bot routine")).toBeNull();
+  bots.list.mockResolvedValue({
+    bots: [
+      {
+        ...bot,
+        profile: { revision: 2, archived: false, identity: { ...identity, name: "Renamed" } },
+        routine_ids: ["r-bot"],
+      },
+    ],
+    scheduler: { state: "running", attended: true, paused: false },
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await settled();
+  expect(screen.getByText("Bot routine")).toBeTruthy();
+  expect(document.querySelector(".bot-chat-name")?.textContent).toContain("Renamed");
+  viki.client.close();
+});
+
 test("a Bot's chat with Home selected shows its Home and no Up next; a plain chat keeps Up next", async () => {
   const vaultApi = cardVault([NEEDS, LIVE, LATER]);
   const app = setup(vaultApi, [runOf(LIVE_REF, LIVE_RUN)]);

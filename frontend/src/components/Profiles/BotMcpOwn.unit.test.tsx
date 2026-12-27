@@ -51,7 +51,6 @@ function definition(servers: McpServerV1[], revision = 3): ProfileDefinition {
 const live = (servers: McpServerRow[] | null = null): BotMcpLive => ({
   servers,
   checking: false,
-  checkAgain: vi.fn(),
 });
 
 const row = (name: string, status: McpServerStatus): McpServerRow => ({
@@ -97,7 +96,16 @@ function mount(
   extra: Partial<Parameters<typeof BotMcpOwn>[0]> = {},
 ) {
   const onRevised = vi.fn();
-  render(<BotMcpOwn live={live()} api={api} definition={def} onRevised={onRevised} {...extra} />);
+  render(
+    <BotMcpOwn
+      live={live()}
+      api={api}
+      definition={def}
+      onRevised={onRevised}
+      onStale={async () => true}
+      {...extra}
+    />,
+  );
   return onRevised;
 }
 
@@ -369,24 +377,52 @@ describe("Remove and Edit details", () => {
   });
 });
 
-describe("failures", () => {
-  it("says a profile changed elsewhere in plain words and offers no retry", async () => {
-    const api = fakeApi({
-      revise: vi.fn(async () => {
-        throw new ProfileApiError(409, "conflict");
-      }),
-    });
-    const onRevised = mount(api, definition([stdio("alpha")]));
-    paste("npx -y fresh");
-    await press("Add");
-    expect(screen.getByRole("alert").textContent).toBe(
-      "This Bot changed elsewhere. Reload its settings, then make this change again.",
-    );
-    expect(screen.queryByRole("button", { name: /try again|retry/i })).toBeNull();
-    expect(api.revise).toHaveBeenCalledTimes(1);
-    expect(onRevised).not.toHaveBeenCalled();
-    expect(screen.getByText("alpha")).toBeTruthy();
+describe("a paste over several lines", () => {
+  it.each([
+    [
+      "claude mcp add notes \\\n  -- npx \\\r\n  -y pkg",
+      "claude mcp add notes    -- npx    -y pkg",
+    ],
+    // Only the browser joins these: nothing in them stands alone at a line's end.
+    ["C:\\tools\\\nserver.exe", null],
+    ["npx my\\ server", null],
+    ["C:\\tools\\server.exe --dir C:\\notes\\", null],
+  ])("drops the backslash alone at a line's end of %j", (text, value) => {
+    mount(fakeApi(), definition([]));
+    const field = screen.getByRole("textbox", { name: "Add a server" }) as HTMLInputElement;
+    const untouched = fireEvent.paste(field, { clipboardData: { getData: () => text } });
+    expect(untouched).toBe(value === null);
+    expect(field.value).toBe(value ?? "");
   });
+});
+
+describe("failures", () => {
+  it.each([
+    [true, "This Bot changed elsewhere, so this was not saved. The list is the saved one now"],
+    [false, "This Bot changed elsewhere, so this was not saved, and it could not be read again"],
+  ])(
+    "has a profile that changed elsewhere read again (read: %s) and keeps the text",
+    async (read, words) => {
+      const api = fakeApi({
+        revise: vi.fn(async () => {
+          throw new ProfileApiError(409, "conflict");
+        }),
+      });
+      const onStale = vi.fn(async () => read);
+      const onRevised = mount(api, definition([stdio("alpha")]), { onStale });
+      paste("npx -y fresh");
+      await press("Add");
+      expect(screen.getByRole("alert").textContent).toContain(words);
+      expect(onStale).toHaveBeenCalledTimes(1);
+      expect(
+        (screen.getByRole("textbox", { name: "Add a server" }) as HTMLInputElement).value,
+      ).toBe("npx -y fresh");
+      expect(screen.queryByRole("button", { name: /try again|retry/i })).toBeNull();
+      expect(api.revise).toHaveBeenCalledTimes(1);
+      expect(onRevised).not.toHaveBeenCalled();
+      expect(screen.getByText("alpha")).toBeTruthy();
+    },
+  );
 
   it("shows a failed save's reason and keeps the list", async () => {
     const api = fakeApi({
@@ -404,6 +440,38 @@ describe("failures", () => {
     expect(screen.getByRole("alert").textContent).toBe("Could not save this change.");
     expect(onRevised).not.toHaveBeenCalled();
     expect(screen.getByText("alpha")).toBeTruthy();
+  });
+
+  it("sends the same command again after no answer, so the first save is not refused", async () => {
+    const revise = vi
+      .fn()
+      .mockRejectedValueOnce(new ProfileApiError(408, "intake_timeout"))
+      .mockResolvedValue(receipt);
+    const api = fakeApi({ revise });
+    const onRevised = mount(api, definition([stdio("alpha")]));
+    paste("npx -y fresh");
+    await press("Add");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "No answer came. It may be saved: make the same change again to see.",
+    );
+    await press("Add");
+    expect(revise).toHaveBeenCalledTimes(2);
+    expect(revise.mock.calls[1]).toEqual(revise.mock.calls[0]);
+    expect(onRevised).toHaveBeenCalledWith(receipt);
+  });
+
+  it.each([
+    ["the check of the text", "parseMcpServers", "unavailable"],
+    ["a save the window refused to send", "revise", "invalid_input"],
+  ] as const)("says nothing of a save when %s gets no answer", async (_name, call, code) => {
+    const failed = vi.fn(async () => {
+      throw new ProfileApiError(0, code);
+    });
+    mount(fakeApi({ [call]: failed }), definition([stdio("alpha")]));
+    paste("npx -y fresh");
+    await press("Add");
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toBe("Could not save this change.");
   });
 
   it("stops every action while disabled", () => {
@@ -614,4 +682,46 @@ describe("focus and announcements", () => {
     await settle();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Actions for alpha" }));
   });
+});
+
+it("keeps the edit form with its server, and closes it when that server is removed", async () => {
+  const api = fakeApi();
+  const servers = [stdio("alpha"), stdio("bravo"), stdio("charlie")];
+  mount(api, definition(servers));
+  const remove = async (name: string) => {
+    openMenu(name);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }),
+    );
+    await settle();
+  };
+  openMenu("bravo");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit details" }));
+  await settle(); // the menu is closed
+  await remove("bravo");
+  // The list on screen is still the one passed in; only the form is gone, under every row.
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+it("keeps the edit form on its server when one above it leaves the list", async () => {
+  const props = {
+    live: live(),
+    api: fakeApi(),
+    onRevised: vi.fn(),
+    onStale: async () => true,
+  };
+  const view = render(
+    <BotMcpOwn
+      {...props}
+      definition={definition([stdio("alpha"), stdio("bravo"), stdio("charlie")])}
+    />,
+  );
+  openMenu("bravo");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit details" }));
+  view.rerender(
+    <BotMcpOwn {...props} definition={definition([stdio("bravo"), stdio("charlie")], 4)} />,
+  );
+  const form = screen.getByRole("button", { name: "Save" }).closest("li") as HTMLElement;
+  expect(within(form).getByText("bravo")).toBeTruthy();
 });

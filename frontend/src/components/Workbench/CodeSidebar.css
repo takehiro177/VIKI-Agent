@@ -22,18 +22,6 @@
   gap: 4px 8px;
 }
 
-.code-sidebar-folder label {
-  display: grid;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-}
-
-.code-sidebar-folder select {
-  width: 100%;
-  min-width: 0;
-}
-
 .code-sidebar-tools {
   justify-content: space-between;
 }
@@ -90,9 +78,4 @@
 .code-sidebar-list [aria-current="true"],
 .code-sidebar-unsaved [aria-current="true"] {
   color: var(--or);
-}
-
-.code-sidebar-workbench {
-  flex: none;
-  align-self: flex-start;
 }

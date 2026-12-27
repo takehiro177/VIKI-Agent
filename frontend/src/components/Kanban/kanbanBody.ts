@@ -53,14 +53,13 @@ const CARD_SECTIONS = new Set([
   "handoff",
   "check",
 ]);
-// The text starts with a non-space (or is empty) so the separator never gives spaces back to it:
-// `\s+(.*)$` backtracked quadratically on a long run of spaces before a line terminator.
+// The text starts with a non-space (or is empty) so the separator never gives spaces back to it,
+// which keeps a long run of spaces linear.
 export const OPTION_RE = /^-\s+([A-Z])\.\s+(\S.*|)$/;
-// A line that is trying to be an option (bullet + letter) but isn't one OPTION_RE accepts
-// (e.g. a bold legacy "- **A. ...**"), used to fall back to free text for the whole section.
+// A line that is trying to be an option (bullet + letter) but isn't one OPTION_RE accepts, such
+// as a bold "- **A. ...**": the whole section then falls back to free text.
 const OPTION_LOOKALIKE_RE = /^-\s+\**[A-Z][.)]/;
-// No leading `\s*` (the label is trimmed right after this is applied either way), so matching
-// a label with no "(recommended)" suffix can't backtrack quadratically over a long run of spaces.
+// No leading `\s*` (the label is trimmed after), which keeps a long run of spaces linear.
 const RECOMMENDED_SUFFIX_RE = /\(recommended\)$/i;
 const OWNER_LINE_RE = /^\*\*Owner, \d{4}-\d{2}-\d{2}:\*\*/;
 const DONE_ITEM_RE = /^-\s*\[([ xX])\]/;
@@ -70,10 +69,10 @@ function withoutBom(text: string): string {
   return text.startsWith(BOM) ? text.slice(1) : text;
 }
 
-/** Strips `<!-- -->` spans in one linear pass; an unclosed `<!--` stops stripping and keeps the
- * rest verbatim (same output as the old `/<!--[\s\S]*?-->/g` regex: that regex went quadratic
- * on many unclosed openers). */
-function withoutComments(text: string): string {
+/** Exported for CardReader.tsx's fold labels, which count what Kanban counts.
+ * Strips `<!-- -->` spans in one linear pass, however many openers are unclosed; an unclosed
+ * `<!--` stops stripping and keeps the rest verbatim. */
+export function withoutComments(text: string): string {
   let out = "";
   let at = 0;
   for (;;) {
@@ -97,10 +96,30 @@ function headingName(line: string): string {
   return line.slice(3).trim();
 }
 
-/** A ``` fence delimiter (open or close). Shared by the reader and the writer: a heading-
- * looking line inside a fence (e.g. a yaml `# comment`) must not end a section. */
-function isFenceDelimiter(content: string): boolean {
-  return content.trimStart().startsWith("```");
+/** The run of the code fence open after `content`, "" when none; `fence` is the one open before
+ * it. CommonMark, as `fence_after` of `card_body.py`: a backtick opener has no further backtick on
+ * its line, and a closer is a run of the same character, at least as long, with nothing after it.
+ * A card's sections read backtick fences only, its verdict `~` fences too. */
+export function fenceAfter(fence: string, content: string, tildes = false): string {
+  const line = content.trimStart();
+  const run = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
+  if (run === undefined || (!tildes && run.startsWith("~"))) return fence;
+  const rest = line.slice(run.length);
+  if (fence === "") return run.startsWith("`") && rest.includes("`") ? "" : run;
+  return run.startsWith(fence) && rest.trim() === "" ? "" : fence;
+}
+
+/** The line that closes the code fence still open at the end of `lines`, "" when none is. It keeps
+ * the opening line's indent: at the margin it would end a list item and open a new fence. */
+export function closingFence(lines: readonly string[]): string {
+  let fence = "";
+  let closer = "";
+  for (const line of lines) {
+    const next = fenceAfter(fence, line, true);
+    if (!fence && next) closer = line.slice(0, line.length - line.trimStart().length) + next;
+    fence = next;
+  }
+  return fence && closer;
 }
 
 /** Raw `raw.note.source`/`sha256` from a vault note response, validated and parsed, or null. */
@@ -188,17 +207,9 @@ export function parseDone(text: string): { done: number; total: number } | null 
 function* verdictLines(text: string): Generator<string> {
   let fence = "";
   for (const line of withoutComments(text).split("\n")) {
-    const content = line.trimStart();
-    const run = /^(?:`{3,}|~{3,})/.exec(content)?.[0];
-    if (fence) {
-      if (run?.startsWith(fence) && /^[ \t]*$/.test(content.slice(run.length))) fence = "";
-      continue;
-    }
-    if (run) {
-      fence = run;
-      continue;
-    }
-    yield line;
+    const open = fence;
+    fence = fenceAfter(fence, line, true);
+    if (open === "" && fence === "") yield line;
   }
 }
 
@@ -385,11 +396,23 @@ function answerText(answer: CardAnswer): string {
   }
 }
 
-// ponytail: the owner's words are written verbatim, so a reply or note whose first line
-// starts with "#" becomes a markdown heading once saved and can misread as a new section on the
-// next parse. Upgrade path: warn before save if the draft's first line starts with "#".
+/** `text` with a backslash, which Markdown shows only inside code, in each `<!--` that nothing closes: it
+ * would hide the rest of the card, the checker's verdict included, up to the next `-->`. */
+function withoutOpenComment(text: string): string {
+  return text.replace(/<!--(?![\s\S]*-->)/g, "<\\!--");
+}
+
+/** The owner's answer as the card holds it. A pasted heading line gets a backslash, which Markdown
+ * does not show: as a heading it would end the section, or be read in place of the card's own. */
 export function ownerLineText(answer: CardAnswer, date: string): string {
-  return `**Owner, ${date}:** ${answerText(answer)}`;
+  let fence = "";
+  return `**Owner, ${date}:** ${withoutOpenComment(answerText(answer))}`
+    .split("\n")
+    .map((line) => {
+      fence = fenceAfter(fence, line);
+      return !fence && headingLevel(line) !== null ? `\\${line}` : line;
+    })
+    .join("\n");
 }
 
 function handoffLineText(answer: CardAnswer, date: string, seat: string | null): string {
@@ -404,7 +427,7 @@ function handoffLineText(answer: CardAnswer, date: string, seat: string | null):
   }
   const continues = seat === null ? "" : `; ${seat} continues`;
   const raw = answer.kind === "send_back" ? answer.note : answerText(answer);
-  const flat = raw.replace(/\r?\n/g, " ");
+  const flat = withoutOpenComment(raw.replace(/\r?\n/g, " "));
   const verb = answer.kind === "send_back" ? "sent back" : "answered";
   return `- ${date} · owner · todo · this card · ${verb} on Kanban: ${flat}${continues} · none`;
 }
@@ -418,24 +441,18 @@ function findSection(
   name: string,
   from: number,
 ): { start: number; end: number } | null {
-  let inFence = false;
+  let fence = "";
   for (let i = from; i < lines.length; i++) {
     const content = lineParts(lines[i] ?? "").content;
-    if (isFenceDelimiter(content)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence || headingLevel(content) !== 2 || headingName(content).toLowerCase() !== name) {
+    fence = fenceAfter(fence, content);
+    if (fence || headingLevel(content) !== 2 || headingName(content).toLowerCase() !== name) {
       continue;
     }
     let end = lines.length;
-    let endFence = false;
+    let endFence = "";
     for (let j = i + 1; j < lines.length; j++) {
       const inner = lineParts(lines[j] ?? "").content;
-      if (isFenceDelimiter(inner)) {
-        endFence = !endFence;
-        continue;
-      }
+      endFence = fenceAfter(endFence, inner);
       if (!endFence && headingLevel(inner) !== null) {
         end = j;
         break;
@@ -615,6 +632,9 @@ export function answerCard(
   }
   rewriteFrontMatter(lines, answer.kind === "approve" ? "done" : "todo", date, eol);
   const ownerLines = asNewLines(ownerLineText(answer, date), eol);
+  // A code fence the owner leaves open would swallow every section below, so it is closed here.
+  const open = closingFence(ownerLines.map((line) => lineParts(line).content));
+  if (open) ownerLines.push(open + eol);
   applyNeedsSection(lines, answer, ownerLines, eol);
   applyHandoffSection(lines, handoffLineText(answer, date, seat) + eol);
   return lines.join("");

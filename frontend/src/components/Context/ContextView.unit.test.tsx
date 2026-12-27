@@ -7,6 +7,7 @@ import {
   type ContextReport,
 } from "../../clients/conversations/contextApi";
 import { ContextView, type ContextViewProps } from "./ContextView";
+import { localClock } from "./localClock";
 
 afterEach(cleanup);
 
@@ -32,14 +33,6 @@ function report(overrides: Partial<ContextReport> = {}): ContextReport {
     hidden: { categories: 0, memory_files: 0, mcp_servers: 0, skills: 0, agents: 0 },
     ...overrides,
   };
-}
-
-// Computed the same way the component reads a timestamp (local HH:MM:SS), so this assertion
-// never depends on the test runner's own timezone.
-function clock(iso: string): string {
-  const at = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
 }
 
 function neverApi(): ContextApi {
@@ -376,7 +369,8 @@ it("shows when Claude Code reported it, and a breathing dot only while busy", as
   const api: ContextApi = { get };
   const chat = { sessionId: "a", title: "Chat A" };
   const { container, rerender } = renderView({ api, chat, busy: true });
-  const expected = clock("2026-10-09T02:00:00.000Z");
+  const expected = localClock("2026-10-09T02:00:00.000Z");
+  expect(expected).toMatch(/^\d+\/\d+ /); // another day: the date comes first
   await screen.findByText(`Reported by Claude Code at ${expected}`);
   expect(screen.getByText("A reply is running; this updates when it ends.")).toBeTruthy();
   expect(container.querySelector(".context-view-busy-dot")?.classList.contains("breathe")).toBe(

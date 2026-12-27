@@ -4,13 +4,14 @@ and abort a stopped merge.
 The client names no ref, path or remote: the base comes from `code_health.sync_base`, the
 branch's remote from `code_remote.select_remote`, and every argv is fixed around names that pass
 `valid_branch` and `REMOTE_NAME`. A fetch asks for one branch ref, at the code folder, without
-tags or submodules; a merge never stashes and overwrites no ignored file, and right before it
-every path that differs between HEAD and the source is judged by the vault writer's own folder
-walk, so it writes nothing under a protected vault's folder moved into the worktree. Both run with
-`gc.auto=0` and `maintenance.auto=false`, so neither starts a garbage collection. Every call runs
-under the whole-root lease, and update and abort refuse a Bot code copy and a checkout where an
-app session has a turn running (other than the `except_session` the caller names), before the
-lease and again under it. The user's hooks run.
+tags or submodules, into that branch's remote-tracking copy, also in a shallow or single-branch
+clone, whose own fetch refspec leaves the branch out; a merge never stashes and overwrites no
+ignored file, and right before it every path that differs between HEAD and the source is judged by
+the vault writer's own folder walk, so it writes nothing under a protected vault's folder moved
+into the worktree. Both run with `gc.auto=0` and `maintenance.auto=false`, so neither starts a
+garbage collection. Every call runs under the whole-root lease, and update and abort refuse a Bot
+code copy and a checkout where an app session has a turn running (other than the `except_session`
+the caller names), before the lease and again under it. The user's hooks run.
 Git runs through `CodeGit`, so `HARDENING` applies; logs carry the subcommand and the exception
 type only, since Git's stderr may hold a remote's URL with a token.
 """
@@ -32,17 +33,17 @@ from viki_agent.code.code_checkout import (
     in_progress,
     is_bot_copy,
     keep_settings_change,
+    operation,
 )
 from viki_agent.code.code_files import CodeError
-from viki_agent.code.code_git import CodeGit, StatusRecord, status_records
-from viki_agent.code.code_health import Base, _local_oid, operation, sync_base
+from viki_agent.code.code_git import CodeGit, StatusRecord, nul_fields, status_records
+from viki_agent.code.code_health import Base, _local_oid, sync_base
 from viki_agent.code.code_integration import (
     _admitted_again,
     _failed,
     _refuse_protected,
     _require_oid,
 )
-from viki_agent.code.code_range import nul_fields
 from viki_agent.code.code_remote import select_remote
 from viki_agent.storage import SessionStore
 from viki_agent.vaults.vault_mutation import MutationCoordinator, OrdinaryMutationRoot
@@ -159,10 +160,7 @@ class CodeUpdate:
                     if own is not None:
                         return FetchResult("local", base.branch, own)
                 return FetchResult("offline", base.name, base.oid)
-            oid = _local_oid(self._git, folder, base.ref)
-            if oid is None:  # the remote's fetch refspec does not write its tracking copy
-                raise CodeError("remote_unsupported")
-            return FetchResult("fetched", base.name, oid)
+            return FetchResult("fetched", base.name, _local_oid(self._git, folder, base.ref))
 
     def _base(self, folder: Path) -> Base:
         base = sync_base(self._git, folder)
@@ -176,11 +174,13 @@ class CodeUpdate:
         exited non-zero (`winproc.git` raises `RuntimeError`), `timed_out` for any other failure
         (a timeout). `remote` passed `REMOTE_NAME` and `branch` `valid_branch`
         (`select_remote`)."""
+        # `+` as in a clone's own refspec: the copy follows a branch rewritten at the remote.
+        refspec = f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}"
         try:
             self._git.git(
                 folder,
                 *_NO_GC,
-                *("fetch", "--no-tags", "--recurse-submodules=no", remote, f"refs/heads/{branch}"),
+                *("fetch", "--no-tags", "--recurse-submodules=no", remote, refspec),
                 timeout=FETCH_TIMEOUT_S,
             )
         except CodeError:  # the folder's own check, before Git ran
@@ -372,11 +372,15 @@ class CodeUpdate:
             _refuse_protected(_checkout_root(current, root), self._incoming(root, ref))
             try:
                 # Without `--no-overwrite-ignore` Git silently replaces an ignored file at a
-                # path the merge adds.
+                # path the merge adds; without `--ff` a `merge.ff=only` in the user's own
+                # configuration refuses every branch with a commit of its own. A `--squash` or
+                # `--no-commit` in `branch.<name>.mergeOptions` would exit 0 with nothing committed.
                 self._git.git(
                     root,
                     *_NO_GC,
-                    *("merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore", ref),
+                    *("merge", "--ff", "--commit", "--no-squash"),
+                    *("--no-edit", "--no-autostash", "--no-overwrite-ignore"),
+                    ref,
                     timeout=MERGE_TIMEOUT_S,
                 )
             except Exception as exc:  # RuntimeError, or TimeoutExpired (TID251 bans naming it)

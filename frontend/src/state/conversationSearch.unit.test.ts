@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, test, vi } from "vitest";
 import type { HistoryAnchorPage } from "../clients/conversations/conversationSearchApi";
+import { withSpokenAnswerRequest } from "../voice/spokenAnswer";
 import {
   applyHistoryAnchorPage,
   currentAppHit,
@@ -35,7 +36,36 @@ test("anchor window preserves live turns and invalidates older socket pages", ()
   expect(result?.view.turns[1]).toBe(live);
   expect(result?.view.historyRequestId).toBeNull();
   expect(result?.turnId).toBe(result?.view.turns[0]?.id);
+  expect(result?.view.historyGap).toBe(true);
+  const newest = applyHistoryAnchorPage(before, { ...page, newer_after_uuid: null });
+  expect(newest?.view.historyGap).toBe(false);
   expect(applyHistoryAnchorPage(before, { ...page, state: "changed" })).toBeNull();
+});
+
+test("a slash command is found by its name, its words and both together", async () => {
+  const view = applyHistoryPage(emptyView("s"), {
+    events: [{ type: "user.message", data: { text: "tide tables", command: "/research", at: "" } }],
+    next_before_uuid: null,
+  });
+  view.generation = "generation";
+  view.turns = view.turns.map((turn) => ({ ...turn, history: false }));
+  for (const query of ["/research", "tide", "/research tide"])
+    expect(await searchAppTurns(view, query), query).toHaveLength(1);
+});
+
+test("the newest live matches are kept, and one more says there are others", async () => {
+  const view = applyHistoryPage(emptyView("s"), {
+    events: Array.from({ length: 103 }, (_, n) => ({
+      type: "user.message" as const,
+      data: { text: `needle ${n}`, command: "", at: "" },
+    })),
+    next_before_uuid: null,
+  });
+  view.generation = "generation";
+  view.turns = view.turns.map((turn) => ({ ...turn, history: false }));
+  const hits = await searchAppTurns(view, "needle");
+  expect(hits).toHaveLength(101);
+  expect(hits.at(-1)?.snapshot.after).toBe(" 102");
 });
 
 test("local hit revisions refuse changed text and generations", async () => {
@@ -98,4 +128,20 @@ test("a long whitespace run stays bounded: the join window, not the whole run, i
   // The unbounded rule folds the whole run again on every grapheme (about n²/2 characters
   // normalized); a bounded join window keeps the total roughly linear in the text length.
   expect(charsNormalized).toBeLessThan(100 * text.length);
+});
+
+test("the window's search does not match the hidden spoken-answer request", async () => {
+  const view = applyHistoryPage(emptyView("s"), {
+    events: [
+      {
+        type: "user.message",
+        data: { text: withSpokenAnswerRequest("What is due?"), command: "", at: "" },
+      },
+    ],
+    next_before_uuid: null,
+  });
+  view.generation = "generation";
+  view.turns = view.turns.map((turn) => ({ ...turn, history: false }));
+  expect(await searchAppTurns(view, "[voice]")).toEqual([]);
+  expect(await searchAppTurns(view, "What is due?")).toHaveLength(1);
 });

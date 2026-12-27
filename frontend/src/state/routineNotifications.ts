@@ -2,17 +2,17 @@
  * Browser notifications for routines that need the user or have finished.
  *
  * Rules:
- * - A notice fires for a new waiting attempt or a new finished attempt of a routine seen in an
- *   earlier ready snapshot. The first ready snapshot and a routine's first sighting are silent.
+ * - A notice fires for each new waiting attempt and each new finished attempt of a routine seen in
+ *   an earlier ready snapshot. The first ready snapshot and a routine's first sighting are silent.
  * - Disabled, permission not granted, quiet hours and a focused page each suppress a notice. A
  *   suppressed notice is dropped, never replayed: the baseline moves on either way.
  * - The title and body are catalog text. Neither holds a routine name or any run content, and a
  *   click only focuses the window and opens the routine; it never answers a card.
  */
 import { useEffect, useRef } from "react";
-import { openRuns } from "../clients/automation/routinesApi";
+import { lastAttempts, openRuns } from "../clients/automation/routinesApi";
 import { t } from "../i18n/t";
-import { type RoutinesSnapshot, routineAttention } from "./routines";
+import type { RoutinesSnapshot, routineAttention } from "./routines";
 
 export type NotifyPermission = "default" | "granted" | "denied" | "unsupported";
 
@@ -63,11 +63,10 @@ export function inQuietHours(start: string | null, end: string | null, now: Date
 }
 
 export interface RoutineSignal {
-  /** The attempt whose session holds an open card, if any. */
-  waiting: string | null;
-  /** The latest attempt that finished, and whether it succeeded. */
-  finished: string | null;
-  succeeded: boolean;
+  /** The attempts whose sessions hold an open card, each with its first card's call. */
+  waiting: ReadonlyMap<string, string>;
+  /** The newest slot's attempts that finished, and whether each succeeded. */
+  finished: ReadonlyMap<string, boolean>;
 }
 
 export type Signals = ReadonlyMap<string, RoutineSignal>;
@@ -83,17 +82,18 @@ type SessionCards = Parameters<typeof routineAttention>[1];
 export function signalsOf(items: RoutinesSnapshot["items"], sessions: SessionCards): Signals {
   const signals = new Map<string, RoutineSignal>();
   for (const item of items) {
-    const attention = routineAttention(item, sessions);
-    const waitingRun =
-      attention?.kind === "waiting"
-        ? openRuns(item).find((run) => run.session_id === attention.sessionId)
-        : undefined;
-    const attempt = item.last_attempt?.attempt;
-    const finished = attempt && attempt.outcome !== null ? attempt : null;
     signals.set(item.routine_id, {
-      waiting: waitingRun?.attempt_id ?? null,
-      finished: finished?.attempt_id ?? null,
-      succeeded: finished?.outcome === "succeeded",
+      waiting: new Map(
+        openRuns(item).flatMap((run) => {
+          const card = sessions[run.session_id]?.cards[0];
+          return card ? [[run.attempt_id, card.data.tool_use_id] as const] : [];
+        }),
+      ),
+      finished: new Map(
+        lastAttempts(item)
+          .filter((attempt) => attempt.outcome !== null)
+          .map((attempt) => [attempt.attempt_id, attempt.outcome === "succeeded"]),
+      ),
     });
   }
   return signals;
@@ -105,14 +105,18 @@ export function noticesFor(prev: Signals, next: Signals): Notice[] {
   for (const [routineId, now] of next) {
     const before = prev.get(routineId);
     if (!before) continue;
-    if (now.waiting !== null && now.waiting !== before.waiting)
-      notices.push({ kind: "waiting", routineId, tag: `viki-routine-${now.waiting}-waiting` });
-    if (now.finished !== null && now.finished !== before.finished)
-      notices.push({
-        kind: now.succeeded ? "done" : "not_done",
-        routineId,
-        tag: `viki-routine-${now.finished}-done`,
-      });
+    // The call is in the tag: a run's second card under the first one's tag would take its
+    // place without an alert.
+    for (const [id, call] of now.waiting)
+      if (!before.waiting.has(id))
+        notices.push({ kind: "waiting", routineId, tag: `viki-routine-${id}-waiting-${call}` });
+    for (const [id, succeeded] of now.finished)
+      if (!before.finished.has(id))
+        notices.push({
+          kind: succeeded ? "done" : "not_done",
+          routineId,
+          tag: `viki-routine-${id}-done`,
+        });
   }
   return notices;
 }

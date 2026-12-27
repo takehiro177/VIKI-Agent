@@ -14,9 +14,10 @@ an active workspace that is not a persistent vault `vault_unavailable`; a messag
 `MAX_LIVE_WORKERS` others at work, across every chat (`_works`), `workers_full`; in one `BEGIN
 IMMEDIATE` write, a row for the tree `worktree_taken` and `MAX_WORKERS_PER_CHAT` rows of the caller
 `workers_used_up`, else the row is inserted; then the root (`SessionRoots.prepare`, whose codes pass
-through), the worker's agent and mode, and creation without a CLI key. A failure before
-creation deletes the row; from creation on, a row is never deleted, only ended (`'failed'`
-for a chat that never got its first message), so every later spawn of that session stays guarded.
+through), the worker's agent and mode (`worker_mode_changed`), the hold once more (`workers_held`)
+and creation without a CLI key. A failure before creation deletes the row; from creation on, a row
+is never deleted, only ended (`'failed'` for a chat that never got its first message), so every
+later spawn of that session stays guarded.
 The lock is released before the first message is sent.
 
 Right before each send (start's first message and `send`), with no await between the check and the
@@ -24,14 +25,17 @@ send, the Stop-all count read on entry must be unchanged and the row not ended b
 process; else nothing is sent, the row is ended as the owner's stop and the answer is
 `workers_held`. `send` also refuses `unknown_chat` (not the caller's), `chat_ended` (with
 `ended_by`), `workers_off`, `workers_held`, `invalid_input`, `worker_mode_changed` (the chat is in
-auto mode and the setting no longer allows it), `chat_busy`, and, reopening a closed worker under
-the lock, `chat_ended` again (a stop or an end came meanwhile; nothing is reopened), `workers_full`
-and `chat_missing` (no transcript). A send held after it reopened the actor closes that actor, and
-answers `chat_ended` when the parent's stop is the cause.
+auto mode and the setting no longer allows it), `chat_busy` (a turn runs or another message is on
+its way; agents at work in the background don't hold a message), and, reopening a worker with no
+process under the lock, `chat_ended` again (a stop or an end came meanwhile; nothing is reopened),
+`workers_full` and `chat_missing` (no transcript). A Codex chat this server can't run answers
+`codex_unavailable`. A send held after it reopened the actor closes that actor, and answers
+`chat_ended` when the parent's stop is the cause.
 
 Stops: the parent's `stop` interrupts, closes within `CLOSE_S` and ends the row `'chat'`
 (idempotent); the owner's `stop_owner` and `stop_all` interrupt any actor (which bumps its
-interrupt revision), keep the chat open and end the row `'owner'`, never raising. A store failure
+interrupt revision), keep the chat open unless an agent or a background command it started still
+runs, which only a close ends, and end the row `'owner'`, never raising. A store failure
 is `unavailable`. Errors carry codes only.
 
 `start_beside` starts a chat that was handed work (`code/handovers.py`), through the same
@@ -166,6 +170,8 @@ class WorkerSession(Protocol):
     def busy(self) -> bool: ...
     @property
     def waiting(self) -> bool: ...
+    @property
+    def agents(self) -> int: ...
     @property
     def background(self) -> bool: ...
     async def send(self, text: str) -> bool | None: ...
@@ -318,10 +324,12 @@ class WorkerChats:
         self._lock = asyncio.Lock()
         self._held: Callable[..., bool] | None = None
         self._stops: Callable[[], int] | None = None
-        self._plan_known: Callable[[], bool] = lambda: True
+        self._plan_of: Callable[[str], Mapping[str, object] | None] = lambda _session_id: None
         # Workers a stop of this process ended or is ending, to who: set on the loop before the
         # stop's first await, so a send's last check sees it. Rows are end-only, so it stays true.
         self._ending: dict[str, str] = {}
+        # Workers a message is on its way to: `busy` counts from the turn it starts.
+        self._sending: set[str] = set()
         self._closing: set[asyncio.Task[None]] = set()
         self._spare: Callable[[str], bool] = lambda _session_id: False
         self._stopped: Callable[[str], None] = lambda _session_id: None
@@ -330,14 +338,15 @@ class WorkerChats:
         self,
         held: Callable[..., bool],
         stops: Callable[[], int],
-        plan_known: Callable[[], bool] = lambda: True,
+        plan_of: Callable[[str], Mapping[str, object] | None] = lambda _session_id: None,
     ) -> None:
-        """Bind whether VIKI's starts are held now (`starts_held`, asked with `plan=False` for a
-        handed-over chat whose agent spends another plan), how many Stop alls ran since launch
-        (`stop_alls`) and whether the plan was read in it."""
+        """Bind whether VIKI's starts in a project are held now (`starts_held`, asked with
+        `plan=False` for a handed-over chat whose agent spends another plan), how many Stop alls
+        ran since launch (`stop_alls`) and the plan reading of the Claude account a chat runs on,
+        or that a Claude chat it starts would."""
         self._held = held
         self._stops = stops
-        self._plan_known = plan_known
+        self._plan_of = plan_of
 
     def bind_handovers(self, spare: Callable[[str], bool], stopped: Callable[[str], None]) -> None:
         """Bind whether a chat without a worktree has given its result, so that it may be closed to
@@ -355,7 +364,7 @@ class WorkerChats:
             raise WorkerError("not_allowed")
         agent, choice = await self._start_settings()
         codex, modes = self._agent(agent)
-        if await asyncio.to_thread(self._holds):
+        if await self._read(self._holds_start, caller, agent, worktree_id):
             raise WorkerError("workers_held")
         tree = await self._read(self._worktrees.view, worktree_id)
         if tree is None or tree.origin != "cli" or tree.owner_session != caller:
@@ -365,7 +374,7 @@ class WorkerChats:
         vault_id = await asyncio.to_thread(self._vault_id)
         text = WORKER_PREFACE + _turn(message)
         _turn(text)
-        recheck = partial(self._recheck_start, agent, choice, admitted)
+        recheck = partial(self._recheck_start, caller, agent, choice, admitted, worktree_id)
         place = partial(
             self._roots.prepare, workspace_id=tree.workspace_id, worktree_id=worktree_id
         )
@@ -396,7 +405,7 @@ class WorkerChats:
         account = self._account_of(caller) if asking == agent else None
 
         async def recheck() -> None:
-            await self._recheck_start(agent, choice, admitted, beside=caller)
+            await self._recheck_start(caller, agent, choice, admitted)
             if role == "work" and (
                 await self._read(self._mode_beside, caller, agent, choice) != mode
             ):
@@ -447,7 +456,7 @@ class WorkerChats:
             or _reach(reach) < _reach("auto")
             or (
                 provider(agent).plan_pause
-                and not await self._read(self._plan_counts, caller, agent)
+                and not await self._read(self._plan_counts, caller, agent, caller)
             )
         )
 
@@ -468,7 +477,7 @@ class WorkerChats:
             mode = await self._read(self._mode_beside, caller, agent, choice)
             if mode is None:
                 raise WorkerError("plan_mode")
-        if await self._read(self._holds_start, caller, agent):
+        if await self._read(self._holds_start, caller, agent, None):
             raise WorkerError("workers_held")
         vault_id = await asyncio.to_thread(self._vault_id)
         _turn(message)
@@ -542,7 +551,7 @@ class WorkerChats:
             await self._held_off(session_id)
             await self._close(session_id)
             raise WorkerError("workers_held")
-        sent = await self._send(session, new.text)
+        sent = await self._send(session_id, session, new.text)
         if sent is False:
             stopped = session_id in self._ending  # a stop came while it was being sent
             await (self._held_off if stopped else self._fail)(session_id)
@@ -560,8 +569,9 @@ class WorkerChats:
         self._refuse_ended(row)
         binding = await self._read(self._store.codex_session, session_id)
         agent: AgentProvider = "claude" if binding is None else "codex"
-        plan = row.worktree_id is not None or await self._read(self._plan_counts, caller, agent)
-        settings = await self._send_settings(plan)
+        # A chat that was handed work stays on its account, whatever its folder's pick is now.
+        held = partial(self._holds_start, caller, agent, row.worktree_id, session_id)
+        settings = await self._send_settings(held)
         text = _turn(message)
         if binding is not None:
             if self._codex is None or binding["scope"] != self._codex.scope:
@@ -595,11 +605,9 @@ class WorkerChats:
                     raise WorkerError("worker_mode_changed")
 
         await check_mode(settings)
-        session = self._manager.get(session_id)
-        if session is not None and session.busy:
-            raise WorkerError("chat_busy")
+        session = self._idle_session(session_id)
         reopened = False
-        if session is None or row.worktree_id is None:
+        if session is None or not session.live or row.worktree_id is None:
             async with self._lock:
                 current = await self._read(self._row, session_id)
                 if current is None:
@@ -607,13 +615,19 @@ class WorkerChats:
                 self._refuse_ended(current)  # a stop or an end while the lock was waited for
                 if await self._full(session_id):
                     raise WorkerError("workers_full")
-                session = self._manager.get(session_id)
-                if session is None:
-                    if binding is None and not await asyncio.to_thread(self._exists, session_id):
+                session = self._idle_session(session_id)
+                if session is None or not session.live:
+                    if (
+                        session is None
+                        and binding is None
+                        and not await asyncio.to_thread(self._exists, session_id)
+                    ):
                         raise WorkerError("chat_missing")
-                    await check_mode(await self._send_settings(plan))
+                    await check_mode(await self._send_settings(held))
                     self._refuse_ended(current)  # a stop that landed during the awaits above
-                    if binding is None:
+                    if session is not None:
+                        pass  # still held after its process ended: the send starts a new one
+                    elif binding is None:
                         session = self._manager.open(session_id, profile=False, agent_cli=False)
                     else:
                         assert self._codex is not None
@@ -623,7 +637,7 @@ class WorkerChats:
                             raise WorkerError("codex_unavailable") from None
                     reopened = True
         if not reopened:
-            await check_mode(await self._send_settings(plan))
+            await check_mode(await self._send_settings(held))
         if not self._still_admitted(admitted, session_id):
             if self._ending.get(session_id) == "chat":  # `stop` ends the row itself
                 if reopened:
@@ -633,11 +647,12 @@ class WorkerChats:
             if reopened:
                 await self._close(session_id)
             raise WorkerError("workers_held")
+        self._idle_session(session_id)  # another send may have passed the awaits above first
         if row.role == "review":
             self._refused.pop(session_id, None)
             self._renew.add(session_id)
         try:
-            sent = await self._send(session, text)
+            sent = await self._send(session_id, session, text)
         finally:
             self._renew.discard(session_id)
         if sent is False:
@@ -662,8 +677,8 @@ class WorkerChats:
         return row if ended is None else ended
 
     async def stop_owner(self, session_id: str) -> bool:
-        """The owner's Stop of one worker: interrupt it, keep its chat open, end the row
-        `'owner'`; whether this call ended it. Logs instead of raising."""
+        """The owner's Stop of one worker: stop its work (`_halt`), end the row `'owner'`; whether
+        this call ended it. Logs instead of raising."""
         try:
             row = await asyncio.to_thread(self._row, session_id)
         except Exception as exc:
@@ -672,8 +687,7 @@ class WorkerChats:
         if row is None or row.ended_at is not None:
             return False
         self._ending.setdefault(session_id, "owner")
-        await self._interrupt(session_id)
-        self._stopped(session_id)
+        await self._halt(session_id, tell=True)
         try:
             return await asyncio.to_thread(self._end, (session_id,), "owner") == 1
         except Exception as exc:
@@ -690,11 +704,9 @@ class WorkerChats:
         ids = [row.session_id for row in rows]
         for session_id in ids:
             self._ending.setdefault(session_id, "owner")
-        for session_id in ids:
-            await self._interrupt(session_id)
-            self._stopped(session_id)
         if not ids:
             return 0
+        await asyncio.gather(*(self._halt(session_id, tell=True) for session_id in ids))
         try:
             return await asyncio.to_thread(self._end, ids, "owner")
         except Exception as exc:
@@ -709,6 +721,10 @@ class WorkerChats:
     def session(self, session_id: str) -> WorkerSession | None:
         """The worker's actor when one is held (for `worker_read.row_view`)."""
         return self._manager.get(session_id)
+
+    def sending(self, session_id: str) -> bool:
+        """A message to the worker is on its way (for `worker_read.row_view`)."""
+        return session_id in self._sending
 
     def row(self, caller: str, session_id: str) -> WorkerChatRow:
         """The caller's worker row, else `unknown_chat`."""
@@ -915,18 +931,40 @@ class WorkerChats:
         stored = self._store.get(caller)
         return agent, self._state.prefs(caller).mode if stored is None else stored["mode"]
 
-    def _plan_counts(self, caller: str, agent: AgentProvider) -> bool:
+    def _plan_counts(self, caller: str, agent: AgentProvider, chat: str) -> bool:
         """Whether the plan pause is asked about work that `caller` hands to `agent`. It holds
         while no chat of that agent has reported the plan in this launch. A caller of that agent
         brings the report itself. For one of another agent it would wait for a report that may
         never come, so until there is one the owner agrees to each start (`check_beside`)."""
         return provider(agent).plan_pause and (
-            provider(self._asking(caller)[0]).plan_pause or self._plan_known()
+            provider(self._asking(caller)[0]).plan_pause or self._plan_of(chat) is not None
         )
 
-    def _holds_start(self, beside: str | None, agent: AgentProvider) -> bool:
-        """`beside` is the caller of a `start_beside`."""
-        return self._holds(beside is None or self._plan_counts(beside, agent))
+    def _holds_start(
+        self,
+        caller: str,
+        agent: AgentProvider,
+        worktree_id: str | None,
+        session_id: str | None = None,
+    ) -> bool:
+        """Whether work of `caller`'s is held now; unbound or failing holds. In a worker thread.
+        A worker in a worktree starts on its project's Claude account and a chat beside its caller
+        on the caller's; once it is there (`session_id`), it stays on its own."""
+        if self._held is None or self._stop_count() is None:
+            return True
+        chat = session_id or caller
+        if worktree_id is not None and session_id is None:
+            tree = self._worktrees.view(worktree_id)
+            held = partial(self._held, None if tree is None else tree.workspace_id, None)
+        elif worktree_id is not None or self._plan_counts(caller, agent, chat):
+            held = partial(self._held, reading=partial(self._plan_of, chat))
+        else:
+            held = partial(self._held, plan=False)
+        try:
+            return bool(held())
+        except Exception as exc:
+            log.warning("worker chats held: %s", type(exc).__name__)
+            return True
 
     async def _read[**P, R](self, read: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
         """`read` in a worker thread, a store failure `unavailable`."""
@@ -1029,20 +1067,29 @@ class WorkerChats:
         await self._end_quietly(session_id, "failed")
 
     async def _held_off(self, session_id: str) -> None:
-        """A send held by a Stop all or a stop: the row ends as the owner's stop."""
+        """A send held by a Stop all or a stop: the row ends as the owner's stop. The worker's
+        work stops here, since the Stop all under way finds only open rows."""
         self._ending.setdefault(session_id, "owner")
+        await self._halt(session_id)
         await self._end_quietly(session_id, "owner")
 
+    def _idle_session(self, session_id: str) -> WorkerSession | None:
+        """The worker's actor when one is held; `chat_busy` while a turn runs or another
+        message is on its way."""
+        session = self._manager.get(session_id)
+        if session_id in self._sending or (session is not None and session.busy):
+            raise WorkerError("chat_busy")
+        return session
+
     def _works(self, row: WorkerChatRow, held: WorkerSession) -> bool:
-        """One in a worktree works for as long as its chat is open. One that was handed its work
-        does until that work has ended, and again while something runs in it."""
-        return (
-            row.worktree_id is not None
-            or held.busy
-            or held.waiting
-            or held.background
-            or not self._spare(row.session_id)
-        )
+        """One in a worktree works while it has a process, or a message on its way that may start
+        one. One that was handed its work does until that work has ended, and again while
+        something runs in it."""
+        if row.session_id in self._sending:
+            return True
+        if row.worktree_id is not None:
+            return held.live
+        return held.busy or held.waiting or held.agents > 0 or not self._spare(row.session_id)
 
     async def _others(self, but: str = "") -> list[tuple[str, bool, bool]]:
         """Each open worker with an actor held, `but` left out, oldest first: its id, whether it
@@ -1134,25 +1181,25 @@ class WorkerChats:
 
     async def _recheck_start(
         self,
+        caller: str,
         agent: AgentProvider,
         choice: str,
         admitted: int | None,
-        *,
-        beside: str | None = None,
+        worktree_id: str | None = None,
     ) -> None:
-        if await self._start_settings(None if beside is None else agent) != (agent, choice):
+        if await self._start_settings(None if worktree_id else agent) != (agent, choice):
             raise WorkerError("worker_mode_changed")
-        if await self._read(self._holds_start, beside, agent) or (
+        if await self._read(self._holds_start, caller, agent, worktree_id) or (
             agent == "codex" and self._stop_count() != admitted
         ):
             raise WorkerError("workers_held")
 
-    async def _send_settings(self, plan: bool) -> EffectiveSettings:
+    async def _send_settings(self, held: Callable[[], bool]) -> EffectiveSettings:
         # Follow-ups keep the bound agent, even when the default has since changed.
         settings = await self._read_settings()
         if settings is None or str(settings.effective["chat.worker_mode"]) not in _CHOICES:
             raise WorkerError("workers_off")
-        if await asyncio.to_thread(self._holds, plan):
+        if await self._read(held):
             raise WorkerError("workers_held")
         return settings
 
@@ -1194,17 +1241,6 @@ class WorkerChats:
             log.warning("worker chats held: %s", type(exc).__name__)
             return None
 
-    def _holds(self, plan: bool = True) -> bool:
-        """Whether starts are held now, without the plan pause unless `plan`; unbound or failing
-        holds. In a worker thread."""
-        if self._held is None or self._stop_count() is None:
-            return True
-        try:
-            return bool(self._held() if plan else self._held(plan=False))
-        except Exception as exc:
-            log.warning("worker chats held: %s", type(exc).__name__)
-            return True
-
     def _still_admitted(self, admitted: int | None, session_id: str) -> bool:
         """On the loop, right before a send: no Stop all ran since `admitted` and no stop of
         this process ended the worker."""
@@ -1214,12 +1250,27 @@ class WorkerChats:
             and session_id not in self._ending
         )
 
-    async def _send(self, session: WorkerSession, text: str) -> bool | None:
+    async def _send(self, session_id: str, session: WorkerSession, text: str) -> bool | None:
+        self._sending.add(session_id)
         try:
             return await session.send(text)
         except Exception as exc:
             log.warning("worker chat message not sent: %s", type(exc).__name__)
             return False
+        finally:
+            self._sending.discard(session_id)
+
+    async def _halt(self, session_id: str, *, tell: bool = False) -> None:
+        """The owner's stop of the worker's work: interrupt its turn, then close its process
+        when an agent or a background command still runs, which would go on and wake the chat.
+        With `tell`, the hand-over it serves hears of the stop in between. Never raises; the chat
+        reopens from its transcript."""
+        await self._interrupt(session_id)
+        if tell:
+            self._stopped(session_id)
+        session = self._manager.get(session_id)
+        if session is not None and session.background:
+            await self._close(session_id)
 
     async def _interrupt(self, session_id: str) -> None:
         """Interrupt the worker's actor whenever one is held; logs instead of raising."""

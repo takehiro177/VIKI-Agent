@@ -1,8 +1,7 @@
 /**
  * The steps that turn a reply's text blocks into one spoken turn: parse every block, wait for
- * the installed voices, pick the dominant language and a voice for it. `useReadAloudReply.start`
- * and hands-free both run them, so hands-free decides the same way whether a turn's reply is
- * speakable, without a reply component of its own; both parse through `readAloudParse`.
+ * the installed voices, pick the dominant language and a voice for it. Hands-free runs them for a
+ * turn's reply, parsing through `readAloudParse`.
  *
  * `prepareReadAloud` can also prepare a Voicebox turn: Voicebox-sized chunks for the settled
  * language, plus today's system voice kept as `fallback` should Voicebox fail. `playVoicebox`
@@ -26,8 +25,6 @@ export interface PreparedSpeech {
   lang: string;
   chunks: readonly string[];
   voice: SpeechSynthesisVoice;
-  /** How many local voices were installed, for the "no voice for <language>" wording. */
-  installed: number;
 }
 
 /** A Voicebox turn: its language, Voicebox-sized chunks, and today's system voice to fall back to
@@ -43,7 +40,7 @@ export type ReadAloudPrepareOutcome =
   | { kind: "voicebox"; speech: VoiceboxSpeech }
   | { kind: "unreadable" }
   | { kind: "nothing" }
-  | { kind: "no_voice"; lang: string; installed: number };
+  | { kind: "no_voice"; lang: string };
 
 export interface TextLike {
   text: string;
@@ -77,7 +74,7 @@ export function readAloudParse(
 
 /** Parses every block (through the caller's own parser, so an already-rendered reply hits its
  * cache), waits for the installed voices, then settles on one language and voice for the whole
- * turn — the same choice `useReadAloudReply.start` makes.
+ * turn.
  * `pick` chooses what of the parsed reply is read: all of it, or hands-free's `spokenAnswer`.
  * `voicebox`, when the settled language is in `languages` (the engine's spoken set — all of
  * `VOICEBOX_LANGUAGES` by default, or the pack's narrower list), prepares a Voicebox turn instead,
@@ -104,16 +101,14 @@ export async function prepareReadAloud(
     if (chunks.length === 0) return { kind: "nothing" };
     const voice = pickVoice(lang, voices, chosen);
     const fallback =
-      voice === null
-        ? null
-        : { lang, chunks: speechChunks(reading.text, lang), voice, installed: voices.length };
+      voice === null ? null : { lang, chunks: speechChunks(reading.text, lang), voice };
     return { kind: "voicebox", speech: { lang, chunks, fallback } };
   }
   const voice = pickVoice(lang, voices, chosen);
-  if (voice === null) return { kind: "no_voice", lang, installed: voices.length };
+  if (voice === null) return { kind: "no_voice", lang };
   return {
     kind: "speak",
-    speech: { lang, chunks: speechChunks(reading.text, lang), voice, installed: voices.length },
+    speech: { lang, chunks: speechChunks(reading.text, lang), voice },
   };
 }
 

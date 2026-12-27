@@ -339,6 +339,24 @@ test("a non-stale-revision rejection does not refresh or retry", async () => {
   expect(calls).toHaveLength(1);
 });
 
+test("undoing a change whose save lost its answer saves the undone layout", async () => {
+  const { save, calls, next } = fakeSave();
+  const before = openTab(singlePane(), TAB_1) as PaneLayout;
+  const { result } = renderHook(() =>
+    usePanes(
+      baseOptions({ save, settings: settingsView({ [LAYOUT_SETTING]: serializeLayout(before) }) }),
+    ),
+  );
+  act(() => result.current.update((l) => openTab(l, TAB_2)));
+  await advance(1000);
+  next().reject(new Error("offline"));
+  await settle();
+  act(() => result.current.update(() => before));
+  await advance(1000);
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toBe(serializeLayout(before, { terminals: false }));
+});
+
 test("with no save function, a change writes to sessionStorage only, never localStorage", async () => {
   const { result } = renderHook(() => usePanes(baseOptions({ save: null })));
   act(() => {
@@ -572,6 +590,23 @@ test("(d) a reload within the debounce, marker set, sends once with the restored
   expect(second.result.current.layout).toEqual(dirtyLayout);
   await advance(1000);
   expect(calls).toEqual([serializeLayout(dirtyLayout)]);
+});
+
+test("a reload before the close of the last tab is saved keeps it closed, and saves that", async () => {
+  const saved = openTab(singlePane(), TAB_1);
+  const settings = settingsView({ [LAYOUT_SETTING]: serializeLayout(saved) });
+  const first = renderHook(() => usePanes(baseOptions({ settings })));
+  act(() => {
+    first.result.current.update((l) => closeTab(l, TAB_1));
+  });
+  const empty = first.result.current.layout;
+  first.unmount();
+
+  const { save, calls } = fakeSave();
+  const second = renderHook(() => usePanes(baseOptions({ settings, save })));
+  await advance(1000);
+  expect(second.result.current.layout).toEqual(empty);
+  expect(calls).toEqual([serializeLayout(empty)]);
 });
 
 test("(e) a window that changed and saved, then sees a churned refresh bring a newer setting, sends nothing more", async () => {

@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import os
-import tempfile
-from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
@@ -30,8 +30,19 @@ from viki_agent.vaults.workspace_mutation import WorkspaceMutationResolver
 from viki_agent.workspaces import WorkspaceError, WorkspaceService, root_key
 
 LEASE_WAIT_S = 10.0
-# The `--git-path` names whose presence means a merge, cherry-pick, revert or rebase is underway.
-_IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+
+Operation = Literal["merge", "rebase", "cherry_pick", "revert"]
+
+# The `--git-path` names whose presence means an operation is underway, each with what it means.
+# A rebase outranks the others: a stopped cherry-pick can sit inside one.
+_IN_PROGRESS: dict[str, Operation] = {
+    "MERGE_HEAD": "merge",
+    "CHERRY_PICK_HEAD": "cherry_pick",
+    "REVERT_HEAD": "revert",
+    "rebase-merge": "rebase",
+    "rebase-apply": "rebase",
+}
+_PRECEDENCE: tuple[Operation, ...] = ("rebase", "merge", "cherry_pick", "revert")
 
 
 @dataclass(frozen=True)
@@ -92,15 +103,24 @@ def _common_dir(git: CodeGit, cwd: Path) -> str | None:
         return None
 
 
-def in_progress(git: CodeGit, root: Path) -> bool:
-    """Whether a merge, cherry-pick, revert or rebase is underway in `root`. Each path is only
-    tested for existence; nothing is opened."""
+def operation(git: CodeGit, root: Path) -> Operation | None:
+    """The merge, rebase, cherry-pick or revert underway in `root`, from the files Git leaves
+    (`rev-parse --git-path`, then an existence test; nothing is opened)."""
     args = [arg for name in _IN_PROGRESS for arg in ("--git-path", name)]
     lines = git.output(root, "rev-parse", *args).splitlines()
     if len(lines) != len(_IN_PROGRESS) or not all(lines):
         raise CodeError("git_failed")
     # A worktree's answers are absolute, which the join keeps.
-    return any((root / line).exists() for line in lines)
+    live = {
+        kind
+        for kind, line in zip(_IN_PROGRESS.values(), lines, strict=True)
+        if (root / line).exists()
+    }
+    return next((kind for kind in _PRECEDENCE if kind in live), None)
+
+
+def in_progress(git: CodeGit, root: Path) -> bool:
+    return operation(git, root) is not None
 
 
 async def busy_in(
@@ -123,22 +143,6 @@ def is_bot_copy(store: SessionStore, worktree_id: str | None) -> bool:
     """Whether the worktree is a Bot code copy, bound, released or `former` (its release
     finished, its archive maybe restored since), as the store says now."""
     return worktree_id is not None and worktree_id in store.copy_states([worktree_id])
-
-
-@contextmanager
-def hooks_off(off: bool) -> Iterator[tuple[str, ...]]:
-    """`-c core.hooksPath=<an empty private folder>` when `off`, so no repository hook runs
-    for a Bot copy's Git writes; nothing otherwise, so the user's hooks run as they set them.
-    An `OSError` making the folder is `git_unavailable`, before any Git write."""
-    if not off:
-        yield ()
-        return
-    try:
-        tmp = tempfile.TemporaryDirectory(prefix="viki-hooks-", ignore_cleanup_errors=True)
-    except OSError:
-        raise CodeError("git_unavailable") from None
-    with tmp as folder:
-        yield ("-c", f"core.hooksPath={folder}")
 
 
 def keep_settings_change(exc: BaseException) -> None:

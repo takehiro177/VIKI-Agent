@@ -1,4 +1,4 @@
-/* Up next sits between Agents and Files in this chat in the rail's attention order; 18px matches
+/* Up next sits between Agents and Files in this chat in the rail's attention order; 20px matches
    .rail-section's own rhythm (RightRail.css) even though this wrapper isn't a RailSection. */
 .rail-up-next {
   margin-top: 20px;

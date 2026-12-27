@@ -346,6 +346,7 @@ test("add form edits reuse the loaded parse; new reads parse their file", async 
   });
   expect(parse).toHaveBeenCalledTimes(firstReadCalls);
 
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Read again" }));
   await waitFor(() => expect(api.note).toHaveBeenCalledTimes(4));
   await fullText("AGENTS.md");
@@ -823,6 +824,28 @@ test("an existing_readonly vault has no editor for an AGENTS.md rules change, so
   expect(onDraft.mock.calls[0]?.[0]).toContain("### `AGENTS.md`");
 });
 
+test("an ordinary vault with no editor gets the AGENTS.md rules change through the chat", async () => {
+  const onDraft = vi.fn(() => true);
+  const starterPlan = vi.fn(async () =>
+    starterPlanFixture({
+      agents: { proposal: "# Updated AGENTS", sha256: SHA_READ },
+      items: [{ path: "AGENTS.md", action: "editor", diff: "--- a/AGENTS.md", text: null }],
+    }),
+  );
+  render(
+    <PersonaPage
+      api={editApi()}
+      vault={workspaceFixture({ ...ORDINARY, bootstrap: "none" })}
+      starterPlan={starterPlan}
+      onDraft={onDraft}
+      onBack={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByText(settingsCatalog.en["settings.starter.update_in_chat"]));
+  expect(screen.queryByText(settingsCatalog.en["settings.starter.open_agents"])).toBeNull();
+  expect(onDraft).toHaveBeenCalledWith(expect.stringContaining("### `AGENTS.md`"));
+});
+
 test("an ordinary vault keeps its own AGENTS.md editor button and leaves the rules change out of the hand-off", async () => {
   const onDraft = vi.fn().mockReturnValue(true);
   const api = editApi();
@@ -922,4 +945,34 @@ test("an AGENTS.md save changes the Starter update's refresh key and reloads the
   fireEvent.click(screen.getByRole("button", { name: "Save AGENTS.md" }));
   await screen.findByText("Saved.");
   await waitFor(() => expect(starterPlan.mock.calls.length).toBeGreaterThan(callsBeforeSave));
+});
+
+test("typed Persona values count as unsaved work until they are drafted", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const api = noteApi();
+  page(
+    api,
+    {},
+    vi.fn(() => true),
+  );
+  const address = await screen.findByLabelText("Address me as");
+  expect(hasUnsavedWork()).toBe(false);
+  fireEvent.change(address, { target: { value: "boss" } });
+  expect(hasUnsavedWork()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(api.note).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Draft the change in a new chat" }));
+  expect(hasUnsavedWork()).toBe(false);
+  fireEvent.change(address, { target: { value: "chief" } });
+  expect(hasUnsavedWork()).toBe(true);
+});
+
+test("an add form with its first values is not unsaved work", async () => {
+  page(noteApi("# AGENTS\nNo section.\n"));
+  await fullText("AGENTS.md");
+  fireEvent.click(screen.getByRole("button", { name: "Add a Persona section…" }));
+  expect(hasUnsavedWork()).toBe(false);
+  fireEvent.change(screen.getByLabelText("Address me as"), { target: { value: "boss" } });
+  expect(hasUnsavedWork()).toBe(true);
 });

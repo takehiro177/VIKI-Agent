@@ -96,6 +96,22 @@ def test_real_worker_avatar_mode_accepts_the_mpf_primary_frame(tmp_path: Path) -
     assert len(answer["variants"]) == 5
 
 
+@pytest.mark.parametrize(("mode", "value"), [("L", 0x80), ("I;16", 0x8000)])
+def test_a_grey_picture_keeps_its_grey_as_an_avatar(tmp_path: Path, mode: str, value: int) -> None:
+    from PIL import Image
+
+    with Image.new(mode, (64, 64), value) as image:
+        image.save(tmp_path / "source", format="PNG")
+    worker = Path(assets.__file__).with_name("media_worker.py")
+    result = winproc.run(
+        [sys.executable, "-I", "-B", str(worker), "source", "--avatar", "0", "0", "64", "0"],
+        cwd=tmp_path,
+    )
+    assert json.loads(result.stdout)["ok"] is True
+    with Image.open(tmp_path / "32.png") as made:
+        assert made.getpixel((9, 9)) == (0x80, 0x80, 0x80, 0xFF)
+
+
 def test_real_worker_exits_4_with_invalid_crop_for_a_crop_past_the_grid(tmp_path: Path) -> None:
     from PIL import Image
 

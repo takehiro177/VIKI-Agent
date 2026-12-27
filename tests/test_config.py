@@ -428,6 +428,9 @@ def test_billing_preflight_is_clear_for_plain_settings(tmp_path: Path) -> None:
         "DISABLE_TELEMETRY": "1",
         "ANTHROPIC_MODEL": "opus",
         "ANTHROPIC_DEFAULT_OPUS_MODEL": "x",
+        "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1",
+        "CLAUDE_CODE_USE_NATIVE_FILE_SEARCH": "1",
+        "CLAUDE_CODE_USE_COWORK_PLUGINS": "1",
     }
     (cfg.claude_home / "settings.json").write_text(
         json.dumps({"permissions": {"defaultMode": "auto"}, "env": plain}), encoding="utf-8"

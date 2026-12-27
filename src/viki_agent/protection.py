@@ -190,7 +190,7 @@ def _keychain_source(data_dir: Path, platform: str) -> Callable[[], bytes]:
 
 def _match_key_record(record: Path, key: bytes) -> None:
     """Record the key's id before its first use, or require the id already recorded."""
-    key_id = _key_id(key).hex()
+    key_id = _key_id(key).hex().encode("ascii")
     try:
         file = osfs.open_new_private(record)
     except FileExistsError:  # recorded by an earlier launch, or by another writer first
@@ -209,14 +209,17 @@ def _match_key_record(record: Path, key: bytes) -> None:
                 recorded = os.read(fd, len(key_id) + 1)  # a longer record then differs
             finally:
                 os.close(fd)
-        if recorded != key_id.encode("ascii"):
+        if recorded == key_id:
+            osfs.fsync_dir(record.parent)
+            return
+        if recorded:
             raise ProtectionError() from None
-        osfs.fsync_dir(record.parent)
-        return
-    # A crash between the create and the write leaves an empty record, which is safe to delete.
+        # A launch killed between the create and the write left it empty and handed out no key.
+        record.unlink()
+        file = osfs.open_new_private(record)
     try:
         with file:
-            file.write(key_id.encode("ascii"))
+            file.write(key_id)
             file.flush()
             os.fsync(file.fileno())
         osfs.fsync_dir(record.parent)

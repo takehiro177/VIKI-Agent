@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import tracemalloc
 
+import pytest
+
 from viki_agent.code.terminal_ring import OutputRing
 from viki_agent.code.terminal_scan import Modes, OutputScanner, fixup
 
@@ -12,7 +14,6 @@ def test_new_ring_starts_empty_at_offset_zero() -> None:
     ring = OutputRing()
     assert ring.start_offset == 0
     assert ring.end_offset == 0
-    assert ring.modes == Modes()
     assert ring.replay() == fixup(Modes())
     assert ring.replay_end == 0
 
@@ -26,11 +27,11 @@ def test_overrun_keeps_the_newest_bytes_and_moves_start_offset() -> None:
     assert ring.read_from(0, 20) == (3, b"3456789ABC")
 
 
-def test_modes_is_whatever_the_latest_append_passed() -> None:
+def test_the_replay_ends_in_the_modes_the_latest_append_passed() -> None:
     ring = OutputRing()
     ring.append(b"a", Modes(mode_1=True))
     ring.append(b"b", Modes())
-    assert ring.modes == Modes()
+    assert ring.replay() == b"ab" + fixup(Modes())
 
 
 def test_read_from_jumps_a_dropped_offset() -> None:
@@ -77,6 +78,36 @@ def test_replay_alt_on_with_its_entry_dropped() -> None:
     ring.append(b"Z" * 7 + b"ab\ncdefg", alt_modes)  # 15 bytes; trims the first 5
     assert ring.start_offset == 5
     assert ring.replay() == fixup(alt_modes)
+
+
+def _fed(ring: OutputRing, scanner: OutputScanner, *chunks: bytes) -> None:
+    for chunk in chunks:
+        scan = scanner.feed(chunk, ring.end_offset)
+        ring.append(chunk, scanner.modes(), scan.boundary)
+
+
+_FRAMES = [b"\x1b[5;1HEDITOR LINE\r\n"] * 30
+
+
+@pytest.mark.parametrize(
+    "frames", [_FRAMES, [b"\x1b[5;1HEDITOR LINE"] * 30], ids=["lines", "no-newline"]
+)
+@pytest.mark.parametrize("leave", [b"\x1b[?1049l", b"\x1bc"], ids=["leave", "reset"])
+@pytest.mark.parametrize("after", [b"", b"\x1b[?1049hPAGER\x1b[?1049l"], ids=["one", "then-pager"])
+def test_a_full_screen_program_that_ended_leaves_nothing_in_the_replay(
+    frames: list[bytes], leave: bytes, after: bytes
+) -> None:
+    ring, scanner = OutputRing(capacity=200), OutputScanner()
+    _fed(ring, scanner, b"$ vim\r\n\x1b[?1049h", *frames)
+    _fed(ring, scanner, leave + b"$ done" + after)
+    assert ring.replay() == b"$ done" + after + fixup(Modes())
+
+
+def test_a_replay_whose_first_line_break_is_inside_a_full_screen_program_starts_after_it() -> None:
+    ring, scanner = OutputRing(capacity=40), OutputScanner()
+    _fed(ring, scanner, b"x" * 40)
+    _fed(ring, scanner, b"yy\x1b[?1049hEDIT\nOR\x1b[?1049l$ done")
+    assert ring.replay() == b"$ done" + fixup(Modes())
 
 
 def test_replay_stops_at_the_boundary_and_the_live_stream_resumes_there() -> None:
@@ -128,6 +159,15 @@ def test_replay_end_is_none_while_a_sequence_from_before_the_ring_start_is_open(
     assert ring.replay_end is None  # no kept byte is a place to resume from
     assert ring.replay() == fixup(scanner.modes())
     assert feed(b"\x07$ ") == ring.replay_end == ring.end_offset
+
+
+def test_a_character_cut_between_two_reads_is_whole_in_the_live_stream() -> None:
+    ring, scanner = OutputRing(), OutputScanner()
+    text = "日本".encode()
+    _fed(ring, scanner, text[:4])
+    assert (ring.replay(), ring.replay_end) == (text[:3] + fixup(Modes()), 3)
+    _fed(ring, scanner, text[4:])
+    assert ring.read_from(3, 100) == (3, text[3:])
 
 
 def test_64_mib_in_32_kib_chunks_peaks_under_3_mib() -> None:

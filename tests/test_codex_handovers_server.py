@@ -229,6 +229,7 @@ def test_the_folders_account_counts_since_codex_has_none(stage: Stage) -> None:
     stage.picks[f"workspace:{stage.vault_id}"] = WORK
     with stage.launch("auto") as app, codex_chat(app, "auto_review") as chat:
         chat.write(START, READ)
+        app.allow_start()  # that account has not reported its plan yet
         assert json.loads(chat.reply())["handovers"][0]["state"] == "finished"
         [(_, _, _, env)] = stage.children
         assert env.get("CLAUDE_CONFIG_DIR") == str(stage.work)

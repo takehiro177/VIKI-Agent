@@ -543,7 +543,137 @@ test("a poll that drops an applying card waits for its result before reporting f
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-test("a network failure uses plain words until the next action on that same card", async () => {
+/** The card over a server whose list the test sets, polled once by `poll`. */
+async function polled(first: AgentChange[], decide: AgentChangesApi["decide"] = vi.fn()) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const page = { seq: 1, changes: first, notices: [] as AgentNotice[] };
+  const onChanged = vi.fn();
+  render(
+    <AgentChanges
+      api={{ list: vi.fn(async () => ({ ...page })), decide }}
+      titleOf={() => "Garden plan"}
+      onChanged={onChanged}
+    />,
+  );
+  const poll = async (next: Partial<typeof page> = {}) => {
+    Object.assign(page, next);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+  };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  return { page, poll, onChanged };
+}
+
+test("a change under way shows as working, with nothing to press, until it is applied", async () => {
+  const { poll, onChanged } = await polled([{ ...WORKTREE, state: "applying" }]);
+  expect(screen.getByText("Working…")).toBeTruthy();
+  for (const name of ["Apply", "Reject"])
+    expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+  expect(screen.queryByText(/waits for your Apply/)).toBeNull();
+  await poll({ seq: 2, changes: [] });
+  expect(screen.queryByText("Working…")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(onChanged).toHaveBeenCalledTimes(1);
+});
+
+test("a failed change says why, also after a reload, until it is dismissed on the server", async () => {
+  const decide = vi.fn().mockResolvedValue({ state: "dismissed" });
+  await polled(
+    [{ ...WORKTREE, state: "failed", error: "The merge stopped with 2 conflicts." }],
+    decide,
+  );
+  expect(screen.getByText("Finish worktree fix-login")).toBeTruthy();
+  expect(screen.getByText("The change did not apply.")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe("The merge stopped with 2 conflicts.");
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  });
+  expect(decide).toHaveBeenCalledWith("c7", "dismiss");
+  expect(screen.queryByText("Finish worktree fix-login")).toBeNull();
+});
+
+test("a refusal shows once, whether the answer or the list brings it first", async () => {
+  const words = "The merge stopped with 2 conflicts.";
+  const { poll } = await polled(
+    [WORKTREE],
+    vi.fn().mockRejectedValue(new AgentChangesApiError("update_conflict", words)),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  });
+  await poll({ changes: [{ ...WORKTREE, state: "failed", error: words }] });
+  expect(screen.getAllByText(words)).toHaveLength(1);
+  await poll({ changes: [] }); // dismissed in another window
+  expect(screen.queryByText(words)).toBeNull();
+});
+
+test("an Apply whose answer never comes stays working until the server says how it ended", async () => {
+  const words = "The merge stopped with 2 conflicts.";
+  let drop: (error: unknown) => void = () => undefined;
+  const decide = vi.fn(() => new Promise<never>((_resolve, reject) => (drop = reject)));
+  const { page, poll } = await polled([WORKTREE], decide);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  });
+  page.changes = [{ ...WORKTREE, state: "applying" }];
+  await act(async () => {
+    drop(new DOMException("", "AbortError"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await poll();
+  expect(screen.getByText("Working…")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("The change did not apply.")).toBeNull();
+  await poll({ changes: [{ ...WORKTREE, state: "failed", error: words }] });
+  expect(screen.getByRole("alert").textContent).toBe(words);
+  expect(decide).toHaveBeenCalledTimes(1);
+});
+
+const UNKNOWN =
+  "VIKI Agent didn't say how this ended. Check whether it was done before you ask for it again.";
+
+test.each([
+  ["an applied one just leaves", true, 2, null],
+  ["a restarted server, which counts from 0, leaves it unknown", true, 0, UNKNOWN],
+  ["one never seen at work leaves it unknown", false, 2, UNKNOWN],
+])("no answer and the change gone from the list: %s", async (_name, seen, seq, words) => {
+  let drop: (error: unknown) => void = () => undefined;
+  const decide = vi.fn(() => new Promise<never>((_resolve, reject) => (drop = reject)));
+  const { page, poll } = await polled([WORKTREE], decide);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  });
+  if (seen) await poll({ changes: [{ ...WORKTREE, state: "applying" }] });
+  Object.assign(page, { seq, changes: [] });
+  await act(async () => {
+    drop(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole("alert")?.textContent ?? null).toBe(words);
+  expect(screen.queryByText("The change did not apply.")).toBeNull();
+  expect(screen.queryByText("Working…")).toBeNull();
+});
+
+test("the focus moves to the result when a working card fails", async () => {
+  const { poll } = await polled(
+    [WORKTREE],
+    vi.fn(() => new Promise<never>(() => undefined)),
+  );
+  const apply = screen.getByRole("button", { name: "Apply" });
+  apply.focus();
+  await act(async () => {
+    fireEvent.click(apply);
+  });
+  await poll({ changes: [{ ...WORKTREE, state: "failed", error: "It has uncommitted changes." }] });
+  const card = screen.getByRole("alert").closest(".agent-changes-card");
+  expect(document.activeElement).toBe(card);
+});
+
+test("a change the server still holds after a lost answer can be decided again", async () => {
   const list = vi.fn().mockResolvedValue({ seq: 1, changes: [WORKTREE, SETTING], notices: [] });
   const decide = vi
     .fn()
@@ -555,14 +685,32 @@ test("a network failure uses plain words until the next action on that same card
   const [, reject] = screen.getAllByRole("button", { name: "Reject" });
   if (!apply || !reject) throw new Error("Missing controls");
   fireEvent.click(apply);
-  await settled();
-  expect(screen.getByRole("alert").textContent).toBe("Couldn't finish this. Try again.");
+  const words = "VIKI Agent didn't answer. The change has not started and still waits for you.";
+  expect((await screen.findByRole("alert")).textContent).toBe(words);
   fireEvent.click(reject);
   await settled();
-  expect(screen.getByRole("alert").textContent).toBe("Couldn't finish this. Try again.");
+  expect(screen.getByRole("alert").textContent).toBe(words);
   fireEvent.click(screen.getByRole("button", { name: "Reject" }));
   await settled();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test.each([
+  ["and the change is gone: nothing is left to try", [], false],
+  ["and the change still waits: it says so and can be rejected again", [WORKTREE], true],
+])("a reject with no answer, %s", async (_name, listed, left) => {
+  const { page, poll } = await polled(
+    [WORKTREE],
+    vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+  );
+  Object.assign(page, { changes: listed });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await poll({ changes: listed });
+  expect(screen.queryByRole("alert") !== null).toBe(left);
+  expect(screen.queryByRole("button", { name: "Reject" }) !== null).toBe(left);
 });
 
 test("a not_found from list stops further polling", async () => {
@@ -703,7 +851,7 @@ test.each([
   [
     "remove",
     "Remove outside worktree fix-login",
-    "Removes it if it is clean; otherwise archives it for 30 days and keeps its branch.",
+    "Removes it and its local branch if its work is proven merged; keeps it while its pull request is open; otherwise archives it for 30 days and keeps its branch. If its folder is gone, Git only forgets it.",
   ],
   [
     "abort",
@@ -1053,6 +1201,28 @@ test("a failed notice request shows the alert and keeps the card", async () => {
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
 });
 
+test.each(["failed change", "added routine"])(
+  "a dismiss with no answer leaves nothing once the %s is gone from the list",
+  async (kind) => {
+    const { page, poll } = await polled(
+      [],
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await poll(
+      kind === "added routine"
+        ? { notices: [NOTICE] }
+        : { changes: [{ ...WORKTREE, state: "failed", error: "It stopped." }] },
+    );
+    Object.assign(page, { changes: [], notices: [] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  },
+);
+
 test("without the routines client a notice has no Remove", async () => {
   noticeCard("enabled", false);
   await settled();
@@ -1093,7 +1263,7 @@ test.each([
   [
     "bot_delete",
     "asks to delete Bot “Sweep”.",
-    "Pauses its routines and deletes what it learned. Its chats, memory files and profile stay. This can't be undone.",
+    "Pauses its routines and deletes the lessons and facts that wait for you. Its chats, memory files, approved records and profile stay. This can't be undone.",
   ],
   [
     "profile_create",
@@ -1103,7 +1273,7 @@ test.each([
   [
     "profile_edit",
     "asks to change profile “Sweep”.",
-    "Routines use this on their next run; a Bot's main chat uses it after New chat.",
+    "Routines use this on their next run; a Bot's main chat uses it after New conversation.",
   ],
 ] as const)("a %s card says what Apply does", async (action, sentence, note) => {
   shown(manage(action));
@@ -1269,4 +1439,118 @@ test("a moved seq and an Apply both tell the caller that routines changed", asyn
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await settled();
   expect(onRoutinesChanged).toHaveBeenCalledTimes(2);
+});
+
+test("a routine's start and end dates show on its Apply card and on its notice", async () => {
+  const dates = { start_date: "2027-01-04", end_date: "2027-03-31" };
+  const schedule = { ...NOTICE.summary.schedule, ...dates };
+  const notice = { ...NOTICE, summary: { ...NOTICE.summary, schedule } };
+  const change: AgentChange = {
+    ...ROUTINE,
+    summary: { routine_id: "r1", name: "Morning brief", revision: 3, schedule },
+  };
+  render(
+    <AgentChanges
+      api={fakeApi(vi.fn().mockResolvedValue({ seq: 1, changes: [change], notices: [notice] }))}
+      titleOf={() => "Garden plan"}
+      onChanged={vi.fn()}
+    />,
+  );
+  await settled();
+  expect(screen.getAllByText("Starts 2027-01-04")).toHaveLength(2);
+  expect(screen.getAllByText("Ends 2027-03-31")).toHaveLength(2);
+});
+
+test("a rejected card does not come back from a read that started before the click", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const page = { seq: 1, changes: [WORKTREE], notices: [] };
+  let release: (value: typeof page) => void = () => undefined;
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce(page)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValue({ ...page, changes: [] });
+  render(
+    <AgentChanges
+      api={fakeApi(list, vi.fn().mockResolvedValue({ state: "rejected" }))}
+      titleOf={() => "Garden plan"}
+      onChanged={vi.fn()}
+      pollMs={2000}
+    />,
+  );
+  await settled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+  release(page);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+});
+
+test("the keyboard focus moves to the next card after a decision, then to the status line", async () => {
+  let changes: AgentChange[] = [WORKTREE, { ...WORKTREE, change_id: "c8" }];
+  const decide = vi.fn(async (id: string) => {
+    changes = changes.filter((change) => change.change_id !== id);
+    return { state: "rejected" };
+  }) as unknown as AgentChangesApi["decide"];
+  render(
+    <AgentChanges
+      api={fakeApi(
+        vi.fn(async () => ({ seq: 1, changes, notices: [] })),
+        decide,
+      )}
+      titleOf={() => "Garden plan"}
+      onChanged={vi.fn()}
+    />,
+  );
+  await settled();
+  const reject = async () => {
+    const button = screen.getAllByRole("button", { name: "Reject" })[0] as HTMLElement;
+    button.focus();
+    fireEvent.click(button);
+    await settled();
+    await settled();
+    expect(button.isConnected).toBe(false);
+  };
+  await reject();
+  const next = screen.getByRole("button", { name: "Reject" }).closest(".agent-changes-card");
+  expect(document.activeElement).toBe(next);
+  await reject();
+  expect(document.activeElement).toBe(screen.getByRole("status"));
+});
+
+test("the Paused note goes once the routine is on again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const { routinesApi } = noticeCard("enabled", true);
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText(/^Paused\./)).toBeTruthy();
+  routinesApi.get.mockResolvedValue({ state: "paused", state_revision: 8 });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(screen.getByText(/^Paused\./)).toBeTruthy();
+  // Turning it on ended the chat's stop too: the list says `stopped: false` again.
+  routinesApi.get.mockResolvedValue({ state: "enabled", state_revision: 9 });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(screen.queryByText(/^Paused\./)).toBeNull();
+  expect(screen.queryByText(STOPPED)).toBeNull();
+  expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });

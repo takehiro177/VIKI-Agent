@@ -302,6 +302,16 @@ def test_next_five_after_end_date_is_empty() -> None:
     assert next_five([plan], now) == []
 
 
+def test_next_five_starts_at_a_start_date_beyond_the_scan() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    start = now + timedelta(days=SCAN_DAYS + 100)
+    schedule = _schedule("daily", ["09:00"], zone="UTC", start=start.date().isoformat())
+    items = next_five([RevisionPlan(1, EARLY, schedule)], now)
+    assert [item["at"] for item in items] == [
+        stamp(start + timedelta(days=day, hours=9)) for day in range(5)
+    ]
+
+
 def test_next_five_previews_unsaved_schedule() -> None:
     now = datetime(2026, 9, 27, tzinfo=UTC)
     raw = {
@@ -1841,7 +1851,7 @@ async def test_an_idle_loop_reads_no_store(
     await _close(scheduler)
 
 
-async def test_a_start_beyond_the_preview_horizon_keeps_a_wake_armed(
+async def test_a_start_beyond_the_scan_wakes_at_its_first_slot(
     store: SessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = FakeClock(NINE)
@@ -1856,9 +1866,7 @@ async def test_a_start_beyond_the_preview_horizon_keeps_a_wake_armed(
         ),
     )[0]["routine_id"]
     _enable(scheduler, routine_id)
-    assert next_five(scheduler.routines.plans()[0].revisions, NINE) == []
-    horizon = await _pass(scheduler)
-    assert horizon is not None and NINE < horizon <= NINE + timedelta(days=SCAN_DAYS - 1)
+    assert await _pass(scheduler) == start
 
     passes = _count_passes(scheduler, monkeypatch)
     scheduler.start()
@@ -1875,12 +1883,9 @@ async def test_a_start_beyond_the_preview_horizon_keeps_a_wake_armed(
         await _tick(clock)
     assert reads == [] and len(passes) == 1
 
-    _move(clock, horizon)
-    await _tick(clock)
-    assert len(passes) == 2
     _move(clock, start)
     await _tick(clock)
-    assert len(passes) == 3
+    assert len(passes) == 2
     assert _occurrences(store, routine_id) == [(stamp(start), "claimed", "", 1)]
     assert len(runner.started) == 1
     await _close(scheduler)
@@ -2010,7 +2015,10 @@ async def test_upper_start_date_does_not_block_another_due_routine(
     due = _create(scheduler, ["09:00"])
     _enable(scheduler, due)
     _move(clock, NINE)
-    assert next_five(scheduler.routines.plan(future).revisions, clock.wall()) == []
+    first = datetime.fromisoformat(f"{start_date}T09:00:00+00:00")
+    assert next_five(scheduler.routines.plan(future).revisions, clock.wall())[0]["at"] == stamp(
+        first
+    )
 
     await _pass(scheduler)
     assert _occurrences(store, due) == [(stamp(NINE), "claimed", "", 1)]
@@ -2021,8 +2029,7 @@ async def test_upper_start_date_does_not_block_another_due_routine(
         connection.execute(
             "UPDATE routines SET state='paused',enabled_since=NULL WHERE routine_id=?", (due,)
         )
-    horizon = await _pass(scheduler)
-    assert horizon is not None and NINE < horizon <= NINE + timedelta(days=SCAN_DAYS - 1)
+    assert await _pass(scheduler) == first
 
 
 async def test_wake_passes_and_close_stops_the_loop(

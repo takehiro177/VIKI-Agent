@@ -23,9 +23,10 @@ function row(over: Partial<VaultRecoveryStatus> = {}): VaultRecoveryStatus {
 
 function setup(rows: VaultRecoveryStatus[] | Error, forget = vi.fn().mockResolvedValue({})) {
   const list = vi.fn(() => (rows instanceof Error ? Promise.reject(rows) : Promise.resolve(rows)));
-  const recovery: CodeRecoveryApi = { list, forget };
+  const finish = vi.fn().mockResolvedValue({});
+  const recovery: CodeRecoveryApi = { list, finish, forget };
   const view = render(<CodeRecovery recovery={recovery} workspaceId="w1" refreshKey={0} />);
-  return { list, forget, view };
+  return { list, finish, forget, view };
 }
 
 const FORGET = "Forget the record";
@@ -53,6 +54,7 @@ test.each(["success", "unknown_publication"])(
     const current = row({ workspace_id: "w2", operation_id: "current", ref: "current.txt" });
     const recovery: CodeRecoveryApi = {
       list: vi.fn().mockResolvedValue([old, oldOther, current]),
+      finish: vi.fn(),
       forget: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({}),
     };
     const view = render(<CodeRecovery recovery={recovery} workspaceId="w1" refreshKey={0} />);
@@ -78,6 +80,7 @@ test("a failed old Forget leaves the current workspace's feedback alone", async 
   const pending = deferred<unknown>();
   const recovery: CodeRecoveryApi = {
     list: vi.fn().mockResolvedValue([row(), row({ workspace_id: "w2", ref: "new.txt" })]),
+    finish: vi.fn(),
     forget: vi.fn().mockReturnValue(pending.promise),
   };
   const view = render(<CodeRecovery recovery={recovery} workspaceId="w1" refreshKey={0} />);
@@ -101,6 +104,33 @@ test("a Forget answered after unmount starts no read", async () => {
   pending.resolve({});
   await settle();
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+test("a second Finish before the list is read again sends nothing", async () => {
+  const reread = deferred<VaultRecoveryStatus[]>();
+  const finish = vi
+    .fn()
+    .mockResolvedValueOnce({})
+    .mockRejectedValue(new VaultOpsError("unknown_publication"));
+  const recovery: CodeRecoveryApi = {
+    list: vi
+      .fn()
+      .mockResolvedValueOnce([row({ resolvable: ["finish", "forget"] })])
+      .mockReturnValue(reread.promise),
+    finish,
+    forget: vi.fn(),
+  };
+  const view = render(<CodeRecovery recovery={recovery} workspaceId="w1" refreshKey={0} />);
+  await settle();
+  const button = screen.getByRole("button", { name: "Finish this save" });
+  fireEvent.click(button);
+  await settle();
+  fireEvent.click(button);
+  await settle();
+  expect(finish).toHaveBeenCalledTimes(1);
+  reread.resolve([]);
+  await settle();
+  expect(view.container.innerHTML).toBe("");
 });
 
 test("keeps only the rows of the workspace, with the reason's words", async () => {
@@ -129,7 +159,7 @@ test("a failed read says so and Retry reads again", async () => {
     .fn()
     .mockRejectedValueOnce(new VaultOpsError("overloaded"))
     .mockResolvedValue([row()]);
-  const recovery: CodeRecoveryApi = { list, forget: vi.fn() };
+  const recovery: CodeRecoveryApi = { list, finish: vi.fn(), forget: vi.fn() };
   render(<CodeRecovery recovery={recovery} workspaceId="w1" refreshKey={0} />);
   await settle();
   expect(screen.getByText("Couldn't read the recovery state.")).toBeTruthy();
@@ -138,6 +168,47 @@ test("a failed read says so and Retry reads again", async () => {
   expect(list).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("Couldn't read the recovery state.")).toBeNull();
   expect(screen.getByText("src/a.py")).toBeTruthy();
+});
+
+test("a save stopped before it reached its file names the hidden file with its text", async () => {
+  const staged = row({ state: "staged", reason: "recovery_required", resolvable: ["forget"] });
+  setup([staged]);
+  expect(
+    await screen.findByText(new RegExp(`hidden file \\.viki-stage-${staged.operation_id}\\.tmp`)),
+  ).toBeTruthy();
+});
+
+test("a save stopped between its renames can be finished here", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const absent = row({
+    state: "backed_up",
+    reason: "recovery_required",
+    resolvable: ["finish", "forget"],
+  });
+  const { finish, forget, list } = setup([absent]);
+  fireEvent.click(await screen.findByText(FORGET));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("may be missing"));
+  expect(forget).not.toHaveBeenCalled();
+  finish.mockRejectedValueOnce(new VaultOpsError("not_resolvable"));
+  fireEvent.click(screen.getByRole("button", { name: "Finish this save" }));
+  await settle();
+  expect(screen.getByRole("status").textContent).toContain("Couldn't finish this save");
+  expect(list).toHaveBeenCalledTimes(2);
+  list.mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Finish this save" }));
+  await settle();
+  expect(finish).toHaveBeenLastCalledWith("op1");
+  expect(screen.queryByText("Stopped saves")).toBeNull();
+});
+
+test("a finish whose record ended without saving the text says to check the file", async () => {
+  const { finish, list } = setup([row({ resolvable: ["finish", "forget"] })]);
+  finish.mockRejectedValueOnce(new VaultOpsError("unknown_publication"));
+  fireEvent.click(await screen.findByRole("button", { name: "Finish this save" }));
+  list.mockResolvedValue([]);
+  await settle();
+  expect(screen.queryByText("src/a.py")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("the file may not have its text");
 });
 
 test("a declined confirm calls nothing", async () => {
@@ -177,6 +248,26 @@ test("any other refusal shows the generic words, not the code", async () => {
   expect(await screen.findByText(GENERIC)).toBeTruthy();
   expect(screen.queryByText("overloaded")).toBeNull();
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["Finish this save", new TypeError("Failed to fetch")],
+  [FORGET, new VaultOpsError("unavailable")],
+])("%s with no answer says so and reads the list again", async (button, failure) => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { list, finish } = setup(
+    [row({ resolvable: ["finish", "forget"] })],
+    vi.fn().mockRejectedValue(failure),
+  );
+  finish.mockRejectedValue(failure);
+  const press = await screen.findByRole("button", { name: button });
+  list.mockResolvedValue([]);
+  fireEvent.click(press);
+  await settle();
+  expect(screen.queryByText("src/a.py")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe(
+    "The answer did not arrive. It may have finished; the list shows what is there now.",
+  );
 });
 
 test("a script in a ref stays text", async () => {

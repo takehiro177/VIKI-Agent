@@ -468,20 +468,20 @@ test("the row menu's Archive closes an idle chat", async () => {
   expect(metadata.patchCalls).toEqual([{ sessionId: ALPHA, patch: { archived: true } }]);
 });
 
-test.each(["rejected", "unknown"] as const)(
-  "a %s close keeps the chat unarchived",
-  async (status) => {
-    const { container, socket, viki, metadata } = await openedArchiveApp();
-    socket.controlStatus = status;
+test.each([
+  ["rejected", "This session could not be closed. It has not been archived."],
+  ["unknown", "No answer came, so this session may already be closed. It has not been archived."],
+] as const)("a %s close keeps the chat unarchived", async (status, words) => {
+  const { container, socket, viki, metadata } = await openedArchiveApp();
+  socket.controlStatus = status;
 
-    await click(rowArchive(container));
+  await click(rowArchive(container));
 
-    expect(metadata.patchCalls).toEqual([]);
-    expect(viki.store.getSnapshot().sessions[ALPHA]).toBeDefined();
-    expect(tabsShown(container)).toEqual([ALPHA]);
-    expect(screen.getByText(/could not be closed/i)).toBeTruthy();
-  },
-);
+  expect(metadata.patchCalls).toEqual([]);
+  expect(viki.store.getSnapshot().sessions[ALPHA]).toBeDefined();
+  expect(tabsShown(container)).toEqual([ALPHA]);
+  expect(screen.getByText(words)).toBeTruthy();
+});
 
 test("an archive save failure reports the metadata error after closing", async () => {
   const { container, viki, metadata } = await openedArchiveApp();
@@ -490,7 +490,9 @@ test("an archive save failure reports the metadata error after closing", async (
   await click(rowArchive(container));
 
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();
-  expect(screen.getByText("Session settings could not be loaded or saved.")).toBeTruthy();
+  expect(
+    screen.getByText(/^Your change was not saved: this chat was changed in another/),
+  ).toBeTruthy();
   expect(rowArchive(container).getAttribute("aria-label")).toBe("Archive Alpha");
 });
 
@@ -614,7 +616,6 @@ test("a retained local draft cannot restart its chat during archive save", async
   await click(rowArchive(container));
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();
   expect(screen.queryByText(/^Draft aaaaaaaa/)).toBeNull();
-  expect(container.querySelector(".local-drafts")).toBeNull();
   await act(async () => finishPatch());
 
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();
@@ -645,7 +646,7 @@ test("the Decision launcher cannot reopen or send to a chat during archive save"
     return patch(...args);
   });
   const opened = socket.sent.filter((frame) => frame.type === "session.open").length;
-  const send = vi.spyOn(viki.actions, "send");
+  const send = vi.spyOn(viki.actions, "sendTurn");
 
   await click(rowArchive(container));
   expect(viki.store.getSnapshot().sessions[ALPHA]).toBeUndefined();

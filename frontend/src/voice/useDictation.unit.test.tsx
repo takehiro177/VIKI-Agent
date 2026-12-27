@@ -122,7 +122,7 @@ function setup({ status = READY }: { status?: VoiceStatus } = {}) {
   const socket = () => api.socket.mock.results.at(-1)?.value as ReturnType<typeof api.socket>;
   const id = () => socket().begin.mock.calls[0]?.[0] ?? "";
   const send = (m: VoiceServerMessage) => act(() => sockets.at(-1)?.message(m));
-  const capturing = () =>
+  const capturing = (languageUnavailable = false) =>
     send({
       type: "capturing",
       capture_id: id(),
@@ -130,7 +130,7 @@ function setup({ status = READY }: { status?: VoiceStatus } = {}) {
       backend: "cpu",
       device: null,
       language: "auto",
-      language_unavailable: false,
+      language_unavailable: languageUnavailable,
       fallback: null,
     });
   const audio = (bytes: number) => act(() => captures.at(-1)?.onAudio(new ArrayBuffer(bytes)));
@@ -201,7 +201,6 @@ test.each(["ready", "failed"] as const)(
     act(() => finishNew(READY));
     await settled();
     expect(t.api.startCapture).toHaveBeenCalledTimes(1);
-    expect(t.view().toggled).toBe(true);
   },
 );
 
@@ -211,6 +210,19 @@ async function recording(t: ReturnType<typeof setup>, how: "press" | "toggle" = 
   await settled();
   t.capturing();
 }
+
+test("a capture that ran in Auto for want of the saved language says so to its view", async () => {
+  const t = setup();
+  await settled();
+  act(() => t.controls().press());
+  await settled();
+  t.capturing(true);
+  expect(t.view().languageUnavailable).toBe(true);
+  await t.send({ type: "done", capture_id: t.id() });
+  await settled();
+  act(() => t.controls().press());
+  expect(t.view()).toMatchObject({ phase: "starting", languageUnavailable: false });
+});
 
 test("press starts, capturing records", async () => {
   const t = setup();
@@ -239,7 +251,6 @@ test("a 200 ms hold switches to toggle and the next press finishes", async () =>
   await recording(t, "press");
   await t.advance(200);
   act(() => t.controls().release());
-  expect(t.view().toggled).toBe(true);
   expect(t.view().phase).toBe("recording");
   act(() => t.controls().press());
   expect(t.view().phase).toBe("finalizing");
@@ -271,7 +282,6 @@ test("a press while recording in hold mode (a lost pointerup) finishes", async (
 test("toggle starts toggled and finishes", async () => {
   const t = setup();
   await recording(t, "toggle");
-  expect(t.view().toggled).toBe(true);
   act(() => t.controls().release());
   expect(t.view().phase).toBe("recording");
   act(() => t.controls().toggle());
@@ -531,6 +541,74 @@ test("2 s without audio finishes with mic_stalled", async () => {
   expect(t.view().notice).toBe(dictationNotice("mic_stalled"));
 });
 
+test("a microphone still opening is not a silent one; the 2 s count from the moment it opens", async () => {
+  const t = setup();
+  let open: () => void = () => {};
+  t.api.startCapture.mockImplementationOnce(
+    (options) =>
+      new Promise((resolve) => {
+        open = () => resolve({ deviceId: options.deviceId, stop: vi.fn(async () => {}) });
+      }),
+  );
+  await recording(t);
+  await t.advance(5_000);
+  expect(t.view().phase).toBe("recording");
+  open();
+  await settled();
+  await t.advance(1_750);
+  expect(t.view().phase).toBe("recording");
+  await t.advance(250);
+  expect(t.view().notice).toBe(dictationNotice("mic_stalled"));
+});
+
+test("blocking the microphone after a while still says it is blocked", async () => {
+  const t = setup();
+  let block: () => void = () => {};
+  t.api.startCapture.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        block = () => reject(new DOMException("no", "NotAllowedError"));
+      }),
+  );
+  await recording(t);
+  await t.advance(5_000);
+  block();
+  await settled();
+  expect(t.view().notice).toBe(dictationNotice("mic_denied"));
+});
+
+test("a release during a cold start waits for the engine and keeps the words", async () => {
+  const t = setup();
+  await settled();
+  act(() => t.controls().press());
+  await settled();
+  await t.advance(400);
+  act(() => t.controls().release());
+  await settled();
+  await t.advance(80_000);
+  expect(t.view().phase).toBe("finalizing");
+  t.capturing();
+  await t.advance(29_000);
+  await t.send({ type: "final", capture_id: t.id(), segment: 0, text: "hello" });
+  await t.send({ type: "done", capture_id: t.id() });
+  expect(t.setText).toHaveBeenCalledWith("hello", 5, 5);
+  expect(t.view().phase).toBe("idle");
+  expect(t.view().notice).toBeNull();
+});
+
+test("an engine that never answers after a release still frees the microphone button", async () => {
+  const t = setup();
+  await settled();
+  act(() => t.controls().toggle());
+  act(() => t.controls().toggle());
+  await settled();
+  await t.advance(119_999);
+  expect(t.view().phase).toBe("finalizing");
+  await t.advance(1);
+  expect(t.view().phase).toBe("idle");
+  expect(t.view().notice).toBe(dictationNotice("connection_lost"));
+});
+
 test("a close without done is connection_lost; 1013 is busy", async () => {
   const t = setup();
   await recording(t);
@@ -622,7 +700,6 @@ test("a press while unavailable starts once the status is ready", async () => {
   act(() => t.controls().press());
   await settled();
   expect(t.view().phase).toBe("starting");
-  expect(t.view().toggled).toBe(false);
 });
 
 test("a microphone refusal cancels with mic_denied", async () => {

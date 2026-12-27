@@ -29,17 +29,22 @@ export function botCardGroups(input: {
   runs: ReadonlyMap<string, CardRunView>;
   botId: string;
   seat: SeatId | null;
+  /** The cards that wait for the owner's first Start. */
+  starts?: readonly KanbanCard[];
 }): BotCardGroup[] {
-  const { lanes, set, runs, botId, seat } = input;
+  const { lanes, set, runs, botId, seat, starts = [] } = input;
   const mine = (card: KanbanCard): boolean =>
     (seat !== null && card.owners.includes(seat)) || runs.get(card.ref)?.bot.bot_id === botId;
   const pick = (cards: readonly KanbanCard[]) => cards.filter(mine);
   const laneCards = (id: KanbanLaneId) => lanes.find((l) => l.id === id)?.cards ?? [];
-  const stopped = new Set([...set.stopped, ...set.asking].map((c) => c.ref));
-  const live = (cards: readonly KanbanCard[]) => pick(cards).filter((c) => !stopped.has(c.ref));
+  const listed = new Set([...set.stopped, ...set.asking, ...starts].map((c) => c.ref));
+  const live = (cards: readonly KanbanCard[]) => pick(cards).filter((c) => !listed.has(c.ref));
 
   const groups: BotCardGroup[] = [
-    { id: "needs", cards: [...pick(set.cards), ...pick(set.stopped), ...pick(set.asking)] },
+    {
+      id: "needs",
+      cards: [...pick(set.cards), ...pick(set.stopped), ...pick(set.asking), ...pick(starts)],
+    },
     { id: "working", cards: [...live(laneCards("working")), ...live(set.held)] },
     { id: "planned", cards: live(laneCards("todo")) },
     { id: "closed", cards: [...pick(laneCards("done")), ...pick(laneCards("cancelled"))] },

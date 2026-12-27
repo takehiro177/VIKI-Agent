@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DictationSettingsPanel, useDictationStatus, voiceOptions } from "./DictationSettingsPanel";
+import { DictationApiError } from "./dictationApi";
 import {
   type DictationApi,
   type DictationSetup,
@@ -343,6 +344,123 @@ test("a row that turns installed calls onRefresh, and a non-small model also cal
   });
   expect(onRefresh).toHaveBeenCalledTimes(1);
   expect(onChooseModel).toHaveBeenCalledWith("large-v3-turbo-q8_0");
+});
+
+test("an installed model can be repaired, which never changes the chosen model", async () => {
+  vi.useFakeTimers();
+  const onRefresh = vi.fn();
+  const onChooseModel = vi.fn();
+  const rows = (state: DictationSetupModel["state"]) => ({
+    models: [setupModel({ model: "large-v3-turbo-q8_0", state })],
+    freeBytes: null,
+  });
+  const setup = fakeSetup([], {
+    status: vi.fn(async () => rows("installed")),
+    install: vi.fn(async () => rows("installing")),
+  });
+  panel(READY, { api: { ...fakeApi(READY), setup }, onRefresh, onChooseModel });
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Repair large-v3-turbo-q8_0" }));
+  });
+  expect(setup.install).toHaveBeenCalledWith("large-v3-turbo-q8_0");
+  expect(screen.getByRole("progressbar")).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(onChooseModel).not.toHaveBeenCalled();
+});
+
+test("a repair that was running when Settings opened again changes no choice", async () => {
+  vi.useFakeTimers();
+  const onRefresh = vi.fn();
+  const onChooseModel = vi.fn();
+  const rows = (state: DictationSetupModel["state"]) => ({
+    models: [setupModel({ model: "large-v3-turbo-q8_0", state })],
+    freeBytes: null,
+  });
+  const setup = fakeSetup([], {
+    status: vi
+      .fn(async () => rows("installed"))
+      .mockResolvedValueOnce(rows("installed"))
+      .mockResolvedValueOnce(rows("installing")),
+    install: vi.fn(async () => rows("installing")),
+  });
+  const props = { api: { ...fakeApi(READY), setup }, onRefresh, onChooseModel };
+  panel(READY, props);
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Repair large-v3-turbo-q8_0" }));
+  });
+  cleanup();
+  panel(READY, props);
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(onChooseModel).not.toHaveBeenCalled();
+});
+
+test("an install refused because another window's runs shows that one", async () => {
+  const row = setupModel({ model: "small-q8_0", state: "not_installed" });
+  const statusFn = vi
+    .fn()
+    .mockResolvedValueOnce({ models: [row], freeBytes: null })
+    .mockResolvedValue({
+      models: [{ ...row, state: "installing", progress: { done: 1_000_000, total: 265_000_000 } }],
+      freeBytes: null,
+    });
+  const install = vi.fn(async () => {
+    throw new DictationApiError("dictation_busy");
+  });
+  const setup = fakeSetup([], { status: statusFn, install });
+  panel(READY, { api: { ...fakeApi(READY), setup } });
+  const button = await screen.findByRole("button", { name: /Install dictation/ });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(screen.getByText("Downloading… 1 of 265 MB")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("an install refused for another reason keeps its error", async () => {
+  const install = vi.fn(async () => {
+    throw new DictationApiError("overloaded");
+  });
+  const setup = fakeSetup([setupModel({ model: "small-q8_0", state: "not_installed" })], {
+    install,
+  });
+  panel(READY, { api: { ...fakeApi(READY), setup } });
+  const button = await screen.findByRole("button", { name: /Install dictation/ });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(screen.getByRole("alert").textContent).toContain("overloaded");
+});
+
+test("a card at rest finds an install made elsewhere", async () => {
+  vi.useFakeTimers();
+  const onRefresh = vi.fn();
+  const rows = (state: DictationSetupModel["state"]) => ({
+    models: [setupModel({ model: "small-q8_0", state })],
+    freeBytes: null,
+  });
+  const statusFn = vi
+    .fn()
+    .mockResolvedValueOnce(rows("not_installed"))
+    .mockResolvedValue(rows("installed"));
+  const api = { ...fakeApi(READY), setup: fakeSetup([], { status: statusFn }) };
+  panel(READY, { api, onRefresh });
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: /Install dictation/ })).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(screen.queryByRole("button", { name: /Install dictation/ })).toBeNull();
+  expect(onRefresh).toHaveBeenCalledTimes(1);
 });
 
 test("a small-q8_0 row that turns installed calls onRefresh only", async () => {

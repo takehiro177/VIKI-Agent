@@ -330,11 +330,13 @@ test(
 test(
   "a stopped card whose run its owner stopped gets no retry and no Ops delivery, and stays in Needs you",
   async () => {
-    const { line } = mount({
+    const mounted = mount({
       bots: [stoppedEngineer({ stopped: true }), checker(), opsBot],
       todoStatus: "working",
       tags: PLAIN,
     });
+    openThreads(mounted);
+    const { line } = mounted;
     await openKanban();
     expect(
       await screen.findByRole("button", { name: /Resume/ }, { timeout: HANG_GUARD_MS }),
@@ -343,7 +345,12 @@ test(
 
     expect(line.start).not.toHaveBeenCalled();
     expect(line.ops).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
+
+    // The user's own Resume tells a card with no project to work in the vault, as a retry does.
+    await click(screen.getByRole("button", { name: /Resume/ }));
+    await until(() =>
+      expect(sentText(mounted.durable)).toEqual([resumePlainThreadMessage(TODO_REF, true)]),
+    );
   },
   TEST_HANG_GUARD_MS,
 );

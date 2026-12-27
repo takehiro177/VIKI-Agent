@@ -58,6 +58,15 @@ test("writes the pick under the Bot's own id, and Default removes it", async () 
   expect(choose.mock.calls.every(([target]) => target !== `bot:${PROFILE}`)).toBe(true);
 });
 
+test("no extra account runs: only the Bot whose pick is gone keeps its select", () => {
+  const { value } = picking();
+  const gone = { ...value, accounts: [], picks: { [`bot:${BOT}`]: WORK } };
+  const { container, rerender } = render(<BotClaudeAccount bot={row} picking={gone} />);
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe(WORK);
+  rerender(<BotClaudeAccount bot={row} picking={{ ...gone, picks: { "bot:x": WORK } }} />);
+  expect(container.textContent).toBe("");
+});
+
 test("no Bot for this profile and workspace: nothing to pick for", () => {
   const { value } = picking();
   const { container } = render(<BotClaudeAccount bot={undefined} picking={value} />);

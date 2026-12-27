@@ -99,6 +99,8 @@ export interface ShellProps {
    * docked (a drawer shows its tabs whatever the docked rail's collapse), so it tracks what is
    * on screen. */
   onRightCollapsedChange?: (collapsed: boolean) => void;
+  /** The same for the left rail. */
+  onLeftCollapsedChange?: (collapsed: boolean) => void;
   rightRailRequest?: number;
 }
 
@@ -130,6 +132,7 @@ export function Shell({
   railWidths,
   onRailWidthCommit,
   onRightCollapsedChange,
+  onLeftCollapsedChange,
   rightRailRequest = 0,
 }: ShellProps) {
   const id = useId();
@@ -152,6 +155,11 @@ export function Shell({
     () => onRightCollapsedChange?.(rightCollapsed),
     [rightCollapsed, onRightCollapsedChange],
   );
+  const leftCollapsed = collapsed.left && layout.leftDocked;
+  useLayoutEffect(() => {
+    onLeftCollapsedChange?.(leftCollapsed);
+    return () => onLeftCollapsedChange?.(false);
+  }, [leftCollapsed, onLeftCollapsedChange]);
   const [preview, setPreview] = useState<{ left: number | null; right: number | null }>({
     left: null,
     right: null,
@@ -166,7 +174,7 @@ export function Shell({
       const drag = captured.current[side];
       if (drag?.target.hasPointerCapture(drag.id)) drag.target.releasePointerCapture(drag.id);
       setPreview((current) => ({ ...current, [side]: null }));
-      setCollapsed((current) => ({ ...current, [side]: false }));
+      // A width saved in another window leaves a rail this window collapsed closed.
       const preference =
         side === "left"
           ? clampResize(requests.left ?? 272, 220, 480)

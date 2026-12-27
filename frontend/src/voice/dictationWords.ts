@@ -1,11 +1,12 @@
 const NOTICES: Record<string, string> = {
   setup_needed: "No dictation model is installed. Install one in Settings › Chat, then try again.",
   model_mismatch:
-    "The installed dictation model doesn't match its record. Open Settings › Chat and install dictation again.",
+    "The installed dictation model is damaged. Open Settings › Chat and choose Repair for it, then try again.",
+  // The app installs models only; the GPU files come with a source checkout's own setup.
   backend_missing:
-    "The dictation engine for this computer isn't installed. Open Settings › Chat and install dictation again.",
+    "The files for the selected CPU or GPU are missing. In Settings › Chat, set Dictation runs on to CPU, then try again.",
   backend_mismatch:
-    "The installed dictation engine doesn't match its record. Open Settings › Chat and install dictation again.",
+    "The graphics card files for dictation are damaged. In Settings › Chat, set Dictation runs on to CPU, or run the dictation setup of the source checkout again.",
   engine_unavailable:
     "The dictation engine cannot start. Check the setup in Settings, then try again.",
   worker_unavailable:

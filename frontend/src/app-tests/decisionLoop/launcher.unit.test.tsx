@@ -5,7 +5,16 @@
  * settings and holds VIKI's own chat; the window reports its presence; Context & loadout gains
  * its Decision tab; and the session list marks the chats VIKI started.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
@@ -20,9 +29,11 @@ import type { LauncherView, PresenceBody } from "../../clients/decisionLoop/type
 import type { MessagingApi } from "../../clients/messaging/messagingApi";
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import type { CapturesApi } from "../../clients/vaults/capturesApi";
+import { OPEN_HOLD_MS } from "../../components/DecisionLoop/useOpenHold";
 import type { SessionRow } from "../../protocol";
 import type { DecisionsApi } from "../../state/decisionsApi";
 import type { SkillProposalsApi } from "../../state/skillProposalsApi";
+import { useReportUnsavedWork } from "../../state/unsavedWork";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
 import {
@@ -240,6 +251,37 @@ test("opening the launcher re-checks behind the loading kit, then lists every it
   });
 });
 
+test("each card counts as shown once per opening, and again only as a new episode", async () => {
+  const api = createFakeDecisionLoopApi();
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  const [first, second, third] = examples().items;
+  const last = examples().items.at(-1);
+  if (!first || !second || !third || !last) throw new Error("the example launcher lacks items");
+  const shown = (key: string) =>
+    api.requests.filter(
+      ({ method, args }) =>
+        method === "observe" && args[0] === "shown" && (args[1] as string[]).includes(key),
+    ).length;
+  for (const item of [first, second]) {
+    await click(within(card(item.what)).getByRole("button", { name: "Not now" }));
+    await settled();
+  }
+  expect(shown(last.item_key)).toBe(1);
+
+  // The same item comes back as a new episode while the panel stays open.
+  const back = api.data.launcher.items.at(-1);
+  if (back) back.episode_id = "0b1f4e5a-6c7d-4e8f-9a0b-1c2d3e4f5a6b";
+  await click(within(card(third.what)).getByRole("button", { name: "Not now" }));
+  await settled();
+  expect(shown(last.item_key)).toBe(2);
+
+  await click(dialog.getByRole("button", { name: "Close Decision" }));
+  await openPanel();
+  expect(shown(last.item_key)).toBe(3);
+});
+
 test("a late workspace listing keeps a launcher draft in the same active workspace", async () => {
   const shell = fakeShellApi({ settings: readySettings() });
   const read = shell.workspaces;
@@ -450,6 +492,33 @@ test("Open card on a Kanban item opens its note in the vault view", async () => 
   );
 });
 
+test("Open inbox moves a Vault already on screen to the inbox folder", async () => {
+  const seed = decisionLoopExamples();
+  const inbox = seed.launcher.items.find((item) => item.candidate === "inbox");
+  if (!inbox) throw new Error("the example launcher lacks the inbox item");
+  const vaultApi = vaultApiWith(vi.fn(() => new Promise<never>(() => {})));
+  vi.mocked(vaultApi.entries).mockResolvedValue({
+    entries: [
+      { ref: "00-inbox/a.md", title: "A" },
+      { ref: "kanban/find-sources.md", title: "Find three sources" },
+    ],
+    partial: false,
+    partial_reasons: [],
+    omitted: 0,
+  } as unknown as Awaited<ReturnType<VaultApi["entries"]>>);
+  mount({ decisionApi: createFakeDecisionLoopApi(), shell: vaultShell(), vaultApi });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Vault" }));
+  await settled();
+  const folder = async () => (await screen.findByLabelText(/^Folder/)) as HTMLSelectElement;
+  expect((await folder()).value).toBe("");
+  await openPanel();
+  await click(within(card(inbox.what)).getByRole("button", { name: "Open the inbox" }));
+  await settled();
+  expect(panel()).toBeNull();
+  await waitFor(async () => expect((await folder()).value).toBe("00-inbox"));
+});
+
 test("an open_chat action opens that chat in the chat view", async () => {
   const { socket } = mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
@@ -545,7 +614,7 @@ test("Open Messaging opens the Messaging view when the build has one", async () 
   expect(screen.getByRole("heading", { name: "Messaging" })).toBeTruthy();
 });
 
-test("Open Messaging changes nothing in a build without Messaging", async () => {
+test("Open Messaging in a build without Messaging keeps the panel and says so", async () => {
   mount({ decisionApi: createFakeDecisionLoopApi() });
   await settled();
   await openPanel();
@@ -553,6 +622,7 @@ test("Open Messaging changes nothing in a build without Messaging", async () => 
   if (!item) throw new Error("the example launcher lacks the bridge_stopped item");
   await click(within(card(item.what)).getByRole("button", { name: "Open Messaging" }));
   await settled();
+  expect(screen.getByRole("alert").textContent).toBe("That page isn't available here.");
   expect(screen.queryByRole("heading", { name: "Messaging" })).toBeNull();
   expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
   expect(pageHeading()).toBeNull();
@@ -779,7 +849,14 @@ test("Run checks and Stop on a commit's checks call runChecks and stopChecks; a 
 test("Triage inbox observes acted, closes the panel and opens Inbox triage in a vault shell", async () => {
   const api = createFakeDecisionLoopApi();
   const capturesApi: CapturesApi = {
-    list: async () => ({ captures: [], projects: [], partial: false, omitted: 0, run: null }),
+    list: async () => ({
+      captures: [],
+      projects: [],
+      partial: false,
+      omitted: 0,
+      omitted_projects: 0,
+      run: null,
+    }),
     run: async () => null,
     suggest: pending,
   };
@@ -1485,4 +1562,213 @@ test("Alt+V does nothing while the Ctrl+K palette is open", async () => {
   });
   expect(panel()).toBeNull();
   expect(screen.getByRole("dialog", { name: "Search sessions" })).toBe(search);
+});
+
+test("Draft a handoff writes nothing when the user cancels leaving a page with unsaved work", async () => {
+  const api = createFakeDecisionLoopApi();
+  const item = examples().items.find((found) => found.candidate === "context_handoff");
+  const draft = item?.actions.find((action) => action.type === "draft_chat");
+  if (!item || !draft?.session_id) throw new Error("the example launcher lacks the offer");
+  mount({
+    decisionApi: api,
+    sessions: [sessionRow({ session_id: draft.session_id, title: "Garden plan" })],
+  });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Agents" }));
+  const unsaved = renderHook(() => useReportUnsavedWork("profile", true));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await openPanel();
+  await click(within(card(item.what)).getByRole("button", { name: "Draft a handoff" }));
+  await settled();
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.getItem("viki.selected")).toBeNull();
+  // No draft was placed, so the item is not used and its panel stays, with nothing to report.
+  expect(panel()).toBeTruthy();
+  expect(within(panel() as HTMLElement).queryByRole("alert")).toBeNull();
+  expect(api.requests).not.toContainEqual({ method: "observe", args: ["acted", [item.item_key]] });
+  unsaved.unmount();
+  await click(sidebar().getByRole("button", { name: "Chat" }));
+  await click(document.querySelector(`[data-session-id="${draft.session_id}"]`) as Element);
+  await settled();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe("");
+});
+
+test.each([
+  ["no vault view here", false, "That page isn't available here."],
+  ["a note in another vault", true, "That is in another vault. Switch to it to open this."],
+])("an action that cannot open keeps the panel and says why: %s", async (_name, vault, why) => {
+  const api = createFakeDecisionLoopApi();
+  mount({
+    decisionApi: api,
+    ...(vault ? { shell: vaultShell(), vaultApi: vaultApiWith(vi.fn()) } : {}),
+  });
+  await settled();
+  const dialog = await openPanel();
+  const item = examples().items.find((found) => found.candidate === "card_needs_you");
+  if (!item) throw new Error("the example launcher lacks the card_needs_you item");
+  await click(within(card(item.what)).getByRole("button", { name: "Open card" }));
+  await settled();
+  expect(panel()).toBeTruthy();
+  expect(dialog.getByRole("alert").textContent).toBe(why);
+});
+
+test("a start still on its way stays off across a close, and its refusal shows on reopen", async () => {
+  const api = createFakeDecisionLoopApi();
+  let refuse: (error: unknown) => void = () => {};
+  api.startSeat = () =>
+    new Promise<never>((_resolve, reject) => {
+      refuse = reject;
+    });
+  mount({ decisionApi: api });
+  await settled();
+  const item = examples().items.find((found) => found.candidate === "seat_start");
+  if (!item) throw new Error("the example launcher lacks the seat_start item");
+  const start = (name: string) => within(card(item.what)).getByRole("button", { name });
+  const dialog = await openPanel();
+  await click(start("Start"));
+  await click(dialog.getByRole("button", { name: "Close Decision" }));
+  await openPanel();
+  expect(start("Starting…").getAttribute("aria-disabled")).toBe("true");
+
+  await click(screen.getByRole("button", { name: "Close Decision" }));
+  await act(async () => refuse(new Error("refused")));
+  const reopened = await openPanel();
+  expect(reopened.getByRole("alert").textContent).toBe("VIKI couldn't start that Bot.");
+  expect(start("Start").getAttribute("aria-disabled")).toBeNull();
+});
+
+test("a start pressed on the Decision page is held there and in the panel until it is answered", async () => {
+  const api = createFakeDecisionLoopApi();
+  const answer = Promise.withResolvers<never>();
+  const startSeat = vi.spyOn(api, "startSeat").mockImplementation(() => answer.promise);
+  mount({ decisionApi: api });
+  await settled();
+  await click(sidebar().getByRole("button", { name: "Decision" }));
+  await settled();
+  const item = examples().items.find((found) => found.candidate === "seat_start");
+  if (!item) throw new Error("the example launcher lacks the seat_start item");
+  const list = screen.getByRole("navigation", { name: "What waits" });
+  await click(within(list).getByText(item.what));
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + OPEN_HOLD_MS);
+  const page = within(document.querySelector<HTMLElement>(".dqueue-pane") as HTMLElement);
+  await click(page.getByRole("button", { name: "Start" }));
+  await click(page.getByRole("button", { name: "Starting…" }));
+  await openPanel();
+  await click(within(card(item.what)).getByRole("button", { name: "Starting…" }));
+  expect(startSeat).toHaveBeenCalledTimes(1);
+
+  await act(async () => answer.reject(new Error("refused")));
+  await settled();
+  expect(page.getByRole("button", { name: "Start" }).getAttribute("aria-disabled")).toBeNull();
+});
+
+test("a refusal on the Decision page is gone once the user has left the page", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.fail("startSeat", "unavailable");
+  mount({ decisionApi: api });
+  await settled();
+  const item = examples().items.find((found) => found.candidate === "seat_start");
+  if (!item) throw new Error("the example launcher lacks the seat_start item");
+  const open = async () => {
+    await click(sidebar().getByRole("button", { name: "Decision" }));
+    await settled();
+    const list = screen.getByRole("navigation", { name: "What waits" });
+    await click(within(list).getByText(item.what));
+    return within(document.querySelector<HTMLElement>(".dqueue-pane") as HTMLElement);
+  };
+  let page = await open();
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + OPEN_HOLD_MS);
+  await click(page.getByRole("button", { name: "Start" }));
+  await settled();
+  expect(page.getByRole("alert").textContent).toBe("VIKI couldn't start that Bot.");
+
+  await click(sidebar().getByRole("button", { name: "Chat" }));
+  await settled();
+  page = await open();
+  expect(page.queryByRole("alert")).toBeNull();
+});
+
+test.each([
+  [
+    "startMission",
+    "start_prepare",
+    "VIKI may still be starting that chat. It will appear in your session list.",
+  ],
+  [
+    "startSeat",
+    "start_seat",
+    "VIKI may still be starting that Bot. Its run will appear in Routines.",
+  ],
+  [
+    "runChecks",
+    "run_checks",
+    "VIKI may still be starting those checks. They will appear in the Checks tab, with Run in set to This folder.",
+  ],
+  [
+    "suggestInbox",
+    "suggest_inbox",
+    "VIKI may still be asking for those suggestions. They will appear when you triage your inbox.",
+  ],
+] as const)(
+  "a %s with no answer says it may still start, and reads the panel and the page again",
+  async (method, type, line) => {
+    const api = createFakeDecisionLoopApi();
+    mount({ decisionApi: api });
+    await settled();
+    await click(sidebar().getByRole("button", { name: "Decision" }));
+    // The page is first read when its settings tab opens.
+    await click(screen.getByRole("tab", { name: "How VIKI decides" }));
+    await settled();
+    const dialog = await openPanel();
+    const item = examples().items.find((found) => found.actions.some((a) => a.type === type));
+    const action = item?.actions.find((found) => found.type === type);
+    if (!item || !action) throw new Error(`the example launcher lacks a ${type} action`);
+    const reads = (name: string) => api.requests.filter((r) => r.method === name).length;
+    const before = { launcher: reads("launcher"), page: reads("page") };
+    api.fail(method, "timeout");
+    await click(within(card(item.what)).getByRole("button", { name: action.label }));
+    await settled();
+    expect(dialog.getByRole("alert").textContent).toBe(line);
+    expect(reads("launcher")).toBe(before.launcher + 1);
+    expect(reads("page")).toBe(before.page + 1);
+    api.fail(method, "unavailable", 0); // the connection dropped
+    await click(within(card(item.what)).getByRole("button", { name: action.label }));
+    await settled();
+    expect(dialog.getByRole("alert").textContent).toBe(line);
+  },
+);
+
+test("Stop with no answer does not say that the chat still runs", async () => {
+  const api = createFakeDecisionLoopApi();
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  const item = examples().items.find((found) =>
+    found.actions.some((a) => a.type === "stop_mission"),
+  );
+  if (!item) throw new Error("the example launcher lacks a running chat");
+  api.fail("stopMission", "timeout");
+  await click(within(card(item.what)).getByRole("button", { name: "Stop" }));
+  await settled();
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "No answer came. The list shows what is still running.",
+  );
+});
+
+test("Stop on a chat that has already ended is no error, and reads the panel again", async () => {
+  const api = createFakeDecisionLoopApi();
+  mount({ decisionApi: api });
+  await settled();
+  const dialog = await openPanel();
+  const item = examples().items.find((found) =>
+    found.actions.some((a) => a.type === "stop_mission"),
+  );
+  if (!item) throw new Error("the example launcher lacks a running chat");
+  const reads = () => api.requests.filter((request) => request.method === "launcher").length;
+  const before = reads();
+  api.fail("stopMission", "unknown_item");
+  await click(within(card(item.what)).getByRole("button", { name: "Stop" }));
+  await settled();
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(reads()).toBe(before + 1);
 });

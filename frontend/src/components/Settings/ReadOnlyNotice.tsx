@@ -6,7 +6,7 @@
  * http/https/mailto (hard rule 7), so a `file:` anchor to the app data folder here would be a
  * control that does nothing.
  *
- * `id` is named by every control's `aria-describedby` on the pages below, which is why the notice
+ * `READ_ONLY_NOTICE_ID` is named by every control's `aria-describedby` on the pages below, which is why the notice
  * is `role="status"` rather than `role="alert"`: it describes a state the user arrived in, and
  * an alert would be re-announced on top of each control they move to.
  *
@@ -18,15 +18,17 @@
 import type { ReactElement } from "react";
 import { t } from "../../i18n/t";
 
+/** One id, since one notice shows at a time and pages rendered beside `SettingsView` name it. */
+export const READ_ONLY_NOTICE_ID = "settings-read-only";
+
 export interface ReadOnlyNoticeProps {
-  id: string;
   /** `SettingsView.reason`; `null` when the backend refused to say which of the two it is. */
   reason: "newer_version" | "corrupt" | null;
 }
 
-export function ReadOnlyNotice({ id, reason }: ReadOnlyNoticeProps): ReactElement {
+export function ReadOnlyNotice({ reason }: ReadOnlyNoticeProps): ReactElement {
   return (
-    <div className="settings-readonly" id={id} role="status">
+    <div className="settings-readonly" id={READ_ONLY_NOTICE_ID} role="status">
       {reason !== null && (
         <p>
           {t(

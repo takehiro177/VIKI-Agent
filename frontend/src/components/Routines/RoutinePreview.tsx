@@ -3,9 +3,9 @@
  * run. Every server string (names, the first turn, zone, reasons) is a text node.
  */
 import type { ReactElement } from "react";
-import type { RoutinePreviewData } from "../../clients/automation/routinesApi";
+import type { RoutineItem, RoutinePreviewData } from "../../clients/automation/routinesApi";
 import { en, type Key } from "../../i18n";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { reasonText } from "../../state/routines";
 import { modelLabel } from "../Profiles/modelLabel";
 import "./RoutinePreview.css";
@@ -15,6 +15,8 @@ export interface RoutinePreviewProps {
   kind: "manual" | "daily" | "weekly";
   stale?: boolean;
   collapsePrompt?: boolean;
+  /** A saved routine's state. Only an enabled one is planned, and an archived one never again. */
+  routineState?: RoutineItem["state"];
   scheduleZone?: string | null;
   /** The seat a scheduled run waits for a todo card for. */
   cardSeat?: string | undefined;
@@ -78,6 +80,7 @@ export function RoutinePreview({
   kind,
   stale = false,
   collapsePrompt = false,
+  routineState,
   scheduleZone,
   cardSeat,
   changedFolder,
@@ -143,7 +146,11 @@ export function RoutinePreview({
           </>
         ) : null}
         <dt className="lbl">Time limit</dt>
-        <dd>{tf("routines.preview.deadline", { minutes: resolved.deadline_minutes })}</dd>
+        <dd>
+          {tn("routines.preview.deadline", resolved.deadline_minutes, {
+            minutes: resolved.deadline_minutes,
+          })}
+        </dd>
       </dl>
       {profile?.connection_pinned ? (
         <p className="routine-preview-note">
@@ -166,24 +173,34 @@ export function RoutinePreview({
       ) : null}
       <section className="routine-preview-block">
         <h4 className="lbl">{t("routines.preview.next")}</h4>
-        {kind === "manual" ? (
+        {routineState === "archived" ? (
+          <p>{t("routines.next_none")}</p>
+        ) : kind === "manual" ? (
           <p>{t("routines.preview.manual")}</p>
         ) : slots.length === 0 ? (
           <p>{t("routines.preview.none")}</p>
         ) : (
-          <ul className="routine-preview-slots">
-            {slots.map((slot, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: slots are a fixed, ordered list; two can share a local time
-              <li key={index}>
-                <span className="mono">
-                  {slot.local} {slot.zone}
-                </span>
-                {slot.note ? (
-                  <span> {t(`routines.preview.${slot.note === "dst_gap" ? "gap" : "fold"}`)}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <>
+            {routineState === undefined || routineState === "enabled" ? null : (
+              <p className="routine-preview-note">{t("routines.preview.if_enabled")}</p>
+            )}
+            <ul className="routine-preview-slots">
+              {slots.map((slot, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: slots are a fixed, ordered list; two can share a local time
+                <li key={index}>
+                  <span className="mono">
+                    {slot.local} {slot.zone}
+                  </span>
+                  {slot.note ? (
+                    <span>
+                      {" "}
+                      {t(`routines.preview.${slot.note === "dst_gap" ? "gap" : "fold"}`)}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </section>
       <Issues title={t("routines.preview.blockers")} codes={readiness.blockers} text={reasonText} />

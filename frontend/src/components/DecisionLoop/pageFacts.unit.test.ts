@@ -416,6 +416,26 @@ test("used trims a Skill tool-call's own name before matching the vault skill-na
   expect(page?.suggest?.used).toEqual(["connect"]);
 });
 
+test("used knows a skill asked for by name or by its file, as a Codex chat's are", () => {
+  const sessionView = view("s1", {
+    turns: [
+      liveUserTurn("u0", { user: { text: "/connect the notes", command: "", at: "" } }),
+      liveUserTurn("u1", {
+        user: {
+          text: "Check it. Use the skill at .claude/skills/weekly/SKILL.md for this task.",
+          command: "",
+          at: "",
+        },
+      }),
+      liveUserTurn("u2", { user: { text: "see /tmp/x and and/or", command: "", at: "" } }),
+    ],
+  });
+  const page = pageFacts(
+    basePage({ skill: { view: sessionView, rows: [sessionRow("s1", "Plan")], off: false } }),
+  );
+  expect(page?.suggest?.used).toEqual(["connect", "weekly"]);
+});
+
 test("used merges Skill tool calls (tools and routing blocks) and slash commands, distinct, in first-seen order", () => {
   const turns: Turn[] = [
     liveUserTurn("u0", {
@@ -586,14 +606,16 @@ test("context reports the chat in view's context share as a whole percent", () =
   expect(page?.context).toEqual({ session: LOOK_SESSION, percent: 75 });
   expect(lookPage(view(LOOK_SESSION, { contextPercent: 0 }), [])?.context?.percent).toBe(0);
   expect(lookPage(view(LOOK_SESSION, { contextPercent: 100 }), [])?.context?.percent).toBe(100);
+  // A chat over its limit is the fullest there is, so it must not read as unknown.
+  expect(lookPage(view(LOOK_SESSION, { contextPercent: 104 }), [])?.context?.percent).toBe(100);
 });
 
-test("context is null without a look input, a view or a whole percent from 0 to 100", () => {
+test("context is null without a look input, a view or a whole percent from 0 up", () => {
   const percent = (contextPercent: number | null) =>
     lookPage(view(LOOK_SESSION, { contextPercent }), [])?.context;
   expect(pageFacts(basePage())?.context).toBeNull();
   expect(lookPage(null, [])?.context).toBeNull();
-  for (const bad of [null, -1, 101, 70.5, Number.NaN]) expect(percent(bad)).toBeNull();
+  for (const bad of [null, -1, 70.5, Number.NaN]) expect(percent(bad)).toBeNull();
 });
 
 test("sources reports a live reply that fetched a web page and whether it read a vault note", () => {

@@ -1,10 +1,17 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { decisionLoopExamples } from "../../clients/decisionLoop/fake";
+import {
+  CANDIDATES,
+  type DecisionCandidate,
+  type ItemAction,
+  type ItemView,
+} from "../../clients/decisionLoop/types";
 import type { HandsFreeComposerEvent, HandsFreeState } from "../../voice/handsFree";
 import type { UseHandsFree } from "../../voice/useHandsFree";
 import { answerDecision, useDecisionChat } from "./decisionChat";
 import { LauncherChat, type LauncherChatProps } from "./LauncherChat";
+import { WATCH_ITEMS } from "./rows/ReachRows";
 
 afterEach(cleanup);
 
@@ -149,6 +156,68 @@ test("specific requests respect negation and do not treat a topic preference as 
   ]) {
     expect(answerDecision(question, launcher, {}).proposal).toBeUndefined();
   }
+});
+
+test.each([
+  ["No nudges", 0],
+  ["No more nudges", 0],
+  ["No more than 1 nudge per hour", 1],
+  ["Don't nudge me more than once an hour", 1],
+])("%s asks for %i an hour and says what the limit covers", (question, value) => {
+  const { launcher } = decisionLoopExamples();
+  const answer = answerDecision(question, launcher, {});
+  expect(answer.proposal).toMatchObject({ key: "decision.nudges_per_hour", value });
+  expect(answer.text).toContain("The most nudges and alerts in any hour");
+});
+
+test.each(["off", "paused"] as const)(
+  "a question about how often says that Proactive VIKI is %s",
+  (state) => {
+    const { launcher } = decisionLoopExamples();
+    const question = "How often do you check?";
+    expect(answerDecision(question, launcher, {}).text).not.toContain("Proactive VIKI is");
+    expect(answerDecision(question, { ...launcher, state }, {}).text).toContain(
+      `Proactive VIKI is ${state}.`,
+    );
+  },
+);
+
+test("turning off alerts answers about alerts, not watched topics", () => {
+  const { launcher } = decisionLoopExamples();
+  const answer = answerDecision("Turn off alerts", launcher, { "decision.alerts": true });
+  expect(answer.link).toBe("reach");
+  expect(answer.text).toContain("Alerts are on.");
+});
+
+/** The labels of the topics under which a question finds `item` as the one open card. */
+function foundUnder(item: ItemView): string[] {
+  const { launcher } = decisionLoopExamples();
+  return WATCH_ITEMS.map((watch) => watch.label).filter(
+    (label) =>
+      answerDecision(`Anything about ${label}?`, { ...launcher, items: [item] }, {}).itemKey ===
+      item.item_key,
+  );
+}
+
+function openItem(candidate: DecisionCandidate, actions: ItemAction[] = []): ItemView {
+  const [example] = decisionLoopExamples().launcher.items;
+  if (!example) throw new Error("the example launcher lacks items");
+  return { ...example, candidate, actions };
+}
+
+test.each(CANDIDATES)("a question about its topic finds an open %s card", (candidate) => {
+  expect(foundUnder(openItem(candidate))).toHaveLength(1);
+});
+
+test.each<[DecisionCandidate, Partial<ItemAction> & Pick<ItemAction, "type">, string]>([
+  ["act_chat_stalled", { type: "open_chat", session_id: "chat-1" }, "Chats and runs"],
+  ["act_my_step_back", { type: "draft_chat", session_id: "chat-1" }, "Chats and runs"],
+  ["act_my_card_question", { type: "open_note", ref: "kanban/plan.md" }, "Kanban"],
+  ["act_my_task_overdue", { type: "open_note", ref: "projects/garden.md" }, "Tasks due"],
+  ["act_my_checks_failed", { type: "open_code", workspace_id: "folder-1" }, "Pull requests"],
+])("a question finds an open %s card by what its button opens", (candidate, action, label) => {
+  const item = openItem(candidate, [{ label: "Open", primary: true, ...action }]);
+  expect(foundUnder(item)).toEqual([label]);
 });
 
 test("follow-ups don't borrow context from a later episode with the same item key", () => {

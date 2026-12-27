@@ -340,6 +340,43 @@ describe("changedAmong", () => {
     expect(changedAmong(dirs, letters, marks).sort()).toEqual(["Src/App.ts", "lib/Deep.ts"]);
     expect(changedAmong(dirs, letters, null)).toEqual(["lib/Deep.ts"]);
   });
+
+  it("adds what the chat changed in folders not read, in its spelling, and nothing a read folder no longer holds", () => {
+    const dirs = new Map([
+      ["", [{ name: "src", dir: true }]],
+      ["src", [{ name: "kept.ts", dir: false }]],
+    ]);
+    const marks = chatMarks(["Docs\\New.md", "src/deleted.ts", "gone/x.ts"], []);
+    expect(changedAmong(dirs, new Map(), marks)).toEqual([]);
+    const withDocs = new Map([
+      [
+        "",
+        [
+          { name: "src", dir: true },
+          { name: "Docs", dir: true },
+        ],
+      ],
+      ["src", [{ name: "kept.ts", dir: false }]],
+    ]);
+    expect(changedAmong(withDocs, new Map(), marks)).toEqual(["Docs/New.md"]);
+  });
+});
+
+describe("a folder that holds only links", () => {
+  const link = (name: string): TreeEntry => ({ name, type: "link", size: null });
+  it("is told from an empty one, and still shows that a file is gone", async () => {
+    const { api, trees } = fakeCodeApi();
+    const start = { api, workspaceId: "w1", trusted: false, readKey: 0, open: ["links", "none"] };
+    const { rerender, result } = renderHook((p) => useCodeSource(p), { initialProps: start });
+    rerender({ ...start, readKey: 1 });
+    await act(async () => trees[0]?.resolve(tree("", [dir("links"), dir("none")])));
+    await act(async () => trees[1]?.resolve(tree("links", [link("a"), link("b")])));
+    await act(async () => trees[2]?.resolve(tree("none", [])));
+    expect(result.current.dirs.get("links")).toBe("links");
+    expect(result.current.dirs.get("none")).toEqual([]);
+    const marks = chatMarks(["links/was.ts"], []);
+    expect(changedAmong(result.current.dirs, new Map(), marks)).toEqual([]);
+  });
 });
 
 describe("useCodeFind", () => {
@@ -403,6 +440,21 @@ describe("useCodeFind", () => {
     act(() => void vi.advanceTimersByTime(250));
     unmount();
     expect(searches[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("drops a failed answer and searches again on a new attempt", async () => {
+    const { api, searches } = fakeCodeApi();
+    const { rerender, result } = renderHook((p) => useCodeFind(p), {
+      initialProps: { ...find, api, query: "a", attempt: 0 },
+    });
+    act(() => void vi.advanceTimersByTime(250));
+    await act(async () => searches[0]?.reject(new CodeApiError("unavailable")));
+    expect(result.current?.error).toBe("unavailable");
+    rerender({ ...find, api, query: "a", attempt: 1 });
+    expect(result.current).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    await act(async () => searches[1]?.resolve({ hits: ["a.ts"], truncated: false }));
+    expect(result.current).toEqual({ hits: ["a.ts"], truncated: false, error: null });
   });
 
   it("searches again when the read key moves", async () => {
@@ -643,6 +695,20 @@ describe("useBotSource", () => {
     expect(sourceCalls).toHaveLength(2);
   });
 
+  it("a title that could not be read is no missing note", async () => {
+    const { vault, skills, memoryCalls } = fakeBot();
+    const memory = {
+      api: { ...vault, metadata: vi.fn().mockRejectedValue(new Error("down")) },
+      workspaceId: WORKSPACE,
+      botId: BOT,
+    };
+    const { result } = renderHook(() => useBotSource({ memory, skills, readKey: 1, skillsKey: 0 }));
+    await act(async () => memoryCalls[0]?.resolve(listing("a.md", "b.md")));
+    expect(result.current.memory.phase).toBe("ready");
+    expect(result.current.memory.rows).toHaveLength(2);
+    expect(result.current.memory.partial).toBe(false);
+  });
+
   it("says memory or skills are off when there is nothing to read them with", () => {
     const { result } = renderHook(() =>
       useBotSource({ memory: null, skills: null, readKey: 1, skillsKey: 1 }),
@@ -708,23 +774,32 @@ describe("useBotSource", () => {
 });
 
 describe("heldWorktrees", () => {
-  const worktree = (id: string, botName: string | null | undefined, state = "ready") =>
+  const worktree = (id: string, botId: string | null | undefined, state = "ready") =>
     ({
       worktree_id: id,
       state,
-      ...(botName === undefined
+      ...(botId === undefined
         ? {}
-        : { bot_copy: { kind: "session", bot_name: botName, title: null, released: false } }),
+        : {
+            bot_copy: {
+              kind: "session",
+              bot_name: "Engineer",
+              title: null,
+              released: false,
+              ...(botId === null ? {} : { bot_id: botId }),
+            },
+          }),
     }) as unknown as WorktreeJson;
 
-  it("matches by the copy's Bot name, skipping removed ones and other kinds", () => {
+  it("matches by the Bot, not by the name two vaults share, and skips removed ones", () => {
     const rows = [
-      worktree("a", "Chief"),
-      worktree("b", "Other"),
+      worktree("a", "bot-1"),
+      worktree("b", "bot-2"),
       worktree("c", undefined),
-      worktree("d", "Chief", "removed"),
+      worktree("d", "bot-1", "removed"),
       worktree("e", null),
     ];
-    expect(heldWorktrees(rows, "Chief").map((w) => w.worktree_id)).toEqual(["a"]);
+    expect(heldWorktrees(rows, "bot-1").map((w) => w.worktree_id)).toEqual(["a"]);
+    expect(heldWorktrees(rows, null)).toEqual([]);
   });
 });

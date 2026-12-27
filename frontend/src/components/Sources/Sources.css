@@ -260,7 +260,7 @@
 
 /* Scrolls instead of growing the rail without bound once several groups are open. */
 .chat-digest {
-  max-height: min(320px, 45vh);
+  max-height: min(320px, 45vh / var(--font-scale, 1));
   overflow-y: auto;
 }
 
@@ -338,6 +338,14 @@
 .digest-agent {
   flex: none;
   color: var(--t3);
+}
+
+/* Several agents' names must not squeeze out the file's own. */
+.digest-agent {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .digest-open {

@@ -13,9 +13,9 @@
  * even sees it return).
  *
  * After the body loop, the names a held body waits on (`cardWaits`) that have no card in `kanban/`
- * but one in `ARCHIVE_FOLDER` (from the same entries response) are read with one more
- * `api.metadata` call, at most `KANBAN_BATCH` refs, into `archive` (name to ref and status).
- * `reading` stays true until that call settles; a failed call keeps the previous map.
+ * but one in `ARCHIVE_FOLDER` (from the same entries response) are read with more
+ * `api.metadata` calls, `KANBAN_BATCH` refs each, into `archive` (name to ref and status).
+ * `reading` stays true until they settle; a failed call keeps the previous map.
  *
  * On a later pass, a ref whose fresh metadata item reports a transient mid-write hiccup (`state`
  * `changed`/`unknown`, or `unreadable` with `reason` `missing_note`/`target_busy`/`read_failed` —
@@ -37,11 +37,11 @@
  * A single runner (one `AbortController`, one retry timer, one failure count) lives for as long as
  * `(api, workspaceId)` stay the same; it is torn down and replaced whenever either changes. Within
  * one runner: the first pass ("first load", no lanes committed yet) reports a listing throw as
- * `error` and still commits a batch throw's partial items, same as the read this hook replaces.
+ * `error` and still commits a batch throw's partial items.
  * Once lanes exist, a later pass's listing or batch throw is a "hard failure" that leaves state
  * untouched (the lanes stay on screen) rather than erasing them; two hard failures in a row mark
- * the state `stale`, cleared by the next clean pass. A pass that neither throws nor stops its body
- * loop early, keeps no stale item in place of a fresh one, and whose lanes carry no
+ * the state `stale`, cleared by the next clean pass. A pass that neither throws nor misses a
+ * body or a new workspace's Bots, keeps no stale item in place of a fresh one, and whose lanes carry no
  * `retry`/`stopped`/`changed` card, is clean and resets the failure count; anything else schedules
  * a retry after `KANBAN_RETRY_MS * 2 ** (failures - 1)`, capped at `KANBAN_RETRY_MAX_MS`. A pass
  * that throws somewhere not already guarded (a bug in a pure helper, say) is caught at the outer
@@ -199,9 +199,11 @@ export function useKanbanRead({
     const priorReady = now.phase === "ready" && now.workspaceId === workspaceId ? now : null;
     if (!priorReady) setState({ phase: "loading" });
     let hasLanes = priorReady !== null;
+    let hasBots = false;
     let running = false;
     let queued = false;
     let failures = 0;
+    let hardFailures = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     // Runner-local bookkeeping, kept across passes but never itself exposed as React state:
     // `bodies` mirrors the published map so a held/unheld decision never has to wait on a render;
@@ -226,7 +228,8 @@ export function useKanbanRead({
     function finishPass(clean: boolean, hardFailure: boolean): void {
       running = false;
       failures = clean ? 0 : failures + 1;
-      if (hardFailure && failures >= 2) {
+      hardFailures = hardFailure ? hardFailures + 1 : 0;
+      if (hardFailures >= 2) {
         setState((now) => (now.phase === "ready" ? { ...now, stale: true } : now));
       }
       if (queued) {
@@ -246,7 +249,8 @@ export function useKanbanRead({
     async function attemptPass(): Promise<void> {
       const firstLoad = !hasLanes;
       let threw = false;
-      let stoppedEarly = false;
+      let missedBody = false;
+      let missedBots = false;
 
       // The handlers are attached here, at pass start, not deferred to a later await — so the
       // list applies the moment it resolves (not only once the body loop ends) and its rejection
@@ -260,9 +264,11 @@ export function useKanbanRead({
               setBots(list.bots);
               setProjects(new Map((list.projects ?? []).map((p) => [p.slug, p.workspace_id])));
               setBotsRead(true);
+              hasBots = true;
             },
             () => {
-              // keep the last list
+              // The last list stays. With none yet no card can start, so the read is due again.
+              missedBots = !hasBots;
             },
           )
         : null;
@@ -311,8 +317,7 @@ export function useKanbanRead({
       }
 
       // Only items that read readable this pass are remembered, so the fallback below lasts one
-      // pass: a miss that repeats shows the card as unread instead of keeping stale content, and
-      // stopping later cards' body reads at it, for as long as the miss lasts.
+      // pass: a miss that repeats shows the card as unread instead of keeping stale content.
       const freshReadable = new Map<string, VaultMetadataItem>();
       for (const [ref, item] of items) if (isReadableItem(item)) freshReadable.set(ref, item);
 
@@ -385,20 +390,21 @@ export function useKanbanRead({
       });
 
       if (note && toRead.length > 0) {
-        // One body at a time, needs-you first: a throw or an unparseable body stops the rest.
+        // One body at a time, needs-you first. A throw or an unparseable body leaves that card
+        // for the retry pass; the rest are still read.
         for (const ref of toRead) {
           if (signal.aborted) return;
           let raw: Record<string, unknown>;
           try {
             raw = await note(workspaceId, ref, signal);
           } catch {
-            stoppedEarly = true;
-            break;
+            missedBody = true;
+            continue;
           }
           const read = readCard(raw);
           if (read === null) {
-            stoppedEarly = true;
-            break;
+            missedBody = true;
+            continue;
           }
           if (signal.aborted) return;
           bodies.set(ref, read);
@@ -410,8 +416,8 @@ export function useKanbanRead({
       }
       if (signal.aborted) return;
 
-      // A card waiting on an archived card is read by its archived status: one metadata call for
-      // the waited names found only in the archive. `reading` stays true until it settles; a
+      // A card waiting on an archived card is read by its archived status: metadata calls for
+      // the waited names found only in the archive. `reading` stays true until they settle; a
       // failed call keeps the previous map.
       const kanbanNames = new Set(listing.refs.map(nameOf));
       const waitedRefs = new Map<string, string>(); // archive ref to the waited name
@@ -424,17 +430,30 @@ export function useKanbanRead({
       if (api.metadata && waitedRefs.size > 0) {
         setState((now) => (now.phase === "ready" ? { ...now, reading: true } : now));
         try {
-          const batch = await api.metadata(
-            workspaceId,
-            [...waitedRefs.keys()].slice(0, KANBAN_BATCH),
-            signal,
-          );
           const read = new Map<string, ArchivedCard>();
-          for (const entry of batch.items) {
-            const name = waitedRefs.get(entry.ref);
-            if (name === undefined) continue;
-            const status = isReadableItem(entry) ? (entry.display_metadata?.status ?? null) : null;
-            read.set(name, { ref: entry.ref, status });
+          const refs = [...waitedRefs.keys()];
+          for (let from = 0; from < refs.length; from += KANBAN_BATCH) {
+            const asked = refs.slice(from, from + KANBAN_BATCH);
+            const batch = await api.metadata(workspaceId, asked, signal);
+            if (signal.aborted) return;
+            for (const entry of batch.items) {
+              const name = waitedRefs.get(entry.ref);
+              if (name === undefined) continue;
+              if (isTransientMiss(entry)) {
+                // Held by a sync client, say: what was read before stands until the retry.
+                missedBody = true;
+                const before = archive.get(name);
+                read.set(
+                  name,
+                  before?.ref === entry.ref ? before : { ref: entry.ref, status: null },
+                );
+                continue;
+              }
+              const status = isReadableItem(entry)
+                ? (entry.display_metadata?.status ?? null)
+                : null;
+              read.set(name, { ref: entry.ref, status });
+            }
           }
           archive = read;
         } catch {
@@ -452,7 +471,10 @@ export function useKanbanRead({
 
       await botsPending;
       if (signal.aborted) return;
-      finishPass(!threw && !stoppedEarly && !keptStaleItem && !hasRetryCard(lanes), false);
+      finishPass(
+        !threw && !missedBody && !missedBots && !keptStaleItem && !hasRetryCard(lanes),
+        false,
+      );
     }
 
     async function runPass(): Promise<void> {

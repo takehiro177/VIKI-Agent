@@ -280,6 +280,15 @@ test("an add-on leaves installed voices available while it downloads", () => {
   expect(installedState("removing", true)).toBe(false);
 });
 
+test("a failed or cancelled add-on leaves the voices that work", async () => {
+  expect(installedState("install_failed", true)).toBe(true);
+  expect(installedState("install_failed", false)).toBe(false);
+  const wire = { ...GOOD_WIRE, state: "install_failed", installed: true };
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(okJson({ pack: wire }));
+  const status = await createVoicePackApi("tok", fetcher).status();
+  expect(status).toMatchObject({ state: "install_failed", installed: true });
+});
+
 test("installedState is true once a server exists to talk to, even a failed one", () => {
   const expected: Record<PackState, boolean> = {
     unchecked: false,

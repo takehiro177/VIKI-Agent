@@ -1,5 +1,5 @@
 /**
- * A nested "why" prompt for a reject or an edit-with-note: one optional one-line
+ * A nested "why" prompt for a reject: one optional one-line
  * note, submitted by its own confirm button or by Enter. It opens while the Approvals dialog (or
  * a standalone section under test) is already open, so it nests through `useModalFocus`'s own
  * stack rather than replacing whatever is behind it — the same nesting ProposalInspector already
@@ -17,6 +17,8 @@ export interface ReasonDialogProps {
   title: string;
   noteLabel: string;
   confirmLabel: string;
+  /** What the input starts with: the reason typed last time, if its answer was not sent. */
+  initialNote?: string | undefined;
   onConfirm: (note: string) => void;
   onCancel: () => void;
 }
@@ -25,10 +27,11 @@ export function ReasonDialog({
   title,
   noteLabel,
   confirmLabel,
+  initialNote = "",
   onConfirm,
   onCancel,
 }: ReasonDialogProps): ReactElement {
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(initialNote);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();

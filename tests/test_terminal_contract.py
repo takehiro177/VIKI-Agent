@@ -4,6 +4,7 @@ wire contract, the parsing approach of test_contract.py::test_client_messages_ma
 from __future__ import annotations
 
 import re
+import uuid
 from pathlib import Path
 
 from viki_agent import events
@@ -47,3 +48,16 @@ def test_the_chat_socket_has_no_terminal_message() -> None:
     (`terminal_messages.is_terminal`), so the two dicts must stay disjoint (as
     test_the_chat_socket_has_no_check_message checks for `check` names)."""
     assert [name for name in events.CLIENT_MESSAGES if name.startswith("terminal.")] == []
+
+
+def test_the_window_holds_a_size_to_the_servers_limits() -> None:
+    limits = dict(re.findall(r"export const (MAX_COLS|MAX_ROWS) = (\d+);", PROTOCOL))
+    cols, rows = int(limits["MAX_COLS"]), int(limits["MAX_ROWS"])
+
+    def takes(c: int, r: int) -> bool:
+        raw = {"type": "terminal.resize", "terminal_id": str(uuid.UUID(int=1))}
+        raw |= {"cols": c, "rows": r}
+        return terminal_messages.parse(raw) is not None
+
+    assert takes(cols, rows)
+    assert not takes(cols + 1, rows) and not takes(cols, rows + 1)

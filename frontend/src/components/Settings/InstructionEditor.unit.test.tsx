@@ -421,6 +421,18 @@ test("a failure that is not a VaultWriteError shows the generic copy", async () 
   expect(alertText()).toBe(tf("settings.persona.editor.refusal.other", { name: NAME }));
 });
 
+test("a save with no answer, and a file that cannot be read after it, may have been saved", async () => {
+  const lost = async () => {
+    throw new TypeError("network");
+  };
+  setup({ save: lost, note: lost });
+  type("mine");
+  fireEvent.click(saveButton());
+  await screen.findByRole("alert");
+  expect(alertText()).toBe(tf("settings.persona.editor.unheard", { name: NAME }));
+  expect(textarea().value).toBe("mine");
+});
+
 test("a read-only refusal names the platform's fix", async () => {
   vi.spyOn(window.navigator, "platform", "get").mockReturnValue("Linux x86_64");
   setup({
@@ -803,4 +815,27 @@ test("an arriving starter update leaves an unsaved draft intact until reopened",
   expect(textarea().value).toBe("# A\nB\nC");
   rerender(<InstructionEditor {...props} proposal={{ ...proposal }} />);
   expect(textarea().value).toBe("# Proposed");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(t("settings.persona.editor.dirty"))).toBeTruthy();
+});
+
+test.each([
+  ["refused as a conflict", conflict()],
+  [
+    "answered by nothing",
+    async () => {
+      throw new TypeError("network");
+    },
+  ],
+])("a save %s while the disk already holds the draft reads as saved", async (_how, save) => {
+  const { saveInstruction } = setup({ save, note: diskNote("mine") });
+  type("mine");
+  fireEvent.click(saveButton());
+  await screen.findByText(tf("settings.persona.editor.already", { name: NAME }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(t("settings.persona.editor.disk_version"))).toBeNull();
+  type("next");
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(saveInstruction).toHaveBeenCalledTimes(2));
+  expect(saveInstruction.mock.calls[1]?.[5]).toBe(SHA_DISK);
 });

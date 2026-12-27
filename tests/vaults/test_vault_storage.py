@@ -42,12 +42,30 @@ def test_folder_name_and_suggestion_are_bounded(tmp_path: Path) -> None:
     assert folder_name("ábc") == "ábc"  # NFC
     assert folder_name("bad:name/with\\slashes") == "badnamewithslashes"
     assert folder_name("trailing dot.") == "trailing dot"
+    assert folder_name("家計\u3000メモ\t2026") == "家計 メモ 2026"
     for refused in ("", "   ", ".", "\x01\x02", "COM1", "x" * 65, "..."):
         with pytest.raises(WorkspaceError) as failure:
             folder_name(refused)
         assert failure.value.code == "invalid_name", refused
     parent, folder = suggested_destination(tmp_path / "home", "My Vault")
     assert parent == tmp_path / "home" / "VIKI" / "Vaults" and folder == "My Vault"
+
+
+@pytest.mark.parametrize(
+    ("name", "folder", "field"),
+    [
+        ("Notes", "aux", "folder"),
+        ("Notes", "x" * 65, "folder"),
+        ("x" * 65, None, "folder"),
+        ("   ", None, None),
+    ],
+)
+def test_a_refused_folder_name_is_not_blamed_on_the_vault_name(
+    tmp_path: Path, name: str, folder: str | None, field: str | None
+) -> None:
+    with pytest.raises(WorkspaceError) as refused:
+        bootstrap_at(tmp_path).create(COMMAND, name, None, folder, "en", False)
+    assert (refused.value.code, refused.value.extra.get("field")) == ("invalid_name", field)
 
 
 def test_create_writes_only_the_welcome_note_and_manifest(tmp_path: Path) -> None:

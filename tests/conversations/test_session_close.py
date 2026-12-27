@@ -161,11 +161,12 @@ async def test_close_after_a_failed_codex_stop_still_reports_session_closed(
     try:
         async with asyncio.timeout(HANG_GUARD_S):
             await manager.close_all()
-            assert manager.get(SID) is None
             assert not actor.live and not actor.busy
             assert events.types.count("session.closed") == 1
             assert events[-1]["data"]["reason"] == "browser_gone"
             await child.process.wait()
+            await asyncio.gather(*manager._abandoned)
+            assert manager.get(SID) is None
     finally:
         if actor.live:
             await actor.close()
@@ -180,7 +181,7 @@ async def test_gone_window_closes_all_three_processes_at_once(tmp_path: Path) ->
     for driver in processes:
         driver.close_gate.clear()
     async with asyncio.timeout(HANG_GUARD_S):
-        closing = asyncio.create_task(manager.close_unretained())
+        closing = asyncio.create_task(manager.close_all())
         try:
             await processes[0].closing.wait()
             assert sum(driver.closing.is_set() for driver in processes) == 3
@@ -206,7 +207,8 @@ async def test_window_deadline_keeps_ownership_until_driver_close_finishes(
     async with asyncio.timeout(HANG_GUARD_S):
         try:
             await manager.close_all()
-            assert driver.closing.is_set() and manager.get(SID) is None
+            # Reserved while the process runs: a window that came back must not resume beside it.
+            assert driver.closing.is_set() and manager.open(SID) is actor
             assert manager.own_pids() == {4321}
             assert events.types.count("session.closed") == 1
         finally:
@@ -214,7 +216,7 @@ async def test_window_deadline_keeps_ownership_until_driver_close_finishes(
         await asyncio.gather(*manager._abandoned)
     assert driver.calls.count("close") == 1
     assert not driver.alive
-    assert manager.own_pids() == set()
+    assert manager.own_pids() == set() and manager.get(SID) is None
 
 
 async def test_window_deadline_during_a_requested_stop_closes_the_process_once(
@@ -239,11 +241,11 @@ async def test_window_deadline_during_a_requested_stop_closes_the_process_once(
         requested = asyncio.create_task(manager.close(SID, expected_generation=actor.generation))
         await interrupting.wait()
         await manager.close_all()
-        assert manager.get(SID) is None
         resume.set()
         with pytest.raises(CommandDispatchRejected, match="stale_generation"):
             await requested
         await asyncio.gather(*manager._abandoned)
+    assert manager.get(SID) is None and not driver.alive
     assert driver.calls.count("close") == 1
     assert events.types.count("session.closed") == 1
 
@@ -356,7 +358,7 @@ async def test_overlapping_window_deadlines_announce_close_once(
     monkeypatch.setattr(driver, "interrupt", interrupt)
     driver.close_gate.clear()
     async with asyncio.timeout(HANG_GUARD_S):
-        first = asyncio.create_task(manager.close(SID) if manual else manager.close_unretained())
+        first = asyncio.create_task(manager.close(SID) if manual else manager.close_all())
         await entered.wait()
         second = asyncio.create_task(manager.close_all())
         try:

@@ -85,3 +85,10 @@ test("the view region scrolls itself, vertically only, and takes the narrow gutt
   expect(ruleIn(css, ".app-view")).toMatch(/min-height:\s*0/);
   expect(ruleIn(narrowBlock(css), ".app-view")).toMatch(/padding:\s*16px/);
 });
+
+test("forced colours, which drop the shadow, still mark the focused pane", () => {
+  const forced = narrowBlock(css, "@media (forced-colors: active) {");
+  expect(ruleIn(forced, ".pane[data-focused] > .conversation-header")).toMatch(
+    /border-top:\s*2px solid Highlight/,
+  );
+});

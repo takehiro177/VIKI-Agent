@@ -47,6 +47,7 @@ from viki_agent.code.issues import (
     MAX_BODY_CHARS,
     MAX_GH_RUNS,
     MAX_OUTPUT_CHARS,
+    READ_WAIT_S,
     VIEW_FIELDS,
     IssueReader,
 )
@@ -676,7 +677,25 @@ def test_an_issue_number_out_of_bounds_runs_nothing(tmp_path: Path, number: Any)
     assert setup.run.calls == []
 
 
-def test_at_most_two_reads_run_at_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("read", ["open_issues", "issue"])
+def test_a_read_waits_for_a_gh_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    setup = _setup(tmp_path)
+    waits: list[float] = []
+
+    def busy(wait: float = 0.0) -> Any:
+        waits.append(wait)
+        raise CodeError("overloaded")
+
+    monkeypatch.setattr(setup.reader.gh, "slot", busy)
+    number = () if read == "open_issues" else (1,)
+    _refuses("overloaded", getattr(setup.reader, read), setup.rig.workspace_id, None, *number)
+    assert waits == [READ_WAIT_S]
+
+
+def test_at_most_two_reads_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("viki_agent.code.issues.READ_WAIT_S", 0.0)
     setup = _setup(tmp_path)
     setup.run.gate = threading.Event()
     workers = [
@@ -830,7 +849,10 @@ def test_the_route_names_gh_missing_and_not_github(tmp_path: Path) -> None:
         assert "github.com" in _refused(client.get(url, headers=AUTH), 409, "not_github")["message"]
 
 
-async def test_a_third_read_in_flight_gets_429(tmp_path: Path) -> None:
+async def test_a_third_read_in_flight_gets_429(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viki_agent.code.issues.READ_WAIT_S", 0.0)
     setup = _setup(tmp_path)
     setup.run.gate = threading.Event()
     url = f"/api/v2/code/{setup.rig.workspace_id}/issues"

@@ -93,8 +93,8 @@
   min-height: 0;
 }
 
-/* The right rail has no inner scroller — it is short in the design and long in a real vault — so it
-   takes its natural height and the panel above scrolls it. */
+/* In a drawer the right rail takes its natural height, and the panel above scrolls it instead of
+   the rail's own list. */
 .rail-drawer .right-rail {
   flex: none;
 }

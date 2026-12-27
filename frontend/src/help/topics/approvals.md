@@ -22,7 +22,7 @@ A plan card asks **Proceed with this plan?** Choose **Approve** to exit plan mod
 
 ## Everything waiting in one place
 
-**Needs you** stays above the right sidebar's tabs and shows how many items are waiting, the same number as at the top of the left sidebar. Select **Decide** to answer them on the **Decision** page: a question, a plan or a permission on its own card, with the next one after it. Everything else that waits is listed there with a button that opens it.
+While something waits for you, **Needs you** shows above the right sidebar's tabs with how many items wait, the same number as at the top of the left sidebar. Select **Decide** to answer them on the **Decision** page: a question, a plan or a permission on its own card, with the next one after it. Everything else that waits is listed there with a button that opens it.
 
 **Open Approvals** on that page opens the **Approvals** dialog, where you review every request and proposed change in one place.
 

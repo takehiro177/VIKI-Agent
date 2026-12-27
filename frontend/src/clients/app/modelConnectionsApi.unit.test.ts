@@ -23,6 +23,13 @@ test("credentials travel in the explicit save body, and the window token stays i
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
 
+test("a catalogue of several hundred models is taken whole", async () => {
+  const models = Array.from({ length: 600 }, (_, at) => `maker/model-${at}`);
+  const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, models })));
+  const api = createModelConnectionsApi("synthetic-window-token", fetchImpl);
+  expect(await api.discover(draft)).toEqual(models);
+});
+
 test("a response that returns a secret is refused", async () => {
   const id = "11111111-1111-4111-8111-111111111111";
   const row = {
@@ -184,3 +191,31 @@ test("a tool probe requires its own explicit success response", async () => {
     check: "tools",
   });
 });
+
+test.each([
+  ["test", 55],
+  ["testTools", 120],
+  ["discover", 40],
+] as const)(
+  "%s waits for a slow start of Magpie and the server's own limit",
+  async (method, seconds) => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+          ),
+      );
+      const api = createModelConnectionsApi("token", fetchImpl as typeof fetch);
+      const refused = expect(api[method]?.(draft)).rejects.toMatchObject({ code: "unavailable" });
+      const signal = fetchImpl.mock.calls[0]?.[1]?.signal;
+      await vi.advanceTimersByTimeAsync(seconds * 1000);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

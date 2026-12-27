@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import threading
 import time
 import uuid
@@ -21,6 +20,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from viki_agent import osfs
 from viki_agent.api_json import failure as _failure
 from viki_agent.api_json import json_response as _json
 from viki_agent.api_json import unique_object as _unique
@@ -30,8 +30,8 @@ from viki_agent.app.settings import SettingsConflict, SettingsError, to_view
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.domain import ActiveWorkspace, Workspace
 from viki_agent.protection import ACCOUNT_HINT, ProtectionError
-from viki_agent.storage import SCHEMA_VERSION, SessionStore, StateError
-from viki_agent.workspaces import WorkspaceError, scratch_path
+from viki_agent.storage import SCHEMA_VERSION, SessionStore, StateError, check_file
+from viki_agent.workspaces import SCRATCH_SENTINEL, WorkspaceError, scratch_path
 
 MAX_REQUESTS = 4
 # Generous wire cap for intake; ImportService.preview() enforces the real 256 KiB content rule
@@ -158,9 +158,9 @@ class LocationsService:
             journal = db.with_name(db.name + "-journal")
             if journal.is_file() and not journal.is_symlink():
                 backups_size += journal.stat().st_size
-        logs_size, _ = _measure(logs_dir, timeout_s=budget)
+        logs_size, logs_partial = _measure(logs_dir, timeout_s=budget)
         edge_size, edge_partial = _measure(edge_dir, timeout_s=budget)
-        scratch_size, _ = _measure(scratch_dir, timeout_s=budget)
+        scratch_size, scratch_partial = _measure(scratch_dir, timeout_s=budget)
         claude_size, claude_partial = _measure(self._claude_home, timeout_s=budget)
         assets_root = self._data_dir / "assets"
         assets_size, assets_partial = _measure(assets_root, timeout_s=budget)
@@ -182,7 +182,12 @@ class LocationsService:
                             "count": len(backups),
                             "bytes": backups_size,
                         },
-                        {"kind": "logs", "path": str(logs_dir), "bytes": logs_size},
+                        {
+                            "kind": "logs",
+                            "path": str(logs_dir),
+                            "bytes": logs_size,
+                            "partial": logs_partial,
+                        },
                         {
                             "kind": "edge_profile",
                             "path": str(edge_dir),
@@ -193,6 +198,7 @@ class LocationsService:
                             "kind": "scratch",
                             "path": str(scratch_dir),
                             "bytes": scratch_size,
+                            "partial": scratch_partial,
                             "in_use": self._scratch_in_use(),
                             "shared": True,
                         },
@@ -292,16 +298,25 @@ class ResetService:
         if category == "scratch":
             if self._scratch_in_use():
                 return {"status": "refused", "reason": "in_use", "count": 0}
+            try:
+                # The start of a chat without a vault refuses a linked scratch path the same
+                # way: what a link points at is not the app's to empty.
+                check_file(self._scratch_root / SCRATCH_SENTINEL)
+            except StateError as exc:
+                return {"status": "refused", "reason": exc.code, "count": 0}
             count, partial = self._clear_scratch()
-            return {"status": "partial" if partial else "done", "count": count}
+            if partial:
+                return {"status": "partial", "count": count, "reason": "not_deleted"}
+            return {"status": "done", "count": count}
         if category == "settings":
             self._settings_reset(command_id)
             return {"status": "done", "count": 1}
         if category in ("drafts", "commands", "approvals"):
             # What each table keeps is the store's rule, not this service's: `commands` keeps the
             # turns this launch admitted and has not finished, `approvals` keeps everything this
-            # launch recorded (a native request gets one choice, ever), `drafts` keeps
-            # nothing. Rows a dead launch left behind carry another owner and go in every case.
+            # launch recorded (a native request gets one choice, ever), `drafts` keeps only an
+            # empty row for a chat that has sent. Rows a dead launch left behind carry another
+            # owner and go in every case.
             deleted, kept = self._store.delete_scope_rows(category, scope, self._owner)
             if kept:
                 return {"status": "partial", "count": deleted, "kept": kept}
@@ -310,7 +325,7 @@ class ResetService:
 
     def _clear_scratch(self) -> tuple[int, bool]:
         try:
-            entries = list(self._scratch_root.iterdir())
+            entries = list(Path(osfs.long_path(self._scratch_root)).iterdir())
         except OSError:
             return 0, False
         count = 0
@@ -324,9 +339,12 @@ class ResetService:
                     partial = True
                     continue
                 if entry.is_dir():
-                    shutil.rmtree(entry)
+                    osfs.remove_tree(entry)
                 else:
-                    entry.unlink()
+                    try:
+                        entry.unlink()
+                    except PermissionError as exc:
+                        osfs.writable_again(os.unlink, str(entry), exc)
                 count += 1
             except OSError:
                 partial = True
@@ -633,4 +651,5 @@ def _import_preview_json(preview: Any) -> dict[str, object]:
         "workspaces": [asdict(row) for row in preview.workspaces],
         "executable_definitions": [dict(item) for item in preview.executable_definitions],
         "duplicate_ids": list(preview.duplicate_ids),
+        "truncated": preview.truncated,
     }

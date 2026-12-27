@@ -39,8 +39,15 @@ export const catalog = defineCatalog({
     "handsfree.notice.dismiss": "Dismiss",
     "handsfree.notice.setup": "Set up dictation…",
     "handsfree.notice.voice_settings": "Open Windows voice settings",
+    "handsfree.notice.busy":
+      "A reply is still running or a card is waiting, so hands-free did not start.",
+    "handsfree.notice.other_window":
+      "Another window is in a voice conversation, so hands-free did not start.",
     "handsfree.notice.nothing_heard": "Hands-free heard nothing, so it stopped.",
+    "handsfree.notice.capture_failed": "Dictation could not listen, so hands-free stopped.",
     "handsfree.notice.send_blocked": "The message could not be sent, so hands-free stopped.",
+    "handsfree.notice.draft_kept":
+      "The message box already had text, so nothing was sent and hands-free stopped.",
     "handsfree.notice.turn_failed": "The reply failed, so hands-free stopped.",
     "handsfree.notice.turn_stopped": "The reply was stopped, so hands-free stopped.",
     "handsfree.notice.speech_failed": "Reading the reply aloud failed, so hands-free stopped.",

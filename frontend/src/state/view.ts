@@ -229,6 +229,9 @@ export interface SessionView {
   /** The latest error that is not part of a running turn (start failures, crashes). */
   error: ErrorData | null;
   compacting: boolean;
+  /** The saved effort a later Claude Code process starts with, "" when none waits; undefined
+   * when the server does not say. */
+  nextEffort?: string | undefined;
   contextPercent: number | null;
   rateLimit: RateLimitData | null;
   /** The chat's agents running in the background, from the last `background.changed`
@@ -249,6 +252,8 @@ export interface SessionView {
   /** The cursor of the page that failed as "unavailable" (undefined = the first page). Kept apart
    * from historyCursor, which stays null so that nothing but Try again re-requests it. */
   historyRetryCursor?: string | undefined;
+  /** The history turns end at a searched page: saved turns after them are not in this view. */
+  historyGap?: boolean;
 }
 
 export type Presence = "idle" | "writing" | "thinking" | "waiting";

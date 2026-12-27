@@ -2,7 +2,7 @@ import type { CodexModelOption } from "../../protocol";
 import { boundedJson } from "../boundedResponse";
 
 const PATH = "/api/v2/provider/codex";
-const STATES = ["missing", "signed_out", "ready", "unavailable"] as const;
+const STATES = ["missing", "outdated", "signed_out", "ready", "unavailable"] as const;
 
 export type CodexState = (typeof STATES)[number];
 export interface CodexStatus {

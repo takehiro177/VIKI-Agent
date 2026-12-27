@@ -40,11 +40,13 @@ def _off_loop() -> None:
 
 class Chats:
     """`WorkerChats`' surface for the agent ops: `stored` its rows by session id, `actors` the
-    live actors `session` gives, `refuse` the error every call raises once set."""
+    actors `session` gives, `on_their_way` the ids a message is on its way to,
+    `refuse` the error every call raises once set."""
 
     def __init__(self) -> None:
         self.stored: dict[str, WorkerChatRow] = {}
         self.actors: dict[str, SimpleNamespace] = {}
+        self.on_their_way: set[str] = set()
         self.refuse: WorkerError | None = None
         self.calls: list[tuple[Any, ...]] = []
 
@@ -82,6 +84,14 @@ class Chats:
 
     def session(self, session_id: str) -> SimpleNamespace | None:
         return self.actors.get(session_id)
+
+    def sending(self, session_id: str) -> bool:
+        return session_id in self.on_their_way
+
+
+def actor(**state: Any) -> SimpleNamespace:
+    """A worker's actor with a process and nothing going on, but for `state`."""
+    return SimpleNamespace(**{"live": True, "busy": False, "waiting": False, "agents": 0, **state})
 
 
 class FakeHistory:
@@ -235,7 +245,7 @@ def test_list_shows_only_the_callers_workers_with_their_state(w: World) -> None:
     mine = worker(CHAT, SESSION, w.tree_id)
     gone = worker(SECOND, SESSION, ident())
     w.chats.stored.update({CHAT: mine, SECOND: gone, THEIRS: worker(THEIRS, OTHER, ident())})
-    w.chats.actors[CHAT] = SimpleNamespace(busy=True, waiting=False)
+    w.chats.actors[CHAT] = actor(busy=True)
     response = w.rig.send("GET", "chats")
     assert response.status_code == 200
     assert response.json() == {"chats": [view(mine, "working"), view(gone, "closed", name=None)]}
@@ -243,10 +253,18 @@ def test_list_shows_only_the_callers_workers_with_their_state(w: World) -> None:
     assert journal(w.rig) == []
 
 
+def test_a_worker_whose_process_is_starting_reads_working(w: World) -> None:
+    row = worker(CHAT, SESSION, w.tree_id)
+    w.chats.stored[CHAT] = row
+    w.chats.actors[CHAT] = actor(live=False)
+    w.chats.on_their_way.add(CHAT)
+    assert w.rig.send("GET", "chats").json() == {"chats": [view(row, "working")]}
+
+
 def test_read_shows_the_row_and_its_newest_messages(w: World) -> None:
     row = worker(CHAT, SESSION, w.tree_id)
     w.chats.stored[CHAT] = row
-    w.chats.actors[CHAT] = SimpleNamespace(busy=False, waiting=True)
+    w.chats.actors[CHAT] = actor(waiting=True)
     response = w.rig.send("GET", f"chats/{CHAT}")
     assert response.status_code == 200
     assert response.json() == {
@@ -266,7 +284,7 @@ def test_read_shows_the_row_and_its_newest_messages(w: World) -> None:
 
 def test_a_read_of_another_chats_worker_is_404_and_reads_nothing_of_it(w: World) -> None:
     w.chats.stored[THEIRS] = worker(THEIRS, OTHER, w.tree_id)
-    w.chats.actors[THEIRS] = SimpleNamespace(busy=True, waiting=False)
+    w.chats.actors[THEIRS] = actor(busy=True)
     response = w.rig.send("GET", f"chats/{THEIRS}")
     assert code(response) == (404, "unknown_chat")
     assert THEIRS not in response.text and w.tree_id not in response.text

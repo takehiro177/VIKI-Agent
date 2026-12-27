@@ -14,6 +14,20 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   delete document.documentElement.dataset.motion;
+  document.documentElement.style.removeProperty("--font-scale");
+});
+test("a card starts from the place it left at a larger display size", () => {
+  document.documentElement.style.setProperty("--font-scale", "1.5");
+  const animate = vi.fn();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.dataset.card) this.animate = animate;
+    return { left: this.dataset.lane === "review" ? 240 : 0, top: 0 } as DOMRect;
+  });
+  const view = render(<Sample lane="todo" />);
+  view.rerender(<Sample lane="review" />);
+  expect(animate.mock.calls[0]?.[0][0].transform).toBe("translate(-160px, 0px)");
 });
 test("only a status change in the same workspace moves a card and reduced motion wins", () => {
   const animate = vi.fn();

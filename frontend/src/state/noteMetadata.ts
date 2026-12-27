@@ -57,7 +57,7 @@ export function parseDisplayMetadata(value: unknown): DisplayMetadata | null {
   if (resolved) {
     if (
       !Array.isArray(tags) ||
-      tags.length > 16 ||
+      tags.length > 64 ||
       !tags.every((tag) => text(tag, 64)) ||
       new Set(tags).size !== tags.length
     )

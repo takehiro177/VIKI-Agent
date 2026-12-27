@@ -157,7 +157,6 @@ button.rail-workspace {
 }
 
 .rail-workspace small {
-  display: block;
   font-size: 11px;
   color: var(--t3);
 }
@@ -172,8 +171,8 @@ button.rail-workspace {
 .rail-footer .app-menu-panel,
 .rail-footer .help-menu-panel {
   inset: auto auto 68px 12px;
-  width: min(270px, calc(100vw - 24px));
-  max-height: calc(100dvh - 84px);
+  width: min(270px, (100vw - 24px) / var(--font-scale, 1));
+  max-height: calc(100dvh / var(--font-scale, 1) - 84px);
   z-index: 20;
 }
 @supports (bottom: anchor(top)) {
@@ -476,7 +475,6 @@ html[data-motion="reduce"] .rail-fold .ico {
 .sess-selected {
   background: var(--g3);
   border-color: var(--line);
-  padding: 8px 12px;
 }
 
 .sess-selected::before {
@@ -517,13 +515,16 @@ html[data-motion="reduce"] .rail-fold .ico {
   .rail-fold:focus-visible {
     outline: 2px solid Highlight;
   }
+
+  /* The fill and the bar are gone here, and every row's border is drawn alike. */
+  .sess-selected:not(:focus-visible) {
+    outline: 1px solid Highlight;
+  }
 }
 
 .session-provider {
   float: inline-start;
   margin: 4px 6px 0 0;
-  flex: none;
   display: inline-flex;
   align-items: center;
-  align-self: center;
 }

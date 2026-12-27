@@ -30,6 +30,7 @@ from tests.workspace_code.test_worktree_removal import SESSION, WINDOWS_ONLY, Fa
 from tests.workspace_code.test_worktrees import (
     _committed,
     _empty_git_environment,  # noqa: F401 (autouse: no developer Git config)
+    deleted,
     needs_git,
 )
 from viki_agent import winproc
@@ -522,6 +523,21 @@ async def test_a_path_that_cannot_be_resolved_keeps_unknown_in_the_plan_and_the_
 
     _assert_untouched(rig, worktree)
     assert "path not resolved (OSError)" in caplog.text
+
+
+@needs_git
+async def test_a_plan_ends_at_the_next_row_once_its_caller_has_left(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    await rig.create("viki/20261003-aa11")
+    newest = await rig.create("viki/20261003-bb22")
+    left = iter([False, True])
+
+    async def abandoned() -> bool:
+        return next(left)
+
+    decisions = await rig.service.plan(abandoned=abandoned)
+
+    assert [decision.worktree_id for decision in decisions] == [newest.worktree_id]
 
 
 @needs_git
@@ -1537,9 +1553,11 @@ def _holds_the_work(trash: Path) -> bool:
 
 async def _remove_row(rig: Rig, worktree_id: str) -> worktrees.Removal:
     workspace = rig.workspaces.get(rig.workspace_id, kind="code")
-    return await rig.service.remove(
+    removal = await rig.service.remove(
         worktree_id, workspace.policy_revision, workspace.root.physical_id
     )
+    await deleted(rig.service)
+    return removal
 
 
 @needs_git
@@ -2021,7 +2039,7 @@ async def test_no_git_runs_in_a_repository_planted_at_a_listed_path(tmp_path: Pa
 async def test_no_folder_for_the_hooks_keeps_git_refused_and_renames_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_hooks_off` cannot make its empty folder (a full disk): an idle merged tree is kept
+    """`hooks_off` cannot make its empty folder (a full disk): an idle merged tree is kept
     before its rename aside, and a gone folder before its `worktree remove`."""
     rig = _rig(tmp_path, now=_past_the_window)
     merged = await rig.create("viki/20261003-aa11")
@@ -2109,6 +2127,9 @@ async def test_the_sweep_purges_trash_with_folders_closed_to_writes_or_search(
     assert not os.path.lexists(leftover)
 
 
+LONG_AGO = "2026-01-01T00:00:00.000Z"  # a row settled past its archive's 30 days
+
+
 def _dated_archive(rig: Rig, worktree_id: str, moment: datetime) -> None:
     """An archive ref whose commit the test's own Git dates at `moment`."""
     tree = _git(rig.repo, "rev-parse", "HEAD^{tree}").strip()
@@ -2137,7 +2158,7 @@ async def test_retention_drops_old_archives_of_removed_or_absent_rows_only(
     removed_old, removed_young, absent, absent_older = (str(uuid.uuid4()) for _ in range(4))
     for worktree_id in (removed_old, removed_young):
         rig.insert_ready(worktree_id, path=rig.area / worktree_id)
-        rig.store.update_worktree_state(worktree_id, "ready", "removed", now_iso())
+        rig.store.update_worktree_state(worktree_id, "ready", "removed", LONG_AGO)
     _dated_archive(rig, removed_old, old)
     _dated_archive(rig, absent, old)
     _dated_archive(rig, absent_older, older)
@@ -2318,7 +2339,7 @@ async def test_retention_reaches_a_folder_whose_rows_are_all_removed(tmp_path: P
     rig = _rig(tmp_path)
     removed = str(uuid.uuid4())
     rig.insert_ready(removed, path=rig.area / removed)
-    rig.store.update_worktree_state(removed, "ready", "removed", now_iso())
+    rig.store.update_worktree_state(removed, "ready", "removed", LONG_AGO)
     _dated_archive(rig, removed, NOW - timedelta(days=ARCHIVE_DAYS, hours=1))
 
     assert await rig.service.sweep() == []
@@ -2375,7 +2396,7 @@ async def test_retention_skips_a_folder_whose_settings_changed_under_its_lease(
     rig = _rig(tmp_path)
     removed = str(uuid.uuid4())
     rig.insert_ready(removed, path=rig.area / removed)
-    rig.store.update_worktree_state(removed, "ready", "removed", now_iso())
+    rig.store.update_worktree_state(removed, "ready", "removed", LONG_AGO)
     _dated_archive(rig, removed, NOW - timedelta(days=ARCHIVE_DAYS, hours=1))
     baseline(rig)
     change_on_resolve(rig, monkeypatch, 2)  # 1: the folder's load, 2: retention's lease

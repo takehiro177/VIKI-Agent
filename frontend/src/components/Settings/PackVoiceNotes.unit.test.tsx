@@ -8,7 +8,8 @@ import {
   VoicePackError,
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
-import { PackVoiceNotes, usePackStatus } from "./PackVoiceNotes";
+import { PackVoiceNotes } from "./PackVoiceNotes";
+import { usePackStatus } from "./packStatus";
 
 afterEach(() => {
   cleanup();
@@ -54,10 +55,17 @@ function renderNotes(
   const onChange = opts.onChange ?? vi.fn();
   const act = opts.act ?? vi.fn();
   const view = render(
-    <PackVoiceNotes status={st} map={opts.map ?? {}} onChange={onChange} act={act} />,
+    <PackVoiceNotes
+      status={st}
+      map={opts.map ?? {}}
+      onChange={(update) => onChange(update(JSON.stringify(opts.map ?? {})))}
+      act={act}
+    />,
   );
   return { onChange, act, ...view };
 }
+
+// ---- PackVoiceNotes: the packFilesInstalled gate ----------------------------------------------
 
 test("renders nothing when status is null", () => {
   const { container } = renderNotes(null);
@@ -124,6 +132,20 @@ test("shows neither the add line nor progress once Kokoro is installed", () => {
   renderNotes(status({ state: "ready", kokoro: true }));
   expect(screen.queryByText(/Add the fast voice:/)).toBeNull();
   expect(screen.queryByText(/Downloading the fast voice/)).toBeNull();
+});
+
+test.each([0.9, 1, 1.04])("a voice at %s of speech time reads as fast as speech", (kokoro) => {
+  const measured = status({ state: "ready", kokoro: true, speed: { kokoro, qwen: null } });
+  renderNotes(measured, { map: systemExcept([]) });
+  expect(screen.getByText("Kokoro: about as fast as speech on this PC.")).toBeTruthy();
+  cleanup();
+  // In use, it still keeps replies waiting.
+  renderNotes(measured, { map: systemExcept(["fr"]) });
+  expect(
+    screen.getByText(
+      "Kokoro makes speech about as fast as it plays on this PC, so replies in French wait for it.",
+    ),
+  ).toBeTruthy();
 });
 
 test("shows both models' measured speed, Kokoro faster and Qwen3 slower", () => {
@@ -260,7 +282,10 @@ test("lists recent fallbacks, mapping voicebox_* codes and leaving others generi
     something_else: "The natural voice didn't play.",
   };
   for (const fb of fallbacks) {
-    const time = new Date(fb.at).toLocaleTimeString();
+    const time = new Date(fb.at).toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
     expect(screen.getByText(`${time} · ${reasons[fb.code]}`)).toBeTruthy();
   }
   expect(container.querySelectorAll("ul.pack-voice-fallbacks > li")).toHaveLength(3);
@@ -312,7 +337,10 @@ test("a timeout fallback reads as a timing note, with the new heading and a list
     }),
   );
   expect(screen.getByText("Recent hands-free answers the system voice read:")).toBeTruthy();
-  const time = new Date("2026-10-19T05:51:00.000Z").toLocaleTimeString();
+  const time = new Date("2026-10-19T05:51:00.000Z").toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
   expect(
     screen.getByText(
       `${time} · The natural voice took too long to start, so the system voice read it.`,
@@ -483,4 +511,15 @@ test("act() still re-reads status after a rejected action, and a failed read kee
   expect(actFn).toHaveBeenCalledWith("install");
   expect(statusFn).toHaveBeenCalledTimes(2);
   expect(result.current.status).toEqual(stopped);
+});
+
+test("a slow fast voice offers the system voice, not itself", () => {
+  const onChange = vi.fn();
+  renderNotes(status({ state: "ready", kokoro: true, speed: { kokoro: 1.4, qwen: null } }), {
+    map: { en: "am_adam" },
+    onChange,
+  });
+  expect(screen.queryByRole("button", { name: "Use the fast voice" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Use the system voice for them" }));
+  expect(JSON.parse(onChange.mock.calls[0]?.[0] as string)).toMatchObject({ en: "system" });
 });

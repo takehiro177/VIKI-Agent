@@ -24,7 +24,7 @@ import { READINESS_TEXT } from "../../components/Bots/teamReadiness";
 import { SEND_ARM_MS } from "../../components/Kanban/KanbanNeedsYou";
 import {
   checkThreadMessage,
-  resumeThreadMessage,
+  resumePlainThreadMessage,
   startThreadMessage,
 } from "../../components/Kanban/kanbanMessage";
 import { t, tf } from "../../i18n/t";
@@ -218,7 +218,7 @@ test("Resume binds a stopped card's new task thread to it, naming the run's own 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: /Resume/ })));
   await settled();
   const [command] = [...durable.commands.values()];
-  expect(command?.text).toBe(resumeThreadMessage(STOPPED_REF, false));
+  expect(command?.text).toBe(resumePlainThreadMessage(STOPPED_REF, false));
   expect(cardRun).toHaveBeenCalledExactlyOnceWith(BOT, {
     session_id: command?.session_id,
     ref: STOPPED_REF,
@@ -277,8 +277,8 @@ test("Resume tells the run's Bot that the Checker checks the card when a Bot hol
   await act(async () => fireEvent.click(await screen.findByRole("button", { name: /Resume/ })));
   await settled();
   const [command] = [...durable.commands.values()];
-  expect(command?.text).toBe(resumeThreadMessage(STOPPED_REF, true));
-  expect(command?.text).not.toBe(resumeThreadMessage(STOPPED_REF, false));
+  expect(command?.text).toBe(resumePlainThreadMessage(STOPPED_REF, true));
+  expect(command?.text).not.toBe(resumePlainThreadMessage(STOPPED_REF, false));
 });
 
 test("Start tells the owner Bot that the Checker checks the card when a Bot holds that seat", async () => {

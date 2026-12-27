@@ -1,5 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createRoutinesApi, openRuns, type RoutineDocument, type RoutineItem } from "./routinesApi";
+import {
+  createRoutinesApi,
+  lastAttempts,
+  openRuns,
+  type RoutineDocument,
+  type RoutineItem,
+} from "./routinesApi";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const COMMAND = "22222222-2222-4222-8222-222222222222";
@@ -268,6 +274,34 @@ test("list parses active_runs newest first, and invalid_response on a malformed 
     }),
   );
   await expect(createRoutinesApi("tok", bad).list()).rejects.toMatchObject({
+    code: "invalid_response",
+  });
+});
+
+test("lastAttempts: the newest slot's attempts when the server sends them, else the last one", async () => {
+  const older = { ...run, occurrence_id: "o0", attempt: { ...attempt, attempt_id: "a0" } };
+  const listed = async (over: Record<string, unknown>) => {
+    const body = {
+      routines: [{ ...item, ...over }],
+      scheduler: { state: "running", attended: true, paused: false },
+    };
+    const [routine] = (await createRoutinesApi("tok", async () => reply(body)).list()).routines;
+    return lastAttempts(routine as RoutineItem).map((entry) => entry.attempt_id);
+  };
+  expect(await listed({ last_batch: [run, older] })).toEqual(["a1", "a0"]);
+  expect(await listed({})).toEqual(["a1"]);
+  expect(await listed({ last_attempt: null })).toEqual([]);
+  await expect(listed({ last_batch: [{ occurrence_id: "o0" }] })).rejects.toMatchObject({
+    code: "invalid_response",
+  });
+});
+
+test("run keeps the server's word that a replayed run is over", async () => {
+  const started = { occurrence_id: "o", attempt_id: "a", session_id: "s" };
+  const answer = (body: object) => createRoutinesApi("tok", async () => reply(body));
+  expect((await answer({ ...started, ended: true }).run(ID, COMMAND, 2)).ended).toBe(true);
+  expect((await answer(started).run(ID, COMMAND, 2)).ended).toBeUndefined();
+  await expect(answer({ ...started, ended: 1 }).run(ID, COMMAND, 2)).rejects.toMatchObject({
     code: "invalid_response",
   });
 });

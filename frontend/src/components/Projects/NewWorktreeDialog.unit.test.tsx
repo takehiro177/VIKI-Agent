@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { en } from "../../i18n";
+import { hasUnsavedWork } from "../../state/unsavedWork";
 import { NewWorktreeDialog, type NewWorktreeDialogProps } from "./NewWorktreeDialog";
 
 afterEach(cleanup);
@@ -121,6 +122,30 @@ describe("NewWorktreeDialog", () => {
     });
   });
 
+  test("typed text counts as unsaved work until the form closes", () => {
+    open();
+    type("Name", "issue-12");
+    expect(hasUnsavedWork()).toBe(false);
+    type("First message (not sent)", "Fix it.");
+    expect(hasUnsavedWork()).toBe(true);
+    cleanup();
+    expect(hasUnsavedWork()).toBe(false);
+  });
+
+  test("a form opened with a purpose asks before it closes only once the purpose changed", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const props = open({ start: { workspaceId: APP, name: "a", purpose: "Safari login loop" } });
+    type("Purpose", "Safari");
+    click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    type("Purpose", "Safari login loop");
+    click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+  });
+
   test("choosing the current checkout again drops the branch", () => {
     const props = open();
     type("Name", "a");
@@ -176,6 +201,20 @@ describe("NewWorktreeDialog", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(2);
     expect(props.onCreate).not.toHaveBeenCalled();
+  });
+
+  test.each(["Purpose", "First message (not sent)"])("closing asks before it drops %s", (label) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const props = open({ start: { firstMessage: "from the chat" } });
+    type(label, "a long text");
+    fireEvent.keyDown(window, { key: "Escape" });
+    click(screen.getByRole("button", { name: "Cancel" }));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(props.onClose).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
   });
 
   test("the name field takes at most 64 characters, as the server does", () => {

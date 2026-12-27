@@ -123,7 +123,7 @@ describe("pruneChoices", () => {
       },
     ];
 
-    const result = pruneChoices(choices, captures);
+    const result = pruneChoices(choices, captures, false);
 
     expect(result).toBe(choices);
   });
@@ -169,7 +169,7 @@ describe("pruneChoices", () => {
       },
     ];
 
-    const result = pruneChoices(choices, captures);
+    const result = pruneChoices(choices, captures, false);
 
     expect(result).toEqual([choices[1]]);
   });
@@ -205,7 +205,7 @@ describe("pruneChoices", () => {
       },
     ];
 
-    const result = pruneChoices(choices, captures);
+    const result = pruneChoices(choices, captures, false);
 
     expect(result).toEqual([choices[1]]);
   });
@@ -234,7 +234,7 @@ describe("pruneChoices", () => {
       },
     ];
 
-    const result = pruneChoices(choices, captures);
+    const result = pruneChoices(choices, captures, false);
 
     expect(result).toBe(choices);
   });
@@ -263,7 +263,7 @@ describe("pruneChoices", () => {
       },
     ];
 
-    const result = pruneChoices(choices, captures);
+    const result = pruneChoices(choices, captures, false);
 
     expect(result).toBe(choices);
   });
@@ -292,8 +292,38 @@ describe("pruneChoices", () => {
       },
     ];
 
-    const result = pruneChoices(choices, captures);
+    const result = pruneChoices(choices, captures, false);
 
     expect(result).toEqual([]);
+  });
+});
+
+describe("pruneChoices: no evidence", () => {
+  const choice: TriageChoice = {
+    ref: "a.md",
+    revision: "abc123",
+    modified: "2026-10-09T12:00:00.000Z",
+    destination: { to: "knowledge", project: null },
+    via: "owner",
+  };
+  const held: Capture = {
+    ref: "a.md",
+    revision: null,
+    modified: choice.modified,
+    captured: null,
+    preview: null,
+    cut: false,
+    unread: "unavailable",
+    suggestion: null,
+  };
+
+  it("keeps a choice whose capture could not be read this time", () => {
+    const choices = [choice];
+    expect(pruneChoices(choices, [held], false)).toBe(choices);
+  });
+
+  it("keeps a choice a partial listing does not mention", () => {
+    const choices = [choice];
+    expect(pruneChoices(choices, [], true)).toBe(choices);
   });
 });

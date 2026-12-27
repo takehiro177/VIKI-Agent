@@ -11,6 +11,7 @@ against the project rule never to read secrets or credentials. There is no scope
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import ntpath
@@ -18,7 +19,7 @@ import os
 import stat
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -80,7 +81,8 @@ class BackupSkip:
     ref: str
     # reparse_point | unreadable | unsafe_name | not_regular | too_large | too_long (its copy's
     # path would pass what Windows opens by a plain path) | changed (a link or another file
-    # stands where the plan saw the note)
+    # stands where the plan saw the note) | unfinished_save (a hidden file of a stopped save,
+    # which may hold the only text of a note)
     reason: str
 
 
@@ -121,13 +123,49 @@ def _iso(epoch: float) -> str:
 
 
 def _stamp(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, UTC).strftime("%Y%m%d-%H%M%S")
+    """The local time a person reads in the backup's folder name."""
+    return datetime.fromtimestamp(epoch).strftime("%Y%m%d-%H%M%S")
 
 
 def _read_digest(path: Path) -> tuple[int, str]:
     """The bytes and SHA-256 of a file just written, read back from the destination."""
     data = osfs.read_regular(path, MAX_NOTE_BYTES + 1, follow_symlinks=False)
     return len(data), hashlib.sha256(data).hexdigest()
+
+
+class OncePerCommand[Result]:
+    """One run per command id. A repeat gets the first run's answer: from the receipt once that
+    run has made a result, or by waiting while it still runs, its refusal included. Touched only
+    on the event loop."""
+
+    def __init__(self) -> None:
+        self._receipts: dict[str, Result] = {}
+        self._running: dict[str, asyncio.Future[Result]] = {}
+
+    async def run(
+        self, command_id: str, work: Callable[[], Awaitable[Result]]
+    ) -> tuple[Result, bool]:
+        """The result, and whether an earlier request made it."""
+        receipt = self._receipts.get(command_id)
+        if receipt is not None:
+            return receipt, True
+        running = self._running.get(command_id)
+        if running is not None:
+            return await asyncio.shield(running), True
+        running = self._running[command_id] = asyncio.get_running_loop().create_future()
+        try:
+            result = await work()
+        except BaseException as exc:
+            running.set_exception(exc)
+            running.exception()  # read here, since no repeat may be waiting for it
+            raise
+        finally:
+            del self._running[command_id]
+        running.set_result(result)
+        if len(self._receipts) >= MAX_RECEIPTS:
+            del self._receipts[next(iter(self._receipts))]  # insertion order: the oldest
+        self._receipts[command_id] = result
+        return result, False
 
 
 class VaultBackupService:
@@ -147,16 +185,17 @@ class VaultBackupService:
         self._denied_roots = denied_roots
         self._app_version = app_version
         self._now = now
-        # (result) by command_id, so a repeated request answers with the copy the first one made
-        # instead of writing a second one. Touched only on the event loop.
-        self._receipts: dict[str, BackupResult] = {}
+        self._commands = OncePerCommand[BackupResult]()
 
     async def preview(self, workspace_id: str, destination: str) -> BackupPreview:
         """Count what a `notes` backup would copy. Reads the vault, writes nothing."""
         workspace = self._workspace(workspace_id)
-        root = self._root(workspace)
-        target = self._destination(destination)
-        plan = await run_sync(lambda: self._plan(root))
+
+        def read() -> tuple[_Plan, bool]:
+            root, target = self._places(workspace, destination)
+            return self._plan(root), _same_device(root, target)
+
+        plan, local = await run_sync(read)
         return BackupPreview(
             files=len(plan.refs),
             bytes=plan.bytes,
@@ -164,7 +203,7 @@ class VaultBackupService:
                 ref for ref in plan.refs if PurePosixPath(ref).name.casefold() in WRITE_ONLY_NAMES
             ),
             skipped=plan.skipped,
-            local_recovery=_same_device(root, target),
+            local_recovery=local,
         )
 
     async def run(
@@ -173,27 +212,26 @@ class VaultBackupService:
         """Copy every note into a new folder under `destination`, verified from the destination."""
         if not isinstance(command_id, str) or not command_id:
             raise BackupError("invalid_request")
-        replayed = self._receipts.get(command_id)
-        if replayed is not None:
-            return replayed, True
+        return await self._commands.run(command_id, lambda: self._run(workspace_id, destination))
+
+    async def _run(self, workspace_id: str, destination: str) -> BackupResult:
         workspace = self._workspace(workspace_id)
-        root = self._root(workspace)
-        target = self._destination(destination)
+        root, target = await run_sync(lambda: self._places(workspace, destination))
         try:
             async with self._lease(workspace):
-                result = await run_sync(lambda: self._write(workspace, root, target))
+                return await run_sync(lambda: self._write(workspace, root, target))
         except MutationError as exc:
             raise BackupError(exc.code) from exc  # a deadline that passed: `vault_locked`
-        if len(self._receipts) >= MAX_RECEIPTS:
-            del self._receipts[next(iter(self._receipts))]  # insertion order: the oldest
-        self._receipts[command_id] = result
-        return result, False
 
     def _workspace(self, workspace_id: str) -> Workspace:
         try:
             return self._workspaces.get(workspace_id)
         except WorkspaceError as exc:
             raise BackupError("unknown_workspace") from exc
+
+    def _places(self, workspace: Workspace, destination: str) -> tuple[Path, Path]:
+        """Blocks: a sleeping disk or a mapped drive can take long to answer."""
+        return self._root(workspace), self._destination(destination)
 
     def _root(self, workspace: Workspace) -> Path:
         root = self._workspaces.current_root(workspace)
@@ -261,6 +299,9 @@ class VaultBackupService:
                     if stat.S_ISDIR(info.st_mode):
                         if not item.name.startswith("."):
                             pending.append((folder / item.name, child))
+                        continue
+                    if _writer_file(item.name):
+                        skipped.append(BackupSkip(_ref(child), "unfinished_save"))
                         continue
                     if not _in_scope(item.name):
                         continue
@@ -417,11 +458,14 @@ def _ref(parts: tuple[str, ...]) -> str:
     return PurePosixPath(*parts).as_posix() if parts else "."
 
 
+def _writer_file(name: str) -> bool:
+    """One of the vault writer's own hidden files, which only a stopped save leaves behind."""
+    return name.casefold().startswith((STAGE_PREFIX, BACKUP_PREFIX))
+
+
 def _in_scope(name: str) -> bool:
     """A note-suffix file that is not one of the writer's own temporary files."""
-    if name.casefold().startswith((STAGE_PREFIX, BACKUP_PREFIX)):
-        return False
-    return PurePosixPath(name).suffix.casefold() in NOTE_SUFFIXES
+    return not _writer_file(name) and PurePosixPath(name).suffix.casefold() in NOTE_SUFFIXES
 
 
 def manifest_parts(ref: str) -> tuple[str, ...]:

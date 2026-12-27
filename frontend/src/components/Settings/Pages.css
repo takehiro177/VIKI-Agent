@@ -5,12 +5,6 @@
 /* Every reason span these pages attach to a disabled button uses `.sr-only` from `base.css`
    — that rule already exists there, so this file never redeclares it. */
 
-.workspaces-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
 /* The page reads as two breathing sections — the vault part and the workspaces part — each
    a tight column of its own pieces, with real air between them and below the lead line. */
 .ws-page-section {
@@ -30,12 +24,6 @@
   overflow-wrap: anywhere;
   /* Lines up under the vault name, past the 16px folder icon and the 8px head gap. */
   margin-left: 24px;
-}
-
-/* The source label follows the layout label with a CSS-drawn separator,
-   never a literal character baked into either translated string. */
-.workspace-source::before {
-  content: " · ";
 }
 
 /* Markers read as a checklist: each item's ring fills in once its file is present, following the

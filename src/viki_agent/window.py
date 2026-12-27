@@ -106,6 +106,8 @@ class WindowManager:
             log.error("the first app window could not be opened")
             return
         if self._signal is not None and self._thread is None:
+            if self._signal.wait(0):
+                self._answer_early_wake()  # a launch during this start: its window is open now
             self._thread = threading.Thread(target=self._watch, name="viki-open", daemon=True)
             self._thread.start()
         if self._keep_icon is not None:
@@ -288,6 +290,12 @@ class WindowManager:
                 return
             if woken:
                 loop.call_soon_threadsafe(self._open_soon)
+
+    def _answer_early_wake(self) -> None:
+        reply = self._reply() if self._reply is not None else None
+        if reply is not None:  # else that launch stopped waiting
+            reply.set()
+            reply.close()
 
     def _open_soon(self) -> None:
         self._keep(asyncio.create_task(self._open_requested()))

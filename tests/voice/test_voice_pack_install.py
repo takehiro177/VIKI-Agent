@@ -20,7 +20,7 @@ from viki_agent import winproc
 from viki_agent.voice import voice_pack
 from viki_agent.voice import voice_pack_install as vpi
 from viki_agent.voice.voice_pack import Gpu
-from viki_agent.voice.voice_pack_install import PackInstaller, PackRefused, _remove_tree
+from viki_agent.voice.voice_pack_install import PackInstaller, PackRefused
 from viki_agent.voice.voice_pack_service import VoicePack
 
 HANG_GUARD_S = 30
@@ -247,6 +247,28 @@ async def test_proxy_environment_variables_reach_the_child(
         await _poll_status(installer, lambda s: s["state"] != "installing")
         [call] = recorder.calls
         assert call.env["HTTPS_PROXY"] == "http://proxy.example:8080"
+    finally:
+        await installer.close()
+
+
+@pytest.mark.parametrize(
+    ("repair", "after"), [(False, ("installed", None)), (True, ("install_failed", "cancelled"))]
+)
+async def test_cancel_over_a_working_pack_leaves_it_installed_except_in_a_repair(
+    tmp_path: Path, repair: bool, after: tuple[str, str | None]
+) -> None:
+    recorder = Recorder(
+        _lines_env(
+            [json.dumps({"type": "progress", "step": "model", "done": 1, "total": 2})], hold=True
+        )
+    )
+    installer, _ = make(tmp_path, spawn=recorder, is_installed=FakeInstalled(True))
+    try:
+        await installer.install(repair=repair)
+        await _poll_status(installer, lambda s: s["progress"] is not None)
+        await installer.cancel()
+        status = await installer.status()
+        assert (status["state"], status["error"]) == after
     finally:
         await installer.close()
 
@@ -721,19 +743,6 @@ async def test_a_failed_repair_with_the_pack_still_installed_reports_install_fai
         assert status["error"] == "network"
     finally:
         await installer.close()
-
-
-def test_remove_tree_refuses_a_non_directory(tmp_path: Path) -> None:
-    target = tmp_path / "not_a_dir"
-    target.write_text("x", encoding="ascii")
-
-    with pytest.raises(ValueError):
-        _remove_tree(target)
-    assert target.exists()
-
-
-def test_remove_tree_is_fine_with_a_missing_path(tmp_path: Path) -> None:
-    _remove_tree(tmp_path / "missing")  # no error
 
 
 def test_probe_gpu_reports_no_nvidia_when_the_exe_is_missing(

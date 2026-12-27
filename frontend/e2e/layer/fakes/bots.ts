@@ -1,8 +1,7 @@
 /**
- * Bots and Bot Home fakes for the scene builders (a port of the render harness's `_bots.tsx` and
- * `_home.tsx`, only what the Bot Home scenes call). Browser-servable: nothing here imports
- * `vitest` or Node. Plain async functions stand in for the clients; a call a scene does not make
- * is not faked.
+ * Bots and Bot Home fakes for the scene builders, only what the Bot Home scenes call.
+ * Browser-servable: nothing here imports `vitest` or Node. Plain async functions stand in for the
+ * clients; a call a scene does not make is not faked.
  */
 import type { AppProps } from "../../../src/App";
 import { type fakeRest, fakeViki } from "../../../src/accept/m3b/fakes";
@@ -166,7 +165,7 @@ export interface BotAppOptions {
   document: typeof profileDocument;
 }
 
-/** Props for App with Bots wired the way `bots.unit.test.tsx`'s `setup()` does. */
+/** Props for App with its Bots wired up. */
 export function botApp(options: BotAppOptions) {
   const { bots, document } = options;
   const chatPrepared = { ...prepared, identity: { ...document.identity, profile_revision: 1 } };

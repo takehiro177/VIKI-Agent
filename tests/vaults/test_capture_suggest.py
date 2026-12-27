@@ -57,7 +57,7 @@ def listing(preview: str = "a thought") -> CaptureListing:
         Capture(ref, revision, STAMP, None, preview, False, None)
         for ref, revision in REVISIONS.items()
     )
-    return CaptureListing(WS, captures, (), False, 0)
+    return CaptureListing(WS, captures, (), False, 0, 0)
 
 
 class FakeCaptures:
@@ -673,3 +673,32 @@ async def test_a_read_only_session_respawns_read_only(tmp_path: Path) -> None:
         Launch(session_id, resume=True, read_only_tools=True),
     ]
     await actor.close()
+
+
+async def test_a_cancel_during_the_close_keeps_the_finished_suggestions() -> None:
+    saved: list[Any] = []
+
+    class Memory:
+        def load(self, part: str) -> None:
+            return None
+
+        async def save(self, workspace_id: str, part: str, value: Callable[[], Any]) -> None:
+            saved.append(value())
+
+    class CancelledClose(FakeHost):
+        async def close(self, session_id: str) -> None:
+            raise asyncio.CancelledError
+
+    tasks: set[asyncio.Task[None]] = set()
+    suggester = CaptureSuggester(
+        CancelledClose(answer(REF_A)),
+        FakeCaptures(listing()),
+        tasks=tasks,
+        memory=Memory(),  # type: ignore[arg-type]
+        wall=lambda: WALL,
+    )
+    await suggester.start(WS)
+    await settle(tasks)
+
+    assert saved[-1]["run"]["state"] == "done"
+    assert [item["ref"] for item in saved[-1]["suggestions"]] == [REF_A]

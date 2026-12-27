@@ -1,7 +1,7 @@
 """The prompt of one reflect or dream turn, and the strict reader of its reply.
 
-`build_prompt` lays out what the run reviews: the Bot's own memory (dream) or the lessons its
-episodes recalled (reflect), then each episode excerpt between `<episode>` tags as data. The reply
+`build_prompt` lays out what the run reviews: the Bot's own records, for a dream with the owner's
+about them, then each episode excerpt between `<episode>` tags as data. The reply
 is untrusted model output: `parse_reply` reads only the last fenced `viki-learning` block, takes
 its JSON with duplicate keys refused, and keeps each op whose keys and value types are exactly an
 op's shape, counting the rest as rejected. What an op means is checked next, against the
@@ -63,7 +63,7 @@ _OPENER = re.compile(r"```" + FENCE + r"[ \t]*\n")
 _CLOSER = "\n```"
 
 
-def _data(text: str) -> str:
+def as_data(text: str) -> str:
     """Untrusted text inside a tag: its angle brackets swapped for look-alikes."""
     return text.replace("<", "‹").replace(">", "›")
 
@@ -92,9 +92,12 @@ def build_prompt(
     records: Sequence[tuple[str, str, str]],
     excerpts: Sequence[Excerpt],
     max_proposals: int,
+    max_removals: int,
+    left_out: int = 0,
 ) -> str:
     """The run's one message. `records` are (label, kind word, text) rows: this Bot's facts (R)
-    and lessons (L), and in a dream the owner's profile records (P), which it may not change."""
+    and lessons (L), and in a dream the owner's profile records (P), which it may not change.
+    `left_out` counts the records there was no room for."""
     ops = sorted(REFLECT_OPS if mode == "reflect" else DREAM_OPS)
     task = (
         "Review the finished work below and propose what this Bot should remember from it."
@@ -104,8 +107,8 @@ def build_prompt(
         "the work shows is missing."
     )
     lines = [
-        f"VIKI Agent {mode} run for the Bot {json.dumps(_data(bot_name))}."
-        + (f" Its purpose: {_data(purpose)}" if purpose else ""),
+        f"VIKI Agent {mode} run for the Bot {json.dumps(as_data(bot_name))}."
+        + (f" Its purpose: {as_data(purpose)}" if purpose else ""),
         task,
         "You change nothing yourself. You answer with one block that VIKI Agent checks, and the "
         "owner approves each proposal before anything is kept. Use no tools unless you must read "
@@ -131,18 +134,23 @@ def build_prompt(
             "fact about the owner is a profile_add quoting the owner's own words.",
             "- Replace a record only with evidence newer than it. Never rewrite a record just to "
             "reword it.",
+            f"- At most {max_removals} proposals may replace or retire a record. Replacing one "
+            "record and retiring its duplicate counts as two. With more than that, the whole "
+            "reply is refused.",
         ]
     lines += ["", "Op shapes:", *(_OP_LINES[name] for name in ops), ""]
     lines.append("<memory>")
-    lines.extend(f"{label} ({kind}): {_data(text)}" for label, kind, text in records)
+    lines.extend(f"{label} ({kind}): {as_data(text)}" for label, kind, text in records)
     lines.append("</memory>")
+    if left_out:
+        lines.append(f"Records kept but not shown, for lack of room: {left_out}.")
     for excerpt in excerpts:
         episode = excerpt.episode
         lines.append(
             f'<episode id="{excerpt.label}" kind="{episode.kind}" status="{episode.status}" '
             f'finished="{episode.finished_at}">'
         )
-        lines.append(_data(excerpt.text))
+        lines.append(as_data(excerpt.text))
         lines.append("</episode>")
     lines += [
         "",
@@ -174,9 +182,10 @@ def _evidence(value: object) -> bool:
 
 
 def _shaped(op: object, allowed: frozenset[str]) -> dict[str, Any] | None:
-    if not isinstance(op, dict) or op.get("op") not in allowed:
+    name = op.get("op") if isinstance(op, dict) else None
+    if not isinstance(op, dict) or not isinstance(name, str) or name not in allowed:
         return None
-    if frozenset(op) not in _SHAPES[op["op"]]:
+    if frozenset(op) not in _SHAPES[name]:
         return None
     for key, value in op.items():
         if key == "op":

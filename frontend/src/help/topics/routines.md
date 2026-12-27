@@ -23,7 +23,7 @@ Scheduled runs work in ordinary and protected vaults, not read-only ones.
 A **Daily** or **Weekly** routine can wait for work: under **Scheduled runs**, choose **Only when a card is waiting** and enter its **Seat**. Before each scheduled time, VIKI Agent checks `kanban/` in the routine's vault for a note with `status: todo` and the tag `owner/<seat>`. With none, that time shows as **Skipped** and no chat starts. **Test run** and **Run now** run without checking Kanban.
 Or choose **Only when a note changed** and enter a **Folder** of the routine's vault, such as `00-inbox`. A scheduled time runs only when a note there was added or edited after the start of the routine's last run at this version that succeeded or stopped at a draft. Otherwise it shows as **Skipped** and no chat starts. A folder with no notes, or a misspelled one, never counts as changed. **Test run** and **Run now** run without checking the folder.
 Under **When a confirmation is needed**, **Stop at a draft** denies a permission or plan request at once, so Claude finishes with a draft and reports what needs your decision. A run that ends this way shows as **Stopped for your decision**. Questions still wait, and it applies to **Test run** too. **Wait until the time limit** is the default.
-With **Start Bots' work** in **Decision**, VIKI can also start a Bot's tested routine set to **Only when a card is waiting** when one of your cards waits for its seat; that run shows as **Started by VIKI**.
+With **Start Bots' work** in **Decision**, VIKI can also start a Bot's enabled, tested routine set to **Only when a card is waiting** when one of your cards waits for its seat; that run shows as **Started by VIKI**.
 
 A routine run of a Bot whose profile pins a model connection uses the native default model with your Claude Code sign-in; the preview says so. A Bot routine's preview shows the team block after the rules.
 
@@ -43,6 +43,6 @@ A running routine then stops within 5 minutes.
 A schedule that comes due while VIKI Agent is closed does not run. It shows as **Missed** the next time you open VIKI Agent, unless it's more than 7 days old.
 
 ## History and notifications
-Each routine keeps a history of its past runs and their outcomes.
-Use **Turn on desktop notices** in **Needs you** to enable the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.
+Each routine keeps a history of its past runs and their outcomes. When one time, or one start by Decision, starts several runs, one per waiting card, each gives its own notice, and the routine stays under **Needs you** while any run of the latest such start needs you.
+While something waits under **Needs you** in the right sidebar and notices are off, **Turn on desktop notices** there enables the same notification setting used for routine notices. VIKI Agent sends desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.
 Tip: After an **Unknown** result, check the routine's run history (and its chat) before running it again.

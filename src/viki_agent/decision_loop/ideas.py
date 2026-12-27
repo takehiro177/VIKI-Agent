@@ -29,6 +29,7 @@ from viki_agent.api_json import unique_object
 from viki_agent.decision_loop import action_registry, overlap, words
 from viki_agent.decision_loop.contracts import Candidate, item_key
 from viki_agent.decision_loop.picture import COUNTS, Picture, PictureLine
+from viki_agent.decision_loop.store import _no_constant
 
 # A flagged line that nothing fits waits this long before an idea run may look at it.
 IDEA_WAIT = timedelta(minutes=30)
@@ -87,7 +88,7 @@ FLAG_WORDS = {
     ("pull", "checks_failed"): "with failed checks",
     ("pull", "changes_requested"): "with changes requested",
     ("worktree", "conflict"): "with files in conflict",
-    ("worktree", "merged"): "merged and ready to clean",
+    ("worktree", "merged"): "merged",
     ("worktree", "uncommitted"): "with uncommitted changes",
     ("worktree", "behind"): "behind its base",
     ("check", "failed"): "that failed",
@@ -337,10 +338,6 @@ def parse_reply(text: object, digest: Digest) -> tuple[tuple[Idea, ...], Counter
     return tuple(ideas), dropped
 
 
-def _reject_constant(name: str) -> object:
-    raise ValueError(f"{name} is not JSON")
-
-
 def _ideas_of(text: object) -> tuple[str | None, list[object]]:
     """The reason the whole reply fails, or None and its list of ideas."""
     if not isinstance(text, str):
@@ -354,7 +351,7 @@ def _ideas_of(text: object) -> tuple[str | None, list[object]]:
             return REPLY_NOT_JSON, []
         body = fenced.group(1)
     try:
-        value = json.loads(body, object_pairs_hook=unique_object, parse_constant=_reject_constant)
+        value = json.loads(body, object_pairs_hook=unique_object, parse_constant=_no_constant)
     except ValueError, RecursionError:
         return REPLY_NOT_JSON, []
     if type(value) is not dict or set(value) != {"ideas"} or type(value["ideas"]) is not list:

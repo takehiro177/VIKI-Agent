@@ -78,8 +78,7 @@ def write(path: Path, text: str) -> None:
 
 
 def workspaces(root: Path, *, kind: str = "vault", chat_only: bool = False) -> WorkspaceService:
-    """A fake `WorkspaceService` whose active workspace is `root`, the same shape
-    `tests/automation/test_jev_service.py` builds."""
+    """A fake `WorkspaceService` whose active workspace is `root`."""
     info = os.stat(root)
     canonical = CanonicalRoot(
         key=root_key(root.resolve()),
@@ -321,7 +320,7 @@ _LINK_CAPTURE = InboxItem(
 
 
 def _note(ref: str, *, tags: tuple[str, ...] | None = (), opening: str = "An opening") -> NoteFacts:
-    return NoteFacts(ref=ref, title="A title", tags=tags, opening=opening, linked_stems=())
+    return NoteFacts(ref=ref, title="A title", tags=tags, opening=opening)
 
 
 _CHANGE_A = _note("30-knowledge/alpha.md", tags=("x",))
@@ -397,6 +396,12 @@ def observation_with_improve_hints() -> Observation:
     )
 
 
+def goals_of(obs: Observation) -> tuple[Goal, ...]:
+    """The goals' read `gather` left to run, with none read before."""
+    assert obs.goals == () and obs.read_goals is not None
+    return obs.read_goals(())
+
+
 def test_gather_reads_vault_facts_goals_and_approvals_for_a_vault_workspace(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     write(vault / TASKS_REF, f"- [ ] Renew the passport \U0001f4c5 {TODAY.isoformat()}\n")
@@ -413,7 +418,7 @@ def test_gather_reads_vault_facts_goals_and_approvals_for_a_vault_workspace(tmp_
     assert obs.vault is not None
     assert len(obs.vault.tasks.items) == 1
     assert len(obs.vault.inbox.items) == 1
-    assert [goal.ref for goal in obs.goals] == ["10-projects/alpha/alpha.md"]
+    assert [goal.ref for goal in goals_of(obs)] == ["10-projects/alpha/alpha.md"]
     assert len(obs.approvals) == 1
     assert obs.failures == ()
     assert decisions.calls == 1
@@ -1030,7 +1035,33 @@ def test_tasks_due_is_one_candidate_per_kept_task_sharing_the_aggregate_evidence
     assert overdue_candidate.facts["overdue"] is True
 
 
-def test_tasks_due_item_key_depends_on_ref_and_text_and_is_stable() -> None:
+def test_a_due_task_says_when_some_task_lists_were_not_read() -> None:
+    item = TaskItem(ref=TASKS_REF, line=1, text="Renew the passport", due=TODAY, tags=())
+    obs = tasks_observation(item)
+    assert obs.vault is not None
+    unread = replace(obs.vault, tasks=replace(obs.vault.tasks, partial=True))
+    [whole] = detect(obs, settings(), (), NOW)
+    [partial] = detect(replace(obs, vault=unread), settings(), (), NOW)
+    assert "partial" not in whole.facts and partial.facts["partial"] is True
+    assert partial.item_key == whole.item_key
+
+
+def test_an_answered_task_makes_room_for_the_next_one() -> None:
+    items = [TaskItem(TASKS_REF, n, f"Task {n}", TODAY, ()) for n in range(1, 7)]
+    obs = tasks_observation(*items[:5])
+    assert obs.vault is not None
+    more = replace(obs.vault, tasks=replace(obs.vault.tasks, more=tuple(items[5:])))
+    obs = replace(obs, vault=more)
+    first = detect(obs, settings(), (), NOW)
+    assert [c.title for c in first] == ["Task 1", "Task 2", "Task 3"]
+    answered = replace(obs, answered=frozenset(c.item_key for c in first))
+    assert [c.title for c in detect(answered, settings(), (), NOW)] == [i.text for i in items]
+    # A task whose chat runs is still open, so it keeps its place.
+    started = replace(obs, started=frozenset(c.item_key for c in first))
+    assert detect(started, settings(), (), NOW) == first
+
+
+def test_tasks_due_item_key_depends_on_ref_date_and_text_and_is_stable() -> None:
     a = TaskItem(ref=TASKS_REF, line=1, text="Call the dentist", due=TODAY, tags=None)
     b = TaskItem(ref=TASKS_REF, line=2, text="Call the vet", due=TODAY, tags=None)
     obs = tasks_observation(a, b)
@@ -1038,6 +1069,20 @@ def test_tasks_due_item_key_depends_on_ref_and_text_and_is_stable() -> None:
     second = detect(obs, settings(), (), NOW)
     assert [c.item_key for c in first] == [c.item_key for c in second]
     assert len({c.item_key for c in first}) == 2  # same ref, different text -> different key
+    next_week = replace(a, due=TODAY + timedelta(days=7))
+    (repeat,) = detect(tasks_observation(next_week), settings(), (), NOW)
+    assert repeat.item_key not in {c.item_key for c in first}
+
+
+def test_tasks_due_names_only_the_three_most_overdue_of_the_listed_tasks() -> None:
+    listed = tuple(
+        TaskItem(ref=TASKS_REF, line=n, text=f"Task {n}", due=TODAY, tags=None) for n in range(5)
+    )
+    found = detect(tasks_observation(*listed), settings(), (), NOW)
+    assert [c.title for c in found if c.type == "tasks_due"] == ["Task 0", "Task 1", "Task 2"]
+    twice = replace(listed[0], line=9)  # the same line written again is one item, one place
+    found = detect(tasks_observation(twice, *listed), settings(), (), NOW)
+    assert [c.title for c in found if c.type == "tasks_due"] == ["Task 0", "Task 1", "Task 2"]
 
 
 def test_tasks_due_absent_without_kept_tasks_or_with_its_watch_off() -> None:
@@ -1175,6 +1220,19 @@ def test_routine_word_matches_the_rules_own_threshold(delta: timedelta, word: st
     [candidate] = [c for c in detect(obs, settings(), (), NOW) if c.type == "routine"]
     assert candidate.words["next_run"] == word
     assert candidate.facts == {"workspace_id": WID, "routine_id": "r-1", "paused": False}
+
+
+def test_each_run_of_a_routine_has_its_own_key() -> None:
+    def key(routine_id: str, at: datetime) -> str:
+        found = rich_observation(
+            page=page(routine_id=routine_id, next_run=at, routines_paused=False)
+        )
+        [candidate] = [c for c in detect(found, settings(), (), NOW) if c.type == "routine"]
+        return candidate.item_key
+
+    soon = NOW + timedelta(hours=1)
+    assert key("r-1", soon) == key("r-1", soon)
+    assert len({key("r-1", soon), key("r-1", soon + timedelta(days=1)), key("r-2", soon)}) == 3
 
 
 def test_routine_absent_without_a_routine_on_the_page() -> None:
@@ -1773,7 +1831,7 @@ def test_gather_reads_kanban_on_the_shared_scan(
     assert obs.kanban is not None
     assert [one.ref for one in obs.kanban.cards] == [f"kanban/n{n:03}.md" for n in range(128)]
     assert (obs.kanban.unread, obs.kanban.complete) == (("kanban/n128.md", "kanban/n129.md"), True)
-    assert [goal.ref for goal in obs.goals] == ["10-projects/alpha/alpha.md"]
+    assert [goal.ref for goal in goals_of(obs)] == ["10-projects/alpha/alpha.md"]
     assert "kanban_partial" in obs.failures
     assert "kanban_unknown" not in obs.failures
 

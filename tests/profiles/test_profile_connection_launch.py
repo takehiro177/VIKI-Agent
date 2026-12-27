@@ -73,6 +73,7 @@ def restart(service: Any, vault: Path) -> ProfileLaunchService:
         service.readiness,
         vault,
         service.transcript_exists,
+        last_cli_version=service.last_cli_version,
         connections=service.connections,
         route_can_start=service.route_can_start,
     )

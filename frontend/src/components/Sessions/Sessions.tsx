@@ -17,6 +17,7 @@ import {
 } from "../../clients/conversations/sessionMetadataApi";
 import type { LiveNowState } from "../../state/liveNow";
 import { isArchiveOnly } from "../../state/sessionOrganization";
+import { documentVisibility } from "../../state/visibility";
 import { Icon } from "../Icon/Icon";
 import { RootLabel } from "../RootLabel/RootLabel";
 import { rootScale } from "../Shell/useLayoutMode";
@@ -47,7 +48,24 @@ export interface SessionMetadataStore {
   clearArchiveOnly(sessionId: string): Promise<boolean>;
 }
 
-export function useSessionMetadata(api: SessionMetadataApi | undefined): SessionMetadataStore {
+/** Showing a window fires `visibilitychange` and `focus` together, and a person may switch back and
+ * forth: the labels are read again at most this often. */
+const REREAD_MS = 3_000;
+
+const sameLabel = (a: SessionMetadata, b: SessionMetadata): boolean =>
+  a.revision === b.revision &&
+  a.title === b.title &&
+  a.pinned === b.pinned &&
+  a.archived === b.archived &&
+  (a.unread ?? false) === (b.unread ?? false) &&
+  (a.color ?? null) === (b.color ?? null);
+
+/** The labels of this window's chats. Another window changes them too and tells no one, so they are
+ * read again, quietly, when this window is shown or focused and after a save it refused. */
+export function useSessionMetadata(
+  api: SessionMetadataApi | undefined,
+  now: () => number = Date.now,
+): SessionMetadataStore {
   const [sessions, setSessions] = useState<readonly SessionMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -57,51 +75,95 @@ export function useSessionMetadata(api: SessionMetadataApi | undefined): Session
   latest.current = sessions;
   const pendingNow = useRef(new Set<string>());
   const removedIds = useRef(new Map<string, number>());
+  const writtenIds = useRef(new Map<string, number>());
   const generation = useRef(0);
-  const reload = useCallback(async () => {
-    if (!api) {
-      readApi.current = api;
-      setLoading(false);
-      return;
-    }
-    const stamp = ++generation.current;
-    setLoading(true);
-    try {
-      const rows = await api.list();
-      if (stamp !== generation.current) return;
-      const visible = rows.filter((row) => {
-        const removedAt = removedIds.current.get(row.session_id);
-        if (removedAt === undefined) return true;
-        if (stamp > removedAt) {
-          removedIds.current.delete(row.session_id);
-          return true;
-        }
-        return false;
-      });
-      const merged = visible.map((row) => {
-        const newer = latest.current.find((item) => item.session_id === row.session_id);
-        return newer && newer.revision > row.revision ? newer : row;
-      });
-      for (const row of latest.current)
-        if (!merged.some((item) => item.session_id === row.session_id)) merged.push(row);
-      latest.current = merged;
-      setSessions(merged);
-      setError(null);
-    } catch {
-      if (stamp === generation.current) setError("load_failed");
-    } finally {
-      if (stamp === generation.current) {
+  const reading = useRef<"loud" | "quiet" | null>(null);
+  const lastRead = useRef(Number.NEGATIVE_INFINITY);
+  const clock = useRef(now);
+  clock.current = now;
+  /** A quiet read shows nothing but what it found: no loading, no error, and no word taken back
+   * from a save that failed. One that takes over from a loud read still pending is loud itself. */
+  const read = useCallback(
+    async (asked: "loud" | "quiet") => {
+      if (!api) {
         readApi.current = api;
         setLoading(false);
+        return;
       }
-    }
-  }, [api]);
+      const kind = reading.current === "loud" ? "loud" : asked;
+      const stamp = ++generation.current;
+      reading.current = kind;
+      lastRead.current = clock.current();
+      if (kind === "loud") setLoading(true);
+      try {
+        const rows = await api.list();
+        if (stamp !== generation.current) return;
+        const visible = rows.filter((row) => {
+          const removedAt = removedIds.current.get(row.session_id);
+          if (removedAt === undefined) return true;
+          if (stamp > removedAt) {
+            removedIds.current.delete(row.session_id);
+            return true;
+          }
+          return false;
+        });
+        const held = new Map(latest.current.map((row) => [row.session_id, row]));
+        const savedMeanwhile = (id: string) => (writtenIds.current.get(id) ?? 0) >= stamp;
+        // Only a row saved while this read ran outranks the server's: a label deleted and made again
+        // elsewhere starts at revision 1, below the one held here.
+        const merged = visible.map((row) => {
+          const mine = held.get(row.session_id);
+          if (!mine) return row;
+          if (sameLabel(mine, row)) return mine;
+          return mine.revision > row.revision && savedMeanwhile(row.session_id) ? mine : row;
+        });
+        const listed = new Set(merged.map((row) => row.session_id));
+        // A row the server does not list is gone, unless it was saved while this read ran.
+        for (const row of latest.current)
+          if (savedMeanwhile(row.session_id) && !listed.has(row.session_id)) merged.push(row);
+        // Nothing new keeps the list object, so a read on focus redraws nothing.
+        if (
+          merged.length !== latest.current.length ||
+          merged.some((row) => held.get(row.session_id) !== row)
+        ) {
+          latest.current = merged;
+          setSessions(merged);
+        }
+        setError((was) => (kind === "loud" || was === "load_failed" ? null : was));
+      } catch {
+        if (stamp === generation.current && kind === "loud") setError("load_failed");
+      } finally {
+        if (stamp === generation.current) {
+          reading.current = null;
+          readApi.current = api;
+          setLoading(false);
+        }
+      }
+    },
+    [api],
+  );
+  const reload = useCallback(() => read("loud"), [read]);
   useEffect(() => {
+    // The read of an api that went away is dropped, so it takes nothing over.
+    reading.current = null;
     void reload();
     return () => {
       generation.current += 1;
     };
   }, [reload]);
+  useEffect(() => {
+    if (!api) return;
+    const shown = () => {
+      if (documentVisibility.hidden() || reading.current !== null) return;
+      if (clock.current() - lastRead.current >= REREAD_MS) void read("quiet");
+    };
+    const stopListening = documentVisibility.onChange(shown);
+    window.addEventListener("focus", shown);
+    return () => {
+      stopListening();
+      window.removeEventListener("focus", shown);
+    };
+  }, [api, read]);
   const update = useCallback(
     async (sessionId: string, patch: SessionMetadataPatch) => {
       if (!api || pendingNow.current.has(sessionId)) return null;
@@ -110,6 +172,7 @@ export function useSessionMetadata(api: SessionMetadataApi | undefined): Session
       setPending(new Set(pendingNow.current));
       try {
         const next = await api.patch(sessionId, row?.revision ?? 0, patch);
+        writtenIds.current.set(sessionId, generation.current);
         const updated = latest.current.filter((item) => item.session_id !== sessionId);
         updated.push(next);
         latest.current = updated;
@@ -117,18 +180,16 @@ export function useSessionMetadata(api: SessionMetadataApi | undefined): Session
         setError(null);
         return next;
       } catch (cause) {
-        setError(
-          cause instanceof SessionMetadataError && cause.status === 409
-            ? "conflict"
-            : "update_failed",
-        );
+        const conflict = cause instanceof SessionMetadataError && cause.status === 409;
+        setError(conflict ? "conflict" : "update_failed");
+        if (conflict) void read("quiet");
         return null;
       } finally {
         pendingNow.current.delete(sessionId);
         setPending(new Set(pendingNow.current));
       }
     },
-    [api],
+    [api, read],
   );
   const remove = useCallback(
     async (sessionId: string) => {
@@ -145,18 +206,16 @@ export function useSessionMetadata(api: SessionMetadataApi | undefined): Session
         setError(null);
         return removed;
       } catch (cause) {
-        setError(
-          cause instanceof SessionMetadataError && cause.status === 409
-            ? "conflict"
-            : "remove_failed",
-        );
+        const conflict = cause instanceof SessionMetadataError && cause.status === 409;
+        setError(conflict ? "conflict" : "remove_failed");
+        if (conflict) void read("quiet");
         return false;
       } finally {
         pendingNow.current.delete(sessionId);
         setPending(new Set(pendingNow.current));
       }
     },
-    [api],
+    [api, read],
   );
   const clearArchiveOnly = useCallback(
     async (sessionId: string) => {

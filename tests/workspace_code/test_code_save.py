@@ -411,6 +411,25 @@ def test_a_changed_file_is_a_conflict_and_stays_as_it_is(tmp_path: Path) -> None
     assert _files(env.root) == {"a.txt"}
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="needs a case-insensitive volume (NTFS)")
+def test_a_save_under_a_stale_letter_case_names_the_file_on_disk(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    folder = env.root / "docs"
+    folder.mkdir()
+    (folder / "readme.md").write_bytes(b"old\n")
+    (folder / "readme.md").rename(folder / "README.md")  # `git mv` in a chat
+
+    result = env.save("docs/readme.md", "new\n", expected=_sha(b"old\n"))
+    assert (result.status, result.sha256, result.renamed_to) == ("conflict", None, "docs/README.md")
+    assert (folder / "README.md").read_bytes() == b"old\n"
+
+    saved = env.save("docs/README.md", "new\n", expected=_sha(b"old\n"))
+    assert (saved.status, saved.renamed_to) == ("saved", None)
+    assert [(entry.name, entry.read_bytes()) for entry in folder.iterdir()] == [
+        ("README.md", b"new\n")
+    ]
+
+
 def test_no_hash_creates_an_absent_name_and_conflicts_on_an_existing_one(tmp_path: Path) -> None:
     env = _env(tmp_path)
     created = env.save("new.py", "print(1)\n")

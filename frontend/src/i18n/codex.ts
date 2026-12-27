@@ -23,16 +23,16 @@ export const catalog = defineCatalog({
     "codex.account.checking": "Checking Codex…",
     "codex.account.unknown": "Codex status is unknown.",
     "codex.account.guide": "Codex CLI setup",
-    "codex.account.manage": "Manage Codex sign-in",
     "codex.account.install": "Install or update the Codex CLI, then check Codex.",
     "codex.account.missing": "CLI not found",
+    "codex.account.outdated": "Update needed",
     "codex.account.signed_out": "Signed out",
     "codex.account.ready": "Ready",
     "codex.account.unavailable": "Unavailable",
     "codex.account.notify":
       "Codex can't start: its settings file in VIKI Agent's data folder names a program to run after each turn. Remove the notify line from {path}, then try again.",
     "codex.account.browser":
-      "Finish signing in in your browser. VIKI Agent is checking for completion.",
+      "Use your browser to finish signing in. VIKI Agent is checking for completion.",
     "codex.account.error.check": "Couldn't check Codex. Try again when the CLI is available.",
     "codex.account.error.sign_in": "Couldn't confirm Codex sign-in. Check its status to continue.",
     "codex.account.error.cancel": "Couldn't cancel sign-in. Check its status to continue.",

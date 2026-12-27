@@ -32,7 +32,7 @@ from viki_agent.decision_loop.contracts import (
     SeatWaiting,
     canonical_json,
 )
-from viki_agent.events import Event, SessionClosed, TurnDone
+from viki_agent.events import Event, SessionClosed, TurnDone, TurnStarted
 
 Envelope = dict[str, Any]
 Step = ModelError | Mapping[str, Answer]
@@ -239,13 +239,15 @@ class FakeActor:
 
     `send` records the text and answers `send_result`; a truthy answer starts a turn (`busy`).
     `emit` hands an event's envelope to every subscriber, after a turn end or a close has
-    cleared `busy`. `interrupt` only counts.
+    cleared `busy` and a turn start has set it. `interrupt` only counts. A test clears `live`
+    itself, as the actor does before it tells its agents' end and the close.
     """
 
     def __init__(self, session_id: str, *, send_result: bool | None = True) -> None:
         self.session_id = session_id
         self.send_result = send_result
         self.busy = False
+        self.live = True
         self.sent: list[str] = []
         self.interrupts = 0
         self.subscribers: list[Callable[[Envelope], None]] = []
@@ -272,8 +274,8 @@ class FakeActor:
     def emit(self, event: Event) -> Envelope:
         self._seq += 1
         envelope = event.envelope(self.session_id, self._seq)
-        if isinstance(event, TurnDone | SessionClosed):
-            self.busy = False
+        if isinstance(event, TurnStarted | TurnDone | SessionClosed):
+            self.busy = isinstance(event, TurnStarted)
         for subscriber in list(self.subscribers):
             subscriber(envelope)
         return envelope

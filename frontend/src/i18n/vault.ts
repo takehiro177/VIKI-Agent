@@ -2,14 +2,12 @@ import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
   en: {
-    "vault.nav.label": "Vault sections",
     "vault.nav.front": "Front page",
     "vault.nav.knowledge": "Knowledge",
     "vault.nav.sources": "Sources",
     "vault.nav.maps": "Maps",
     "vault.nav.else": "Everything else",
     "vault.nav.all": "All notes",
-    "vault.intro.front": "Recent notes, bookmarks and topics from this vault.",
     "vault.folder.inbox": "Inbox",
     "vault.folder.projects": "Projects",
     "vault.folder.areas": "Areas",
@@ -23,6 +21,7 @@ export const catalog = defineCatalog({
     "vault.block.topics": "Topics",
     "vault.block.bookmarks": "Bookmarks",
     "vault.block.week": "This week",
+    "vault.action.try_again": "Try again",
     "vault.action.show_latest": "Show latest",
     "vault.action.show_all": "Show all",
     "vault.action.show_more": "Show more",
@@ -39,6 +38,8 @@ export const catalog = defineCatalog({
     "vault.count.at_least_one": "at least {count} note",
     "vault.coverage.source": "In notes read from Knowledge, Sources and Maps",
     "vault.coverage.partial": "Partial",
+    "vault.coverage.link_limit": "only the first 256 links of a note are read",
+    "vault.coverage.hit_limit": "only the first 100 are shown",
     "vault.coverage.read_failure": "Some note details could not be read.",
     "vault.rediscover.hint": "Knowledge files unchanged for at least 30 days.",
     "vault.time.added": "Added {date}",
@@ -51,6 +52,8 @@ export const catalog = defineCatalog({
     "vault.empty.partial": "No notes from this folder in the scanned results.",
     "vault.empty.else": "No other folders in this listing.",
     "vault.empty.lead": "No featured note yet.",
+    "vault.empty.latest": "No dated notes yet.",
+    "vault.empty.latest_other": "No other dated notes yet.",
     "vault.empty.rediscover": "No older knowledge notes found.",
     "vault.reader.related": "Related",
     "vault.reader.links": "Links",
@@ -59,8 +62,25 @@ export const catalog = defineCatalog({
     "vault.reader.remove_bookmark": "Remove bookmark",
     "vault.reader.bookmark_hint":
       "Bookmarks keep this exact path. If the note moves, this bookmark will show as missing.",
+    "vault.editor.renamed":
+      "Another program renamed this note to {name}. Your draft is still here. Save again to save it there.",
     "vault.reader.bot_memory_read_only":
-      "Bot memory is read-only in Vault. Ask the Bot to change it from its page.",
+      "Bot memory is read-only in Vault. Change it in your own editor.",
+    "vault.recovery.finish": "Finish this save",
+    "vault.recovery.finish_confirm":
+      "This puts the text you saved into the note. A version another program wrote since then is never overwritten.",
+    "vault.recovery.finish_gone":
+      "This save's record is gone, and the file may not have its text. Open the file to check.",
+    "vault.recovery.finish_refused":
+      "Couldn't finish this save because its files have changed. Nothing newer was overwritten.",
+    "vault.recovery.forget_absent_file_confirm":
+      "This drops the app's record only. The file may be missing from the folder now, and forgetting the record doesn't bring it back: its text stays only in the hidden .viki- files there.",
+    "vault.recovery.text_in_stage":
+      "The previous save didn't finish. What you saved may be only in the hidden file {name}, in the same folder. Copy what you need from it before you discard this record.",
+    "vault.recovery.discard_absent_confirm":
+      "This discards only the record of this save. The note may be missing from the vault now, and discarding the record doesn't bring it back: its text stays only in the vault's hidden .viki- files.",
+    "vault.backup.unfinished_save":
+      "left by a save that stopped partway. A note's text may be only in this file, and the backup doesn't copy it.",
     "vault.recovery.bot_memory_read_only":
       "Bot memory is read-only in Vault, so this note can't be restored here. Its recovery copy is kept until it expires.",
   },

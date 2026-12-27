@@ -178,6 +178,7 @@
 .vsp-bar-part {
   flex-basis: 0;
   min-width: 4px;
+  background: var(--vault-tone);
 }
 
 .vsp-legend {
@@ -221,10 +222,6 @@
 
 .vsp-insight [data-tone="none"] {
   --vault-tone: var(--t3);
-}
-
-.vsp-bar-part {
-  background: var(--vault-tone);
 }
 
 .vsp-coverage {

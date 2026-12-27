@@ -31,7 +31,8 @@ What lives here:
 - protocols `ModelPort`, `MissionHost`, `MissionSession`, `SeatHost`, `LookHost`, `CodeHost`,
   `CheckHost`, `CardStops`, `WorkerStops` and `InboxHost`; errors
   `ModelError` and `DecisionLoopError`;
-- pure helpers `canonical_json`, `sha256_hex`, `item_key`, `parse_settings` and `quiet_until`.
+- pure helpers `canonical_json`, `sha256_hex`, `item_key`, `within_cap`, `parse_settings` and
+  `quiet_until`.
 
 Pure: no I/O and no clock reads. It imports nothing else from the app, so any module, the
 settings registry included, can import it without a cycle.
@@ -43,7 +44,8 @@ import hashlib
 import json
 import unicodedata
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
@@ -730,10 +732,14 @@ class _State(Protocol):
 
 class MissionSession(Protocol):
     """What a mission reaches of `SessionActor`. It has no way to answer a card, so a mission
-    cannot answer its chat's permission requests."""
+    cannot answer its chat's permission requests. `live` is false once the chat has let go of its
+    process."""
 
     @property
     def busy(self) -> bool: ...
+
+    @property
+    def live(self) -> bool: ...
 
     def subscribe(self, subscriber: Callable[[dict[str, Any]], None]) -> Callable[[], None]: ...
 
@@ -760,8 +766,9 @@ class MissionHost(Protocol):
 class SeatRoutine:
     """A vault routine as the seat planner sees it: `state` its stored state, `revision` its
     current revision, `tested_revision` the revision last tested (None when none was), `seat` the
-    seat name its revision claims (None when it claims none) and `stop_at_draft` whether its
-    revision stops at a draft."""
+    seat name its revision claims (None when it claims none), `stop_at_draft` whether its
+    revision stops at a draft and `bot_id` the Bot its runs belong to (None when no Bot has its
+    profile)."""
 
     routine_id: str
     state: str
@@ -769,6 +776,7 @@ class SeatRoutine:
     tested_revision: int | None
     seat: str | None
     stop_at_draft: bool
+    bot_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1021,9 +1029,9 @@ class CodeHost(Protocol):
 
 
 class CardStops(Protocol):
-    """What Stop all reaches of the cards that start by themselves: `stop_auto` interrupts every
-    live run of a card the window started without the user's click and answers how many it
-    stopped. It runs on the event loop, and the caller treats a failure as logged, not raised."""
+    """What Stop all reaches of the cards that start by themselves: `stop_auto` stops every live
+    run of a card the window started without the user's click and answers how many it stopped. It
+    runs on the event loop, and the caller treats a failure as logged, not raised."""
 
     async def stop_auto(self) -> int: ...
 
@@ -1249,6 +1257,26 @@ def sha256_hex(text: str) -> str:
 def item_key(*parts: str) -> str:
     """An item's stable key: `sha256_hex` of `parts` joined by the unit separator."""
     return sha256_hex("\x1f".join(parts))
+
+
+def within_cap(
+    candidates: Iterable[Candidate], cap: int, settled: AbstractSet[str]
+) -> list[Candidate]:
+    """The first `cap` of `candidates`, in order, and among them every one whose key is in
+    `settled` (the user answered it, or VIKI's chat for it exists), which takes no place: it never
+    shows again, so it must not keep the next one out. Nor does a key that is already there."""
+    kept: list[Candidate] = []
+    keys: set[str] = set()
+    for candidate in candidates:
+        if candidate.item_key in keys:
+            continue
+        keys.add(candidate.item_key)
+        if candidate.item_key not in settled:
+            if cap <= 0:
+                continue
+            cap -= 1
+        kept.append(candidate)
+    return kept
 
 
 _CADENCES = ("change", "5m", "15m")

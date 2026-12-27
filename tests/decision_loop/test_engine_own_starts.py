@@ -1,7 +1,10 @@
 """The starts VIKI makes on its own read their item again just before they start: an item the
 user closed or deferred (Not useful, Mute, Later) after the cycle committed it, while the cycle
 still asked the model about later items, starts no mission, no saved check and no inbox run, and a
-deferred one is not remembered as tried. And an inbox capture dated at the calendar's edge stops no
+deferred one is not remembered as tried; a kind muted or deferred on one item holds the others too.
+A model request made after the user changed what may be sent, turned Decision off or removed the key
+is not sent. A project overview held by another program for a check asks nothing and starts nothing
+again. And an inbox capture dated at the calendar's edge stops no
 cycle's detection.
 
 The saved plan test uses the saved actions rig to follow the same item into the next day."""
@@ -58,9 +61,17 @@ from viki_agent.decision_loop.key_store import DecisionKeyStore
 from viki_agent.decision_loop.missions import MissionError, MissionService
 from viki_agent.decision_loop.presence import PresenceTracker
 from viki_agent.decision_loop.store import DecisionLoopStore
+from viki_agent.events import TurnDone, Usage
 from viki_agent.state import AppState, Prefs
 from viki_agent.vaults.decisions import DecisionService
-from viki_agent.vaults.vault import VaultService
+from viki_agent.vaults.vault import (
+    DEADLINE_SECONDS,
+    Note,
+    ScanResult,
+    VaultError,
+    VaultService,
+)
+from viki_agent.workspaces import WorkspaceService
 
 JST = timezone(timedelta(hours=9))
 NEW_YORK = timezone(timedelta(hours=-5))
@@ -162,7 +173,7 @@ class Rig:
             clock=self.clock,
             attended=lambda: True,
             zone=JST,
-            plan_reading=lambda: LOW_USE,
+            plan_reading=lambda *_: LOW_USE,
             checks=self.checks,
             inbox=self.inbox,
         )
@@ -207,8 +218,8 @@ def observation(*items: TaskItem) -> Observation:
     return Observation(SCOPE, "vault", VaultFacts(inbox, task_facts), (), (), None, ())
 
 
-def key_of(text: str) -> str:
-    return item_key("tasks_due", TASKS, text)
+def key_of(text: str, due: date = TODAY) -> str:
+    return item_key("tasks_due", TASKS, f"{due.isoformat()} {text}")
 
 
 def titles(model: FakeModel) -> list[str]:
@@ -242,6 +253,18 @@ def close_before_start(rig: Rig, monkeypatch: pytest.MonkeyPatch, key: str, how:
     monkeypatch.setattr(rig.engine, "_waits", waits)
 
 
+async def ask_of(rig: Rig, title: str) -> None:
+    """Let each held ask through until one about `title` is held."""
+    while True:
+        await rig.until(lambda: rig.model.in_flight == 1)
+        if titles(rig.model)[-1] == title:
+            return
+        asked = len(rig.model.requests)
+        release, rig.model.held = rig.model.held, asyncio.Event()
+        release.set()
+        await rig.until(lambda: len(rig.model.requests) > asked)  # noqa: B023
+
+
 @pytest.mark.parametrize("how", ["wrong", "later"])
 async def test_an_item_closed_mid_cycle_gets_no_chat_from_that_cycle(rig: Rig, how: str) -> None:
     """Task a is committed and listed while the cycle still asks the model about Task b; the user
@@ -254,17 +277,7 @@ async def test_an_item_closed_mid_cycle_gets_no_chat_from_that_cycle(rig: Rig, h
     rig.model.hold_at = 1  # every ask waits until the test lets it through
     recheck = asyncio.ensure_future(rig.engine.recheck())
 
-    # Let Task a's asks through, then hold Task b's.
-    while True:
-        await rig.until(lambda: rig.model.in_flight == 1)
-        if titles(rig.model)[-1] == "Task b":
-            break
-        asked = len(rig.model.requests)
-        release = rig.model.held
-        rig.model.held = asyncio.Event()
-        release.set()
-        await rig.until(lambda: len(rig.model.requests) > asked)  # noqa: B023
-
+    await ask_of(rig, "Task b")
     listed = rig.agenda.item(SCOPE, key_of("Task a"))
     assert listed is not None and (listed.state, listed.timing) == ("open", "now")
     close(rig, key_of("Task a"), how)
@@ -276,6 +289,236 @@ async def test_an_item_closed_mid_cycle_gets_no_chat_from_that_cycle(rig: Rig, h
     assert after is not None and after.state == ("open" if how == "later" else "dismissed")
     assert key_of("Task a") not in [mission.item_key for mission in rig.missions.running()]
     assert (SCOPE, key_of("Task a")) not in rig.engine._attempts
+
+
+def press(rig: Rig, key: str, value: str) -> None:
+    """The user presses Stop these ("mute") or Not now ("later") on the item: the label with its
+    preference, then the item's state, as the service writes them."""
+    found = rig.agenda.item(SCOPE, key)
+    assert found is not None
+    rig.store.feedback(
+        SCOPE,
+        episode_id=found.episode_id,
+        value=value,
+        reason=None,
+        source="launcher",
+        now=rig.clock.wall(),
+    )
+    close(rig, key, value)
+
+
+@pytest.mark.parametrize("value", ["mute", "later"])
+async def test_a_kind_stopped_mid_cycle_holds_the_chat_of_another_item(
+    rig: Rig, value: str
+) -> None:
+    """Tasks a and b are committed while the cycle still asks about Task c; the user presses Stop
+    these (or Not now) on Task a. The kind holds, so no chat starts for Task b or c either."""
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"), task("Task b"), task("Task c"))
+    rig.model.hold_at = 1
+    recheck = asyncio.ensure_future(rig.engine.recheck())
+    await ask_of(rig, "Task c")
+    press(rig, key_of("Task a"), value)
+    rig.model.hold_at = None
+    rig.model.held.set()
+    await asyncio.wait_for(recheck, HANG_GUARD_S)
+    assert rig.missions.running() == []
+
+
+@pytest.mark.parametrize("held", ["Task a", "Task b"], ids=["before-its-ask", "during-its-ask"])
+@pytest.mark.parametrize("value", ["mute", "later"])
+async def test_a_press_while_a_check_runs_outlasts_the_items_commit(
+    rig: Rig, value: str, held: str
+) -> None:
+    """Task b is listed from an earlier check. The user presses Stop these or Not now on it while
+    the next check asks about Task a, or about Task b itself: the check does not write its own
+    timing over the press, and it sends no request about a kind stopped before it."""
+    rig.observation = observation(task("Task b"))
+    await rig.engine.recheck()  # no key yet: listed by the rules
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    rig.observation = observation(task("Task a"), task("Task b"))
+    rig.model.hold_at = 1
+    recheck = asyncio.ensure_future(rig.engine.recheck())
+    await ask_of(rig, held)
+    press(rig, key_of("Task b"), value)
+    rig.model.hold_at = None
+    rig.model.held.set()
+    await asyncio.wait_for(recheck, HANG_GUARD_S)
+    found = rig.agenda.item(SCOPE, key_of("Task b"))
+    assert found is not None
+    if value == "later":
+        assert (found.state, found.timing) == ("open", "at")
+        assert found.defer_until == stamp(WALL + LATER)
+    else:
+        assert (found.state, found.level) == ("dismissed", "silent")
+        assert ("Task b" in titles(rig.model)) == (held == "Task b")
+    assert rig.missions.running() == []
+
+
+class BusyReader(VaultService):
+    """A vault whose notes in `busy` another program holds open for writing, and that cannot
+    be listed while `lost`."""
+
+    def __init__(self, owner: WorkspaceService) -> None:
+        super().__init__(owner)
+        self.busy: set[str] = set()
+        self.refusal = "target_busy"
+        self.lost = False
+
+    def read(self, workspace_id: str, ref: str) -> Note:
+        if ref in self.busy:
+            raise VaultError(self.refusal)
+        return super().read(workspace_id, ref)
+
+    def scan(self, workspace_id: str, *, deadline: float = DEADLINE_SECONDS) -> ScanResult:
+        if self.lost:
+            raise VaultError("root_unavailable")
+        return super().scan(workspace_id, deadline=deadline)
+
+
+ALPHA, BETA = "10-projects/alpha/alpha.md", "10-projects/beta/beta.md"
+
+
+def two_projects(rig: Rig, tmp_path: Path) -> tuple[Path, BusyReader]:
+    """The rig over a real vault of two active projects and a task due today."""
+    vault = tmp_path / "vault"
+    for ref, title in ((ALPHA, "Alpha launch"), (BETA, "Beta research")):
+        write_note(vault / ref, f"---\ntype: project\nstatus: active\n---\n# {title}\n")
+    write_note(vault / TASKS, f"- [ ] Pay the invoice \U0001f4c5 {TODAY.isoformat()}\n")
+    owner = workspaces(vault)
+    reader = BusyReader(owner)
+    decisions = cast(DecisionService, FakeDecisions())
+
+    def real(page: PageFacts | None, today: date, kanban: bool = False) -> Observation:
+        return replace(gather(owner, reader, decisions, page, today, kanban), scope=SCOPE)
+
+    rig.gather = real
+    rig.engine = rig.build()
+    rig.keys.save(KEY)
+    rig.model.answers = dict(PREPARE)
+    return vault, reader
+
+
+async def plan_ended(rig: Rig) -> int:
+    """Run the check that starts the task's chat, end that chat, and let its report settle;
+    answer how many requests that took."""
+    await rig.engine.recheck()
+    (mission,) = rig.missions.running()
+    rig.host.actors[mission.session_id].emit(TurnDone(status="success", usage=Usage()))
+    await rig.engine.recheck()
+    await rig.engine.recheck()
+    return len(rig.model.requests)
+
+
+@pytest.mark.parametrize("why", ["busy", "lost"])
+async def test_a_project_unread_for_one_check_asks_and_starts_nothing_again(
+    rig: Rig, tmp_path: Path, why: str
+) -> None:
+    """While another program holds an overview open, or the vault cannot be listed, the
+    check keeps the goals the last one read, so the task keeps its state."""
+    _vault, reader = two_projects(rig, tmp_path)
+    asked = await plan_ended(rig)
+    if why == "busy":
+        reader.busy = {ALPHA}
+    else:
+        reader.lost = True
+    await rig.engine.recheck()
+    reader.busy, reader.lost = set(), False
+    await rig.engine.recheck()
+    assert len(rig.model.requests) == asked
+    assert len([call for call in rig.host.calls if call[0] == "create"]) == 1
+
+
+@pytest.mark.parametrize("why", ["done", "gone", "private"])
+async def test_a_project_that_is_no_goal_any_more_leaves_the_request(
+    rig: Rig, tmp_path: Path, why: str
+) -> None:
+    """An overview that is no longer active, is gone, or may no longer be read is not kept."""
+    vault, reader = two_projects(rig, tmp_path)
+    asked = await plan_ended(rig)
+    if why == "done":
+        write_note(vault / ALPHA, "---\ntype: project\nstatus: done\n---\n# Alpha launch\n")
+    elif why == "gone":
+        (vault / ALPHA).unlink()
+    else:
+        reader.busy, reader.refusal = {ALPHA}, "private_path"
+    rig.clock.advance(60)
+    await rig.engine.recheck()
+    assert len(rig.model.requests) > asked
+    owner_part = rig.model.requests[-1].state["owner"]
+    assert isinstance(owner_part, dict) and owner_part["goals"] == ["Beta research"]
+
+
+# ---- the settings and the key are read again before each request ---------------------------------
+
+
+CHANGES: Mapping[str, Mapping[str, object]] = {
+    "never-send": {"decision.never_send": ["10-projects/plan/"]},
+    "level": {"decision.send_level": "titles"},
+    "decisions-off": {"decision.watch.decisions": False},
+    "off": {"decision.enabled": False},
+    "paused": {"decision.paused_until": stamp(WALL + timedelta(hours=1))},
+    "cap": {"decision.daily_cap_usd": 0.1},
+    "key-removed": {},
+    "key-replaced": {},
+}
+
+
+def change(rig: Rig, name: str) -> None:
+    rig.values.update(CHANGES[name])
+    if name == "key-removed":
+        rig.keys.remove()
+    elif name == "key-replaced":
+        rig.keys.save(f"{KEY}-new")
+
+
+@pytest.mark.parametrize("name", list(CHANGES))
+async def test_a_change_saved_during_a_check_holds_its_next_requests(rig: Rig, name: str) -> None:
+    """The user changes what may be sent, or stops the spending, while Task a's request is on its
+    way. Neither its shadow request nor Task b's is sent, and once the change is undone the next
+    check asks Task b."""
+    rig.keys.save(KEY)
+    rig.values["decision.shadow"] = "latest"
+    rig.model.answers = {**STRONG, "importance": ScoreAnswer(0.0, 0.9, {0: 1.0})}
+    before = dict(rig.values)
+    if name == "cap":
+        rig.store.add_spend(SCOPE, TODAY.isoformat(), 150_000, WALL)
+    rig.observation = observation(task("Task a"), task("Task b"))
+    rig.model.hold_at = 1
+    recheck = asyncio.ensure_future(rig.engine.recheck())
+    await rig.until(lambda: rig.model.in_flight == 1)
+    change(rig, name)
+    rig.model.hold_at = None
+    rig.model.held.set()
+    await asyncio.wait_for(recheck, HANG_GUARD_S)
+    assert titles(rig.model) == ["Task a"]
+
+    rig.values.clear()
+    rig.values.update(before)
+    rig.keys.save(KEY)
+    await rig.engine.recheck()
+    assert "Task b" in titles(rig.model)
+
+
+async def test_a_change_saved_while_a_request_waits_for_its_slot_holds_it(rig: Rig) -> None:
+    """Two key tests hold every slot, so Task a's request waits; the user adds its folder to Never
+    send meanwhile. The request that gets the next free slot is not sent."""
+    rig.keys.save(KEY)
+    rig.observation = observation(task("Task a"))
+    rig.model.hold_at = 1
+    tests = [asyncio.ensure_future(rig.engine.test_key()) for _ in range(2)]
+    await rig.until(lambda: rig.model.in_flight == 2)
+    rig.engine.start()
+    await rig.until(lambda: rig.clock.pending == 1)  # the request, waiting for a slot
+    change(rig, "never-send")
+    rig.model.held.set()
+    for test in tests:
+        await asyncio.wait_for(test, HANG_GUARD_S)
+    await rig.until(lambda: rig.agenda.item(SCOPE, key_of("Task a")) is not None)
+    await rig.engine.stop()
+    assert "Task a" not in titles(rig.model)
 
 
 saved_rig = saved.rig

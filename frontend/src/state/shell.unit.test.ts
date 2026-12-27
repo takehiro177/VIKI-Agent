@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Capabilities, CheckResult, SettingsView } from "../clients/app/shellApi";
 import { ShellApiError } from "../clients/app/shellApi";
 import {
@@ -188,7 +187,7 @@ describe("shell store", () => {
     expect(store.getSnapshot().errors.workspaces).toBe("");
   });
 
-  it("a reconnect re-reads capabilities and nothing else", async () => {
+  it("a reconnect re-reads capabilities, settings and the vaults and projects, once", async () => {
     const api = fakeShellApi();
     const appStore = new AppStore();
     const store = createShellStore(api, appStore);
@@ -197,10 +196,11 @@ describe("shell store", () => {
     expect(methodsOf(api.calls)).toEqual(["capabilities", "settings", "workspaces"]);
 
     appStore.setStatus("open");
-    expect(methodsOf(api.calls).slice(3)).toEqual(["capabilities"]);
+    expect(methodsOf(api.calls).slice(3)).toEqual(["capabilities", "settings", "workspaces"]);
+    await flush();
     // Still open: nothing transitioned, so nothing is re-read.
     appStore.setStatus("open");
-    expect(api.calls).toHaveLength(4);
+    expect(api.calls).toHaveLength(6);
 
     // AppStore notifies on every commit, not only on a status change. A live turn commits per
     // streamed frame, and each one would be a GET /api/v2/capabilities without the guard.
@@ -210,16 +210,17 @@ describe("shell store", () => {
         seq: view.seq + 1,
       }));
     expect(appStore.getSnapshot().status).toBe("open");
-    expect(api.calls).toHaveLength(4);
+    expect(api.calls).toHaveLength(6);
 
     appStore.setStatus("reconnecting");
     appStore.setStatus("open");
-    expect(methodsOf(api.calls).slice(4)).toEqual(["capabilities"]);
+    expect(methodsOf(api.calls).slice(6)).toEqual(["capabilities", "settings", "workspaces"]);
+    await flush();
 
     store.stop();
     appStore.setStatus("reconnecting");
     appStore.setStatus("open");
-    expect(api.calls).toHaveLength(5);
+    expect(api.calls).toHaveLength(9);
   });
 
   it("recovery mode is derived from the capabilities it read", async () => {
@@ -512,6 +513,83 @@ describe("shell store", () => {
       expect(store.getSnapshot().settings?.effective["layout.launcher"]).toBe("90,80");
     },
   );
+
+  /** A server that stores the first write and loses its answer; later writes answer. */
+  function losesFirstAnswer() {
+    const api = fakeShellApi({ settings: documentAt(3, { "appearance.density": "comfortable" }) });
+    const save = api.patchSettings;
+    const lost = new ShellApiError(0, "timeout");
+    let first = true;
+    api.patchSettings = async (id, revision, changes) => {
+      if (revision !== api.data.settings.revision) throw staleRevision(api.data.settings);
+      const result = await save(id, revision, changes);
+      if (!first) return result;
+      first = false;
+      throw lost;
+    };
+    return { api, lost };
+  }
+
+  it("a write whose answer is lost is saved when the settings then hold it", async () => {
+    const { api } = losesFirstAnswer();
+    const store = createShellStore(api, new AppStore());
+    await store.refreshSettings();
+    const result = await store.patch({ "appearance.density": "compact" });
+    expect(result).toMatchObject({ revision: 4, effective: { "appearance.density": "compact" } });
+    expect(store.getSnapshot().settings?.revision).toBe(4);
+  });
+
+  it.each([
+    ["a Reset", null, "default", "comfortable"],
+    [
+      "a list the server stored with sorted keys",
+      '[{"id":"a","folder":"b"}]',
+      "setting",
+      '[{"folder":"b","id":"a"}]',
+    ],
+  ] as const)(
+    "%s whose answer is lost is saved when the settings then hold it",
+    async (_name, sent, source, held) => {
+      const key = "appearance.density";
+      const before = documentAt(3, { [key]: "spacious" });
+      const api = fakeShellApi({
+        settings: { ...before, sources: { ...before.sources, [key]: "setting" } },
+      });
+      const store = createShellStore(api, new AppStore());
+      await store.refreshSettings();
+      api.patchSettings = async () => {
+        const after = documentAt(4, { [key]: held });
+        api.data.settings = { ...after, sources: { ...after.sources, [key]: source } };
+        throw new ShellApiError(0, "timeout");
+      };
+      expect((await store.patch({ [key]: sent })).revision).toBe(4);
+    },
+  );
+
+  it.each(["compact", "spacious"])(
+    "after an unanswered write nothing could confirm, choosing %s saves",
+    async (choice) => {
+      const { api, lost } = losesFirstAnswer();
+      const store = createShellStore(api, new AppStore());
+      await store.refreshSettings();
+      api.fail("settings", new ShellApiError(0, "network_error"));
+      expect(await refusal(store.patch({ "appearance.density": "compact" }))).toBe(lost);
+      const result = await store.patch({ "appearance.density": choice });
+      expect(result.effective["appearance.density"]).toBe(choice);
+    },
+  );
+
+  it("a newer document with another value ends the memory of an unanswered write", async () => {
+    const api = fakeShellApi({ settings: documentAt(3, { "appearance.density": "comfortable" }) });
+    const store = createShellStore(api, new AppStore());
+    await store.refreshSettings();
+    api.fail("patchSettings", new ShellApiError(0, "network_error"));
+    await refusal(store.patch({ "appearance.density": "compact" }));
+    store.adoptSettings(documentAt(4, { "appearance.density": "comfortable" }));
+    const elsewhere = staleRevision(documentAt(5, { "appearance.density": "compact" }));
+    api.fail("patchSettings", elsewhere);
+    expect(await refusal(store.patch({ "appearance.density": "compact" }))).toBe(elsewhere);
+  });
 
   it("a refused write leaves the next queued change free to save", async () => {
     const api = deferredShellApi();
@@ -874,5 +952,156 @@ describe("shell store", () => {
     expect(canStart(bareSnapshot(capabilitiesFixture({ provider: { can_start: false } })))).toBe(
       false,
     );
+  });
+});
+
+describe("a first settings read that failed", () => {
+  it("is read again on reconnect, and a newer save is not overwritten by it", async () => {
+    const api = deferredShellApi();
+    const appStore = new AppStore();
+    const store = createShellStore(api, appStore);
+    store.start();
+    api.pending[0]?.resolve(capabilitiesFixture());
+    await flush();
+    api.pending[1]?.reject(new ShellApiError(503, "busy"));
+    api.pending[2]?.resolve(listingFixture());
+    await flush();
+
+    appStore.setStatus("open");
+    expect(methodsOf(api.pending).slice(3)).toEqual(["capabilities", "settings", "workspaces"]);
+    store.adoptSettings(settingsFixture({}, { revision: 12 }));
+    api.pending[4]?.resolve(settingsFixture({}, { revision: 3 }));
+    await flush();
+    expect(store.getSnapshot().settings?.revision).toBe(12);
+    store.stop();
+  });
+});
+
+describe("the vaults and projects, on coming back to the window", () => {
+  it.each([
+    ["a folder that is back shows", true],
+    ["another window's change of vault is not taken over", false],
+  ])("%s", async (_name, sameVault) => {
+    const listing = (root_available: boolean, active: string) => ({
+      ...listingFixture([workspaceFixture({ root_available })]),
+      active_id: active,
+    });
+    const api = deferredShellApi();
+    const store = createShellStore(api, new AppStore());
+    store.start();
+    api.pending[0]?.resolve(capabilitiesFixture());
+    await flush();
+    api.pending[1]?.resolve(settingsFixture());
+    api.pending[2]?.resolve(listing(false, "a"));
+    await flush();
+    window.dispatchEvent(new Event("focus"));
+    expect(store.getSnapshot().workspacesStatus).toBe("ready");
+    api.pending
+      .findLast((call) => call.method === "workspaces")
+      ?.resolve(listing(true, sameVault ? "a" : "b"));
+    await flush();
+    const shown = store.getSnapshot().workspaces;
+    expect(shown?.workspaces[0]?.root_available).toBe(sameVault);
+    expect(shown?.active_id).toBe("a");
+    store.stop();
+  });
+});
+
+describe("settings another window changed", () => {
+  const focus = () => window.dispatchEvent(new Event("focus"));
+  const settingsReads = (calls: { method: string }[]) =>
+    calls.filter((call) => call.method === "settings").length;
+
+  async function started(revision = 3) {
+    const api = deferredShellApi();
+    const store = createShellStore(api, new AppStore());
+    store.start();
+    api.pending[0]?.resolve(capabilitiesFixture());
+    await flush();
+    api.pending[1]?.resolve(documentAt(revision, { "chat.default_mode": "default" }));
+    api.pending[2]?.resolve(listingFixture());
+    await flush();
+    return { api, store };
+  }
+
+  it.each(["focus", "visibilitychange"])("arrive on %s", async (event) => {
+    const { api, store } = await started();
+    (event === "focus" ? window : document).dispatchEvent(new Event(event));
+    expect(settingsReads(api.pending)).toBe(2);
+    // The settings on screen stay usable while the read runs.
+    expect(store.getSnapshot().settingsStatus).toBe("ready");
+    api.pending[3]?.resolve(documentAt(4, { "chat.default_mode": "auto" }));
+    await flush();
+    expect(store.getSnapshot().settings?.effective["chat.default_mode"]).toBe("auto");
+    store.stop();
+  });
+
+  it("are not read by a window that is hidden, or stopped", async () => {
+    const { api, store } = await started();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    store.stop();
+    focus();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(settingsReads(api.pending)).toBe(1);
+  });
+
+  it("are read once however many events arrive, and an equal answer or a failure changes nothing", async () => {
+    const { api, store } = await started();
+    const before = store.getSnapshot();
+    const seen = counted(store);
+    focus();
+    document.dispatchEvent(new Event("visibilitychange"));
+    focus();
+    expect(settingsReads(api.pending)).toBe(2);
+    api.pending[3]?.resolve(documentAt(3, { "chat.default_mode": "default" }));
+    await flush();
+    focus();
+    expect(settingsReads(api.pending)).toBe(3);
+    api.pending[4]?.resolve(listingFixture());
+    api.pending[5]?.reject(new ShellApiError(503, "busy"));
+    await flush();
+    expect(seen.count()).toBe(0);
+    expect(store.getSnapshot()).toBe(before);
+    store.stop();
+  });
+
+  it("wait for this window's own save, and never replace it", async () => {
+    const { api, store } = await started();
+    const saved = documentAt(4, { "chat.default_mode": "plan" });
+    const save = store.patch({ "chat.default_mode": "plan" });
+    focus();
+    await flush();
+    expect(settingsReads(api.pending)).toBe(1);
+    api.pending[3]?.resolve({ ...saved, applies: [] });
+    await flush();
+    expect(methodsOf(api.pending).slice(3).sort()).toEqual([
+      "capabilities",
+      "patchSettings",
+      "settings",
+      "workspaces",
+    ]);
+    api.pending
+      .find((call, index) => index > 3 && call.method === "settings")
+      ?.resolve(documentAt(3, { "chat.default_mode": "default" }));
+    api.pending
+      .find((call, index) => index > 3 && call.method === "capabilities")
+      ?.resolve(capabilitiesFixture());
+    await save;
+    await flush();
+    expect(store.getSnapshot().settings?.effective["chat.default_mode"]).toBe("plan");
+    store.stop();
+  });
+
+  it("leave a read the user asked for to finish", async () => {
+    const { api, store } = await started();
+    const asked = store.refreshSettings();
+    focus();
+    expect(settingsReads(api.pending)).toBe(2);
+    api.pending[3]?.resolve(documentAt(4, {}));
+    await asked;
+    expect(store.getSnapshot().settingsStatus).toBe("ready");
+    store.stop();
   });
 });

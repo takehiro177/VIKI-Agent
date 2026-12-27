@@ -120,6 +120,7 @@ class PreviewService:
         self._listeners = listeners  # None: winproc.tcp_listeners, looked up at call time
         # Every preview by id, oldest first, reserved ones included; touched only on the loop.
         self._previews: dict[str, _Preview] = {}
+        self._ended: list[str] = []  # in the order they ended, so the latest output is kept
         # One watcher per preview that has an open window, by preview id; touched only on the loop.
         self._watchers: dict[str, asyncio.Task[None]] = {}
         self._closing = False
@@ -214,9 +215,9 @@ class PreviewService:
         self._windows.close_owner(preview.preview_id)
         if (watcher := self._watchers.pop(preview.preview_id, None)) is not None:
             watcher.cancel()
-        ended = [p.preview_id for p in self._previews.values() if p.ended_at is not None]
-        for old in ended[:-MAX_ENDED_KEPT]:
-            del self._previews[old]
+        self._ended.append(preview.preview_id)
+        while len(self._ended) > MAX_ENDED_KEPT:
+            del self._previews[self._ended.pop(0)]
 
     def _observe(self, preview: _Preview, shell: ShellRun) -> tuple[str, int | None]:
         """In a thread: the live state and the listener pid the preview's Job holds."""
@@ -332,6 +333,7 @@ class PreviewService:
         if self._get(preview_id).ended_at is None:
             raise CodeRunError("preview_running")
         del self._previews[preview_id]
+        self._ended.remove(preview_id)
 
     async def output(self, preview_id: str, after: int) -> tuple[PreviewView, Slice, bool]:
         """The preview, its output after the offset `after`, and whether it has ended and the

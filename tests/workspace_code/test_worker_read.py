@@ -8,6 +8,7 @@ import pytest
 
 from viki_agent.catalog import HistoryPage
 from viki_agent.code.worker_read import (
+    MAX_LAST_REPLY_CHARS,
     MAX_READ_CHARS,
     MAX_READ_MESSAGES,
     history_view,
@@ -34,6 +35,8 @@ class Row:
 class Actor:
     busy: bool = False
     waiting: bool = False
+    live: bool = True
+    agents: int = 0
 
 
 def tree(name: str = "fix-login", project: str | None = "viki-agent") -> WorktreeView:
@@ -67,6 +70,21 @@ def test_open_row_states_follow_the_actor() -> None:
     assert row_view(row, Actor(busy=True, waiting=True), tree())["state"] == "needs_you"
     assert row_view(row, Actor(), tree())["state"] == "idle"
     assert row_view(row, None, tree())["state"] == "closed"
+
+
+def test_a_worker_whose_agents_still_work_is_working() -> None:
+    assert row_view(Row(), Actor(agents=2), tree())["state"] == "working"
+
+
+def test_a_worker_whose_process_ended_is_closed() -> None:
+    assert row_view(Row(), Actor(live=False), tree())["state"] == "closed"
+
+
+def test_a_worker_a_message_is_on_its_way_to_is_working() -> None:
+    # Its process may still be starting.
+    for actor in (None, Actor(live=False), Actor()):
+        assert row_view(Row(), actor, tree(), sending=True)["state"] == "working"
+    assert row_view(Row(), Actor(waiting=True), tree(), sending=True)["state"] == "needs_you"
 
 
 def test_row_view_fields_and_display_names() -> None:
@@ -142,18 +160,30 @@ def test_history_exactly_twenty_is_kept_whole() -> None:
 
 def test_text_is_cut_to_the_character_limit() -> None:
     assert MAX_READ_CHARS == 4000
-    out = history_view(page([reply("x" * 4000), reply("y" * 4001)]))
-    assert [len(m["text"]) for m in out["messages"]] == [4000, 4000]
+    out = history_view(page([reply("x" * 4000), reply("y" * 4001), user("z" * 4001), reply("ok")]))
+    assert [len(m["text"]) for m in out["messages"]] == [4000, 4000, 4000, 2]
+    # Only a text that was cut says so.
+    assert [m.get("truncated") for m in out["messages"]] == [None, True, True, None]
+
+
+def test_the_newest_reply_is_whole_up_to_its_larger_limit() -> None:
+    assert MAX_LAST_REPLY_CHARS == 32_000
+    report = "x" * 31_997 + "END"
+    out = history_view(page([reply("old" * 2000), reply(report), user("thanks")]))
+    assert out["messages"][1] == {"role": "assistant", "text": report}
+    assert (len(out["messages"][0]["text"]), out["messages"][0].get("truncated")) == (4000, True)
+    [cut] = history_view(page([reply(report + "x")]))["messages"]
+    assert cut == {"role": "assistant", "text": report, "truncated": True}
 
 
 def test_cut_never_splits_a_surrogate_pair() -> None:
     # An emoji is two UTF-16 units; the cut counts characters, so it is kept or dropped whole.
     text = "a" * 3999 + "\U0001f600" + "tail"
-    cut = history_view(page([reply(text)]))["messages"][0]["text"]
+    cut = history_view(page([user(text)]))["messages"][0]["text"]
     assert cut == "a" * 3999 + "\U0001f600"
     cut.encode("utf-8")
     text = "a" * 4000 + "\U0001f600"
-    cut = history_view(page([reply(text)]))["messages"][0]["text"]
+    cut = history_view(page([user(text)]))["messages"][0]["text"]
     assert cut == "a" * 4000
 
 

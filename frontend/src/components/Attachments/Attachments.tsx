@@ -24,7 +24,6 @@ import "./Attachments.css";
 
 const labels = {
   add: "Add attachment",
-  drop: "Drop images here",
   uploading: "Uploading…",
   ready: "Ready",
   retry: "Retry",
@@ -52,7 +51,7 @@ const FAILURE_COPY_ROWS: { codes: readonly string[]; text: string }[] = [
   },
   {
     codes: ["decoder_unavailable"],
-    text: "The image checker is not installed. Quit VIKI and run uv sync.",
+    text: "The image checker is not installed. Quit VIKI Agent, then run its installer again, or uv sync in a source checkout.",
   },
   {
     codes: ["unavailable"],

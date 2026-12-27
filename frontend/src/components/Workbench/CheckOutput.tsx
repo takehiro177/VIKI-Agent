@@ -32,14 +32,14 @@ export function cleanOutput(text: string): string {
 }
 
 /** The cleaned text so far: whole lines, the line in progress, and raw text waiting for its end. */
-export interface Pending {
+interface Pending {
   lines: string;
   line: string;
   held: string;
   trimmed: boolean;
 }
 
-export function append(pending: Pending, chunk: string, last: boolean): Pending {
+function append(pending: Pending, chunk: string, last: boolean): Pending {
   let raw = pending.held + chunk;
   let held = "";
   if (!last) {
@@ -65,13 +65,13 @@ export function append(pending: Pending, chunk: string, last: boolean): Pending 
   return { lines, line, held, trimmed };
 }
 
-export const EMPTY: Pending = { lines: "", line: "", held: "", trimmed: false };
+const EMPTY: Pending = { lines: "", line: "", held: "", trimmed: false };
 
 /** The wait before the next try after `failures` failed reads in a row: 1 s, 2 s, 4 s, up to 15 s. */
 export const backoffMs = (failures: number) => Math.min(1000 * 2 ** (failures - 1), 15_000);
 
 /** Whether a failed read is final (the run no longer exists) rather than worth another try. */
-export const isGone = (error: unknown) =>
+const isGone = (error: unknown) =>
   error instanceof Error &&
   "code" in error &&
   (error.code === "unknown_run" ||
@@ -88,7 +88,7 @@ const copy = {
 };
 export const LOST_WORDS = copy.lost;
 
-export interface Shown {
+interface Shown {
   text: string;
   dropped: boolean;
 }
@@ -98,24 +98,21 @@ export function nextShown(prev: Shown, text: string, dropped: boolean): Shown {
   return prev.text === text && prev.dropped === dropped ? prev : { text, dropped };
 }
 
-export function CheckOutput({
-  api,
-  runId,
-  name,
-  onSettled,
-}: {
-  api: ChecksApi;
-  runId: string;
-  name: string;
-  onSettled: (run: CheckRunJson) => void;
-}) {
+/** Polls a run's or a preview's output to its end. `end` is the answer that said it is done. */
+export function useOutput<
+  Answer extends { next: number; text: string; done: boolean; dropped: boolean },
+>(
+  api: { output(id: string, after: number, signal: AbortSignal): Promise<Answer> },
+  id: string,
+  onEnd?: (end: Answer) => void,
+): { shown: Shown; end: Answer | null; failed: boolean; lost: boolean } {
   const [shown, setShown] = useState<Shown>({ text: "", dropped: false });
-  const [run, setRun] = useState<CheckRunJson | null>(null);
+  const [end, setEnd] = useState<Answer | null>(null);
   const [failed, setFailed] = useState(false);
   const [lost, setLost] = useState(false);
-  const settled = useRef(onSettled);
+  const ended = useRef(onEnd);
   useEffect(() => {
-    settled.current = onSettled;
+    ended.current = onEnd;
   });
 
   useEffect(() => {
@@ -125,13 +122,13 @@ export function CheckOutput({
     let pending = EMPTY;
     let dropped = false;
     setShown({ text: "", dropped: false });
-    setRun(null);
+    setEnd(null);
     setFailed(false);
     setLost(false);
     let failures = 0;
 
     function poll() {
-      api.output(runId, next, controller.signal).then(
+      api.output(id, next, controller.signal).then(
         (answer) => {
           if (controller.signal.aborted) return;
           failures = 0;
@@ -143,8 +140,8 @@ export function CheckOutput({
           const isDropped = dropped;
           setShown((prev) => nextShown(prev, text, isDropped));
           if (answer.done) {
-            setRun(answer.run);
-            settled.current(answer.run);
+            setEnd(answer);
+            ended.current?.(answer);
           } else {
             timer = setTimeout(poll, POLL_MS);
           }
@@ -166,7 +163,24 @@ export function CheckOutput({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [api, runId]);
+  }, [api, id]);
+
+  return { shown, end, failed, lost };
+}
+
+export function CheckOutput({
+  api,
+  runId,
+  name,
+  onSettled,
+}: {
+  api: ChecksApi;
+  runId: string;
+  name: string;
+  onSettled: (run: CheckRunJson) => void;
+}) {
+  const { shown, end, failed, lost } = useOutput(api, runId, (answer) => onSettled(answer.run));
+  const run = end?.run ?? null;
 
   const status = failed
     ? copy.failed

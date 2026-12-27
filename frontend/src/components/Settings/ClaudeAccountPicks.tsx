@@ -2,13 +2,13 @@
  * One "Claude account" select per folder or Bot, writing `chat.claude_account_picks`: Default
  * removes the target's key, an account sets it. A pick naming an account this launch does not
  * run stays selected, labelled as gone, until it is changed: a new chat there refuses to start
- * rather than fall back. One write at a time for the whole group, since each write rebuilds the
- * map from the newest document.
+ * rather than fall back. A row with nothing to offer is left out. One write at a time for the
+ * whole group, since each write rebuilds the map from the newest document.
  */
 import { type ReactElement, useId, useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { errorText, t } from "../../i18n/t";
-import { type AccountPicking, accountName } from "./claudeAccounts";
+import { type AccountPicking, accountName, offersPick } from "./claudeAccounts";
 import "./ClaudeAccountsField.css";
 
 export interface AccountPickRow {
@@ -30,7 +30,7 @@ export function ClaudeAccountPicks({
   rows,
   defaultLabel = t("accounts.default"),
   hint,
-}: ClaudeAccountPicksProps): ReactElement {
+}: ClaudeAccountPicksProps): ReactElement | null {
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -53,10 +53,12 @@ export function ClaudeAccountPicks({
     }
   }
 
+  const offered = rows.filter((row) => offersPick(picking, row.target));
+  if (offered.length === 0) return null;
   const hintId = `${id}-hint`;
   return (
     <div className="claude-account-picks" aria-busy={busy || undefined}>
-      {rows.map((row) => {
+      {offered.map((row) => {
         const value = picking.picks[row.target] ?? "default";
         const gone =
           value !== "default" && !picking.accounts.some((account) => account.id === value);
@@ -66,7 +68,9 @@ export function ClaudeAccountPicks({
             <select
               className="settings-select"
               value={value}
-              disabled={busy || picking.disabled}
+              disabled={picking.disabled}
+              // Only read as disabled: a disabled select would drop the keyboard focus.
+              aria-disabled={busy || undefined}
               {...(hint ? { "aria-describedby": hintId } : {})}
               onChange={(event) => void choose(row.target, event.target.value)}
             >

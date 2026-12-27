@@ -1,8 +1,7 @@
 """Reduce a `rate_limit_event` payload to plan-limit fields safe for the browser.
 
-Before CLI 2.1.281, `rate_limit_info` carries `overageStatus` and
-`overageDisabledReason`; 2.1.281 adds top-level `utilization` and drops those fields. The
-reducer ignores overage details, identifiers and session metadata.
+CLI 2.1.281 adds a top-level `utilization`. The reducer ignores overage details,
+identifiers and session metadata.
 """
 
 from __future__ import annotations

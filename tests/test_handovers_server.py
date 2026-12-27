@@ -242,10 +242,10 @@ class App:
         if reading is not None:
             self.read_plan(reading)
 
-    def read_plan(self, reading: dict[str, object]) -> None:
-        observe = self.manager._config.observe_limits  # pyright: ignore[reportPrivateUsage]
+    def read_plan(self, reading: dict[str, object], home: str | None = None) -> None:
+        observe = self.manager._observe_limits  # pyright: ignore[reportPrivateUsage]
         assert observe is not None
-        observe(reading)
+        observe(reading, home)
 
     def set_worker_mode(self, mode: str) -> None:
         revision = self.settings.read().document.revision
@@ -447,13 +447,25 @@ def test_the_projects_every_chat_may_edit_stay_out_of_codex(auto_stage: Stage) -
 
 
 def test_another_claude_code_runs_on_the_asking_chats_account(stage: Stage) -> None:
-    with stage.launch() as app:
+    """And the plan pause reads that account's plan, not the default one's."""
+    with stage.launch(reading=nearly_used_up()) as app:
+        app.read_plan(READING, str(stage.work))
         app.manager.choose_account(ASKING, WORK)
         app.ask([*BEGIN, *hand_over(agent="claude"), *read_result(), END])
         app.allow_start()
         app.tool_answer(2)
         homes = [env.get("CLAUDE_CONFIG_DIR") for _, _, _, env in stage.children]
         assert homes == [str(stage.work)] * 2
+
+
+def test_the_plan_pause_holds_a_start_on_an_account_that_is_nearly_used_up(
+    auto_stage: Stage,
+) -> None:
+    with auto_stage.launch("auto") as app:  # the default account has room
+        app.read_plan(nearly_used_up(), str(auto_stage.work))
+        app.manager.choose_account(ASKING, WORK)
+        app.ask([*BEGIN, *hand_over(agent="claude"), END])
+        assert app.tool_answer(1).startswith("Not started (held): the user stopped all work")
 
 
 def test_a_follow_up_goes_on_without_another_card(stage: Stage) -> None:

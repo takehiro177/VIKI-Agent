@@ -1,6 +1,6 @@
 """Reading a Linux suite's copied ``/out`` and comparing the head's result with the base's.
 
-Builds fixture ``/out`` folders by hand (no Docker, no real pytest/vitest run), then checks the
+Builds fixture ``/out`` folders by hand (no Docker; one test runs a real pytest), then checks the
 ids ``suite_failures`` derives from them and the verdict ``compare`` derives from two
 ``Failures``.
 """
@@ -8,11 +8,14 @@ ids ``suite_failures`` derives from them and the verdict ``compare`` derives fro
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from viki_agent import winproc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -23,6 +26,7 @@ from linux_results import (  # noqa: E402
     Verdict,
     compare,
     did_not_run,
+    ended_early,
     from_json,
     is_timeout_id,
     named_no_test,
@@ -231,6 +235,7 @@ def test_python_step_pytest_label_expands_node_ids_no_rerun_file(tmp_path: Path)
         json.dumps({"tests/test_a.py::test_x": True, "tests/test_b.py::test_y": True}),
         encoding="utf-8",
     )
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     expected = frozenset({"check tests/test_a.py::test_x", "check tests/test_b.py::test_y"})
     # no pytest-still.json: no rerun evidence, so every first id stays conservatively in still
@@ -250,6 +255,7 @@ def test_python_step_pytest_still_drops_a_fixed_node_id(tmp_path: Path) -> None:
     (out / "pytest-still.json").write_text(
         json.dumps({"tests/test_b.py::test_y": True}), encoding="utf-8"
     )
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     assert result.first == frozenset(
         {"check tests/test_a.py::test_x", "check tests/test_b.py::test_y"}
@@ -267,6 +273,7 @@ def test_python_step_pytest_still_empty_means_all_flaky(tmp_path: Path) -> None:
         json.dumps({"tests/test_a.py::test_x": True}), encoding="utf-8"
     )
     (out / "pytest-still.json").write_text("{}", encoding="utf-8")
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     assert result.first == frozenset({"check tests/test_a.py::test_x"})
     assert result.still == frozenset()
@@ -348,6 +355,7 @@ def test_python_step_mixes_pytest_and_plain_labels(tmp_path: Path) -> None:
     (out / "pytest-first.json").write_text(
         json.dumps({"tests/test_a.py::test_x": True}), encoding="utf-8"
     )
+    _write_first_run_record(out)
     result = suite_failures("check", out)
     expected = frozenset({"check python: ruff check", "check tests/test_a.py::test_x"})
     assert result == Failures(first=expected, still=expected)
@@ -402,6 +410,38 @@ def test_unit_step_rerun_drops_an_assertion_that_now_passes(tmp_path: Path) -> N
         {"check frontend/src/foo.test.ts > does x", "check frontend/src/foo.test.ts > does y"}
     )
     assert result.still == frozenset({"check frontend/src/foo.test.ts > does y"})
+
+
+@pytest.mark.parametrize("other", ["passed", "skipped"])
+def test_tests_sharing_one_full_name_pass_only_when_each_of_them_passed(
+    tmp_path: Path, other: str
+) -> None:
+    # A `test.each` title without a placeholder gives every case the same full name.
+    out = tmp_path / "out"
+    _write_suite(out, "check", _step("unit", 1), _step("unit-rerun", 1))
+    path = "/tmp/work/frontend/src/foo.test.ts"
+    shared = "check frontend/src/foo.test.ts > shared"
+    single = "check frontend/src/foo.test.ts > single"
+    failed = ("shared", "failed")
+    for statuses in ([failed, ("shared", other)], [("shared", other), failed]):
+        report = _vitest_report((path, [*statuses, ("single", "failed")]))
+        for name in ("unit.json", "unit-rerun.json"):
+            (out / name).write_text(json.dumps(report), encoding="utf-8")
+        assert suite_failures("check", out).confirmed == {shared, single}
+
+
+@pytest.mark.parametrize("order", [("passed", "skipped"), ("skipped", "passed")])
+def test_a_skipped_test_of_the_same_full_name_earns_no_rerun_credit(
+    tmp_path: Path, order: tuple[str, str]
+) -> None:
+    out = tmp_path / "out"
+    _write_suite(out, "check", _step("unit", 1), _step("unit-rerun", 0))
+    path = "/tmp/work/frontend/src/foo.test.ts"
+    first = _vitest_report((path, [("shared", "failed"), ("shared", "passed")]))
+    rerun = _vitest_report((path, [("shared", status) for status in order]))
+    (out / "unit.json").write_text(json.dumps(first), encoding="utf-8")
+    (out / "unit-rerun.json").write_text(json.dumps(rerun), encoding="utf-8")
+    assert suite_failures("check", out).confirmed == {"check frontend/src/foo.test.ts > shared"}
 
 
 def test_unit_step_rerun_missing_keeps_everything_in_still(tmp_path: Path) -> None:
@@ -1155,3 +1195,125 @@ def test_from_json_rejects_a_missing_version() -> None:
 def test_from_json_rejects_a_non_list_first() -> None:
     with pytest.raises(ResultsError):
         from_json({"version": CACHE_VERSION, "first": "oops", "still": []})
+
+
+def _write_first_run_record(out: Path) -> None:
+    """What the check suite leaves of a pytest stage that exited 1 and was rerun."""
+    (out / "pytest-exit.txt").write_text("1\n", encoding="utf-8")
+    (out / "python-rerun.log").write_text("1 passed in 0.10s\n", encoding="utf-8")
+
+
+def _pytest_out(
+    out: Path,
+    suite: str,
+    code: int | None,
+    rerun_log: str | None = "1 passed in 0.10s\n",
+    still: tuple[str, ...] = (),
+) -> Failures:
+    """A failed pytest step of `suite` with one failed test and a rerun. `code` is pytest's exit
+    code; None leaves the check suite's record of it out."""
+    shell = code if suite == "oldgit" and code is not None else 1
+    _write_suite(out, suite, _step("python", shell), _step("python-rerun", 0))
+    (out / "python.log").write_text("FAILED: pytest -q\n", encoding="utf-8")
+    if suite == "check" and code is not None:
+        (out / "pytest-exit.txt").write_text(f"{code}\n", encoding="utf-8")
+    if rerun_log is not None:
+        (out / "python-rerun.log").write_text(rerun_log, encoding="utf-8")
+    (out / "pytest-first.json").write_text(json.dumps({"t.py::a": True}), encoding="utf-8")
+    (out / "pytest-still.json").write_text(json.dumps(dict.fromkeys(still, True)), "utf-8")
+    return suite_failures(suite, out)
+
+
+@pytest.mark.parametrize(
+    ("suite", "code"),
+    [("check", 3), ("check", 2), ("check", 0), ("check", None), ("oldgit", 3), ("oldgit", 137)],
+)
+def test_a_pytest_run_that_did_not_end_with_test_failures_earns_no_rerun_credit(
+    tmp_path: Path, suite: str, code: int | None
+) -> None:
+    """A check suite without the record of pytest's exit code earns none either, and says so."""
+    head = _pytest_out(tmp_path, suite, code)
+    ended = "left no exit code" if code is None else "did not end with test failures"
+    marker = f"{suite} python: pytest {ended}"
+    assert ended_early(marker) is (code is not None)
+    assert head.still == head.first == {marker, f"{suite} t.py::a"}
+    # Main failing the same way says nothing about the tests the head never ran.
+    assert compare(head, head).new == {marker}
+    assert named_no_test(marker) is False
+
+
+@pytest.mark.parametrize("suite", ["check", "oldgit"])
+@pytest.mark.parametrize(
+    "rerun_log",
+    [
+        "1 skipped in 0.02s\n",
+        "==== 1 passed, 1 skipped, 2 warnings in 65.00s (0:01:05) ====\n",
+        "1 xfailed in 0.02s\n",
+        "",
+        None,
+    ],
+)
+def test_a_pytest_rerun_that_skipped_or_left_no_log_earns_no_credit(
+    tmp_path: Path, suite: str, rerun_log: str | None
+) -> None:
+    head = _pytest_out(tmp_path, suite, 1, rerun_log)
+    assert head.still == head.first == {f"{suite} t.py::a"}
+
+
+@pytest.mark.parametrize("suite", ["check", "oldgit"])
+def test_a_pytest_rerun_that_passed_after_exit_1_earns_credit(tmp_path: Path, suite: str) -> None:
+    log = "SKIPPED [1] t.py:1: 2 skipped\n1 passed in 0.10s\n"
+    assert _pytest_out(tmp_path, suite, 1, log).still == frozenset()
+
+
+def test_a_unit_test_that_skips_on_the_rerun_stays_failed(tmp_path: Path) -> None:
+    _write_suite(tmp_path, "check", _step("unit", 1), _step("unit-rerun", 0))
+    for name, status in (("unit.json", "failed"), ("unit-rerun.json", "skipped")):
+        report = _vitest_report(("/tmp/work/frontend/src/a.test.ts", [("A", status)]))
+        (tmp_path / name).write_text(json.dumps(report), encoding="utf-8")
+    result = suite_failures("check", tmp_path)
+    assert result.still == result.first == {"check frontend/src/a.test.ts > A"}
+
+
+ENDS_EARLY = """
+import os
+def pytest_runtest_logfinish(nodeid, location):
+    if os.environ.get("FIRST") and "test_b" in nodeid:
+        raise RuntimeError("plugin broke")
+"""
+THREE_TESTS = """
+import os
+def test_a(): assert not os.environ.get("FIRST")
+def test_b(): pass
+def test_c(): assert False
+"""
+
+
+def test_a_real_pytest_session_that_ended_early_is_not_green(tmp_path: Path) -> None:
+    """The steps of run.sh's `oldgit` suite: the rerun passes the one failed test, and `test_c`
+    never ran."""
+    work, out = tmp_path / "work", tmp_path / "out"
+    work.mkdir()
+    out.mkdir()
+    (work / "conftest.py").write_text(ENDS_EARLY, encoding="utf-8")
+    (work / "test_x.py").write_text(THREE_TESTS, encoding="utf-8")
+    (work / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    cache = work / ".pytest_cache/v/cache/lastfailed"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+
+    def run_pytest(log: str, *args: str, **extra: str) -> int:
+        argv = [sys.executable, "-m", "pytest", "-q", *args]
+        done = winproc.run(argv, cwd=work, env={**env, **extra}, timeout=30)
+        (out / log).write_text(done.stdout + done.stderr, encoding="utf-8")
+        return done.returncode
+
+    first_exit = run_pytest("python.log", FIRST="1")
+    with (out / "python.log").open("a", encoding="utf-8") as log:
+        log.write("FAILED: pytest tests/workspace_code\n")
+    (out / "pytest-first.json").write_bytes(cache.read_bytes())
+    rerun_exit = run_pytest("python-rerun.log", "--lf", "--lfnf=none")
+    (out / "pytest-still.json").write_bytes(cache.read_bytes())
+    _write_suite(out, "oldgit", _step("python", first_exit), _step("python-rerun", rerun_exit))
+
+    assert (first_exit, rerun_exit) == (3, 0)
+    assert compare(suite_failures("oldgit", out), None).new

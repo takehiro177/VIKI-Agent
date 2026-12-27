@@ -45,6 +45,21 @@ test("the weekly reading stays until a poll answers, including after a failed po
   expect(container.textContent).toBe("");
 });
 
+test("a new reply reads again and keeps the reading shown, also when that read fails", async () => {
+  const limits = vi
+    .fn<CodexProviderApi["limits"]>()
+    .mockResolvedValueOnce(reading)
+    .mockRejectedValueOnce(new Error("offline"));
+  const api = fake(limits);
+  const { container, rerender } = render(<CodexLimitMeter api={api} refreshKey="c1:1" />);
+  await act(async () => {});
+  rerender(<CodexLimitMeter api={api} refreshKey="c1:2" />);
+  expect(limits).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toMatch(/40/);
+  await act(async () => {});
+  expect(container.textContent).toMatch(/40/);
+});
+
 test("changing accounts clears the last account's reading", async () => {
   const { container, rerender } = render(<CodexLimitMeter api={fake(async () => reading)} />);
   await act(async () => {});

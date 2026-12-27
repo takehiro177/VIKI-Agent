@@ -321,6 +321,7 @@ case "$SUITE" in
     run_step setup check_setup || exit 0
     run_step python check_python
     keep_report_file "$WORK/.check/pytest.xml" pytest.xml
+    keep_report_file "$WORK/.check/pytest-exit.txt" pytest-exit.txt
     keep_lastfailed pytest-first.json
     first="$(cat "$OUT/pytest-first.json" 2>/dev/null || echo '{}')"
     if [ "$first" != '{}' ]; then

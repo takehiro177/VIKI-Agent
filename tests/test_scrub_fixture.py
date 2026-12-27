@@ -15,6 +15,8 @@ from typing import Any, cast
 
 import pytest
 
+from viki_agent import catalog
+
 TESTS = Path(__file__).parent
 REPO = TESTS.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -178,6 +180,194 @@ def test_scrub_text_leaves_a_generic_ci_account_name_alone(monkeypatch: pytest.M
 def test_problems_still_flags_a_non_generic_account_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scrub_fixture, "OWNER", "someone")
     assert problems('"who": "someone built this"') == ["someone"]
+
+
+def test_a_short_account_name_is_not_found_inside_a_word(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scrub_fixture, "OWNER", "ken")
+    line = '{"input_tokens": 1, "note": "a broken Kendo stick", "id": "x7ken"}'
+    assert problems(line) == []
+    assert scrub_text(line, Path.home()) == line
+
+
+@pytest.mark.parametrize(
+    ("text", "scrubbed"),
+    [
+        ("ken177", "owner177"),
+        ("by 7Ken.", "by 7owner."),
+        ("/home/ken/notes", "/home/owner/notes"),
+        ("-home-ken-notes", "-home-owner-notes"),
+        ("by_ken_2", "by_owner_2"),
+        ("a line\\nken", "a line\\nowner"),  # an escape in JSON text
+    ],
+)
+def test_a_short_account_name_is_found_at_every_word_border(
+    monkeypatch: pytest.MonkeyPatch, text: str, scrubbed: str
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "OWNER", "ken")
+    assert problems(text) == ["ken"]
+    assert scrub_text(text, Path("no-such-vault-root")) == scrubbed
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["cwd=%2Fken%2Fvault", "C%3A%5Cken", "\\u001b[32mken\\u001b[0m", "\x1b[1;32mken"],
+    ids=["slash", "backslash", "colour in JSON", "colour"],
+)
+def test_a_short_account_name_behind_an_escape_is_refused(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "OWNER", "ken")
+    assert problems(text) == ["ken"]
+
+
+def test_a_percent_encoded_address_is_refused() -> None:
+    encoded = FOREIGN_MAIL.replace("@", "%40")
+    assert problems(f"to={encoded}&x=1") == [FOREIGN_MAIL]
+
+
+def test_an_account_name_of_six_letters_is_found_inside_a_word(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "OWNER", "marlow")
+    assert problems("xmarlowx") == ["marlow"]
+    assert scrub_text("xmarlowx", Path("no-such-vault-root")) == "xownerx"
+
+
+SURNAME = "Smithee"  # a stand-in private word
+FOREIGN_MAIL = "someone@" + "corp.test"
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["text", "json-in-json"])
+@pytest.mark.parametrize(
+    ("word", "text", "scrubbed"),
+    [
+        (SURNAME, f"Author:\n{SURNAME}", "Author:\nOwner"),
+        (SURNAME, f"name\t{SURNAME}\r\n", "name\tOwner\r\n"),
+        (SURNAME, f"\x1b{SURNAME}", "\x1bOwner"),
+        (SURNAME, f"by_{SURNAME}_2", "by_Owner_2"),
+        (SURNAME, f"担当{SURNAME}さん", "担当Ownerさん"),
+        ("山田", "山田さんのメモ", "Ownerさんのメモ"),
+    ],
+)
+def test_scrub_text_finds_a_private_word_at_every_word_edge(
+    monkeypatch: pytest.MonkeyPatch, word: str, text: str, scrubbed: str, nested: bool
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "PRIVATE_WORDS", {word: "Owner"})
+
+    def packed(value: str) -> str:
+        inner = json.dumps({"text": value}, ensure_ascii=False) if nested else value
+        return json.dumps({"partial_json": inner}, ensure_ascii=False)
+
+    assert problems(packed(text)) == [word]
+    assert scrub_text(packed(text), Path.home()) == packed(scrubbed)
+
+
+def test_a_private_word_inside_a_longer_word_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "PRIVATE_WORDS", {SURNAME: "Owner"})
+    for text in (f"x{SURNAME}", f"{SURNAME}s", f"7{SURNAME}", f"{SURNAME}7"):
+        assert problems(text) == []
+
+
+@pytest.mark.parametrize(
+    ("word", "spelled"),
+    [
+        ("岸辺", "\\u5cb8\\u8fba"),
+        ("岸辺", "\\\\\\\\u5CB8\\\\\\\\u8FBA"),  # JSON text inside JSON text inside JSON text
+        ("𠮟咤", "\\ud842\\udf9f\\u54a4"),  # a character of two escapes
+        ("ガガ", "\u30ab\u3099" * 2),  # as macOS spells a file name
+        (SURNAME, "Ｓｍｉｔｈｅｅ"),  # noqa: RUF001 - full width is the point
+    ],
+    ids=["escaped", "escaped twice more", "surrogate pair", "decomposed", "full width"],
+)
+def test_a_private_word_spelled_another_way_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str, spelled: str
+) -> None:
+    monkeypatch.setattr(scrub_fixture, "PRIVATE_WORDS", {word: "Owner"})
+    assert problems(f"by {spelled}, today") == [word]
+    raw, dest = tmp_path / "raw.jsonl", tmp_path / "out.jsonl"
+    # Streamed inside a tool's input, so the line's own JSON escaping hides it once more.
+    start = json.dumps({"dir": "in", "frame": {"request": {"subtype": "initialize"}}})
+    delta = {"type": "input_json_delta", "partial_json": json.dumps({"by": "@"})}
+    event = {"type": "content_block_delta", "index": 0, "delta": delta}
+    said = _stream_event(index=0, event=event).replace("@", spelled.replace("\\", "\\\\"))
+    raw.write_text(f"{start}\n{said}\n", encoding="utf-8")
+    assert scrub_main(raw, dest, tmp_path) == 1
+    assert not dest.exists()
+
+
+def test_a_private_word_written_plainly_is_counted_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scrub_fixture, "PRIVATE_WORDS", {SURNAME: "Owner"})
+    assert problems(f"{SURNAME} \\u00e9") == [SURNAME]
+    assert problems(f"{SURNAME} \\u0053mithee") == [SURNAME, SURNAME]
+
+
+@pytest.mark.parametrize(
+    "options", [{"process": 2}, {"keep_types": frozenset({"users"})}], ids=["process", "types"]
+)
+def test_scrub_main_never_empties_a_fixture(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: dict[str, Any]
+) -> None:
+    raw, dest = tmp_path / "raw.jsonl", tmp_path / "out.jsonl"
+    raw.write_text(
+        json.dumps({"dir": "in", "type": "user", "frame": {"request": {"subtype": "initialize"}}}),
+        encoding="utf-8",
+    )
+    dest.write_bytes(b"the committed fixture\n")
+    assert scrub_main(raw, dest, tmp_path, **options) == 1
+    assert dest.read_bytes() == b"the committed fixture\n"
+    assert "no line is left" in capsys.readouterr().err
+
+
+def test_scrub_main_keeps_a_line_that_holds_a_unicode_line_separator(tmp_path: Path) -> None:
+    raw, dest = tmp_path / "raw.jsonl", tmp_path / "out.jsonl"
+    texts = ["one\u2028two", "three\u0085four"]
+    rows: list[dict[str, Any]] = [
+        {"dir": "in", "frame": {"request": {"subtype": "initialize"}}},
+        *({"dir": "out", "frame": {"type": "assistant", "text": text}} for text in texts),
+    ]
+    raw.write_text(
+        "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
+    )
+    assert scrub_main(raw, dest, tmp_path) == 0
+    kept = [json.loads(line) for line in dest.read_text(encoding="utf-8").split("\n") if line]
+    assert [row["frame"]["text"] for row in kept if "text" in row["frame"]] == texts
+
+
+def test_the_project_slug_of_a_folder_with_japanese_letters_is_scrubbed(tmp_path: Path) -> None:
+    vault = tmp_path / "山 é"
+    slug = catalog.project_dir(tmp_path, vault).name
+    assert scrub_text(f"projects/{slug}/r1.jsonl", vault) == "projects/%VAULT-SLUG%/r1.jsonl"
+
+
+@pytest.mark.parametrize("before", ["\n", "\t", "\x1b", " "])
+def test_an_address_after_an_escape_is_scrubbed_and_the_line_stays_json(before: str) -> None:
+    said = {"text": f"To:{before}{FOREIGN_MAIL}"}
+    # A tool call's input arrives as JSON text inside a JSON line.
+    for line, read in ((json.dumps(said), json.loads), (json.dumps(json.dumps(said)), _twice)):
+        assert problems(line) == [FOREIGN_MAIL]
+        text = scrub_text(line, Path.home())
+        assert read(text) == {"text": f"To:{before}owner@example.com"}
+        assert problems(text) == []
+
+
+def _twice(line: str) -> object:
+    return json.loads(json.loads(line))
+
+
+@pytest.mark.parametrize("name", ["jane", "uda", "u1", "usha", "a.b"])
+def test_an_address_after_a_plain_backslash_is_scrubbed_in_full(name: str) -> None:
+    mail = f"{name}@{FOREIGN_MAIL.partition('@')[2]}"
+    raw = f"CORP\\{mail}"
+    for text in (raw, json.dumps(raw)):
+        assert problems(text) == [mail]
+        assert mail.partition("@")[0] not in scrub_text(text, Path.home())
+
+
+def test_problems_flags_a_project_slug_at_the_start_of_a_line() -> None:
+    slug = "C--" + "Users-"
+    assert problems(json.dumps({"text": f"folder:\n{slug}someone-notes"})) == [slug]
 
 
 def test_path_forms_on_posix_has_no_backslash_variants() -> None:

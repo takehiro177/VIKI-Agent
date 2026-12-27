@@ -426,3 +426,20 @@ test("a pre-aborted signal is immediately cancelled", async () => {
   expect(error).toBeInstanceOf(LimitsApiError);
   expect((error as LimitsApiError).code).toBe("cancelled");
 });
+
+test("get() names the chat and the Bot whose account is meant", async () => {
+  const urls: string[] = [];
+  const request = async (url: RequestInfo | URL) => {
+    urls.push(String(url));
+    return Response.json(nullObservation);
+  };
+  const api = createLimitsApi("secret", request);
+  await api.get(undefined, { sessionId: "s", botId: "b" });
+  await api.get(undefined, { sessionId: null, botId: "b" });
+  await api.get(undefined, { sessionId: null, botId: undefined });
+  expect(urls).toEqual([
+    "/api/v2/limits?session_id=s&bot_id=b",
+    "/api/v2/limits?bot_id=b",
+    "/api/v2/limits",
+  ]);
+});

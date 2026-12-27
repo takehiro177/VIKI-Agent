@@ -186,11 +186,12 @@ def next_five(revisions: Sequence[RevisionPlan], now: datetime) -> list[dict[str
         zone = ZoneInfo(schedule["timezone"])
         start_date, end_date, days = _bounds(schedule)
         day = now.astimezone(zone).date()
+        if start_date is not None:
+            day = max(day, start_date)
         for _ in range(SCAN_DAYS):
             if counted >= 5 or (end_date is not None and day > end_date):
                 break
-            in_range = start_date is None or day >= start_date
-            if in_range and (days is None or day.isoweekday() in days):
+            if days is None or day.isoweekday() in days:
                 for hhmm in schedule["times"]:
                     try:
                         basis, is_gap, note = _local_slot(day, hhmm, zone)

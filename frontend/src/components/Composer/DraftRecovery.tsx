@@ -5,6 +5,7 @@ import type {
   CommandReceipt,
   DurableApi,
 } from "../../clients/conversations/durableApi";
+import type { VaultExcerptPart } from "../../state/excerptApi";
 import type { Attachment } from "../../turnInput";
 import { Loading } from "../Loading/Loading";
 import "./DraftRecovery.css";
@@ -12,7 +13,12 @@ import "./DraftRecovery.css";
 interface Props {
   api: DurableApi;
   /** The user chose a copy; App opens it in a new editor and keeps the current one. */
-  onRestore(text: string, sourceKey: string, attachments?: readonly Attachment[]): void;
+  onRestore(
+    text: string,
+    sourceKey: string,
+    attachments?: readonly Attachment[],
+    excerpts?: readonly VaultExcerptPart[],
+  ): void;
   /** Every command record this panel reads, listed or refreshed. The submission POST answers
    * before the dispatch runs, so these reads are where a dispatch outcome — an excerpt refusal
    * among them — first reaches the app. */
@@ -65,11 +71,14 @@ export function commandState(receipt: CommandReceipt): string {
         ? "An attached image could not be used, so this was not sent. Restore the text from Send history → Restore text."
         : "Not sent.";
     case "unknown":
+      // Where every send that reached its agent ends: the chat, not the receipt, holds the reply.
+      if (receipt.reason === "native_unconfirmed")
+        return "Given to the agent. The chat shows its reply.";
       return "Delivery and the execution result are unconfirmed.";
   }
 }
 
-/** Lists are ordered by key/ID, not by time. A page change never erases its prior view on error. */
+/** The newest send comes first. A page change never erases its prior view on error. */
 export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactElement {
   const [commandPage, setCommandPage] = useState<CommandPage | null>(null);
   const [commandCursor, setCommandCursor] = useState<string | null>(null);
@@ -102,7 +111,7 @@ export function DraftRecovery({ api, onRestore, onCommandState }: Props): ReactE
     setActionError(null);
     try {
       const submission = await api.getSubmission(commandId);
-      onRestore(submission.text, submission.session_id, submission.attachments);
+      onRestore(submission.text, submission.session_id, submission.attachments, submission.parts);
     } catch {
       setActionError("Couldn't read the submitted text. Your current input is still available.");
     } finally {

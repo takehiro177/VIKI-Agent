@@ -16,10 +16,11 @@ import pytest
 from tests.workspace_code.test_code_checkout import STAMP, Rig, _head, _rig
 from tests.workspace_code.test_code_git import _commit, _git, needs_git
 from viki_agent import winproc
-from viki_agent.code import code_checkout, code_health
+from viki_agent.code import code_health
+from viki_agent.code.code_checkout import operation
 from viki_agent.code.code_files import CodeError, CodeFiles
 from viki_agent.code.code_git import CodeGit, _subcommand_at
-from viki_agent.code.code_health import CodeHealth, operation, sync_base
+from viki_agent.code.code_health import CodeHealth, counted_base, sync_base
 
 READ_ONLY = {"rev-parse", "status", "rev-list", "config", "remote", "symbolic-ref"}
 NO_REMOTE = {
@@ -133,10 +134,18 @@ def _spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str | None, tuple[str, .
     real_row = code_health._row
     real_git = winproc.git
 
-    def row(git: CodeGit, store: Any, base: Any, workspace_id: str, folder: Path, wid: str) -> Any:
+    def row(
+        git: CodeGit,
+        store: Any,
+        base: Any,
+        base_oid: str | None,
+        workspace_id: str,
+        folder: Path,
+        wid: str,
+    ) -> Any:
         here.row = wid
         try:
-            return real_row(git, store, base, workspace_id, folder, wid)
+            return real_row(git, store, base, base_oid, workspace_id, folder, wid)
         finally:
             here.row = None
 
@@ -282,12 +291,65 @@ def test_ahead_and_behind_the_remote_base(tmp_path: Path) -> None:
 
 
 @needs_git
-def test_a_base_without_an_oid_gives_null_counts(tmp_path: Path) -> None:
+def test_a_base_with_no_copy_from_the_remote_counts_against_the_local_branch(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    _bare(rig)
+    _git(rig.folder, "switch", "-q", "-c", "feature")  # never pushed
+    worktree_id, path = _add(rig, "a")
+    _git(path, "push", "-q", "origin", "viki/a")
+    _write(path, "one.txt", "1")
+    _commit(path, "one")
+    _write(path, "two.txt", "2")
+    _commit(path, "two")
+    _write(rig.folder, "feature.txt", "f")
+    _commit(rig.folder, "on feature")
+    _git(rig.folder, "remote", "set-url", "origin", "https://github.com/octo/repo.git")
+    found = _read(rig)
+    row = _rows(found)[worktree_id]
+    assert (row["base_ahead"], row["base_behind"]) == (2, 1)
+    # The base still says the remote's copy is not here, and GitHub has nothing to compare with.
+    assert found["base"] == {"name": "origin/feature", "oid": None, "remote": "origin"}
+    assert (row["remote"]["ahead"], row["remote"]["compare_url"]) == (2, None)
+
+
+@needs_git
+def test_a_base_with_no_commit_anywhere_gives_null_counts(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     worktree_id, _ = _add(rig, "a")
     _git(rig.folder, "remote", "add", "origin", str(rig.short / "nowhere.git"))
+    _git(rig.folder, "switch", "-q", "--orphan", "empty")
     row = _rows(_read(rig))[worktree_id]
     assert (row["base_ahead"], row["base_behind"]) == (None, None)
+
+
+@needs_git
+def test_only_a_missing_remote_copy_is_counted_against_the_local_branch(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _bare(rig)
+    pushed = sync_base(rig.git, rig.folder)
+    _write(rig.folder, "later.txt", "l")
+    _commit(rig.folder, "not pushed")
+    assert pushed is not None and counted_base(rig.git, rig.folder, pushed) is pushed
+    assert counted_base(rig.git, rig.folder, None) is None
+
+
+@needs_git
+def test_a_local_only_base_has_a_compare_url_once_its_copy_on_the_branchs_remote_is_here(
+    tmp_path: Path,
+) -> None:
+    rig = _rig(tmp_path)
+    _bare(rig)
+    worktree_id, _ = _add(rig, "a")
+    _git(rig.folder, "remote", "set-url", "origin", "https://github.com/octo/repo.git")
+    _git(rig.folder, "config", "branch.main.remote", ".")  # as `git switch -c` may leave it
+    found = _read(rig)
+    assert found["base"]["remote"] is None
+    page = "https://github.com/octo/repo/compare/main...viki/a?quick_pull=1"
+    assert _rows(found)[worktree_id]["remote"]["compare_url"] == page
+    _git(rig.folder, "update-ref", "-d", "refs/remotes/origin/main")
+    assert _rows(_read(rig))[worktree_id]["remote"]["compare_url"] is None
 
 
 @needs_git
@@ -405,10 +467,6 @@ def test_operation_names_the_cherry_pick_and_none_when_idle(tmp_path: Path) -> N
     _commit(path, "in the worktree")
     _fails(path, "cherry-pick", picked)
     assert operation(rig.git, path) == "cherry_pick"
-
-
-def test_operation_names_are_the_ones_checkout_tests_for() -> None:
-    assert tuple(code_health._OPERATIONS) == code_checkout._IN_PROGRESS
 
 
 @needs_git
@@ -640,7 +698,13 @@ def test_at_most_4_rows_run_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     live = {"now": 0, "peak": 0}
 
     def row(
-        git: CodeGit, store: Any, base: Any, workspace_id: str, folder: Path, wid: str
+        git: CodeGit,
+        store: Any,
+        base: Any,
+        base_oid: str | None,
+        workspace_id: str,
+        folder: Path,
+        wid: str,
     ) -> dict[str, Any]:
         with lock:
             live["now"] += 1
@@ -667,7 +731,13 @@ def test_rows_not_started_20_seconds_in_answer_skipped(
     rows = [0]
 
     def row(
-        git: CodeGit, store: Any, base: Any, workspace_id: str, folder: Path, wid: str
+        git: CodeGit,
+        store: Any,
+        base: Any,
+        base_oid: str | None,
+        workspace_id: str,
+        folder: Path,
+        wid: str,
     ) -> dict[str, Any]:
         rows[0] += 1
         started.wait(timeout=10)  # the first 4 are all running before any one finishes

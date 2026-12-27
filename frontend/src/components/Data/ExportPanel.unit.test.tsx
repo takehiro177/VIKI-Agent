@@ -2,7 +2,7 @@
  * `ExportPanel`. Button queries use `getByRole` because
  * the panel's own `<h2>` heading text is "Export", the same word as the write button's label.
  */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ShellApi } from "../../clients/app/shellApi";
@@ -214,6 +214,32 @@ test("preview_expired clears the stale preview so the user runs Preview again", 
     await Promise.resolve();
   });
   expect(writeButton()).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("The preview expired");
+});
+
+test('"already exists" names the path that was written, and goes when the path changes', async () => {
+  const api = fakeShellApi({ exportPreview: exportPreviewFixture() });
+  let refuse: (error: unknown) => void = () => {};
+  api.exportWrite = vi.fn().mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+  mount(api);
+  await act(async () => {
+    preview().click();
+    await Promise.resolve();
+  });
+  const path = () => screen.getByRole("textbox");
+  fireEvent.change(path(), { target: { value: "C:\\old" } });
+  await act(async () => {
+    (writeButton() as HTMLElement).click();
+  });
+  fireEvent.change(path(), { target: { value: "C:\\new" } });
+  await act(async () => {
+    refuse(new ShellApiError(409, "exists"));
+  });
+  expect(screen.getByRole("alert").textContent).toContain("C:\\old");
+  expect(screen.getByRole("alert").textContent).not.toContain("C:\\new");
+
+  fireEvent.change(path(), { target: { value: "C:\\newer" } });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("denied_destination explains the deny set", async () => {
@@ -256,6 +282,32 @@ test("the write result renders path, bytes and sha256 as text", async () => {
   expect(result.getByText("D:\\Exports\\viki-diagnostics.json")).toBeTruthy();
   expect(result.getByText("512 B")).toBeTruthy();
   expect(result.getByText("1".repeat(64))).toBeTruthy();
+});
+
+test("a write that answers after the choices changed says nothing about the new preview", async () => {
+  const api = deferredShellApi();
+  mount(api);
+  const settle = async (method: string, value: unknown) => {
+    await act(async () => {
+      api.pending
+        .filter((p) => p.method === method)
+        .at(-1)
+        ?.resolve(value as never);
+    });
+  };
+  await act(async () => preview().click());
+  await settle("exportPreview", exportPreviewFixture());
+  await act(async () => (writeButton() as HTMLElement).click());
+  await act(async () => screen.getByLabelText("Settings").click());
+  await act(async () => preview().click());
+  await settle("exportPreview", exportPreviewFixture());
+  await settle("exportWrite", {
+    path: "D:\\Exports\\old.json",
+    bytes: 512,
+    sha256: "1".repeat(64),
+  });
+  expect(document.querySelector(".data-export-result")).toBeNull();
+  expect((writeButton() as HTMLButtonElement).disabled).toBe(false);
 });
 
 test("clicking write twice while the first is still in flight sends exactly one exportWrite call", async () => {

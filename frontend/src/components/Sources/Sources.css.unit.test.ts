@@ -9,6 +9,11 @@ describe("Sources.css", () => {
     expect(rule).toContain("display: inline-block");
   });
 
+  it("cuts a long list of agents before it squeezes out the file's name", () => {
+    const rule = css.slice(css.indexOf("must not squeeze out"));
+    expect(rule).toMatch(/^[^}]*max-width: 40%[^}]*text-overflow: ellipsis/);
+  });
+
   it("keeps exact source refs wrapped and source rows within their container", () => {
     expect(ruleIn(css, ".source-strip-ref")).toContain("overflow-wrap: anywhere");
     expect(ruleIn(css, ".source-chip-ref")).toContain("overflow-wrap: anywhere");

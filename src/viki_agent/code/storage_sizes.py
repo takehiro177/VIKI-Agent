@@ -23,13 +23,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from viki_agent.code.projects import MIN_FREE_BYTES
+from viki_agent.code.projects import MIN_FREE_BYTES, SCRATCH_DIR
 from viki_agent.code.worktree_probe import tree_bytes
 
 _LOGGER = logging.getLogger(__name__)
 
 GIB = 1024**3
-SCRATCH_DIR = ".scratch"  # `<home>/<slug>/.scratch/<name>`, as `WorktreeService` makes it
 
 
 class _Rows(Protocol):

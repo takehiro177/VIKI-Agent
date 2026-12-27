@@ -21,17 +21,17 @@
  * move on to the next queued frame.
  */
 import type { SocketClient } from "./socket";
-import type { TerminalFrame } from "./terminalProtocol";
+import { MAX_COLS, MAX_ROWS, type TerminalFrame } from "./terminalProtocol";
 
 /** The inclusive bounds accepted by the terminal server. */
 export function validTerminalSize(cols: number, rows: number): boolean {
   return (
     Number.isInteger(cols) &&
     cols >= 2 &&
-    cols <= 500 &&
+    cols <= MAX_COLS &&
     Number.isInteger(rows) &&
     rows >= 1 &&
-    rows <= 200
+    rows <= MAX_ROWS
   );
 }
 
@@ -47,6 +47,9 @@ export interface TerminalStreams {
   input(terminalId: string, data: Uint8Array): void;
   /** Sends a resize, unless it repeats the terminal's last known (attached or resized) size. */
   resize(terminalId: string, cols: number, rows: number): void;
+  /** Sends this window's size again when the pty's (`cols` x `rows`) is another one. Only for a
+   * user's focus or a mount: two windows that answered each other's size would never stop. */
+  claim(terminalId: string, cols: number, rows: number): void;
 }
 
 type OutputFrame = Extract<TerminalFrame, { type: "terminal.output" }>;
@@ -203,6 +206,16 @@ export function createTerminalStreams(client: SocketClient): TerminalStreams {
       record.cols = cols;
       record.rows = rows;
       client.send({ type: "terminal.resize", terminal_id: terminalId, cols, rows });
+    },
+    claim(terminalId, cols, rows) {
+      const record = attachments.get(terminalId);
+      if (!record || (record.cols === cols && record.rows === rows)) return;
+      client.send({
+        type: "terminal.resize",
+        terminal_id: terminalId,
+        cols: record.cols,
+        rows: record.rows,
+      });
     },
   };
 }

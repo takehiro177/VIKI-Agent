@@ -3,7 +3,7 @@
  * (src/accept/m2b/conversation.accept.test.tsx pins the contract).
  *
  * Rules (the design's header):
- * - The session title in the JP face at 15px/500 (`.conversation-title`), truncated to one
+ * - The session title in the JP face at 16px/500 (`.conversation-title`), truncated to one
  *   line; App already words it (rowTitle, else "Untitled session").
  * - Bound chat: with an `IdentityContext` profile bound and `profileChips` enabled, a `.chip`
  *   `<name> · r<revision>` and a `.chip` `Profile` follow the title. An unresolved identity draws

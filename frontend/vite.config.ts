@@ -23,7 +23,7 @@ export default defineConfig({
       "/ws": { target: "ws://127.0.0.1:8765", ws: true, changeOrigin: true },
     },
   },
-  // assetsInlineLimit: 0 — the 24 IBM Plex Sans JP faces must stay real files under
+  // assetsInlineLimit: 0 — the IBM Plex Sans JP faces must stay real files under
   // dist/assets/*.woff2, never inlined as data: URIs (the server's CSP is font-src 'self').
   build: { outDir: "dist", emptyOutDir: true, assetsInlineLimit: 0 },
   test: {

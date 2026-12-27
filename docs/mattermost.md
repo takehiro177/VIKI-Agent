@@ -203,6 +203,9 @@ While Claude works, the bot shows progress:
   step count. 👀 is replaced by ✅ (done), ⚠️ (error) or ⏹ (stopped, including `!viki stop` and
   `!viki new`).
 
+If the bot stops during a turn, the status reply becomes "Stopped" when Mattermost can still be
+reached, and 👀 stays.
+
 Progress uses its own connection. If one of its calls fails, progress ends for that turn and the bot
 keeps running. A rate limit pauses progress.
 
@@ -212,13 +215,15 @@ keeps running. A rate limit pauses progress.
   uses at most four posts of 12 KiB each, with a 64 KiB source-text cap.
 - **Readable formatting:** chat replies and routine notices keep paragraphs, headings, lists,
   emphasis, and inline or fenced code readable.
-- **Neutralized markup:** markup that could create mentions, HTML, images, or links is neutralized.
+- **Neutralized markup:** outside code, markup that could create mentions, HTML, images, or links is
+  neutralized.
   URL-like tokens appear as inert inline code.
 - **Operation details:** sent as complete literal JSON before choice instructions become active.
 - **Question details:** a question's detail is sent as a readable post listing its questions and
   options instead.
 - **Bot result notices:** fit within 8 KiB after chat formatting.
-- **Not supported:** Mattermost file uploads, attachments, edited posts, history, and search.
+- **Not supported:** Mattermost file uploads, attachments, edited posts, history, and search. A
+  message over 8 KiB, with a file or edited gets no answer.
 
 Editing or deleting a message right after sending it, before the bot has read it back from
 Mattermost, can stop the bot, which then says why. Send a new message instead of editing.

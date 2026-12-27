@@ -136,9 +136,23 @@ test("the billing refusal names the Settings switch that lets the session run", 
 
 test("a chat whose Claude account is gone shows the server's sentence, with no button", () => {
   const message =
-    "This chat's Claude account is no longer set up. Choose another in Settings › Chat.";
+    "This chat's Claude account is no longer set up. Choose another in Settings › Vault, the " +
+    "project's Settings or Bot settings, or start a new chat on another account.";
   const card = showError("bad_request", false, vi.fn(), message);
   expect(card.textContent).toContain("Reply failed");
   expect(card.textContent).toContain(message);
   expect(card.querySelector("button")).toBeNull();
 });
+
+test.each(["not_logged_in", "billing"] as const)(
+  "%s about an extra account shows the server's line, which names it, not the default account's",
+  (code) => {
+    const message = 'This chat\'s Claude account "Work" needs you.';
+    const { container } = render(
+      <ErrorCard data={{ code, message, recoverable: true, account: "work" }} />,
+    );
+    expect(container.querySelector(".error-line")?.textContent).toBe(message);
+    cleanup();
+    expect(showError(code, true).textContent).not.toContain("stderr tail");
+  },
+);

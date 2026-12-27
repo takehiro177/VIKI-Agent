@@ -8,6 +8,7 @@ import inspect
 import json
 import math
 import os
+import threading
 import uuid
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -95,7 +96,14 @@ def test_bot_secret_removed_before_all_children(
     )
     monkeypatch.setattr(launcher, "_wake_running_instance", lambda: True)
     monkeypatch.setattr(launcher, "_browser_left_open", lambda _: False)
-    monkeypatch.setattr(winproc.Signal, "create", lambda _: SimpleNamespace(close=lambda: None))
+    quiet = threading.Event()  # an open-window signal nobody sets
+    monkeypatch.setattr(
+        winproc.Signal,
+        "create",
+        lambda _: SimpleNamespace(
+            wait=lambda timeout_ms: quiet.wait(timeout_ms / 1000), close=lambda: None
+        ),
+    )
     monkeypatch.setattr(launcher, "_alert", lambda _: clean(os.environ))
     inherited: list[dict[str, str]] = []
 
@@ -249,6 +257,19 @@ async def test_bot_pins_root_and_auto_mode(
         launch, prefs, _ = rig.drivers[-1]
         assert launch.cwd == rig.active.cwd and prefs.mode == "auto"
         assert actor._root_resolver is not rig.manager._resolve_root
+    finally:
+        await rig.close()
+
+
+async def test_a_bots_new_chat_takes_a_connection_as_the_default_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Integration(tmp_path, monkeypatch, "vault")
+    await rig.connect()
+    rig.state.bind_defaults(lambda: Prefs(model="viki-llm/synthetic"))
+    try:
+        actor = await rig.bot._create_actor()
+        assert rig.state.prefs(actor.session_id) == Prefs(model="viki-llm/synthetic", mode="auto")
     finally:
         await rig.close()
 
@@ -538,13 +559,11 @@ async def test_settle_blocks_allow_after_approval_storage_wait(
     )
     try:
         await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
-        # Retention would skip the manager's generic deny; the composed bot hook still denies.
-        rig.manager.bind_retain(lambda _: True)
         await rig.manager.settle(0.05)
         assert (await take(driver.answers))[1] == PermissionAnswer(False)
         assert not rig.bot._armed
-        driver.ask("late")
-        assert (await take(driver.answers))[1] == PermissionAnswer(False)
+        # The bridge closed its conversation, so nothing is left to ask a second time.
+        assert not driver.alive and rig.manager.live() == []
         release.set()
         await asyncio.wait_for(choice, HANG_GUARD_S)
         assert driver.answers.empty()
@@ -711,8 +730,6 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
     previews = PreviewService(rig.state.store, rig.spaces, roots, PreviewWindows(None, tmp_path))
     previews._launch(wid, None, "preview")
 
-    closed = asyncio.Event()
-
     async def spawn(*_: Any, **kwargs: Any) -> Any:
         clean(kwargs["env"])
         seen.append("preview-browser")
@@ -722,8 +739,7 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
 
     windows = PreviewWindows(tmp_path / "synthetic-browser", tmp_path / "data", spawn=spawn)
     monkeypatch.setattr(windows, "_refusing_proxy", lambda: "synthetic-proxy")
-    await windows.open("https://preview.invalid", allow=(), owner="synthetic", on_closed=closed.set)
-    await asyncio.wait_for(closed.wait(), HANG_GUARD_S)
+    await windows.open("https://preview.invalid", allow=(), owner="synthetic")
     await windows.close_all()
 
     fake = FakeSpawner([])

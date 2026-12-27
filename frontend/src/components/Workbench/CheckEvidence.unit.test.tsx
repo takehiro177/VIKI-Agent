@@ -190,6 +190,33 @@ test("a new reloadKey lists again and shows the new answer", async () => {
   expect(screen.getByText("ok — Passed · matches this commit")).toBeTruthy();
 });
 
+test("a failed poll keeps the lines and reads again", async () => {
+  vi.useFakeTimers();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce([check("b", run({ outcome: "running", ended_at: null }))])
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue([check("b", run())]);
+  render(
+    <CheckEvidence
+      api={stub(list)}
+      workspaceId={W}
+      worktreeId={null}
+      headOid={HEAD}
+      shown
+      reloadKey={0}
+    />,
+  );
+  await settle();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText("b — running")).toBeTruthy();
+  expect(screen.getByText("Checks could not be loaded.")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText("b — Passed · matches this commit")).toBeTruthy();
+  expect(screen.queryByText("Checks could not be loaded.")).toBeNull();
+  vi.useRealTimers();
+});
+
 test("while not shown it makes no call, and showing it reads once", async () => {
   const list = vi.fn().mockResolvedValue([check("ok", run())]);
   const api = stub(list);
@@ -210,4 +237,28 @@ test("while not shown it makes no call, and showing it reads once", async () => 
   await settle();
   expect(list).toHaveBeenCalledTimes(1);
   expect(screen.getByText("ok — Passed · matches this commit")).toBeTruthy();
+});
+
+test("a running or waiting check is read again until it ends", async () => {
+  vi.useFakeTimers();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce([check("b", run({ outcome: "running", ended_at: null }))])
+    .mockResolvedValueOnce([{ ...check("b", null), waiting: true }])
+    .mockResolvedValue([check("b", run())]);
+  render(
+    <CheckEvidence
+      api={stub(list)}
+      workspaceId={W}
+      worktreeId={null}
+      headOid={HEAD}
+      shown
+      reloadKey={0}
+    />,
+  );
+  await settle();
+  for (let i = 0; i < 4; i++) await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText("b — Passed · matches this commit")).toBeTruthy();
+  expect(list).toHaveBeenCalledTimes(3);
+  vi.useRealTimers();
 });

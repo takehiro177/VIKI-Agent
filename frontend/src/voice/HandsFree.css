@@ -1,7 +1,7 @@
 /* Hands-free conversation and its voice control: the round voice toggle beside the
-   composer's Send button, its tooltip, the first-use notice (ReadAloud.css's own note card,
-   reused) and the status strip above the composer, which also shows the one-line notice the loop
-   leaves behind when Enter is refused or the mode exits mid-loop.
+   composer's Send button, its tooltip, the first-use notice (a note card) and the status strip
+   above the composer, which also shows the one-line notice the loop leaves behind when Enter is
+   refused or the mode exits mid-loop.
 
    - .hands-free-voice   the toggle's host: inline-flex, relative (so .hands-free-tip can anchor to
                        it); data-primary mirrors Composer's own `primary` flag, and the S rule
@@ -16,7 +16,7 @@
                        load last, and pressed there turns the disc transparent rather than --or.
    - .hands-free-tip   the toggle's own tooltip: hidden until the button is hovered or
                        focus-visible, absolute above the control, right-aligned, one line.
-   - .hands-free-notice   the same card ReadAloud.css gives its first-use notice; its Cancel is
+   - .hands-free-notice   the first-use notice's card; its Cancel is
                        `.hands-free-notice-cancel`, styled rather than a bare UA button.
    - .hands-free-strip    one line, same geometry as .voice-strip, above the composer; when the
                        mode is off and a notice is set, this is also where that notice shows.

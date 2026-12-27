@@ -17,8 +17,9 @@ running state, always reflecting the last mode change seen across every call, av
 
 An OSC ends at a BEL or an ST, and a DCS/SOS/PM/APC string at an ST. As in xterm, any other ESC
 also ends either one and starts the next sequence; the scanner ignores an OSC ended that way. A
-sequence cut by a chunk boundary is held into the next `feed()` call (`boundary` stays at its
-start), so a reader can split input at any byte boundary with no change in result. A sequence
+sequence cut by a chunk boundary is held into the next `feed()` call, so a reader can split input
+at any byte boundary with no change in result; `boundary` stays at its start, or at the start of a
+UTF-8 character cut the same way. A sequence
 whose bytes before its terminator pass 4096 is ignored, whether it arrives in one chunk or in
 many: past that size none of its bytes are kept, and only its end is looked for. A numeric field
 of more than 9 digits and every `CSI ?` code after the 32nd are ignored too. A held sequence is
@@ -30,8 +31,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from viki_agent.code.check_output import complete_length
 
 PROBE_REPLY = (
     b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
@@ -45,6 +48,10 @@ _MAX_PENDING = 4096
 _MAX_DIGITS = 9
 # xterm's parameter cap: the codes of one `CSI ?` sequence past this many are ignored.
 _MAX_CODES = 32
+
+# The ended alternate screens `Modes` remembers: a program that enters and leaves in a loop must
+# not grow it.
+_MAX_ALT_ENDED = 32
 
 # DECSET/DECRST codes `Modes` tracks as plain on/off fields, named `mode_<code>`.
 _SIMPLE_MODES = (1, 7, 25, 1000, 1002, 1003, 1004, 1006, 1015, 1016, 2004)
@@ -93,9 +100,13 @@ class Modes:
     keypad: bool = False
     alt: bool = False
     alt_since: int | None = None
+    # The latest ended alternate screens: the offset each was entered at, and the one just past
+    # the sequence that left it. History, not a mode, so it is no part of equality.
+    alt_ended: tuple[tuple[int, int], ...] = field(default=(), compare=False)
 
 
-_POWER_ON = dict(vars(Modes()))
+# A fresh terminal's modes, as the field dict `feed()` changes modes in; `_leave_alt` does the rest.
+_POWER_ON = {k: v for k, v in vars(Modes()).items() if not k.startswith("alt")}
 
 # One compiled regex recognizes every tracked sequence; the last group each alternative closes
 # names it (`match.lastgroup`). Every alternative starts with its literal BEL or ESC, so the
@@ -128,14 +139,21 @@ _INTRODUCERS = {
 }
 
 
-def _apply_mode(state: dict[str, Any], code: int, on: bool, abs_pos: int) -> None:
+def _leave_alt(state: dict[str, Any], end: int) -> None:
+    if state["alt"]:
+        state["alt_ended"] = (*state["alt_ended"], (state["alt_since"], end))[-_MAX_ALT_ENDED:]
+        state["alt"], state["alt_since"] = False, None
+
+
+def _apply_mode(state: dict[str, Any], code: int, on: bool, start: int, end: int) -> None:
     """Apply one DECSET (`on`) or DECRST (not `on`) code to `state`, a `Modes` as its field
-    dict; unknown codes are untracked."""
+    dict; unknown codes are untracked. The sequence runs from offset `start` to `end`."""
     if code in _SIMPLE_MODES:
         state[f"mode_{code}"] = on
-    elif code in _ALT_MODES and on != state["alt"]:
-        state["alt"] = on
-        state["alt_since"] = abs_pos if on else None
+    elif code in _ALT_MODES and not on:
+        _leave_alt(state, end)
+    elif code in _ALT_MODES and not state["alt"]:
+        state["alt"], state["alt_since"] = True, start
 
 
 def _close(kind: str, data: bytes, pos: int) -> int | None:
@@ -194,6 +212,7 @@ class OutputScanner:
         self._start = 0  # that sequence's absolute offset
         self._held = bytearray()  # its bytes; once skipped, only an ESC that may start its ST
         self._skip = False  # it passed _MAX_PENDING: ignored, only its end is looked for
+        self._cut = b""  # the bytes so far of a UTF-8 character the stream ends inside
 
     def modes(self) -> Modes:
         return self._modes
@@ -251,21 +270,23 @@ class OutputScanner:
                     else:
                         status.append(payload.decode("utf-8", errors="replace"))
                 elif body.startswith(b"133;"):
-                    mark = body[4:]
-                    if mark == b"A":
+                    # Shells may add options after the letter, or after a "D" and its code.
+                    letter, code, *_ = body[4:].split(b";", 2) + [b""]
+                    if letter == b"A":
                         prompt = True
                         marks.append("a")
-                    elif mark[:2] == b"D;" and mark[2:].isdigit() and len(mark) - 2 <= _MAX_DIGITS:
-                        command_done = int(mark[2:])
+                    elif letter == b"D" and code.isdigit() and len(code) <= _MAX_DIGITS:
+                        command_done = int(code)
                         marks.append("f" if command_done else "d")
             elif kind == "hl" and match.start("hl") - match.start() <= _MAX_PENDING:
                 turn_on = match.group("hl") == b"h"
-                abs_pos = base + match.start()
+                start, end = base + match.start(), base + match.end()
                 for code in match.group("dec").split(b";", _MAX_CODES)[:_MAX_CODES]:
                     if code.isdigit() and len(code) <= _MAX_DIGITS:
-                        _apply_mode(state, int(code), turn_on, abs_pos)
+                        _apply_mode(state, int(code), turn_on, start, end)
             elif kind == "ris":
                 state.update(_POWER_ON)
+                _leave_alt(state, base + match.end())
                 ris = True
                 marks.append("r")
             elif kind == "kpam":
@@ -276,7 +297,11 @@ class OutputScanner:
             # string - skipped, no-op.
 
         self._kind, self._held = None, bytearray()
-        if tail is not None:
+        cut, self._cut = self._cut, b""
+        if tail is None:
+            recent = (cut + data)[-4:]
+            self._cut = recent[complete_length(recent) :]
+        else:
             self._hold(tail[1], base + limit, bytearray(data[limit:]))
         if state != vars(self._modes):
             self._modes = Modes(**state)
@@ -288,7 +313,7 @@ class OutputScanner:
             prompt,
             command_done,
             ris,
-            base + limit,
+            base + limit - len(self._cut),
             squash_marks(marks),
         )
 
@@ -302,12 +327,13 @@ class OutputScanner:
 
 
 def fixup(modes: Modes) -> bytes:
-    """Bytes that bring a freshly reset terminal back to `modes`."""
+    """Bytes that bring a freshly reset terminal back to `modes`. The resets come first: in
+    xterm.js the reset of one mouse mode turns off another that is on."""
     on = [c for c in _SIMPLE_MODES if getattr(modes, f"mode_{c}")]
     off = [c for c in _SIMPLE_MODES if not getattr(modes, f"mode_{c}")]
     parts = [
-        b"\x1b[?" + b";".join(str(c).encode() for c in on) + b"h",
         b"\x1b[?" + b";".join(str(c).encode() for c in off) + b"l",
+        b"\x1b[?" + b";".join(str(c).encode() for c in on) + b"h",
     ]
     if modes.alt:
         parts.append(b"\x1b[?1049h")

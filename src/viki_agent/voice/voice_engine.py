@@ -17,7 +17,6 @@ import os
 import platform
 import struct
 import sys
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +26,7 @@ from viki_agent import compiled, winproc
 from viki_agent.api_json import unique_object
 from viki_agent.media import media_worker
 from viki_agent.voice import voice_models
-from viki_agent.voice.voice_stream import END_SILENCE_FRAMES
+from viki_agent.voice.voice_stream import END_SILENCE_FRAMES, _is_canonical_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -124,13 +123,6 @@ def _line_object(line: bytes) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("not an object")
     return data
-
-
-def _is_canonical_uuid(value: str) -> bool:
-    try:
-        return str(uuid.UUID(value)) == value
-    except ValueError:
-        return False
 
 
 class VoiceEngine:
@@ -469,7 +461,7 @@ class VoiceEngine:
         except _LINE_ERRORS:
             code = "protocol_error"
         except OSError:
-            code = "worker_crashed"  # a broken pipe ends the worker like EOF
+            pass  # a broken pipe ends the worker like EOF
         capture, backend = self._capture, self.backend
         if code == "worker_crashed" and backend is not None and backend != "cpu":
             # Before the stop clears `running`: a start right after it resolves cpu.

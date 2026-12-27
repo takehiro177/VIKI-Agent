@@ -3,7 +3,7 @@ program on PATH, and the environment a terminal-agent session gets.
 
 The 19 `AGENTS` entries are editorial data: one launch command and one homepage or repository
 URL each, hand-checked with `curl` against a live 200 response when this module was written
-(see the package report; nothing here makes a network call). `SHELL_ID` names the plain-shell
+(nothing here makes a network call). `SHELL_ID` names the plain-shell
 choice the UI offers beside them; it is reserved and is never one of their ids.
 
 `find_program` exists because `winproc.find_on_path` (through `winproc.resolve_exe`) refuses
@@ -43,7 +43,7 @@ AGENTS: tuple[Agent, ...] = (
     Agent("goose", "Goose", ("goose",), "https://github.com/block/goose"),
     Agent("amp", "Amp", ("amp",), "https://ampcode.com"),
     Agent("qwen", "Qwen Code", ("qwen",), "https://github.com/QwenLM/qwen-code"),
-    Agent("kimi", "Kimi Code", ("kimi",), "https://github.com/MoonshotAI/kimi-cli"),
+    Agent("kimi", "Kimi Code", ("kimi",), "https://github.com/MoonshotAI/kimi-code"),
     Agent("crush", "Crush", ("crush",), "https://github.com/charmbracelet/crush"),
     Agent("cline", "Cline", ("cline",), "https://cline.bot"),
     Agent("auggie", "Auggie", ("auggie",), "https://www.augmentcode.com"),
@@ -63,24 +63,16 @@ _WINDOWS_EXTS = (".com", ".exe", ".bat", ".cmd")  # never .ps1, never the bare n
 
 
 def find_program(names: Sequence[str], path: str | None) -> Path | None:
-    """The first installed program file among `names` on an absolute entry of `path` (a PATH
-    value). Windows tries each name with `_WINDOWS_EXTS` in turn; POSIX tries the bare name as
-    an executable regular file. PATH entries are tried in order, then each name in order
-    (Windows then each extension in order); the first match wins.
+    """The first installed program file among `names` on `path` (`winproc.path_entries`).
+    Windows tries each name with `_WINDOWS_EXTS` in turn; POSIX tries the bare name as an
+    executable regular file. PATH entries are tried in order, then each name in order (Windows
+    then each extension in order); the first match wins.
 
-    Mirrors `winproc.find_on_path`'s own entry normalization (surrounding whitespace stripped,
-    Windows quotes stripped, empty and relative entries skipped) because `find_on_path` cannot
-    be reused here: it routes through `winproc.resolve_exe`, which refuses `.cmd`/`.bat`, the
-    shim most of these agents install as on Windows.
+    `winproc.find_on_path` cannot be used here: it routes through `winproc.resolve_exe`, which
+    refuses `.cmd`/`.bat`, the shim most of these agents install as on Windows.
     """
     windows = sys.platform == "win32"
-    for raw in (path or "").split(os.pathsep):
-        entry = raw.strip()
-        if windows:
-            entry = entry.strip('"')
-        if not os.path.isabs(entry):
-            continue
-        folder = Path(entry)
+    for folder in map(Path, winproc.path_entries(path)):
         for name in names:
             candidates = (f"{name}{ext}" for ext in _WINDOWS_EXTS) if windows else (name,)
             for candidate in candidates:

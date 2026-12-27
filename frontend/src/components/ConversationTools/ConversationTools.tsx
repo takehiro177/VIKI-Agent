@@ -4,6 +4,7 @@ import type { AssetsApi } from "../../clients/media/assetsApi";
 import type { ReadOnlyConversationArchive } from "../../context/conversationTools";
 import {
   ARCHIVE_MAX_BYTES,
+  ARCHIVE_MAX_TURNS,
   deriveArchiveId,
   exportConversationArchive,
   exportConversationMarkdown,
@@ -20,13 +21,15 @@ export interface ArchiveToolsProps {
   readonly assets: AssetsApi;
   /** Whether the current chat has already reported a missing transcript. */
   readonly recordMissing?: boolean;
+  /** The name the chat shows for its replies. */
+  readonly assistantName?: string;
 }
 
 function savedTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value.replace("T", " ").slice(0, 19)
-    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    : date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** One export or import at a time, with what to say about it. Leaving aborts it. */
@@ -80,10 +83,12 @@ function download(content: string, type: string, extension: string): void {
 function ExportButtons({
   archive,
   assets,
+  assistantName,
   actions: { busy, run, setNote },
 }: {
   archive: ReadOnlyConversationArchive | undefined;
   assets: AssetsApi;
+  assistantName?: string | undefined;
   actions: ArchiveActions;
 }) {
   const disabled = busy || !archive?.turns.length || archive.promptCut === true;
@@ -94,7 +99,9 @@ function ExportButtons({
         disabled={disabled}
         onClick={() =>
           archive &&
-          void run(async () => download(exportConversationMarkdown(archive), "text/markdown", "md"))
+          void run(async () =>
+            download(exportConversationMarkdown(archive, assistantName), "text/markdown", "md"),
+          )
         }
       >
         Export Markdown
@@ -136,6 +143,11 @@ function ArchiveStatus({
           {`A selected prompt is incomplete. Unselect that turn to export the rest. For messages sent from this app, choose Send history → Restore text${recordMissing ? "." : ". Earlier chats may be missing from Send history."}`}
         </p>
       ) : null}
+      {(archive?.turns.length ?? 0) > ARCHIVE_MAX_TURNS ? (
+        <p role="status">
+          {`This selection has more than ${ARCHIVE_MAX_TURNS.toLocaleString("en-US")} messages, so its JSON file cannot be imported here again. Select fewer turns for a copy you can import.`}
+        </p>
+      ) : null}
       {busy ? <p role="status">Processing…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {note ? <p role="status">{note}</p> : null}
@@ -149,6 +161,7 @@ export function SelectionBar({
   archive,
   assets,
   recordMissing = false,
+  assistantName,
   onSelectAll,
   onClose,
   barRef,
@@ -157,6 +170,7 @@ export function SelectionBar({
   archive: ReadOnlyConversationArchive | undefined;
   assets: AssetsApi;
   recordMissing?: boolean;
+  assistantName?: string;
   onSelectAll: () => void;
   onClose: () => void;
   barRef: Ref<HTMLElement>;
@@ -171,7 +185,12 @@ export function SelectionBar({
           <button type="button" onClick={onSelectAll}>
             Select all
           </button>
-          <ExportButtons archive={archive} assets={assets} actions={actions} />
+          <ExportButtons
+            archive={archive}
+            assets={assets}
+            assistantName={assistantName}
+            actions={actions}
+          />
         </div>
         <ArchiveStatus archive={archive} recordMissing={recordMissing} actions={actions} />
       </div>
@@ -194,6 +213,7 @@ export function ArchiveTools({
   api,
   assets,
   recordMissing = false,
+  assistantName,
 }: ArchiveToolsProps): ReactElement {
   const [saved, setSaved] = useState<readonly ArchiveSummary[]>([]);
   const [listError, setListError] = useState(false);
@@ -223,7 +243,12 @@ export function ArchiveTools({
         includes a manifest. Imported copies are read-only and stay separate from provider history.
         To choose turns, pick Select for export in a reply's More actions menu.
       </p>
-      <ExportButtons archive={archive} assets={assets} actions={actions} />
+      <ExportButtons
+        archive={archive}
+        assets={assets}
+        assistantName={assistantName}
+        actions={actions}
+      />
       <label>
         Import a read-only copy
         <input

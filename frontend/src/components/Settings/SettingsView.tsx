@@ -25,7 +25,7 @@ import { useSnapshot } from "../../state/viki";
 import { Loading } from "../Loading/Loading";
 import { DocumentPage } from "./DocumentPage";
 import { DOCUMENT_PAGES } from "./pages";
-import { ReadOnlyNotice } from "./ReadOnlyNotice";
+import { READ_ONLY_NOTICE_ID, ReadOnlyNotice } from "./ReadOnlyNotice";
 import { ReviewPanel } from "./ReviewPanel";
 import { SettingsNav, tabId } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
@@ -79,7 +79,6 @@ export function SettingsView({
   const panelRef = useRef<HTMLDivElement>(null);
   const base = useId();
   const panelId = `${base}-panel`;
-  const noticeId = `${base}-readonly`;
   const pageHeadingId = `${base}-page`;
   const [query, setQuery] = useState("");
   const [conflict, setConflict] = useState<Conflict | null>(null);
@@ -89,7 +88,7 @@ export function SettingsView({
   }, []);
 
   const settings = snapshot.settings;
-  const readOnlyNoticeId = settings?.read_only === true ? noticeId : null;
+  const readOnlyNoticeId = settings?.read_only === true ? READ_ONLY_NOTICE_ID : null;
 
   // Runs after the heading's own mount-focus effect above, so a `focusKey` that already matches
   // on entry wins. Guarded on `settings` and the document pages so it does nothing before the
@@ -121,9 +120,14 @@ export function SettingsView({
     if (!DOCUMENT_PAGES.includes(page)) return children;
     if (settings === null)
       return snapshot.settingsStatus === "error" ? (
-        <p className="settings-state" role="status">
-          {errorText(new ShellApiError(0, snapshot.errors.settings))}
-        </p>
+        <>
+          <p className="settings-state" role="status">
+            {errorText(new ShellApiError(0, snapshot.errors.settings))}
+          </p>
+          <button type="button" className="btn alt sm" onClick={() => void store.refreshSettings()}>
+            {t("common.button.refresh")}
+          </button>
+        </>
       ) : (
         <Loading className="settings-state">{t("common.state.loading")}</Loading>
       );
@@ -183,7 +187,7 @@ export function SettingsView({
           tabIndex={-1}
         >
           {settings !== null && readOnlyNoticeId !== null && (
-            <ReadOnlyNotice id={readOnlyNoticeId} reason={settings.reason} />
+            <ReadOnlyNotice reason={settings.reason} />
           )}
           {body()}
         </div>

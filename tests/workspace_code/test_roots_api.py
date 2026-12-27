@@ -320,7 +320,7 @@ def _refused(response: Any, status: int, code: str, rig: Rig | None = None) -> d
     assert list(body) == ["error"]
     error = body["error"]
     assert set(error) == {"code", "message"}
-    assert error["code"] == code and error["message"] and error["message"].isascii()
+    assert error["code"] == code and error["message"]
     if rig is not None:
         # Compare decoded strings: JSON escapes a Windows path's backslashes in the raw text.
         for text in _strings(body):

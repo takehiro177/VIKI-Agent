@@ -96,6 +96,17 @@ test("thread usage is limited to its member sessions, excluding other work by th
   expect(screen.queryByText("35 tokens")).toBeNull();
 });
 
+test("a long handoff is cut with a sign that it goes on", async () => {
+  setup({
+    title: "Launch",
+    members: [],
+    messages: [
+      { id: "long", memberKey: null, text: "x".repeat(200), at: "2026-01-07T00:00:00.000Z" },
+    ],
+  } as unknown as TeamThread);
+  expect(await screen.findByText(/^x+…$/)).toBeTruthy();
+});
+
 test("another vault's report is never displayed", async () => {
   setup(null, { ...report, workspace_id: "old" });
   expect(await screen.findByRole("status")).toBeTruthy();

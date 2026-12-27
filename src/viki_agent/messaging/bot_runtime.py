@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -22,8 +23,7 @@ from viki_agent.workspaces import WorkspaceError
 
 MAX_CONTEXTS = 42
 MAX_NOTICE_BYTES = 8 * 1024
-MAX_BLOCK_IDS = 64
-MAX_BLOCK_EVENTS = 256
+RECENT_BLOCK_IDS = 64  # a block sent again is one of the last few
 _SHORTENED = "\n\nReply shortened. Open VIKI Agent desktop for the complete reply."
 
 
@@ -51,16 +51,23 @@ class _Context:
     terminal: bool = False
     shortened: bool = False
     text: str = ""
-    text_bytes: int = 0
+    blocks: list[str] = field(default_factory=list)  # what `text` is made of
     budget: int = 0
-    block_ids: set[str] = field(default_factory=set)
-    block_events: int = 0
+    block_ids: deque[str] = field(default_factory=lambda: deque(maxlen=RECENT_BLOCK_IDS))
     outcome: Outcome = "unknown"
+    reason: str = ""
 
     def clear_collection(self) -> None:
         self.collecting = False
         self.generation = self.turn = None
         self.block_ids.clear()
+        self.blocks.clear()
+
+
+def _whole_fence(text: str) -> str:
+    """`text` with a code block that its cut left open closed, so the text after it is no code."""
+    fences = sum(line.lstrip().startswith("```") for line in text.split("\n"))
+    return f"{text}\n```" if fences % 2 else text
 
 
 def _name(value: object) -> str:
@@ -270,7 +277,7 @@ class BotRuntime:
         return lambda envelope: self._observe(context, envelope)
 
     def _observe(self, context: _Context, envelope: dict[str, Any]) -> None:
-        if not context.collecting or context.terminal:
+        if context.terminal:
             return
         sequence = envelope.get("seq")
         if (
@@ -286,82 +293,74 @@ class BotRuntime:
         if not isinstance(data, dict):
             return
         if kind == "turn.started":
+            # A run waits for the agents it started; the last turn carries its result.
             turn = data.get("turn_id")
-            if context.turn is not None:
-                context.collecting = False
-            elif isinstance(turn, str) and len(turn) == 36:
+            context.turn, context.text, context.shortened = None, "", False
+            context.blocks.clear()
+            context.block_ids.clear()
+            if isinstance(turn, str) and len(turn) == 36:
                 try:
                     if str(uuid.UUID(turn)) == turn:
                         context.turn = turn
                 except ValueError:
                     pass
+            context.collecting = context.turn is not None
             return
-        if context.turn is None:
+        if not context.collecting or context.turn is None:
             return
         if kind == "turn.done":
             context.collecting = False
             return
         if kind != "text.done":
             return
-        context.block_events += 1
         block_id, text = data.get("block_id"), data.get("text")
-        try:
-            if (
-                context.block_events > MAX_BLOCK_EVENTS
-                or not isinstance(block_id, str)
-                or len(block_id) > 128
-                or len(block_id.encode("utf-8")) > 128
-                or not isinstance(text, str)
-            ):
-                raise ValueError
-            if block_id in context.block_ids:
-                return
-            if len(context.block_ids) >= MAX_BLOCK_IDS:
-                raise ValueError
-            context.block_ids.add(block_id)
-            if not text:
-                return
-            separator = "\n\n" if context.text else ""
-            remaining = context.budget - context.text_bytes - len(separator)
-            parts: list[str] = []
-            overflow = False
-            for char in text:
-                size = len(char.encode("utf-8"))
-                if size > remaining:
-                    overflow = True
-                    break
-                parts.append(char)
-                remaining -= size
-            fragment = "".join(parts)
-            head, tail = _head(context, "succeeded"), _tail(context)
-
-            def fits(length: int) -> bool:
-                body = context.text + (separator + fragment[:length] if length else "")
-                try:
-                    rendered = chat_text(head + body + _SHORTENED + tail)
-                except ValueError:
-                    return False
-                return len(rendered.encode("utf-8")) <= MAX_NOTICE_BYTES
-
-            if not fits(len(fragment)):
-                low, high = 0, len(fragment)
-                while low < high:
-                    middle = (low + high + 1) // 2
-                    if fits(middle):
-                        low = middle
-                    else:
-                        high = middle - 1
-                fragment = fragment[:low]
-                overflow = True
-            if fragment:
-                context.text += separator + fragment
-                context.text_bytes += len(separator) + len(fragment.encode("utf-8"))
-            if overflow:
-                context.shortened = True
-                context.collecting = False
-        except ValueError, UnicodeError:
+        if (
+            not isinstance(block_id, str)
+            or len(block_id.encode("utf-8", "surrogatepass")) > 128
+            or not isinstance(text, str)
+        ):
             context.shortened = True
             context.collecting = False
+            return
+        if not text or block_id in context.block_ids:
+            return
+        context.block_ids.append(block_id)
+        self._add(context, text)
+
+    def _add(self, context: _Context, text: str) -> None:
+        """Put `text` after the reply so far. A run's result comes last, after what it said between
+        its tool calls, so the newest text stays whole where it fits and the older ones give way."""
+        head, tail = _head(context, "succeeded"), _tail(context)
+
+        def fits(body: str) -> bool:
+            try:
+                rendered = chat_text(head + body + _SHORTENED + tail)
+                return len(rendered.encode("utf-8")) <= MAX_NOTICE_BYTES
+            except ValueError, UnicodeError:
+                return False
+
+        kept: list[str] = []
+        body = ""
+        for block in (text, *reversed(context.blocks)):
+            after = f"\n\n{body}" if body else ""
+            if len(block) <= context.budget and fits(block + after):
+                kept.append(block)
+                body = block + after
+                continue
+            low, high = 0, min(len(block), context.budget)
+            while low < high:
+                middle = (low + high + 1) // 2
+                if fits(_whole_fence(block[:middle]) + after):
+                    low = middle
+                else:
+                    high = middle - 1
+            if low:
+                kept.append(_whole_fence(block[:low]))
+                body = kept[-1] + after
+            context.shortened = True
+            break
+        context.blocks = kept[::-1]
+        context.text = body
 
     def _evaluate(self, context: _Context) -> tuple[Verdict, str, str]:
         assert context.bot_id is not None
@@ -441,7 +440,9 @@ class BotRuntime:
         else:
             body = {
                 "failed": "The routine did not complete successfully.",
-                "blocked": "Desktop review or approval is needed before the routine can continue.",
+                "blocked": "Desktop review or approval is needed before the routine can continue."
+                if context.reason == "needs_decision"
+                else "The routine could not start or finish.",
                 "expired": "The routine reached its deadline.",
             }[context.outcome]
             body += "\nOpen VIKI Agent desktop to review the run."
@@ -454,7 +455,7 @@ class BotRuntime:
         context = self._contexts.get(attempt.attempt_id)
         if context is None or context.terminal or context.bot_id is None:
             return
-        context.terminal, context.outcome = True, outcome
+        context.terminal, context.outcome, context.reason = True, outcome, reason
         context.clear_collection()
         try:
             try:

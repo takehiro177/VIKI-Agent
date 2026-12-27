@@ -1,4 +1,4 @@
-"""Resolving a blocked publication row: `forget` and `drop_previous`."""
+"""Resolving a blocked publication row: `finish`, `forget` and `drop_previous`."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from viki_agent.vaults.vault_mutation import (
     MutationError,
     MutationLease,
     OrdinaryMutationRoot,
+    PreparedReplacement,
     VaultPublication,
 )
 from viki_agent.vaults.vault_publication import (
@@ -64,6 +65,13 @@ class _DiscardRefuses(VaultPublication):
 
     def discard_backup_after_publish(self, *args: Any, **kwargs: Any) -> None:
         raise MutationError("discard_failed")
+
+
+class _FilesBusy(VaultPublication):
+    """Another program holds the save's files, so recovery cannot look at them."""
+
+    def probe_verified(self, *args: Any, **kwargs: Any) -> Any:
+        raise MutationError("target_busy")
 
 
 def _root(path: Path) -> OrdinaryMutationRoot:
@@ -257,8 +265,8 @@ async def test_forgetting_a_row_twice_is_unknown_the_second_time(tmp_path: Path)
         ("published", "create", ("forget",)),
         ("reserved", "replace", ("forget",)),
         ("staged", "replace", ("forget",)),
-        ("prepared", "replace", ("forget",)),
-        ("backed_up", "replace", ("forget",)),
+        ("prepared", "replace", ("finish", "forget")),
+        ("backed_up", "replace", ("finish", "forget")),
         ("conflict", "replace", ("forget",)),
         ("published", "replace", ("forget", "drop_previous")),
     ],
@@ -273,7 +281,7 @@ async def test_recovery_status_lists_what_each_row_can_resolve_to(
     [status] = service.recovery_status()
     assert status.resolvable == resolvable
     # The listing and `resolve` share one rule: every listed choice is one the row's state admits.
-    for choice in ("forget", "drop_previous"):
+    for choice in ("finish", "forget", "drop_previous"):
         if choice not in status.resolvable:
             with pytest.raises(PublicationError) as caught:
                 await service.resolve(row.operation_id, cast(Any, choice))
@@ -413,3 +421,127 @@ async def test_drop_previous_takes_the_lease_on_the_ref(tmp_path: Path) -> None:
     with pytest.raises(MutationError) as caught:
         leases[0].require_target(root, "note.md")
     assert caught.value.code == "lease_required"
+
+
+async def _stopped(
+    tmp_path: Path,
+    root: OrdinaryMutationRoot,
+    journal: PublicationJournal,
+    name: str = "note.md",
+) -> PublicationRow:
+    """A replace that stopped with the note at its hidden backup name, and a launch that could
+    not finish it because another program held its files."""
+    (tmp_path / name).write_bytes(b"old")
+
+    def stopped(_prepared: PreparedReplacement) -> None:
+        raise OSError("synthetic")
+
+    service = _service(journal, root)
+    save = service.save if name == "note.md" else service.save_instruction
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(PreparedReplacement, "publish_stage_no_replace", stopped)
+        with pytest.raises(PublicationError, match="^recovery_required$"):
+            await save(
+                root.workspace_id,
+                root.policy_revision,
+                root.physical_id,
+                name,
+                b"new",
+                expected_sha256=_sha(b"old"),
+            )
+    [outcome] = await _service(journal, root, _FilesBusy()).recover_pending()
+    [row] = journal.list_pending()
+    assert (outcome.status, row.state) == ("blocked", "backed_up")
+    assert _tree(tmp_path) == {row.stage_name: b"new", row.backup_name: b"old"}
+    return row
+
+
+@pytest.mark.parametrize("name", ["note.md", "AGENTS.md", "CLAUDE.md"])
+async def test_finish_puts_a_stopped_saves_text_in_the_absent_note(
+    tmp_path: Path, name: str
+) -> None:
+    root = _root(tmp_path)
+    journal = _journal(tmp_path)
+    row = await _stopped(tmp_path, root, journal, name)
+    service = _service(journal, root)
+    [status] = service.recovery_status()
+    assert status.resolvable == ("finish", "forget")
+
+    outcome = await service.resolve(row.operation_id, "finish")
+
+    assert outcome == ResolveOutcome(row.operation_id, "finish", False, False)
+    assert _tree(tmp_path) == {name: b"new"}
+    assert journal.list_pending() == []
+
+
+@pytest.mark.parametrize("what", ["note_written", "stage_changed", "backup_changed"])
+async def test_finish_changes_no_file_when_one_no_longer_matches(tmp_path: Path, what: str) -> None:
+    root = _root(tmp_path)
+    journal = _journal(tmp_path)
+    row = await _stopped(tmp_path, root, journal)
+    changed = {
+        "note_written": "note.md",
+        "stage_changed": row.stage_name,
+        "backup_changed": row.backup_name,
+    }[what]
+    (tmp_path / changed).write_bytes(b"another program's text")
+    before = _tree(tmp_path)
+
+    with pytest.raises(PublicationError) as caught:
+        await _service(journal, root).resolve(row.operation_id, "finish")
+
+    assert (caught.value.code, caught.value.operation_id) == ("not_resolvable", row.operation_id)
+    assert _tree(tmp_path) == before
+    [left] = _service(journal, root).recovery_status()
+    assert left.operation_id == row.operation_id
+    assert "forget" in left.resolvable
+
+
+async def test_finish_puts_the_previous_version_back_when_the_new_text_is_gone(
+    tmp_path: Path,
+) -> None:
+    root = _root(tmp_path)
+    journal = _journal(tmp_path)
+    row = await _stopped(tmp_path, root, journal)
+    (tmp_path / row.stage_name).unlink()
+    service = _service(journal, root)
+
+    with pytest.raises(PublicationError, match="^not_resolvable$"):
+        await service.resolve(row.operation_id, "finish")
+    assert _tree(tmp_path) == {"note.md": b"old"}
+
+    # Nothing of the save is left, so a second try clears its row and claims no finished save.
+    with pytest.raises(PublicationError, match="^unknown_publication$"):
+        await service.resolve(row.operation_id, "finish")
+    assert _tree(tmp_path) == {"note.md": b"old"}
+    assert journal.list_pending() == []
+
+
+async def test_finish_says_when_the_previous_version_stays_beside_the_note(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    journal = _journal(tmp_path)
+    row = await _stopped(tmp_path, root, journal)
+
+    outcome = await _service(journal, root, _DiscardRefuses()).resolve(row.operation_id, "finish")
+
+    assert outcome == ResolveOutcome(row.operation_id, "finish", False, True)
+    assert _tree(tmp_path) == {"note.md": b"new", row.backup_name: b"old"}
+    [status] = _service(journal, root).recovery_status()
+    assert status.resolvable == ("forget", "drop_previous")
+
+
+async def test_finish_past_its_deadline_refuses_and_changes_nothing(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    journal = _journal(tmp_path)
+    row = await _stopped(tmp_path, root, journal)
+    before = _tree(tmp_path)
+    coordinator = MutationCoordinator()
+    service = VaultPublicationService(journal, lambda *_args: root, coordinator)
+
+    async with coordinator.lease(root, ("note.md",)):
+        async with asyncio.timeout(HANG_GUARD_S):
+            with pytest.raises(MutationError, match="^vault_locked$"):
+                await service.resolve(row.operation_id, "finish", wait_s=0.02)
+
+    assert journal.list_pending() == [row]
+    assert _tree(tmp_path) == before

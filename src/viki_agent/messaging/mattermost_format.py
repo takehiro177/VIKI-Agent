@@ -18,9 +18,15 @@ _SHORTENED = "\n\nReply shortened. Open VIKI Agent desktop for the complete repl
 _ESCAPES = {char: f"\\u{ord(char):04x}" for char in "`@<>&"}
 _JSON_ESCAPES = str.maketrans(_ESCAPES)
 _CHAT_ESCAPES = {char: f"\\u{ord(char):04x}" for char in "\\`@<>&~[]"}
+# Where `&`, `<` and `>` are only signs, as in `R&D`, `3 < 5` or `a -> b`: no start of an HTML
+# entity or tag, and no end of a tag or link. `messaging_format` accepts no other in prose.
+INERT_SIGN = re.compile(r"&(?!#|[A-Za-z][A-Za-z0-9]*;)|<(?=[ \n=0-9]|$)|(?:^|(?<=[ \n=0-9-]))>")
 _INLINE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-_FENCE_OPEN = re.compile(r"^(`{3,8})([A-Za-z0-9_-]{0,32})[ ]{0,32}(?:\n|$)")
-_FENCE_CLOSE = re.compile(r"^(`{3,8})[ ]{0,32}(?:\n|$)")
+# Fence lines as Claude writes them: indented inside a list, with any info string. A control
+# character after the backticks keeps the line prose, which shows it escaped.
+_OPENER = re.compile(r"( {0,32})(`{3,8})([^`\x00-\x1f\x7f]*)(\n?)")
+_CLOSER = re.compile(r"( {0,32})(`{3,8}) {0,32}(\n?)")
+_LANGUAGE = re.compile(r"[A-Za-z0-9_-]{0,32}")
 
 
 def _json_budget(value: object, remaining: int) -> int:
@@ -69,6 +75,13 @@ def _escape(char: str) -> str:
     return char
 
 
+def _code_char(char: str) -> str:
+    """One character of a code block or span, which every app shows as it is and reads no mention
+    or link in: only a backtick, which could end it, and hidden characters are escaped. A tab is
+    the code's own indent, as in Go or a Makefile."""
+    return char if char in "@<>&\t" else _escape(char)
+
+
 def literal_json(value: object) -> str:
     """Render a complete JSON value, or refuse an invalid or oversized request."""
     try:
@@ -108,31 +121,41 @@ def _chat_escape(char: str) -> str:
 
 
 def _chat_fragments(text: str) -> list[tuple[str, int]]:
-    """Return bounded Markdown pieces; fence transitions are +1/-1."""
+    """Return bounded Markdown pieces; fence transitions are +1/-1. A fence comes out without its
+    indent, and with its info string only when that is a plain language name."""
     pieces: list[tuple[str, int]] = []
     split = text.split("\n")
     lines = [part + ("\n" if index < len(split) - 1 else "") for index, part in enumerate(split)]
-    later_closes = [0] * len(lines)
-    next_close = 0
+    # A closing line is no deeper than its opener. Per indent, the widest one further down says
+    # whether an opener is ever closed.
+    widest = [0] * 33
+    closed = [False] * len(lines)
     for index in range(len(lines) - 1, -1, -1):
-        later_closes[index] = next_close
-        match = _FENCE_CLOSE.fullmatch(lines[index])
-        if match:
-            next_close = max(next_close, len(match.group(1)))
-    fence_width = 0
+        opener = _OPENER.fullmatch(lines[index])
+        if opener:
+            closed[index] = max(widest[: len(opener[1]) + 1]) >= len(opener[2])
+        closer = _CLOSER.fullmatch(lines[index])
+        if closer:
+            widest[len(closer[1])] = max(widest[len(closer[1])], len(closer[2]))
+    fence_width = indent = 0
     for index, line in enumerate(lines):
         if fence_width:
-            closer = _FENCE_CLOSE.fullmatch(line)
-            if closer and len(closer.group(1)) >= fence_width:
-                pieces.append((line, -1))
+            closer = _CLOSER.fullmatch(line)
+            if closer and len(closer[1]) <= indent and len(closer[2]) >= fence_width:
+                pieces.append((closer[2] + closer[3], -1))
                 fence_width = 0
             else:
-                pieces.extend((_escape(char), 0) for char in line)
+                spaces = len(line) - len(line.lstrip(" "))
+                body = line[min(indent, spaces) :]
+                pieces.extend((_code_char(char), 0) for char in body)
             continue
-        opener = _FENCE_OPEN.fullmatch(line)
-        if opener and later_closes[index] >= len(opener.group(1)):
-            pieces.append((line, 1))
-            fence_width = len(opener.group(1))
+        opener = _OPENER.fullmatch(line)
+        if opener and closed[index]:
+            language = opener[3].strip(" ")
+            if not _LANGUAGE.fullmatch(language):
+                language = ""
+            pieces.append((opener[2] + language + opener[4], 1))
+            fence_width, indent = len(opener[2]), len(opener[1])
             continue
         pieces.extend(_prose_fragments(line))
     return pieces
@@ -140,9 +163,12 @@ def _chat_fragments(text: str) -> list[tuple[str, int]]:
 
 def _prose_fragments(text: str) -> list[tuple[str, int]]:
     pieces: list[tuple[str, int]] = []
+    # Code is inert already, so a span counts as signs that say nothing: `**`run.sh`**` is bold
+    # code, not an address.
+    masked = _INLINE.sub(lambda match: "\0" * len(match.group()), text)
     words = iter(
         (match.start(), match.end(), _url_like(match.group()))
-        for match in re.finditer(r"\S+", text)
+        for match in re.finditer(r"\S+", masked)
     )
     word = next(words, None)
     cursor = 0
@@ -152,7 +178,7 @@ def _prose_fragments(text: str) -> list[tuple[str, int]]:
         if word is not None and word[2] and word[0] < match.start():
             continue
         pieces.extend(_unsafe_prose_fragments(text[cursor : match.start()]))
-        code = "".join(_escape(char) for char in match.group(1))
+        code = "".join(_code_char(char) for char in match.group(1))
         for start in range(0, len(code), 1024):
             pieces.append((f"`{code[start : start + 1024]}`", 0))
         cursor = match.end()
@@ -162,6 +188,7 @@ def _prose_fragments(text: str) -> list[tuple[str, int]]:
 
 def _unsafe_prose_fragments(text: str) -> list[tuple[str, int]]:
     pieces: list[tuple[str, int]] = []
+    inert = {match.start() for match in INERT_SIGN.finditer(text)}
     for match in re.finditer(r"\S+|\s+", text):
         token = match.group()
         if _url_like(token):
@@ -172,11 +199,16 @@ def _unsafe_prose_fragments(text: str) -> list[tuple[str, int]]:
                 if start + 1024 < len(token):
                     pieces.append((" ", 0))
         else:
-            pieces.extend((_chat_escape(char), 0) for char in token)
+            pieces.extend(
+                (char if index in inert else _chat_escape(char), 0)
+                for index, char in enumerate(token, match.start())
+            )
     return pieces
 
 
 def _url_like(token: str) -> bool:
+    if not token.strip("|:-"):
+        return False  # A table's delimiter cells, `|:---|:---|`.
     if "://" in token or "www." in token.lower() or token.count(":") >= 2:
         return True
     dots = 0
@@ -197,7 +229,8 @@ def _url_like(token: str) -> bool:
             and token[index + 1].isalnum()
         ):
             return True
-        elif char == ":" and index + 1 < len(token):
+        # Only emphasis marks after the colon: the bold label `**Note:**`, not an address.
+        elif char == ":" and token[index + 1 :].strip("*_"):
             start = index - 1
             while (
                 start >= max(0, index - 32)

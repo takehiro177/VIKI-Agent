@@ -18,7 +18,7 @@ import {
 } from "react";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { dirtyRefs, useCodeBuffers } from "../../state/codeBuffers";
 import { useExplorerReads } from "../../state/explorerReads";
 import {
@@ -26,13 +26,20 @@ import {
   changedPaths,
   dirsFromPaths,
   type ExplorerRow,
+  filteredTree,
   findPaths,
   flattenRows,
   type GitLetter,
+  letterOf,
+  listedIn,
   pathKey,
+  untrackedFolders,
 } from "../../state/explorerTree";
 import type { ExplorerChoice, ExplorerView, ExplorerViewState } from "../../state/explorerViews";
+import { NOTE_PATH } from "../../state/sources";
 import type { VaultApi } from "../../state/vaultApi";
+import type { VaultChangeState } from "../../state/vaultRows";
+import { changedWords } from "../Projects/WorktreeFacts";
 import {
   type BotMemoryInput,
   changedAmong,
@@ -44,7 +51,7 @@ import {
 import "./WorkRows.css";
 import "./Explorer.css";
 
-/** What App opens: a file of a workspace, and whether it should come with its git diff (Am-1). */
+/** What App opens: a file of a workspace, and whether it should come with its git diff. */
 export interface ExplorerTarget {
   workspaceId: string;
   ref: string;
@@ -65,6 +72,8 @@ export interface CodeViewData {
   workspaceId: string;
   name: string;
   trusted: boolean;
+  /** Protected, so its user can't trust it. */
+  guarded?: boolean;
   /** The registered folder is where it was registered. */
   available: boolean;
   /** Only where the view's root is the chat's own root; otherwise null. */
@@ -75,7 +84,7 @@ export interface ChatViewData extends CodeViewData {
   worktree: { workspaceId: string; worktreeId: string; name: string } | null;
 }
 export interface ProjectViewData extends CodeViewData {
-  main: { branch: string | null; changes: number } | null;
+  main: { branch: string | null; changes: number; truncated: boolean } | null;
   worktrees: readonly WorktreeLine[];
 }
 export interface VaultViewData {
@@ -83,6 +92,8 @@ export interface VaultViewData {
   name: string;
   api: Pick<VaultApi, "entries">;
   letters: ReadonlyMap<string, GitLetter>;
+  /** Whether `letters` is all there is to know. */
+  changes: VaultChangeState;
   marks: ChatMarks | null;
 }
 export interface BotViewData {
@@ -90,6 +101,7 @@ export interface BotViewData {
   memory: BotMemoryInput | null;
   skills: NativeAssetsApi | null;
   letters: ReadonlyMap<string, GitLetter>;
+  changes: VaultChangeState;
   marks: ChatMarks | null;
   worktrees: readonly WorktreeLine[];
 }
@@ -128,8 +140,13 @@ const MEMORY = `${SECTION}memory`;
 const SKILLS = `${SECTION}skills`;
 const WORKTREES = `${SECTION}worktrees`;
 const NO_OPEN: ReadonlySet<string> = new Set();
+/** `code_search.py` MAX_QUERY_CHARS. */
+const FIND_MAX_CHARS = 200;
+/** A vault may hold thousands of notes, and one letter matches most of them. */
+const VAULT_FIND_ROWS = 200;
 
-type Kind = "dir" | "file" | "memory" | "worktree" | "skill" | "status";
+/** "gone" is a deleted note: it has a row, and nothing to open. */
+type Kind = "dir" | "file" | "memory" | "worktree" | "skill" | "status" | "gone";
 interface Line extends ExplorerRow {
   workspaceId: string;
   kind: Kind;
@@ -177,9 +194,28 @@ const STATUS_TEXT = {
   loading: "explorer.loading",
   error: "explorer.failed",
   gone: "explorer.gone",
-  truncated: "explorer.truncated",
+  links: "explorer.links_only",
   empty: "explorer.empty",
 } as const;
+
+/** What a failed Find says, and whether trying again can help. */
+function findFailure(code: string, depth: number): Line {
+  if (code === "invalid_query") return message("find", t("explorer.find_too_long"), null, depth);
+  if (code === "too_large") return message("find", t("explorer.find_too_large"), null, depth);
+  if (code === "not_repository" || code === "not_repository_root")
+    return message("find", t("explorer.find_no_git"), null, depth);
+  return message("find", t("explorer.find_failed"), "find", depth);
+}
+
+/** What Changed only cannot know of a vault's changes, or null when its list is all there is. */
+function vaultChangesLine(state: VaultChangeState, depth = 0): Line | null {
+  if (state === "unknown") return message("changes", t("explorer.failed"), "changes", depth);
+  if (state === "loading") return message("changes", t("explorer.loading"), null, depth);
+  if (state === "no_git") return message("changes", t("explorer.vault.no_git"), null, depth);
+  if (state === "outside") return message("changes", t("explorer.vault.outside"), null, depth);
+  if (state === "cut") return message("changes", t("explorer.vault.changes_cut"), null, depth);
+  return null;
+}
 
 function fromRows(rows: readonly ExplorerRow[], workspaceId: string, file: Kind = "file"): Line[] {
   return rows.map((row) =>
@@ -314,12 +350,13 @@ const RowList = memo(function RowList({
           </>
         );
         // A folder drawn open by Find or Changed only is not a toggle: it is a heading of its files.
-        if (row.dir && row.open === null)
+        if (row.kind === "gone" || (row.dir && row.open === null))
           return (
             <li key={row.key}>
-              <div className="explorer-row is-static" style={indent}>
+              <div className="explorer-row is-static" style={indent} title={row.name}>
                 {content}
               </div>
+              {words && <span className="sr-only">{words}</span>}
             </li>
           );
         return (
@@ -337,7 +374,11 @@ const RowList = memo(function RowList({
                   ? "true"
                   : undefined
               }
-              onClick={() => actions.activate(row, "preview")}
+              onClick={(event) => {
+                // The second click of a double click, which keeps the file.
+                if (openable && event.detail > 1) return;
+                actions.activate(row, "preview");
+              }}
               onDoubleClick={openable ? () => actions.activate(row, "keep") : undefined}
               onKeyDown={
                 openable
@@ -411,10 +452,7 @@ function mainNote(main: ProjectViewData["main"]): { branch: string; note: string
   if (!main || main.branch === null) return { branch: "", note: "" };
   return {
     branch: main.branch,
-    note:
-      main.changes === 0
-        ? t("projects.line.clean")
-        : tf("projects.line.changed", { count: main.changes }),
+    note: changedWords(main.changes, main.truncated),
   };
 }
 
@@ -447,15 +485,15 @@ const CodeBody = memo(function CodeBody({
     open: folders,
   });
   const q = query.trim();
+  const [findTry, setFindTry] = useState(0);
   const find = useCodeFind({
     api: codeApi,
     workspaceId,
     query,
     enabled: shown && data.trusted && !blocked,
     readKey,
+    attempt: findTry,
   });
-  const findHits = find?.hits ?? null;
-  const findError = find?.error ?? null;
   const marks = worktree ? null : data.marks;
   // Subscribes this body to the buffer store; the list is read fresh, a body only re-renders for a real change.
   useCodeBuffers();
@@ -465,48 +503,64 @@ const CodeBody = memo(function CodeBody({
     if (blocked) return [];
     const depth = isProject ? 1 : 0;
     const { dirs, letters } = source;
-    const draw = (paths: readonly string[]): Line[] =>
-      fromRows(
-        flattenRows({ dirs: dirsFromPaths(paths), open: "all", depth, letters, marks }),
+    const changesFailed = source.changesError
+      ? message("changes", t("explorer.failed"), "changes", depth)
+      : null;
+    // The files and new folders a filter left, then what the list cannot know: changes not read yet,
+    // not readable or cut. "Nothing" is said only when nothing is missing.
+    const filtered = (
+      files: readonly string[],
+      folders: readonly string[],
+      none: string,
+    ): Line[] => {
+      const out = fromRows(
+        flattenRows({
+          ...filteredTree(files, folders, dirs, open),
+          open: "all",
+          depth,
+          letters,
+          marks,
+        }),
         workspaceId,
       );
+      if (changedOnly && changesFailed) out.push(changesFailed);
+      else if (changedOnly && source.changesLoading)
+        out.push(message("changes", t("explorer.loading"), null, depth));
+      else if (files.length + folders.length === 0) out.push(message("none", none, null, depth));
+      if (changedOnly && source.changesCut)
+        out.push(message("changes-cut", t("explorer.changes_cut"), null, depth));
+      if (changedOnly && [...source.truncated].some((ref) => letterOf(letters, `${ref}/`)))
+        out.push(message("cut", t("explorer.truncated"), null, depth));
+      return out;
+    };
     if (q) {
       if (!data.trusted) return [message("find", t("explorer.find_untrusted"), null, depth)];
-      if (findError) return [message("find", t("explorer.failed"), null, depth)];
-      if (findHits === null) return [message("find", t("explorer.loading"), null, depth)];
-      let paths = findHits;
-      if (changedOnly) {
-        const keep = new Set(changedAmong(dirs, letters, marks).map(pathKey));
-        paths = paths.filter((path) => keep.has(pathKey(path)));
-      }
-      return paths.length === 0
-        ? [message("find", t("explorer.no_match"), null, depth)]
-        : draw(paths);
+      if (find === null) return [message("find", t("explorer.loading"), null, depth)];
+      if (find.error) return [findFailure(find.error, depth)];
+      // The search route lists tracked files only: a new file is known by its letter or this chat's mark.
+      const changed = changedAmong(dirs, letters, marks);
+      const kept = new Set(changed.map(pathKey));
+      const hits = changedOnly ? find.hits.filter((path) => kept.has(pathKey(path))) : find.hits;
+      const found = new Set(hits.map(pathKey));
+      const more = findPaths(changed, q).filter((path) => !found.has(pathKey(path)));
+      const folders = untrackedFolders(dirs, letters, open);
+      const rows = filtered([...hits, ...more], findPaths(folders, q), t("explorer.no_match"));
+      if (folders.some((path) => !open.has(path.slice(0, -1))))
+        rows.push(message("find-unopened", t("explorer.find_unopened"), null, depth));
+      if (find.truncated) rows.push(message("find-cut", t("explorer.find_cut"), null, depth));
+      return rows;
     }
-    const root = dirs.get("");
-    if (changedOnly && root !== undefined && typeof root !== "string") {
-      const paths = changedAmong(dirs, letters, marks);
-      return paths.length === 0
-        ? [message("changed", t("explorer.none_changed"), null, depth)]
-        : draw(paths);
-    }
+    if (changedOnly && listedIn(dirs, ""))
+      return filtered(
+        changedAmong(dirs, letters, marks),
+        untrackedFolders(dirs, letters, open),
+        t("explorer.none_changed"),
+      );
     const rows = fromRows(flattenRows({ dirs, open, depth, letters, marks }), workspaceId);
     if (source.truncated.size > 0) rows.push(message("cut", t("explorer.truncated"), null, depth));
-    if (source.changesError) rows.push(message("changes", t("explorer.failed"), "changes", depth));
+    if (changesFailed) rows.push(changesFailed);
     return rows;
-  }, [
-    blocked,
-    isProject,
-    source,
-    q,
-    data.trusted,
-    findError,
-    findHits,
-    changedOnly,
-    marks,
-    open,
-    workspaceId,
-  ]);
+  }, [blocked, isProject, source, q, data.trusted, find, changedOnly, marks, open, workspaceId]);
 
   const rows = useMemo((): Line[] => {
     if (!isProject) {
@@ -514,7 +568,10 @@ const CodeBody = memo(function CodeBody({
     }
     const out: Line[] = [];
     if (!data.available) out.push(message("gone", t("projects.folder_gone")));
-    else if (!data.trusted) out.push(message("trust", t("projects.why.untrusted")));
+    else if (!data.trusted)
+      out.push(
+        message("trust", t(data.guarded ? "projects.why.protected" : "projects.why.untrusted")),
+      );
     else {
       const filtered = q !== "" || changedOnly;
       const expanded = filtered || open.has(MAIN);
@@ -524,7 +581,7 @@ const CodeBody = memo(function CodeBody({
           kind: "dir",
           name: t("explorer.project.main"),
           ...mainNote(project?.main ?? null),
-          open: expanded,
+          open: filtered ? null : expanded,
           workspaceId,
         }),
       );
@@ -533,7 +590,18 @@ const CodeBody = memo(function CodeBody({
     // No worktree has a tree to filter, so Find and Changed only leave them out.
     if (q === "" && !changedOnly) out.push(...worktreeLines(project?.worktrees ?? [], 0));
     return out;
-  }, [isProject, data.available, data.trusted, tree, q, changedOnly, open, project, workspaceId]);
+  }, [
+    isProject,
+    data.available,
+    data.trusted,
+    data.guarded,
+    tree,
+    q,
+    changedOnly,
+    open,
+    project,
+    workspaceId,
+  ]);
 
   const live = useLatest({ open, source, workspaceId, stable, kind });
   const actions = useMemo<RowActions>(
@@ -552,8 +620,9 @@ const CodeBody = memo(function CodeBody({
           );
         else if (row.kind === "worktree") now.stable.openWorktree(row.workspaceId, row.id);
       },
-      retry() {
-        live.current.source.retry();
+      retry(id) {
+        if (id === "find") setFindTry((n) => n + 1);
+        else live.current.source.retry();
       },
     }),
     [live],
@@ -634,30 +703,43 @@ const VaultBody = memo(function VaultBody({
     onRead: stable.vaultRead,
   });
   const q = query.trim();
-  const { letters, marks, workspaceId } = data;
+  const { letters, changes, marks, workspaceId } = data;
   const { paths, phase, partial, omitted } = source;
 
   const rows = useMemo((): Line[] => {
     if (phase === "error") return [message("vault", t("explorer.failed"), "vault")];
-    if (paths.length === 0)
+    // With no note left, Changed only still has the deleted ones to list.
+    if (paths.length === 0 && !(changedOnly && phase === "ready"))
       return phase === "idle"
         ? []
         : [message("vault", t(phase === "loading" ? "explorer.loading" : "explorer.empty"))];
-    const draw = (list: readonly string[]): Line[] =>
-      fromRows(
-        flattenRows({ dirs: dirsFromPaths(list), open: "all", letters, marks }),
-        workspaceId,
-      );
     let out: Line[];
     if (q || changedOnly) {
-      let hits = q ? findPaths(paths, q) : paths;
+      let among: readonly string[] = paths;
+      const deleted = new Set<string>();
       if (changedOnly) {
-        const keep = new Set(changedPaths(letters, marks, hits).map(pathKey));
-        hits = hits.filter((path) => keep.has(pathKey(path)));
+        const known = new Set(paths.map(pathKey));
+        for (const [path, letter] of letters)
+          if (letter === "D" && NOTE_PATH.test(path) && !known.has(pathKey(path)))
+            deleted.add(path);
+        among = changedPaths(letters, marks, [...paths, ...deleted]);
       }
-      if (hits.length === 0)
-        return [message("none", t(q ? "explorer.no_match" : "explorer.none_changed"))];
-      out = draw(hits);
+      const hits = q ? findPaths(among, q) : among;
+      const drawn = q ? hits.slice(0, VAULT_FIND_ROWS) : hits;
+      out = fromRows(
+        flattenRows({ dirs: dirsFromPaths(drawn), open: "all", letters, marks }),
+        workspaceId,
+      ).map((row) => (deleted.has(row.ref) ? { ...row, kind: "gone" } : row));
+      const unlisted = changedOnly ? vaultChangesLine(changes) : null;
+      const rest = hits.length - drawn.length;
+      if (rest > 0)
+        out.push(message("find-cut", tn("explorer.vault.find_cut", rest, { count: rest })));
+      if (unlisted) out.push(unlisted);
+      else if (hits.length === 0) {
+        // The server's list holds every changed file, and this view shows notes only.
+        const none = letters.size > 0 ? "explorer.vault.none_changed" : "explorer.none_changed";
+        out.push(message("none", t(q ? "explorer.no_match" : none)));
+      }
     } else
       out = fromRows(
         flattenRows({ dirs: dirsFromPaths(paths), open, letters, marks }),
@@ -668,12 +750,12 @@ const VaultBody = memo(function VaultBody({
         message(
           "partial",
           omitted > 0
-            ? tf("explorer.vault.partial_more", { count: paths.length, omitted })
-            : tf("explorer.vault.partial", { count: paths.length }),
+            ? tn("explorer.vault.partial_more", paths.length, { count: paths.length, omitted })
+            : tn("explorer.vault.partial", paths.length, { count: paths.length }),
         ),
       );
     return out;
-  }, [phase, paths, partial, omitted, q, changedOnly, letters, marks, open, workspaceId]);
+  }, [phase, paths, partial, omitted, q, changedOnly, letters, changes, marks, open, workspaceId]);
 
   const live = useLatest({ source, stable, open });
   const actions = useMemo<RowActions>(
@@ -688,8 +770,9 @@ const VaultBody = memo(function VaultBody({
             intent,
           );
       },
-      retry() {
-        live.current.source.retry();
+      retry(id) {
+        if (id === "changes") live.current.stable.vaultRead();
+        else live.current.source.retry();
       },
     }),
     [live],
@@ -717,7 +800,7 @@ const BotBody = memo(function BotBody({
     skillsKey,
   });
   const q = query.trim().toLowerCase();
-  const { letters, marks } = data;
+  const { letters, changes, marks } = data;
   const mem = source.memory;
   const skl = source.skills;
 
@@ -731,9 +814,22 @@ const BotBody = memo(function BotBody({
     const expanded = (id: string) => filtered || open.has(id);
 
     const memoryRows: Line[] = [];
+    if (changedOnly && mem.phase === "ready" && memoryKind === "file") {
+      // A deleted note is in Git's list only.
+      const folder = pathKey(`bot-memory/${data.memory?.botId ?? ""}/`);
+      const known = new Set(mem.rows.map((row) => pathKey(row.ref)));
+      for (const [path, letter] of letters) {
+        const key = pathKey(path);
+        if (letter !== "D" || !NOTE_PATH.test(path) || !key.startsWith(folder) || known.has(key))
+          continue;
+        const name = path.slice(folder.length).replace(NOTE_PATH, "");
+        if (named(name))
+          memoryRows.push(line({ key: `${MEMORY}:${path}`, kind: "gone", name, depth: 1, letter }));
+      }
+    }
     for (const row of mem.rows) {
       const key = pathKey(row.ref);
-      const letter = letters.get(row.ref) ?? null;
+      const letter = letterOf(letters, row.ref);
       const mine = marks?.changed.has(key) === true;
       if (!named(row.title)) continue;
       if (changedOnly && !mine && letter === null) continue;
@@ -751,60 +847,50 @@ const BotBody = memo(function BotBody({
         }),
       );
     }
+    // Under a filter a section stays while it holds a match, or while its list is not known in full.
     const out: Line[] = [];
     const memoryPart: Line[] = [];
     if (mem.phase === "off") {
       if (!filtered) memoryPart.push(message("memory", t("explorer.bot.memory_off"), null, 1));
     } else if (mem.phase === "error")
       memoryPart.push(message("memory", t("explorer.failed"), "memory", 1));
-    else if (memoryRows.length === 0 && !filtered)
+    else if (memoryRows.length > 0) memoryPart.push(...memoryRows);
+    else if (mem.phase !== "ready")
+      memoryPart.push(message("memory", t("explorer.loading"), null, 1));
+    else if (!filtered) memoryPart.push(message("memory", t("explorer.empty"), null, 1));
+    const unlisted = changedOnly && mem.phase === "ready" ? vaultChangesLine(changes, 1) : null;
+    if (unlisted) memoryPart.push(unlisted);
+    if (mem.partial)
       memoryPart.push(
         message(
-          "memory",
-          t(mem.phase === "ready" ? "explorer.empty" : "explorer.loading"),
+          "memory-partial",
+          mem.omitted > 0
+            ? tn("explorer.vault.partial_more", mem.rows.length, {
+                count: mem.rows.length,
+                omitted: mem.omitted,
+              })
+            : tn("explorer.vault.partial", mem.rows.length, { count: mem.rows.length }),
           null,
           1,
         ),
       );
-    else memoryPart.push(...memoryRows);
-    if (!filtered || memoryRows.length > 0) {
+    if (memoryPart.length > 0) {
       out.push(section(MEMORY, t("explorer.bot.memory"), ""));
-      if (expanded(MEMORY)) {
-        out.push(...memoryPart);
-        if (mem.partial && !filtered)
-          out.push(
-            message(
-              "memory-partial",
-              mem.omitted > 0
-                ? tf("explorer.vault.partial_more", {
-                    count: mem.rows.length,
-                    omitted: mem.omitted,
-                  })
-                : tf("explorer.vault.partial", { count: mem.rows.length }),
-              null,
-              1,
-            ),
-          );
-      }
+      if (expanded(MEMORY)) out.push(...memoryPart);
     }
     if (!changedOnly && skl.phase !== "off") {
-      const names = skl.names.filter(named);
-      if (q === "" || names.length > 0) {
-        out.push(
-          section(
-            SKILLS,
-            t("explorer.bot.skills"),
-            skl.phase === "ready" ? String(skl.names.length) : "",
-          ),
-        );
-        if (expanded(SKILLS)) {
-          if (skl.phase === "error") out.push(message("skills", t("explorer.failed"), "skills", 1));
-          else if (skl.phase !== "ready" && !filtered)
-            out.push(message("skills", t("explorer.loading"), null, 1));
-          else
-            for (const name of names)
-              out.push(line({ key: `${SKILLS}:${name}`, kind: "skill", name, depth: 1 }));
-        }
+      const skillPart: Line[] =
+        skl.phase === "error"
+          ? [message("skills", t("explorer.failed"), "skills", 1)]
+          : skl.phase !== "ready"
+            ? [message("skills", t("explorer.loading"), null, 1)]
+            : skl.names
+                .filter(named)
+                .map((name) => line({ key: `${SKILLS}:${name}`, kind: "skill", name, depth: 1 }));
+      if (q === "" || skillPart.length > 0) {
+        const count = skl.phase === "ready" ? `${skl.names.length}${skl.partial ? "+" : ""}` : "";
+        out.push(section(SKILLS, t("explorer.bot.skills"), count));
+        if (expanded(SKILLS)) out.push(...skillPart);
       }
     }
     if (!changedOnly) {
@@ -817,10 +903,10 @@ const BotBody = memo(function BotBody({
         if (expanded(WORKTREES)) out.push(...held);
       }
     }
-    if (out.length === 0 || (filtered && out.every((row) => row.kind === "status")))
+    if (out.length === 0)
       return [message("none", t(q !== "" ? "explorer.no_match" : "explorer.none_changed"))];
     return out;
-  }, [q, changedOnly, open, mem, skl, letters, marks, data.memory, data.worktrees]);
+  }, [q, changedOnly, open, mem, skl, letters, changes, marks, data.memory, data.worktrees]);
 
   const live = useLatest({ source, stable, memory: data.memory });
   const actions = useMemo<RowActions>(
@@ -839,7 +925,8 @@ const BotBody = memo(function BotBody({
         else if (row.kind === "worktree") now.stable.openWorktree(row.workspaceId, row.id);
       },
       retry(id) {
-        if (id === "memory" || id === "skills") live.current.source.retry(id);
+        if (id === "changes") live.current.stable.vaultRead();
+        else if (id === "memory" || id === "skills") live.current.source.retry(id);
       },
     }),
     [live],
@@ -948,7 +1035,7 @@ export function Explorer(props: ExplorerProps): ReactElement {
         ? `${chat.name} · ${t("explorer.project.main")}`
         : chat.name
       : view === "project" && project
-        ? tf("explorer.project.caption", {
+        ? tn("explorer.project.caption", project.worktrees.length, {
             project: project.name,
             count: project.worktrees.length,
           })
@@ -991,6 +1078,7 @@ export function Explorer(props: ExplorerProps): ReactElement {
             type="text"
             aria-label={t("explorer.find")}
             placeholder={t("explorer.find")}
+            maxLength={FIND_MAX_CHARS}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />

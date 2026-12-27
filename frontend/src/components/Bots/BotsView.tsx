@@ -1,13 +1,23 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
-import type { BotDetail, BotRow, BotsApi, BotsList } from "../../clients/messaging/botsApi";
-import type { ProfileApi, ProfileSummary } from "../../clients/profiles/profileApi";
+import {
+  type BotDetail,
+  type BotRow,
+  type BotsApi,
+  BotsApiError,
+  type BotsList,
+} from "../../clients/messaging/botsApi";
+import {
+  type ProfileApi,
+  ProfileApiError,
+  type ProfileSummary,
+} from "../../clients/profiles/profileApi";
 import type {
   PreparedProfilePreview,
   ProfileLaunchApi,
 } from "../../clients/profiles/profileLaunchApi";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { hasUnsavedWork } from "../../state/unsavedWork";
 import type { VaultApi } from "../../state/vaultApi";
 import { ConfirmDialog } from "../Dialog/ConfirmDialog";
@@ -30,7 +40,7 @@ import {
   type TeamLive,
 } from "./botStatus";
 import type { TaskLabelOf } from "./botTaskLabel";
-import { DeskHead, ROUTINES_NEED_ORDINARY, SeatDesk } from "./SeatDesk";
+import { DeskHead, READONLY_ROUTINES, SeatDesk } from "./SeatDesk";
 import { fillTeam, openSeat, seatErrorText, seatProfile, type TeamFill } from "./seatBots";
 import { TeamLessons } from "./TeamLessons";
 import { botName, type SeatId, TEAM, type TeamRoster, type TeamSeat, teamRoster } from "./team";
@@ -43,6 +53,16 @@ const BLOCKED_CHAT_STATES = new Set<BotDetail["chat_status"]["state"]>([
   "blocked",
   "unavailable",
 ]);
+
+/** Refusals that mean the page shows an older state of the Bot or its profile. */
+const CHANGED = new Set<string>(["conflict", "command_conflict", "profile_changed"]);
+
+/** What waits for the owner's click. `waiting` is how many lessons and facts go with the Bots,
+ * once it is known. */
+type Pending =
+  | { kind: "newChat"; bot: BotRow }
+  | { kind: "remove"; bot: BotRow; body: string; waiting?: number }
+  | { kind: "reset"; body: string; waiting?: number };
 
 export interface BotsViewProps {
   api: BotsApi;
@@ -58,21 +78,17 @@ export interface BotsViewProps {
   onOpenChat(preview: PreparedProfilePreview, bot: BotRow): void;
   /**
    * Resolves true when the thread opened and a given `request` was placed in its unsent draft.
-   * With `placeFirst` the request is the user's own text: it is placed before this page is left,
-   * and a refusal stays on this page so the text is not lost with it.
    */
   onOpenThread?(
     preview: PreparedProfilePreview,
     bot: BotRow,
     request?: string,
-    placeFirst?: boolean,
   ): Promise<boolean> | boolean;
   onOpenSession(sessionId: string): void;
   onUnarchive?(sessionId: string): Promise<boolean>;
   onOpenNote?(ref: string): void;
   memoryApi?: Pick<VaultApi, "entries" | "note" | "metadata">;
   onOpenUrl?(url: string): void;
-  onAskInMainChat?(bot: BotRow): Promise<void>;
   /** Reflect and dream runs, their proposals and the auto-learning settings. */
   learningApi?: BotLearningApi;
   learningAuto?: LearningAuto;
@@ -107,18 +123,27 @@ const DELIVERY_STATUS = {
   bot_unavailable: "This Bot is unavailable for delivery.",
   app_closing: "VIKI Agent is closing.",
 };
-const CHAT_STATUS = {
+/** The states that can open; `problemText` has the words of the others. */
+const CHAT_STATUS: Partial<Record<BotDetail["chat_status"]["state"], string>> = {
   unprepared: "The conversation will be prepared when you open it.",
   prepared: "The conversation is prepared.",
   reopenable: "The saved conversation can be reopened.",
-  archived: "This conversation is archived. Unarchive it or start a new conversation.",
-  transcript_missing:
-    "The saved conversation source is unavailable. Start a new conversation to continue.",
-  blocked: "The conversation is blocked by its current launch requirements.",
-  unavailable: "Conversation status is unavailable.",
 };
 function focus(element: HTMLHeadingElement | null) {
   element?.focus();
+}
+/** True when a request's answer never came, so the server may have done it. */
+function unheard(error: unknown): boolean {
+  return (
+    (error instanceof BotsApiError || error instanceof ProfileApiError) &&
+    (error.status === 0 || error.code === "intake_timeout") &&
+    error.code !== "invalid_input"
+  );
+}
+/** A seat's failed open or fill; `full` as in `botErrorText`. */
+function seatFailure(error: unknown, seat: TeamSeat, full: "chats" | "bots"): string {
+  if (unheard(error)) return t("bots.learning.noAnswer");
+  return error instanceof BotsApiError ? botErrorText(error, full) : seatErrorText(error, seat);
 }
 function teamFillText({ added, present, failed }: TeamFill): string {
   const list = new Intl.ListFormat(["en"], { type: "conjunction" });
@@ -129,7 +154,9 @@ function teamFillText({ added, present, failed }: TeamFill): string {
       ? [tf("bots.team.present", { names: names(present) })]
       : []),
     ...failed.map(({ seat, error }) =>
-      tf("bots.team.failed", { name: seat.name, reason: seatErrorText(error, seat) }),
+      unheard(error)
+        ? tf("bots.team.unanswered", { name: seat.name })
+        : tf("bots.team.failed", { name: seat.name, reason: seatFailure(error, seat, "bots") }),
     ),
   ];
   return parts.length ? parts.join(" ") : t("bots.team.none");
@@ -153,7 +180,6 @@ export function BotsView({
   onOpenNote,
   memoryApi,
   onOpenUrl,
-  onAskInMainChat,
   learningApi,
   learningAuto,
   routines,
@@ -167,10 +193,12 @@ export function BotsView({
   onRecheckTeam,
 }: BotsViewProps) {
   const id = useId();
-  const openNote = onOpenNote;
   const [listing, setListing] = useState<BotsList | null>(null);
   const [detail, setDetail] = useState<BotDetail | null>(null);
-  const [profileRows, setProfileRows] = useState<ProfileSummary[] | null>(profiles ? null : []);
+  const [usableProfiles, setUsableProfiles] = useState<ProfileSummary[] | null>(
+    profiles ? null : [],
+  );
+  const [archivedProfiles, setArchivedProfiles] = useState<ProfileSummary[]>([]);
   const [profileError, setProfileError] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<{ scope: string; text: string } | null>(null);
@@ -181,14 +209,10 @@ export function BotsView({
   const refreshLearning = () => setLearningChanges((value) => value + 1);
   const [creating, setCreating] = useState(false);
   const [profileId, setProfileId] = useState("");
-  const [workspaceId, setWorkspaceId] = useState(activeWorkspaceId);
+  // Empty until the owner picks one: the open vault can arrive after this page.
+  const [workspaceId, setWorkspaceId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<
-    | { kind: "newChat"; bot: BotRow }
-    | { kind: "remove"; bot: BotRow; body: string }
-    | { kind: "reset"; body: string }
-    | null
-  >(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const action = useRef<AbortController | null>(null);
   const memoryRequest = useRef(false);
   const [memoryPending, setMemoryPending] = useState(false);
@@ -269,14 +293,21 @@ export function BotsView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh also reloads available profiles
   useEffect(() => {
     if (!profiles) {
-      setProfileRows([]);
+      setUsableProfiles([]);
+      setArchivedProfiles([]);
       return;
     }
     const controller = new AbortController();
     setProfileError(false);
-    profiles.list(false, controller.signal).then(
-      (rows) => {
-        if (!controller.signal.aborted) setProfileRows(rows.filter((row) => !row.archived));
+    // The archived ones too: a seat desk must know that its profile is one of them.
+    Promise.all([
+      profiles.list(false, controller.signal),
+      profiles.list(true, controller.signal),
+    ]).then(
+      ([usable, archived]) => {
+        if (controller.signal.aborted) return;
+        setUsableProfiles(usable);
+        setArchivedProfiles(archived);
       },
       () => {
         if (!controller.signal.aborted) setProfileError(true);
@@ -361,9 +392,10 @@ export function BotsView({
     (workspace) => workspace.kind === "vault" && workspace.persistent,
   );
   const chosenProfile =
-    profileRows?.find((row) => row.profile_id === profileId) ?? profileRows?.[0];
+    usableProfiles?.find((row) => row.profile_id === profileId) ?? usableProfiles?.[0];
   const chosenWorkspace =
-    offered.find((workspace) => workspace.workspace_id === workspaceId) ?? offered[0];
+    offered.find((workspace) => workspace.workspace_id === (workspaceId || activeWorkspaceId)) ??
+    offered[0];
   const bots = listing?.bots ?? [];
   const existingBot = bots.find(
     (bot) =>
@@ -393,7 +425,6 @@ export function BotsView({
     selected &&
     currentBot.current?.scope === scope &&
     currentBot.current.bot.bot_id === selectedId &&
-    selected.bot.bot_id === selectedId &&
     selected.bot.workspace_id === activeWorkspaceId &&
     selected.bot.workspace?.active === true &&
     activeVault?.kind === "vault" &&
@@ -431,6 +462,16 @@ export function BotsView({
       document.getElementById(`${id}-title`)?.focus();
   }, [canAddMissing]);
   const seatFor = (bot: BotRow) => claim.seats.find((row) => row.bot?.bot_id === bot.bot_id)?.seat;
+  // A seat filled while its empty desk is open shows its Bot. An open New Bot form stays.
+  // So does a failed open's message, which a change of selection would clear.
+  const filledSeatBot =
+    creating || actionError
+      ? undefined
+      : claim.seats.find((row) => row.seat.seat === shownSeat)?.bot?.bot_id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onSelect is a new arrow each render
+  useEffect(() => {
+    if (filledSeatBot) onSelect(filledSeatBot);
+  }, [filledSeatBot]);
 
   function mayLeave(): boolean {
     return !hasUnsavedWork() || confirm("Discard the unsaved routine draft?");
@@ -500,7 +541,10 @@ export function BotsView({
     const known = currentBot.current;
     if (known?.scope === scope) applyBot(known.bot, { state: "unavailable", blockers: [] });
   }
-  async function run(operation: (signal: AbortSignal) => Promise<void>) {
+  async function run(
+    operation: (signal: AbortSignal) => Promise<void>,
+    full: "chats" | "bots" = "chats",
+  ) {
     if (action.current) return;
     const controller = new AbortController();
     const captured = scope;
@@ -510,8 +554,18 @@ export function BotsView({
     try {
       await operation(controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted && current.current === captured)
-        setActionError(botErrorText(error));
+      if (!controller.signal.aborted && current.current === captured) {
+        const changed = error instanceof BotsApiError && CHANGED.has(error.code);
+        const lost = unheard(error);
+        setActionError(
+          changed
+            ? t("bots.changedElsewhere")
+            : lost
+              ? t("bots.learning.noAnswer")
+              : botErrorText(error, full),
+        );
+        if (changed || lost) reload();
+      }
     } finally {
       if (action.current === controller) {
         action.current = null;
@@ -562,7 +616,7 @@ export function BotsView({
       setDetail({ bot: answer.bot, chat_status: { state: "unprepared", blockers: [] } });
       onSelect(answer.bot.bot_id);
       reload();
-    });
+    }, "bots");
   }
   function open() {
     if (!selected || selected.bot.workspace_id !== activeWorkspaceId) return;
@@ -615,13 +669,22 @@ export function BotsView({
     const captured = scope;
     void run(async (signal) => {
       let opened: Awaited<ReturnType<typeof openSeat>>;
+      // Opening a seat makes its Bot, then prepares the chat; either store can be full.
+      let full: "chats" | "bots" = "bots";
+      const seatApi: BotsApi = {
+        ...api,
+        chat: (bot, inner) => {
+          full = "chats";
+          return api.chat(bot, inner);
+        },
+      };
       try {
-        opened = await openSeat(api, client, target, activeWorkspaceId, signal);
+        opened = await openSeat(seatApi, client, target, activeWorkspaceId, signal);
       } catch (error) {
         // The Bot may exist already (the chat prepare is the step that can throw). A page still in
         // scope reads again and its list effect reports; otherwise the rail is told with no list.
         if (valid(signal, captured)) {
-          setActionError(seatErrorText(error, target));
+          setActionError(seatFailure(error, target, full));
           reload();
         } else botsChanged.current?.();
         return;
@@ -687,16 +750,32 @@ export function BotsView({
       if (valid(signal, captured, bot)) applyBot(answer.bot);
     });
   }
+  /** Opens a confirmation, then adds the number of open lessons and facts it deletes: `botId`'s, or
+   * the whole vault's. The server lists at most 200, so a full list gives no number. */
+  function confirmDeleting(next: Exclude<Pending, { kind: "newChat" }>, botId: string | null) {
+    setPending(next);
+    void learningApi?.openAll().then(
+      ({ workspace_id, proposals }) => {
+        if (workspace_id !== activeWorkspaceId || proposals.length >= 200) return;
+        const waiting = proposals.filter((item) => botId === null || item.bot_id === botId).length;
+        setPending((value) => (value === next ? { ...next, waiting } : value));
+      },
+      () => undefined,
+    );
+  }
   function remove() {
     if (!selected) return;
     const bot = selected.bot;
     const filled = seatFor(bot);
     leave(() =>
-      setPending({
-        kind: "remove",
-        bot,
-        body: `Remove ${botName(bot)}? This pauses its owned routines and disables Mattermost delivery. Profiles, conversations and routine history remain available. Running attempts can finish locally. ${t(bot.workspace?.policy === "ordinary" ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}${filled ? ` ${filled.name} stays in your team as Not started; opening it again starts a new conversation with the same profile.` : ""}`,
-      }),
+      confirmDeleting(
+        {
+          kind: "remove",
+          bot,
+          body: `Remove ${botName(bot)}? This pauses its owned routines and disables Mattermost delivery. Profiles, conversations and routine history remain available. A Bot that is working can't be removed: wait, or stop its turn first. ${t(bot.workspace?.policy === "ordinary" ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}${filled ? ` ${filled.name} stays in your team as Not started; opening it again starts a new conversation with the same profile.` : ""}`,
+        },
+        bot.bot_id,
+      ),
     );
   }
   function confirmRemove(bot: BotRow) {
@@ -714,10 +793,13 @@ export function BotsView({
       const workspaceName =
         workspaces.find((workspace) => workspace.workspace_id === activeWorkspaceId)?.name ??
         activeWorkspaceId;
-      setPending({
-        kind: "reset",
-        body: `Reset Bots in ${workspaceName}? This removes all Bots in this vault, pauses their owned routines and disables delivery. It keeps profiles, conversations and routine history.${here.length ? ` ${t(here.some((row) => row.workspace?.policy === "ordinary") ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}` : ""}${claim.seats.some((row) => row.bot) ? " Your team's seats stay listed as Not started." : ""}`,
-      });
+      confirmDeleting(
+        {
+          kind: "reset",
+          body: `Reset Bots in ${workspaceName}? This removes all Bots in this vault, pauses their owned routines and disables delivery. It keeps profiles, conversations and routine history.${here.length ? ` ${t(here.some((row) => row.workspace?.policy === "ordinary") ? "bots.memory.removeKept" : "bots.memory.removeKeptApp")}` : ""}${claim.seats.some((row) => row.bot) ? " Your team's seats stay listed as Not started." : ""}`,
+        },
+        null,
+      );
     });
   }
   function confirmReset() {
@@ -750,11 +832,14 @@ export function BotsView({
         key={target.seat}
         seat={target}
         status={seatFallback}
-        live={current.live}
         vaultName={vault?.name ?? activeWorkspaceId}
         policy={vault?.policy ?? "ordinary"}
         profile={
-          client && !profileError && profileRows ? seatProfile(profileRows, target) : undefined
+          client && !profileError && usableProfiles
+            ? (seatProfile(usableProfiles, target) ??
+              archivedProfiles.find((row) => row.profile_id === target.profileId) ??
+              null)
+            : undefined
         }
         canOpen={Boolean(client) && !profileError && listing !== null && hasVault}
         blockedReason={
@@ -789,8 +874,8 @@ export function BotsView({
       }
       body={
         pending.kind === "newChat"
-          ? `Start a new conversation for ${botName(pending.bot)}? This keeps the previous conversation and its history. The new conversation uses the current profile revision.`
-          : pending.body
+          ? `Start a new conversation for ${botName(pending.bot)}? This keeps the previous conversation and its history. The new conversation uses the current profile revision.${pending.bot.delivery.enabled ? ` ${t("bots.newChat.deliveryOff")}` : ""}`
+          : `${pending.body} ${pending.waiting ? tn("bots.remove.waitingCount", pending.waiting, { count: pending.waiting }) : t("bots.remove.waiting")}`
       }
       confirmLabel={
         pending.kind === "newChat"
@@ -887,9 +972,9 @@ export function BotsView({
               </button>
               {profileError ? (
                 <p role="alert">Profiles could not be loaded.</p>
-              ) : profileRows === null ? (
+              ) : usableProfiles === null ? (
                 <Loading>Loading profiles…</Loading>
-              ) : profileRows.length === 0 ? (
+              ) : usableProfiles.length === 0 ? (
                 <>
                   <p>Create a profile in Bot settings, then return to Team.</p>
                   <button type="button" className="btn go" onClick={() => leave(onCreateProfile)}>
@@ -910,7 +995,7 @@ export function BotsView({
                       disabled={busy}
                       onChange={(event) => setProfileId(event.target.value)}
                     >
-                      {profileRows.map((row) => (
+                      {usableProfiles.map((row) => (
                         <option key={row.profile_id} value={row.profile_id}>
                           {row.identity.name}
                         </option>
@@ -976,15 +1061,14 @@ export function BotsView({
               <p>
                 {selected.chat_status.state === "unavailable"
                   ? t("profiles.chat.unavailable")
-                  : BLOCKED_CHAT_STATES.has(selected.chat_status.state)
-                    ? problemText(
-                        selected.chat_status.state === "blocked"
-                          ? "launch_blocked"
-                          : selected.chat_status.state === "archived"
-                            ? "profile_blocked"
-                            : selected.chat_status.state,
-                      )
-                    : CHAT_STATUS[selected.chat_status.state]}
+                  : (CHAT_STATUS[selected.chat_status.state] ??
+                    problemText(
+                      selected.chat_status.state === "blocked"
+                        ? "launch_blocked"
+                        : selected.chat_status.state === "archived"
+                          ? "profile_blocked"
+                          : selected.chat_status.state,
+                    ))}
               </p>
               {selected.chat_status.blockers.length > 0 ? (
                 <ul>
@@ -996,8 +1080,8 @@ export function BotsView({
               {selected.bot.workspace_id !== activeWorkspaceId ? (
                 <p>Restart VIKI Agent in this Bot's vault to open its conversation.</p>
               ) : null}
-              {selected.bot.workspace && selected.bot.workspace.policy !== "ordinary" ? (
-                <p className="bots-note">{ROUTINES_NEED_ORDINARY}</p>
+              {selected.bot.workspace?.policy === "existing_readonly" ? (
+                <p className="bots-note">{READONLY_ROUTINES}</p>
               ) : null}
               <div className="bots-actions bot-chat-actions">
                 <button
@@ -1024,12 +1108,12 @@ export function BotsView({
                   {...(taskLabelOf ? { taskLabelOf } : {})}
                   vaultActive={selected.bot.workspace_id === activeWorkspaceId}
                   disabled={busy || selected.bot.workspace_id !== activeWorkspaceId}
-                  onPrepared={(preview, request, placeFirst) =>
-                    mayLeave() ? onOpenThread(preview, selected.bot, request, placeFirst) : false
+                  onPrepared={(preview, request) =>
+                    mayLeave() ? onOpenThread(preview, selected.bot, request) : false
                   }
                   onOpen={(sessionId) => leave(() => onOpenSession(sessionId))}
                   {...(onUnarchive ? { onUnarchive } : {})}
-                  {...(openNote ? { onOpenNote: openNote } : {})}
+                  {...(onOpenNote ? { onOpenNote } : {})}
                   {...(selectedMemoryApi ? { memoryApi: selectedMemoryApi } : {})}
                   {...(selectedMemoryApi ? { runMemoryAction, memoryPending } : {})}
                   {...(onOpenUrl ? { onOpenUrl } : {})}
@@ -1041,13 +1125,6 @@ export function BotsView({
                       }
                     : {})}
                   {...(learningAuto ? { learningAuto } : {})}
-                  {...(onAskInMainChat
-                    ? {
-                        // The main chat replaces this page, so ask before the request starts.
-                        onAskInMainChat: (target: BotRow) =>
-                          mayLeave() ? onAskInMainChat(target) : Promise.resolve(),
-                      }
-                    : {})}
                 />
               ) : null}
               {routines ? (

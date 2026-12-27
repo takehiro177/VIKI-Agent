@@ -208,7 +208,7 @@ async def test_ops_six_deliveries_a_rolling_day(copies: Copies, line: Line, kind
     copies.sql("UPDATE card_runs SET started_at=?,ended_at=?", stamp(base), stamp(base))
     now = [base + timedelta(seconds=OPS_DAY_S - 0.001)]
     line.line = line.wired(now=lambda: stamp(now[0]))
-    line.line.bind_hold(lambda: line.held, lambda: line.stops)
+    line.line.bind_hold(line.hold, lambda: line.stops)
     review(line, kind)
     before = line.state()
     assert await handed_refused(line) == "ops_capped"

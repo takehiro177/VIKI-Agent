@@ -48,7 +48,9 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 ProposalState = Literal["open", "handed", "applied", "stale", "source_missing", "unknown"]
 ProposalOrigin = Literal["note_edit", "memory_promotion"]
 _ORIGINS = frozenset({"note_edit", "memory_promotion"})
-# The states that still ask the user for something; `handed` is in flight and `applied` is done.
+# The states that still ask the user for something; `handed` is in flight and `applied` is done. One
+# handed on whose note then moved past the proposal reads `stale` but asks for nothing; it still
+# holds the note's place until it is withdrawn, since its text may never have been applied.
 ATTENTION_STATES = frozenset({"open", "stale", "source_missing"})
 
 ProposalRow = dict[str, Any]
@@ -128,13 +130,17 @@ class ProposalService:
         # (workspace_id, ref) and `write_vault_proposal`'s own holder check are what keep one ref
         # to one proposal, so the worst a race costs is one proposal past the cap.
         rows = self._store.list_vault_proposals(workspace_id)
+        finished: str | None = None
         for row in rows:
             if row["ref"] != ref:
                 continue
-            if row["proposed_sha256"] == proposed_sha256:
+            if self._state(row, note, failure) == "applied":
+                finished = row["proposal_id"]  # done: the new proposal takes its place
+                break
+            if row["proposed_sha256"] == proposed_sha256 and row["base_sha256"] == base_revision:
                 raise ProposalError("proposal_exists", proposal_id=row["proposal_id"])
             raise ProposalError("proposal_conflict", proposal_id=row["proposal_id"])
-        if len(rows) >= MAX_PROPOSALS:
+        if finished is None and len(rows) >= MAX_PROPOSALS:
             raise ProposalError("proposals_full", limit=MAX_PROPOSALS)
         proposal_id = str(uuid.uuid4())
         row = {
@@ -150,7 +156,7 @@ class ProposalService:
             "created_at": self._stamp(),
         }
         try:
-            self._store.write_vault_proposal(row)
+            self._store.write_vault_proposal(row, finished=finished)
         except StateError as exc:
             # Only a held ref is the user's to resolve; a busy or failed store is the route's 503.
             if exc.code != "conflict":
@@ -257,9 +263,10 @@ class ProposalService:
         except VaultError, WorkspaceError, OSError:
             return False
 
-    @staticmethod
-    def _state(row: ProposalRow, note: Note | None, failure: ProposalState | None) -> ProposalState:
-        """A note equal to its base waits; one that holds the proposed text, also with CRLF line
+    def _state(
+        self, row: ProposalRow, note: Note | None, failure: ProposalState | None
+    ) -> ProposalState:
+        """A note equal to its base waits; one that holds the proposed text, also with other line
         ends or with one final line break more or less, is applied."""
         if note is None:
             # A new note's proposal waits on the note's absence, as an edit's waits on its base.
@@ -270,9 +277,15 @@ class ProposalService:
             return "applied"
         if note.sha256 == row["base_sha256"]:
             return "handed" if row["handed_at"] else "open"
-        if row["proposed_sha256"] in _written_sha256s(note.source):
+        written = _written_sha256s(note.source)
+        if row["proposed_sha256"] in written:
             return "applied"
-        return "stale"
+        try:
+            # The editor proposes a CRLF note's text with CRLF ends.
+            proposed = _lf(self._unseal(row))
+        except ProposalError:
+            return "stale"
+        return "applied" if hashlib.sha256(proposed.encode()).hexdigest() in written else "stale"
 
     @staticmethod
     def _item(row: ProposalRow, state: ProposalState) -> dict[str, object]:
@@ -282,7 +295,7 @@ class ProposalService:
             "origin": {"workspace_id": row["workspace_id"], "session_id": None},
             "revision": row["proposed_sha256"],
             "state": state,
-            "attention": state in ATTENTION_STATES,
+            "attention": state in ATTENTION_STATES and not (state == "stale" and row["handed_at"]),
             "title": row["ref"],
             "ref": row["ref"],
             "origin_kind": row["origin"],
@@ -327,10 +340,14 @@ def _no_entry(probe: Callable[[], object]) -> bool:
     return False
 
 
+def _lf(text: str) -> str:
+    return "\n".join(text.split("\r\n"))
+
+
 def _written_sha256s(source: str) -> frozenset[str]:
     """The hashes of a note's text with each CRLF turned to LF, as it is and with one final line
     break added or removed: the ways a hand-off can write the proposed text."""
-    lf = "\n".join(source.split("\r\n"))
+    lf = _lf(source)
     variants = {lf, lf + "\n"}
     if lf.endswith("\n"):
         variants.add(lf[:-1])

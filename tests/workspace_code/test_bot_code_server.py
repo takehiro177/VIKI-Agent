@@ -258,7 +258,7 @@ class Stack:
         makes a copy): the worktree id."""
         resolver = self.manager._bot_code_resolver  # the app's one BotCode's `resolve`
         assert isinstance(resolver, MethodType) and isinstance(resolver.__self__, BotCode)
-        row = await resolver.__self__._make(_Make(bot["bot_id"], self.folder, session_id, None))
+        row = await resolver.__self__._make(_Make(bot["bot_id"], self.folder, session_id))
         assert row is not None
         return row["worktree_id"]
 

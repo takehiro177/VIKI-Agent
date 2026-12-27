@@ -242,7 +242,7 @@ def _filled_candidate(candidate_type: str) -> Candidate:
             evidence=evidence,
             facts=facts,
             related_ref="10-projects/demo/tasks.md",
-            words={"due": "tomorrow"},
+            words={"due": "today"},
         )
     if candidate_type == "agent_runs":
         return _candidate(candidate_type, evidence=evidence, facts={**facts, "review": True})
@@ -469,6 +469,36 @@ def test_why_on_rules_path_quotes_the_matching_reason_text(reason_code: str) -> 
     outcome = _outcome(reason=f"rules:{reason_code}")
     body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert body.why == RULE_REASON_WORDS[reason_code]
+
+
+@pytest.mark.parametrize(
+    ("overdue", "due", "why"),
+    [
+        (True, "overdue", RULE_REASON_WORDS["due_or_overdue"]),
+        (False, "today", RULE_REASON_WORDS["due_or_overdue"]),
+        (False, "this week", "Another task is due today or overdue."),
+    ],
+)
+def test_a_task_due_later_says_another_one_is_due(overdue: bool, due: str, why: str) -> None:
+    candidate = _candidate("tasks_due", facts={"overdue": overdue}, words={"due": due})
+    outcome = _outcome(reason="rules:due_or_overdue")
+    body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
+    assert body.why == why
+
+
+@pytest.mark.parametrize(
+    ("overdue", "what"),
+    [
+        (True, "A task is overdue (some task lists were not read)."),
+        (False, "A task is due today (some task lists were not read)."),
+    ],
+)
+def test_a_due_task_says_when_some_task_lists_were_not_read(overdue: bool, what: str) -> None:
+    facts = {"overdue": overdue, "partial": True}
+    candidate = _candidate("tasks_due", facts=facts, words={"due": "today"})
+    outcome = _outcome(reason="rules:due_or_overdue")
+    body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
+    assert body.what == what
 
 
 def test_why_falls_back_to_the_rules_path_when_answers_are_empty_even_without_the_prefix() -> None:
@@ -730,8 +760,13 @@ def test_mission_report_what_matches_its_state_and_reason(
     state: str, reason: str, expected: str
 ) -> None:
     candidate = _mission_report_candidate(state=state, reason=reason)
-    body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
+    outcome = _outcome(reason="rules:mission_ended")
+    body = render(candidate, outcome, {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert body.what == expected
+    # A plan that waits has not ended, and "finished" is not said of a stop or an error.
+    code = "plan_ready" if reason == "ready" else "mission_ended"
+    assert body.why == RULE_REASON_WORDS[code]
+    assert "finished" not in body.why
     _assert_field_text(body.what, limit=300, allow_digits=False)
 
 
@@ -753,7 +788,7 @@ def test_ready_mission_reports_primary_action_is_still_open_chat() -> None:
 
 def test_evidence_caps_at_three_and_labels_by_outside() -> None:
     four = (_VAULT_EVIDENCE, _OUTSIDE_EVIDENCE, _VAULT_EVIDENCE, _OUTSIDE_EVIDENCE)
-    candidate = _candidate("approvals", evidence=four, facts={"workspace_id": "ws-1"})
+    candidate = _candidate("tasks_due", evidence=four, facts={"workspace_id": "ws-1"})
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert len(body.evidence) == 3
     assert body.evidence[0].label == body.evidence[2].label
@@ -773,17 +808,17 @@ def test_every_evidence_chip_shape_matches_the_client_contract() -> None:
     `wire.item_view` has exactly one of the client's three key sets (`parse.ts`'s
     `itemEvidence`): a bare label, a vault note (`workspace_id` and `ref` together) or a chat
     (`session_id`). Before the fix, an outside ref produced a lone `ref` and a no-ref vault
-    entry (e.g. a skill proposal) a lone `workspace_id` — both shapes the client refuses."""
+    entry a lone `workspace_id` — both shapes the client refuses."""
     outside_without_ref = Evidence(ref=None, excerpt="x", outside=True, tags=())
     vault_without_ref = Evidence(ref=None, excerpt="x", outside=False, tags=())
     candidate = _candidate(
-        "approvals",
+        "tasks_due",
         evidence=(_VAULT_EVIDENCE, _OUTSIDE_EVIDENCE, outside_without_ref),
         facts={"workspace_id": "ws-1"},
     )
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     lone_candidate = _candidate(
-        "approvals", evidence=(vault_without_ref,), facts={"workspace_id": "ws-1"}
+        "tasks_due", evidence=(vault_without_ref,), facts={"workspace_id": "ws-1"}
     )
     lone_body = render(
         lone_candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"}
@@ -847,9 +882,19 @@ def test_evidence_label_allows_a_digit_from_a_dated_note_ref() -> None:
 )
 def test_evidence_label_falls_back_when_there_is_no_ref(outside: bool, expected: str) -> None:
     no_ref = Evidence(ref=None, excerpt="(never shown)", outside=outside, tags=())
-    candidate = _candidate("approvals", evidence=(no_ref,), facts={"workspace_id": "ws-1"})
+    candidate = _candidate("tasks_due", evidence=(no_ref,), facts={"workspace_id": "ws-1"})
     body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
     assert body.evidence[0].label == expected
+
+
+def test_a_waiting_proposal_without_a_note_has_no_chip_and_one_note_has_one() -> None:
+    no_ref = Evidence(ref=None, excerpt="A skill", outside=False, tags=())
+    note = replace(_VAULT_EVIDENCE, ref="30-knowledge/a.md")
+    candidate = _candidate(
+        "approvals", evidence=(no_ref, note, no_ref, note), facts={"workspace_id": "ws-1"}
+    )
+    body = render(candidate, _outcome(), {}, mission=None, grants={"prepare": "off", "run": "off"})
+    assert [label.ref for label in body.evidence] == ["30-knowledge/a.md"]
 
 
 def test_evidence_excerpt_text_never_appears_in_the_rendered_body() -> None:
@@ -1523,7 +1568,7 @@ _MCP_WHAT_WITHOUT_SERVER = "An MCP server fills a large part of a chat's context
         ),
         (
             _look("send_uncertain"),
-            "A message you sent may not have reached Claude Code.",
+            "A message you sent may not have arrived.",
             "Check the chat before resending. Find the message in Send history.",
         ),
         (
@@ -1659,7 +1704,7 @@ def test_a_code_look_offers_take_a_look_on_ask_first() -> None:
 _CHECK_WHY_WAITING = (
     "VIKI can run the saved checks you have run there before and report how they went."
 )
-_CHECK_WHY = "Open a worktree's page in Projects, then its Checks tab, to see their output."
+_CHECK_WHY = "Open a worktree's page in Projects, then Checks, and set Run in to This folder."
 _CHECK_WHAT = {
     "waiting": "{} moved to a new commit that its saved checks have not run on.",
     "running": "{}'s saved checks are running on its new commit.",
@@ -2108,3 +2153,33 @@ def test_a_message_draft_drafts_its_fixed_text_into_its_chat() -> None:
     assert _second_look_body(plain, model=False).actions[0].text == _SOURCE_NOTE_TEXT.format(
         search=_SOURCE_NOTE_SEARCH
     )
+
+
+def test_why_of_an_overdue_deadline_says_overdue() -> None:
+    candidate = _candidate(
+        "tasks_due", deadline=datetime(2026, 10, 1, tzinfo=UTC), words={"deadline": "overdue"}
+    )
+    outcome = _outcome(reason="model:list")
+    answers = {"goal_link": NoulAnswer(0.9)}
+    body = render(
+        candidate, outcome, answers, mission=None, grants={"prepare": "off", "run": "off"}
+    )
+    assert body.why == "linked to one of your goals; overdue"
+
+
+@pytest.mark.parametrize(
+    ("age", "what"),
+    [
+        ("older", "There are items waiting in the inbox, the oldest from over a month ago."),
+        ("last week", "There are items waiting in the inbox, the oldest last week."),
+    ],
+)
+def test_what_of_an_inbox_names_the_oldest_items_age(age: str, what: str) -> None:
+    body = render(
+        _candidate("inbox", words={"age": age}),
+        _outcome(),
+        {},
+        mission=None,
+        grants={"prepare": "off", "run": "off"},
+    )
+    assert body.what == what

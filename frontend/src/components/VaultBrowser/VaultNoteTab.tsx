@@ -1,6 +1,7 @@
 /**
- * A vault note drawn as a file tab. Edit hands a whole note to the Vault view, where saving,
- * conflicts and recovery live. An oversized note opens as read-only pages.
+ * A vault note drawn as a file tab, read when it mounts and again when it is opened again. Edit
+ * hands a whole note to the Vault view, where saving, conflicts and recovery live. An oversized
+ * note opens as read-only pages.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { VaultReadApi } from "../../state/vaultApi";
@@ -28,6 +29,8 @@ export interface VaultNoteTabProps {
   onEdit: (ref: string) => void;
   /** Given for a preview tab: its Keep open. */
   onKeep?: () => void;
+  /** Raised each time the open tab is opened again; the note is read again. */
+  reread?: number;
 }
 
 type Read =
@@ -36,18 +39,7 @@ type Read =
   | { phase: "large" }
   | { phase: "ready"; note: Note };
 
-export function VaultNoteTab(props: VaultNoteTabProps) {
-  const [attempt, setAttempt] = useState(0);
-  return (
-    <NoteTab
-      key={JSON.stringify([props.workspaceId, props.ref, attempt])}
-      {...props}
-      refresh={() => setAttempt((n) => n + 1)}
-    />
-  );
-}
-
-function NoteTab({
+export function VaultNoteTab({
   api,
   workspaceId,
   ref,
@@ -55,12 +47,18 @@ function NoteTab({
   onOpenNote,
   onEdit,
   onKeep,
-  refresh,
-}: VaultNoteTabProps & { refresh: () => void }) {
+  reread = 0,
+}: VaultNoteTabProps) {
   const [read, setRead] = useState<Read>({ phase: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const refresh = () => setAttempt((n) => n + 1);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` and `reread` ask to read again.
   useEffect(() => {
     const controller = new AbortController();
-    setRead({ phase: "loading" });
+    // This note's shown text stays until the new read lands, and the scroll position with it.
+    setRead((shown) =>
+      shown.phase === "ready" && shown.note.ref === ref ? shown : { phase: "loading" },
+    );
     api.note(workspaceId, ref, controller.signal).then(
       (raw) => {
         if (controller.signal.aborted) return;
@@ -76,13 +74,13 @@ function NoteTab({
       },
     );
     return () => controller.abort();
-  }, [api, workspaceId, ref]);
+  }, [api, workspaceId, ref, attempt, reread]);
 
   const note = read.phase === "ready" ? read.note : null;
   useNoteRefresh(api, workspaceId, note ? ref : null, note?.version, refresh);
   const title = note ? (note.displayMetadata?.display_title ?? displayTitle(note)) : ref;
-  // As the Vault view's reader builds it: the body's own first line drops when it repeats the
-  // title above it, and a wikilink is a button only where the server resolved it.
+  // As the Vault view's reader builds it: below its properties the body's own first line drops
+  // when it repeats the title above it, and a wikilink is a button only where the server resolved it.
   const text = useMemo(() => {
     if (!note) return "";
     const body = readerBody(note.text, title);

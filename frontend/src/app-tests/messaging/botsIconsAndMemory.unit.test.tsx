@@ -561,12 +561,13 @@ test("the Bot chat header Memory button opens the memory dialog with the editor 
   await settled();
   expect(screen.getByRole("dialog", { name: "Bot memory" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open in VS Code" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(socket.sent).not.toContainEqual(
     expect.objectContaining({ type: "open.vault", path: MEMORY_FILE }),
   );
 });
 
-test("a Codex Bot chat shows memory files without offering Edit", async () => {
+test("a Codex Bot chat shows memory files", async () => {
   const { bots } = setup({
     vaultApi: memoryFilesApi(),
     rest: fakeRest({
@@ -583,7 +584,6 @@ test("a Codex Bot chat shows memory files without offering Edit", async () => {
   await settled();
   const dialog = screen.getByRole("dialog", { name: "Bot memory" });
   expect(within(dialog).getByText("old line")).toBeTruthy();
-  expect(within(dialog).queryByRole("button", { name: "Edit" })).toBeNull();
 });
 
 test("the Bot chat header offers Memory only with a memory-capable Bot workspace", async () => {
@@ -593,26 +593,19 @@ test("the Bot chat header offers Memory only with a memory-capable Bot workspace
   expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
 });
 
-test("Save from a Bot chat appends the replacement request to that chat's unsent draft", async () => {
-  const { socket } = setup({ vaultApi: memoryFilesApi() });
-  await openBotChat();
-  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
-    target: { value: "my own words" },
-  });
+test("the Bots page offers Ask to review and no memory action the Bot's write fence refuses", async () => {
+  setup({ vaultApi: memoryFilesApi() });
   await settled();
-  await click("Memory");
+  await openBots();
+  await click("Planner");
   await settled();
-  await click("Edit");
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: "new line\n" },
-  });
-  await click("Save");
+  expect(screen.getByRole("button", { name: "Ask to review" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /to change|to forget/ })).toBeNull();
+  await click("View memory");
   await settled();
-  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value;
-  expect(draft.startsWith("my own words\n\n")).toBe(true);
-  expect(draft).toContain(MEMORY_FILE);
-  expect(draft).toContain("new line");
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
+  const dialog = within(screen.getByRole("dialog", { name: "Bot memory" }));
+  expect(dialog.getByText("old line")).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: "Edit" })).toBeNull();
 });
 
 test("the Bots page memory viewer omits external editors", async () => {
@@ -627,174 +620,6 @@ test("the Bots page memory viewer omits external editors", async () => {
   expect(socket.sent).not.toContainEqual(
     expect.objectContaining({ type: "open.vault", path: MEMORY_FILE }),
   );
-});
-
-async function editMemoryAndSave(text: string) {
-  await click("Memory");
-  await settled();
-  await click("Edit");
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: text },
-  });
-  await click("Save");
-  await settled();
-}
-
-test("Save during a pending send leaves the chat's draft unchanged and shows the error", async () => {
-  sessionStorage.setItem(
-    `viki.editor.pending.${SESSION}`,
-    JSON.stringify({
-      command_id: SECOND,
-      session_id: SESSION,
-      generation: prepared.generation,
-      draft_revision: 1,
-    }),
-  );
-  const durable = fakeDurable();
-  durable.drafts.set(SESSION, { key: SESSION, revision: 1, text: "already sent", saved_at: STAMP });
-  const { socket } = setup({ vaultApi: memoryFilesApi(), durable });
-  await openBotChat();
-  await editMemoryAndSave("new line\n");
-  const dialog = screen.getByRole("dialog", { name: "Bot memory" });
-  expect(within(dialog).getByRole("alert").textContent).toContain("could not be prepared");
-  expect(within(dialog).getByRole("textbox", { name: "New text of this file" })).toBeTruthy();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
-    "already sent",
-  );
-  expect(durable.saves).toEqual([]);
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-});
-
-test("Save refuses a request that would take the chat's unsent draft past the draft limit", async () => {
-  const durable = fakeDurable();
-  const unsent = "x".repeat(700_000);
-  durable.drafts.set(SESSION, { key: SESSION, revision: 1, text: unsent, saved_at: STAMP });
-  setup({ vaultApi: memoryFilesApi(), durable });
-  await openBotChat();
-  // Under the limit alone, over it once joined to the unsent draft.
-  await editMemoryAndSave("y".repeat(400_000));
-  const dialog = screen.getByRole("dialog", { name: "Bot memory" });
-  expect(within(dialog).getByRole("alert").textContent).toContain("could not be prepared");
-  expect(
-    within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "New text of this file" })
-      .value,
-  ).toHaveLength(400_000);
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(unsent);
-  expect(durable.saves).toEqual([]);
-});
-
-test("Save does not edit the draft of a chat that was left while its editor loaded", async () => {
-  const durable = fakeDurable();
-  const loadDraft = durable.getDraft.bind(durable);
-  let release!: () => void;
-  // The chat's editor load stays pending, so Save waits inside `editors.ensure`.
-  let hold = true;
-  durable.getDraft = vi.fn(async (key: string) => {
-    if (hold && key === SESSION) await new Promise<void>((resolve) => (release = resolve));
-    return loadDraft(key);
-  });
-  const { socket } = setup({
-    vaultApi: memoryFilesApi(),
-    durable,
-    rest: fakeRest({
-      sessions: [sessionRow({ session_id: ORDINARY, title: "Previous conversation" })],
-    }),
-  });
-  await openBotChat();
-  await editMemoryAndSave("new line\n");
-  await waitFor(() => expect(release).toBeTypeOf("function"));
-  await click("Cancel");
-  await click("Close");
-  await act(async () =>
-    fireEvent.click(sidebar().getByRole("button", { name: /^Previous conversation/ })),
-  );
-  await settled();
-  await act(async () => release());
-  await settled();
-  hold = false;
-  await openBots();
-  await click("Planner");
-  await click("Open conversation");
-  await settled();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe("");
-  expect(durable.saves).toEqual([]);
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-});
-
-test("Save on the Bots page opens a task thread whose unsent draft holds the replacement request", async () => {
-  const { launch, socket } = setup({ vaultApi: memoryFilesApi() });
-  vi.mocked(launch.prepare).mockImplementation(async (_profile, _command, sessionId) => ({
-    ...prepared,
-    session_id: sessionId,
-    draft: { ...prepared.draft, key: sessionId },
-    bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-  }));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await click("View memory");
-  await settled();
-  await click("Edit");
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: "new line" },
-  });
-  await click("Save");
-  await settled();
-  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value;
-  expect(draft).toContain(MEMORY_FILE);
-  expect(draft).toContain("new line");
-  expect(sessionStorage.getItem("viki.selected")).not.toBe(SESSION);
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-});
-
-test("a Bots-page Save whose draft cannot be read stays on the page with the typed text, and a second Save places it once", async () => {
-  const durable = fakeDurable();
-  const loadDraft = durable.getDraft.bind(durable);
-  let failDrafts = true;
-  durable.getDraft = vi.fn(async (key: string) => {
-    if (failDrafts && key !== SESSION) throw new Error("unavailable");
-    return loadDraft(key);
-  });
-  const { launch, socket } = setup({ vaultApi: memoryFilesApi(), durable });
-  vi.mocked(launch.prepare).mockImplementation(async (_profile, _command, sessionId) => ({
-    ...prepared,
-    session_id: sessionId,
-    draft: { ...prepared.draft, key: sessionId },
-    bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-  }));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await click("View memory");
-  await settled();
-  await click("Edit");
-  fireEvent.change(screen.getByRole("textbox", { name: "New text of this file" }), {
-    target: { value: "typed line" },
-  });
-  await click("Save");
-  await settled();
-
-  const dialog = screen.getByRole("dialog", { name: "Bot memory" });
-  expect(within(dialog).getByRole("alert").textContent).toContain("could not be prepared");
-  expect(
-    within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "New text of this file" })
-      .value,
-  ).toBe("typed line");
-  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
-
-  failDrafts = false;
-  await click("Save");
-  await settled();
-  expect(launch.prepare).toHaveBeenCalledTimes(2);
-  const [first, second] = vi.mocked(launch.prepare).mock.calls;
-  // The retry reuses the command and the thread the refused Save prepared.
-  expect(second?.slice(0, 3)).toEqual(first?.slice(0, 3));
-  const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value;
-  expect(draft.split("typed line")).toHaveLength(2);
-  expect(draft).toContain(MEMORY_FILE);
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });
 
 const APP_REF = `${BOT}/MEMORY.md`;
@@ -897,25 +722,25 @@ test("a Bot whose workspace policy differs from the active vault's reads no memo
   expect(appMemoryApi.entries).not.toHaveBeenCalled();
 });
 
-test("asking a protected vault's Bot to change memory appends its absolute folder, sending nothing", async () => {
-  const { bots, socket } = setup(
+test("Ask to review in a protected vault drafts the Bot's absolute folder, sending nothing", async () => {
+  const { launch, socket } = setup(
     { appMemoryApi: memoryFilesApi(APP_REF, APP_FOLDER) },
     inPolicy("protected"),
     "protected",
   );
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: { ...prepared, bot_memory: { bot_id: BOT, path: APP_FOLDER, routine: false } },
-  });
+  vi.mocked(launch.prepare).mockImplementation(async (_profile, _command, sessionId) => ({
+    ...prepared,
+    session_id: sessionId,
+    draft: { ...prepared.draft, key: sessionId },
+    bot_memory: { bot_id: BOT, path: APP_FOLDER, routine: false },
+  }));
   await settled();
   await openBots();
   await click("Planner");
   await settled();
   await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
+  await click("Ask to review");
   await settled();
-  expect(bots.chat).toHaveBeenCalledTimes(1);
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toContain(
     APP_FOLDER,
   );

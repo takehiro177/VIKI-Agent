@@ -1,4 +1,4 @@
-import { type FocusEvent, type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import {
   type PreviewJson,
@@ -6,19 +6,13 @@ import {
   PreviewsApiError,
 } from "../../clients/code/previewsApi";
 import { previewRefusal, previewStateWords } from "../../clients/code/previewWords";
-import { useRoots } from "../../state/sessionRoots";
+import { t } from "../../i18n/t";
+import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { visibleTimeout } from "../../state/visibility";
-import {
-  append,
-  backoffMs,
-  EMPTY,
-  isGone,
-  LOST_WORDS,
-  nextShown,
-  POLL_MS,
-  type Shown,
-} from "./CheckOutput";
+import { LOST_WORDS, useOutput } from "./CheckOutput";
 import { rootRefusal } from "./rootRefusal";
+import { useCheckout } from "./useCheckout";
+import { useRowFocus } from "./useRowFocus";
 import "./Previews.css";
 
 const LIST_POLL_MS = 1000;
@@ -31,6 +25,7 @@ const copy = {
   note: "A preview runs a command you type, through cmd.exe, in this folder or one of its worktrees, and opens the port you name in a separate browser window that has an empty profile, is not signed in to VIKI and sends its web requests only to that port. The command is not a sandbox: like a check, it can change files and use the network.",
   runIn: "Run in",
   thisFolder: "This folder",
+  refresh: "Refresh",
   worktree: (branch: string) => `${branch} (worktree)`,
   unknownWorktree: "Unknown worktree",
   start: "Start a preview",
@@ -55,27 +50,15 @@ const copy = {
 };
 
 const codeOf = (error: unknown) => (error instanceof PreviewsApiError ? error.code : "unavailable");
+/** An action's: `NO_ANSWER` when none came, so it may have been done all the same. */
+const NO_ANSWER = "no_answer";
+const refusalOf = (error: unknown) =>
+  error instanceof PreviewsApiError && (error.refused || error.code !== "unavailable")
+    ? error.code
+    : NO_ANSWER;
 const isLive = (preview: PreviewJson) => preview.ended_at === null;
 /** Newest first; the stamps are fixed-length ISO times, so text order is time order. */
 const newestFirst = (a: PreviewJson, b: PreviewJson) => b.started_at.localeCompare(a.started_at);
-
-const FIRST_ENABLED = "button[data-preview]:not(:disabled)";
-
-/**
- * Focuses the row button a view was opened from, or the row's first enabled button when that one
- * is missing or disabled. Says whether it focused anything: the row may be gone.
- */
-function focusAction(root: HTMLElement | null, target: { id: string; action: string } | null) {
-  if (target === null || root === null) return false;
-  const row = [...root.querySelectorAll<HTMLButtonElement>("button[data-preview]")].filter(
-    (button) => button.dataset.preview === target.id,
-  );
-  const wanted =
-    row.find((button) => button.dataset.action === target.action && !button.disabled) ??
-    row.find((button) => !button.disabled);
-  wanted?.focus();
-  return wanted !== undefined;
-}
 
 /** Off Windows the tab shows words and asks nothing; an untrusted folder lists live previews only. */
 export function Previews({
@@ -115,12 +98,7 @@ function PreviewsPanel({
   initialWorktree: string | null;
 }) {
   const ids = useId();
-  const ready = useRoots().worktrees.filter(
-    (row) => row.workspace_id === folder.workspace_id && row.state === "ready",
-  );
-  const [chosen, setChosen] = useState<string | null>(initialWorktree);
-  // A worktree that is gone or not ready falls back to the folder itself.
-  const worktreeId = ready.find((row) => row.worktree_id === chosen)?.worktree_id ?? null;
+  const { ready, worktreeId, choose, notice } = useCheckout(folder, initialWorktree);
   const [previews, setPreviews] = useState<PreviewJson[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Counts the reads that settled, so a failed read arms the next one too. */
@@ -132,17 +110,17 @@ function PreviewsPanel({
   const [refusal, setRefusal] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [command, setCommand] = useState("");
+  useReportUnsavedWork("preview", command.trim() !== "");
   const [port, setPort] = useState("");
   const [starting, setStarting] = useState(false);
   const listCall = useRef<AbortController | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
   const startRef = useRef<HTMLHeadingElement>(null);
-  /** The row button that last had focus in the list, and where its row stood. */
-  const lastFocus = useRef<{ button: HTMLButtonElement; id: string; index: number } | null>(null);
-  /** The row button to focus once the output view closes. */
-  const returnTo = useRef<{ id: string; action: string } | null>(null);
+  const { rootRef, listRef, returnTo, giveBack, noteFocus } = useRowFocus(
+    "preview",
+    previews,
+    startRef,
+  );
 
   function load() {
     listCall.current?.abort();
@@ -180,40 +158,19 @@ function PreviewsPanel({
   }, [settledReads, view, live]);
 
   const viewOpen = view !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the view opening or closing moves focus.
   useEffect(() => {
     if (viewOpen) {
       backRef.current?.focus();
     } else {
-      focusAction(rootRef.current, returnTo.current);
-      returnTo.current = null;
+      giveBack();
     }
   }, [viewOpen]);
 
-  function noteFocus(event: FocusEvent<HTMLUListElement>) {
-    const button = event.target;
-    if (!(button instanceof HTMLButtonElement)) return;
-    const id = button.dataset.preview;
-    const item = button.closest("li");
-    if (id === undefined || item === null) return;
-    lastFocus.current = { button, id, index: [...event.currentTarget.children].indexOf(item) };
+  function refresh() {
+    setLoadError(null);
+    load();
   }
-
-  // A re-read can remove or disable the button that had focus (a Stop that goes when its preview
-  // ends, a removed row), which drops focus to the page. A focus the user moved is left alone.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs once per list change.
-  useEffect(() => {
-    const last = lastFocus.current;
-    const active = document.activeElement;
-    if (last === null) return;
-    if (active !== null && active !== document.body && active !== last.button) return;
-    if (last.button.isConnected && !last.button.disabled) return;
-    const rows = [...(listRef.current?.children ?? [])];
-    const row =
-      rows.find(
-        (item) => item.querySelector<HTMLElement>("[data-preview]")?.dataset.preview === last.id,
-      ) ?? rows[Math.min(last.index, rows.length - 1)];
-    (row?.querySelector<HTMLElement>(FIRST_ENABLED) ?? startRef.current)?.focus();
-  }, [previews]);
 
   function back() {
     setView(null);
@@ -240,7 +197,7 @@ function PreviewsPanel({
       await call();
       setMessage(done);
     } catch (error) {
-      setRefusal(codeOf(error));
+      setRefusal(refusalOf(error));
     }
     busy((now) => {
       const next = new Set(now);
@@ -264,7 +221,7 @@ function PreviewsPanel({
       });
       setCommand("");
     } catch (error) {
-      setRefusal(codeOf(error));
+      setRefusal(refusalOf(error));
     }
     setStarting(false);
     load();
@@ -294,13 +251,13 @@ function PreviewsPanel({
       )}
       {view === null ? (
         <>
-          {trusted && (
-            <div className="previews-bar">
+          <div className="previews-bar">
+            {trusted && (
               <label>
                 {copy.runIn}
                 <select
                   value={worktreeId ?? ""}
-                  onChange={(event) => setChosen(event.target.value || null)}
+                  onChange={(event) => choose(event.target.value || null)}
                 >
                   <option value="">{copy.thisFolder}</option>
                   {ready.map((row) => (
@@ -310,7 +267,15 @@ function PreviewsPanel({
                   ))}
                 </select>
               </label>
-            </div>
+            )}
+            <button type="button" className="btn txt sm" onClick={refresh}>
+              {copy.refresh}
+            </button>
+          </div>
+          {trusted && notice !== null && (
+            <p role="status" className="previews-reason">
+              {notice}
+            </p>
           )}
           {loadError !== null && (
             <p role="alert" className="previews-refusal">
@@ -408,6 +373,7 @@ function PreviewsPanel({
                   type="text"
                   value={command}
                   spellCheck={false}
+                  readOnly={starting} // cleared once the preview has started
                   onChange={(event) => setCommand(event.target.value)}
                 />
               </label>
@@ -418,6 +384,7 @@ function PreviewsPanel({
                   min={PORT_MIN}
                   max={PORT_MAX}
                   value={port}
+                  readOnly={starting}
                   onChange={(event) => setPort(event.target.value)}
                 />
               </label>
@@ -440,7 +407,7 @@ function PreviewsPanel({
       </p>
       {refusal !== null && (
         <p role="alert" className="previews-refusal">
-          {previewRefusal(refusal)}
+          {refusal === NO_ANSWER ? t("projects.table.no_answer") : previewRefusal(refusal)}
         </p>
       )}
     </div>
@@ -457,56 +424,8 @@ function PreviewOutput({
   previewId: string;
   port: number;
 }) {
-  const [shown, setShown] = useState<Shown>({ text: "", dropped: false });
-  const [ended, setEnded] = useState<PreviewJson | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [lost, setLost] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let next = 0;
-    let pending = EMPTY;
-    let dropped = false;
-    setShown({ text: "", dropped: false });
-    setEnded(null);
-    setFailed(false);
-    setLost(false);
-    let failures = 0;
-
-    function poll() {
-      api.output(previewId, next, controller.signal).then(
-        (answer) => {
-          if (controller.signal.aborted) return;
-          failures = 0;
-          setLost(false);
-          next = answer.next;
-          pending = append(pending, answer.text, answer.done);
-          dropped ||= answer.dropped || pending.trimmed;
-          const text = pending.lines + pending.line;
-          const isDropped = dropped;
-          setShown((prev) => nextShown(prev, text, isDropped));
-          if (answer.done) setEnded(answer.preview);
-          else timer = setTimeout(poll, POLL_MS);
-        },
-        (error: unknown) => {
-          if (controller.signal.aborted) return;
-          if (isGone(error)) {
-            setFailed(true);
-            return;
-          }
-          failures += 1;
-          setLost(true);
-          timer = setTimeout(poll, backoffMs(failures));
-        },
-      );
-    }
-    poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [api, previewId]);
+  const { shown, end, failed, lost } = useOutput(api, previewId);
+  const ended = end?.preview ?? null;
 
   const status = failed
     ? copy.failed

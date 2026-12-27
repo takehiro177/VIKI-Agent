@@ -106,6 +106,18 @@ test("compare says the note cannot be read when the read fails", async () => {
   expect(api.excerpt).toHaveBeenCalledTimes(1);
 });
 
+test.each(["invalid_range", "excerpt_too_large"])(
+  "compare says the note has changed when its lines answer %s",
+  async (code) => {
+    const api = { excerpt: vi.fn(async () => Promise.reject(new Error(code))) };
+    show(block("b"), api);
+    fireEvent.click(screen.getByRole("button", { name: "Compare with the current note" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("The note has changed"),
+    );
+  },
+);
+
 test("a second click asks again, one call per click", async () => {
   const api = apiReturning(noteWith(HASH12));
   show(block("b"), api);

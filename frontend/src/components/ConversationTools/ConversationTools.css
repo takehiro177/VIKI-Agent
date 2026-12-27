@@ -1,7 +1,7 @@
 .conversation-tools {
   border-bottom: 1px solid var(--line);
   padding: 8px 16px;
-  max-height: 35vh;
+  max-height: calc(35vh / var(--font-scale, 1));
   overflow: auto;
   /* 35vh does not shrink under the root zoom of the font scale, so a short or scaled window
      takes the room back from this panel, not from the message box. The floor keeps its title

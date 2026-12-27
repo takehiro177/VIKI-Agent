@@ -110,7 +110,7 @@ class Chat:
         self.cards: list[AppToolCard] = []
         self.says_yes = True
 
-        async def check(fresh: bool) -> AgentFacts:
+        async def check(_session_id: str, fresh: bool) -> AgentFacts:
             self.checks.append(fresh)
             return self.facts
 
@@ -307,7 +307,7 @@ async def test_a_chat_that_starts_keeps_its_tools_while_the_app_looks_for_anothe
     await chat.app.refresh(CHAT)
     looking, answer = asyncio.Event(), asyncio.Event()
 
-    async def slow(_fresh: bool) -> AgentFacts:
+    async def slow(_session_id: str, _fresh: bool) -> AgentFacts:
         looking.set()
         await answer.wait()
         return chat.facts
@@ -390,14 +390,14 @@ class Login(CodexLogin):
 async def test_codex_is_asked_once_and_then_known_until_a_call_looks_again(tmp_path: Path) -> None:
     soon, later = int(time.time()) + 60, int(time.time()) + 6000
     login = Login(tmp_path, CodexLimits(CodexWindow(100, later), CodexWindow(100, soon)))
-    first = await codex_facts(login, False)
+    first = await codex_facts(login, CHAT, False)
     assert (first.ready, first.models, first.efforts) == (True, ["gpt-x"] * 2, ["low", "high"])
     assert not first.limited
-    await codex_facts(login, False)
+    await codex_facts(login, CHAT, False)
     assert login.checks == 1
-    fresh = await codex_facts(login, True)
+    fresh = await codex_facts(login, CHAT, True)
     assert (login.checks, fresh.limited, fresh.resets_at) == (2, True, later)
-    assert (await codex_facts(login, False)).limited
+    assert (await codex_facts(login, CHAT, False)).limited
 
 
 @pytest.mark.parametrize(
@@ -407,7 +407,7 @@ async def test_codex_is_asked_once_and_then_known_until_a_call_looks_again(tmp_p
 async def test_a_codex_window_that_is_spent_and_not_reset_is_a_limit(
     tmp_path: Path, window: CodexWindow, limited: bool
 ) -> None:
-    facts = await codex_facts(Login(tmp_path, CodexLimits(window)), True)
+    facts = await codex_facts(Login(tmp_path, CodexLimits(window)), CHAT, True)
     assert (facts.limited, facts.resets_at) == (limited, None)
 
 

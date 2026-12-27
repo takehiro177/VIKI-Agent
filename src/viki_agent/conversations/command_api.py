@@ -176,16 +176,19 @@ def command_routes(
             query = request.query_params
             limit = query.get("limit", "50")
             after = query.get("after")
+            # A window from before `newest` reads the pages in id order.
+            newest = "newest" in query
             if (
-                set(query) - {"after", "limit"}
+                set(query) - {"after", "limit", "newest"}
+                or query.get("newest", "1") != "1"
                 or any(len(query.getlist(key)) != 1 for key in query)
                 or not limit.isascii()
                 or not limit.isdecimal()
                 or len(limit) > 3
-                or (after is not None and not _uuid(after))
+                or (after is not None and not newest and not _uuid(after))
             ):
                 return _failure("invalid_page", "Check the paging for the send history.", 400)
-            return _json(asdict(await runner.list(after=after, limit=int(limit))))
+            return _json(asdict(await runner.list(after=after, limit=int(limit), newest=newest)))
         if raw_query:
             return _failure("invalid_input", "Check the submission.", 400)
         if (

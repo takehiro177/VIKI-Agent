@@ -3,7 +3,7 @@
  * sent, so a fast change of mind never races the real send. `DecisionQueueProvider` owns the
  * timers and the in-flight bookkeeping behind the `DecisionQueue` contract; `useDecisionQueue` is
  * the hook a row or key handler calls to enqueue or undo one; `UndoBar` is the one place that
- * renders the pending rows and a failed send. Unmounting the provider (closing the surface that
+ * renders the pending rows and the failed sends. Unmounting the provider (closing the surface that
  * hosts it, e.g. the Approvals dialog) flushes every still-pending send right away.
  * The provider sends one decision at a time, in the order they were enqueued, whether a window
  * ended or the flush sent it: the server admits only 4 decision requests at once and refuses the
@@ -50,14 +50,15 @@ interface QueuedEntry {
 }
 
 interface SendFailure {
+  key: string;
   label: string;
   text: string;
 }
 
-/** What the provider actually hands down; `UndoBar` reads `failure` too, but it stays off the
+/** What the provider actually hands down; `UndoBar` reads `failures` too, but it stays off the
  * public `DecisionQueue` shape so a row/key handler never sees another row's error state. */
 interface InternalQueue extends DecisionQueue {
-  failure: SendFailure | null;
+  failures: readonly SendFailure[];
 }
 
 function hasOwnerText(error: unknown): error is { ownerText: string } {
@@ -104,7 +105,7 @@ export function DecisionQueueProvider({
   const lateFailure = useRef(onLateFailure);
   lateFailure.current = onLateFailure;
   const [, setTick] = useState(0);
-  const [failure, setFailure] = useState<SendFailure | null>(null);
+  const [failures, setFailures] = useState<readonly SendFailure[]>([]);
   const rerender = (): void => setTick((tick) => tick + 1);
 
   function startSend(key: string, label: string, send: () => Promise<void>): void {
@@ -117,7 +118,7 @@ export function DecisionQueueProvider({
       (error: unknown) => {
         line.inFlight.delete(key);
         if (mounted.current) {
-          setFailure({ label, text: failureText(error) });
+          setFailures((now) => [...now, { key, label, text: failureText(error) }]);
           rerender();
         } else lateFailure.current?.(label, failureText(error));
       },
@@ -134,7 +135,7 @@ export function DecisionQueueProvider({
       rerender();
     }, delayMs);
     entries.current.set(key, { label, send, timer });
-    setFailure(null);
+    setFailures([]);
     rerender();
   };
 
@@ -186,7 +187,18 @@ export function DecisionQueueProvider({
     };
   }, [line]);
 
-  const value: InternalQueue = { pending, isPending, enqueue, undo, failure };
+  // The page's own end runs no cleanup above: an answer still in its undo time would be lost.
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent): void => {
+      if (entries.current.size === 0 && line.inFlight.size === 0) return;
+      event.preventDefault();
+      event.returnValue = "leave without sending?";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [line]);
+
+  const value: InternalQueue = { pending, isPending, enqueue, undo, failures };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -195,20 +207,26 @@ export function useDecisionQueue(): DecisionQueue {
 }
 
 export function UndoBar(): ReactElement | null {
-  const { pending, undo, failure } = useQueueContext();
-  if (pending.length === 0 && !failure) return null;
+  const { pending, undo, failures } = useQueueContext();
+  if (pending.length === 0 && failures.length === 0) return null;
   return (
     <div className="decision-undo-bar">
       {pending.length > 0 ? (
         <ul role="status" className="decision-undo-rows">
           {pending.map((row) => (
             <li key={row.key} className="decision-undo-row">
-              <span className="decision-undo-label">{row.label} · sends in 5 seconds</span>
+              <span className="decision-undo-label">
+                <span className="decision-undo-title">{row.label}</span>
+                <span className="decision-undo-when"> · sends in 5 seconds</span>
+              </span>
               <button
                 type="button"
                 className="btn txt sm decision-undo-action"
                 aria-label={`Undo ${row.label}`}
-                onClick={() => undo(row.key)}
+                onClick={(event) => {
+                  focusRow(event.currentTarget, row.key);
+                  undo(row.key);
+                }}
               >
                 Undo
               </button>
@@ -216,13 +234,26 @@ export function UndoBar(): ReactElement | null {
           ))}
         </ul>
       ) : null}
-      {failure ? (
-        <p role="alert" className="decision-undo-error">
+      {failures.map((failure) => (
+        <p key={failure.key} role="alert" className="decision-undo-error">
           {`Could not finish “${failure.label}”. ${failure.text}`}
         </p>
-      ) : null}
+      ))}
     </div>
   );
+}
+
+/** Puts focus on the row `key`, whose Undo is about to leave the page: on the first row when that
+ * one is gone, and on the dialog's first button when there is no row. */
+function focusRow(from: Element, key: string): void {
+  const dialog = from.closest('[role="dialog"]');
+  if (!dialog) return;
+  const rows = [...dialog.querySelectorAll<HTMLElement>("[data-approval-row]")];
+  const target =
+    rows.find((row) => row.dataset.id === key) ??
+    rows[0] ??
+    dialog.querySelector<HTMLElement>("button:enabled");
+  target?.focus();
 }
 
 /** Moves focus to the next (`step` 1, the default) or previous (-1) `[data-approval-row]` inside

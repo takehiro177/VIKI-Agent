@@ -140,6 +140,8 @@ export const MODEL_ERROR_CODES = [
   "failed",
 ] as const;
 export type ModelErrorCode = (typeof MODEL_ERROR_CODES)[number];
+/** A stored key that cannot be opened is `saved` with the model state `no_key`,
+ * so an older window can still read the page. */
 export const KEY_STATES = ["saved", "missing"] as const;
 export type KeyState = (typeof KEY_STATES)[number];
 export const VERSION_SETTINGS = ["pinned", "latest", "preview"] as const;
@@ -378,7 +380,7 @@ export interface PageMissions {
   checks: PageChecks | null;
 }
 
-/** Held back in the last 7 days (at most 50). */
+/** Held back last calendar week: a sample of at most 10. */
 export interface HeldBackRow {
   /** Short context from this record. Absent on older servers. */
   context?: string;
@@ -631,6 +633,8 @@ export interface PictureView {
   chats: boolean;
   counts: Record<PictureCount, number>;
   lines: PictureLineView[];
+  /** Some task lists were not read, so `counts.tasks` and the task lines may miss some. */
+  tasks_partial?: true;
 }
 
 export const SAVED_ACTION_STATES = ["shadow", "ready", "on", "retired"] as const;

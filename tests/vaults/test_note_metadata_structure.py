@@ -107,22 +107,21 @@ def test_unsupported_or_ambiguous_structure_clears_every_authored_field(body):
 
 
 def test_tag_count_and_unicode_codepoint_limits_are_exact():
-    tags = ["🧠" * 63 + chr(ord("A") + index) for index in range(16)]
+    tags = ["🧠" * 64, *(f"T{index}" for index in range(63))]
     result = header(f"tags: {json.dumps(tags)}")
     assert result.frontmatter_state == "ready" and result.tags == tags
-    discarded(f"tags: {json.dumps(tags + ['seventeenth'])}")
+    discarded(f"tags: {json.dumps(tags + ['one more'])}")
     discarded(f"tags: {json.dumps(['🧠' * 65])}")
     items = "\n".join(f"  - {json.dumps(tag)}" for tag in tags)
     assert header(f"tags:\n{items}").tags == tags
-    discarded(f"tags:\n{items}\n  - seventeenth")
+    discarded(f"tags:\n{items}\n  - one more")
     discarded(f"tags:\n  - {json.dumps('🧠' * 65)}")
 
 
 def test_flow_list_tag_count_limit_is_exact():
-    sixteen = ", ".join(f"T{index}" for index in range(16))
-    assert header(f"tags: [{sixteen}]").tags == [f"T{index}" for index in range(16)]
-    seventeen = ", ".join(f"T{index}" for index in range(17))
-    discarded(f"tags: [{seventeen}]")
+    names = [f"T{index}" for index in range(65)]
+    assert header(f"tags: [{', '.join(names[:64])}]").tags == names[:64]
+    discarded(f"tags: [{', '.join(names)}]")
 
 
 @pytest.mark.parametrize(

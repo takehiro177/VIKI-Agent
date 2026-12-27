@@ -8,6 +8,7 @@
  */
 import type { ParseResult } from "../components/Conversation/markdownTree";
 import { EXCERPT_LABEL } from "../context/excerptBlocks";
+import { isFolderContext } from "../context/folderContext";
 import { detectLanguage, type ReadAloudLanguage, speakable, speechChunks } from "./readAloudText";
 
 export const SPOKEN_ANSWER_REQUEST =
@@ -32,14 +33,14 @@ function isExcerptBlocks(rest: string): boolean {
 
 /** The words heard, or null when the text does not carry the request after a blank line. An
  * automatic send with vault excerpts attached has the request followed by `joined_text`'s excerpt
- * blocks rather than ending the text, so the request is found there too and stripped, the blocks
- * kept; a tail merely mentioned mid-text, or followed by anything else, is left alone. */
+ * blocks, and one in a chat with shared folders by the folders' own block, so the request is found
+ * there too and stripped, the blocks kept; a tail merely mentioned mid-text, or followed by anything else, is left alone. */
 export function withoutSpokenAnswerRequest(text: string): string | null {
   if (text.endsWith(TAIL)) return text.slice(0, -TAIL.length);
   const at = text.indexOf(TAIL);
   if (at === -1) return null;
   const rest = text.slice(at + TAIL.length);
-  return isExcerptBlocks(rest) ? text.slice(0, at) + rest : null;
+  return isExcerptBlocks(rest) || isFolderContext(rest) ? text.slice(0, at) + rest : null;
 }
 
 export const MAX_SPOKEN_SENTENCES = 3;

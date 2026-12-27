@@ -194,6 +194,26 @@ test("no integration: Commits is not drawn and Changes shows the uncommitted fil
   expect(screen.getAllByTitle("Open the worktree's changes")).toHaveLength(1);
 });
 
+test("a worktree with nothing to compare with says its commits are unknown; the main checkout does not", async () => {
+  const { api } = apiOf(async () => ({ ...answer(), entries: [], integration: null }));
+  const out = view(api);
+  await flush();
+  expect(out.container.textContent).toContain("No uncommitted changes.");
+  expect(out.container.textContent).not.toContain("No file changes.");
+  expect(out.container.textContent).toContain("Commits can't be listed");
+  out.unmount();
+  const checkout = apiOf(async () => ({
+    ...answer(),
+    worktree_id: null,
+    entries: [],
+    integration: null,
+  }));
+  const main = view(checkout.api, { worktreeId: null });
+  await flush();
+  expect(main.container.textContent).toContain("No file changes.");
+  expect(main.container.textContent).not.toContain("Commits can't be listed");
+});
+
 test("ahead 0 hides Commits and Changes confirms a clean checkout", async () => {
   const empty = answer({ commits: 0, files: 0, ahead: 0 });
   empty.entries = [];

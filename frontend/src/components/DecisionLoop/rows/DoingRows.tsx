@@ -4,7 +4,7 @@
  * `../DecisionRow`) and the `dloop-` styles in `../DecisionLoopPage.css`; every row defaults
  * closed, matching Messaging's independently-disclosed sections — `open`/`onToggle` let
  * the Decision page control that instead, falling back to this same per-row state and default
- * when a row is mounted alone, as every test below does (`useRowOpen`, `../DecisionRow`).
+ * when a row is mounted alone, as its tests do (`useRowOpen`, `../DecisionRow`).
  *
  * `Choice` takes `disabled`, but jsdom still fires a disabled radio's `onChange` on a
  * synthetic `fireEvent.click` (it does not replay a real browser's click-suppression for a
@@ -12,39 +12,38 @@
  * as defence in depth, even though the radios themselves grey out.
  */
 
-import { useId, useState } from "react";
-import type {
-  DecisionLoopApi,
-  FeedbackValue,
-  HeldBackRow,
-  MissionView,
-  PageView,
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  DecisionLoopApiError,
+  type FeedbackValue,
+  type HeldBackRow,
+  type MissionView,
+  type PageView,
 } from "../../../clients/decisionLoop/types";
 import { t } from "../../../i18n/t";
 import { runElapsed } from "../../../state/runGroups";
+import { unanswered } from "../../Decisions/approvalExecutor";
 import { formatT } from "../../StatusBar/PlanLimitMeter";
-import { Choice, type ChoiceOption, DecisionRow, Switch, useRowOpen } from "../DecisionRow";
-import { candidateLabel, localClock, RULES_ONLY_MODEL_STATES } from "../wording";
+import {
+  Choice,
+  type ChoiceOption,
+  DecisionRow,
+  type DecisionRowsProps,
+  focusRowHeading,
+  SavingButton,
+  Switch,
+  useRowOpen,
+} from "../DecisionRow";
+import {
+  candidateLabel,
+  failureLine,
+  formatNumber,
+  localClock,
+  RULES_ONLY_MODEL_STATES,
+} from "../wording";
 import { localDate } from "./DataParts";
 import type { DataFocus } from "./DataRows";
 import { type Grant, GrantLine } from "./GrantLine";
-
-/** Shared by every Decision-page row file: the settings document's effective
- * values, whether they can be changed right now, how to change one, the Decision API, and how to
- * ask the page to re-read itself after a change that the page view (not the settings view) must
- * reflect. */
-export interface DecisionRowsProps {
-  page: PageView;
-  values: Readonly<Record<string, unknown>>;
-  writable: boolean;
-  patch: (changes: Record<string, unknown>) => Promise<unknown>;
-  api: DecisionLoopApi;
-  onRefresh: () => void;
-  /** Controls this row's disclosure from the page; left undefined, the row keeps its own
-   * open/closed state, defaulting closed. */
-  open?: boolean;
-  onToggle?: () => void;
-}
 
 const FEEDBACK_WORDS: Readonly<Record<FeedbackValue, string>> = {
   useful: "Useful",
@@ -74,11 +73,6 @@ const COUNT_WORDS: Readonly<Record<keyof PageView["counts"], string>> = {
   missed: "should have told me",
   right_to_hold: "right to hold",
 };
-
-/** `n` with thousands separators, pinned to en-US so a test's locale never moves the digits. */
-function formatNumber(n: number): string {
-  return n.toLocaleString("en-US");
-}
 
 function grantOf(value: unknown, fallback: Grant): Grant {
   return value === "off" || value === "ask" || value === "allowed" ? value : fallback;
@@ -142,6 +136,7 @@ export function DoRow({
     setError(null);
     try {
       await patch(changes);
+      // The "Today: N of M" lines and the hold take the saved value from the page.
       onRefresh();
     } catch {
       setError("Could not save that change. Try again.");
@@ -158,44 +153,31 @@ export function DoRow({
     void savePatch({ [key]: value });
   }
 
-  async function stop(missionId: string): Promise<void> {
+  /** Reads the page again whatever the answer, since the list on screen may be out of date. A
+   * chat that had already ended (`unknown_item`) is stopped, so it is no failure. */
+  async function runStop(request: () => Promise<unknown>, failure: string): Promise<void> {
     setBusy(true);
     setError(null);
+    let problem: string | null = null;
     try {
-      await api.stopMission(missionId);
-      onRefresh();
-    } catch {
-      setError("Could not stop that chat. Try again.");
-    } finally {
-      setBusy(false);
+      await request();
+    } catch (err) {
+      if (!(err instanceof DecisionLoopApiError && err.code === "unknown_item"))
+        problem = unanswered(err) ? t("decision_page.unanswered") : failure;
     }
+    if (problem === null)
+      focusRowHeading("do"); // the pressed button goes with its chat
+    else setError(problem);
+    setBusy(false);
+    onRefresh();
   }
 
-  async function stopWorker(sessionId: string): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.stopWorker(sessionId);
-      onRefresh();
-    } catch {
-      setError("Could not stop that chat. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function stopAll(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.stopAllMissions();
-      onRefresh();
-    } catch {
-      setError("Could not stop those chats. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const stop = (missionId: string) =>
+    runStop(() => api.stopMission(missionId), "Could not stop that chat. Try again.");
+  const stopWorker = (sessionId: string) =>
+    runStop(() => api.stopWorker(sessionId), "Could not stop that chat. Try again.");
+  const stopAll = () =>
+    runStop(() => api.stopAllMissions(), "Could not stop those chats. Try again.");
 
   const prepare = grantOf(values["decision.grant.prepare"], "allowed");
   const run = grantOf(values["decision.grant.run"], "ask");
@@ -282,79 +264,72 @@ export function DoRow({
         <dd>{t("decision_page.do.legend.allowed")}</dd>
       </dl>
       <p className="dloop-hint">{t("decision_page.do.legend.drafts")}</p>
-      {runningCount > 0 ? (
-        <div className="dloop-subgroup">
-          <h4 className="dloop-subhead">Running chats</h4>
-          {running.length > 0 || workers.length > 0 ? (
-            <ul>
-              {running.map((mission: MissionView) => (
-                <li key={mission.mission_id}>
-                  <span>{`${mission.title} — running ${runElapsed(
-                    Math.max(0, nowMs - Date.parse(mission.started_at)),
-                  )}`}</span>
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    disabled={disabled}
-                    onClick={() => onOpenChat(mission.session_id)}
-                  >
-                    Open
-                  </button>
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    disabled={disabled}
-                    onClick={() => void stop(mission.mission_id)}
-                  >
-                    Stop
-                  </button>
-                </li>
-              ))}
-              {workers.map((worker) => (
-                <li key={worker.session_id}>
-                  <span>{`Worker in ${worker.worktree} — running ${runElapsed(
-                    Math.max(0, nowMs - Date.parse(worker.started_at)),
-                  )}`}</span>
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    disabled={disabled}
-                    onClick={() => onOpenChat(worker.session_id)}
-                  >
-                    Open
-                  </button>
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    disabled={disabled}
-                    onClick={() => void stopWorker(worker.session_id)}
-                  >
-                    Stop
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {team.running > 0 ? (
-            <p>{`Bot runs VIKI started, still running: ${team.running}`}</p>
-          ) : null}
-          {checks !== null && checks.running > 0 ? (
-            <p>{`Saved-check runs VIKI started, still running: ${checks.running}`}</p>
-          ) : null}
-          {runningCount >= 2 ? (
-            <div className="dloop-button-row">
-              <button
-                type="button"
-                className="btn alt sm"
-                disabled={disabled}
-                onClick={() => void stopAll()}
-              >
-                Stop all
-              </button>
-            </div>
-          ) : null}
+      <div className="dloop-subgroup">
+        <h4 className="dloop-subhead">Running chats</h4>
+        {running.length > 0 || workers.length > 0 ? (
+          <ul>
+            {running.map((mission: MissionView) => (
+              <li key={mission.mission_id}>
+                <span>{`${mission.title} — running ${runElapsed(
+                  Math.max(0, nowMs - Date.parse(mission.started_at)),
+                )}`}</span>
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  onClick={() => onOpenChat(mission.session_id)}
+                >
+                  Open
+                </button>
+                <SavingButton
+                  className="btn alt sm"
+                  disabled={!writable}
+                  saving={busy}
+                  onClick={() => void stop(mission.mission_id)}
+                >
+                  Stop
+                </SavingButton>
+              </li>
+            ))}
+            {workers.map((worker) => (
+              <li key={worker.session_id}>
+                <span>{`Worker in ${worker.worktree} — running ${runElapsed(
+                  Math.max(0, nowMs - Date.parse(worker.started_at)),
+                )}`}</span>
+                <button
+                  type="button"
+                  className="btn alt sm"
+                  onClick={() => onOpenChat(worker.session_id)}
+                >
+                  Open
+                </button>
+                <SavingButton
+                  className="btn alt sm"
+                  disabled={!writable}
+                  saving={busy}
+                  onClick={() => void stopWorker(worker.session_id)}
+                >
+                  Stop
+                </SavingButton>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {team.running > 0 ? <p>{`Bot runs VIKI started, still running: ${team.running}`}</p> : null}
+        {checks !== null && checks.running > 0 ? (
+          <p>{`Saved-check runs VIKI started, still running: ${checks.running}`}</p>
+        ) : null}
+        <div className="dloop-button-row">
+          <SavingButton
+            className="btn alt sm"
+            disabled={!writable}
+            saving={busy}
+            onClick={() => void stopAll()}
+          >
+            Stop all
+          </SavingButton>
         </div>
-      ) : null}
+        <p className="dloop-hint">{t("decision_page.do.stop_all_hint")}</p>
+      </div>
       <div className="dloop-subgroup">
         <h4 className="dloop-subhead">{t("decision_page.do.review")}</h4>
         <p className="dloop-hint">{t("decision_page.do.review_hint")}</p>
@@ -387,7 +362,8 @@ export function DoRow({
               it, under Ask first and Allowed alike.
             </p>
           }
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
         <GrantLine
           label="Look on my behalf"
@@ -410,7 +386,8 @@ export function DoRow({
               it changes anything. Ask first offers Take a look in VIKI's launcher instead.
             </p>
           }
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
         <GrantLine
           label="Take a second look at my work"
@@ -434,7 +411,8 @@ export function DoRow({
               changes anything. Ask first offers Take a second look in VIKI's launcher instead.
             </p>
           }
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
         <GrantLine
           label="Plan next steps for my projects"
@@ -460,7 +438,8 @@ export function DoRow({
               first offers Plan next steps or Check these tasks in VIKI's launcher instead.
             </p>
           }
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
         <GrantLine
           label="Suggest destinations for my inbox"
@@ -489,7 +468,8 @@ export function DoRow({
               VIKI's launcher instead.
             </p>
           }
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
         <GrantLine
           label={t("decision_page.ideas.label")}
@@ -503,7 +483,8 @@ export function DoRow({
             },
           ]}
           onLimit={saveLimit}
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         >
           <div className="dloop-switch-row">
             <span id={`${uid}-ideas`}>Ideas</span>
@@ -528,7 +509,8 @@ export function DoRow({
           ]}
           onLimit={saveLimit}
           notes={notesOf(rulesOnly && t("decision_page.do.needs_model_links"), upkeepWatchNote)}
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
       </div>
       <div className="dloop-subgroup">
@@ -549,7 +531,8 @@ export function DoRow({
           ]}
           onLimit={saveLimit}
           notes={taskNotes}
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         />
         <GrantLine
           label="Start Bots' work"
@@ -571,7 +554,8 @@ export function DoRow({
               tested routine. Ask first offers Start in VIKI's launcher instead.
             </p>
           }
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
         >
           <div className="dloop-switch-row">
             <span id={`${uid}-handoffs`}>Let seats hand work to each other</span>
@@ -609,7 +593,8 @@ export function DoRow({
                 network.
               </p>
             }
-            disabled={disabled}
+            disabled={!writable}
+            saving={busy}
           />
         ) : null}
       </div>
@@ -619,7 +604,8 @@ export function DoRow({
           label="Pause automatic starts at Claude plan usage"
           options={BRAKE_OPTIONS}
           value={brake}
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
           onChange={(value) => {
             // Choice greys out its own radios via `disabled` above, but jsdom still fires a
             // disabled radio's onChange on a synthetic click, so this guard stays as defence in
@@ -637,9 +623,9 @@ export function DoRow({
           </p>
         ) : null}
         <p className="dloop-hint">
-          VIKI starts a Bot only through its own tested routine, under Start Bots' work. Apart from
-          the notice of a Bot whose delivery you turned on, it does not message other chats or
-          people or send to your phone.
+          Decision starts a Bot only through its enabled, tested routine, under Start Bots' work.
+          Kanban can start waiting cards without one. Apart from the notice of a Bot whose delivery
+          you turned on, VIKI does not message other chats or people or send to your phone.
         </p>
       </div>
       {error !== null ? (
@@ -694,7 +680,25 @@ export function HowRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reported, setReported] = useState(false);
-  const disabled = !writable || busy;
+  const listRef = useRef<HTMLUListElement>(null);
+  // The row just answered, until the page shows its answer in place of its buttons.
+  const answered = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (answered.current === null) return;
+    const rows = page.held_back;
+    const at = rows.findIndex((row) => row.episode_id === answered.current);
+    if (rows[at]?.feedback === null) return;
+    answered.current = null;
+    // The focus went with the pressed button, unless the user has moved on meanwhile.
+    if (document.activeElement !== document.body) return;
+    const next = [...rows.slice(at + 1), ...rows].find((row) => row.feedback === null);
+    const button = next
+      ? listRef.current?.querySelector<HTMLElement>(`[data-episode="${next.episode_id}"] button`)
+      : null;
+    if (button) button.focus();
+    else focusRowHeading("how");
+  }, [page.held_back]);
 
   async function sendFeedback(episodeId: string, value: "right_to_hold" | "missed"): Promise<void> {
     setBusy(true);
@@ -707,9 +711,10 @@ export function HowRow({
         reason: null,
         source: "page",
       });
+      answered.current = episodeId;
       onRefresh();
-    } catch {
-      setError("Could not save your feedback. Try again.");
+    } catch (err) {
+      setError(failureLine(err, "Could not save your feedback. Try again.", onRefresh));
     } finally {
       setBusy(false);
     }
@@ -721,9 +726,16 @@ export function HowRow({
     try {
       await api.report("unwatched", "page");
       setReported(true);
+      focusRowHeading("how"); // the button gives way to "Recorded."
       onRefresh();
-    } catch {
-      setError("Could not send that report. Try again.");
+    } catch (err) {
+      if (unanswered(err)) onRefresh();
+      // Each report counts, so a lost answer asks for no second one.
+      setError(
+        unanswered(err)
+          ? t("decision_page.report_unanswered")
+          : "Could not send that report. Try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -755,9 +767,9 @@ export function HowRow({
         <p>All answered. No action needed until next week.</p>
       ) : null}
       {page.held_back.length === 0 ? null : (
-        <ul className="dloop-weekly">
+        <ul className="dloop-weekly" ref={listRef}>
           {page.held_back.map((row: HeldBackRow) => (
-            <li key={row.episode_id}>
+            <li key={row.episode_id} data-episode={row.episode_id}>
               <time dateTime={row.created_at}>
                 {localDate(row.created_at)} · {localClock(row.created_at)}
               </time>
@@ -772,22 +784,22 @@ export function HowRow({
               ) : null}
               {row.feedback === null ? (
                 <div className="dloop-button-row">
-                  <button
-                    type="button"
+                  <SavingButton
                     className="btn alt sm"
-                    disabled={disabled}
+                    disabled={!writable}
+                    saving={busy}
                     onClick={() => void sendFeedback(row.episode_id, "right_to_hold")}
                   >
                     Right to hold
-                  </button>
-                  <button
-                    type="button"
+                  </SavingButton>
+                  <SavingButton
                     className="btn alt sm"
-                    disabled={disabled}
+                    disabled={!writable}
+                    saving={busy}
                     onClick={() => void sendFeedback(row.episode_id, "missed")}
                   >
                     Should have told me
-                  </button>
+                  </SavingButton>
                 </div>
               ) : (
                 <span className="chip">{`Your answer: ${FEEDBACK_WORDS[row.feedback]}`}</span>
@@ -804,14 +816,14 @@ export function HowRow({
       {reported ? (
         <p role="status">Recorded.</p>
       ) : (
-        <button
-          type="button"
+        <SavingButton
           className="btn alt sm"
-          disabled={disabled}
+          disabled={!writable}
+          saving={busy}
           onClick={() => void reportMiss()}
         >
           Report a missing suggestion
-        </button>
+        </SavingButton>
       )}
       <h3>Last 30 days</h3>
       <p>{counts}</p>

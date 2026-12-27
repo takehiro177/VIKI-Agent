@@ -69,8 +69,9 @@ def tree_id(n: int) -> str:
 
 class FakeSession:
     """`SessionActor` as the service reaches it: `send` records and answers `send_result` (a
-    truthy answer starts a process and a turn), `interrupt` counts and raises `interrupt_error`
-    when set."""
+    truthy answer starts a turn), `interrupt` counts and raises `interrupt_error` when set. As the
+    real one, it has a process (`live`) only from its first send on; while `gate` is set, that
+    send waits on it before the process is there."""
 
     def __init__(self, session_id: str, send_result: bool | None = True) -> None:
         self.session_id = session_id
@@ -78,13 +79,23 @@ class FakeSession:
         self.live = False
         self.busy = False
         self.waiting = False
-        self.background = False
+        self.agents = 0
+        self.shells = 0
+        self.gate: asyncio.Event | None = None
         self.sent: list[str] = []
         self.interrupts = 0
         self.interrupt_error: Exception | None = None
 
+    @property
+    def background(self) -> bool:
+        return self.agents > 0 or self.shells > 0
+
     async def send(self, text: str) -> bool | None:
         self.sent.append(text)
+        if self.gate is not None:
+            async with asyncio.timeout(HANG_S):
+                await self.gate.wait()
+        self.live = True
         if self.send_result:
             self.live = self.busy = True
         return self.send_result
@@ -103,6 +114,7 @@ class FakeHost:
         self.actors: dict[str, FakeSession] = {}
         self.send_result: bool | None = True
         self.create_error: Exception | None = None
+        self.gate: asyncio.Event | None = None  # every new actor's first send waits on it
         self.close_hangs = False
         self.before_close: Callable[[FakeSession], None] = lambda _actor: None
 
@@ -114,6 +126,7 @@ class FakeHost:
         if self.create_error is not None:
             raise self.create_error
         actor = self.actors[session_id] = FakeSession(session_id, self.send_result)
+        actor.gate = self.gate
         return actor
 
     def open(
@@ -304,6 +317,7 @@ class Rig:
         self.vaults = FakeVaults(tmp_path / "vault")
         self.settings = FakeSettings()
         self.missing: set[str] = set()
+        self.held_asked: list[tuple[str | None, str | None]] = []
         self.held = False
         self.plan_held = False
         self.stops = 0
@@ -325,7 +339,18 @@ class Rig:
             copies=self.copies,
         )  # fmt: skip
 
-    def hold(self, *, plan: bool = True) -> bool:
+    def hold(
+        self,
+        workspace_id: str | None = None,
+        bot_id: str | None = None,
+        *,
+        plan: bool = True,
+        reading: Callable[[], object] | None = None,
+    ) -> bool:
+        if reading is None:
+            self.held_asked.append((workspace_id, bot_id))
+        else:
+            reading()
         gate, self.gate = self.gate, None
         if gate is not None:
             self.entered.set()
@@ -541,7 +566,7 @@ def _unbound(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _hold_raises(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken() -> bool:
+    def broken(*_: object) -> bool:
         raise RuntimeError("settings")
 
     rig.service.bind_hold(broken, lambda: 0)
@@ -551,7 +576,7 @@ def _stops_raise(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
     def broken() -> int:
         raise RuntimeError("engine")
 
-    rig.service.bind_hold(lambda: False, broken)
+    rig.service.bind_hold(lambda *_: False, broken)
 
 
 def _tree(**changes: Any) -> Callable[[Rig, pytest.MonkeyPatch], None]:
@@ -697,6 +722,36 @@ async def test_a_closed_worker_takes_no_live_place(rig: Rig) -> None:
     await rig.start(4)
 
 
+async def test_a_worker_whose_process_ended_takes_no_live_place(rig: Rig) -> None:
+    crashed = await _idle(rig, 1)
+    rig.actor(crashed).live = False  # the manager still holds the actor
+    await rig.start(2)
+    await rig.start(3)
+    assert crashed not in [row.session_id for row in rig.service.running()]
+    await rig.start(4)
+    # Its next message starts a process again, so it needs a place like any other.
+    refusal = await rig.refused(rig.service.send(CALLER, crashed, "x"))
+    assert refusal.code == "workers_full"
+
+
+async def test_a_worker_whose_process_is_starting_holds_its_place(rig: Rig) -> None:
+    rig.host.gate = asyncio.Event()
+    starts = [asyncio.ensure_future(rig.start(n)) for n in range(1, 6)]
+    async with asyncio.timeout(HANG_S):
+        while sum(start.done() for start in starts) < 2:
+            await asyncio.sleep(0)
+    # Three have an actor and no process yet: the others are refused all the same.
+    refused = [start for start in starts if start.done()]
+    assert [actor.live for actor in rig.host.actors.values()] == [False] * 3
+    for late in refused:
+        assert (await rig.refused(late)).code == "workers_full"
+    assert len(rig.service.running()) == 3
+    assert all(rig.service.sending(sid) for sid in rig.host.actors)
+    rig.host.gate.set()
+    await asyncio.gather(*(start for start in starts if start not in refused))
+    assert not any(rig.service.sending(sid) for sid in rig.host.actors)
+
+
 async def test_one_worker_per_worktree(rig: Rig) -> None:
     first = await rig.start(1)
     assert (await rig.refused(rig.start(1))).code == "worktree_taken"
@@ -762,6 +817,33 @@ async def test_send_reopens_a_closed_worker_without_a_key(rig: Rig) -> None:
     assert await rig.service.send(CALLER, sid, "Go on.") == "sent"
     assert rig.host.calls[-1] == ("open", sid, False, False)
     assert rig.actor(sid).sent == ["Go on."]
+
+
+async def test_send_starts_a_held_worker_whose_process_ended_again(rig: Rig) -> None:
+    sid = await _idle(rig)
+    actor = rig.actor(sid)
+    actor.live = False
+    assert await rig.service.send(CALLER, sid, "Go on.") == "sent"
+    assert rig.actor(sid) is actor and actor.sent[-1] == "Go on." and _opens(rig) == []
+
+
+async def test_a_second_message_while_one_is_on_its_way_is_refused(rig: Rig) -> None:
+    sid = await _idle(rig)
+    actor = rig.actor(sid)
+    actor.gate = asyncio.Event()
+    first = asyncio.ensure_future(rig.service.send(CALLER, sid, "one"))
+    async with asyncio.timeout(HANG_S):
+        while not rig.service.sending(sid):
+            await asyncio.sleep(0)
+    assert (await rig.refused(rig.service.send(CALLER, sid, "two"))).code == "chat_busy"
+    actor.gate.set()
+    assert await first == "sent" and actor.sent[1:] == ["one"]
+
+
+async def test_a_message_reaches_a_worker_whose_agents_still_work(rig: Rig) -> None:
+    sid = await _idle(rig)
+    rig.actor(sid).agents = 1
+    assert await rig.service.send(CALLER, sid, "Also this.") == "sent"
 
 
 async def test_send_refusals(rig: Rig) -> None:
@@ -866,6 +948,17 @@ async def test_a_stop_all_count_alone_holds_the_send_and_ends_the_worker(rig: Ri
     assert (await rig.refused(task)).code == "workers_held"
     assert rig.actor(sid).sent == [WORKER_PREFACE + "Fix the login bug."]
     assert rows(rig.store)[0].ended_by == "owner"
+
+
+async def test_a_held_send_ends_the_agents_the_worker_left_running(rig: Rig) -> None:
+    """The send ends the row before the Stop all reads the open ones, so it would miss them."""
+    sid = await _idle(rig)
+    rig.actor(sid).agents = 1
+    task = await _waiting(rig, rig.service.send(CALLER, sid, "more"))
+    rig.stops += 1
+    _release()
+    assert (await rig.refused(task)).code == "workers_held"
+    assert ("close", sid) in rig.host.calls and sid not in rig.host.actors
 
 
 async def test_an_owner_stop_while_a_send_waits_sends_no_turn(rig: Rig) -> None:
@@ -1005,6 +1098,42 @@ async def test_stop_owner_keeps_the_chat_open(rig: Rig) -> None:
     await rig.start(2)  # an owner-stopped worker takes no live place
     await rig.start(3)
     await rig.start(4)
+
+
+@pytest.mark.parametrize("left", ["agents", "shells"])
+@pytest.mark.parametrize("busy", [False, True])
+async def test_stop_owner_closes_a_worker_that_left_something_running(
+    rig: Rig, left: str, busy: bool
+) -> None:
+    sid = (await rig.start()).session_id
+    actor = rig.actor(sid)
+    actor.busy = busy
+    setattr(actor, left, 1)
+    assert await rig.service.stop_owner(sid) is True
+    assert actor.interrupts == 1
+    assert ("close", sid) in rig.host.calls and rig.host.get(sid) is None
+    assert rows(rig.store)[0].ended_by == "owner"
+
+
+async def test_stop_all_closes_workers_that_left_something_running_side_by_side(rig: Rig) -> None:
+    ids = [await _idle(rig, n) for n in (1, 2, 3)]
+    rig.actor(ids[0]).agents = 1
+    rig.actor(ids[1]).shells = 1
+    closing: list[str] = []
+    both = asyncio.Event()
+
+    async def close(session_id: str, *, idle_only: bool = False) -> None:
+        closing.append(session_id)
+        if len(closing) == 2:
+            both.set()
+        async with asyncio.timeout(HANG_S):
+            await both.wait()  # neither ends before the other has begun
+        rig.host.actors.pop(session_id)
+
+    rig.host.close = close  # type: ignore[method-assign]
+    assert await rig.service.stop_all() == 3
+    assert sorted(closing) == sorted(ids[:2])
+    assert list(rig.host.actors) == [ids[2]]  # nothing left running: its chat stays open
 
 
 async def test_stop_all_never_raises_for_one_worker(rig: Rig) -> None:
@@ -1199,3 +1328,13 @@ async def test_auto_allowed(
     rig.settings.error = error
     launch = rig.service.spawn_guard(sid)
     assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
+
+
+async def test_a_worker_starts_on_its_projects_account_and_stays_on_its_own(rig: Rig) -> None:
+    sid = await _idle(rig)
+    assert set(rig.held_asked) == {(PROJECT, None)}
+    rig.held_asked.clear()
+    asked: list[str] = []
+    rig.service.bind_hold(rig.hold, lambda: rig.stops, lambda chat: asked.append(chat))
+    assert await rig.service.send(CALLER, sid, "more") == "sent"
+    assert set(asked) == {sid} and rig.held_asked == []

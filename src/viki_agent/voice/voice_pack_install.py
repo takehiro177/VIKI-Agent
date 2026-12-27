@@ -1,10 +1,10 @@
 """Manages the voice-pack setup child process, and the one-per-run NVIDIA GPU probe.
 
-The setup child (`voice_pack_setup.py`, owned elsewhere) is started as
+The setup child (`voice_pack_setup.py`) is started as
 ``python -I -B voice_pack_setup.py <action> --data <dir> [--repair]`` (compiled, instead
 ``<app> --viki-worker voice-pack-setup <action> --data <dir> [--repair]``) and speaks a line
 protocol on stdout: one ASCII JSON object per line, each either a ``progress`` step, a terminal
-``done``, or a terminal ``error`` naming one of `viki_agent.voice_pack.SETUP_CODES`.
+``done``, or a terminal ``error`` naming one of `viki_agent.voice.voice_pack.SETUP_CODES`.
 `PackInstaller` owns one such child at a time, reads that protocol strictly (a violation kills
 the child), and answers
 `status()` from its own state plus its `is_installed` check and a cached GPU probe.
@@ -17,8 +17,6 @@ from __future__ import annotations
 import asyncio
 import os
 import platform
-import shutil
-import stat
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
@@ -27,13 +25,12 @@ from typing import Any
 from viki_agent import compiled, winproc
 from viki_agent.media import media_worker
 from viki_agent.voice import voice_pack
-from viki_agent.voice.voice_engine import _drop, _line_object, _reap
+from viki_agent.voice.voice_engine import _LINE_ERRORS, _drop, _line_object, _reap
 
 SETUP_SCRIPT = Path(__file__).with_name("voice_pack_setup.py")
 PROBE_TIMEOUT_S = 15.0
 SETUP_MEMORY_BYTES = 1 << 30
 
-_LINE_ERRORS = (ValueError, TypeError, RecursionError)
 _PROXY_NAMES = frozenset({"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"})
 _PROGRESS_KEYS = frozenset({"type", "step", "done", "total"})
 
@@ -76,21 +73,6 @@ def _setup_env(environ: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def _remove_tree(path: Path) -> None:
-    """Delete `path` recursively. Refuses a reparse point or anything but a directory; a path
-    that is already gone is fine."""
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return
-    reparse = getattr(info, "st_file_attributes", 0) & getattr(
-        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
-    )
-    if reparse or not stat.S_ISDIR(info.st_mode):
-        raise ValueError(f"refusing to remove a reparse point or non-directory: {path}")
-    shutil.rmtree(path)
-
-
 class PackInstaller:
     def __init__(
         self,
@@ -101,7 +83,7 @@ class PackInstaller:
         spawn: Callable[..., Awaitable[winproc.Child]] = winproc.spawn,
         probe: Callable[[], voice_pack.Gpu | str] = probe_gpu,
         is_installed: Callable[[Path], bool] = voice_pack.installed,
-        remove_tree: Callable[[Path], None] = _remove_tree,
+        remove_tree: Callable[[Path], None] = voice_pack.remove_tree,
         platform: str = sys.platform,
         machine: str = platform.machine(),
         action: tuple[str, ...] = ("install",),
@@ -281,6 +263,14 @@ class PackInstaller:
                 raise ValueError("type")
             else:
                 error = "cancelled" if self._cancel_requested else "setup_failed"
+                # An add-on called off leaves the pack as it was before. A repair may have
+                # deleted part of it already, so only a finished one counts.
+                if (
+                    error == "cancelled"
+                    and not self._repairing
+                    and await asyncio.to_thread(self._is_installed, self._data_dir)
+                ):
+                    error = None
         except _LINE_ERRORS:
             child.kill_tree()
             error = "protocol_error"

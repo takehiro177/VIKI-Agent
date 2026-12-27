@@ -9,9 +9,11 @@ caller-supplied denied-root list before any byte is written.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -23,7 +25,9 @@ from pathlib import Path
 
 from viki_agent import osfs
 from viki_agent.app.diagnostics import is_credential_key, redact_secrets
+from viki_agent.app.settings import _FieldError, _validate_change
 from viki_agent.domain import SettingSpec
+from viki_agent.llm.connections import KEY as CONNECTIONS_KEY
 from viki_agent.llm.connections import PREFIX
 from viki_agent.vaults.vault import VaultError, _open_directory
 from viki_agent.workspaces import root_key
@@ -35,14 +39,45 @@ FORMAT_VERSION = 1
 SETTINGS_VERSION = 1
 LOG_TAIL_MAX_BYTES = 65536
 _REDACTED_PATH = "<redacted>"
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 # an avatar id names an avatar row here; imports elsewhere refuse (avatar_missing); so never export
 _AVATAR_ID_KEYS = frozenset({"identity.user_avatar_id", "identity.assistant_avatar_id"})
+
+# Checked lists of folder names or a UUID, where a long run is ordinary and no secret.
+_NAME_KEYS = frozenset({"decision.never_send", "voice.voicebox_profile"})
+
+
+def _is_name_value(key: str, value: object) -> bool:
+    if key not in _NAME_KEYS:
+        return False
+    try:
+        return _validate_change(key, value) is not None
+    except _FieldError:
+        return False
 
 
 def _iso(epoch: float) -> str:
     return (
         datetime.fromtimestamp(epoch, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     )
+
+
+# A drive without hard links (FAT, exFAT) answers one of these.
+_NO_HARD_LINKS = (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS)
+
+
+def _write_new(directory: int, name: str, data: bytes) -> None:
+    """Write `data` as the new file `name` in the open folder `directory`, or leave none there.
+    FileExistsError when the name is taken."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    handle = os.open(name, flags, 0o600, dir_fd=directory)
+    try:
+        with open(handle, "wb") as file:
+            file.write(data)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(name, dir_fd=directory)
+        raise
 
 
 class ExportError(RuntimeError):
@@ -198,7 +233,8 @@ class ExportService:
             connection_default = (
                 key == "chat.default_model" and isinstance(value, str) and value.startswith(PREFIX)
             )
-            if key in _AVATAR_ID_KEYS or connection_default or (personal and not include_identity):
+            never = key in _AVATAR_ID_KEYS or key == CONNECTIONS_KEY or connection_default
+            if never or (personal and not include_identity):
                 del values[key]
                 redactions += 1
         roots = self._roots()
@@ -228,6 +264,9 @@ class ExportService:
                 for key, value in source.items():
                     if is_credential_key(key) or redact_secrets(key)[1]:
                         redactions += 1
+                    elif source is values and isinstance(value, str) and _is_name_value(key, value):
+                        target[key], found = redact_secrets(value, names=True)
+                        redactions += found
                     else:
                         target[key] = scrub(value)
             elif isinstance(source, list) and isinstance(target, list):
@@ -285,8 +324,10 @@ class ExportService:
                 if key == "display_root" and value is not None and not include_paths:
                     row[key] = _REDACTED_PATH
                     redactions += 1
+                elif key == "portable_id" and _UUID_RE.fullmatch(str(value)):
+                    continue  # the id an import finds duplicates by
                 elif isinstance(value, str):
-                    row[key], removed = redact_secrets(value)
+                    row[key], removed = redact_secrets(value, names=key in ("name", "display_root"))
                     redactions += removed
         return workspaces, redactions
 
@@ -398,13 +439,18 @@ class ExportService:
                         else:
                             if root_key(osfs.final_path(directory)) != root_key(resolved):
                                 raise OSError("export destination changed")
-                            os.link(
-                                stage.name,
-                                name,
-                                src_dir_fd=directory,
-                                dst_dir_fd=directory,
-                                follow_symlinks=False,
-                            )
+                            try:
+                                os.link(
+                                    stage.name,
+                                    name,
+                                    src_dir_fd=directory,
+                                    dst_dir_fd=directory,
+                                    follow_symlinks=False,
+                                )
+                            except OSError as exc:
+                                if exc.errno not in _NO_HARD_LINKS:
+                                    raise
+                                _write_new(directory, name, data)
                     finally:
                         if staged:
                             with contextlib.suppress(FileNotFoundError):

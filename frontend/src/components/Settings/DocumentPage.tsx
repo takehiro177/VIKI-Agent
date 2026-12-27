@@ -1,8 +1,8 @@
 /**
  * A settings page built from the document: General, Chat and Privacy. Each row
- * saves on its own — one `patch({[key]: value})` per change, no Apply button — because every key
- * here is independent and a page-wide Save would make a stale revision cost the user four edits
- * instead of one. Appearance is the deliberate exception (its controls preview live,
+ * saves on its own — one `patch({[key]: value})` per change, no Apply button — because the keys
+ * here are independent (only a new Codex model also clears its effort) and a page-wide Save would
+ * make a stale revision cost the user four edits instead of one. Appearance is the deliberate exception (its controls preview live,
  * so they need Apply/Cancel).
  *
  * Where each refusal lands, and why:
@@ -120,7 +120,8 @@ export function DocumentPage({
 }: DocumentPageProps): ReactElement {
   const [status, setStatus] = useState<Readonly<Record<string, RowStatus>>>({});
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
-  const [pageError, setPageError] = useState<string | null>(null);
+  /** Shown only on the page whose save raised it: this component stays mounted across pages. */
+  const [pageError, setPageError] = useState<{ page: SettingsPage; text: string } | null>(null);
   const { known, other } = keysOnPage(page, settings.keys);
   const dictation = useContext(DictationContext);
   const modelConnections = useContext(ModelConnectionsContext);
@@ -140,19 +141,33 @@ export function DocumentPage({
    * A repeat of the value a key already has queued is dropped outright (the blur that follows an
    * Enter-save is the same save, not a second one).
    */
-  function enqueue(key: string, value: unknown): void {
+  function enqueue(key: string, value: unknown, onRefused?: () => void): void {
     const pending = dispatched.current;
     if (pending.has(key) && Object.is(pending.get(key), value)) return;
     pending.set(key, value);
+    // From the queueing on, so a row knows a value is on its way while an earlier save runs.
+    setStatus((current) => ({ ...current, [key]: "saving" }));
     queue.current = queue.current.then(async () => {
-      await save(key, value);
+      await save(key, value, onRefused);
       // Only the newest queued value for this key clears the mark; an older one settling later
       // must not reopen the door for the value still waiting.
       if (Object.is(pending.get(key), value)) pending.delete(key);
     });
   }
 
-  async function save(key: string, value: unknown): Promise<void> {
+  /** For a key holding one whole list or map: the change is built on what the key already has
+   * queued, so a second quick change doesn't overwrite the first. */
+  function enqueueUpdate(
+    key: string,
+    update: (current: unknown) => unknown,
+    onRefused?: () => void,
+  ): void {
+    const queued = dispatched.current;
+    const current = queued.has(key) ? queued.get(key) : settings.effective[key];
+    enqueue(key, update(current), onRefused);
+  }
+
+  async function save(key: string, value: unknown, onRefused?: () => void): Promise<void> {
     const changes = {
       [key]: value,
       ...(key === "chat.codex_model" ? { "chat.codex_effort": null } : {}),
@@ -167,6 +182,7 @@ export function DocumentPage({
       if (DICTATION_KEYS.has(key)) voice.refresh();
     } catch (error) {
       setStatus((current) => ({ ...current, [key]: null }));
+      onRefused?.();
       if (!(error instanceof ShellApiError)) {
         setErrors((current) => ({ ...current, [key]: t("error.unavailable") }));
         return;
@@ -184,11 +200,19 @@ export function DocumentPage({
         return;
       }
       if (error.code === "settings_too_large") {
-        setPageError(tf("error.settings_too_large", { current_bytes: error.extra.current_bytes }));
+        setPageError({
+          page,
+          text: tf("error.settings_too_large", { current_bytes: error.extra.current_bytes }),
+        });
         return;
       }
       setErrors((current) => ({ ...current, [key]: errorText(error) }));
     }
+  }
+
+  /** What the user is typing is not what was refused. */
+  function clearError(key: string): void {
+    if (errors[key]) setErrors((current) => ({ ...current, [key]: "" }));
   }
 
   /** A key's own row, with the two avatar keys rendering an `AvatarField` instead of the ordinary
@@ -204,15 +228,21 @@ export function DocumentPage({
           ? codexModels
           : (selected?.reasoning_efforts ?? []).map((value) => ({ value, label: value }));
       const value = settings.effective[key];
+      // Only read as disabled: a disabled select would drop the keyboard focus.
+      // The efforts listed are the saved model's: none is offered while a new model saves.
+      const saving =
+        status[key] === "saving" ||
+        (key === "chat.codex_effort" && status["chat.codex_model"] === "saving");
       return fieldRow(key, (_label, labelId) => (
         <select
           className="settings-select"
           aria-labelledby={labelId}
-          disabled={
-            readOnlyNoticeId !== null || status[key] === "saving" || (!value && !choices.length)
-          }
+          disabled={readOnlyNoticeId !== null || (!value && !choices.length)}
+          aria-disabled={saving || undefined}
           value={typeof value === "string" ? value : ""}
-          onChange={(event) => enqueue(key, event.target.value || null)}
+          onChange={(event) => {
+            if (!saving) enqueue(key, event.target.value || null);
+          }}
         >
           <option value="">Use Codex default</option>
           {typeof value === "string" && !choices.some((row) => row.value === value) && (
@@ -234,6 +264,7 @@ export function DocumentPage({
           value={settings.effective[key]}
           labelId={labelId}
           disabled={readOnlyNoticeId !== null}
+          saving={status[key] === "saving"}
           onChange={(value) => enqueue(key, value)}
         />
       ));
@@ -259,6 +290,7 @@ export function DocumentPage({
         status={status[key] ?? null}
         error={errors[key] ? errors[key] : null}
         onChange={enqueue}
+        onEdit={clearError}
         {...(options === undefined ? {} : { options })}
       />
     );
@@ -294,14 +326,7 @@ export function DocumentPage({
         labelId={labelId}
         readOnlyNoticeId={readOnlyNoticeId}
         signIn={signIn}
-        onChange={(update) =>
-          enqueue(
-            key,
-            update(
-              dispatched.current.has(key) ? dispatched.current.get(key) : settings.effective[key],
-            ),
-          )
-        }
+        onChange={(update, onRefused) => enqueueUpdate(key, update, onRefused)}
       />
     ));
   }
@@ -312,7 +337,7 @@ export function DocumentPage({
         value={settings.effective[key]}
         labelId={labelId}
         readOnlyNoticeId={readOnlyNoticeId}
-        onChange={(next) => enqueue(key, next)}
+        onChange={(update) => enqueueUpdate(key, update)}
       />
     ));
   }
@@ -336,7 +361,7 @@ export function DocumentPage({
         labelId={labelId}
         readOnlyNoticeId={readOnlyNoticeId}
         engine={speechEngine(settings.effective)}
-        onChange={(next) => enqueue(key, next)}
+        onChange={(update) => enqueueUpdate(key, update)}
       />
     ));
   }
@@ -438,9 +463,9 @@ export function DocumentPage({
       <h2 className="settings-page-title" id={headingId}>
         {tabLabel(page)}
       </h2>
-      {pageError !== null && (
+      {pageError?.page === page && (
         <p className="settings-error" role="alert">
-          {pageError}
+          {pageError.text}
         </p>
       )}
       {page === "chat" && (

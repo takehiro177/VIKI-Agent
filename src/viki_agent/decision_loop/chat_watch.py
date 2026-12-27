@@ -46,15 +46,14 @@ MAX_LOOP_KEYS = 16
 
 _TURN_RESULTS = ("success", "cancelled", "error")
 _WAKE_TYPES = ("turn.done", "error", "session.closed")
-# The tools whose row holds the whole command (`mapper.tool_row`), so two calls compare.
-_SHELLS = ("Bash", "PowerShell")
+# The tools whose row holds the whole command, so two calls compare. "Shell" is Codex's.
+_SHELLS = ("Bash", "PowerShell", "Shell")
 # `catalog.WRITE_TOOLS` (a test pins it): a start of one resets the loop record.
 _EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
 @dataclass(slots=True)
 class _Chat:
-    read_only: bool
     last_event: float
     # tool_use_id → (kind, raised at, asking agent or "")
     cards: dict[str, tuple[str, float, str]] = field(default_factory=dict)
@@ -178,6 +177,8 @@ def _fold(chat: _Chat, kind: str, data: Mapping[str, Any], mono: float) -> None:
         status = data.get("status")
         if status in _TURN_RESULTS:
             chat.turn_result = status
+        if status == "success":
+            chat.error = None  # refused inside the turn; what ends a turn comes after its end
         chat.turn_ended = mono
         chat.turn_since = None
         percent = _int(data.get("context_percent"))
@@ -233,8 +234,7 @@ class ChatWatch:
         if chat is None:
             if len(self._chats) >= MAX_CHATS:
                 self._evict()
-            chat = self._chats[session_id] = _Chat(own_run, mono)
-        chat.read_only = own_run
+            chat = self._chats[session_id] = _Chat(mono)
         chat.last_event = mono
         kind = envelope.get("type")
         if not isinstance(kind, str):
@@ -279,7 +279,6 @@ def _facts(session_id: str, chat: _Chat) -> ChatFacts:
     oldest = min(chat.cards.values(), key=lambda card: card[1], default=None)
     return ChatFacts(
         session_id=session_id,
-        read_only=chat.read_only,
         state=_state(chat),
         card_kind=None if oldest is None else oldest[0],
         card_since=None if oldest is None else oldest[1],

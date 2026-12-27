@@ -1,9 +1,8 @@
 /**
  * Search setting names, labels, descriptions and page summaries with a substring match.
- * Page summaries also make pages without document keys, such as Providers, discoverable.
- *
- * Folding is `toLocaleLowerCase("en")`, the UI's language: the Turkish dotless-i rule is the
- * reason the locale is passed at all rather than left to the host's default.
+ * Page summaries, and the words listed for controls that are no document row, also make pages
+ * without document keys, such as Providers, discoverable. Width and case are folded as chat
+ * search folds them, so full-width letters find the same things.
  *
  * The results do not replace the page: they are listed under the field, grouped by page title
  * with an "Open this page" button each, and the nav and the page keep working underneath. The
@@ -15,10 +14,12 @@
 import { type ReactElement, useMemo } from "react";
 import type { KeySpec } from "../../clients/app/shellApi";
 import type { SettingsPage } from "../../commands";
-import { t, tf } from "../../i18n/t";
+import { t, tn } from "../../i18n/t";
+import { fold } from "../../state/conversationSearch";
 import {
   HIDDEN_KEYS,
   keyLabel,
+  PAGE_SEARCH_WORDS,
   pageDescription,
   pageOfKey,
   SETTINGS_PAGES,
@@ -45,10 +46,10 @@ export function searchSettings(
   keys: Readonly<Record<string, KeySpec>>,
   query: string,
 ): SearchGroup[] {
-  const needle = query.trim().toLocaleLowerCase("en");
+  const needle = fold(query).trim();
   if (needle === "") return [];
   const hits = Object.keys(keys).filter(
-    (key) => !HIDDEN_KEYS.has(key) && searchText(key).toLocaleLowerCase("en").includes(needle),
+    (key) => !HIDDEN_KEYS.has(key) && fold(searchText(key)).includes(needle),
   );
   return SETTINGS_PAGES.map((page) => ({
     page,
@@ -56,9 +57,9 @@ export function searchSettings(
   })).filter(
     (group) =>
       group.keys.length > 0 ||
-      `${tabLabel(group.page)} ${tabHint(group.page)} ${pageDescription(group.page)}`
-        .toLocaleLowerCase("en")
-        .includes(needle),
+      fold(
+        `${tabLabel(group.page)} ${tabHint(group.page)} ${pageDescription(group.page)} ${PAGE_SEARCH_WORDS[group.page] ?? ""}`,
+      ).includes(needle),
   );
 }
 
@@ -90,7 +91,7 @@ export function SettingsSearch({
         {searching
           ? count === 0
             ? t("settings.search.empty")
-            : tf("settings.search.results", { count })
+            : tn("settings.search.results", count, { count })
           : ""}
       </p>
       {searching && count > 0 && (

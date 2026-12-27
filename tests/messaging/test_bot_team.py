@@ -11,7 +11,6 @@ from typing import Any
 
 from viki_agent.messaging import bot_team
 from viki_agent.messaging.bot_team import (
-    MAX_TEAM_CHARS,
     SEATS,
     TEAM_HEADER,
     append_team,
@@ -163,11 +162,11 @@ def test_a_protection_error_leaves_the_block_out(caplog: Any) -> None:
     assert "Bot team block skipped: ProtectionError" in caplog.text
 
 
-def test_a_full_team_stays_under_max_team_chars() -> None:
+def test_a_full_team_stays_short() -> None:
     bots = [(f"b{i}", pid, "N" * 60, "p" * 300) for i, (_s, _n, pid) in enumerate(SEATS)]
     text = block(bots, "b0")
     assert text.count("- owner/") == 7
-    assert len(text) <= MAX_TEAM_CHARS
+    assert len(text) <= 2400
 
 
 def test_append_team() -> None:

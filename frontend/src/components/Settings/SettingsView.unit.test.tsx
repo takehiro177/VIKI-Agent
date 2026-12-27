@@ -313,3 +313,19 @@ test("bots.max_tasks renders on the Chat page in the same card as sessions runni
   const tasks = screen.getByLabelText("Tasks at once per Bot");
   expect(tasks.closest(".settings-card")).toBe(sessions.closest(".settings-card"));
 });
+
+test.each(["general", "chat", "privacy"] as const)(
+  "a failed first read offers Refresh on %s",
+  async (page) => {
+    const api = fakeShellApi();
+    api.fail("settings", new ShellApiError(503, "unavailable"));
+    const store = createShellStore(api, new AppStore());
+    await act(async () => {
+      await store.refreshSettings();
+    });
+    const refresh = vi.spyOn(store, "refreshSettings");
+    show(store, page);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refresh).toHaveBeenCalledOnce();
+  },
+);

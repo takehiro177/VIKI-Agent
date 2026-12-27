@@ -72,7 +72,10 @@ class Line:
         self.notified = notified
         self.nudges: list[None] = []
         self.interrupted: list[str] = []
+        self.at_rest: set[str] = set()  # sessions an interrupt finds no work in
         self.held = False
+        self.held_bots: set[str | None] = set()  # the Bots whose own account holds their starts
+        self.held_asked: list[tuple[str | None, str | None]] = []
         self.stops = 0  # Stop alls since launch, as Decision counts them
         self.launch: str | None = None
         self.asked: list[str] = []
@@ -80,7 +83,7 @@ class Line:
         assert copies.store.ensure_project(copies.folder, ["demo"], now_iso()) == "demo"
         self.card()
         self.line = self.wired()
-        self.line.bind_hold(lambda: self.held, lambda: self.stops)
+        self.line.bind_hold(self.hold, lambda: self.stops)
 
         def launch(bot_id: str) -> str | None:
             self.asked.append(bot_id)
@@ -88,11 +91,16 @@ class Line:
 
         self.line.bind_launch(launch)
 
+    def hold(self, workspace_id: str | None, bot_id: str | None) -> bool:
+        self.held_asked.append((workspace_id, bot_id))
+        return self.held or bot_id in self.held_bots
+
     def wired(self, **changes: Any) -> CardLine:
         """A CardLine wired as the server wires it, its hold not yet bound."""
 
-        async def interrupt(session_id: str) -> None:
+        async def interrupt(session_id: str) -> bool:
             self.interrupted.append(session_id)
+            return session_id not in self.at_rest
 
         copies = self.copies
         kwargs: dict[str, Any] = {
@@ -813,7 +821,7 @@ async def test_auto_start_refusals(
         monkeypatch.setattr(copies.launch.settings, "read", unreadable)
     elif case == "settings_unwired":
         line.line = line.wired(settings=None)
-        line.line.bind_hold(lambda: False, lambda: 0)
+        line.line.bind_hold(lambda *_: False, lambda: 0)
     elif case == "untrusted":  # trust changed outside Project settings: still switched on
         copies.sql("UPDATE workspaces SET policy='protected' WHERE workspace_id=?", copies.folder)
     assert await line.checked(auto=True) == expected.get(case, "auto_off")  # AC-1
@@ -834,7 +842,7 @@ async def test_auto_start_held(copies: Copies, line: Line, hold: str) -> None:
         line.line = line.wired()
     else:
 
-        def failing() -> bool:
+        def failing(*_: object) -> bool:
             raise RuntimeError("synthetic failure")
 
         line.line.bind_hold(failing, lambda: 0)
@@ -844,6 +852,18 @@ async def test_auto_start_held(copies: Copies, line: Line, hold: str) -> None:
     assert await line.refused(auto=True) == "auto_held"
     assert line.state() == before
     assert (await line.start())["made"] is True
+
+
+async def test_an_auto_start_asks_the_hold_of_the_cards_bot(copies: Copies, line: Line) -> None:
+    """The Bot works the card in the vault on its own account, so the hold is asked about the Bot
+    and never about the card's project, at the admission and again after the claim."""
+    line.switch()
+    line.held_bots = {copies.bot_id}
+    assert await line.refused(auto=True) == "auto_held"
+    line.held_bots = {ident(), None}  # another Bot's account and the vault's
+    line.held_asked.clear()
+    assert (await line.start(auto=True))["made"] is True
+    assert line.held_asked == [(None, copies.bot_id)] * 2
 
 
 async def test_auto_start_cap(copies: Copies, line: Line) -> None:
@@ -1075,6 +1095,27 @@ async def test_a_stop_all_before_an_auto_cards_first_turn_interrupts_that_turn(
     assert line.interrupted == [stopped]
 
 
+async def test_a_stop_all_before_a_checks_first_turn_interrupts_that_turn(
+    copies: Copies, line: Line
+) -> None:
+    """As for a Start: a check or fix session of a card started by itself. One claimed after the
+    Stop all, one of a card the owner started and any later turn go on."""
+    line.switch()
+    (ref,) = cards(line, 1)
+    await line.start(ident(), ref=ref, auto=True)
+    stopped, fresh, manual = ident(), ident(), ident()
+    line.line.note_claim(copies.wid, ref, stopped, 0)
+    line.line.note_claim(copies.wid, "kanban/the-owners.md", manual, 0)
+    line.stops += 1
+    line.line.note_claim(copies.wid, ref, fresh, 1)
+    line.interrupted.clear()
+    for session_id in (fresh, manual, stopped, stopped):
+        line.line.observe(session_id, {"type": "turn.started", "data": {}})
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert line.interrupted == [stopped]
+
+
 def test_at_most_max_auto_remembered_cards_are_kept_and_a_live_one_is_not_dropped(
     copies: Copies, line: Line
 ) -> None:
@@ -1112,8 +1153,10 @@ async def test_stop_auto_interrupts_only_live_auto_cards(
     assert await line.line.stop_auto() == 1
     assert line.interrupted == [one]
     assert len(line.line.auto_cards()) == 2
+    line.at_rest.add(one)
+    assert await line.line.stop_auto() == 0  # asked, and there was nothing to stop
 
-    async def failing(session_id: str) -> None:
+    async def failing(session_id: str) -> bool:
         raise RuntimeError("synthetic failure")
 
     caplog.set_level(logging.WARNING)

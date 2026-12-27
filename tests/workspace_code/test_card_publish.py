@@ -172,7 +172,7 @@ class Rig:
         monkeypatch.setattr(self.code.git, "git", recording)
         # The automatic Publish's switch and hold: the folders it was asked about, and the
         # code it refuses with (None: switched on and not held).
-        self.gated: list[str] = []
+        self.gated: list[tuple[str, str]] = []
         self.gate_code: str | None = None
         self.publisher = self.build(self.area)
 
@@ -189,8 +189,8 @@ class Rig:
             auto_gate=self.gate if gated else None,
         )
 
-    def gate(self, folder_id: str) -> None:
-        self.gated.append(folder_id)
+    def gate(self, folder_id: str, bot_id: str) -> None:
+        self.gated.append((folder_id, bot_id))
         if self.gate_code is not None:
             raise CodeError(self.gate_code)
 
@@ -423,10 +423,10 @@ async def test_u1_the_push_moves_the_remote_tracking_branch_so_create_sees_it_pu
     assert tracking == rig.head
 
 
-async def test_with_a_fetch_refspec_that_leaves_the_branch_out_create_refuses_not_pushed(
+async def test_with_a_fetch_refspec_that_leaves_the_branch_out_the_draft_opens(
     rig: Rig,
 ) -> None:
-    # Neither the push nor a one-ref fetch writes a tracking ref no refspec maps.
+    # A shallow or single-branch clone: Git's own push writes no tracking ref there.
     _git(
         rig.code.folder,
         "config",
@@ -434,9 +434,10 @@ async def test_with_a_fetch_refspec_that_leaves_the_branch_out_create_refuses_no
         "+refs/heads/main:refs/remotes/origin/main",
     )
     rig.answer(_out([]), _out([]), Done(stdout=f"{PULL}/41\n"))
-    assert await rig.refused() == "not_pushed"
+    assert (await rig.publish()).number == 41
     assert rig.remote_branch().strip() == rig.head
-    assert [argv[:2] for argv in rig.argvs()] == [["pr", "list"], ["pr", "list"]]
+    tracking = _git(rig.code.folder, "rev-parse", f"refs/remotes/origin/{BRANCH}").strip()
+    assert tracking == rig.head
 
 
 async def test_a_retry_pushes_again_and_creates(rig: Rig) -> None:
@@ -845,7 +846,7 @@ async def test_auto_publish(rig: Rig) -> None:
     rig.check()
     _published(rig)
     assert await rig.publish(auto=True) == Published(rig.head, 41, f"{PULL}/41")
-    assert rig.gated == [rig.code.workspace_id]
+    assert rig.gated == [(rig.code.workspace_id, ENGINEER)]
     assert rig.remote_branch().strip() == rig.head
     assert rig.publisher.published_cards() == frozenset({KEY})
     assert await rig.refused(auto=True) == "auto_done"

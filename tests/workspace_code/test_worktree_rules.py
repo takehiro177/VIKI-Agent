@@ -155,11 +155,12 @@ def test_reasons_covers_every_decide_outcome_plus_the_act_only_five() -> None:
         "in_use",
         "git_refused",
         "protected_inside",
+        "adopted",
     }
     assert set(REASONS) == expected
-    assert len(REASONS) == len(expected) == 26
-    assert REASONS[:2] == ("unknown", "pinned")  # the client mirrors this order
-    assert REASONS[14:17] == ("merged", "pr_open", "not_merged")
+    assert len(REASONS) == len(expected) == 27
+    assert REASONS[:3] == ("unknown", "adopted", "pinned")  # the client mirrors this order
+    assert REASONS[15:18] == ("merged", "pr_open", "not_merged")
 
 
 def test_proof_reasons_are_the_first_pass_outcomes_a_proof_can_change() -> None:

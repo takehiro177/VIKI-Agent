@@ -3,8 +3,7 @@
  * handoff window, or the `layout.panes` setting), and where it goes (storage on every change,
  * the setting debounced, for the primary window only).
  *
- * A secondary window (`handoff`) never reads or writes `viki.panes`, and never adopts or saves
- * `layout.panes`: it marks `viki.window` itself and always starts from a single empty pane, so
+ * A secondary window (`handoff`) never adopts or saves `layout.panes`: it marks `viki.window` itself and always starts from a single empty pane, so
  * two windows never race over the same stored layout. The primary window restores from
  * `viki.panes` first; only when that held nothing does it adopt the setting once, so a layout
  * already in play — restored or user-touched — is never silently replaced by it. Every change is
@@ -52,7 +51,7 @@ export interface UsePanesOptions {
   debounceMs?: number;
 }
 
-export interface UsePanesResult {
+interface UsePanesResult {
   layout: PaneLayout;
   update(op: (l: PaneLayout) => PaneLayout): void;
   primary: boolean;
@@ -103,7 +102,7 @@ function mountState(handoff: boolean): Mount {
   const layout = parsed ?? singlePane();
   const hadTab = groups(layout).some((g) => g.tabs.length > 0);
   const primary = readStorage(WINDOW_KEY) !== "secondary";
-  const dirty = primary && readStorage(PANES_PENDING_KEY) === "1";
+  const dirty = primary && parsed !== null && readStorage(PANES_PENDING_KEY) === "1";
   return { layout, restored: hadTab ? 1 : 0, primary, dirty };
 }
 
@@ -186,14 +185,15 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
   }, [layout, enabled, primary]);
 
   // Adopt once: only while nothing has been restored or touched, so a layout already in play
-  // is never replaced. `restored` moving off 0 is what stops a second adoption.
+  // is never replaced. `restored` moving off 0 is what stops a second adoption. An empty layout
+  // still waiting for its save is the user's own: they closed the last tab.
   useEffect(() => {
-    if (!primary || !enabled || restored !== 0 || touchedRef.current) return;
+    if (!primary || !enabled || restored !== 0 || touchedRef.current || initial.dirty) return;
     const adopted = parseLayout(settings?.effective[LAYOUT_SETTING]);
     if (!adopted) return;
     setLayout(adopted);
     setRestored((count) => count + 1);
-  }, [primary, enabled, restored, settings]);
+  }, [primary, enabled, restored, settings, initial.dirty]);
 
   // Save: debounced on `layout` alone, primary-only, scheduled only while `dirtyRef` holds a
   // change the setting hasn't been confirmed to match (never merely because something was once
@@ -212,7 +212,10 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
   // still keep the pending marker until the server confirms the change.
   // While a previous save is outstanding, the setting can still show the old layout. An
   // undo that matches it must be queued behind that save or the earlier change will win.
+  // The same holds after a save that failed: the server may have kept it and only its answer
+  // was lost.
   const savesInFlight = useRef(0);
+  const saveUnconfirmed = useRef(false);
   const hasSave = save !== null;
   useEffect(() => {
     if (!primary || !enabled || !hasSave || !dirtyRef.current) return;
@@ -238,6 +241,7 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
       const settingLayout = parseLayout(settingsRef.current?.effective[LAYOUT_SETTING]);
       if (
         savesInFlight.current === 0 &&
+        !saveUnconfirmed.current &&
         settingLayout &&
         structureOf(target) === structureOf(settingLayout)
       ) {
@@ -256,12 +260,17 @@ export function usePanes(options: UsePanesOptions): UsePanesResult {
         try {
           await runSave(text);
         } catch (error) {
-          if (!(error instanceof ShellApiError) || error.code !== "stale_revision") return;
+          if (!(error instanceof ShellApiError) || error.code !== "stale_revision") {
+            saveUnconfirmed.current = true;
+            return;
+          }
           if (layoutRef.current !== target) return;
           await refreshRef.current();
           if (layoutRef.current !== target || !saveRef.current) return;
+          saveUnconfirmed.current = true;
           await saveRef.current(text);
         }
+        saveUnconfirmed.current = false;
         if (layoutRef.current === target) clearDirty();
       } catch {
         // A failed refresh or retry leaves the pending marker for the next save.

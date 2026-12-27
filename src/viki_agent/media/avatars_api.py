@@ -50,7 +50,8 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "worker_timeout": (503, "Creating the avatar took too long. Try again."),
     "decoder_unavailable": (
         503,
-        "The image-checking feature is unavailable. Quit VIKI and run `uv sync`.",
+        "The image-checking feature is unavailable. Quit VIKI Agent, then run its installer "
+        "again, or `uv sync` in a source checkout.",
     ),
     "unavailable": (503, "Could not save the avatar."),
 }

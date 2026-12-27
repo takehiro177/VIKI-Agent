@@ -42,11 +42,6 @@ const ALLOWED: Allowed[] = [
     prelude: "(max-width: 900px)",
     reason: "preview facts stack",
   },
-  {
-    file: "Capabilities/InventoryCapabilities.css",
-    prelude: "(width < 1000px)",
-    reason: "grid and detail stack",
-  },
   { file: "Decisions/DecisionSection.css", prelude: "(max-width: 420px)", reason: "filters stack" },
   {
     file: "Workbench/CodeEditor.css",

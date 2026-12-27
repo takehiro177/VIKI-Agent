@@ -37,12 +37,14 @@ export function chatStatus(view: SessionView, work: readonly HandedWork[] = []):
   };
 }
 
-/** No older page is left and no history request is pending or failed. `historyCursor` is null for
+/** No older page is left, no history request is pending or failed, and the server left no turn out
+ * of the middle: its snapshot keeps the newest turns of this run, and no page brings the others. `historyCursor` is null for
  * a chat started here and after a page that ended the chain, a failed one included, so the cursor
  * alone cannot tell them apart; undefined means history was never asked for. */
 function holdsWholeHistory(view: SessionView): boolean {
   return (
     view.historyCursor === null &&
+    !view.truncated &&
     !view.historyLoading &&
     view.historyRequestId === null &&
     view.historyError === null
@@ -70,6 +72,6 @@ function sinceOf(view: SessionView, state: ChatStatusState): ChatStatus["since"]
   // A start or crash error says nothing about when it came.
   if (state === "failed" && last.status !== "error") return null;
   if (state !== "failed" && state !== "stopped" && state !== "done") return null;
-  const ended = turnEnd(last);
+  const ended = turnEnd(view.turns);
   return ended === null ? null : { kind: "ended", at: ended };
 }

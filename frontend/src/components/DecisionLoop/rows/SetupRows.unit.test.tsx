@@ -5,6 +5,7 @@ import {
   decisionLoopExamples,
 } from "../../../clients/decisionLoop/fake";
 import type { ModelErrorCode, PageView } from "../../../clients/decisionLoop/types";
+import { t } from "../../../i18n/t";
 import { ModelRow, PrivacyRow, type SetupRowsProps } from "./SetupRows";
 
 afterEach(() => {
@@ -206,6 +207,24 @@ test("ModelRow shows the last error in the Test's own words", () => {
   expect(screen.getByText("Last error: TypeSafe asked VIKI to slow down.")).toBeTruthy();
 });
 
+test("ModelRow words an error without words of its own as the last request, not as a test", () => {
+  render(<ModelRow {...baseProps({ page: pageWith({ model: { last_error: "refused" } }) })} />);
+  expect(screen.getByText("Last error: The last request failed.")).toBeTruthy();
+});
+
+test("the daily cap keeps the focus while it is saved and ignores another change", () => {
+  const patch = vi.fn(() => new Promise<never>(() => {}));
+  render(<ModelRow {...baseProps({ patch })} />);
+  const cap = screen.getByLabelText<HTMLSelectElement>("Daily cap");
+  cap.focus();
+  fireEvent.change(cap, { target: { value: "1" } });
+  expect(cap.disabled).toBe(false);
+  expect(cap.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(cap);
+  fireEvent.change(cap, { target: { value: "2" } });
+  expect(patch).toHaveBeenCalledExactlyOnceWith({ "decision.daily_cap_usd": 1 });
+});
+
 test("ModelRow shows no last-error line when there is none", () => {
   render(<ModelRow {...baseProps({ page: pageWith({ model: { last_error: null } }) })} />);
   expect(screen.queryByText(/^Last error:/)).toBeNull();
@@ -258,10 +277,21 @@ const MODEL_CHIPS: ReadonlyArray<readonly [PageView["model"]["state"], string]> 
 
 for (const [state, chip] of MODEL_CHIPS) {
   test(`ModelRow's chip reads "${chip}" in the ${state} state`, () => {
-    render(<ModelRow {...baseProps({ page: pageWith({ model: { state } }) })} />);
+    const key = state === "no_key" ? "missing" : "saved";
+    render(<ModelRow {...baseProps({ page: pageWith({ model: { key, state } }) })} />);
     expect(screen.getByRole("status").textContent).toBe(chip);
   });
 }
+
+test("ModelRow says a stored key can't be opened, and offers Replace and Remove", () => {
+  const page = pageWith({ model: { key: "saved", state: "no_key" } });
+  render(<ModelRow {...baseProps({ page })} />);
+  expect(screen.getByRole("status").textContent).toBe("Simple rules · saved key can't be opened");
+  expect(screen.getByText(t("decision_page.model.key_unreadable"))).toBeTruthy();
+  expect(screen.queryByText("A key is saved.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Replace" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+});
 
 test("ModelRow's Spending shows the cap, its hint and the request rate", () => {
   render(<ModelRow {...baseProps()} />);
@@ -536,7 +566,7 @@ test.each([
   ["Private/../Other/", "A folder path can't have an empty part or .."],
   ["#my tag", "A tag can't contain spaces."],
   ["# tag", "A tag can't contain spaces."],
-  ["#health ", "A tag can't contain spaces."],
+  ["#a\u00b4", "A tag can't contain spaces."],
   ["not-a-folder", "Enter a folder ending with / or a tag starting with #."],
   ["Private\u007f/", "Remove control characters from this entry."],
   [`#${"\u{1F512}".repeat(128)}`, "That entry is too long."],
@@ -576,6 +606,19 @@ test.each([
   await waitFor(() =>
     expect((screen.getByLabelText("Never send") as HTMLInputElement).value).toBe(""),
   );
+});
+
+test.each([
+  [" Private/", "Private/"],
+  ["\u3000Private/", "Private/"],
+  ["Private/ ", "Private/"],
+  ["#health ", "#health"],
+])("PrivacyRow saves an entry typed as %j without the space around it", (value, saved) => {
+  const patch = vi.fn().mockResolvedValue(undefined);
+  render(<PrivacyRow {...baseProps({ patch })} />);
+  fireEvent.change(screen.getByLabelText("Never send"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(patch).toHaveBeenCalledWith({ "decision.never_send": JSON.stringify([saved]) });
 });
 
 test("PrivacyRow counts the normalized spelling before enforcing the entry limit", () => {
@@ -787,4 +830,77 @@ test("PrivacyRow disables its controls when not writable, with no hint line of i
   const row = screen.getByText("x/").closest("li") as HTMLElement;
   expect((row.querySelector("button") as HTMLButtonElement).disabled).toBe(true);
   expect(screen.queryByText("Settings aren't ready to change right now.")).toBeNull();
+});
+
+test.each([
+  ["titles", "titles only"],
+  ["excerpts", "titles and excerpts"],
+  ["sections", "titles and sections"],
+])(
+  "a damaged never-send list at %s sends nothing, and Clear names what will be sent",
+  (level, words) => {
+    render(
+      <PrivacyRow
+        {...baseProps({
+          values: { "decision.send_level": level, "decision.never_send": "!unreadable" },
+        })}
+      />,
+    );
+    expect(screen.getByText("Nothing is sent")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear the damaged list" }));
+    expect(screen.getByText(/Clear it\?/).textContent).toBe(
+      `VIKI will send ${words} again, with no never-send list. Clear it?`,
+    );
+  },
+);
+
+test("removing a never-send entry keeps what is typed in the box", async () => {
+  const patch = vi.fn().mockResolvedValue(undefined);
+  render(<PrivacyRow {...baseProps({ values: { "decision.never_send": '["x/"]' }, patch })} />);
+  const input = screen.getByLabelText<HTMLInputElement>("Never send");
+  fireEvent.change(input, { target: { value: "#personal" } });
+  fireEvent.click(screen.getByRole("button", { name: "Remove x/" }));
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  expect(patch).toHaveBeenCalledOnce();
+  expect(input.value).toBe("#personal");
+});
+
+test("a confirm line takes focus on Cancel, and Cancel gives it back to the button that asked", () => {
+  const page = decisionLoopExamples().page;
+  render(
+    <ModelRow {...baseProps({ page: { ...page, model: { ...page.model, key: "saved" } } })} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Remove" }));
+});
+
+test("removing the key drops the old test result and focuses the row's heading", async () => {
+  const page = decisionLoopExamples().page;
+  render(
+    <ModelRow {...baseProps({ page: { ...page, model: { ...page.model, key: "saved" } } })} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  await screen.findByText(/^Answered in/);
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByText(/^Answered in/)).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Decision model" }));
+});
+
+test("clearing the damaged list focuses the row's heading and reads the model state again", async () => {
+  const onRefresh = vi.fn();
+  render(
+    <PrivacyRow {...baseProps({ values: { "decision.never_send": "!unreadable" }, onRefresh })} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Clear the damaged list" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "What leaves this computer" }),
+    ),
+  );
+  expect(onRefresh).toHaveBeenCalledOnce();
 });
