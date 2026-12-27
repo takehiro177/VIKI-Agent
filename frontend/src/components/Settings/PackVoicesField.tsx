@@ -3,7 +3,7 @@
  * (`PACK_LANGUAGES`, filtered from `READ_ALOUD_LANGUAGES` for their display order), each a select
  * offering Kokoro's voices (labelled "(not downloaded)" while Kokoro is missing), all nine Qwen3
  * presets, and the system voice. `PackVoiceNotes` (the pack's own health notes) sits above the
- * fieldset, sharing this window's one `usePackStatus` poll. A pick of the default (empty map)
+ * fieldset, sharing the one status `packStatus.ts` reads. A pick of the default (empty map)
  * deletes the language from the map; any other pick stores it; both go through `onChange` as
  * `serializeVoiceMap` does for `voice.read_aloud_voices`. Read-only follows `ReadAloudVoicesField`:
  * selects stay focusable with `aria-disabled` and a change is dropped rather than sent.
@@ -11,8 +11,8 @@
  * Each row's Preview button (when `api` is set and the row's value isn't the system voice) plays
  * `PREVIEW_SAMPLES[lang]` over the shared read-aloud controller, under its own
  * `settings:preview:<lang>` owner, so previewing one language stops another's and stops hands-free
- * or a reply's own Read. `PreviewCell` keeps its own pending/message state per row; the controller
- * alone decides who is actually speaking.
+ * playback. `PreviewCell` keeps its own pending/message state per row; the controller alone decides
+ * who is actually speaking.
  *
  * Language names in the row label and each row's own hint are English, from `Intl.DisplayNames`.
  * The Kokoro-gap hint (c) and the no-fallback half of hint (d) would otherwise repeat under every
@@ -61,7 +61,8 @@ import {
   type VoicePackStatus,
 } from "../../voice/voicePackApi";
 import { Loading } from "../Loading/Loading";
-import { LANGUAGE_LIST, languageName, PackVoiceNotes, usePackStatus } from "./PackVoiceNotes";
+import { LANGUAGE_LIST, languageName, PackVoiceNotes } from "./PackVoiceNotes";
+import { usePackStatus } from "./packStatus";
 import "./PackVoicesField.css";
 
 export interface PackVoicesFieldProps {
@@ -70,13 +71,12 @@ export interface PackVoicesFieldProps {
   labelId: string;
   readOnlyNoticeId: string | null;
   engine: SpeechEngine;
-  onChange: (next: string | null) => void;
+  /** Takes a function from the newest map (queued saves included) to the JSON to save. */
+  onChange: (update: (current: unknown) => string | null) => void;
   controller?: ReadAloud;
   api?: VoiceboxApi;
   services?: VoicePackServices | null;
 }
-
-const ENGLISH_LANGUAGE_NAMES = new Intl.DisplayNames(["en"], { type: "language" });
 
 /** "<name> — <gender>, <accent>" for English Kokoro voices, else "<name> — <gender>" — the row
  * already says the language for every non-English Kokoro voice. */
@@ -89,7 +89,7 @@ function kokoroOptionLabel(voice: PackVoice): string {
 /** "<name> — <gender>, <native language>": a Qwen3 preset is not locked to the row's language, so
  * its own language is named instead, always in English. */
 function qwenOptionLabel(voice: PackVoice): string {
-  return `${voice.name} — ${voice.gender}, ${ENGLISH_LANGUAGE_NAMES.of(voice.lang) ?? voice.lang}`;
+  return `${voice.name} — ${voice.gender}, ${languageName(voice.lang)}`;
 }
 
 interface PreviewCellProps {
@@ -97,11 +97,9 @@ interface PreviewCellProps {
   voice: string;
   api: VoiceboxApi;
   controller: ReadAloud;
-  packStatus: VocePackStatusOrNull;
+  packStatus: VoicePackStatus | null;
   kokoroInstalled: boolean;
 }
-
-type VocePackStatusOrNull = VoicePackStatus | null;
 
 /** One row's Preview/Stop button and its own pending/failure line. Per-row state (`pending`,
  * `cold`, `message`) lives here; whether this row is actually speaking comes from the shared
@@ -130,15 +128,20 @@ function PreviewCell({
     };
   }, [controller, owner]);
 
-  const playing = liveStatus === "speaking" || liveStatus === "paused";
+  const playing = liveStatus === "speaking";
   const busy = pending || playing;
 
   async function preview(): Promise<void> {
     const ticket = controller.begin(owner);
     setMessage(null);
-    if (packStatus === null || !packFilesInstalled(packStatus)) {
+    if (packStatus === null) {
       controller.stopIf(owner);
-      setMessage(voiceboxProblem("voicebox_pack_missing", "", "pack"));
+      setMessage("Couldn't check the natural voices yet. Try again in a moment.");
+      return;
+    }
+    if (!packFilesInstalled(packStatus)) {
+      controller.stopIf(owner);
+      setMessage(voiceboxProblem("voicebox_pack_missing"));
       return;
     }
     if (modelOf(voice) === "kokoro" && !kokoroInstalled) {
@@ -158,9 +161,7 @@ function PreviewCell({
     const code = result.failed;
     controller.stopIf(owner);
     setMessage(
-      code.startsWith("voicebox_")
-        ? voiceboxProblem(code, "", "pack")
-        : "The preview didn't play. Try again.",
+      code.startsWith("voicebox_") ? voiceboxProblem(code) : "The preview didn't play. Try again.",
     );
   }
 
@@ -178,6 +179,7 @@ function PreviewCell({
       <button
         type="button"
         className="btn txt sm"
+        aria-label={`${busy ? "Stop" : "Preview"} ${languageName(lang)}`}
         onClick={() => {
           if (busy) stop();
           else void preview();
@@ -228,7 +230,6 @@ export function PackVoicesField({
   const map = parsePackVoices(value);
   const systemMap = parseVoiceMap(systemVoices);
   const kokoroInstalled = status?.kokoro ?? false;
-  const nameOf = (lang: string): string => ENGLISH_LANGUAGE_NAMES.of(lang) ?? lang;
   const windows = platformKind() === "windows";
   const languages = READ_ALOUD_LANGUAGES.filter((lang) =>
     (PACK_LANGUAGES as readonly string[]).includes(lang),
@@ -249,10 +250,14 @@ export function PackVoicesField({
 
   function pick(lang: string, voiceId: string): void {
     if (readOnly) return;
-    const next = { ...map };
-    if (voiceId === effectiveVoice({}, lang, kokoroInstalled)) delete next[lang];
-    else next[lang] = voiceId;
-    onChange(serializeVoiceMap(next));
+    onChange((current) => {
+      const next = { ...parsePackVoices(current) };
+      // Which voice is the default depends on the status: until it arrives, the pick is stored.
+      if (status !== null && voiceId === effectiveVoice({}, lang, kokoroInstalled))
+        delete next[lang];
+      else next[lang] = voiceId;
+      return serializeVoiceMap(next);
+    });
   }
 
   function addWindowsVoice(): void {
@@ -280,14 +285,19 @@ export function PackVoicesField({
           if (effectiveId === null) {
             hintD =
               systemVoice !== null ? (
-                <p>{`${systemVoice.name} reads ${nameOf(lang)}.`}</p>
+                <p>{`${systemVoice.name} reads ${languageName(lang)}.`}</p>
               ) : (
                 <p>
-                  {`No system voice for ${nameOf(lang)} is installed, so its replies aren't read aloud.`}
+                  {`No system voice for ${languageName(lang)} is installed, so its replies aren't read aloud.`}
                   {windows && services && (
                     <>
                       {" "}
-                      <button type="button" className="btn txt sm" onClick={addWindowsVoice}>
+                      <button
+                        type="button"
+                        className="btn txt sm"
+                        aria-label={`Add a Windows voice for ${languageName(lang)}…`}
+                        onClick={addWindowsVoice}
+                      >
                         Add a Windows voice…
                       </button>
                     </>
@@ -298,7 +308,7 @@ export function PackVoicesField({
 
           return (
             <Fragment key={lang}>
-              <label htmlFor={id}>{nameOf(lang)}</label>
+              <label htmlFor={id}>{languageName(lang)}</label>
               <select
                 id={id}
                 className="settings-select"

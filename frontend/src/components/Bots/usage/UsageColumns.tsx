@@ -24,7 +24,8 @@ export interface UsageColumnsProps {
 
 export interface DailyTableProps {
   dates: readonly string[];
-  series: readonly { label: string; values: readonly number[] }[];
+  /** `key` tells two Bots with one name apart. */
+  series: readonly { key: string; label: string; values: readonly number[] }[];
 }
 
 const MOVES: Readonly<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1 };
@@ -239,7 +240,7 @@ export function DailyTable({ dates, series }: DailyTableProps) {
           <tr>
             <th scope="col">{t("botUsage.field.date")}</th>
             {series.map((one) => (
-              <th scope="col" key={one.label}>
+              <th scope="col" className="bot-usage-columns-num" key={one.key}>
                 {one.label}
               </th>
             ))}
@@ -250,7 +251,7 @@ export function DailyTable({ dates, series }: DailyTableProps) {
             <tr key={dates[index]}>
               <th scope="row">{dayLabel(dates[index] ?? "")}</th>
               {series.map((one) => (
-                <td className="bot-usage-columns-num" key={one.label}>
+                <td className="bot-usage-columns-num" key={one.key}>
                   {formatCount(one.values[index] ?? 0)}
                 </td>
               ))}

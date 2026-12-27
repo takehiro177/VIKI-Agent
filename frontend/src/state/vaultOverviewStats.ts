@@ -7,9 +7,7 @@
  * "Day" is a plain integer throughout: whole days since the Unix epoch, in UTC. A vault date
  * string and a real clock reading land in that same space via `dayNumber` and `todayNumber`
  * respectively, so the two compare with `===`/`-` and never fight a timezone. `recentGroups` and
- * `growthOf` take that integer as `today`. `ageText` instead takes the real `Date` it was given,
- * because its own inputs (`captured`, `modified`) can carry a time of day that a calendar-day
- * integer would throw away.
+ * `growthOf` take that integer as `today`.
  */
 
 export interface StatsNote {
@@ -69,6 +67,14 @@ export function todayNumber(date: Date): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 }
 
+/** The local calendar day of a file time in seconds, as "YYYY-MM-DD"; null for no usable time. */
+export function fileDay(modified: number | undefined): string | null {
+  if (modified === undefined || !(modified > 0)) return null;
+  const date = new Date(modified * 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Date(todayNumber(date) * DAY_MS).toISOString().slice(0, 10);
+}
+
 export function sectionOf(ref: string): "Knowledge" | "Source" | "Map" | null {
   if (ref.startsWith("30-knowledge/")) return "Knowledge";
   if (ref.startsWith("40-sources/")) return "Source";
@@ -76,17 +82,24 @@ export function sectionOf(ref: string): "Knowledge" | "Source" | "Map" | null {
   return null;
 }
 
-/** A title for a row whose frontmatter has none. `SKILL`/`README`/`index` (any case) name their
- * parent directory, not themselves, so the fallback borrows it — `research / SKILL.md`, rather than
- * the same bare "SKILL" for every skill in the vault. At the vault root there is no parent to
- * borrow, so the filename stands alone. */
-export function fallbackTitle(ref: string): string {
+/** True for a title that names a file's role and not the note: `SKILL`, `README` or `index`. */
+export function genericTitle(title: string): boolean {
+  return /^(?:skill|readme|index)(?:\.(?:md|markdown))?$/i.test(title);
+}
+
+/** The filename with its parent directory, `research / SKILL.md`; alone at the vault root. */
+export function parentTitle(ref: string): string {
   const parts = ref.split("/");
-  const filename = parts[parts.length - 1] ?? "";
-  const stem = filename.replace(/\.(md|markdown)$/i, "");
-  if (!/^(skill|readme|index)$/i.test(stem)) return stem;
-  const parent = parts[parts.length - 2];
+  const filename = parts.at(-1) ?? "";
+  const parent = parts.at(-2);
   return parent ? `${parent} / ${filename}` : filename;
+}
+
+/** A title for a row whose frontmatter has none: the file's name, or `parentTitle` for a generic
+ * one, rather than the same bare "SKILL" for every skill in the vault. */
+export function fallbackTitle(ref: string): string {
+  const filename = ref.slice(ref.lastIndexOf("/") + 1);
+  return genericTitle(filename) ? parentTitle(ref) : filename.replace(/\.(md|markdown)$/i, "");
 }
 
 /** Group eligible listing refs by their exact first folder component. */
@@ -120,12 +133,19 @@ export function otherFolders(
   return [...groups.values()].sort((a, b) => compareText(a.folder, b.folder));
 }
 
+/** Newest day first; a day after today is a slip or a plan, not news, so it goes last. */
+function compareDays(a: number, b: number, today: number): number {
+  return Number(a > today) - Number(b > today) || b - a;
+}
+
 /** The newest overview row with a usable authored summary, tied by exact ref. */
-export function leadOf(rows: readonly StatsNote[]): StatsNote | null {
+export function leadOf(rows: readonly StatsNote[], today: number): StatsNote | null {
   return (
     rows
       .filter((row) => row.summary !== null && row.summary.trim() !== "" && noteDay(row) !== null)
-      .sort((a, b) => (noteDay(b) ?? 0) - (noteDay(a) ?? 0) || compareText(a.ref, b.ref))[0] ?? null
+      .sort(
+        (a, b) => compareDays(noteDay(a) ?? 0, noteDay(b) ?? 0, today) || compareText(a.ref, b.ref),
+      )[0] ?? null
   );
 }
 
@@ -155,15 +175,10 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export type RecentVerb = "added" | "updated";
-export interface RecentItem {
-  row: StatsNote;
-  verb: RecentVerb;
-}
 export interface RecentGroup {
   day: number;
   label: string;
-  items: RecentItem[];
+  items: StatsNote[];
 }
 
 /** A row's day for recency purposes: the later of `created`/`modified`, or null when neither is
@@ -178,19 +193,22 @@ function noteDay(row: StatsNote): number | null {
 function dayLabel(day: number, today: number): string {
   if (day === today) return "Today";
   if (day === today - 1) return "Yesterday";
-  return new Date(day * DAY_MS).toLocaleDateString(undefined, {
+  const date = new Date(day * DAY_MS);
+  return date.toLocaleDateString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
+    ...(date.getUTCFullYear() !== new Date(today * DAY_MS).getUTCFullYear()
+      ? { year: "numeric" as const }
+      : {}),
     timeZone: "UTC",
   });
 }
 
 /**
- * Dated rows, newest day first and by title within a day, folded after the first `limit` into
- * same-day groups. A row's day is the later of its two dates, so a row edited long after it was
- * created surfaces on the edit's day, not its birthday — and is labelled "updated" there rather
- * than "added", which is reserved for a row whose `created` date agrees with the group's day.
+ * Dated rows, newest day first (`compareDays`) and by title within a day, folded after the first
+ * `limit` into same-day groups. A row's day is the later of its two dates, so a row edited long
+ * after it was created surfaces on the edit's day, not its birthday.
  */
 export function recentGroups(
   rows: readonly StatsNote[],
@@ -200,16 +218,17 @@ export function recentGroups(
   const dated = rows
     .map((row) => ({ row, day: noteDay(row) }))
     .filter((entry): entry is { row: StatsNote; day: number } => entry.day !== null)
-    .sort((a, b) => b.day - a.day || compareText(displayTitle(a.row), displayTitle(b.row)))
+    .sort(
+      (a, b) =>
+        compareDays(a.day, b.day, today) || compareText(displayTitle(a.row), displayTitle(b.row)),
+    )
     .slice(0, limit);
 
   const groups: RecentGroup[] = [];
   for (const { row, day } of dated) {
-    const verb: RecentVerb =
-      row.created !== null && dayNumber(row.created) === day ? "added" : "updated";
     const current = groups[groups.length - 1];
-    if (current && current.day === day) current.items.push({ row, verb });
-    else groups.push({ day, label: dayLabel(day, today), items: [{ row, verb }] });
+    if (current && current.day === day) current.items.push(row);
+    else groups.push({ day, label: dayLabel(day, today), items: [row] });
   }
   return groups;
 }
@@ -263,20 +282,25 @@ function isUnreadable(row: StatsNote): boolean {
   return (row.state === "unsupported" || row.state === "truncated") && row.status === null;
 }
 
+/** Whether the note has that status, in any case, as its own chip reads it. */
+function hasStatus(row: StatsNote, status: string): boolean {
+  return row.status?.toLowerCase() === status;
+}
+
 function statusBucket(row: StatsNote): keyof StatusBuckets {
   if (isUnreadable(row)) return "unreadable";
-  if (row.status === "evergreen") return "evergreen";
-  if (row.status === "draft") return "draft";
+  if (hasStatus(row, "evergreen")) return "evergreen";
+  if (hasStatus(row, "draft")) return "draft";
   if (row.status === null) return "none";
   return "other";
 }
 
 function confidenceBucket(row: StatsNote): keyof ConfidenceBuckets {
-  if (row.confidence === "high") return "high";
-  if (row.confidence === "medium") return "medium";
-  if (row.confidence === "low") return "low";
   if (row.confidence === null) return "none";
-  return "other";
+  const confidence = row.confidence.toLowerCase();
+  return confidence === "high" || confidence === "medium" || confidence === "low"
+    ? confidence
+    : "other";
 }
 
 /** The Monday that starts `day`'s week (epoch day 0 was a Thursday, so Monday is the day whose
@@ -316,8 +340,8 @@ export function growthOf(rows: readonly StatsNote[], today: number): Growth {
     confidence[confidenceBucket(row)] += 1;
   }
 
-  const processed = sourceRows.filter((row) => row.status === "processed").length;
-  const unread = sourceRows.filter((row) => row.status === "unread").length;
+  const processed = sourceRows.filter((row) => hasStatus(row, "processed")).length;
+  const unread = sourceRows.filter((row) => hasStatus(row, "unread")).length;
   const weeks = weeksOf(rows, today);
 
   return {
@@ -361,16 +385,22 @@ export function mapsOf(rows: readonly StatsNote[]): StatsNote[] {
 }
 
 /**
- * "today"/"yesterday"/"N days ago" (under two weeks)/"N weeks ago", for an inbox capture's age.
- * Prefers `captured`; falls back to `modified` when `captured` is absent or unparseable; "" when
- * neither parses. `today` before the item's own date — clock skew, or a future-dated capture —
+ * "today"/"yesterday"/"N days ago" (under two weeks)/"N weeks ago", for an inbox capture's age in
+ * local calendar days, so last night's capture reads "yesterday" in the morning. Prefers
+ * `captured`; falls back to `modified` when `captured` is absent or unparseable; "" when neither
+ * parses. `today` before the item's own date — clock skew, or a future-dated capture —
  * reads as "today" rather than a negative count.
  */
 export function ageText(captured: string | null, modified: string | null, today: Date): string {
   const parsed = captured !== null ? Date.parse(captured) : NaN;
   const ts = Number.isNaN(parsed) ? (modified !== null ? Date.parse(modified) : NaN) : parsed;
   if (Number.isNaN(ts)) return "";
-  const wholeDays = Math.max(0, Math.floor((today.getTime() - ts) / DAY_MS));
+  // A `captured` with no time names its day itself; as an instant it is midnight in UTC.
+  const day =
+    captured !== null && /^\d{4}-\d{2}-\d{2}$/.test(captured) && !Number.isNaN(parsed)
+      ? dayNumber(captured)
+      : todayNumber(new Date(ts));
+  const wholeDays = Math.max(0, todayNumber(today) - day);
   if (wholeDays === 0) return "today";
   if (wholeDays === 1) return "yesterday";
   if (wholeDays < 14) return `${wholeDays} days ago`;

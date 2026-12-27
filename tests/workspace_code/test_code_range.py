@@ -669,6 +669,31 @@ def test_every_kind_from_a_real_commit_pair(tmp_path: Path) -> None:
 
 
 @needs_git
+@pytest.mark.parametrize("to_file", [True, False])
+def test_a_large_folder_swapped_with_a_file_of_its_name_still_reads(
+    tmp_path: Path, to_file: bool
+) -> None:
+    folder, single = _repo(tmp_path / "r"), "lib"
+    (folder / single).mkdir()
+    for index in range(MAX_RANGE_PATHS + 1):
+        (folder / single / f"{index:04}.txt").write_text("a\n", encoding="utf-8")
+    base = _commit_all(folder, "a folder")
+    for path in (folder / single).iterdir():
+        path.unlink()
+    (folder / single).rmdir()
+    (folder / single).write_text("a\n", encoding="utf-8")
+    head = _commit_all(folder, "a file")
+    ends = (base, head) if to_file else (head, base)
+
+    found, more = range_paths(_code_git(tmp_path), folder, *ends)
+
+    assert more is True and len(found) == MAX_RANGE_PATHS
+    assert {entry.path: entry.change for entry in found}["lib"] == (
+        "added" if to_file else "deleted"
+    )
+
+
+@needs_git
 def test_a_link_in_the_range_is_not_reviewable_text(tmp_path: Path) -> None:
     root = _repo(tmp_path / "r")
     (root / "a.txt").write_text("a\n", encoding="utf-8")
@@ -992,6 +1017,18 @@ def test_integration_commits_carry_their_commit_date(tmp_path: Path) -> None:
     expected = _git(root, "log", "-1", "--format=%cI", tip).strip()
     assert [c.committed_at for c in result.commits] == [expected]
     assert expected.startswith("20")
+
+
+@needs_git
+def test_a_subject_is_read_as_utf8_whatever_encoding_git_is_set_to_print(tmp_path: Path) -> None:
+    git, root, c0 = _folder_with_history(tmp_path)
+    _git(root, "switch", "-q", "-c", "side", c0)
+    (root / "s.txt").write_text("s\n", encoding="utf-8")
+    tip = _commit_all(root, "ログインを直す")
+    _git(root, "switch", "-q", "main")
+    _git(root, "config", "i18n.logOutputEncoding", "cp932")
+
+    assert [c.subject for c in integration(git, root, tip).commits] == ["ログインを直す"]
 
 
 @needs_git

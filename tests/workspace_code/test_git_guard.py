@@ -98,7 +98,7 @@ def test_changed_settings_survive_real_callers(tmp_path: Path, action: str) -> N
             case "answer":
                 git.answer(root, "rev-parse", "HEAD")
             case "diff":
-                code_diff.diff(git, git._files, workspace_id, "a.txt")
+                code_diff.diff(git, workspace_id, "a.txt")
             case "probe":
                 worktree_probe.inspect(git, root)
             case "remote":
@@ -1113,13 +1113,13 @@ def test_only_bot_copies_turn_hooks_off(
         assert asked == []
         assert in_copy == (*HARDENING, "update-ref", "refs/heads/probe", "HEAD")
     # No private hooks folder: a Bot copy's command refuses; elsewhere nothing changes.
-    from viki_agent.code import code_checkout
+    from viki_agent.code import code_git
 
     def unavailable(*_args: Any, **_kwargs: Any) -> Any:
         raise OSError("no temporary folder")
 
     # Only the hooks folder's module: the guard's own private folders still work.
-    monkeypatch.setattr(code_checkout, "tempfile", SimpleNamespace(TemporaryDirectory=unavailable))
+    monkeypatch.setattr(code_git, "tempfile", SimpleNamespace(TemporaryDirectory=unavailable))
     calls.clear()
     if bot:
         with pytest.raises(CodeError, match="^git_unavailable$"):

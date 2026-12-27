@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ from tests.workspace_code.test_code_git import (
     _setup,
     needs_git,
 )
-from viki_agent import winproc
+from viki_agent import osfs, winproc
 from viki_agent.code import code_diff
 from viki_agent.code.code_diff import MAX_DIFF_SOURCE_BYTES, FileDiff, diff
 from viki_agent.code.code_git import HARDENING, CodeGit
@@ -34,7 +35,7 @@ def _no_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _diff(git: CodeGit, workspace_id: str, ref: str) -> FileDiff:
-    return diff(git, git._files, workspace_id, ref)
+    return diff(git, workspace_id, ref)
 
 
 def _count_git(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
@@ -130,6 +131,29 @@ def test_a_historical_diff_keeps_its_carriage_returns(tmp_path: Path) -> None:
     _commit(root, "second")
     shown = code_diff.diff_at(git, root, "a.txt", between=(base, git.head(root)))
     assert shown.text is not None and "-one\r\n+one\n" in shown.text, repr(shown.text)
+
+
+@needs_git
+def test_a_file_that_is_not_utf8_has_no_diff_to_show(tmp_path: Path) -> None:
+    root, git, workspace_id = _committed(tmp_path, "a.txt", "予定\n".encode("cp932"))
+    base = git.head(root)
+    (root / "a.txt").write_bytes("予定表\n".encode("cp932"))
+    refused = FileDiff("a.txt", None, "unsupported_encoding")
+    assert _diff(git, workspace_id, "a.txt") == refused
+    _commit(root, "second")
+    assert code_diff.diff_at(git, root, "a.txt", between=(base, git.head(root))) == refused
+
+
+@needs_git
+def test_a_hunk_line_cut_inside_a_letter_still_shows_the_diff(tmp_path: Path) -> None:
+    for pad in range(3):  # one of three shifts must cut a three-byte letter
+        heading = "a" * (pad + 1) + "あ" * 60
+        before = "\n".join([heading, *(f" {n}" for n in range(9)), ""])
+        root, git, workspace_id = _committed(tmp_path / str(pad), "a.txt", before.encode())
+        (root / "a.txt").write_bytes(before.replace(" 8", " eight").encode())
+        shown = _diff(git, workspace_id, "a.txt").text
+        assert shown is not None and "+ eight\n" in shown and "あ\n" in shown
+        shown.encode()
 
 
 @needs_git
@@ -274,6 +298,18 @@ def test_too_large_never_runs_git_diff(
 
 
 @needs_git
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows MAX_PATH")
+def test_a_file_past_max_path_is_held_to_the_same_size_limit(tmp_path: Path) -> None:
+    root, git, workspace_id = _committed(tmp_path, "a.txt", b"a\n")
+    ref = f"{'d' * 120}/{'e' * 120}/a.txt"
+    target = Path(osfs.long_path(root / ref))
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"x" * (MAX_DIFF_SOURCE_BYTES + 1))
+
+    assert _diff(git, workspace_id, ref) == FileDiff(ref, None, "too_large")
+
+
+@needs_git
 def test_a_file_of_exactly_the_limit_on_both_sides_still_diffs(tmp_path: Path) -> None:
     root, git, workspace_id = _committed(
         tmp_path, "a.txt", b"a" * (MAX_DIFF_SOURCE_BYTES - 1) + b"\n"
@@ -350,7 +386,7 @@ def test_a_git_failure_is_git_unavailable_and_logs_no_path(
         raise AssertionError("git --version finished inside 0.1 ms")
 
     monkeypatch.setattr(winproc, "git", fake)
-    with caplog.at_level(logging.WARNING, logger="viki_agent.code.code_diff"):
+    with caplog.at_level(logging.WARNING, logger="viki_agent.code.code_git"):
         assert _refusal(lambda: _diff(git, workspace_id, "a.txt")) == "git_unavailable"
     (record,) = caplog.records
     expected = "RuntimeError" if kind == "runtime" else "TimeoutExpired"

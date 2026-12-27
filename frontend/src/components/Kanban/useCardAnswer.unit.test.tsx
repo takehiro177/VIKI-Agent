@@ -1,7 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotRow } from "../../clients/messaging/botsApi";
+import { hasAnyUnsavedWork } from "../../state/unsavedWork";
 import type { VaultApi, VaultSaveOutcome } from "../../state/vaultApi";
+import { resetCardDrafts, setCardDraft, useCardDraft } from "./cardDrafts";
 import type { CardAnswer, CardRead } from "./kanbanBody";
 import type { KanbanCard, WakeTarget } from "./kanbanCards";
 import { type KanbanWrite, UNDO_MS, useCardAnswer, type WakeResult } from "./useCardAnswer";
@@ -70,9 +72,13 @@ function outcome(status: VaultSaveOutcome["status"]): VaultSaveOutcome {
   return { operation_id: "op-1", status, cleanup_pending: false };
 }
 
-function writeOf(saveNote: VaultApi["saveNote"]): KanbanWrite {
+/** `note` answers the card as it was before the answer unless a test says otherwise. */
+function writeOf(
+  saveNote: VaultApi["saveNote"],
+  note: VaultApi["note"] = async () => ({ note: { source: sourceText(), sha256: SHA_READ } }),
+): KanbanWrite {
   return {
-    api: { saveNote },
+    api: { saveNote, note },
     workspaceId: WORKSPACE,
     policyRevision: POLICY,
     rootPhysicalId: ROOT,
@@ -101,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  resetCardDrafts();
 });
 
 it("answer's save uses the read's own sha256 as the expected one", async () => {
@@ -135,6 +142,57 @@ it("a conflicted save settles changed, with the card's own title, and never open
   await act(async () => {
     await vi.advanceTimersByTimeAsync(UNDO_MS);
   });
+  expect(wake).not.toHaveBeenCalled();
+});
+
+it("a save that throws but reached the card goes on as saved: Undo, then one wake", async () => {
+  let written = "";
+  const saveNote = vi.fn<VaultApi["saveNote"]>(async (_id, _policy, _root, _ref, content) => {
+    written = content;
+    throw new Error("intake_timeout");
+  });
+  const note = vi.fn<VaultApi["note"]>(async () => ({
+    note: { source: written, sha256: "c".repeat(64) },
+  }));
+  const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>().mockResolvedValue("sent");
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote, note), wake, onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  await act(async () => {
+    await result.current.answer(
+      card(REF),
+      cardRead(SHA_READ),
+      { bot: BOT, name: "Chief" },
+      decide(),
+    );
+  });
+  expect(note).toHaveBeenCalledExactlyOnceWith(WORKSPACE, REF);
+  expect(result.current.notice).toEqual({ kind: "saved", title: CARD_TITLE, undo: true });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(wake).toHaveBeenCalledExactlyOnceWith(BOT, REF);
+});
+
+it("a save that throws on a card that can't be read says it may have been saved, and reads again", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockRejectedValue(new Error("unavailable"));
+  const note = vi.fn<VaultApi["note"]>().mockRejectedValue(new Error("unavailable"));
+  const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>();
+  const onSettled = vi.fn();
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote, note), wake, onSettled, nowMs: NOW_MS }),
+  );
+  await act(async () => {
+    await result.current.answer(
+      card(REF),
+      cardRead(SHA_READ),
+      { bot: BOT, name: "Chief" },
+      decide(),
+    );
+  });
+  expect(result.current.notice).toEqual({ kind: "save_unknown", title: CARD_TITLE });
+  expect(result.current.saving).toBe(false);
+  expect(onSettled).toHaveBeenCalledTimes(1);
   expect(wake).not.toHaveBeenCalled();
 });
 
@@ -434,7 +492,7 @@ it("undo within the window writes the previous text back with the written sha, k
 });
 
 it.each(["saved", "conflict"] as const)(
-  "a late Undo (%s) leaves the next card's lock and notice in place",
+  "no other card is answered until a slow Undo (%s) is over",
   async (status) => {
     const held = deferred<VaultSaveOutcome>();
     const saveNote = vi
@@ -452,15 +510,17 @@ it.each(["saved", "conflict"] as const)(
     });
     const second = card("kanban/b.md", ["chief"], "Second");
     await act(() => result.current.answer(second, cardRead(SHA_READ), null, decide()));
-    expect(result.current.lockedRef).toBe(second.ref);
+    expect(saveNote).toHaveBeenCalledTimes(2); // the first answer and its Undo
+    expect(result.current.lockedRef).toBe(REF);
     await act(async () => {
       held.resolve(outcome(status));
       await undo;
     });
+    expect(result.current.lockedRef).toBeNull();
+    await act(() => result.current.answer(second, cardRead(SHA_READ), null, decide()));
+    expect(saveNote.mock.lastCall?.[3]).toBe(second.ref);
     expect(result.current.lockedRef).toBe(second.ref);
     expect(result.current.notice).toEqual({ kind: "saved", title: second.title, undo: true });
-    await act(() => result.current.undo());
-    expect(saveNote.mock.lastCall?.[3]).toBe(second.ref);
   },
 );
 
@@ -481,7 +541,38 @@ it("settles undo_refused, with the card's own title, when the write-back does no
   await act(async () => {
     await result.current.undo();
   });
-  expect(result.current.notice).toEqual({ kind: "undo_refused", title: CARD_TITLE });
+  expect(result.current.notice).toEqual({
+    kind: "undo_refused",
+    title: CARD_TITLE,
+    ended: { kind: "no_owner", title: CARD_TITLE },
+  });
+});
+
+it.each([
+  ["holds the earlier text", "undone"],
+  ["cannot be read", "save_unknown"],
+] as const)("an Undo whose reply is lost wakes no Bot when the card %s", async (_card, kind) => {
+  const saveNote = vi
+    .fn<VaultApi["saveNote"]>()
+    .mockResolvedValueOnce(outcome("saved"))
+    .mockRejectedValueOnce(new Error("lost"));
+  const note: VaultApi["note"] = async () => {
+    if (kind === "save_unknown") throw new Error("unreadable");
+    return { note: { source: sourceText(), sha256: SHA_READ } };
+  };
+  const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>().mockResolvedValue("sent");
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote, note), wake, onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  await act(() =>
+    result.current.answer(card(REF), cardRead(SHA_READ), { bot: BOT, name: "Chief" }, decide()),
+  );
+  await act(() => result.current.undo());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(result.current.notice).toEqual({ kind, title: CARD_TITLE });
+  expect(wake).not.toHaveBeenCalled();
 });
 
 it("wakes the target Bot exactly once once the undo window elapses, and keeps the card's title", async () => {
@@ -612,6 +703,7 @@ it.each([
   ["sent", "woke"],
   ["busy", "busy"],
   ["failed", "wake_failed"],
+  ["unknown", "wake_unknown"],
 ] satisfies [WakeResult, string][])(
   "a wake() that resolves %s settles %s, with the card's own title (never a message)",
   async (resolved, kind) => {
@@ -705,6 +797,38 @@ it("answering a second card finishes the first's open window immediately, and th
   expect(wake).toHaveBeenCalledWith(BOT, "kanban/a.md");
   expect(result.current.lockedRef).toBe("kanban/b.md");
   expect(result.current.notice).toEqual({ kind: "saved", title: "Card B", undo: true });
+});
+
+it("answers given one after the other keep saying which Bots were not reached", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const wake = vi
+    .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+    .mockResolvedValueOnce("failed")
+    .mockResolvedValue("sent");
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote), wake, onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  const answerNext = (title: string): Promise<void> =>
+    act(async () => {
+      await result.current.answer(
+        card(`kanban/${title}.md`, ["chief"], title),
+        cardRead(SHA_READ),
+        { bot: BOT, name: "Chief" },
+        decide(),
+      );
+    });
+  const missed = [{ kind: "wake_failed", title: "A", bot: BOT }];
+  await answerNext("A");
+  await answerNext("B"); // A's window ends here, and its wake fails
+  expect(result.current.notice).toEqual({ kind: "saved", title: "B", undo: true, missed });
+  await answerNext("C"); // B's Bot was reached; A's was still not
+  expect(result.current.notice).toEqual({ kind: "saved", title: "C", undo: true, missed });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(result.current.notice).toEqual({ kind: "woke", title: "C", bot: BOT, missed });
+  await answerNext("D"); // no window was open: the last notice was readable until now
+  expect(result.current.notice).toEqual({ kind: "saved", title: "D", undo: true });
 });
 
 it("unmounting mid-window finishes it at once, waking the target", async () => {
@@ -901,4 +1025,106 @@ it("a failed or throwing release blocks nothing and shows nothing more", async (
     expect(result.current.saving).toBe(false);
   }
   expect(onSettled).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["throws", () => Promise.reject(new Error("unavailable")), "sent", "woke"],
+  ["conflicts", () => Promise.resolve(outcome("conflict")), "failed", "wake_failed"],
+] as const)(
+  "an Undo whose write-back %s keeps the answer, wakes once and says what came of it",
+  async (_name, writeBack, woken, kind) => {
+    const saveNote = vi
+      .fn<VaultApi["saveNote"]>()
+      .mockResolvedValueOnce(outcome("saved"))
+      .mockImplementationOnce(writeBack);
+    const answered: VaultApi["note"] = async () => ({
+      note: { source: saveNote.mock.calls[0]?.[4] ?? "", sha256: SHA_READ },
+    });
+    const wake = vi
+      .fn<(bot: BotRow, ref: string) => Promise<WakeResult>>()
+      .mockResolvedValue(woken);
+    const { result, unmount } = renderHook(() =>
+      useCardAnswer({
+        write: writeOf(saveNote, answered),
+        wake,
+        onSettled: vi.fn(),
+        nowMs: NOW_MS,
+      }),
+    );
+    await act(async () => {
+      await result.current.answer(
+        card(REF),
+        cardRead(SHA_READ),
+        { bot: BOT, name: "Chief" },
+        decide(),
+      );
+    });
+    await act(async () => {
+      await result.current.undo();
+    });
+    expect(result.current.notice).toEqual({
+      kind: "undo_refused",
+      title: CARD_TITLE,
+      ended: { kind, title: CARD_TITLE, bot: BOT },
+    });
+    expect(result.current.saving).toBe(false);
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+    });
+    expect(wake).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("closing the window asks while an open Undo window still has a Bot to wake", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const wake = vi.fn<(bot: BotRow, ref: string) => Promise<WakeResult>>().mockResolvedValue("sent");
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote), wake, onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  await act(async () => {
+    await result.current.answer(
+      card(REF),
+      cardRead(SHA_READ),
+      { bot: BOT, name: "Chief" },
+      decide(),
+    );
+  });
+  expect(hasAnyUnsavedWork()).toBe(true);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+  });
+  expect(hasAnyUnsavedWork()).toBe(false);
+});
+
+it("Undo gives the typed answer back to its box", async () => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome("saved"));
+  const { result } = renderHook(() => ({
+    ...useCardAnswer({ write: writeOf(saveNote), onSettled: vi.fn(), nowMs: NOW_MS }),
+    draft: useCardDraft(WORKSPACE, REF, "Which one?"),
+  }));
+  act(() => setCardDraft(WORKSPACE, REF, "Which one?", "reply", "a long answer"));
+  await act(async () => {
+    await result.current.answer(card(REF), cardRead(SHA_READ), null, decide());
+  });
+  expect(result.current.draft.reply).toBeUndefined();
+  await act(async () => {
+    await result.current.undo();
+  });
+  expect(result.current.draft.reply).toBe("a long answer");
+});
+
+it.each([
+  ["saved", false],
+  ["conflict", true],
+] as const)("a %s answer, typed draft kept: %s", async (status, kept) => {
+  const saveNote = vi.fn<VaultApi["saveNote"]>().mockResolvedValue(outcome(status));
+  const { result } = renderHook(() =>
+    useCardAnswer({ write: writeOf(saveNote), onSettled: vi.fn(), nowMs: NOW_MS }),
+  );
+  act(() => setCardDraft(WORKSPACE, REF, "Which one?", "reply", "a long answer"));
+  await act(async () => {
+    await result.current.answer(card(REF), cardRead(SHA_READ), null, decide());
+  });
+  expect(hasAnyUnsavedWork()).toBe(kept);
 });

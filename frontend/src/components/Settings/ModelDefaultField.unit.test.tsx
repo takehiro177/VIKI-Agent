@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { keepListings } from "../../clients/app/connectionListing";
 import {
@@ -51,4 +51,52 @@ test("an unwrapped api starts empty and fills after its read", async () => {
   expect(
     await screen.findByRole("option", { name: "Work endpoint · vendor/model-x" }),
   ).toBeTruthy();
+});
+
+test("Enter saves the typed model, but not while an IME composes", () => {
+  const onChange = vi.fn();
+  render(<ModelDefaultField value={null} labelId="label" disabled={false} onChange={onChange} />);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "claude-test-model" } });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onChange).toHaveBeenCalledWith("claude-test-model");
+});
+
+test("an emptied model box shows the inherited model and saves once, trimmed", () => {
+  const onChange = vi.fn();
+  render(<ModelDefaultField value="opus" labelId="label" disabled={false} onChange={onChange} />);
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "  " } });
+  fireEvent.blur(input);
+  expect(input.value).toBe("opus");
+  fireEvent.blur(input);
+  expect(onChange.mock.calls).toEqual([[null]]);
+
+  fireEvent.change(input, { target: { value: " sonnet " } });
+  fireEvent.blur(input);
+  expect(input.value).toBe("sonnet");
+  expect(onChange).toHaveBeenLastCalledWith("sonnet");
+});
+
+test("a model emptied again while its save runs is sent as the last word", () => {
+  const onChange = vi.fn();
+  const field = (saving: boolean) => (
+    <ModelDefaultField
+      value={null}
+      labelId="label"
+      disabled={false}
+      saving={saving}
+      onChange={onChange}
+    />
+  );
+  const view = render(field(false));
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "claude-test-model" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  view.rerender(field(true));
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onChange.mock.calls).toEqual([["claude-test-model"], [null]]);
 });

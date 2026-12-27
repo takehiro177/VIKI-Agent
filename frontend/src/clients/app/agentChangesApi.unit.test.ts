@@ -193,7 +193,38 @@ test("16 whole prompts at their worst-case escaped size fit under the 4 MiB boun
   );
 });
 
-test("the request aborts at the 15 s timeout, not before", async () => {
+test("a change under way or failed parses with its state; an unknown state drops it", async () => {
+  const applying = { ...SETTING, state: "applying" };
+  const failed = { ...ROUTINE, state: "failed", error: "The routine changed." };
+  const bare = { ...ROUTINE, change_id: "c9", state: "failed" };
+  const odd = { ...SETTING, change_id: "c8", state: "paused" };
+  const result = await createAgentChangesApi(
+    "tok",
+    reply({ seq: 1, changes: [applying, failed, bare, odd] }),
+  ).list();
+  expect(result.changes).toEqual([applying, failed, { ...bare, error: "" }]);
+});
+
+test.each([
+  ["apply", 600_000],
+  ["reject", 15_000],
+] as const)("a decision to %s gives the server %i ms", async (decision, limit) => {
+  vi.useFakeTimers();
+  let signal: AbortSignal | undefined;
+  const hung = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    signal = init?.signal ?? undefined;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+  void createAgentChangesApi("tok", hung)
+    .decide("c1", decision)
+    .catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(limit - 1);
+  expect(signal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signal?.aborted).toBe(true);
+});
+
+test("a list request aborts at the 15 s timeout, not before", async () => {
   vi.useFakeTimers();
   let signal: AbortSignal | undefined;
   const hung = ((_input: RequestInfo | URL, init?: RequestInit) => {
@@ -518,4 +549,11 @@ test("a malformed or unknown manage summary is dropped, not the rest", async () 
   ).list();
   expect(result.changes.map((change) => change.change_id)).toEqual(["m1"]);
   expect(result.notices.map((notice) => notice.change_id)).toEqual(["m2"]);
+});
+
+test("a schedule keeps its start and end dates", async () => {
+  const schedule = { ...ROUTINE_FULL.summary.schedule, start_date: "2027-01-04", end_date: null };
+  const dated = { ...ROUTINE_FULL, summary: { ...ROUTINE_FULL.summary, schedule } };
+  const result = await createAgentChangesApi("tok", reply({ seq: 1, changes: [dated] })).list();
+  expect(result.changes[0]?.summary).toMatchObject({ schedule: { start_date: "2027-01-04" } });
 });

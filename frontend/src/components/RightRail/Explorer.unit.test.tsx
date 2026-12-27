@@ -390,7 +390,7 @@ describe("Project", () => {
     trusted: true,
     available: true,
     marks: null,
-    main: { branch: "main", changes: 0 },
+    main: { branch: "main", changes: 0, truncated: false },
     worktrees,
   };
 
@@ -417,7 +417,7 @@ describe("Project", () => {
   test("changes on the main checkout read as a count", async () => {
     await mount({
       choice: { view: "project", changedOnly: false },
-      project: { ...project, main: { branch: "main", changes: 3 } },
+      project: { ...project, main: { branch: "main", changes: 3, truncated: false } },
     });
     expect(
       screen.getByRole("button", { name: "main checkout", description: "main · 3 changed" }),
@@ -439,6 +439,16 @@ describe("Project", () => {
     expect(onOpenProject).toHaveBeenCalledWith("w1");
   });
 
+  test("a protected project says that it can't be trusted", async () => {
+    await mount({
+      codeApi: fakeCode({ "": [] }).api,
+      choice: { view: "project", changedOnly: false },
+      project: { ...project, trusted: false, guarded: true },
+    });
+    expect(screen.getByText(/This project is protected/)).toBeTruthy();
+    expect(screen.queryByText("Trust this project to work in it.")).toBeNull();
+  });
+
   test("a project folder that is gone says so and reads no tree", async () => {
     const code = fakeCode({ "": [file("a.ts")] });
     await mount({
@@ -450,12 +460,15 @@ describe("Project", () => {
     expect(code.tree).not.toHaveBeenCalled();
   });
 
-  test("Changed only hides the worktree rows", async () => {
+  test("Changed only hides the worktree rows, and the main checkout is no toggle", async () => {
     await mount({
       choice: { view: "project", changedOnly: true },
       project,
     });
     expect(screen.queryByRole("button", { name: "fix-login" })).toBeNull();
+    // A press would change nothing on screen and still fold the row for later.
+    expect(screen.getByText("main checkout")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "main checkout" })).toBeNull();
   });
 });
 
@@ -480,6 +493,7 @@ describe("Vault", () => {
     name: "VIKI vault",
     api,
     letters: new Map([["10-projects/tasks.md", "M" as const]]),
+    changes: "listed" as const,
     marks: chatMarks(["10-projects/tasks.md"], []),
     ...over,
   });
@@ -527,7 +541,17 @@ describe("Vault", () => {
       choice: { view: "vault", changedOnly: false },
       vault: vault(vaultApi(raw(notes, { partial: true, omitted: 7 }))),
     });
-    expect(screen.getByText("Showing 3 notes; 7 more aren't listed.")).toBeTruthy();
+    expect(screen.getByText("Showing 3 notes; 7 more not listed.")).toBeTruthy();
+  });
+
+  test("a filter over a partial read says so beside its empty line", async () => {
+    await mount({
+      choice: { view: "vault", changedOnly: false },
+      vault: vault(vaultApi(raw(notes, { partial: true, omitted: 7 }))),
+    });
+    await user.type(screen.getByRole("textbox", { name: "Find a file" }), "zzz");
+    expect(screen.getByText("No file matches.")).toBeTruthy();
+    expect(screen.getByText("Showing 3 notes; 7 more not listed.")).toBeTruthy();
   });
 
   test("a failed read shows its words and Retry reads again", async () => {
@@ -564,6 +588,88 @@ describe("Vault", () => {
       />,
     );
     expect(screen.getByText("Nothing changed here.")).toBeTruthy();
+  });
+
+  const only = { view: "vault", changedOnly: true } as const;
+  const NOTHING = /Nothing changed here|No note has changed/;
+
+  test("Changed only never says nothing changed while the vault's changes are not known", async () => {
+    const onVaultRead = vi.fn();
+    const none = { letters: new Map(), marks: null };
+    const lines = [
+      ["unknown", "This list couldn't be read."],
+      ["loading", "Loading…"],
+      ["cut", "Showing the first 200 changes."],
+      ["no_git", "This vault has no Git repository, so its changes aren't tracked."],
+      [
+        "outside",
+        "This vault is part of a bigger Git repository. VIKI Agent doesn't list its changes.",
+      ],
+    ] as const;
+    for (const [changes, line] of lines) {
+      const view = await mount({
+        choice: only,
+        vault: vault(vaultApi(raw(notes)), { ...none, changes }),
+        onVaultRead,
+      });
+      expect(screen.getByText(line)).toBeTruthy();
+      expect(screen.queryByText(NOTHING)).toBeNull();
+      const retry = screen.queryByRole("button", { name: "Retry" });
+      expect(retry !== null).toBe(changes === "unknown");
+      if (retry) {
+        onVaultRead.mockClear();
+        await user.click(retry);
+        expect(onVaultRead).toHaveBeenCalledTimes(1);
+      }
+      view.unmount();
+    }
+  });
+
+  test("Changed only lists a deleted note, with nothing to open, and no other deleted file", async () => {
+    const letters = new Map([
+      ["old/Gone.md", "D" as const],
+      ["old/gone.png", "D" as const],
+    ]);
+    const { container } = await mount({
+      choice: only,
+      vault: vault(vaultApi(raw(notes)), { letters, marks: null }),
+    });
+    const gone = screen.getByText("Gone.md");
+    expect(gone.closest("button")).toBeNull();
+    expect(gone.closest("li")?.textContent).toContain("Deleted");
+    expect(screen.queryByText("gone.png")).toBeNull();
+    expect(container.textContent).not.toMatch(NOTHING);
+  });
+
+  test("a new folder's notes are untracked, and Changed only and Find list them", async () => {
+    const letters = new Map([["reports/", "U" as const]]);
+    const api = vaultApi(raw(["reports/a.md", "Home.md"]));
+    await mount({ choice: only, vault: vault(api, { letters, marks: null }) });
+    const row = { name: "a.md", description: "Untracked" };
+    expect(screen.getByRole("button", row)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Home.md" })).toBeNull();
+    await user.type(screen.getByRole("textbox", { name: "Find a file" }), "a.md");
+    expect(screen.getByRole("button", row)).toBeTruthy();
+  });
+
+  test("a change that is no note leaves no false line", async () => {
+    const letters = new Map([["images/a.png", "M" as const]]);
+    await mount({
+      choice: only,
+      vault: vault(vaultApi(raw(notes)), { letters, marks: null }),
+    });
+    expect(screen.getByText("No note has changed.")).toBeTruthy();
+  });
+
+  test("Find over a big vault draws 200 matches and says how many more there are", async () => {
+    const many = Array.from({ length: 203 }, (_, i) => `n${i}.md`);
+    const { container } = await mount({
+      choice: { view: "vault", changedOnly: false },
+      vault: vault(vaultApi(raw(many)), { letters: new Map(), marks: null }),
+    });
+    await user.type(screen.getByRole("textbox", { name: "Find a file" }), "n");
+    expect(container.querySelectorAll("button.explorer-row")).toHaveLength(200);
+    expect(screen.getByText("3 more notes match. Type more of the name.")).toBeTruthy();
   });
 });
 
@@ -604,6 +710,7 @@ describe("Bot", () => {
       memory: { api: vault, workspaceId: WORKSPACE, botId: BOT, kept },
       skills,
       letters: new Map([[`${folder}/lessons.md`, "M" as const]]),
+      changes: "listed" as const,
       marks: null,
       worktrees: [
         {
@@ -616,6 +723,21 @@ describe("Bot", () => {
       ],
     };
   }
+
+  test("Changed only lists a deleted memory note, and no other Bot's", async () => {
+    const data = bot();
+    const other = "33333333-3333-4333-8333-333333333333";
+    data.letters = new Map([
+      [`bot-memory/${BOT}/old.md`, "D"],
+      [`bot-memory/${other}/theirs.md`, "D"],
+    ] as never);
+    await mount({ choice: { view: "bot", changedOnly: true }, bot: data });
+    const gone = screen.getByText("old");
+    expect(gone.closest("button")).toBeNull();
+    expect(gone.closest("li")?.textContent).toContain("Deleted");
+    expect(screen.queryByText("theirs")).toBeNull();
+    expect(screen.queryByText("Nothing changed here.")).toBeNull();
+  });
 
   test("Memory, Skills (n) and Worktrees; each opens as the spec says", async () => {
     const onOpenSkills = vi.fn();
@@ -640,6 +762,33 @@ describe("Bot", () => {
     expect(onOpenSkills).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "handoff-fix" }));
     expect(onOpenWorktree).toHaveBeenCalledWith("w1", "wt9");
+  });
+
+  test("a filter keeps the line of a list that could not be read, with its Retry", async () => {
+    const data = bot();
+    vi.mocked(data.memory.api.entries).mockRejectedValue(new Error("down"));
+    vi.mocked(data.skills.sources).mockRejectedValue(new Error("down"));
+    await mount({ choice: { view: "bot", changedOnly: true }, bot: data });
+    expect(screen.queryByText("Nothing changed here.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(data.memory.api.entries).toHaveBeenCalledTimes(2);
+    cleanup();
+    await mount({ choice: { view: "bot", changedOnly: false }, bot: { ...data, worktrees: [] } });
+    await user.type(screen.getByRole("textbox", { name: "Find a file" }), "zzz");
+    expect(screen.queryByText("No file matches.")).toBeNull();
+    expect(screen.getAllByText("This list couldn't be read.")).toHaveLength(2);
+  });
+
+  test("Changed only says when the changes of a Bot's memory are not known", async () => {
+    const onVaultRead = vi.fn();
+    await mount({
+      choice: { view: "bot", changedOnly: true },
+      bot: { ...bot(), letters: new Map(), changes: "unknown" },
+      onVaultRead,
+    });
+    expect(screen.queryByText("Nothing changed here.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onVaultRead).toHaveBeenCalledTimes(1);
   });
 
   test("changing Bots without a new cue starts a fresh memory read", async () => {
@@ -752,6 +901,183 @@ describe("states", () => {
     expect(screen.queryByRole("button", { name: "a.ts" })).toBeNull();
     expect(screen.getByRole("button", { name: "b.ts" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "c.ts" })).toBeNull();
+  });
+
+  describe("a new folder, which Git names without its files", () => {
+    const untracked = changed({
+      ...change("reports/"),
+      index: "?",
+      worktree: "?",
+      kind: "untracked",
+    });
+    const folders = () => ({
+      "": [dir("reports"), dir("src")],
+      reports: [dir("deep"), file("a.md")],
+      "reports/deep": [file("b.md")],
+      src: [file("kept.ts")],
+    });
+    const a = { name: "a.md", description: "Untracked" };
+
+    test("Changed only shows it as a row that opens, then its files and the folders in it", async () => {
+      const code = fakeCode(folders(), untracked);
+      await mount({ codeApi: code.api, choice: { view: "chat", changedOnly: true } });
+      expect(screen.queryByText("Nothing changed here.")).toBeNull();
+      const reports = screen.getByRole("button", { name: "reports", description: "Untracked" });
+      expect(reports.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.queryByText("src")).toBeNull();
+      await user.click(reports);
+      expect(screen.getByRole("button", a)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "reports" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "deep" }));
+      expect(screen.getByRole("button", { name: "b.md", description: "Untracked" })).toBeTruthy();
+    });
+
+    test("the tree gives the folder and its files the letter", async () => {
+      await mount({ codeApi: fakeCode(folders(), untracked).api });
+      await user.click(screen.getByRole("button", { name: "reports", description: "Untracked" }));
+      await user.click(screen.getByRole("button", { name: "src" }));
+      expect(screen.getByRole("button", a)).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "kept.ts" }).getAttribute("aria-describedby"),
+      ).toBeNull();
+    });
+
+    test("a file this chat changed in it shows while the folder is still closed", async () => {
+      await mount({
+        codeApi: fakeCode(folders(), untracked).api,
+        choice: { view: "chat", changedOnly: true },
+        chat: { ...chatData, marks: chatMarks(["reports/a.md"], []) },
+      });
+      expect(screen.getByRole("button", { name: "reports" })).toBeTruthy();
+      expect(
+        screen.getByRole("button", {
+          name: "a.md",
+          description: "Changed in this chat, Untracked",
+        }),
+      ).toBeTruthy();
+    });
+
+    test("Find lists its files once it is open, and says so before", async () => {
+      vi.useFakeTimers();
+      render(<Explorer {...build({ codeApi: fakeCode(folders(), untracked).api })} />);
+      await flush();
+      const box = screen.getByRole("textbox", { name: "Find a file" });
+      const find = async (value: string) => {
+        fireEvent.change(box, { target: { value } });
+        await act(async () => {
+          vi.advanceTimersByTime(250);
+        });
+        await flush();
+      };
+      const hint = "Files in a new folder are found once you open the folder.";
+      await find("a.md");
+      expect(screen.getByText(hint)).toBeTruthy();
+      await find("");
+      await user.click(screen.getByRole("button", { name: "reports" }));
+      await user.click(screen.getByRole("button", { name: "deep" }));
+      await find("a.md");
+      expect(screen.getByRole("button", a)).toBeTruthy();
+      expect(screen.queryByText(hint)).toBeNull();
+    });
+
+    test("one that holds only links says so", async () => {
+      const code = fakeCode(
+        { "": [dir("reports")], reports: [{ name: "l", type: "link", size: null }] },
+        untracked,
+      );
+      await mount({ codeApi: code.api, choice: { view: "chat", changedOnly: true } });
+      await user.click(screen.getByRole("button", { name: "reports" }));
+      expect(
+        screen.getByText("This folder holds only links, which aren't shown here."),
+      ).toBeTruthy();
+      expect(screen.queryByText("This folder is empty.")).toBeNull();
+    });
+  });
+
+  test("a failed Find says why, and offers Retry only where it can help", async () => {
+    vi.useFakeTimers();
+    const code = fakeCode({ "": [file("a.ts")] }, changed(), ["src/found.ts"]);
+    render(<Explorer {...build({ codeApi: code.api })} />);
+    await flush();
+    const wait = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      await flush();
+    };
+    const box = screen.getByRole("textbox", { name: "Find a file" }) as HTMLInputElement;
+    expect(box.maxLength).toBe(200);
+    const cases = [
+      ["invalid_query", "That's too long to search for. Type less of the name."],
+      ["too_large", "This project has too many files to search by name."],
+      ["not_repository", "Find needs a Git repository: it searches the files Git tracks."],
+      ["unavailable", "The search didn't answer."],
+    ] as const;
+    for (const [reason, line] of cases) {
+      code.search.mockRejectedValueOnce(new CodeApiError(reason));
+      fireEvent.change(box, { target: { value: `found ${reason}` } });
+      await wait();
+      expect(screen.getByText(line)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Retry" }) !== null).toBe(
+        reason === "unavailable",
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await wait();
+    expect(screen.getByRole("button", { name: "found.ts" })).toBeTruthy();
+  });
+
+  test("Changed only never says nothing changed while the changes are unread, unreadable or cut", async () => {
+    const only = { view: "chat", changedOnly: true } as const;
+    const failing = fakeCode({ "": [file("a.ts")] });
+    failing.changes.mockRejectedValue(new CodeApiError("unavailable"));
+    const failed = await mount({ codeApi: failing.api, choice: only });
+    expect(screen.queryByText("Nothing changed here.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(failing.changes).toHaveBeenCalledTimes(2);
+    failed.unmount();
+
+    const slow = fakeCode({ "": [file("a.ts")] });
+    slow.changes.mockReturnValue(new Promise(() => {}));
+    const loading = await mount({ codeApi: slow.api, choice: only });
+    expect(screen.queryByText("Nothing changed here.")).toBeNull();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    loading.unmount();
+
+    const cut = fakeCode({ "": [file("a.ts")] }, { ...changed(change("a.ts")), truncated: true });
+    await mount({ codeApi: cut.api, choice: only });
+    expect(screen.getByRole("button", { name: "a.ts" })).toBeTruthy();
+    expect(screen.getByText("Showing the first 2,000 changes.")).toBeTruthy();
+  });
+
+  test("Changed only lists what this chat changed in a folder that was never opened", async () => {
+    await mount({
+      choice: { view: "chat", changedOnly: true },
+      chat: { ...chatData, marks: chatMarks(["src/B.ts"], []) },
+    });
+    expect(screen.getByRole("button", { name: "B.ts" })).toBeTruthy();
+  });
+
+  test("Find adds new files the search route cannot know, and says when more files match", async () => {
+    vi.useFakeTimers();
+    const code = fakeCode(
+      { "": [file("a.ts")] },
+      changed({ ...change("new-report.md"), index: "?", worktree: "?", kind: "untracked" }),
+      ["docs/report.md"],
+    );
+    code.search.mockResolvedValue({ hits: ["docs/report.md"], truncated: true });
+    render(<Explorer {...build({ codeApi: code.api })} />);
+    await flush();
+    fireEvent.change(screen.getByRole("textbox", { name: "Find a file" }), {
+      target: { value: "report" },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    await flush();
+    expect(screen.getByRole("button", { name: "new-report.md" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "report.md" })).toBeTruthy();
+    expect(screen.getByText("More files match. Type more of the name.")).toBeTruthy();
   });
 
   test("Find over a trusted code folder asks the search route 250 ms after typing stops", async () => {

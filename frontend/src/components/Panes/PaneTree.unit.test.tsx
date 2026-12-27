@@ -120,7 +120,7 @@ function mountPair(onResize = vi.fn()) {
   const splitEl = view.container.querySelector(".pane-split") as Element;
   stubSize(splitEl, "clientWidth", 2000);
   act(() => fireResize());
-  return { handle: view.getByRole("separator"), onResize };
+  return { view, splitEl, handle: view.getByRole("separator"), onResize };
 }
 
 test("ArrowRight commits the dragged pair in proportion; the keyboard step is unclamped", () => {
@@ -156,4 +156,52 @@ test("double click resets the dragged pair to equal halves", () => {
   const [, sizes] = onResize.mock.calls[0] as [string, number[]];
   expect(sizes[0]).toBeCloseTo(0.5, 4);
   expect(sizes[1]).toBeCloseTo(0.5, 4);
+});
+
+test("a drag cancelled with Escape gives the panes back their shares, not a fixed width", () => {
+  const { view, splitEl, handle, onResize } = mountPair();
+  Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  const pointer = (type: string, clientX: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+    Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } });
+    fireEvent(handle, event);
+  };
+  const flexes = () =>
+    [...view.container.querySelectorAll<HTMLElement>(".pane-cell")].map((cell) => cell.style.flex);
+  pointer("pointerdown", 100);
+  pointer("pointermove", 300);
+  expect(flexes()).toEqual(["0 0 1400px", "0 0 600px"]);
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  stubSize(splitEl, "clientWidth", 1000);
+  act(() => fireResize());
+  expect(flexes()).toEqual(["0.6 1 0px", "0.4 1 0px"]);
+  expect(onResize).not.toHaveBeenCalled();
+});
+
+test("a pane that closes during a drag leaves the other panes their shares", () => {
+  const { view } = mountMeasured(
+    split("s1", "row", [group("g1"), group("g2"), group("g3")], [0.4, 0.3, 0.3]),
+  );
+  stubSize(view.container.querySelector(".pane-split") as Element, "clientWidth", 2000);
+  act(() => fireResize());
+  const handle = view.getAllByRole("separator")[0] as HTMLElement;
+  Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  for (const [type, clientX] of [
+    ["pointerdown", 100],
+    ["pointermove", 200],
+  ] as const) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+    Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } });
+    fireEvent(handle, event);
+  }
+  view.rerender(
+    <PaneTree
+      root={split("s1", "row", [group("g1"), group("g3")], [0.5, 0.5])}
+      renderGroup={renderGroup}
+      onResize={vi.fn()}
+    />,
+  );
+  const cells = [...view.container.querySelectorAll<HTMLElement>(".pane-cell")];
+  expect(cells.map((cell) => cell.style.flex)).toEqual(["0.5 1 0px", "0.5 1 0px"]);
 });

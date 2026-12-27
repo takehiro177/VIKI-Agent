@@ -59,7 +59,6 @@ function live(over: Partial<TeamLive> = {}): TeamLive {
     sessions: {},
     others: [],
     routines: snap([]),
-    checker: "unknown",
     sessionRows: [],
     nowMs: NOW,
     ...over,
@@ -313,5 +312,16 @@ describe("counts", () => {
     [{ needsYou: 1, working: 3 }, "1 needs you · 3 working"],
   ])("countText %j", (counts, text) => {
     expect(countText(counts)).toBe(text);
+  });
+});
+
+it("says routines are paused and promises no next run under Pause all", () => {
+  const next = routine({ next_run: new Date(NOW + 3_600_000).toISOString() });
+  const routines = snap([next], {
+    scheduler: { state: "running", attended: true, paused: true },
+  });
+  expect(status(owns("r1"), live({ routines }))).toEqual({
+    state: "idle",
+    text: "All routines are paused",
   });
 });

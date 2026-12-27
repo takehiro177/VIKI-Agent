@@ -172,6 +172,26 @@
   border-color: rgb(var(--or-rgb) / 0.85);
 }
 
+/* Forced colours paint a transparent border like the alert's ring and the arc's drawn part. */
+@media (forced-colors: active) {
+  .dloop-launcher-ring,
+  .dloop-launcher-arc {
+    border-color: Canvas;
+  }
+
+  .dloop-launcher-look-list .dloop-launcher-ring {
+    border-color: GrayText;
+  }
+
+  .dloop-launcher-look-alert .dloop-launcher-ring {
+    border-color: Highlight;
+  }
+
+  .dloop-launcher-arc {
+    border-top-color: Highlight;
+  }
+}
+
 /* The small-window panel fills the screen. Give its button a fixed place in the
    top bar so it cannot cover menus, prompts or controls in a scrolling view. */
 .shell:has(~ .dloop-launcher-compact) .topbar {

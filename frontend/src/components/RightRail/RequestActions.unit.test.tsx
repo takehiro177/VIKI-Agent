@@ -14,7 +14,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { PermissionRequestedData } from "../../protocol";
-import { type AnswerOutcome, RequestActions, type RequestActionsProps } from "./RequestActions";
+import { RequestActions, type RequestActionsProps } from "./RequestActions";
 import { ANSWER_SETTLE_MS } from "./useAnswerHold";
 
 afterEach(() => {
@@ -208,10 +208,10 @@ describe("a command taller than its box", () => {
 });
 
 test("a click sends exactly one answer and marks both buttons as answered while it is in flight", () => {
-  let finish: (outcome: AnswerOutcome) => void = () => {};
+  let finish: () => void = () => {};
   const onDecide = vi.fn(
     () =>
-      new Promise<AnswerOutcome>((resolve) => {
+      new Promise<void>((resolve) => {
         finish = resolve;
       }),
   );
@@ -233,8 +233,8 @@ test("a click sends exactly one answer and marks both buttons as answered while 
   void finish; // settled in the outcome-specific tests below
 });
 
-test("applied leaves nothing to read and keeps the buttons latched shut", async () => {
-  const onDecide = vi.fn(async () => "applied" as const);
+test("a recorded answer leaves nothing to read and keeps the buttons latched shut", async () => {
+  const onDecide = vi.fn(async () => {});
   render(<RequestActions request={request()} waitingSince={null} nowMs={0} onDecide={onDecide} />);
   const { allow, deny } = buttons();
   await act(async () => {
@@ -249,41 +249,29 @@ test("applied leaves nothing to read and keeps the buttons latched shut", async 
   expect(onDecide).toHaveBeenCalledTimes(1);
 });
 
-test("rejected says the request already ended and stays latched shut", async () => {
-  const onDecide = vi.fn(async () => "rejected" as const);
+test("an answer that was not recorded says why in the caller's words and can be given again", async () => {
+  const ownerText = "The choice could not be saved, so it was not sent to Claude.";
+  const onDecide = vi.fn(async () => {
+    throw Object.assign(new Error("answer_not_recorded"), { ownerText });
+  });
   render(<RequestActions request={request()} waitingSince={null} nowMs={0} onDecide={onDecide} />);
   const { allow, deny } = buttons();
   await act(async () => {
     fireEvent.click(deny);
   });
-  expect(deny.getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByRole("status").textContent).toBe(
-    "Not recorded: this request has already ended.",
-  );
-  fireEvent.click(allow);
-  expect(onDecide).toHaveBeenCalledTimes(1);
-});
-
-test("unknown says delivery is unconfirmed and stays latched shut", async () => {
-  const onDecide = vi.fn(async () => "unknown" as const);
-  render(<RequestActions request={request()} waitingSince={null} nowMs={0} onDecide={onDecide} />);
-  const { allow } = buttons();
+  expect(screen.getByRole("alert").textContent).toBe(ownerText);
+  expect(deny.hasAttribute("aria-disabled")).toBe(false);
   await act(async () => {
     fireEvent.click(allow);
   });
-  expect(allow.getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByRole("status").textContent).toBe(
-    "Delivery is unconfirmed. Check the conversation record.",
-  );
-  fireEvent.click(allow);
-  expect(onDecide).toHaveBeenCalledTimes(1);
+  expect(onDecide.mock.calls).toEqual([[false], [true]]);
 });
 
 test("a rejected promise alerts and lets the buttons answer again for a retry", async () => {
   let reject1: (error: unknown) => void = () => {};
-  let resolve2: (outcome: AnswerOutcome) => void = () => {};
+  let resolve2: () => void = () => {};
   const onDecide = vi
-    .fn<(allow: boolean) => Promise<AnswerOutcome>>()
+    .fn<(allow: boolean) => Promise<void>>()
     .mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
@@ -312,7 +300,7 @@ test("a rejected promise alerts and lets the buttons answer again for a retry", 
   expect(onDecide).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("status").textContent).toBe("Sending…");
   await act(async () => {
-    resolve2("applied");
+    resolve2();
   });
   expect(allow.getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByRole("alert")).toBeNull();
@@ -369,7 +357,7 @@ describe("the pointer hold", () => {
 
   test("a pointer click on buttons that have just appeared is ignored; half a second later it answers", async () => {
     vi.useFakeTimers();
-    const onDecide = vi.fn(() => new Promise<AnswerOutcome>(() => {}));
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
     const { container } = mount(onDecide);
     const { allow, deny } = buttons();
     expect(held(container)).toBe(true);
@@ -390,7 +378,7 @@ describe("the pointer hold", () => {
   });
 
   test("a keyboard activation is never held", () => {
-    const onDecide = vi.fn(() => new Promise<AnswerOutcome>(() => {}));
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
     const { container } = mount(onDecide);
     expect(held(container)).toBe(true);
     // Enter or Space on the focused button arrives as a click with `detail` 0.
@@ -400,7 +388,7 @@ describe("the pointer hold", () => {
 
   test("a held press does not take focus, and the click that ends it is held however late it comes", async () => {
     vi.useFakeTimers();
-    const onDecide = vi.fn(() => new Promise<AnswerOutcome>(() => {}));
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
     const { container } = mount(onDecide);
     const { allow } = buttons();
 
@@ -420,7 +408,7 @@ describe("the pointer hold", () => {
   test("buttons that a render moved are held again; a render that moved nothing holds nothing", async () => {
     vi.useFakeTimers();
     const place = placeButtons();
-    const onDecide = vi.fn(() => new Promise<AnswerOutcome>(() => {}));
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
     const { container, again } = mount(onDecide);
     await wait(ANSWER_SETTLE_MS);
     expect(held(container)).toBe(false);
@@ -473,7 +461,7 @@ describe("the pointer hold", () => {
   test("a move that nothing reported is caught when the press arrives", async () => {
     vi.useFakeTimers();
     const place = placeButtons();
-    const onDecide = vi.fn(() => new Promise<AnswerOutcome>(() => {}));
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
     const { container } = mount(onDecide);
     await wait(ANSWER_SETTLE_MS);
     expect(held(container)).toBe(false);
@@ -513,7 +501,7 @@ describe("the pointer hold", () => {
 
   test("buttons that come to answer another request are held, though they did not move", async () => {
     vi.useFakeTimers();
-    const onDecide = vi.fn(() => new Promise<AnswerOutcome>(() => {}));
+    const onDecide = vi.fn(() => new Promise<void>(() => {}));
     const { container, again } = mount(onDecide);
     await wait(ANSWER_SETTLE_MS);
     expect(held(container)).toBe(false);

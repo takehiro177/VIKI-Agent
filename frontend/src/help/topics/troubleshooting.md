@@ -5,7 +5,7 @@ What common messages in VIKI Agent mean, and what to do about each one.
 ## Claude Code is not ready
 
 If you see **Claude Code is not ready to start a session.**, check the reason beside
-**Set up provider**. It lists problems such as a missing Claude Code CLI or blocked billing.
+**Set up provider**. It names the problem, such as a missing Claude Code CLI or blocked billing.
 If Codex is ready, you can choose it when you open a new chat.
 
 With **Let Claude Code use its other sign-in methods** turned off, blocked billing means Claude Code
@@ -26,7 +26,7 @@ does not open on any OS, run `claude auth login` yourself in a terminal.
 
 ## A chat will not start or send
 
-VIKI Agent runs up to 30 sessions at once, counting chats on either agent, Bots, and routines. Set **Sessions running at once** in Settings › Chat to change the limit. At the limit, close a running chat or select **Change limit** and try again.
+By default, VIKI Agent runs up to 30 sessions at once, counting chats on either agent, Bots, and routines. Set **Sessions running at once** in Settings › Chat to change the limit. At the limit, close a running chat or select **Change limit** and try again.
 
 ## Codex is not ready
 
@@ -45,7 +45,7 @@ Open VIKI Agent again; its chats stay recorded.
 
 ## A reply seems stuck
 
-Select **Stop**, or press `Esc`: **Stops the reply. Agents running in the background keep going.**
+Select **Stop**, or press `Esc` in the message box: **Stops the reply. Agents running in the background keep going.**
 
 ## Notes, routines and voice
 
@@ -58,7 +58,7 @@ A routine set to **Only when a card is waiting** shows **Skipped** when no `todo
 seat waited in `kanban/`. Check the card's spelling: `status: todo` in lowercase, the tag
 exactly `owner/<seat>` with no `#` and no capitals, and the note directly in `kanban/`.
 Kanban, routines and VIKI read only notes directly in `kanban/` (lowercase); move cards there or ask
-a chat in that vault to, then update your **Never send** folder rules to name `kanban/`.
+a chat in that vault to. If a **Never send** rule names the folder they were in, change it to `kanban/`.
 A routine set to **Only when a note changed** shows **Skipped** when no note in its folder changed
 after its last completed run started. Check the folder's spelling, and edit a note you moved or
 synced in, since it can keep an older file time.
@@ -80,8 +80,8 @@ reported your plan use since VIKI Agent started. The row says until when, and yo
 A read-only recovery window headed **VIKI is running in recovery mode.** means the
 app store is damaged, locked, or newer than this build.
 
-Do not select **Reset** to clear it. Close VIKI Agent, copy the entire app-data folder
-somewhere safe, then look at the reason the window gives.
+Note the reason the window gives, then follow its **Before you retry** steps: close VIKI Agent
+and copy the complete data folder somewhere safe before you change anything in it.
 
 ## Getting help
 

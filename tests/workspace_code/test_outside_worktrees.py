@@ -152,6 +152,16 @@ def test_a_clean_tree_may_be_removed_or_adopted_as_admission_says(tmp_path: Path
     assert (admitted.remove, admitted.adopt) == (True, True)
 
 
+def test_a_tree_made_again_where_the_app_removed_one_offers_no_action(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    _manage(rig, _tree(rig, "again"))
+    rig.force(MANAGED_ID, "removed")
+
+    row = _by_name(_list(rig, _service(rig, admit=lambda _path: True)))["again"]
+
+    assert row.verdict == "merged" and (row.remove, row.adopt) == (False, False)
+
+
 def test_admission_is_asked_only_for_a_tree_that_may_be_removed(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     _tree(rig, "clean")

@@ -816,8 +816,9 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
     `state` is "off" while Decision is off, "none" with no picture or one built for another
     scope than `scope`, else "seen". Every state has the same keys: `at` is "" and `lines` empty
     unless seen, `counts` has each of `picture.COUNTS` (0 unless seen), and `chats` is the picture's
-    own, or the watch_chats setting when there is none to show. A line keeps the page's cut on its
-    title and detail and drops with its action when `_action` does (`_picture_line`)."""
+    own, or the watch_chats setting when there is none to show. `tasks_partial` is there, and true,
+    only while some task lists were not read. A line keeps the page's cut on its title and detail
+    and drops with its action when `_action` does (`_picture_line`)."""
     if not settings.enabled:
         state = "off"
     elif picture is None or picture.scope != scope:
@@ -834,6 +835,7 @@ def picture_view(picture: Picture | None, settings: DecisionSettings, scope: str
             name: 0 if seen is None else seen.counts.get(name, 0) for name in PICTURE_COUNTS
         },
         "lines": [view for view in views if view is not None],
+        **({"tasks_partial": True} if seen is not None and seen.tasks_partial else {}),
     }
 
 
@@ -940,7 +942,9 @@ def page_view(
     """The Decision page at `now`.
 
     `paused_until` and `focus_until` are stamps while later than `now`, else "". The version
-    shows the setting and the number in its model id ("" for latest and preview). `last_error`
+    shows the setting and the number in its model id ("" for latest and preview). `model.key` is
+    "saved" for every stored key; one that cannot be opened reads "saved" with the state "no_key",
+    two values every window knows. `last_error`
     is a model error code, `last_test` (when, latency_ms) of the last test that answered.
     `today.cost_usd` is `spent_micro_usd` in dollars, `today.shadow_calls` is
     `shadow_calls_today`, and `today.capped` is true exactly when `model_state` is "capped".
@@ -1056,8 +1060,9 @@ def calls_view(
 def data_summary_view(
     parts: Mapping[str, Any], *, now: datetime, key_saved: bool, key_changed_at: str | None
 ) -> dict[str, Any]:
-    """Stored data counts and bounded activity, with the key's saved state from settings. The
-    topic rows are cut to `TOPICS` plus `action_registry.MAX_NAMES`, the window's own bound."""
+    """Stored data counts and bounded activity, with the key's saved state from settings: a
+    `key_changed_at` with no `key_saved` is a stored key that cannot be opened. The topic
+    rows are cut to `TOPICS` plus `action_registry.MAX_NAMES`, the window's own bound."""
     return {
         **parts,
         "as_of": stamp(now),
@@ -2213,7 +2218,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "send_uncertain",
             "report",
             "list",
-            "A message you sent may not have reached Claude Code.",
+            "A message you sent may not have arrived.",
             "Check the chat before resending. Find the message in Send history.",
             "2026-10-21T07:30:00.000Z",
             (),
@@ -2441,7 +2446,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "inform",
             "list",
             "garden-api's saved checks are running on its new commit.",
-            "Open a worktree's page in Projects, then its Checks tab, to see their output.",
+            "Open a worktree's page in Projects, then Checks, and set Run in to This folder.",
             "2026-10-21T08:10:00.000Z",
             (),
             (
@@ -2611,7 +2616,7 @@ def example_views() -> dict[str, dict[str, Any]]:
         "feedback": "right_to_hold",
     }
     held_back = (
-        {**held, "context": "2 in the inbox · Oldest 2026-10-20 10:00+00:00"},
+        {**held, "context": "2 in the inbox · Oldest 2026-10-20 10:00"},
         {
             "episode_id": "3c6418ec-4ce4-42a8-b6f3-a74dde91a050",
             "created_at": "2026-10-20T18:30:00.000Z",
@@ -2619,7 +2624,7 @@ def example_views() -> dict[str, dict[str, Any]]:
             "level": "silent",
             "reason": "routine_later",
             "why": "a routine runs soon",
-            "context": "Scheduled 2026-10-21 08:00+00:00",
+            "context": "Scheduled 2026-10-21 08:00",
             "feedback": None,
         },
     )

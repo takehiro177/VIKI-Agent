@@ -1,7 +1,5 @@
 /** The English text for a bot delivery receipt's `reason` code. `messaging/bots.py`'s
- * `_delivery_values` validates that field against the backend's own reason vocabulary, so the
- * map below carries exactly those codes. `owner_report` is not one of them, so a bot receipt
- * can never hold it. */
+ * `_delivery_values` validates that field against the backend's own reason vocabulary. */
 export function reasonText(code: string): string {
   const reasons: Record<string, string> = {
     muted_by_owner: "You muted this topic.",
@@ -13,7 +11,7 @@ export function reasonText(code: string): string {
     runs_to_review: "An agent run finished and is ready to review.",
     runs_working: "Agents are still working; nothing to review yet.",
     inbox_pressure: "The inbox has more than 3 items or one older than 3 days.",
-    inbox_below_nudge: "The inbox is under 3 items and 3 days.",
+    inbox_below_nudge: "The inbox is small and recent.",
     uncommitted_changes: "The vault has uncommitted changes.",
     routines_paused: "Routines are paused.",
     routine_soon: "A routine runs within 12 hours.",

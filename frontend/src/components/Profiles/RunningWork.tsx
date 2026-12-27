@@ -19,7 +19,9 @@ import { modelLabel, useConnectionLabels } from "./modelLabel";
 export interface RunningRow {
   sessionId: string;
   title: string;
-  status: "syncing" | "unavailable" | "busy" | "idle";
+  /** `busy`: a reply runs or a card waits, which Stop ends. `working`: only background agents run,
+   * which Stop does not reach and Close ends. */
+  status: "syncing" | "unavailable" | "busy" | "working" | "idle";
   since: string;
 }
 
@@ -115,9 +117,11 @@ export function RunningWork({
       (item) => "preview" in item && item.preview.prefs.model?.startsWith("viki-llm/"),
     ),
   );
-  const modelText = (model: string | null): string =>
+  const modelText = (runtime: string, model: string | null): string =>
     model === null
-      ? t("profiles.model.claudeDefault")
+      ? runtime === "codex"
+        ? "Codex default"
+        : t("profiles.model.claudeDefault")
       : modelLabel(model, null, connections.labels, t("profiles.model.connected"));
 
   if (rows.length === 0 && others.length === 0) {
@@ -178,7 +182,7 @@ export function RunningWork({
                       {`Revision r${identity.profile_revision}. Vault ${preview.workspace_id}.`}
                     </p>
                     <p>
-                      {`Policy: ${preview.policy}. Model: ${modelText(preview.prefs.model)}. Effort: ${preview.prefs.effort}. Permission mode: ${preview.prefs.mode}.`}
+                      {`Policy: ${preview.policy}. Model: ${modelText(preview.runtime, preview.prefs.model)}. Effort: ${preview.prefs.effort}. Permission mode: ${preview.prefs.mode}.`}
                     </p>
                   </details>
                 ) : null}
@@ -196,7 +200,7 @@ export function RunningWork({
                   </button>
                   <button
                     type="button"
-                    disabled={row.status !== "busy" && row.status !== "idle"}
+                    disabled={row.status === "syncing" || row.status === "unavailable"}
                     onClick={() => onClose(row.sessionId)}
                   >
                     Close

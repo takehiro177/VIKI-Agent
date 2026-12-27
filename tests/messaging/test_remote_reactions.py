@@ -102,7 +102,7 @@ def react(
     if confirmed:
         web(rig).lists.setdefault(post_id, []).append(item)
     candidate = reaction_candidate(item, BINDING, 1000)
-    rig.incoming.put_nowait(candidate or {"_reaction": True, **item, "_fresh_cutoff_ms": 1000})
+    rig.incoming.put_nowait(candidate or {"_reaction": True, **item})
 
 
 async def permission(rig: Rig, driver: Driver, tool_id: str) -> tuple[str, str]:

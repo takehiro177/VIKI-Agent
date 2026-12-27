@@ -24,7 +24,6 @@ export function readinessOf(catalog: NativeCatalog): "ready" | "missing" | "unkn
 interface Read {
   api: NativeAssetsApi | undefined;
   vaultId: string;
-  check: number;
   result: "ready" | "missing" | "unknown";
 }
 
@@ -34,9 +33,10 @@ export function useTeamReadiness(
   check: number,
 ): TeamReadiness {
   const [read, setRead] = useState<Read | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: check is an explicit read request
   useEffect(() => {
     if (typeof vaultId !== "string") return;
-    const done = (result: Read["result"]): void => setRead({ api, vaultId, check, result });
+    const done = (result: Read["result"]): void => setRead({ api, vaultId, result });
     if (!api) {
       done("unknown");
       return;
@@ -55,7 +55,6 @@ export function useTeamReadiness(
   }, [api, vaultId, check]);
   if (vaultId === undefined) return "loading";
   if (vaultId === null) return "no_vault";
-  return read && read.api === api && read.vaultId === vaultId && read.check === check
-    ? read.result
-    : "loading";
+  // A repeated check of the same vault keeps the last answer until the new one is here.
+  return read && read.api === api && read.vaultId === vaultId ? read.result : "loading";
 }

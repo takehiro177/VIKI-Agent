@@ -620,6 +620,13 @@ test("the thought row has an icon that pulses only while thinking", () => {
   expect(container.querySelector(".thought--running")).toBeNull();
 });
 
+test("a finished thought without words is no button, since it has nothing to open", () => {
+  const block = { kind: "thinking", id: "t", text: "", done: true, durationMs: 6000 } as const;
+  const { container } = render(<ThoughtRow block={block} />);
+  expect(container.textContent).toBe("Thought · 6s");
+  expect(container.querySelector("button")).toBeNull();
+});
+
 test("a thought cut off by a stopped turn does not pulse", () => {
   const block = { kind: "thinking", id: "t", text: "", done: false, durationMs: null } as const;
   const { container } = render(<ThoughtRow block={block} running={false} />);

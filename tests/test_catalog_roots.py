@@ -116,13 +116,13 @@ class Roots:
     def roots_for(self, session_ids: list[str]) -> Mapping[str, Path]:
         return {sid: self.roots[sid] for sid in session_ids if sid in self.roots}
 
-    def transcript_roots(self) -> Mapping[str, Path]:
+    def transcript_roots_page(self) -> tuple[Mapping[str, Path], bool]:
         self.snapshots += 1
-        return dict(self.roots)
+        return dict(self.roots), False
 
 
 class BrokenRoots(Roots):
-    def transcript_roots(self) -> Mapping[str, Path]:
+    def transcript_roots_page(self) -> tuple[Mapping[str, Path], bool]:
         raise RuntimeError(f"store gone for {RECORDED} at {OTHER}")
 
 
@@ -382,7 +382,6 @@ def test_the_cap_with_the_real_roots_store_is_not_ready(
     class Lookup:
         root_of = SessionRoots.root_of
         roots_for = SessionRoots.roots_for
-        transcript_roots = SessionRoots.transcript_roots
         transcript_roots_page = SessionRoots.transcript_roots_page
 
         def __init__(self) -> None:
@@ -395,6 +394,22 @@ def test_the_cap_with_the_real_roots_store_is_not_ready(
 
     assert listing.state == "partial" and listing.reason == "scan_budget"
     assert listing.omitted >= 1
+
+
+@pytest.mark.parametrize(
+    ("folder", "name"),
+    [
+        ("\U0001f9e0 Brain", "---Brain"),
+        ("n" * 199 + "\U0001f9e0", "n" * 199 + "--wrq70w"),
+    ],
+    ids=["short", "long"],
+)
+def test_a_folder_with_an_emoji_has_the_name_claude_code_gives_it(
+    tmp_path: Path, folder: str, name: str
+) -> None:
+    """Claude Code's JavaScript counts UTF-16 units, two for an emoji, in the name and in a long
+    name's hash. The names here come from its expression, run in Node."""
+    assert Path(project_dir(tmp_path, Path(folder))).name == name
 
 
 # Two long folders whose sanitized names share their first 200 characters (sibling worktrees).

@@ -1,8 +1,9 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import {
   ACTION_TYPES,
   CANDIDATES,
+  DecisionLoopApiError,
   FEEDBACK_REASONS,
   KINDS,
   type LauncherView,
@@ -14,6 +15,8 @@ import {
   CANDIDATE_LABELS,
   candidateLabel,
   DAILY_CAP_OPTIONS,
+  dayClock,
+  failureLine,
   formatMoney,
   formatNumber,
   KIND_LABELS,
@@ -158,9 +161,10 @@ test("relativeTime counts whole hours under a day", () => {
   expect(relativeTime(0, 23 * 3_600_000)).toBe("23 hours ago");
 });
 
-test("relativeTime reads a day to two days as yesterday", () => {
-  expect(relativeTime(0, 24 * 3_600_000)).toBe("yesterday");
-  expect(relativeTime(0, 2 * 24 * 3_600_000 - 1)).toBe("yesterday");
+test("relativeTime reads the local day before as yesterday, and an earlier one as its date", () => {
+  const now = new Date(2026, 9, 3, 9, 0).getTime();
+  expect(relativeTime(new Date(2026, 9, 2, 8, 0).getTime(), now)).toBe("yesterday");
+  expect(relativeTime(new Date(2026, 9, 1, 22, 0).getTime(), now)).toBe("10/1");
 });
 
 test("relativeTime gives a short M/D date at two days and beyond", () => {
@@ -180,7 +184,8 @@ test("relativeTime clamps a stamp after now (clock skew) to just now", () => {
   expect(relativeTime(10_000, 1_000)).toBe("just now");
 });
 
-test("formatMoney shows cents, and < $0.01 below a cent", () => {
+test("formatMoney shows cents, < $0.01 below a cent, and $0.00 for nothing spent", () => {
+  expect(formatMoney(0)).toBe("$0.00");
   expect(formatMoney(0.07)).toBe("$0.07");
   expect(formatMoney(0.004)).toBe("< $0.01");
 });
@@ -277,9 +282,18 @@ test("statusLine reads Proactive VIKI is off, while off", () => {
 });
 
 test("statusLine reads Paused until the local time, while paused", () => {
-  const pausedUntil = "2026-10-21T15:00:00.000Z";
+  const pausedUntil = new Date(2026, 9, 21, 15, 0).toISOString();
   const view = launcherWith({ state: "paused", paused_until: pausedUntil, focus_until: null });
-  expect(statusLine(view, NOW_MS)).toBe(`Paused until ${hhmm(pausedUntil)}`);
+  expect(statusLine(view, new Date(2026, 9, 21, 13, 0).getTime())).toBe(
+    `Paused until ${hhmm(pausedUntil)}`,
+  );
+});
+
+test("statusLine names the day of a pause that ends on another day", () => {
+  const morning = new Date(2026, 9, 21, 7, 30).getTime();
+  const pausedUntil = new Date(2026, 9, 22, 8, 0).toISOString();
+  const view = launcherWith({ state: "paused", paused_until: pausedUntil, focus_until: null });
+  expect(statusLine(view, morning)).toBe("Paused until Thu 08:00");
 });
 
 test("statusLine falls back to a bare Paused if paused_until is somehow missing", () => {
@@ -297,7 +311,9 @@ test("statusLine appends Focus until the local time when focus_until is set", ()
     focus_until: focusUntil,
     model: "ready",
   });
-  expect(statusLine(view, NOW_MS)).toBe(`Watching · 1 open · Focus until ${hhmm(focusUntil)}`);
+  expect(statusLine(view, NOW_MS)).toBe(
+    `Watching · 1 open · Focus until ${dayClock(focusUntil, NOW_MS)}`,
+  );
 });
 
 test("statusLine appends rules only for every rules-only model state, not for ready", () => {
@@ -341,7 +357,7 @@ test("statusLine combines the base line with both Focus and rules-only suffixes"
     model: "capped",
   });
   expect(statusLine(view, NOW_MS)).toBe(
-    `Watching · 2 open · checked 2 min ago · Focus until ${hhmm(focusUntil)} · rules only`,
+    `Watching · 2 open · checked 2 min ago · Focus until ${dayClock(focusUntil, NOW_MS)} · rules only`,
   );
 });
 
@@ -399,6 +415,16 @@ test("statusLine combines the plan-waiting clause with the checked clause", () =
   );
 });
 
+test("a page request with no answer reads the page again; a refusal keeps its own line", () => {
+  const onRefresh = vi.fn();
+  const line = (code: string, status: number) =>
+    failureLine(new DecisionLoopApiError(code, status), "Refused.", onRefresh);
+  expect(line("unavailable", 503)).toBe("Refused.");
+  expect(onRefresh).not.toHaveBeenCalled();
+  expect(line("timeout", 0)).toBe("VIKI did not hear back. The page shows what is there now.");
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 test("statusLine never shows the plan-waiting clause while off or paused", () => {
   const off = launcherWith({
     state: "off",
@@ -414,5 +440,5 @@ test("statusLine never shows the plan-waiting clause while off or paused", () =>
     focus_until: null,
     plans_waiting: 2,
   });
-  expect(statusLine(paused, NOW_MS)).toBe(`Paused until ${hhmm(pausedUntil)}`);
+  expect(statusLine(paused, NOW_MS)).toBe(`Paused until ${dayClock(pausedUntil, NOW_MS)}`);
 });

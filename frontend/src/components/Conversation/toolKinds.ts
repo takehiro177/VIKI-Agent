@@ -55,7 +55,7 @@ const TOOL_KIND = new Map<string, ToolKind>(
     read: ["Read"],
     list: ["List"],
     search: ["Grep", "Glob", "Search"],
-    edit: ["Edit", "Write", "NotebookEdit"],
+    edit: ["Edit", "Write", "MultiEdit", "NotebookEdit"],
     shell: ["Bash", "PowerShell", "Shell"],
     web: ["WebFetch", "WebSearch"],
     agent: ["Agent", "Task", "Workflow"],
@@ -121,8 +121,9 @@ export function runSentence(rows: readonly ToolRowView[], running: boolean): str
       clauses.set(key, clause);
     }
     if (words.many === "files") {
-      // Two reads of one file are one file. Only a Codex patch (an Edit row with no known
-      // path) names several: up to three, cut short with "…" when they are long.
+      // Two reads of one file are one file. A Codex patch names several, up to three, cut
+      // short with "…" when they are long. It is an Edit row with no known path, and so is an
+      // edit outside the chat's folder, whose one name is read by the same rule.
       const path = row.artifactStart?.path;
       const patch = !path && row.tool === "Edit";
       const named = patch ? row.row.rest.split(", ").filter(Boolean) : [path || row.row.rest];

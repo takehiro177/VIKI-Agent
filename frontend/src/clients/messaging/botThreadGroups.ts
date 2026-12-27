@@ -1,4 +1,4 @@
-export interface SavedThreadMember {
+interface SavedThreadMember {
   key: string;
   bot_id: string | null;
   profile_id: string | null;

@@ -651,6 +651,22 @@ test("a page that fills the box waits for the user to scroll to the top", () => 
   expect(onLoadOlder).not.toHaveBeenCalled();
 });
 
+test("a page that brings no turn to a reader at the top asks for the next one, once", () => {
+  const onLoadOlder = vi.fn();
+  const { host, show } = mountPaged(paged("c1", true), onLoadOlder, 1000);
+  show(paged("c1"));
+  host.scrollTop = 0;
+  host.dispatchEvent(new Event("scroll"));
+  expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  show(paged("c1", true));
+  show(paged("c2"));
+  expect(onLoadOlder).toHaveBeenCalledTimes(2);
+  // A page that failed keeps its cursor: no request follows by itself.
+  show(paged("c2", true));
+  show(paged("c2"));
+  expect(onLoadOlder).toHaveBeenCalledTimes(2);
+});
+
 test("with no older page there is nothing to ask for", () => {
   const onLoadOlder = vi.fn();
   const { show } = mountPaged(paged(null), onLoadOlder, 300);
@@ -780,6 +796,12 @@ test("Retry… also offers on a cancelled live turn", () => {
   const v = failedTurn("cancelled");
   render(<Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} onRetryTurn={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Retry…" })).not.toBeNull();
+});
+
+test("a turn stopped before its first word still says so", () => {
+  const v = view([userMessage("hi"), turnStarted, turnDone("cancelled")]);
+  const { container } = render(<Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} />);
+  expect(container.querySelector(".reply-cancelled")?.textContent).toBe("Stopped");
 });
 
 test("the turn-actions row appears with no onSelectTurn when a retry is offered, but no menu", () => {
@@ -1177,6 +1199,37 @@ test("the announcer skips a turn whose running -> success flip is a steer fold (
   };
   rerender(<Conversation view={finished} nowMs={NOW} onOpenUrl={vi.fn()} />);
   expect(liveRegion()).toBe("Reply finished");
+});
+
+test("a column drawn again keeps its saved position instead of repeating a jump", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return { top: this.dataset.turnId ? 100 : 0, bottom: 0 } as DOMRect;
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  host.className = "conversation-scroll";
+  const view = streamingAfterHistory();
+  const jumpTo = { turnId: view.turns[0]?.id ?? "", request: 1 };
+  const draw = (top?: number) =>
+    render(
+      <Conversation
+        view={view}
+        nowMs={0}
+        onOpenUrl={vi.fn()}
+        jumpTo={jumpTo}
+        {...(top === undefined ? {} : { initialScroll: { top, following: false } })}
+      />,
+      { container: host.appendChild(document.createElement("div")) },
+    );
+  const first = draw();
+  expect(host.scrollTop).toBe(88);
+  first.unmount();
+  draw(500);
+  expect(host.scrollTop).toBe(500);
+  vi.restoreAllMocks();
+  cleanup();
+  host.remove();
 });
 
 test("the quoted part of a chat names the agent of each reply and says how much is missing", () => {

@@ -9,7 +9,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
-import { FakeSocket, fakeRest, sessionRow } from "../../accept/m3b/fakes";
+import { FakeSocket, fakeRest, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import { SessionWindowsError } from "../../clients/conversations/sessionWindowsApi";
 import { createViki, type Viki } from "../../state/viki";
@@ -191,6 +191,54 @@ test("a tab retry clears the old refusal while pending and after a successful op
     finish();
   });
   expect(screen.queryByText(refusal)).toBeNull();
+});
+
+test.each([
+  ["unavailable_target", "This conversation is unavailable. Refresh sessions and try again."],
+  ["unavailable", "The new window could not be opened. Try again."],
+])("New window refused with %s says what is wrong", async (code, words) => {
+  const open = vi.fn().mockRejectedValue(new SessionWindowsError(code));
+  await mountTab({ sessionWindowsApi: { open } });
+  await click(within(await openTabMenu()).getByRole("menuitem", { name: "New window" }));
+  expect(screen.getAllByText(words).length).toBeGreaterThan(0);
+});
+
+test.each([new SessionWindowsError("timeout"), new TypeError("Failed to fetch")])(
+  "New window with no answer (%s) says the window may still open",
+  async (lost) => {
+    const open = vi.fn().mockRejectedValue(lost);
+    await mountTab({ sessionWindowsApi: { open } });
+    await click(within(await openTabMenu()).getByRole("menuitem", { name: "New window" }));
+    expect(
+      screen.getAllByText("No answer came. The window may still open.").length,
+    ).toBeGreaterThan(0);
+  },
+);
+
+test("a handoff window keeps its chat and draft when the connection drops, and says when it closed", async () => {
+  const { socket } = await mountTab();
+  const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  fireEvent.change(box(), { target: { value: "half a thought" } });
+  await act(async () => socket.onclose?.({ code: 1006 }));
+  expect(screen.queryByText("Opening this conversation\u2026")).toBeNull();
+  expect(box().value).toBe("half a thought");
+  cleanup();
+
+  const closed = await mountTab();
+  const opened = closed.socket.sent.findLast((message) => message.type === "session.open");
+  await act(async () =>
+    closed.socket.receive({
+      v: 2,
+      type: "session.closed",
+      session_id: ID,
+      generation: GENERATION,
+      request_id: opened?.request_id,
+      seq: 1,
+      data: { reason: "requested" },
+    }),
+  );
+  expect(screen.queryByText("Opening this conversation\u2026")).toBeNull();
+  expect(screen.getByText("This conversation is closed.")).toBeTruthy();
 });
 
 test("a handoff window's New window never patches layout.panes, also after a remount with the same storage", async () => {

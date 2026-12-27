@@ -752,6 +752,24 @@ def test_the_65th_routine_is_capacity(service: RoutineService) -> None:
     assert len(service.list()) == routines.MAX_ROUTINES
 
 
+def test_a_removed_routine_frees_its_place_and_the_list_keeps_64(
+    service: RoutineService,
+) -> None:
+    removed = []
+    for _ in range(routines.MAX_ROUTINES):
+        made = service.create(_ident(), _document_raw())[0]
+        service.archive(made["routine_id"], _ident(), made["state_revision"])
+        removed.append(made["routine_id"])
+    created = [service.create(_ident(), _document_raw())[0]["routine_id"] for _ in range(2)]
+
+    rows = service.list()
+    assert len(rows) == routines.MAX_ROUTINES
+    live = [row["routine_id"] for row in rows if row["state"] != "archived"]
+    assert sorted(live) == sorted(created)
+    assert {row["routine_id"] for row in rows} - set(live) <= set(removed)
+    assert service.get(removed[0])["state"] == "archived"
+
+
 def test_the_257th_revision_is_capacity(service: RoutineService) -> None:
     routine_id = service.create(_ident(), _document_raw())[0]["routine_id"]
     for revision in range(1, routines.MAX_REVISIONS):

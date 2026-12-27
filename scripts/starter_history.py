@@ -78,10 +78,8 @@ def _tree_paths(sha: str) -> list[str]:
 
 
 def _blob_text(sha: str, path: str) -> str | None:
-    """`path`'s text at `sha`, normalised, or None when it is not valid UTF-8. Every blob this
-    walk has ever read under `RESOURCE_BASE` is plain UTF-8 text (checked against every blob
-    public history ever recorded there), so `git show`'s own UTF-8 decode is exact here -- never
-    lossy the way it would be for arbitrary binary content."""
+    """`path`'s text at `sha`, normalised, or None when it is not valid UTF-8. The resources are
+    UTF-8 text, so decoding `git show`'s output loses nothing."""
     return normal_text(winproc.git(REPO, "show", f"{sha}:{path}").encode("utf-8"))
 
 

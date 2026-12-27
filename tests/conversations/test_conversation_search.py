@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -23,6 +24,7 @@ from viki_agent import catalog as catalog_module
 from viki_agent.catalog import Catalog, project_dir
 from viki_agent.conversations import conversation_search as search_module
 from viki_agent.conversations.artifact_details import ArtifactDetails
+from viki_agent.conversations.continuation import VOICE_TAG, Exchange, quote
 from viki_agent.conversations.conversation_search import (
     SEGMENT_CHECK,
     Budget,
@@ -44,6 +46,7 @@ HEADERS = {"Authorization": "Bearer synthetic", "Origin": BASE}
 HANG_GUARD_S = 30
 UNBOUNDED = Budget(math.inf, lambda: False, lambda: 0.0)
 FIXTURES = Path(__file__).parents[1] / "fixtures"
+REPO = Path(__file__).parents[2]
 
 
 def make_catalog(tmp_path: Path, texts: list[str]) -> tuple[Catalog, Path]:
@@ -396,6 +399,23 @@ def test_the_prefilter_skips_only_entries_that_map_to_no_searchable_text(tmp_pat
     assert [e for e in entries if service._texts(e) and not _may_yield_text(e)] == []
 
 
+def test_a_search_leaves_out_what_the_app_adds_to_a_message(tmp_path: Path) -> None:
+    context = quote([Exchange("codex", "needle quoted", "an answer")])
+    voice = VOICE_TAG + "\n[vault excerpt] a.md, lines 1-1\nneedle in a note"
+    service, _path = make_catalog(tmp_path, ["one" + VOICE_TAG, "two" + voice, "3" + context])
+    search = ConversationSearch(service, lambda sid: (sid, None))
+    assert search.search(SID, "spoken answer")["hits"] == []
+    (hit,) = search.search(SID, "needle")["hits"]
+    assert "in a note" in json.dumps(hit["snapshot"])
+    assert service.search("spoken answer") == []
+
+
+def test_the_spoken_request_is_the_one_the_window_sends() -> None:
+    source = (REPO / "frontend/src/voice/spokenAnswer.ts").read_text(encoding="utf-8")
+    declared = source.split("export const SPOKEN_ANSWER_REQUEST =")[1].split(";", 1)[0]
+    assert "\n\n" + "".join(re.findall(r'"([^"]*)"', declared)) == VOICE_TAG
+
+
 def test_a_folded_steer_is_found_by_in_chat_search(tmp_path: Path) -> None:
     # catalog._build_chain's leaf must be a "user" or "assistant" entry (its own rule, not
     # this package's); a trailing assistant entry anchors one so the attachment ancestor is
@@ -516,6 +536,26 @@ def test_hit_and_ascii_response_budgets_are_truthful(
     result = service.search(SID, "needle")
     assert len(json.dumps(result)) + 128 <= 1000
     assert result["reason"] == "response_budget"
+
+
+def test_an_anchor_counts_only_the_turns_the_window_makes(tmp_path: Path) -> None:
+    catalog, path = make_catalog(tmp_path, ["needle", "later"])
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    hook = {
+        "uuid": str(uuid.UUID(int=900)),
+        "parentUuid": None,
+        "type": "attachment",
+        "timestamp": "2026-09-20T00:00:00.000Z",
+        "attachment": {"type": "hook_success", "hookName": "SessionStart", "content": "ok"},
+    }
+    rows[0]["parentUuid"] = hook["uuid"]
+    path.write_text("\n".join(json.dumps(row) for row in [hook, *rows]) + "\n", encoding="utf-8")
+    service = ConversationSearch(catalog, lambda sid: (sid, None))
+
+    for query, index in (("needle", 0), ("later", 1)):
+        page = service.anchor(SID, service.search(SID, query)["hits"][0]["anchor"])
+        assert page["state"] == "ready" and page["events"][0]["type"] == "user.message"
+        assert page["anchor_turn_index"] == index
 
 
 def test_anchor_shrinks_context_preserving_whole_target(

@@ -186,7 +186,8 @@ def test_upload_answers_decoder_unavailable_at_503(
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "decoder_unavailable"
     assert response.json()["error"]["message"] == (
-        "The image-checking feature is unavailable. Quit VIKI and run `uv sync`."
+        "The image-checking feature is unavailable. Quit VIKI Agent, then run its installer "
+        "again, or `uv sync` in a source checkout."
     )
 
 

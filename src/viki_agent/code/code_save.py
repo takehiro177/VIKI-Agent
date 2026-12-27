@@ -21,7 +21,11 @@ from viki_agent.vaults.vault_mutation import (
     MutationError,
     code_ref,
 )
-from viki_agent.vaults.vault_publication import REQUEST_LEASE_WAIT_S, VaultPublicationService
+from viki_agent.vaults.vault_publication import (
+    REQUEST_LEASE_WAIT_S,
+    RenamedOutcome,
+    VaultPublicationService,
+)
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
 
 Encoding = Literal["utf-8", "utf-8-bom", "utf-16-le", "utf-16-be"]
@@ -44,6 +48,8 @@ class SaveResult:
     status: Literal["saved", "no_change", "conflict"]
     sha256: str | None
     cleanup_pending: bool
+    # On a conflict: the file's ref on disk, which another program changed in letter case.
+    renamed_to: str | None = None
 
 
 def encode_text(text: str, *, encoding: Encoding, newline: Newline) -> bytes:
@@ -107,4 +113,10 @@ class CodeSaver:
         # `recovered` and `blocked` are what recovery answers, never a save.
         assert outcome.status in ("saved", "no_change", "conflict")
         sha256 = None if outcome.status == "conflict" else hashlib.sha256(content).hexdigest()
-        return SaveResult(outcome.operation_id, outcome.status, sha256, outcome.cleanup_pending)
+        return SaveResult(
+            outcome.operation_id,
+            outcome.status,
+            sha256,
+            outcome.cleanup_pending,
+            outcome.renamed_to if isinstance(outcome, RenamedOutcome) else None,
+        )

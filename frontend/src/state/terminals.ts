@@ -18,7 +18,8 @@
  *   recognised `terminal.*` shape, or fails that check, is ignored, never thrown.
  * - `agents()` and `start()` each send their own request and resolve once a reply matches its own
  *   `request_id`; a disconnect, a failed send, or `timeoutMs` with no reply resolves `null`
- *   (`agents`) or `{ code: "unavailable" }` (`start`) — the same code the server itself can send.
+ *   (`agents`), and for `start` `{ code: "no_answer" }` after a disconnect or
+ *   `{ code: "unavailable" }` after the other two.
  */
 import type { SocketClient } from "./socket";
 import type { AgentRow, TerminalFrame, TerminalRow } from "./terminalProtocol";
@@ -50,7 +51,10 @@ export type TerminalRefusalCode = Extract<
   { type: "terminal.refused" }
 >["data"]["code"];
 
-export type StartTerminalResult = { terminalId: string } | { code: TerminalRefusalCode };
+/** `no_answer`: the connection dropped, so the terminal may run. */
+export type StartTerminalResult =
+  | { terminalId: string }
+  | { code: TerminalRefusalCode | "no_answer" };
 
 export interface Terminals {
   getSnapshot(): TerminalsSnapshot;
@@ -186,12 +190,13 @@ export function createTerminals(
   }
 
   /** One `terminal.agents`/`terminal.start` round trip: resolves `unavailable` at once when
-   * `send` fails, on `timeoutMs` with no reply, or on a disconnect; otherwise resolves what
+   * `send` fails or on `timeoutMs` with no reply, and `lost` on a disconnect; otherwise resolves what
    * `onFrame` makes of whichever `terminal.*` reply arrives matching this call's own request id. */
   function call<T>(
     send: (requestId: string) => boolean,
     onFrame: (frame: TerminalFrame) => T,
     unavailable: T,
+    lost: T,
     onTimeout?: (requestId: string) => void,
   ): Promise<T> {
     const requestId = crypto.randomUUID();
@@ -208,7 +213,7 @@ export function createTerminals(
         onTimeout?.(requestId);
         settle(unavailable);
       }, timeoutMs);
-      pending.set(requestId, (frame) => settle(frame ? onFrame(frame) : unavailable));
+      pending.set(requestId, (frame) => settle(frame ? onFrame(frame) : lost));
       if (!send(requestId)) settle(unavailable);
     });
   }
@@ -265,6 +270,7 @@ export function createTerminals(
         (requestId) => client.send({ type: "terminal.agents", request_id: requestId }),
         (frame) => (frame.type === "terminal.agents" ? frame.data.agents : null),
         null,
+        null,
       );
     },
     start(args) {
@@ -285,6 +291,7 @@ export function createTerminals(
           return UNAVAILABLE;
         },
         UNAVAILABLE,
+        { code: "no_answer" },
         abandonStart,
       );
     },

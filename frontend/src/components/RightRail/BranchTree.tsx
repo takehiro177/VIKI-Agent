@@ -118,6 +118,7 @@ function Body({
   // The parent remounts this section per project, so the expansion needs no reset.
   const [all, setAll] = useState(false);
   if (tree.state === "untrusted") return <p className="work-note">{t("projects.why.untrusted")}</p>;
+  if (tree.state === "protected") return <p className="work-note">{t("projects.why.protected")}</p>;
   if (tree.state === "gone") return <p className="work-note">{t("projects.folder_gone")}</p>;
   const count = all || tree.more === null ? tree.rows.length : tree.shown;
   return (
@@ -195,7 +196,7 @@ export function BranchTree({
   return (
     <WorkFold
       title={tf("work_tab.tree.title", { project })}
-      total={String(tree.rows.length)}
+      total={tree.state === "ok" ? String(tree.rows.length) : ""}
       open={open}
       onToggle={onToggle}
     >

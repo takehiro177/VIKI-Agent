@@ -179,6 +179,8 @@ file, path or command; the note is Claude&#x27;s own words and can mention them,
 step count. 👀 is replaced by ✅ (done), ⚠️ (error) or ⏹ (stopped, including <code>!viki stop</code> and
 <code>!viki new</code>).</div></li>
 </ul>
+<p>If the bot stops during a turn, the status reply becomes &quot;Stopped&quot; when Mattermost can still be
+reached, and 👀 stays.</p>
 <p>Progress uses its own connection. If one of its calls fails, progress ends for that turn and the bot
 keeps running. A rate limit pauses progress.</p>
 <h3 id="long-replies-and-formatting">Long replies and formatting</h3>
@@ -187,13 +189,15 @@ keeps running. A rate limit pauses progress.</p>
 uses at most four posts of 12 KiB each, with a 64 KiB source-text cap.</div></li>
 <li><strong class="label-term">Readable formatting</strong><div class="label-body">chat replies and routine notices keep paragraphs, headings, lists,
 emphasis, and inline or fenced code readable.</div></li>
-<li><strong class="label-term">Neutralized markup</strong><div class="label-body">markup that could create mentions, HTML, images, or links is neutralized.
+<li><strong class="label-term">Neutralized markup</strong><div class="label-body">outside code, markup that could create mentions, HTML, images, or links is
+neutralized.
 URL-like tokens appear as inert inline code.</div></li>
 <li><strong class="label-term">Operation details</strong><div class="label-body">sent as complete literal JSON before choice instructions become active.</div></li>
 <li><strong class="label-term">Question details</strong><div class="label-body">a question&#x27;s detail is sent as a readable post listing its questions and
 options instead.</div></li>
 <li><strong class="label-term">Bot result notices</strong><div class="label-body">fit within 8 KiB after chat formatting.</div></li>
-<li><strong class="label-term">Not supported</strong><div class="label-body">Mattermost file uploads, attachments, edited posts, history, and search.</div></li>
+<li><strong class="label-term">Not supported</strong><div class="label-body">Mattermost file uploads, attachments, edited posts, history, and search. A
+message over 8 KiB, with a file or edited gets no answer.</div></li>
 </ul>
 <p>Editing or deleting a message right after sending it, before the bot has read it back from
 Mattermost, can stop the bot, which then says why. Send a new message instead of editing.</p>

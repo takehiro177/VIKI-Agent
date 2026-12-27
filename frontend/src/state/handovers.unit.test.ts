@@ -277,7 +277,12 @@ test("a chat's new session has the last one's record until the server's own is r
 
 test("a chat whose handovers still run works, it is not done", () => {
   const chat = view("parent", [turn("p", [])]);
-  const seen = { onScreen: null, unreadOf: () => true, lastShownOf: () => null };
+  const seen = {
+    onScreen: null,
+    unreadOf: () => true,
+    lastShownOf: () => null,
+    shownTurnOf: () => null,
+  };
   expect(chatState(chat, seen)).toBe("done");
   expect(chatState(chat, { ...seen, handingOf: () => true })).toBe("working");
 });
@@ -301,7 +306,7 @@ const returnedTurn = turn("r", [], {
 test("a turn the app opened reads the record, and ends like any reply", () => {
   expect(recordKey(view("own", [returnedTurn]), [], {})).toContain("r:returned:success");
   // Shown before it ended: it is news again.
-  expect(finishedSinceShown(view("own", [returnedTurn]), 0)).toBe(true);
+  expect(finishedSinceShown(view("own", [returnedTurn]), 0, null)).toBe(true);
 });
 
 test("the record is read again after the button, sent or refused", async () => {

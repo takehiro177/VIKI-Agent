@@ -153,8 +153,16 @@ def test_listing_returns_the_documented_shape(harness: Harness) -> None:
 
     assert listed.status_code == 200
     body = listed.json()
-    assert set(body) == {"captures", "projects", "partial", "omitted", "run"}
+    assert set(body) == {
+        "captures",
+        "projects",
+        "partial",
+        "omitted",
+        "omitted_projects",
+        "run",
+    }
     assert body["projects"] == [] and body["partial"] is False and body["omitted"] == 0
+    assert body["omitted_projects"] == 0
     assert body["run"] is None
     capture = body["captures"][0]
     assert set(capture) == {

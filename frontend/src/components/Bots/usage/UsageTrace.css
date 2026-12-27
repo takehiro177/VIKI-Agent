@@ -69,7 +69,7 @@
   font-weight: 500;
 }
 
-.bot-usage-trace-num {
+.bot-usage-trace-table .bot-usage-trace-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

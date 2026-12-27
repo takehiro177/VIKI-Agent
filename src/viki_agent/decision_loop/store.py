@@ -10,8 +10,8 @@ the inbox suggestions' restart stamps (`second_looks`, `project_plans`, `message
 `saved_restarts`, `restart_saved`), the idea runs' day count and tried hashes (`ideas`, no text)
 and the last hour's nudge and alert showings (`loud`).
 Each method checks its arguments, then the store's privacy, then runs one transaction, a write
-one except that `preferences`, `review_seen_at`, `spent_on`, `usage_on`, `showings_since`,
-`exposures_since`, `get_json`, `saved_restarts`, `learn_since` and `decision_records` only read;
+one except that `preferences`, `spent_on`, `usage_on`, `showings_since`, `exposures_since`,
+`get_json`, `saved_restarts`, `learn_since` and `decision_records` only read;
 `delete_decisions` removes selected episodes; `record` and `report` also prune the
 scope to `MAX_EPISODES` rows no older than `RETENTION_DAYS`, keeping the rows just inserted
 and then the newest others. While a clock correction leaves future dates, insertion order
@@ -29,9 +29,9 @@ import math
 import re
 import sqlite3
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from viki_agent.automation.routines import RoutineError, _uuid, parse_stamp, stamp
@@ -120,7 +120,10 @@ class EpisodeInput:
     `evidence` is stored as its canonical JSON beside `rules.evidence_key` of it.
     `answers_json` is a JSON object whose every value, at any depth, is a number; `terms` maps
     names to numbers and is stored as canonical JSON. `defer_until` is set exactly when `timing`
-    is "at". The vocabularies are the contract's; the bounds are the table's.
+    is "at". `after` is set for an item that ended and came back: the stamp of that end, which
+    keeps this decision apart from an equal one of the same day. `shows` is the episode the item
+    shows now: given, an equal episode that already has the user's feedback is taken again only
+    when it is that one. The vocabularies are the contract's; the bounds are the table's.
     """
 
     candidate: str
@@ -143,6 +146,8 @@ class EpisodeInput:
     input_tokens: int | None = None
     cost_micro_usd: int | None = None
     mission_id: str | None = None
+    after: str | None = None
+    shows: str | None = None
 
 
 @dataclass(frozen=True)
@@ -233,6 +238,14 @@ def _numbers(value: object) -> bool:
 
 def _no_constant(name: str) -> object:
     raise ValueError(name)  # NaN and the infinities are no JSON numbers
+
+
+def _parsed(text: str) -> object:
+    """The JSON value of a stored text, or None when it does not read."""
+    try:
+        return json.loads(text, parse_constant=_no_constant)
+    except ValueError, RecursionError:
+        return None
 
 
 def _saved_stamps(value: object) -> dict[str, datetime]:
@@ -396,6 +409,8 @@ def _decision(shared: Mapping[str, object], entry: EpisodeInput) -> dict[str, ob
     parts = [shared["scope"], shared["day"], entry.item_key, key, entry.state_hash]
     parts += [entry.policy_version, entry.level, entry.timing, entry.work, entry.kind]
     parts += [defer_until]
+    if entry.after is not None:
+        parts += [entry.after]
     return {
         **shared,
         "episode_id": str(uuid.uuid4()),
@@ -438,7 +453,8 @@ def _insert(connection: sqlite3.Connection, row: Mapping[str, object]) -> bool:
 def _prune(
     connection: sqlite3.Connection, scope: str, now: datetime, keep: tuple[str, ...] = ()
 ) -> None:
-    """Reserve places for each insert, including when the clock went back between writes."""
+    """Reserve places for each insert, including when the clock went back between writes. An
+    episode linked to an open suggestion stays, however old: its item still takes an answer."""
     # An engine cycle records its decisions in separate transactions. When old
     # dates are ahead of the clock, pruning by date would discard the preceding
     # decision as soon as the next one arrived. Only that case needs row order.
@@ -455,7 +471,7 @@ def _prune(
         "DELETE FROM decision_episodes WHERE scope=? AND (created_at<? OR episode_id IN "
         "(SELECT episode_id FROM decision_episodes WHERE scope=? AND created_at>=? "
         "AND episode_id NOT IN (SELECT value FROM json_each(?)) "
-        f"ORDER BY {order} LIMIT -1 OFFSET ?))",
+        f"ORDER BY {order} LIMIT -1 OFFSET ?)) AND NOT {_OPEN_SUGGESTION}",
         (
             scope,
             cutoff,
@@ -463,6 +479,7 @@ def _prune(
             cutoff,
             json.dumps(keep),
             max(0, MAX_EPISODES - len(keep)),
+            scope,
         ),
     )
 
@@ -502,10 +519,23 @@ def _prefs(connection: sqlite3.Connection, scope: str, now: datetime) -> Prefs:
     return Prefs(muted=frozenset(muted), later=later)
 
 
-def _spent(value: object, day: str) -> int:
-    """The micro-USD a `spend` value holds for *day*; another day or a malformed value is 0."""
+def count_day(stored: object, day: str) -> str:
+    """The day a count kept under *stored* goes on under when the local day is *day*: *stored*
+    when it is the very next day, since the local date can go back by one (a flight west, a
+    clock set right) and must not free what was used, else *day*, where a count of another day
+    starts over. A stored day further ahead came from a wrong clock and would hold for years."""
+    ahead = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    return ahead if stored == ahead else day
+
+
+def _spent(value: object, day: str) -> tuple[str, int]:
+    """The day a `spend` value counts under on *day* (`count_day`) and its micro-USD; another
+    day or a malformed value is 0."""
     found = _SPEND.fullmatch(value) if isinstance(value, str) else None
-    return int(found[2]) if found is not None and found[1] == day else 0
+    if found is None:
+        return day, 0
+    day = count_day(found[1], day)
+    return day, int(found[2]) if found[1] == day else 0
 
 
 _USAGE_BOUNDS = (
@@ -516,9 +546,9 @@ _USAGE_BOUNDS = (
 )
 
 
-def _usage(value: object, day: str) -> Usage:
-    """The Usage a scope's `usage` value holds for *day*; another day, or a value that is not
-    exactly those keys in bounds, is all zero."""
+def _usage(value: object, day: str) -> tuple[str, Usage]:
+    """The day a scope's `usage` value counts under on *day* (`count_day`) and its Usage; another
+    day, or a value that is not exactly those keys in bounds, is all zero."""
     parsed = None
     if isinstance(value, str):
         try:
@@ -527,12 +557,12 @@ def _usage(value: object, day: str) -> Usage:
             parsed = None
     if (
         isinstance(parsed, dict)
-        and parsed.get("day") == day
+        and parsed.get("day") == (counted := count_day(parsed.get("day"), day))
         and set(parsed) == {"day", *(name for name, _ in _USAGE_BOUNDS)}
         and all(_bounded_int(parsed[name], high) for name, high in _USAGE_BOUNDS)
     ):
-        return Usage(*(parsed[name] for name, _ in _USAGE_BOUNDS))
-    return Usage(0, 0, 0, 0)
+        return counted, Usage(*(parsed[name] for name, _ in _USAGE_BOUNDS))
+    return day, Usage(0, 0, 0, 0)
 
 
 def _is_stamp(value: object) -> bool:
@@ -615,15 +645,26 @@ class DecisionLoopStore:
         """Record each entry as a decision episode; answer the episodes in input order.
 
         An entry whose scope, day, item_key, evidence, state_hash, policy_version, level,
-        timing, work, kind and defer_until all equal a stored episode's answers that episode,
-        with its id, columns, exposures and feedback unchanged.
+        timing, work, kind, defer_until and after all equal a stored episode's answers that
+        episode, with its id, columns, exposures and feedback unchanged, unless `shows` tells it
+        apart.
         """
         shared = _shared(scope, trigger, now, day)
         rows = [_decision(shared, entry) for entry in entries]
         with self._transaction() as connection:
             inserted: list[str] = []
-            for row in rows:
-                if _insert(connection, row):
+            for row, entry in zip(rows, entries, strict=True):
+                new = _insert(connection, row)
+                if not new and entry.shows is not None:
+                    answered = connection.execute(
+                        "SELECT 1 FROM decision_episodes WHERE scope=? AND dedupe_key=? "
+                        "AND feedback IS NOT NULL AND episode_id<>?",
+                        (scope, row["dedupe_key"], entry.shows),
+                    ).fetchone()
+                    if answered:
+                        row["dedupe_key"] = sha256_hex(f"{row['dedupe_key']}|{stamp(now)}")
+                        new = _insert(connection, row)
+                if new:
                     inserted.append(str(row["episode_id"]))
             found = [
                 connection.execute(
@@ -784,25 +825,11 @@ class DecisionLoopStore:
             _upsert_preference(connection, scope, "review_seen", stamped, stamped)
             return _prefs(connection, scope, now)
 
-    def review_seen_at(self, scope: str) -> datetime | None:
-        _require_scope(scope)
-        with self._transaction(write=False) as connection:
-            row = connection.execute(
-                "SELECT value FROM decision_preferences WHERE scope=? AND name='review_seen'",
-                (scope,),
-            ).fetchone()
-        if row is None:
-            return None
-        try:
-            return parse_stamp(row[0])
-        except ValueError:
-            return None
-
     def add_spend(self, scope: str, day: str, micro_usd: int, now: datetime) -> int:
         """Add *micro_usd* to the scope's measured spend on *day*; answer its total for the day.
 
-        The `spend` preference holds one day as "<day>:<micro-USD>": when it holds another day,
-        or is malformed, the total starts again at *micro_usd*.
+        The `spend` preference holds one day as "<day>:<micro-USD>": when it holds another day
+        (`count_day`), or is malformed, the total starts again at *micro_usd*.
         """
         _require_scope(scope)
         _require_day(day)
@@ -813,8 +840,9 @@ class DecisionLoopStore:
                 "SELECT value FROM decision_preferences WHERE scope=? AND name='spend'",
                 (scope,),
             ).fetchone()
-            total = (0 if row is None else _spent(row[0], day)) + micro_usd
-            _upsert_preference(connection, scope, "spend", f"{day}:{total}", stamped)
+            on, spent = _spent(None if row is None else row[0], day)
+            total = spent + micro_usd
+            _upsert_preference(connection, scope, "spend", f"{on}:{total}", stamped)
         return total
 
     def spent_on(self, day: str) -> int:
@@ -825,7 +853,7 @@ class DecisionLoopStore:
             rows = connection.execute(
                 "SELECT value FROM decision_preferences WHERE name='spend'"
             ).fetchall()
-        return sum(_spent(value, day) for (value,) in rows)
+        return sum(_spent(value, day)[1] for (value,) in rows)
 
     def add_usage(
         self,
@@ -846,8 +874,8 @@ class DecisionLoopStore:
         (`Usage`).
 
         "usage" holds canonical JSON {"calls","day","held_back","shadow_calls","tokens"}; a
-        stored value for another day, or one that does not read back, restarts every count at
-        0. Each count saturates at `_CEILING`, tokens at `_TOKENS_CEILING`.
+        stored value for another day (`count_day`), or one that does not read back, restarts
+        every count at 0. Each count saturates at `_CEILING`, tokens at `_TOKENS_CEILING`.
         """
         _require_scope(scope)
         _require_day(day)
@@ -861,15 +889,16 @@ class DecisionLoopStore:
             spend_row = connection.execute(
                 "SELECT value FROM decision_preferences WHERE scope=? AND name='spend'", (scope,)
             ).fetchone()
-            total = (0 if spend_row is None else _spent(spend_row[0], day)) + micro_usd
-            _upsert_preference(connection, scope, "spend", f"{day}:{total}", stamped)
+            on, spent = _spent(None if spend_row is None else spend_row[0], day)
+            total = spent + micro_usd
+            _upsert_preference(connection, scope, "spend", f"{on}:{total}", stamped)
 
             usage_row = connection.execute(
                 "SELECT value FROM decision_preferences WHERE scope=? AND name='usage'", (scope,)
             ).fetchone()
-            before = _usage(usage_row[0] if usage_row is not None else None, day)
+            on, before = _usage(usage_row[0] if usage_row is not None else None, day)
             after = {
-                "day": day,
+                "day": on,
                 "calls": min(before.calls + calls, _CEILING),
                 "shadow_calls": min(before.shadow_calls + shadow_calls, _CEILING),
                 "tokens": min(before.tokens + tokens, _TOKENS_CEILING),
@@ -886,7 +915,7 @@ class DecisionLoopStore:
             rows = connection.execute(
                 "SELECT value FROM decision_preferences WHERE name='usage'"
             ).fetchall()
-        totals = [_usage(value, day) for (value,) in rows]
+        totals = [_usage(value, day)[1] for (value,) in rows]
         return Usage(
             calls=sum(usage.calls for usage in totals),
             shadow_calls=sum(usage.shadow_calls for usage in totals),
@@ -898,10 +927,10 @@ class DecisionLoopStore:
         """Log that the scope's item *item_key* began to show a nudge or an alert at *at*.
 
         The `loud` preference holds the log as canonical JSON, a list of [item_key, stamp]
-        pairs oldest first: this showing joins it, showings from more than an hour before *at*
-        leave it, and only the newest `MAX_SHOWINGS` stay, so it stays far below
-        MAX_JSON_BYTES. An item that shows again is logged again. A logged value or entry that
-        does not read back counts as no showing, and this write drops it.
+        pairs oldest first: this showing joins it, showings from more than an hour before *at*, or
+        from after it (a clock that ran ahead), leave it, and only the newest `MAX_SHOWINGS` stay,
+        so it stays far below MAX_JSON_BYTES. An item that shows again is logged again. A logged
+        value or entry that does not read back counts as no showing, and this write drops it.
         """
         _require_scope(scope)
         _require(item_key is not None and _hex_key(item_key))
@@ -913,20 +942,26 @@ class DecisionLoopStore:
                 [*_showings(connection, scope), (item_key, stamped)],
                 key=lambda entry: (entry[1], entry[0]),
             )
-            kept = [entry for entry in logged if entry[1] >= cutoff][-MAX_SHOWINGS:]
+            kept = [entry for entry in logged if cutoff <= entry[1] <= stamped][-MAX_SHOWINGS:]
             _upsert_preference(connection, scope, SHOWINGS, canonical_json(kept), stamped)
 
     def showings_since(
-        self, scope: str, since: datetime, *, exclude_item: str | None = None
+        self,
+        scope: str,
+        since: datetime,
+        *,
+        until: datetime | None = None,
+        exclude_item: str | None = None,
     ) -> int:
-        """How many logged showings (`add_showing`) happened at or after *since*, summed over
+        """How many logged showings (`add_showing`) happened at or after *since*, and at or before
+        *until*, which leaves out those a clock that ran ahead stamped, summed over
         every scope's log as `spent_on` sums spend: the user's attention spans the workspaces.
         This scope's showings of *exclude_item* are left out; another scope's item of the same
         key still counts."""
         _require_scope(scope)
         _require(isinstance(since, datetime))
         _require(_hex_key(exclude_item))
-        start = stamp(since)
+        start, end = stamp(since), None if until is None else stamp(until)
         with self._transaction(write=False) as connection:
             rows = connection.execute(
                 "SELECT scope, value FROM decision_preferences WHERE name=?", (SHOWINGS,)
@@ -935,7 +970,9 @@ class DecisionLoopStore:
             1
             for logged_scope, value in rows
             for key, at in _logged(value)
-            if at >= start and (logged_scope != scope or key != exclude_item)
+            if at >= start
+            and (end is None or at <= end)
+            and (logged_scope != scope or key != exclude_item)
         )
 
     def exposures_since(self, scope: str, since: datetime) -> dict[str, int]:
@@ -970,12 +1007,7 @@ class DecisionLoopStore:
             row = connection.execute(
                 "SELECT value FROM decision_preferences WHERE scope=? AND name=?", (scope, name)
             ).fetchone()
-        if row is None:
-            return None
-        try:
-            return json.loads(row[0], parse_constant=_no_constant)
-        except ValueError, RecursionError:
-            return None
+        return None if row is None else _parsed(row[0])
 
     def set_json(self, scope: str, name: str, value: object, now: datetime) -> None:
         """Store *value* as the scope's `lambda`, `learned`, `second_looks`, `project_plans`,
@@ -990,6 +1022,23 @@ class DecisionLoopStore:
         _require(len(text) <= MAX_JSON_BYTES)  # ASCII, so one byte per character
         stamped = stamp(now)
         with self._transaction() as connection:
+            _upsert_preference(connection, scope, name, text, stamped)
+
+    def update_json(
+        self, scope: str, name: str, change: Callable[[object], object], now: datetime
+    ) -> None:
+        """Store what `change` makes of the scope's *name* value (as `get_json` answers it), read
+        and written in one write transaction, so of two changes at once neither is lost. What
+        `change` raises stores nothing."""
+        _require_scope(scope)
+        _require(name in JSON_NAMES)
+        stamped = stamp(now)
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT value FROM decision_preferences WHERE scope=? AND name=?", (scope, name)
+            ).fetchone()
+            text = canonical_json(change(None if row is None else _parsed(row[0])))
+            _require(len(text) <= MAX_JSON_BYTES)
             _upsert_preference(connection, scope, name, text, stamped)
 
     def saved_restarts(self, scope: str) -> dict[str, datetime]:
@@ -1010,12 +1059,7 @@ class DecisionLoopStore:
                 "SELECT value FROM decision_preferences WHERE scope=? AND name=?",
                 (scope, SAVED_RESTARTS),
             ).fetchone()
-            try:
-                held = _saved_stamps(
-                    json.loads(row[0], parse_constant=_no_constant) if row else None
-                )
-            except ValueError, RecursionError:
-                held = {}
+            held = _saved_stamps(_parsed(row[0]) if row else None)
             held[name] = parse_stamp(stamp(now))  # as it reads back
             newest = sorted(held.items(), key=lambda pair: pair[1], reverse=True)
             kept = dict(newest[:MAX_SAVED_RESTARTS])

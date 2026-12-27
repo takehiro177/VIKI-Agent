@@ -7,6 +7,7 @@ import {
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import { HANG_GUARD_MS } from "../../testing/hangGuard";
+import { localClock } from "../Context/localClock";
 import { ToolsInventory, type ToolsInventoryChat } from "./ToolsInventory";
 
 const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
@@ -88,7 +89,7 @@ it("names the selected session and renders observation and source values as repo
   const context = within(await screen.findByRole("region", { name: "Session observation" }));
   expect(context.getByRole("heading", { name: "Observed in this session" })).toBeTruthy();
   expect(context.getByText("Beta")).toBeTruthy();
-  expect(context.getByText(`Observed: ${observed}`)).toBeTruthy();
+  expect(context.getByText(`Observed: ${localClock(observed)}`)).toBeTruthy();
   expect(screen.getByText("Source: plugin")).toBeTruthy();
   expect(container.querySelector("time")).toBeNull();
   expect(get).toHaveBeenCalledExactlyOnceWith("s2", expect.anything());

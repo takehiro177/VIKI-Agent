@@ -7,6 +7,7 @@ in-memory caches.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -33,6 +34,7 @@ from viki_agent.catalog import (
     project_dir,
 )
 from viki_agent.conversations.continuation import Exchange, Gap, exchanges, quote
+from viki_agent.conversations.conversation_search import ConversationSearch
 from viki_agent.events import Event, SessionRow, history_item
 
 VAULT = Path("C:/Vault")
@@ -126,20 +128,6 @@ def test_a_parentuuid_cycle_does_not_hang_and_is_ignored() -> None:
     assert [e["uuid"] for e in chain] == ["r", "s"]
 
 
-def test_an_unresolvable_parentuuid_ends_the_chain_walk() -> None:
-    # decoy sits earlier in file order but is not mid's real parent (mid's true parent was
-    # trimmed from this file, e.g. by a partial write or hand-edit). The walk must stop at mid,
-    # exactly as the SDK port does — never splice in decoy just because it happens to precede
-    # mid in file order.
-    decoy = {"type": "progress", "uuid": "decoy", "parentUuid": None, "isSidechain": False}
-    mid = {"type": "progress", "uuid": "mid", "parentUuid": "missing", "isSidechain": False}
-    leaf = _assistant("leaf", "mid", "answer", 1)
-
-    chain = _build_chain([decoy, mid, leaf])
-
-    assert [e["uuid"] for e in chain] == ["mid", "leaf"]
-
-
 def test_history_reaches_back_across_two_compactions(tmp_path: Path) -> None:
     home = tmp_path / "home"
     folder = project_dir(home, VAULT)
@@ -167,18 +155,156 @@ def test_history_reaches_back_across_two_compactions(tmp_path: Path) -> None:
     assert prompts == ["one", "two", "three"]
 
 
-def test_a_compact_boundary_with_a_missing_logical_parent_stops_the_walk() -> None:
-    u1 = _user("u1", None, "unreachable", 1)
-    a1 = _assistant("a1", "u1", "unreachable-ans", 2)
-    # c1's logicalParentUuid points nowhere in this file (e.g. the real ancestor was trimmed).
-    c1 = _compact("c1", "does-not-exist", 3)
-    sum1 = _summary("sum1", "c1", 4)
-    u2 = _user("u2", "sum1", "reachable", 5)
-    a2 = _assistant("a2", "u2", "reachable-ans", 6)
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_compact_boundary_that_names_an_unwritten_entry_keeps_the_older_part(
+    recorded: bool,
+) -> None:
+    u1 = _user("u1", None, "first", 1)
+    a1 = _assistant("a1", "u1", "answer", 2)
+    late = _user("late", "a1", "sent while it compacted", 3)
+    side = _user("side", None, "a side agent's", 4, isSidechain=True)
+    c1 = _compact("c1", "never-written", 5)
+    if recorded:
+        c1["compactMetadata"] = {"trigger": "auto", "preservedSegment": {"tailUuid": "a1"}}
+    sum1 = _summary("sum1", "c1", 6)
+    u2 = _user("u2", "sum1", "next", 7)
+    a2 = _assistant("a2", "u2", "answer", 8)
 
-    chain = _build_chain([u1, a1, c1, sum1, u2, a2])
+    chain = _build_chain([u1, a1, late, side, c1, sum1, u2, a2])
 
-    assert [e["uuid"] for e in chain] == ["c1", "sum1", "u2", "a2"]
+    before = ["u1", "a1"] if recorded else ["u1", "a1", "late"]
+    assert [e["uuid"] for e in chain] == [*before, "c1", "sum1", "u2", "a2"]
+
+
+def test_entries_written_a_second_time_do_not_cut_the_chat() -> None:
+    a1 = _assistant("a1", "u1", "one", 2)
+    c1, c2, c3 = _compact("c1", "a1", 3), _compact("c2", "a1", 6), _compact("c3", "a2", 8)
+    entries = [
+        _user("u1", None, "first", 1),
+        a1,
+        c1,
+        _user("u2", "c1", "second", 4),
+        _assistant("a2", "u2", "two", 5),
+        c2,
+        {**a1, "parentUuid": "c2"},
+        c3,
+        _user("u3", "c3", "third", 9),
+        _assistant("a3", "u3", "three", 10),
+    ]
+    chain = [entry["uuid"] for entry in _build_chain(entries)]
+    assert chain == ["u1", "a1", "c1", "u2", "a2", "c3", "u3", "a3"]
+
+
+def test_a_command_s_answer_at_the_end_of_a_chat_is_on_the_chain_and_found(tmp_path: Path) -> None:
+    asked = _user("u1", None, "<command-name>/context</command-name>", 1)
+    answer = {
+        "type": "system",
+        "subtype": "local_command",
+        "uuid": "s1",
+        "parentUuid": "u1",
+        "content": "<local-command-stdout>12%</local-command-stdout>",
+    }
+    assert [entry["uuid"] for entry in _build_chain([asked, answer])] == ["u1", "s1"]
+    home = tmp_path / "home"
+    _write(project_dir(home, VAULT), SID, [asked, answer])
+    [hit] = Catalog(home, VAULT).search("12%")
+    assert (hit.role, hit.snippet) == ("assistant", "12%")
+
+
+def test_a_fork_does_not_count_as_a_chat_the_user_started(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = [f"00000000-0000-4000-8000-00000000000{n}" for n in range(3)]
+    for session_id, via in zip(ids, (None, "fork", "compact"), strict=True):
+        source = {"type": "claude_code_session", "id": ids[0], "via": via}
+        origin = {"type": "derived-from", "sessions": [source]}
+        lines = [_user("u1", None, "hello", 1), _assistant("a1", "u1", "hi", 2)]
+        _write(project_dir(home, VAULT), session_id, [*([origin] if via else []), *lines])
+    rows = {row.session_id: row.automatic for row in Catalog(home, VAULT).sessions()}
+    assert [rows[session_id] for session_id in ids] == [False, True, False]
+
+
+def test_an_entry_whose_parent_was_lost_follows_the_one_written_before_it() -> None:
+    u1 = _user("u1", None, "first", 1)
+    a1 = _assistant("a1", "u1", "answer", 2)
+    u2 = _user("u2", "lost-in-a-crash", "next", 3)
+    a2 = _assistant("a2", "u2", "answer", 4)
+    assert [e["uuid"] for e in _build_chain([u1, a1, u2, a2])] == ["u1", "a1", "u2", "a2"]
+    # A tail window starts at such an entry: nothing is before it.
+    assert [e["uuid"] for e in _build_chain([u2, a2])] == ["u2", "a2"]
+
+
+def _call(uuid: str, parent: str, call_id: str, n: int, reply: str = "msg") -> dict[str, Any]:
+    """One tool call of the reply `reply`: the CLI writes an entry per call."""
+    block = {"type": "tool_use", "id": call_id, "name": "Read", "input": {}}
+    message = {"id": reply, "role": "assistant", "content": [block]}
+    return _assistant(uuid, parent, "", n, message=message)
+
+
+def _result(uuid: str, parent: str, call_id: str, n: int, **extra: Any) -> dict[str, Any]:
+    block = {"type": "tool_result", "tool_use_id": call_id, "content": f"output of {call_id}"}
+    return _user(uuid, parent, "", n, message={"role": "user", "content": [block]}, **extra)
+
+
+@pytest.mark.parametrize(
+    ("continued_from", "order"),
+    [
+        ("r2", ["t1", "t2", "t1", "t2"]),  # the second call's branch: the first result was lost
+        ("r1", ["t1", "t2", "t2", "t1"]),  # the first call's: the second call and its result were
+    ],
+)
+def test_history_keeps_every_parallel_tool_call_and_its_result(
+    tmp_path: Path, continued_from: str, order: list[str]
+) -> None:
+    home = tmp_path / "home"
+    lines = [
+        _user("u1", None, "read both", 1),
+        _call("a1", "u1", "t1", 2),
+        _call("a2", "a1", "t2", 3),
+        _result("r1", "a1", "t1", 4),
+        _result("r2", "a2", "t2", 5),
+        _assistant("a3", continued_from, "both read", 6),
+    ]
+    _write(project_dir(home, VAULT), SID, lines)
+
+    page = Catalog(home, VAULT).history(SID)
+
+    steps = [e for e in page.events if e.TYPE.startswith("tool.")]
+    assert [e.block_id for e in steps] == order  # type: ignore[attr-defined]
+    assert sum(e.TYPE == "tool.done" for e in steps) == 2
+    assert [page.events[0].TYPE, page.events[-1].TYPE] == ["user.message", "text.done"]
+
+
+def test_a_rewound_branch_s_parallel_calls_stay_out_of_the_chain() -> None:
+    kept = [_user("u1", None, "first", 1), _call("a1", "u1", "t1", 2), _result("r1", "a1", "t1", 3)]
+    rewound = [
+        _user("u2", "r1", "edited away", 4),
+        _call("b1", "u2", "t2", 5, reply="old"),
+        _call("b2", "b1", "t3", 6, reply="old"),
+        _result("s1", "b1", "t2", 7),
+        _result("s2", "b2", "t3", 8),
+    ]
+    now = [_user("u3", "r1", "instead", 9), _assistant("a3", "u3", "done", 10)]
+
+    chain = _build_chain([*kept, *rewound, *now])
+
+    assert [e["uuid"] for e in chain] == ["u1", "a1", "r1", "u3", "a3"]
+
+
+def test_a_result_under_another_reply_is_placed_only_for_a_call_nothing_answers() -> None:
+    first = [_user("u1", None, "go", 1), _call("a1", "u1", "t1", 2), _call("a2", "a1", "t2", 3)]
+    # `stray` answers t1 but hangs under a reply that is not on the chain; `repeat` answers t2,
+    # which the chain already answers; `other` is a subagent's, so it cannot answer t1.
+    beside = [
+        _call("x", "u1", "t9", 4, reply="other"),
+        _result("other", "x", "t1", 5, agentId="sub"),
+        _result("stray", "x", "t1", 6),
+        _result("repeat", "x", "t2", 7),
+    ]
+    then = [_result("r2", "a2", "t2", 8), _assistant("a3", "r2", "done", 9)]
+
+    chain = _build_chain([*first, *beside, *then])
+
+    assert [e["uuid"] for e in chain] == ["u1", "a1", "a2", "stray", "r2", "a3"]
 
 
 def test_crlf_line_endings_are_read(tmp_path: Path) -> None:
@@ -321,6 +447,110 @@ def test_a_query_with_no_ascii_letter_still_matches_a_line_full_of_capitals(
     assert [h.role for h in reader.search("qrs")] == ["user"]
 
 
+@pytest.mark.parametrize(
+    ("text", "query"),
+    [
+        ("これでどう？ いいかな", "どう？"),
+        ("これでどう？ いいかな", "どう?"),
+        ("（仮）の案です", "（仮）"),
+        ("これでいこう！", "これでいこう！"),
+        ("ｻｰﾊﾞｰを再起動", "ｻｰﾊﾞｰ"),
+        ("それは…", "…"),
+        ("Grepで探して", "ＧＲＥＰで"),
+        ("第１０回の記録", "第１０回"),
+        ("ＧＲＥＰ の結果", "ＧＲＥＰ"),
+        ("École fermée", "École"),
+        ("École fermée", "école"),
+        ("Über uns", "über"),
+        ("Привет, мир", "привет"),
+        ("ПРИВЕТ", "Привет"),
+        ("Hauptstraße 5", "Hauptstraße"),
+        ("two words here", "two   words"),
+        ("two  words here", "two words"),
+    ],
+)
+def test_search_finds_text_in_the_spelling_it_was_written_in(
+    tmp_path: Path, text: str, query: str
+) -> None:
+    home = tmp_path / "home"
+    lines = [_user("u1", None, "hello", 1), _assistant("a1", "u1", f"{text} end", 2)]
+    _write(project_dir(home, VAULT), SID, lines)
+    catalog = Catalog(home, VAULT)
+
+    (body,) = catalog.run_search(query).hits
+    (title, _) = catalog.run_search(query, titles={SID: text}).hits
+
+    assert body.role == "assistant" and body.snippet == " ".join(f"{text} end".split())
+    assert title.role == "title" and title.snippet == text
+
+
+def test_a_search_snippet_is_cut_around_the_match_in_the_original_text(tmp_path: Path) -> None:
+    """Each "㌔" folds to two characters, so a place taken from the folded text lies too far on."""
+    home = tmp_path / "home"
+    reply = "㌔" * 400 + "目印？" + "後" * 400
+    lines = [_user("u1", None, "hello", 1), _assistant("a1", "u1", reply, 2)]
+    _write(project_dir(home, VAULT), SID, lines)
+
+    (found,) = Catalog(home, VAULT).search("目印?")
+
+    assert "㌔目印？後" in found.snippet and len(found.snippet) <= 120
+
+
+def test_many_matching_titles_leave_room_for_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(catalog_module, "SEARCH_LIMIT", 4)
+    home = tmp_path / "home"
+    ids = [f"00000000-0000-4000-8000-00000000000{n}" for n in range(6)]
+    for n, session_id in enumerate(ids):
+        lines = [_user("u1", None, "hello", n), _assistant("a1", "u1", "needle", n + 1)]
+        _write(project_dir(home, VAULT), session_id, lines)
+    result = Catalog(home, VAULT).run_search("needle", titles=dict.fromkeys(ids, "The needle"))
+    assert [hit.role for hit in result.hits] == ["title", "assistant"] * 2
+    assert (result.scanned, result.reason) == (2, "hit_limit")
+
+
+def test_an_old_chat_is_found_by_title_when_the_time_ends_before_its_file(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    ids = [f"00000000-0000-4000-8000-00000000000{n}" for n in range(3)]
+    for n, session_id in enumerate(ids):
+        lines = [_user("u1", None, "hello", n), _assistant("a1", "u1", "needle", n + 1)]
+        path = _write(project_dir(home, VAULT), session_id, lines)
+        os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
+    reader = Catalog(home, VAULT)
+    reader.list_sessions()
+    now = [0.0]
+
+    def read_slowly(*args: Any, **kwargs: Any) -> Any:
+        now[0] += 10.0
+        return search(*args, **kwargs)
+
+    search = reader._search_transcript
+    reader._search_transcript = read_slowly  # type: ignore[method-assign]
+    result = reader.run_search("needle", clock=lambda: now[0], titles={ids[0]: "The needle"})
+
+    assert [(hit.session_id, hit.role) for hit in result.hits][-1] == (ids[0], "title")
+    assert (result.scanned, result.total, result.reason) == (1, 3, "time_budget")
+
+
+def test_a_chat_that_folds_too_slowly_ends_the_search_and_keeps_its_title(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    lines = [_user("u1", None, "hello", 1), _assistant("a1", "u1", "needle " + "ﷺ" * 9000, 2)]
+    _write(project_dir(home, VAULT), SID, lines)
+    reader = Catalog(home, VAULT)
+    reader.list_sessions()
+    half_seconds, checks = itertools.count(), itertools.count()
+    query = "needle ﷺ x"
+
+    slow = reader.run_search(
+        query, clock=lambda: next(half_seconds) / 2, titles={SID: "needle ﷺ x"}
+    )
+    dropped = reader.run_search(query, cancelled=lambda: next(checks) > 1)
+
+    assert ([hit.role for hit in slow.hits], slow.reason) == (["title"], "time_budget")
+    assert (dropped.hits, dropped.reason) == ([], "cancelled")
+
+
 def test_a_bare_command_is_the_first_prompt_as_typed(tmp_path: Path) -> None:
     home = tmp_path / "home"
     folder = project_dir(home, VAULT)
@@ -333,6 +563,56 @@ def test_a_bare_command_is_the_first_prompt_as_typed(tmp_path: Path) -> None:
     [row] = Catalog(home, VAULT).sessions()
 
     assert (row.first_prompt, row.title) == ("/daily", "/daily")
+
+
+def test_a_chat_that_began_with_blanks_is_listed_by_its_next_message(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    folder = project_dir(home, VAULT)
+    first, answer = _user("u1", None, " ", 1), _assistant("a1", "u1", "A chart.", 2)
+    _write(folder, SID, [first, answer, _user("u2", "a1", "what is this chart?", 3)])
+
+    [row] = Catalog(home, VAULT).sessions()
+
+    assert row.title == "what is this chart?"
+
+
+@pytest.mark.parametrize("query", ["/research", "tide", "/research tide"])
+def test_a_slash_command_is_found_by_its_name_and_its_words(tmp_path: Path, query: str) -> None:
+    home = tmp_path / "home"
+    folder = project_dir(home, VAULT)
+    named = "<command-message>research</command-message>\n<command-name>/research</command-name>\n"
+    command = _user(_uuid(3), _uuid(2), named + "<command-args>tide tables</command-args>", 3)
+    lines = [
+        _user(_uuid(1), None, "hello", 1),
+        _assistant(_uuid(2), _uuid(1), "hi", 2),
+        command,
+        _assistant(_uuid(4), _uuid(3), "done", 4),
+    ]
+    _write(folder, SID, lines)
+    assert [hit.role for hit in Catalog(home, VAULT).search(query)] == ["user"]
+    in_chat = ConversationSearch(Catalog(home, VAULT), lambda session: (session, None))
+    assert len(in_chat.search(SID, query)["hits"]) == 1
+
+
+def test_the_last_cli_version_is_the_newest_entry_that_names_one(tmp_path: Path) -> None:
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    catalog = Catalog(home, vault)
+    assert catalog.last_cli_version(SID) is None
+    folder = project_dir(home, vault)
+    _write(folder, SID, [_user(_uuid(1), None, "hello", 1)])
+    assert catalog.last_cli_version(SID) is None
+    path = _write(
+        folder,
+        SID,
+        [
+            _user(_uuid(1), None, "hello", 1, version="2.1.309"),
+            _assistant(_uuid(2), _uuid(1), "hi", 2, version="2.1.300"),
+            {"type": "last-prompt"},
+        ],
+    )
+    with path.open("ab") as fh:
+        fh.write(b'{"version": "2.1.3')  # a torn last line
+    assert catalog.last_cli_version(SID) == "2.1.300"
 
 
 def test_non_uuid_session_id_is_treated_as_missing(tmp_path: Path) -> None:
@@ -964,12 +1244,14 @@ def test_one_turn_over_the_entry_bound_is_still_one_whole_page(tmp_path: Path) -
     assert older.next_before_uuid is None
 
 
-def test_a_background_agents_close_survives_a_page_boundary(tmp_path: Path) -> None:
+@pytest.mark.parametrize("folded", [False, True])
+def test_a_background_agents_close_survives_a_page_boundary(tmp_path: Path, folded: bool) -> None:
     """A background agent's tool_result says async_launched and leaves its routing row open;
     what closes it is the <task-notification> injected whenever it finishes, however many turns
-    later. That entry starts no turn, so the launch and the close can land on different pages —
-    and a Mapper only closes a row whose launch it saw. The live path emits subagent.done for
-    these same entries, so the history path must too."""
+    later, and saved as an attachment when it was `folded` into a running reply. That entry
+    starts no turn, so the launch and the close can land on different pages, and a Mapper only
+    closes a row whose launch it saw. The live path emits subagent.done for these same entries,
+    so the history path must too."""
     home = tmp_path / "home"
     folder = project_dir(home, VAULT)
     tool_id = "toolu_bg"
@@ -1003,15 +1285,22 @@ def test_a_background_agents_close_survives_a_page_boundary(tmp_path: Path) -> N
             _assistant(reply, prompt, f"Answer {n}", 6),
         ]
         parent = reply
-    lines.append(
-        _user(
-            _uuid(9_999),
-            parent,
-            f"<task-notification><tool-use-id>{tool_id}</tool-use-id>"
-            "<status>completed</status></task-notification>",
-            7,
-        )
+    text = (
+        f"<task-notification><tool-use-id>{tool_id}</tool-use-id>"
+        "<status>completed</status></task-notification>"
     )
+    notice = _user(_uuid(9_999), parent, text, 7)
+    if folded:
+        del notice["message"]
+        notice["type"] = "attachment"
+        notice["attachment"] = {
+            "type": "queued_command",
+            "commandMode": "task-notification",
+            "prompt": text,
+        }
+    lines.append(notice)
+    if folded:  # into a running turn, whose reply goes on after it
+        lines.append(_assistant(_uuid(10_000), _uuid(9_999), "Noted.", 8))
     _write(folder, SID, lines)
     reader = Catalog(home, VAULT)
 
@@ -1203,7 +1492,7 @@ def test_main_entrypoints_read_this_app_as_ours(tmp_path: Path) -> None:
     cannot widen into hiding genuinely foreign sessions."""
     home = tmp_path / "home"
     folder = project_dir(home, VAULT)
-    entrypoints = ("viki-agent", "sdk-py")
+    entrypoints = ("viki-agent", "sdk-py", "claude-desktop")
     for n, entrypoint in enumerate(entrypoints):
         u1 = _user(f"u{n}", None, f"one {n}", 1, entrypoint=entrypoint)
         a1 = _assistant(f"a{n}", f"u{n}", "ans", 2, entrypoint=entrypoint)
@@ -1213,6 +1502,7 @@ def test_main_entrypoints_read_this_app_as_ours(tmp_path: Path) -> None:
 
     assert rows["viki-agent"] is False
     assert rows["sdk-py"] is True
+    assert rows["claude-desktop"] is False  # the user's own chats too
 
 
 @pytest.mark.vault
@@ -1600,6 +1890,111 @@ def test_the_catalog_finds_a_long_folder_s_transcript(tmp_path: Path) -> None:
     record["cwd"] = os.path.realpath(vault)
     transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
     assert Catalog(claude_home, vault).exists(LONG_ID)
+
+
+def test_search_finds_a_message_sent_into_a_running_reply(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    steer = {"type": "queued_command", "commandMode": "prompt", "prompt": "add the walrus chart"}
+    note = {"type": "file", "filename": "walrus.md", "content": "walrus"}
+    rows = [
+        _user("u1", None, "start", 1),
+        *(
+            {**_user(uuid, parent, "", n), "type": "attachment", "attachment": attachment}
+            for uuid, parent, n, attachment in (("s1", "u1", 2, steer), ("f1", "s1", 3, note))
+        ),
+    ]
+    _write(project_dir(home, VAULT), SID, rows)
+
+    hits = Catalog(home, VAULT).run_search("walrus").hits
+
+    assert [(hit.role, hit.snippet) for hit in hits] == [("user", "add the walrus chart")]
+
+
+def test_search_finds_a_terminal_command_as_the_chat_shows_it(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    folder = project_dir(home, VAULT)
+    command = "<bash-input>npm test</bash-input>"
+    _write(folder, SID, [_user(_uuid(1), None, "hi", 1), _user(_uuid(2), _uuid(1), command, 2)])
+    for query in ("!npm", "!npm test"):
+        hits = Catalog(home, VAULT).run_search(query).hits
+        assert [(hit.role, hit.snippet) for hit in hits] == [("user", "!npm test")], query
+
+
+def test_search_matches_and_shows_the_name_the_user_gave_a_chat(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _write(project_dir(home, VAULT), SID, [_user("u1", None, "spreadsheet help", 1)])
+    catalog = Catalog(home, VAULT)
+    names = {SID: "Quarterly budget"}
+
+    named = catalog.run_search("quarterly", titles=names).hits
+    assert [(hit.role, hit.title) for hit in named] == [("title", "Quarterly budget")]
+    # The list shows only the new name, so the old title finds the message and not a title.
+    body = catalog.run_search("spreadsheet", titles=names).hits
+    assert [(hit.role, hit.title) for hit in body] == [("user", "Quarterly budget")]
+
+
+@pytest.mark.parametrize(
+    ("chats", "limit", "answer"),
+    [
+        (3, 2, ("partial", "hit_limit")),  # chats left unsearched
+        (1, 1, ("partial", "hit_limit")),  # the last chat alone overfills the page
+        (1, 2, ("ready", "")),  # everything searched and everything shown
+    ],
+)
+def test_a_search_cut_at_the_hit_cap_says_so(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chats: int,
+    limit: int,
+    answer: tuple[str, str],
+) -> None:
+    home = tmp_path / "home"
+    for n in range(chats):
+        # One title hit and one message hit in each chat.
+        _write(project_dir(home, VAULT), _uuid(n), [_user("u1", None, "needle", 1)])
+    monkeypatch.setattr(catalog_module, "SEARCH_LIMIT", limit)
+
+    result = Catalog(home, VAULT).run_search("needle")
+
+    assert (result.state, result.reason) == answer
+    assert len(result.hits) == min(limit, 2 * chats)
+
+
+def test_a_listed_chat_keeps_its_row_while_it_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    path = _write(project_dir(home, VAULT), SID, [_user("u1", None, "Plan the trip", 1)])
+    reader = Catalog(home, VAULT)
+    before = reader.list_sessions()
+    assert before.state == "ready" and len(before.sessions) == 1
+    with path.open("ab") as written:
+        written.write(b"\n")
+    scan = catalog_module._scan_row
+
+    def written_meanwhile(*args: Any) -> Any:
+        state = scan(*args)
+        with path.open("ab") as written:
+            written.write(b"\n")
+        return state
+
+    with monkeypatch.context() as patch:
+        patch.setattr(catalog_module, "_scan_row", written_meanwhile)
+        during = reader.list_sessions()
+    assert (during.state, during.sessions) == ("ready", before.sessions)
+    assert reader.list_sessions().state == "ready"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="MAX_PATH is a Windows limit")
+def test_chats_of_a_folder_near_the_path_limit_are_listed(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    room = 240 - len(str(home / "projects"))
+    vault = Path(("C:/Work/" + "/".join(["d" * 20] * 12))[:room].rstrip("/"))
+    folder = project_dir(home, vault)
+    assert len(folder.name) <= 200 and len(str(home / "projects" / folder.name)) < 248
+    _write(folder, SID, [_user("u1", None, "Plan the trip", 1)])
+    result = Catalog(home, vault).list_sessions()
+    assert (result.state, [row.session_id for row in result.sessions]) == ("ready", [SID])
 
 
 def _quoted(text: str) -> str:

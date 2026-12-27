@@ -20,6 +20,13 @@ function zIndex(css: string, selector: string): number {
   return Number(declared[1]);
 }
 
+test("a long argument hint is cut, so the description keeps its room", () => {
+  const hint = ruleIn(menu, ".menu .mi-hint");
+  expect(hint).toContain("text-overflow: ellipsis");
+  expect(hint).toMatch(/max-width:\s*50%/);
+  expect(hint).toContain("flex: none"); // a short one stays whole
+});
+
 test("the open menu paints above the jump-to-latest pill", () => {
   expect(zIndex(menu, ".menu")).toBeGreaterThan(zIndex(conversation, ".jump-pill"));
 });

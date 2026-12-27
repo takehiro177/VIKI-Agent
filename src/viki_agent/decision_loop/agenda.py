@@ -8,7 +8,8 @@ context that names the row's scope and key, so a body copied into another row do
 The other columns hold codes, ids, stamps, hashes and the caller's answers JSON.
 
 Each public method checks its arguments, then the store's privacy, then runs one transaction,
-a write one except for `open_items`, `item`, `item_records`, `item_detail`, `calls` and `call`.
+a write one except for `open_items`, `answered_keys`, `item`, `item_records`, `item_detail`, `calls`
+and `call`.
 `item_records` and `item_detail` list and inspect items; `delete_items` and `delete_calls` remove
 scoped records. Bodies are sealed before a write transaction begins and opened after a read one
 ends. A row whose body does not open reads without text in `item_records` and `item_detail`,
@@ -37,6 +38,7 @@ from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop import action_registry
 from viki_agent.decision_loop.contracts import (
     CALL_OUTCOMES,
+    CARDS,
     ITEM_STATES,
     KINDS,
     LEVELS,
@@ -92,6 +94,18 @@ _OLD_ACTION_FIELDS = _ACTION_FIELDS - {"text"}  # a body stored before `ActionSp
 _CALL_FIELDS = frozenset(field.name for field in fields(CallBody))
 _CHAT_HOLD = "item_key IN (SELECT item_key FROM decision_missions WHERE scope=?)"
 _HELD = f"(state='open' OR {_CHAT_HOLD})"
+# The kinds whose item key names no moment, so what comes next of the same thing has the same row:
+# the kinds with one row a workspace, and a Kanban card's.
+COMES_AGAIN = ("approvals", "agent_runs", "uncommitted", *CARDS)
+# `ended` as a condition on a row; the kinds are this module's own words, never input.
+_ENDED = "(state='stale' AND state_hash IS NULL AND candidate IN ({}))".format(
+    ",".join(f"'{kind}'" for kind in COMES_AGAIN)
+)
+
+
+def ended(item: ItemRecord) -> bool:
+    """Whether what a stale item named is over (`close_missing`), so its row's next one is new."""
+    return item.state == "stale" and item.state_hash is None and item.candidate in COMES_AGAIN
 
 
 @dataclass(frozen=True)
@@ -205,7 +219,8 @@ def _item_filter(
     since: datetime | None,
     until: datetime | None,
 ) -> tuple[str, list[object]]:
-    """Validated scope and optional predicates for item rows."""
+    """Validated scope and optional predicates for item rows. A date is the row's first one: every
+    check renews `updated_at`, which would move a row out of a listed range."""
     scope = _id(scope)
     _require(topic is None or action_registry.known(topic))
     _require(state is None or state in ITEM_STATES)
@@ -221,10 +236,10 @@ def _item_filter(
         clauses.append("state=?")
         values.append(state)
     if start is not None:
-        clauses.append("updated_at>=?")
+        clauses.append("created_at>=?")
         values.append(start)
     if end is not None:
-        clauses.append("updated_at<?")
+        clauses.append("created_at<?")
         values.append(end)
     return " AND ".join(clauses), values
 
@@ -472,6 +487,7 @@ class DecisionAgenda:
         A new key starts an open row at revision 1. A stored key takes the write's columns and
         body, its revision goes up by one, and it keeps `created_at`, `shown_at` and
         `opened_at`. A stale item opens again; an acted, dismissed or done one keeps its state.
+        One that `ended` opens as a new item: created now, not shown and not opened yet.
         """
         scope = _id(scope)
         _require(isinstance(write, ItemWrite) and isinstance(write.body, ItemBody))
@@ -510,6 +526,9 @@ class DecisionAgenda:
                 "VALUES (:scope,:key,:candidate,'open',:level,:timing,:defer_until,:episode_id,"
                 ":state_hash,:answers,:body,1,:now,:now) "
                 "ON CONFLICT(scope,item_key) DO UPDATE SET candidate=excluded.candidate,"
+                f"created_at=CASE WHEN {_ENDED} THEN excluded.created_at ELSE created_at END,"
+                f"shown_at=CASE WHEN {_ENDED} THEN NULL ELSE shown_at END,"
+                f"opened_at=CASE WHEN {_ENDED} THEN NULL ELSE opened_at END,"
                 "state=CASE state WHEN 'stale' THEN 'open' ELSE state END,"
                 "level=excluded.level,timing=excluded.timing,defer_until=excluded.defer_until,"
                 "episode_id=excluded.episode_id,state_hash=excluded.state_hash,"
@@ -559,6 +578,17 @@ class DecisionAgenda:
         items.sort(key=lambda record: (-_RANK[record.level], record.created_at, record.item_key))
         return items, skipped
 
+    def answered_keys(self, scope: str) -> frozenset[str]:
+        """The keys of the scope's items that no cycle shows again: acted, dismissed or done."""
+        scope = _id(scope)
+        with self._transaction(write=False) as connection:
+            rows = connection.execute(
+                "SELECT item_key FROM decision_items WHERE scope=? "
+                "AND state IN ('acted','dismissed','done')",
+                (scope,),
+            ).fetchall()
+        return frozenset(key for (key,) in rows)
+
     def item(self, scope: str, item_key: str) -> ItemRecord | None:
         """The scope's item under `item_key` in any state; None when there is none or its body
         does not open."""
@@ -603,26 +633,26 @@ class DecisionAgenda:
             page_where = where
             page_values = list(values)
             if cursor is not None:
-                page_where += " AND (updated_at,item_key)<(?,?)"
+                page_where += " AND (created_at,item_key)<(?,?)"
                 page_values.extend(cursor)
             rows = connection.execute(
-                "SELECT item_key,updated_at,created_at,candidate,state,level,"
+                "SELECT item_key,created_at,candidate,state,level,"
                 f"CASE WHEN state='open' THEN 'open' WHEN {_CHAT_HOLD} THEN 'chat' END,body "
                 f"FROM decision_items WHERE {page_where} "
-                "ORDER BY updated_at DESC,item_key DESC LIMIT ?",
+                "ORDER BY created_at DESC,item_key DESC LIMIT ?",
                 (scope, *page_values, limit + 1),
             ).fetchall()
         more = len(rows) > limit
         rows = rows[:limit]
         listed = []
-        for key, at, created_at, topic, state, level, kept, sealed in rows:
+        for key, at, topic, state, level, kept, sealed in rows:
             plain = _open(_item_context(scope, key), sealed)
             found = None if plain is None else _item_body(plain)
             listed.append(
                 {
                     "id": key,
                     "at": at,
-                    "created_at": created_at,
+                    "created_at": at,
                     "title": found[0].title if found else "",
                     "context": _item_context_line(found[0]) if found else "",
                     "topic": topic,
@@ -763,19 +793,63 @@ class DecisionAgenda:
                 {"now": stamped, "scope": scope, "keys": json.dumps(listed)},
             ).rowcount
 
-    def close_missing(self, scope: str, present: Iterable[str], now: datetime) -> int:
+    def close_missing(
+        self,
+        scope: str,
+        present: Iterable[str],
+        now: datetime,
+        unread: Iterable[str] = (),
+        there: Iterable[str] = (),
+    ) -> int:
         """Make each open item of the scope whose key is not in `present` stale; answer how
-        many."""
+        many. `there` names the keys whose fact still holds, or was not read, though the cycle
+        did not decide them.
+
+        An acted or dismissed item of a `COMES_AGAIN` kind turns stale too once its key is in
+        neither, unless `unread` names the kind, whose absence then says nothing: what the user
+        answered is over, and the next one opens the row again. That row, and an open one of such
+        a kind that ended the same way, forgets its state hash, so the next one is decided,
+        announced and recorded as its own. An answered item whose key is in
+        either, or whose kind is in `unread`, counts as updated now, so `prune` never deletes the
+        answer while its fact may hold."""
         scope = _id(scope)
         listed = sorted(set(_keys(present)))
+        holds = sorted({*listed, *_keys(there)})
+        unread = frozenset(unread)
+        again = [kind for kind in COMES_AGAIN if kind not in unread]
         stamped = _stamp(now)
         with self._transaction() as connection:
-            return connection.execute(
-                "UPDATE decision_items SET state='stale',revision=revision+1,updated_at=:now "
-                "WHERE scope=:scope AND state='open' "
-                "AND item_key NOT IN (SELECT value FROM json_each(:present))",
-                {"now": stamped, "scope": scope, "present": json.dumps(listed)},
+            staled = connection.execute(
+                "UPDATE decision_items SET state='stale',"
+                "state_hash=CASE WHEN state='open' "
+                "AND (candidate NOT IN (SELECT value FROM json_each(:again)) "
+                "OR item_key IN (SELECT value FROM json_each(:holds))) THEN state_hash END,"
+                "revision=revision+1,updated_at=:now WHERE scope=:scope AND ("
+                "(state='open' AND item_key NOT IN (SELECT value FROM json_each(:present))) "
+                "OR (state IN ('acted','dismissed') "
+                "AND candidate IN (SELECT value FROM json_each(:again)) "
+                "AND item_key NOT IN (SELECT value FROM json_each(:holds))))",
+                {
+                    "now": stamped,
+                    "scope": scope,
+                    "again": json.dumps(again),
+                    "present": json.dumps(listed),
+                    "holds": json.dumps(holds),
+                },
             ).rowcount
+            connection.execute(
+                "UPDATE decision_items SET updated_at=:now WHERE scope=:scope "
+                "AND state IN ('acted','dismissed','done') "
+                "AND (item_key IN (SELECT value FROM json_each(:holds)) "
+                "OR candidate IN (SELECT value FROM json_each(:unread)))",
+                {
+                    "now": stamped,
+                    "scope": scope,
+                    "holds": json.dumps(holds),
+                    "unread": json.dumps(sorted(unread)),
+                },
+            )
+        return staled
 
     def prune(self, scope: str, now: datetime) -> tuple[int, int]:
         """Keep at most `MAX_OPEN_ITEMS` of the scope's items open, making the rest stale from

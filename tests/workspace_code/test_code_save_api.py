@@ -250,7 +250,7 @@ def test_put_saves_a_trusted_file(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
-    assert set(body) == {"operation_id", "status", "sha256", "cleanup_pending"}
+    assert set(body) == {"operation_id", "status", "sha256", "cleanup_pending", "renamed_to"}
     assert (body["status"], body["sha256"], body["cleanup_pending"]) == (
         "saved",
         _sha(b"new\n"),
@@ -321,7 +321,7 @@ def test_a_changed_file_is_409_with_status_conflict(tmp_path: Path) -> None:
         response = env.put(client, "a.py", env.fields("mine\n", expected_sha256=_sha(b"read\n")))
     assert response.status_code == 409
     body = response.json()
-    assert set(body) == {"operation_id", "status", "sha256", "cleanup_pending"}
+    assert set(body) == {"operation_id", "status", "sha256", "cleanup_pending", "renamed_to"}
     assert (body["status"], body["sha256"]) == ("conflict", None)
     assert env.state() == before
 

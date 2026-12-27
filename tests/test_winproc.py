@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import sys
+import threading
 import time
 import tokenize
 from pathlib import Path
@@ -112,6 +113,30 @@ def test_windows_keeps_its_path() -> None:
     assert path == r"C:\Windows"
 
 
+def test_the_apps_own_venv_does_not_reach_its_children(tmp_path: Path) -> None:
+    """`uv run viki-agent` activates the app's environment, which is no other project's."""
+    venv, scripts, tools = tmp_path / ".venv", tmp_path / ".venv" / "Scripts", tmp_path / "tools"
+    path = os.pathsep.join([str(scripts), str(tools)])
+    env = {"VIRTUAL_ENV": str(venv), "UV_RUN_RECURSION_DEPTH": "1", "PATH": path}
+    other = {**env, "VIRTUAL_ENV": str(tmp_path / "mine")}
+    kept = dict(other)
+    for each in (env, other):
+        winproc.drop_own_venv(each, prefix=str(venv), scripts=str(scripts))
+    assert env == {"PATH": str(tools)}
+    assert other == kept  # one the user activated on purpose
+
+
+def test_a_module_path_of_powershell_7_does_not_reach_windows_powershell() -> None:
+    system = r"C:\WINDOWS\system32\WindowsPowerShell\v1.0\Modules"
+    newer = {"PSModulePath": rf"C:\Program Files\PowerShell\Modules;{system}"}
+    own = {"PSModulePath": system}
+    for env in (newer, own):
+        winproc.drop_newer_powershell_modules(env)
+    assert newer == {}
+    assert own == {"PSModulePath": system}
+    winproc.drop_newer_powershell_modules({})
+
+
 def test_the_server_prepends_the_user_folders_before_it_reads_its_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -119,11 +144,13 @@ def test_the_server_prepends_the_user_folders_before_it_reads_its_environment(
     from viki_agent import __main__ as launcher
 
     seen: list[object] = []
+    monkeypatch.setattr(launcher.winproc, "drop_own_venv", seen.append)
+    monkeypatch.setattr(launcher.winproc, "drop_newer_powershell_modules", seen.append)
     monkeypatch.setattr(launcher.winproc, "prepend_user_bin", seen.append)
     monkeypatch.setattr(launcher.winproc, "scrub_env", lambda env: (_ for _ in ()).throw(KeyError))
     with pytest.raises(KeyError):
         launcher._main([], [])
-    assert seen == [os.environ]
+    assert seen == [os.environ] * 3
 
 
 def _program(path: Path) -> Path:
@@ -145,6 +172,9 @@ def test_find_on_path_uses_absolute_entries_only(
     (tmp_path / "refused" / "tool").mkdir(parents=True)  # a folder, not a program
     monkeypatch.chdir(tmp_path)
     skipped = ["", "  ", ".", "relative", str(tmp_path / "missing"), str(tmp_path / "refused")]
+    if sys.platform == "win32":  # a quoted entry keeps its `;`, as cmd.exe reads it
+        _program(tmp_path / "a;b" / "tool")
+        assert winproc.find_on_path("tool", f'"{tmp_path / "a;b"}"') == tmp_path / "a;b" / "tool"
     first = f'"{tmp_path / "first"}"' if sys.platform == "win32" else str(tmp_path / "first")
     path = os.pathsep.join([*skipped, f" {first} ", str(tmp_path / "second")])
     assert winproc.find_on_path("tool", path) == tmp_path / "first" / "tool"
@@ -771,10 +801,10 @@ _ECHO_BYTES = (
 
 def test_run_keeps_carriage_returns_only_when_asked(tmp_path: Path) -> None:
     """With `keep_cr` the output is UTF-8 with every `\\r` kept and bytes that are not UTF-8
-    replaced, and the input goes in as UTF-8 bytes; a default run still reads text."""
+    kept apart, and the input goes in as UTF-8 bytes; a default run still reads text."""
     argv = [sys.executable, "-c", _ECHO_BYTES]
     kept = winproc.run(argv, cwd=tmp_path, input="a\r\nbé", keep_cr=True)
-    assert (kept.returncode, kept.stdout, kept.stderr) == (0, "a\r\nbé�\r", "e\r\n")
+    assert (kept.returncode, kept.stdout, kept.stderr) == (0, "a\r\nbé\udcff\r", "e\r\n")
     plain = winproc.run(argv, cwd=tmp_path, input="ab")
     assert (plain.stdout, plain.stderr) == ("ab�\n", "e\n")
 
@@ -850,6 +880,45 @@ def test_a_timed_out_run_returns_while_a_new_session_holds_its_pipe(tmp_path: Pa
     with contextlib.suppress(TypeError, ValueError, OSError):
         os.kill(int(output), signal.SIGTERM)  # the session is outside the Job: end it here
     assert elapsed < 20
+
+
+# Hands its own standard handle `argv[2]` to the process `argv[1]`, which its Job does not hold.
+_HAND_OVER = """
+import ctypes, sys, time
+from ctypes import wintypes
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.OpenProcess.restype = k.GetStdHandle.restype = k.GetCurrentProcess.restype = wintypes.HANDLE
+k.DuplicateHandle.argtypes = (wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE,
+    ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+other = k.OpenProcess(0x40, False, int(sys.argv[1]))
+handle = k.GetStdHandle(int(sys.argv[2]) & 0xFFFFFFFF)
+kept = wintypes.HANDLE()
+assert k.DuplicateHandle(k.GetCurrentProcess(), handle, other, ctypes.byref(kept), 0, False, 2)
+time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="POSIX reads its pipes without threads")
+@pytest.mark.parametrize("handle", [-10, -11, -12], ids=["stdin", "stdout", "stderr"])
+def test_a_timed_out_run_ends_its_pipe_threads_while_an_outsider_holds_a_pipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handle: int
+) -> None:
+    """Closing a pipe waits for the thread that is blocked on it, so `run` ends the thread."""
+    monkeypatch.setattr(winproc, "_DRAIN_S", 0.2)
+    before = set(threading.enumerate())
+    holder = winproc.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    argv = [sys.executable, "-c", _HAND_OVER, str(holder.pid), str(handle)]
+    started = time.monotonic()
+    try:
+        with pytest.raises(winproc.subprocess.TimeoutExpired):
+            # More input than a pipe buffers, so writing it blocks as reading does.
+            sent = "x" * 1_000_000 if handle == -10 else None
+            winproc.run(argv, cwd=tmp_path, timeout=3.0, input=sent)
+        assert time.monotonic() - started < 30  # well before the holder lets go
+        assert set(threading.enumerate()) <= before
+    finally:
+        holder.kill()
+        holder.wait()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows Job ends git.exe's tree")

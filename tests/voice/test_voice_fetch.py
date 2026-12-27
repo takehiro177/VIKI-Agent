@@ -54,6 +54,14 @@ def test_fresh_fetch_writes_the_file(tmp_path: Path) -> None:
     assert _names(tmp_path) == ["backend.dll"]
 
 
+def test_a_body_that_ends_early_is_a_network_error(tmp_path: Path) -> None:
+    error = voice_fetch.fetch(
+        URL, "backend.dll", len(DATA), SHA, tmp_path, opener=_serve(DATA[:-1])
+    )
+    assert error == "network"
+    assert _names(tmp_path) == []
+
+
 def test_one_byte_past_the_size_leaves_nothing(tmp_path: Path) -> None:
     error = voice_fetch.fetch(
         URL, "backend.dll", len(DATA), SHA, tmp_path, opener=_serve(DATA + b"x")

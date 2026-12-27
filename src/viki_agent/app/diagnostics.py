@@ -434,6 +434,10 @@ _CREDENTIAL_ASSIGNMENT_RE = re.compile(
 # Do not retry a long dotted scheme at each word boundary inside that same scheme.
 _URL_USERINFO_RE = re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#@\"<>]*@", re.IGNORECASE)
 _LONG_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,}")
+# A long run that starts as a well-known provider's key does.
+_KEY_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:sk-|gh[opsru]_|github_pat_|xox[a-z]-|AIza|hf_|npm_)[A-Za-z0-9_-]{24,}"
+)
 # A drive-letter path (C:\Users\name, c:/Users/name, C:\\Users\\name once JSON-escaped) or a
 # UNC path (\\server\share\Users\name, \\localhost\C$\Users\name), any mix of \ and /, any
 # case, any repeated-backslash depth. Only the one path segment after "Users" is generalised,
@@ -464,8 +468,10 @@ def is_credential_key(key: str) -> bool:
     return key.lower() == "chat.llm_connections" or bool(_CREDENTIAL_KEY_RE.search(key))
 
 
-def redact_secrets(text: str) -> tuple[str, int]:
-    """Drop credential-bearing lines without changing included path spellings."""
+def redact_secrets(text: str, *, names: bool = False) -> tuple[str, int]:
+    """Drop credential-bearing lines without changing included path spellings. `names` is for a
+    folder's name or path, where a long run is ordinary: only one that looks like a key counts."""
+    long_token = _KEY_TOKEN_RE if names else _LONG_TOKEN_RE
     kept_lines = []
     count = 0
     for line in text.splitlines(keepends=True):
@@ -474,7 +480,7 @@ def redact_secrets(text: str) -> tuple[str, int]:
             any(marker in line.casefold() for marker in _EXPORT_SECRET_MARKERS)
             or _CREDENTIAL_ASSIGNMENT_RE.search(line)
             or _URL_USERINFO_RE.search(line)
-            or _LONG_TOKEN_RE.search(line)
+            or long_token.search(line)
         ):
             count += 1
         else:
@@ -536,11 +542,13 @@ class CheckBusy(Exception):
 class ProviderChecks:
     """The two non-spawning checks the shell may run one at a time: `provider_cli` (gated on
     `Readiness.may_spawn()`, so it never starts claude.exe while CLAUDE_CONFIG_DIR is unusable or
-    the CLI is missing/unusable) and `git` (never spawns claude.exe at all). Every probe is
-    bounded by `timeout_s` and never lets an exception escape as a 500: a timeout or a raised
-    exception both come back as `status: "failed"`, an empty version, and `_busy` cleared; a
-    raised exception is logged as its exception type name only, never a traceback or message
-    (hard rule 8)."""
+    the CLI is missing/unusable) and `git` (never spawns claude.exe at all). Every probe is bounded
+    by `timeout_s` and never lets an exception escape as a 500: a timeout or a raised exception
+    both come back as `status: "failed"`, an empty version, and `_busy` cleared, and neither is an
+    observation, so the version known before stays known. The default `timeout_s` is under the
+    probes' own 15 s, so that a hung one times out here. An empty answer says that Git is missing;
+    for Claude Code, whose executable `may_spawn()` has found, it says nothing. A raised exception
+    is logged as its exception type name only, never a traceback or message (hard rule 8)."""
 
     def __init__(
         self,
@@ -548,7 +556,7 @@ class ProviderChecks:
         readiness: Readiness,
         cli_version: Callable[[], str],
         git_version: Callable[[], str],
-        timeout_s: float = 15.0,
+        timeout_s: float = 14.0,
     ) -> None:
         self._readiness = readiness
         self._cli_version = cli_version
@@ -574,8 +582,10 @@ class ProviderChecks:
             raise CheckBusy()
         self._busy = True
         started = time.monotonic()
+        answered = False
         try:
             version = await asyncio.wait_for(asyncio.to_thread(probe), self._timeout_s)
+            answered = bool(version) or name == "git"
         except TimeoutError:
             version = ""
         except Exception as exc:
@@ -584,7 +594,8 @@ class ProviderChecks:
         finally:
             self._busy = False
         checked_at = _now()
-        observe(version, checked_at=checked_at)
+        if answered:
+            observe(version, checked_at=checked_at)
         duration_ms = int((time.monotonic() - started) * 1000)
         return CheckResult(
             check=name,

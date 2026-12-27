@@ -241,8 +241,8 @@ export function runCounts(
 
 /** The row's one-line "doing now" (also its `title`). An `ended` row always shows its own closing
  * `summary` (or "" without one) and nothing else — its pending requests, if any, are moot once
- * the session has closed. Otherwise: a row with pending requests names the first one's tool and
- * summary, plus how many more are waiting; a running row with none shows its newest nested tool
+ * the session has closed. Otherwise: a row with pending requests says what the first
+ * one asks to do, plus how many more are waiting; a running row with none shows its newest nested tool
  * row's head and rest (one space between them when there is a rest, the head alone otherwise —
  * this line is flat text, with no CSS gap to supply that space the way `ToolBlockRows` does),
  * trailing " …" while that tool is not done yet; a finished row shows the CLI's own closing

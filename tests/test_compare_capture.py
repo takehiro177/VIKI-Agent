@@ -11,6 +11,7 @@ TESTS = Path(__file__).parent
 REPO = TESTS.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
+import capture  # noqa: E402
 import compare_capture  # noqa: E402
 
 from viki_agent import config  # noqa: E402
@@ -89,6 +90,22 @@ def test_added_removed_and_shared_key_added_at_depth_two(tmp_path, monkeypatch):
     assert entry["added"] == ["system/added"]
     assert entry["removed"] == ["system/removed"]
     assert entry["keys_diff"] == {"system/shared": {"added": ["a/two"], "removed": []}}
+
+
+def test_a_key_added_or_removed_inside_a_list_item_is_reported(tmp_path, monkeypatch):
+    fixtures_dir, run_dir = _scenario_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(compare_capture, "FIXTURES", {"X": ("fx",)})
+
+    init = {"type": "system", "subtype": "init", "tools": ["Read"], "agents": []}
+    fixture = {**init, "mcp_servers": [{"name": "a", "scope": "s"}]}
+    run = {**init, "mcp_servers": [{"name": "b", "url": "u"}, {"name": "c"}], "agents": [{"x": 1}]}
+    _write(fixtures_dir / "fx.jsonl", [_out("X", fixture)])
+    _write(run_dir / "X.jsonl", [_out("X", run)])
+
+    # a list that is empty on one side has no item to compare
+    assert compare_capture.compare(run_dir)["X"]["keys_diff"] == {
+        "system/init": {"added": ["mcp_servers/[]/url"], "removed": ["mcp_servers/[]/scope"]}
+    }
 
 
 def test_hook_frames_set_apart(tmp_path, monkeypatch):
@@ -488,6 +505,20 @@ def test_run_file_counts_torn_and_non_object_lines(tmp_path, monkeypatch):
     entry = report["X"]
     assert entry["skipped_lines"] == 2
     assert entry["keys_diff"] == {}
+
+
+def test_every_default_scenario_is_compared_with_its_committed_fixture() -> None:
+    named_only = capture.REFUSED.keys() | capture.NAMED_ONLY.keys()
+    missing = []
+    for path in sorted(compare_capture.FIXTURES_DIR.glob("*.jsonl")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        (key, *others) = {json.loads(line).get("scenario") for line in lines if line.strip()}
+        # A fixture whose lines name no scenario, or only some do, was not captured by one.
+        if others or key is None or key in named_only or key not in capture.SCENARIOS:
+            continue
+        if path.stem not in compare_capture.FIXTURES.get(key, ()):
+            missing.append((key, path.stem))
+    assert missing == []
 
 
 def test_baseline_scenario_counts_torn_and_non_object_lines(tmp_path, monkeypatch):

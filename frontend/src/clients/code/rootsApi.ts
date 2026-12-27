@@ -16,6 +16,7 @@ const STATES = ["creating", "ready", "removing", "removed", "kept"] as const;
 const OUTCOMES = ["removed", "kept"] as const;
 const REASONS = [
   "dirty",
+  "has_archive",
   "git_refused",
   "unknown_state",
   "hidden_changes",
@@ -24,6 +25,7 @@ const REASONS = [
   "unpushed",
   "trash_left",
   "protected_inside",
+  "embedded_repo",
 ] as const;
 const BOT_KINDS = ["session", "task", "thread"] as const;
 const FINGERPRINT = /^[0-9a-f]{64}$/;
@@ -32,6 +34,7 @@ const FINGERPRINT = /^[0-9a-f]{64}$/;
 const ACTIONS = ["remove", "archive", "keep"] as const;
 const DECISION_REASONS = [
   "unknown",
+  "adopted",
   "pinned",
   "untrusted",
   "live",
@@ -84,6 +87,8 @@ export interface BotCopyJson {
   bot_name: string | null;
   title: string | null;
   released: boolean;
+  /** Absent once the Bot is gone. */
+  bot_id?: string;
   /** Sessions that reach a bound task copy, scoped to its Bot's vault. */
   tasks?: { vault_id: string; session_ids: string[] };
 }
@@ -109,12 +114,16 @@ export interface WorktreeJson {
   /** The chat that made a `cli` tree with `viki-agent worktree new`; null for any other origin,
    * absent from an older server. */
   owner_session?: string | null;
+  /** Only on a `kept` worktree whose restore or cleanup was cut short: its work is in its archive. */
+  has_archive?: true;
 }
 export interface RemovalJson {
   worktree: WorktreeJson;
   outcome: (typeof OUTCOMES)[number];
   reason: (typeof REASONS)[number] | null;
   changes: number | null;
+  /** With `embedded_repo` only: the folder that holds the repository, relative to the worktree. */
+  repository?: string;
 }
 export interface ArchiveJson {
   branch?: string;
@@ -210,6 +219,11 @@ const uuid = (value: unknown): value is string => str(value) && UUID.test(value)
 const oneOf = <T extends string>(set: readonly T[], value: unknown): value is T =>
   set.includes(value as T);
 const unavailable = () => new RootsApiError("unavailable");
+/** A relative path that stays inside its folder on every platform. */
+const insideRef = (value: unknown): value is string =>
+  str(value) &&
+  !/^[A-Za-z]:/.test(value) &&
+  !value.split(/[\\/]/).some((part) => part === "" || part === "." || part === "..");
 
 /** A root row: one folder, a folder with up to 7 extra folders, a worktree, or an Also in start:
  * a worktree whose every extra folder names its own worktree in the aligned list. */
@@ -243,7 +257,7 @@ function parseRoot(value: unknown): SessionRootJson {
   };
 }
 
-function parseWorktree(value: unknown): WorktreeJson {
+export function parseWorktree(value: unknown): WorktreeJson {
   const row = record(value);
   if (
     !row ||
@@ -285,6 +299,7 @@ function parseWorktree(value: unknown): WorktreeJson {
     ...(row.owner_session === undefined
       ? {}
       : { owner_session: row.owner_session as string | null }),
+    ...(row.has_archive === true ? { has_archive: true as const } : {}),
   };
 }
 
@@ -303,7 +318,8 @@ function parseBotCopy(value: unknown): BotCopyJson {
     !oneOf(BOT_KINDS, row.kind) ||
     !label(row.bot_name) ||
     !label(row.title) ||
-    typeof row.released !== "boolean"
+    typeof row.released !== "boolean" ||
+    (row.bot_id !== undefined && !uuid(row.bot_id))
   )
     throw unavailable();
   let tasks: BotCopyJson["tasks"];
@@ -327,6 +343,7 @@ function parseBotCopy(value: unknown): BotCopyJson {
     bot_name: row.bot_name as string | null,
     title: row.title as string | null,
     released: row.released,
+    ...(row.bot_id === undefined ? {} : { bot_id: row.bot_id }),
     ...(tasks ? { tasks } : {}),
   };
 }
@@ -398,7 +415,7 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
       signal?.addEventListener("abort", stop, { once: true });
     });
   // The server refuses a 429 before doing anything, so a POST is safe to send once more; a GET is
-  // polled by the store anyway.
+  // not sent again: the store polls the lists, and Refresh reads a cleanup plan anew.
   async function call(
     method: "GET" | "POST",
     url: string,
@@ -575,11 +592,12 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
         REMOVE_TIMEOUT,
         signal,
       );
-      const { outcome, reason, changes } = answer;
+      const { outcome, reason, changes, repository } = answer;
       if (
         !oneOf(OUTCOMES, outcome) ||
         (reason !== null && !oneOf(REASONS, reason)) ||
-        (changes !== null && !(Number.isSafeInteger(changes) && (changes as number) >= 0))
+        (changes !== null && !(Number.isSafeInteger(changes) && (changes as number) >= 0)) ||
+        (reason === "embedded_repo" ? !insideRef(repository) : repository !== undefined)
       )
         throw unavailable();
       return {
@@ -587,6 +605,7 @@ export function createRootsApi(token: string, fetchImpl: typeof fetch = fetch): 
         outcome,
         reason: reason as RemovalJson["reason"],
         changes: changes as number | null,
+        ...(repository === undefined ? {} : { repository: repository as string }),
       };
     },
     async archives(workspaceId, signal) {

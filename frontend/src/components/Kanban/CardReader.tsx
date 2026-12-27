@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { t, tf } from "../../i18n/t";
 import { Markdown, type MarkdownProps } from "../Conversation/Markdown";
 import { fenceScanner } from "../Conversation/markdownFences";
-import { parseDone, parseVerdict } from "./kanbanBody";
+import { parseDone, parseVerdict, withoutComments } from "./kanbanBody";
 import { KANBAN_FOLDER } from "./kanbanCards";
 
 /**
@@ -45,9 +45,12 @@ export function splitCardParts(text: string): CardPart[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     if (fence.step(line) || !line.startsWith("## ")) continue;
+    const next = line.slice(3).trim();
+    // A later round of Check folds with it.
+    if (heading?.toLowerCase() === "check" && /^round\b/i.test(next)) continue;
     raw.push({ heading, text: lines.slice(start, i).join("\n") });
     start = i;
-    heading = line.slice(3).trim();
+    heading = next;
   }
   raw.push({ heading, text: lines.slice(start).join("\n") });
 
@@ -73,7 +76,7 @@ function foldBody(partText: string): string {
 }
 
 function doneWhenLabel(body: string): string {
-  const counts = parseDone(body);
+  const counts = parseDone(withoutComments(body));
   return counts
     ? tf("kanban.reader.fold_done_when_count", counts)
     : t("kanban.reader.fold_done_when");
@@ -83,7 +86,9 @@ function doneWhenLabel(body: string): string {
  * template: "- YYYY-MM-DD · seat · status · notes touched · next step · blockers"). An indented
  * continuation line is not top-level and must not count. */
 function handoffEntryCount(body: string): number {
-  return body.split("\n").filter((line) => line.startsWith("- ")).length;
+  return withoutComments(body)
+    .split("\n")
+    .filter((line) => line.startsWith("- ")).length;
 }
 
 function handoffLabel(body: string): string {
@@ -112,7 +117,7 @@ function foldLabel(heading: string, body: string): string {
 
 /**
  * A Kanban card: a note whose ref sits directly in `kanban/`, with no subfolder, and whose raw
- * source front matter has the exact line `type: card`. Reads `source`, never `text` — the
+ * source front matter has the line `type: card`, quoted or not. Reads `source`, never `text` — the
  * reader's displayed text has already had its front matter stripped (VaultBrowser.tsx's
  * `readerBody`), so only the raw source still carries it.
  */
@@ -124,7 +129,7 @@ export function isKanbanCard(ref: string, source: string): boolean {
   if ((lines[0] ?? "").trim() !== "---") return false;
   const end = lines.slice(1).findIndex((line) => line.trim() === "---");
   if (end === -1) return false;
-  return lines.slice(1, end + 1).some((line) => line.trim() === "type: card");
+  return lines.slice(1, end + 1).some((line) => /^type:\s*(["']?)card\1$/.test(line.trim()));
 }
 
 export function CardReader({ text, onOpenUrl, onOpenNoteLink }: CardReaderProps): ReactElement {

@@ -177,7 +177,7 @@ class Copies:
 
     async def make(self, session_id: str, bot_id: str | None = None) -> WorktreeRow | None:
         """A copy of the folder bound to `session_id`, made as a card's Start makes one."""
-        return await self.code._make(_Make(bot_id or self.bot_id, self.folder, session_id, None))
+        return await self.code._make(_Make(bot_id or self.bot_id, self.folder, session_id))
 
     async def seed(self, session_id: str, bot_id: str | None = None) -> CodeCopy:
         """`session_id`'s own copy made before (no send makes one), then its spawn's copy."""

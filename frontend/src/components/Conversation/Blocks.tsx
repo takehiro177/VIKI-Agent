@@ -29,20 +29,20 @@ export function ThoughtRow({ block, running = true }: ThoughtRowProps): ReactEle
       <Icon name="sparkle" size={14} />
     </span>
   );
-  if (!block.done && !hasText) {
+  // Without words there is nothing to open, so the row is no button.
+  if (!hasText) {
+    const seconds =
+      block.done && block.durationMs !== null ? Math.round(block.durationMs / 1000) : null;
     return (
       <div className={blockClass}>
         <div className="thought">
           {icon}
-          <span className="thought-label">Thinking</span>
+          <span className="thought-label">{block.done ? "Thought" : "Thinking"}</span>
+          {seconds !== null ? <span className="thought-duration">{` · ${seconds}s`}</span> : null}
         </div>
       </div>
     );
   }
-  const seconds =
-    !hasText && block.done && block.durationMs !== null
-      ? Math.round(block.durationMs / 1000)
-      : null;
 
   return (
     <div className={blockClass}>
@@ -55,16 +55,10 @@ export function ThoughtRow({ block, running = true }: ThoughtRowProps): ReactEle
       >
         {icon}
         <span className="thought-label">Thought</span>
-        {hasText ? (
-          <>
-            <span className="thought-sep" aria-hidden="true">
-              ›
-            </span>
-            <span className="thought-summary">{block.text}</span>
-          </>
-        ) : seconds !== null ? (
-          <span className="thought-duration">{` · ${seconds}s`}</span>
-        ) : null}
+        <span className="thought-sep" aria-hidden="true">
+          ›
+        </span>
+        <span className="thought-summary">{block.text}</span>
       </button>
       {open ? (
         <div className="thought-full" id={detailsId}>
@@ -288,7 +282,7 @@ function elapsed(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-/** The `.routing-meta` line's text — see this file's RoutingRow header comment for the rule. */
+/** The `.routing-meta` line's text. */
 function routingMeta(block: RoutingBlock, background: boolean): string {
   const word =
     block.status === "completed"
@@ -377,8 +371,7 @@ const NOTICE_MARK: Readonly<Record<NoticeBlock["tone"], string>> = {
   error: "⊘",
 };
 
-/** The one place a notice is worded — see the " revises NoticeRow" rules at the top of this
- * file. `compacted` reads its tail from `subject` (the trigger); every other tone reads it from
+/** The one place a notice is worded. `compacted` reads its tail from `subject` (the trigger); every other tone reads it from
  * `detail`. */
 export function noticeLine(block: NoticeBlock): NoticeLine {
   const mark = NOTICE_MARK[block.tone];

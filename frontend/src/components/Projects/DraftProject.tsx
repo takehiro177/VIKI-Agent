@@ -39,31 +39,44 @@ export function useDraftProjects() {
     if (!choice) return;
     const { folder } = choice;
     if (!api?.startTask || !folder.root_physical_id) throw new RootsApiError("unavailable");
-    if (!draftProjectMatches(projects, folder)) throw new RootsApiError("untrusted");
+    const matches = draftProjectMatches(projects, folder);
+    // An unconfirmed send is settled first: until then the pick is locked and can't be changed.
+    if (!matches && choice.status !== "unknown") throw new RootsApiError("untrusted");
     choose(key, folder, "pending");
     // Branch names appear in Git and can be published. Keep the prompt private.
     const name = `chat-${key.replaceAll("-", "").slice(0, 12)}`;
+    let unsure = choice.status === "unknown";
     try {
-      if (choice.status === "unknown") {
+      if (unsure) {
         // A lost POST response might already have committed this draft's immutable root.
         // Reconcile on explicit Send without creating another tree or changing the destination.
         const [listing, trees] = await Promise.all([api.roots(), api.worktrees()]);
         const root = listing.roots.find((row) => row.session_id === key);
         const tree = trees.worktrees.find((row) => row.worktree_id === root?.worktree_id);
-        if (
-          !root ||
-          !tree ||
-          root.workspace_id !== folder.workspace_id ||
-          root.additional_workspace_ids?.length ||
-          tree.workspace_id !== folder.workspace_id ||
-          tree.state !== "ready" ||
-          tree.name !== name
-        )
-          throw new Error("Unconfirmed worktree");
-        noteWorktree(tree);
-        noteRoot(root);
-        choose(key);
-        return;
+        // Neither is listed: the request never arrived, so it is sent again below. Should it
+        // still get there, the server refuses the second one.
+        unsure =
+          root !== undefined ||
+          trees.worktrees.some(
+            (row) => row.workspace_id === folder.workspace_id && row.name === name,
+          );
+        if (unsure) {
+          if (
+            !root ||
+            !tree ||
+            root.workspace_id !== folder.workspace_id ||
+            root.additional_workspace_ids?.length ||
+            tree.workspace_id !== folder.workspace_id ||
+            tree.state !== "ready" ||
+            tree.name !== name
+          )
+            throw new Error("Unconfirmed worktree");
+          noteWorktree(tree);
+          noteRoot(root);
+          choose(key);
+          return;
+        }
+        if (!matches) throw new RootsApiError("untrusted");
       }
       const { root, worktrees } = await api.startTask({
         session_id: key,
@@ -81,10 +94,12 @@ export function useDraftProjects() {
       choose(key);
     } catch (error) {
       if (
-        choice.status === "unknown" ||
+        unsure ||
         !(error instanceof RootsApiError) ||
         error.code === "unavailable" ||
-        error.code === "session_exists"
+        error.code === "session_exists" ||
+        // On a resend, the first request may have taken the name after the lists were read.
+        (error.code === "name_taken" && choice.status === "unknown")
       ) {
         choose(key, folder, "unknown");
         throw new Error("Unconfirmed worktree");

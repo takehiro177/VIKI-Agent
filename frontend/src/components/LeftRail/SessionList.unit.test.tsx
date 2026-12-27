@@ -480,6 +480,18 @@ test("rowState.css gives the archive button a forced-colors outline", () => {
   );
 });
 
+test("the Other fold says whether its rows are shown", () => {
+  const { getByRole, queryByText } = mount({
+    other: [row({ session_id: "s2", title: "Hidden chat", other: true })],
+  });
+  const fold = getByRole("button", { name: "Other (1)" });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  expect(queryByText("Hidden chat")).toBeNull();
+  fireEvent.click(fold);
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  expect(queryByText("Hidden chat")).toBeTruthy();
+});
+
 const logos = (node: Element | null) =>
   [...(node?.querySelectorAll("img") ?? [])].map((img) => img.getAttribute("src"));
 const WAS_CLAUDE = [

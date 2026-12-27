@@ -18,6 +18,7 @@ from tests.test_driver_runs import task_notification, task_started, task_updated
 from viki_agent.drivers.claude.driver import WAKE
 from viki_agent.events import (
     BackgroundChanged,
+    CommandsChanged,
     Error,
     SessionStarted,
     TextDelta,
@@ -76,6 +77,38 @@ async def test_the_fixture_counts_its_agent_until_the_continuation_turn_has_star
         # The first turn ends while the agent runs. Its completion wakes the continuation turn
         # after about two seconds of hooks; the count holds through that gap.
         assert marks(events) == [1, "TurnDone", "TurnStarted", 0, "TurnDone"]
+    finally:
+        await driver.close()
+
+
+async def test_a_connectors_prompts_join_the_menu_when_claude_code_adds_them() -> None:
+    driver, _, events = make_driver(fixture("profile-steer-fold"))
+    try:
+        started = await driver.open()
+        await driver.send("synthetic")
+        await until(events, lambda: count(events, CommandsChanged) == 1)
+    finally:
+        await driver.close()
+    [changed] = [event for event in events if isinstance(event, CommandsChanged)]
+    before, after = ({c.name for c in e.commands} for e in (started, changed))
+    # The names a start frame of the same servers lists, which hold no space.
+    assert after - before == {
+        "mcp__claude_ai_Example_Notes__save-as-note",
+        "mcp__claude_ai_Example_Notes__save-as-list",
+    }
+    assert before <= after
+
+
+async def test_a_command_list_that_did_not_change_is_not_sent_again() -> None:
+    driver, spawner, events = make_driver([user_in(), out(init_frame())])
+    try:
+        await driver.open()
+        await driver.send("synthetic")
+        row = {"name": "added", "description": ""}
+        frame = {"type": "system", "subtype": "commands_changed", "commands": [row, 3]}
+        feed(spawner, frame, frame, text_delta("x"))
+        await until(events, lambda: count(events, TextDelta) == 1)
+        assert count(events, CommandsChanged) == 1
     finally:
         await driver.close()
 

@@ -21,7 +21,62 @@ import remarkGfm from "remark-gfm";
  * the stack near 1,200, so the bound runs on the mdast before remark-rehype ever sees it. */
 export const MAX_MARKDOWN_DEPTH = 100;
 
-export const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly];
+/** Full-width punctuation that ends a bare address: brackets, commas, stops and the wide space.
+ * Kana and kanji stay, since Japanese sites use them in paths. */
+const ADDRESS_END =
+  /[\u3000-\u3002\u3008-\u3011\u3014\u3015\uff01\uff08\uff09\uff0c\uff0e\uff1a\uff1b\uff1f\uff3b\uff3d\uff5b\uff5d\uff61-\uff64]/;
+
+/** A bare address up to its first full-width mark; the second group is empty when it has none. */
+const BARE_ADDRESS = new RegExp(
+  `((?:https?://|www\\.)(?:(?!${ADDRESS_END.source})[^\\s<])*)(${ADDRESS_END.source})?`,
+  "gi",
+);
+
+/** Rare spaces, of which the first the text does not hold ends an address for the parse. */
+const STAND_INS = ["\u205f", "\u2008", "\u2006"];
+
+/** GFM ends a bare address only at a space or some ASCII marks, so in Japanese text, which has no
+ * spaces, the address would take in the rest of the sentence and its Markdown. This parses the
+ * text with a space where the address ends, then takes the space out of the tree again. A link
+ * written with brackets keeps its address as written. */
+function remarkBareLinkEnd(this: { parser?: unknown }): undefined {
+  const parse = this.parser as (doc: string, file: unknown) => MdastNode;
+  this.parser = (doc: string, file: unknown): MdastNode => {
+    const standIn = STAND_INS.find((space) => !doc.includes(space));
+    if (!standIn || !ADDRESS_END.test(doc)) return parse(doc, file);
+    const tree = parse(
+      doc.replace(BARE_ADDRESS, (all, address, end) => (end ? address + standIn + end : all)),
+      file,
+    );
+    const stack: MdastNode[] = [tree];
+    for (let node = stack.pop(); node; node = stack.pop()) {
+      const fields = node as Record<string, unknown>;
+      for (const [key, value] of Object.entries(fields))
+        if (typeof value === "string") fields[key] = value.replaceAll(standIn, "");
+      if (!node.children) continue;
+      node.children = node.children.flatMap((child) => splitLateLink(child, standIn));
+      stack.push(...node.children);
+    }
+    return tree;
+  };
+}
+
+/** GFM's second pass links what the first left, such as `www.` after a bracket or an address after
+ * an open `[`. Its links have no `position`, and it reads on past the stand-in: this cuts them. */
+function splitLateLink(node: MdastNode, standIn: string): MdastNode[] {
+  const text = node.children?.[0]?.value ?? "";
+  if (node.type !== "link" || node.position || !text.includes(standIn)) return [node];
+  const address = new RegExp(`((?:https?://|www\\.)[^${standIn}]*)(?:${standIn}|$)`, "i");
+  return text.split(address).flatMap((value, index): MdastNode[] => {
+    if (!value) return [];
+    const words = { type: "text", value };
+    if (index % 2 === 0) return [words];
+    const url = /^www/i.test(value) ? `http://${value}` : value;
+    return [{ type: "link", url, children: [words] }];
+  });
+}
+
+export const REMARK_PLUGINS = [remarkGfm, remarkCjkFriendly, remarkBareLinkEnd];
 
 export interface HastNode {
   type: string;
@@ -44,6 +99,9 @@ type PluginList = NonNullable<Options["remarkPlugins"]>;
 
 interface MdastNode {
   type?: string;
+  value?: string;
+  url?: string;
+  position?: unknown;
   children?: MdastNode[];
 }
 

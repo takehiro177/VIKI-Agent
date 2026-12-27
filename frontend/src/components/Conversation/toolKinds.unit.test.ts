@@ -23,6 +23,7 @@ test.each([
   ["Search", "search"],
   ["Edit", "edit"],
   ["Write", "edit"],
+  ["MultiEdit", "edit"],
   ["NotebookEdit", "edit"],
   ["Bash", "shell"],
   ["PowerShell", "shell"],

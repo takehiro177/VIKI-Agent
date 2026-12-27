@@ -279,7 +279,7 @@
 }
 
 .rail-bots-menu-reason {
-  display: block;
+  flex-basis: 100%;
   font-size: 12px;
   line-height: 18px;
   color: var(--t3);
@@ -336,9 +336,25 @@
 
 .rail-bots-menu {
   min-width: 160px;
+  max-width: min(
+    280px,
+    calc(var(--radix-dropdown-menu-content-available-width) / var(--font-scale, 1))
+  );
   padding: 4px 0;
   box-sizing: border-box;
   z-index: 100;
+}
+
+.rail-bots-menu .mi {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 34px;
+  padding-block: 8px;
+}
+
+.rail-bots-menu .mi[data-disabled] {
+  color: var(--t3);
+  cursor: default;
 }
 
 .rail-bots-menu .mi[data-highlighted] {

@@ -4,10 +4,12 @@ import {
   type DataSummaryView,
   DecisionLoopApiError,
 } from "../../../clients/decisionLoop/types";
-import { t, tf } from "../../../i18n/t";
+import { t, tf, tn } from "../../../i18n/t";
+import { unanswered } from "../../Decisions/approvalExecutor";
 import { ConfirmDialog, type ConfirmSection } from "../../Dialog/ConfirmDialog";
 import { Loading } from "../../Loading/Loading";
-import { Choice, DecisionRow, useRowOpen } from "../DecisionRow";
+import type { DecisionRowsProps } from "../DecisionRow";
+import { Choice, DecisionRow, focusRowHeading, useRowOpen } from "../DecisionRow";
 import { formatNumber } from "../wording";
 import {
   ActivityChart,
@@ -18,7 +20,6 @@ import {
   TopicTable,
 } from "./DataParts";
 import { DataRecords } from "./DataRecords";
-import type { DecisionRowsProps } from "./DoingRows";
 
 export type DataFocus = { target: "decisions" | "answers"; seq: number };
 
@@ -38,6 +39,19 @@ function changed(value: string | null): string {
   return value === null
     ? t("decision_page.data.dates.none")
     : tf("decision_page.data.changed", { date: localDate(value) });
+}
+
+function proposalCounts(wordings: number, changes: number): string {
+  return tf("decision_page.data.kind.proposals.count", {
+    wordings: tn("decision_page.count.wordings", wordings, { n: wordings }),
+    changes: tn("decision_page.count.vault_changes", changes, { n: changes }),
+  });
+}
+
+/** A stored key keeps the date of its last save when it cannot be opened. */
+function keyWords(key: DataSummaryView["key"]): "saved" | "unreadable" | "missing" {
+  if (key.saved) return "saved";
+  return key.updated === null ? "missing" : "unreadable";
 }
 
 function isBusy(error: unknown): boolean {
@@ -101,10 +115,15 @@ export function DataRow({
     setDeleted(null);
   }, [api]);
 
-  // A loaded summary does not stop a read: a refresh keeps it on screen while `retry` asks again.
+  // A loaded summary does not stop a read: it stays on screen while the row's next opening, or
+  // `retry`, asks again.
   useEffect(() => {
-    if (!open || (requestedLoad.current?.api === api && requestedLoad.current.retry === retry))
+    if (!open) {
+      // A read still on its way serves the next opening.
+      if (!loading) requestedLoad.current = null;
       return;
+    }
+    if (requestedLoad.current?.api === api && requestedLoad.current.retry === retry) return;
     requestedLoad.current = { api, retry };
     const thisRequest = ++requestId.current;
     const current = () =>
@@ -122,13 +141,18 @@ export function DataRow({
       .finally(() => {
         if (current()) setLoading(false);
       });
-  }, [api, open, retry]);
+  }, [api, open, retry, loading]);
 
   // After the commit, not in the delete callback: the confirmation still traps focus there, and
   // it hands focus back to "Delete selected (0)", disabled by then, so focus would fall to <body>.
   useEffect(() => {
     if (recordDeletes > 0) document.getElementById("data-browse")?.focus();
   }, [recordDeletes]);
+
+  // The button that asked went with the summary, so the row's heading takes the focus.
+  useEffect(() => {
+    if (deleted !== null) focusRowHeading("data");
+  }, [deleted]);
 
   useEffect(() => {
     if (!summary || !focus || focus.seq === lastFocusSeq.current) return;
@@ -145,6 +169,7 @@ export function DataRow({
   async function deleteAll(): Promise<void> {
     setDeleting(true);
     setDeleteError(null);
+    setDeleted(null);
     try {
       const result = await api.deleteEpisodes();
       if (currentApi.current !== api) return;
@@ -154,8 +179,15 @@ export function DataRow({
       setLoadedSummary(null);
       setRetry((value) => value + 1);
       onRefresh();
-    } catch {
-      if (currentApi.current === api) setDeleteError(t("decision_page.data.all.failed"));
+    } catch (error) {
+      if (currentApi.current !== api) return;
+      if (!unanswered(error)) {
+        setDeleteError(t("decision_page.data.all.failed"));
+        return;
+      }
+      setDeleteError(t("decision_page.data.all.unanswered"));
+      setRetry((value) => value + 1);
+      onRefresh();
     } finally {
       if (currentApi.current === api) setDeleting(false);
     }
@@ -166,7 +198,7 @@ export function DataRow({
         {
           heading: t("decision_page.data.all.removes"),
           items: [
-            tf("decision_page.data.all.remove.decisions", {
+            tn("decision_page.data.all.remove.decisions", decisionCount, {
               n: decisionCount,
             }),
             t("decision_page.data.all.remove.suggestions"),
@@ -230,10 +262,17 @@ export function DataRow({
                 count={summary.decisions.decisions + summary.decisions.reports}
                 dates={dates(summary.decisions.oldest, summary.decisions.newest)}
                 limit={tf("decision_page.data.kind.decisions.limit", {
-                  max: summary.decisions.max,
+                  max: formatNumber(summary.decisions.max),
                   days: summary.decisions.retention_days,
                 })}
-                note={tf("decision_page.data.kind.decisions.count", summary.decisions)}
+                note={tf("decision_page.data.kind.decisions.count", {
+                  decisions: tn("decision_page.count.decisions", summary.decisions.decisions, {
+                    n: formatNumber(summary.decisions.decisions),
+                  }),
+                  reports: tn("decision_page.count.reports", summary.decisions.reports, {
+                    n: formatNumber(summary.decisions.reports),
+                  }),
+                })}
                 meters={[
                   {
                     id: "decisions",
@@ -287,8 +326,12 @@ export function DataRow({
                 meaning={t("decision_page.data.kind.calls.meaning")}
                 count={summary.calls.count}
                 dates={dates(summary.calls.oldest, summary.calls.newest)}
-                limit={tf("decision_page.data.kind.calls.limit", { max: summary.calls.max })}
-                note={tf("decision_page.data.kind.calls.count", { n: summary.calls.count })}
+                limit={tf("decision_page.data.kind.calls.limit", {
+                  max: formatNumber(summary.calls.max),
+                })}
+                note={tn("decision_page.data.kind.calls.count", summary.calls.count, {
+                  n: formatNumber(summary.calls.count),
+                })}
                 meters={[
                   {
                     id: "calls",
@@ -314,7 +357,7 @@ export function DataRow({
                 count={summary.chats.count}
                 dates={dates(summary.chats.oldest, summary.chats.newest)}
                 limit={t("decision_page.data.no_limit")}
-                note={`${tf("decision_page.data.kind.chats.count", { n: summary.chats.count, running: summary.chats.running })} ${t("decision_page.data.kind.chats.kept")}`}
+                note={`${tn("decision_page.data.kind.chats.count", summary.chats.count, { n: summary.chats.count, running: summary.chats.running })} ${t("decision_page.data.kind.chats.kept")}`}
                 actions={[]}
               />
               <InventoryCard
@@ -326,23 +369,27 @@ export function DataRow({
                   wordings: summary.proposals.max_wordings,
                   changes: summary.proposals.max_changes,
                 })}
-                note={`${tf("decision_page.data.kind.proposals.count", summary.proposals)} ${t("decision_page.data.kind.proposals.kept")}`}
+                note={`${proposalCounts(summary.proposals.wordings, summary.proposals.changes)} ${t("decision_page.data.kind.proposals.kept")}`}
                 meters={[
                   {
                     id: "wordings",
                     value: summary.proposals.wordings,
                     max: summary.proposals.max_wordings,
-                    label: tf("decision_page.data.proposals.meter.wordings", {
-                      n: summary.proposals.wordings,
-                    }),
+                    label: tn(
+                      "decision_page.data.proposals.meter.wordings",
+                      summary.proposals.wordings,
+                      { n: summary.proposals.wordings },
+                    ),
                   },
                   {
                     id: "changes",
                     value: summary.proposals.changes,
                     max: summary.proposals.max_changes,
-                    label: tf("decision_page.data.proposals.meter.changes", {
-                      n: summary.proposals.changes,
-                    }),
+                    label: tn(
+                      "decision_page.data.proposals.meter.changes",
+                      summary.proposals.changes,
+                      { n: summary.proposals.changes },
+                    ),
                   },
                 ]}
                 actions={[]}
@@ -353,7 +400,7 @@ export function DataRow({
                 count={summary.preferences.muted}
                 dates={changed(summary.preferences.updated)}
                 limit={t("decision_page.data.kind.preferences.limit")}
-                note={`${tf("decision_page.data.kind.preferences.count", { muted: summary.preferences.muted })} ${summary.preferences.learned ? t("decision_page.data.kind.preferences.learned") : t("decision_page.data.kind.preferences.not_learned")} ${t("decision_page.data.kind.preferences.kept")}`}
+                note={`${tn("decision_page.data.kind.preferences.count", summary.preferences.muted, { muted: summary.preferences.muted })} ${summary.preferences.learned ? t("decision_page.data.kind.preferences.learned") : t("decision_page.data.kind.preferences.not_learned")} ${t("decision_page.data.kind.preferences.kept")}`}
                 actions={[
                   {
                     label: t("decision_page.data.open_learning"),
@@ -365,10 +412,10 @@ export function DataRow({
               <InventoryCard
                 name={t("decision_page.data.kind.key.name")}
                 meaning={t("decision_page.data.kind.key.meaning")}
-                count={summary.key.saved ? 1 : 0}
+                count={keyWords(summary.key) === "missing" ? 0 : 1}
                 dates={changed(summary.key.updated)}
                 limit={t("decision_page.data.kind.key.limit")}
-                note={`${summary.key.saved ? t("decision_page.data.kind.key.saved") : t("decision_page.data.kind.key.missing")} ${t("decision_page.data.kind.key.kept")}`}
+                note={`${t(`decision_page.data.kind.key.${keyWords(summary.key)}`)} ${t("decision_page.data.kind.key.kept")}`}
                 actions={[
                   { label: t("decision_page.data.open_model"), onClick: () => onJump("model") },
                 ]}
@@ -409,6 +456,7 @@ export function DataRow({
                 setTopic(null);
               }}
               topic={topic}
+              topics={summary.topics.map((entry) => entry.topic)}
               onTopic={setTopic}
               writable={writable}
               onDeleted={() => {
@@ -453,7 +501,7 @@ export function DataRow({
         ) : null}
         {/* Outside the summary block: the result must show even when the read after it fails. */}
         {deleted !== null ? (
-          <p role="status">{tf("decision_page.data.all.done", { n: deleted })}</p>
+          <p role="status">{tn("decision_page.data.all.done", deleted, { n: deleted })}</p>
         ) : null}
       </div>
     </DecisionRow>

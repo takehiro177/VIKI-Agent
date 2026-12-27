@@ -94,10 +94,17 @@ test.each([
   ["- A bullet first line", "A bullet first line"],
   ["* A starred first line", "A starred first line"],
   ["1. A numbered first line", "A numbered first line"],
+  ["1.5 hours is enough", "1.5 hours is enough"],
+  ["| Item | Value |", "Item  Value"],
+  ["> # Quoted heading", "Quoted heading"],
+  ["-5 degrees outside", "-5 degrees outside"],
+  ["#1 priority is the login page", "1 priority is the login page"],
   ['Weird*Title_Name`[x]\\/:?"<>|End', "WeirdTitleNamexEnd"],
   ["Weird\u0007Control\u0000Chars", "WeirdControlChars"],
   ["Trailing dots and spaces....   ", "Trailing dots and spaces"],
   ["Plain title needs nothing stripped", "Plain title needs nothing stripped"],
+  ["See [the guide](https://example.com/a_(b)) first", "See the guide first"],
+  ["[[Deny rules|The rules]] still hold", "The rules still hold"],
 ])("titles the draft from the reply's first line: %j", (firstLine, expected) => {
   const draft = noteDraft(replyTurn(firstLine), [], new Map(), TODAY);
   expect(draft?.ref).toBe(`${expected}.md`);
@@ -109,6 +116,13 @@ test("cuts a long title to 60 code points at the last space", () => {
   const expected = ["A", "B", "C", "D", "E"].map((c) => c.repeat(10)).join(" ");
   const draft = noteDraft(replyTurn(words), [], new Map(), TODAY);
   expect(draft?.ref).toBe(`${expected}.md`);
+});
+
+test("a long Japanese line is not cut at the space after its first English word", () => {
+  const line =
+    "Claude Code で複数のチャットを同時に開いているときは、それぞれの作業フォルダを分けておくと変更がぶつからず、あとから見直すのも楽になります。";
+  const draft = noteDraft(replyTurn(line), [], new Map(), TODAY);
+  expect(draft?.ref).toBe(`${[...line].slice(0, 60).join("")}.md`);
 });
 
 test("hard-cuts to 60 code points when the first line has no space to break at", () => {
@@ -139,11 +153,13 @@ test("lists a note, resolved and unresolved search, and resolved and unresolved 
     webSource("example.com", "b4"),
     webSource("example.org", "b5"),
     searchSource("TODO docs/", "b6"),
+    searchSource("TODO C:/work/app/src", "b7"),
   ];
   const resolved = new Map([
     grepMatch("b2", "TODO", "src", "workspace_relative"),
     grepMatch("b3", "**/*.md", "", "root"),
     webMatch("b4", "https://example.com/page"),
+    grepMatch("b7", "TODO", "", "unknown"),
   ]);
   const draft = noteDraft(replyTurn("Body text for the sources test"), sources, resolved, TODAY);
   const lines = draft?.content.split("## Sources\n")[1]?.split("\n") ?? [];
@@ -154,6 +170,7 @@ test("lists a note, resolved and unresolved search, and resolved and unresolved 
     "- https://example.com/page",
     "- A page on example.org",
     "- Searched: TODO docs/",
+    "- Searched: TODO C:/work/app/src",
   ]);
 });
 
@@ -213,4 +230,37 @@ test("noteDraft and handoffText are both null when the turn has no words", () =>
   expect(noteDraft(blank, [], new Map(), TODAY)).toBeNull();
   expect(handoffText(empty, [], new Map())).toBeNull();
   expect(handoffText(blank, [], new Map())).toBeNull();
+});
+
+test("the title is the first line outside a code block", () => {
+  const draft = noteDraft(replyTurn("```python\nx = 1\n```\nRun the script"), [], new Map(), TODAY);
+  expect(draft?.ref).toBe("Run the script.md");
+  expect(noteDraft(replyTurn("```bash\nls\n```"), [], new Map(), TODAY)?.ref).toBe(
+    `Saved reply ${TODAY}.md`,
+  );
+});
+
+test("a code block left open in a list item is closed inside that item", () => {
+  const words = "1. Install it:\n\n   ```sh\n   npm ci";
+  const draft = noteDraft(replyTurn(words), [], new Map(), TODAY);
+  expect(draft?.content).toContain("\n   npm ci\n   ```\n## Sources\n");
+});
+
+test("a reply that ends inside a code block is closed before the sources", () => {
+  const draft = noteDraft(replyTurn("Steps\n\n````sh\nls"), [], new Map(), TODAY);
+  expect(draft?.content).toContain("\nls\n````\n## Sources\n");
+});
+
+test("two reads of one address are one line", () => {
+  const match = (id: string): [string, ToolSourceWebFetch] => [
+    id,
+    { tool_use_id: id, tool: "WebFetch", url: "https://example.com/a" },
+  ];
+  const draft = noteDraft(
+    replyTurn("Answer"),
+    [webSource("example.com", "w1"), webSource("example.com", "w2")],
+    new Map([match("w1"), match("w2")]),
+    TODAY,
+  );
+  expect(draft?.content.match(/- https:\/\/example\.com\/a/g)).toHaveLength(1);
 });

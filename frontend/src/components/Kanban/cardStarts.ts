@@ -13,7 +13,8 @@
  *
  * `startActions` walks the todo lane and the first row that matches decides, the rows in order:
  *  1. `startTarget` is not `start`: skip.
- *  2. A code card whose project is not in `autoIds`, or a plain card without `autoVault`: skip.
+ *  2. A code card whose project is not in `autoIds`, or a plain card without `autoVault` or in
+ *     `awaitingStart`: skip.
  *  3. No body read: skip.
  *  4. The newest non-thread run is live: replay when the card is `kept` and the run is a live
  *     automatic claim, else skip.
@@ -34,7 +35,6 @@ import {
   cardWaits,
   handOffSeat,
   handoffKeyText,
-  nameOf,
   waitsLine,
 } from "./kanbanBody";
 import {
@@ -116,8 +116,6 @@ export interface WaitState {
   /** The first dead card's name, else the first waiting one; null when met or past `MAX_WAITS`. */
   card: string | null;
 }
-
-export { nameOf };
 
 export function waitContext(
   input: Pick<

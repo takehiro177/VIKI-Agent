@@ -15,7 +15,7 @@ import { emptyView, type SessionView } from "./view";
  * `session.started` arrived after that answer was sent. Both halves are needed, because the
  * answer is only as fresh as the five-second vault poll: live.ts uses the list to retire a
  * session whose process died and `startedSince` to stop an older list retiring one that started
- * since. Absent until the first vault.sessions, which the server sends on connect.
+ * since. Absent until the first vault.sessions or session.snapshot.
  */
 export interface LiveReport {
   ids: ReadonlySet<string>;

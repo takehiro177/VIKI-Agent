@@ -39,7 +39,7 @@ CONTRACTS_DIR = Path(__file__).resolve().parent.parent / "tests" / "contracts" /
 
 # The history path's `entry()` (mapper.py) branches on these `type` values; every other entry
 # type falls through unhandled.
-HANDLED_ENTRY_TYPES = frozenset({"user", "assistant", "system"})
+HANDLED_ENTRY_TYPES = frozenset({"user", "assistant", "attachment", "system"})
 
 # Scenarios whose history item type sequence is checked against a history golden's own `events`.
 HISTORY_GOLDENS: dict[str, str] = {
@@ -60,6 +60,7 @@ FIXTURES: dict[str, tuple[str, ...]] = {
     "12": (),
     "13": (),
     "22": ("thinking",),
+    "25": ("slash-commands",),
     "26": ("plan-mode-exit",),
     "27": ("subagent-permission",),
     "28": ("background-agent",),
@@ -91,8 +92,9 @@ def label(frame: Frame) -> str:
 
 
 def _load_lines(path: Path) -> tuple[list[Entry], int]:
-    """The parsed entries and how many lines were skipped: a line that fails to parse, or is
-    JSON but not an object, costs that line and not the report, as in `_unhandled_entry_types`."""
+    """The parsed entries and how many lines were skipped. Decoded per line, as catalog.py reads:
+    a tear inside a multi-byte character, or a line that is JSON but not an object, costs that
+    line and not the report."""
     entries: list[Entry] = []
     skipped = 0
     with path.open("rb") as fh:
@@ -149,7 +151,8 @@ def _join(path: str, key: str) -> str:
 
 
 def _shape_diff(fixture_shape: Any, run_shape: Any, path: str = "") -> dict[str, list[str]]:
-    """Dict keys added and removed between two `keys_shape` trees, by path."""
+    """Dict keys added and removed between two `keys_shape` trees, by path; `[]` in a path is the
+    first item of a list."""
     added: list[str] = []
     removed: list[str] = []
     if isinstance(fixture_shape, dict) and isinstance(run_shape, dict):
@@ -160,6 +163,9 @@ def _shape_diff(fixture_shape: Any, run_shape: Any, path: str = "") -> dict[str,
                 sub = _shape_diff(fixture_shape[key], run_shape[key], _join(path, key))
                 added += sub["added"]
                 removed += sub["removed"]
+    elif isinstance(fixture_shape, list) and isinstance(run_shape, list):
+        if fixture_shape and run_shape:
+            return _shape_diff(fixture_shape[0], run_shape[0], _join(path, "[]"))
     return {"added": added, "removed": removed}
 
 
@@ -252,29 +258,9 @@ def _unhandled_entry_types(path: Path) -> tuple[set[str], bool, int]:
     `read_transcript` skips them). A missing transcript reports none of these."""
     if not path.exists():
         return set(), False, 0
-    unhandled: set[str] = set()
-    ai_title = False
-    skipped = 0
-    with path.open("rb") as fh:
-        for raw in fh:
-            # Decoded per line, as catalog.py reads: a tear inside a multi-byte character, or a
-            # line that is JSON but not an object, costs that line and not the report.
-            line = raw.decode("utf-8", errors="replace")
-            if not line.strip():
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError, RecursionError:
-                entry = None
-            if not isinstance(entry, dict):
-                skipped += 1
-                continue
-            kind = entry.get("type")
-            if kind == "ai-title":
-                ai_title = True
-            if kind not in HANDLED_ENTRY_TYPES:
-                unhandled.add(str(kind))
-    return unhandled, ai_title, skipped
+    entries, skipped = _load_lines(path)
+    kinds = {str(entry.get("type")) for entry in entries}
+    return kinds - HANDLED_ENTRY_TYPES, "ai-title" in kinds, skipped
 
 
 def _golden_history_types(key: str) -> list[str] | None:

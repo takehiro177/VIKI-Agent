@@ -137,6 +137,8 @@ class _FakeWorkspaces:
         self.registered: list[str] = []
         self.selected: list[str] = []
         self.acknowledged: list[str] = []
+        # What VIKI_VAULT resolves to in a run that selects nothing.
+        self.unselected_by = "environment"
         self._active_root = active_root
 
     def resolve_active(self) -> Any:
@@ -147,6 +149,7 @@ class _FakeWorkspaces:
             cwd=self._active_root,
             workspace=SimpleNamespace(workspace_id="ws-1"),
             chat_only=not self.selected,
+            selected_by="registration" if self.selected else self.unselected_by,
         )
 
     def register_existing(self, command_id: str, raw_path: str) -> tuple[Any, bool]:
@@ -226,11 +229,22 @@ def test_harness_assembles_the_cli_and_keeps_test_routes(
     assert preview_spawn is not harness.winproc.spawn
     assert preview_spawn.__qualname__.startswith("_recording_preview_spawn")
     assert calls["ran"] is True
-    # The scratch vault is this run's workspace because it is registered and selected, not
-    # because it happens to hold a CLAUDE.md: config.load does not ask for one.
-    assert calls["workspaces"].registered == [str(cfg.vault)]
-    assert calls["workspaces"].selected == ["ws-1"]
-    assert calls["workspaces"].acknowledged == ["instructions_present"]
+    # Without --scratch the store is the owner's: VIKI_VAULT serves this run and is never saved.
+    assert calls["workspaces"].registered == []
+    assert calls["workspaces"].selected == []
+
+
+def test_a_live_run_refuses_a_vault_it_cannot_serve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = _config(tmp_path)
+    calls = _capture_assembly(monkeypatch, cfg, cast(Path, cfg.vault))
+    calls["workspaces"].unselected_by = "registration"  # the override was ignored
+    monkeypatch.setenv("VIKI_TEST_TOKEN", "synthetic-token")
+
+    assert harness.main([]) == 2
+    assert "VIKI_VAULT" in capsys.readouterr().err
+    assert "manager" not in calls
 
 
 def test_voice_flag_installs_fake_pins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

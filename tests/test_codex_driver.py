@@ -923,7 +923,8 @@ async def test_codex_bot_command_approvals_run_the_push_guard(
     cards = [e.host_command for e in events if isinstance(e, PermissionRequested)]
     assert cards == ([read["command"]] if mode == "ask" else [])
     assert not any(isinstance(e, Error) for e in events)
-    assert [e.summary for e in events if isinstance(e, ToolDone)] == [MSG_PUSH, "Tool finished"]
+    summaries = [e.summary for e in events if isinstance(e, ToolDone)]
+    assert summaries == [MSG_PUSH[:119] + "…", "Tool finished"]
 
 
 async def test_codex_bot_forwards_the_same_commands_as_the_shared_guards(

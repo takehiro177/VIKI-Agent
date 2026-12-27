@@ -278,7 +278,7 @@ describe("run now", () => {
     expect(screen.queryByRole("button", { name: "Run no-handler now" })).toBeNull();
   });
 
-  test("click calls onRunNow with the item; the button disables and reads Starting… until it settles", async () => {
+  test("Run now reads Starting… until the list shows the new run", async () => {
     let resolveRun: () => void = () => {};
     const onRunNow = vi.fn(
       () =>
@@ -287,7 +287,8 @@ describe("run now", () => {
         }),
     );
     const theItem = item({ name: "a", routine_id: "id-a", state: "enabled" });
-    show(snap([theItem]), {}, vi.fn(), onRunNow);
+    const props = { sessions: {}, nowMs: NOW, onOpen: vi.fn(), onShowAll: vi.fn(), onRunNow };
+    const view = render(<RoutinesRail snapshot={snap([theItem])} {...props} />);
     const button = screen.getByRole("button", { name: "Run a now" });
 
     fireEvent.click(button);
@@ -299,6 +300,11 @@ describe("run now", () => {
       resolveRun();
       await Promise.resolve();
     });
+    // The start was accepted, but the list has not been read again yet.
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+
+    const after = { ...theItem, last_run: lastRun({}) };
+    view.rerender(<RoutinesRail snapshot={snap([after])} {...props} />);
     expect((button as HTMLButtonElement).disabled).toBe(false);
     expect(button.textContent).toBe(t("routines.action.run_now"));
   });
@@ -319,6 +325,21 @@ describe("run now", () => {
 
     fireEvent.click(screen.getByText("a"));
     expect(onOpen).toHaveBeenCalledWith("id-a");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a start whose answer was lost drops its alert once the list shows the run", async () => {
+    const onRunNow = vi.fn(() => Promise.reject(new Error("lost")));
+    const theItem = item({ name: "a", routine_id: "id-a", state: "enabled" });
+    const props = { sessions: {}, nowMs: NOW, onOpen: vi.fn(), onShowAll: vi.fn(), onRunNow };
+    const view = render(<RoutinesRail snapshot={snap([theItem])} {...props} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run a now" }));
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    view.rerender(
+      <RoutinesRail snapshot={snap([{ ...theItem, last_run: lastRun({}) }])} {...props} />,
+    );
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

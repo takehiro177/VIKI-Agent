@@ -26,7 +26,14 @@ from viki_agent.conversations.artifacts import (
 from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.app_tools import PREFIX, AppToolCall, AppTools
-from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError, SteerRefused
+from viki_agent.drivers.base import (
+    Answer,
+    PermissionAnswer,
+    SendError,
+    StartError,
+    SteerRefused,
+    WorktreesMoved,
+)
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.app_calls import AppCalls
 from viki_agent.drivers.codex.inventory import read_inventory
@@ -533,6 +540,10 @@ class _CommandApproval:
     card_id: str
     answer: asyncio.Future[bool]
     displayed: bool = False
+
+
+class _WorktreesMoved(SendError):
+    """See `WorktreesMoved`: refused before anything was written."""
 
 
 def _take_unread(turn: _Turn | None) -> bool:
@@ -1043,15 +1054,20 @@ class CodexDriver:
         try:
             await self._validate_scope()
         except StartError as exc:
-            raise SendError(exc.code, exc.message, unsent=True) from None
+            refusal = _WorktreesMoved if isinstance(exc, WorktreesMoved) else SendError
+            raise refusal(exc.code, exc.message, unsent=True) from None
 
     async def steer(self, message: TurnInput, steer_id: str, /) -> None:
         """Add text to exactly this reply, with no turn-level permission overrides."""
         turn = self._turn
         if not turn or not turn.id or turn.steering or message.attachments or message.parts:
             raise SteerRefused
-        await self._check_access()
-        text = await self._turn_text(turn, message.text)
+        try:
+            await self._check_access()
+            text = await self._turn_text(turn, message.text)
+        except _WorktreesMoved:
+            # Nothing was written, and no folder lost its trust: the reply goes on.
+            raise SteerRefused from None
         if (
             not self.alive
             or self._closing

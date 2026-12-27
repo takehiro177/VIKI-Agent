@@ -145,15 +145,6 @@
   padding: 24px 24px 0;
 }
 
-/* appearance.css's compact gutter targets the former scroll host. */
-html[data-density="compact"] .conversation > .conversation-scroll {
-  padding: 0;
-}
-
-html[data-density="compact"] .conversation-messages {
-  padding: 16px 16px 0;
-}
-
 .message-column {
   max-width: 720px;
   width: 100%;
@@ -244,4 +235,11 @@ html[data-density="compact"] .conversation-messages {
 
 .composer-slot > .composer-resize-controls > .resize-handle {
   top: 0;
+}
+
+/* Forced colours drop the shadow that marks the focused pane. */
+@media (forced-colors: active) {
+  .pane[data-focused] > .conversation-header {
+    border-top: 2px solid Highlight;
+  }
 }

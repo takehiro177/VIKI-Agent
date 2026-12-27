@@ -1,10 +1,10 @@
 /** Resets selected categories after typed confirmation and reports each result. The running app profile cannot be reset from inside that profile. */
 import { type ReactElement, type RefObject, useRef, useState } from "react";
-import type {
-  ResetCategory,
-  ResetOutcome,
-  ResetResult,
-  ShellApi,
+import {
+  type ResetCategory,
+  type ResetOutcome,
+  type ResetResult,
+  type ShellApi,
   ShellApiError,
 } from "../../clients/app/shellApi";
 import { commandFor } from "../../commands";
@@ -22,7 +22,9 @@ export interface ResetPanelProps {
   /** `LocationsPanel`'s own read, not a second `dataLocations()` call: this panel only decorates
    * the always-disabled edge-profile row with the path `DataView` already has in hand. */
   edgeProfilePath: string | null;
-  onReset?: ((result: ResetResult) => void) | undefined;
+  /** `retried`: an earlier Reset of the send history got no answer, so its rows may be gone
+   * beside the ones counted. */
+  onReset?: ((result: ResetResult, retried: boolean) => void) | undefined;
 }
 
 const CATEGORIES: ResetCategory[] = ["settings", "drafts", "commands", "approvals", "scratch"];
@@ -51,6 +53,7 @@ export function ResetPanel({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const unheard = useRef(false);
   const [result, setResult] = useState<ResetResult | null>(null);
   const [error, setError] = useState<ShellApiError | null>(null);
 
@@ -74,11 +77,13 @@ export function ResetPanel({
     inFlight.current = true;
     setBusy(true);
     setError(null);
+    setResult(null);
     api
       .reset(crypto.randomUUID(), selected)
       .then((value) => {
         setResult(value);
-        onReset?.(value);
+        onReset?.(value, unheard.current);
+        if (value.results.commands) unheard.current = false;
         // The reset returns no settings document, unlike a patch or an import apply, so there is
         // nothing for `adoptSettings` to commit here: a fresh read is the only way to learn what
         // "settings: done" actually left behind.
@@ -86,6 +91,8 @@ export function ResetPanel({
           void store.afterMutation(["settings", "capabilities"]);
       })
       .catch((err: unknown) => {
+        const lost = !(err instanceof ShellApiError) || [0, 408].includes(err.status);
+        if (lost && selected.includes("commands")) unheard.current = true;
         // A lost response can follow a committed settings reset.
         if (selected.includes("settings")) void store.afterMutation(["settings", "capabilities"]);
         setError(err as ShellApiError);
@@ -188,7 +195,9 @@ export function ResetPanel({
             <tbody>
               {Object.entries(result.results).map(([category, outcome]: [string, ResetOutcome]) => (
                 <tr key={category}>
-                  <td data-label={t("data.table.name")}>{category}</td>
+                  <td data-label={t("data.table.name")}>
+                    {t(`data.reset.label.${category}` as Key)}
+                  </td>
                   <td data-label={t("data.reset.result.status")}>
                     {t(`data.reset.status.${outcome.status}` as Key)}
                   </td>

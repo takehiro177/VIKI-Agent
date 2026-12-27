@@ -2,7 +2,7 @@
  * Unit tests pinning SearchPalette behaviour that palette.accept.test.tsx leaves implicit:
  * arrow keys and Enter with no hits at all, clearing the input before a scheduled debounce
  * fires cancelling that search outright rather than merely skipping the next one, and
- * the search observation states (partial, superseded, typed error, request ids).
+ * the search observation states (partial, typed error, request ids).
  */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -24,7 +24,7 @@ interface Pending {
   id: string;
   /** Answer with a plain complete search, the shape most of these tests care about. */
   resolve: (hits: SearchHit[]) => void;
-  /** Answer with a result the test builds itself: partial, superseded, a foreign id. */
+  /** Answer with a result the test builds itself: partial, a foreign id. */
   answer: (result: SearchResult) => void;
   reject: (error: unknown) => void;
 }
@@ -529,37 +529,6 @@ test("partial results say how many sessions were searched", async () => {
   expect(container.querySelector(".palette-note")?.textContent).toBe(
     "no matches in 3 of 41 sessions · search incomplete",
   );
-});
-
-test("a superseded result is never painted", async () => {
-  const { input, pending, container } = mount();
-  type(input, "milk");
-  act(() => void vi.advanceTimersByTime(150));
-  pending[0]?.resolve([hit("s1")]);
-  await settle();
-  expect(sessionIds(container)).toEqual(["s1"]);
-
-  // The app-wide gate can answer a query it abandoned for a longer one that starts with it.
-  // It never scanned, so its empty hits are not an answer: wiping the list and saying "no
-  // matches" would report a search nobody ran.
-  type(input, "milk shake");
-  act(() => void vi.advanceTimersByTime(150));
-  const second = pending[1];
-  if (!second) throw new Error("no second request");
-  second.answer({
-    hits: [],
-    state: "superseded",
-    reason: "",
-    scanned: 0,
-    total: 0,
-    request_id: second.id,
-  });
-  await settle();
-  expect(sessionIds(container)).toEqual(["s1"]);
-  expect(container.querySelector(".palette-note")?.textContent).not.toBe("no matches");
-  // And the pending claim goes with it: this answer is the only one this request will get, so
-  // "searching…" would assert a search that no longer exists anywhere.
-  expect(container.querySelector(".palette-note")).toBeNull();
 });
 
 test("retyping a query drops the previous response before the next debounce", async () => {

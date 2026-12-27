@@ -66,7 +66,13 @@ def _questions(item: object) -> list[dict[str, Any]] | None:
             description = raw_option.get("description")
             if type(label) is not str or type(description) is not str:
                 return None
-            options.append({"label": label, "description": description})
+            options.append(
+                {
+                    "label": label,
+                    "description": description,
+                    "preview": "yes" if raw_option.get("preview") else "",
+                }
+            )
         questions.append(
             {"header": header, "question": text, "options": options, "multi_select": multi_select}
         )
@@ -83,9 +89,10 @@ def _pickable(questions: list[dict[str, Any]]) -> bool:
 def question_post(item: object, *, desktop: bool) -> str:
     """A complete, readable ```text post for one question.asked item: a title, then every
     question numbered with its header and text, then its options numbered with their
-    descriptions, then a multi-select note. Raises ValueError("question_card_invalid") if `item`
-    does not hold a valid question list; `literal_text`'s own ValueError (oversized or invalid
-    content) passes through unchanged."""
+    descriptions (a preview is only named: it is a drawing or code), then a multi-select
+    note. Raises ValueError("question_card_invalid") if `item` does not hold a valid question
+    list; `literal_text`'s own ValueError (oversized or invalid content) passes through
+    unchanged."""
     questions = _questions(item)
     if questions is None:
         raise ValueError("question_card_invalid")
@@ -103,6 +110,8 @@ def question_post(item: object, *, desktop: bool) -> str:
             description = _clean(option["description"])
             suffix = f" - {description}" if description else ""
             lines.append(f"  {position}. {label}{suffix}")
+            if option["preview"]:
+                lines.append("     Has a preview: see it in VIKI Agent.")
         if question["multi_select"]:
             lines.append("  Pick one or more.")
     return literal_text("\n".join(lines))

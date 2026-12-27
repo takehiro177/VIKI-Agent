@@ -248,6 +248,24 @@ def validate(directory: Path, platform_name: str, arch: str, *, compressed: bool
     return manifest
 
 
+def _prepared(directory: Path, platform_name: str, arch: str) -> None:
+    """`validate` for a folder `prepare` made: a refusal says how to get a good one."""
+    try:
+        validate(directory, platform_name, arch)
+    except ValueError as exc:
+        raise ValueError(
+            f"{exc}; delete {directory} and run `python scripts/prepare_magpie.py` again"
+        ) from exc
+
+
+def check(repo: Path) -> None:
+    """Refuse a build before it starts when `stage` would refuse it at its end."""
+    source = repo / "dist" / "magpie"
+    if not source.exists():
+        raise ValueError("Magpie is not prepared: run `python scripts/prepare_magpie.py` first")
+    _prepared(source, sys.platform, host_arch())
+
+
 def prepare(
     directory: Path,
     platform_name: str,
@@ -259,7 +277,7 @@ def prepare(
     binary = "magpie.exe" if platform_name == "win32" else "magpie"
     directory.parent.mkdir(parents=True, exist_ok=True)
     if directory.exists() or directory.is_symlink():
-        validate(directory, platform_name, arch)
+        _prepared(directory, platform_name, arch)
         return directory
     with tempfile.TemporaryDirectory(prefix="magpie-build-", dir=directory.parent) as temporary:
         staging = Path(temporary)

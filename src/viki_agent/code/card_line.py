@@ -54,11 +54,13 @@ session's task run of the card is live, whatever its own refusal (the Start it r
 be making the copy); once that run has ended, its own refusal stands. The memory (`auto_cards`,
 at most `MAX_AUTO_REMEMBERED`; past that the oldest card with no live run is dropped, or the
 oldest when every one has) lives until the app stops; the owner's successful Start of a card
-forgets it. `stop_auto` interrupts, for every remembered
+forgets it. `stop_auto` stops, for every remembered
 card, the session holding its live task, check or fix run (a check or fix runs in its own
-session, not the remembered one); `observe` interrupts the first turn of a card
-started by itself when a Stop all ran since its Start was admitted (a Stop all that came before
-that turn had begun found nothing to interrupt).
+session, not the remembered one): the turn it runs, and the agents or commands it left running;
+`observe` interrupts the first turn of a card
+started by itself, and of a check or fix run on one (`note_claim`), when a Stop all ran since its
+Start or claim was admitted (a Stop all that came before that turn had begun found nothing to
+interrupt).
 
 A plain card, one with a status and no `project/` tag, is started the same way in the vault with
 no copy: the admission reads it as `kanban.work_card` does, and its Start answers a null
@@ -135,7 +137,7 @@ ended after a turn its owner stopped, then `ops_given` while a
 `card_runs` row or a `session_profile_bindings` row holds the key's session, `ops_busy` while the
 Bot has a live task run, `ops_capped` once it has `MAX_OPS_RUNS_DAY` task runs started less than
 `OPS_DAY_S` before now, and `auto_full` as an automatic Start's. There is no `MAX_CARD_STARTS`
-budget. The card is remembered as started by itself, so `stop_auto` interrupts the run. When the
+budget. The card is remembered as started by itself, so `stop_auto` stops the run. When the
 hold or the Stop-all count moved since the admission, the delivery fails `auto_held` and, if its
 claim was fresh, forgets the card and gives the claim back as `unclaim` does, whether or not the
 card has a link, else ends it; a replay that fails takes nothing back, as an automatic Start's.
@@ -225,7 +227,8 @@ class CardLine:
     store; `copies_released` nudges the release sweep, on the loop; `now` stamps the claim.
     `settings` reads `bots.auto_projects` (a plain card: `bots.manual_vaults`) for an automatic
     Start (unwired: `auto_off`, a plain card's `auto_vault_off`);
-    `interrupt(session_id)` stops a session's turn for `stop_auto` (unwired: none)."""
+    `interrupt(session_id)` stops a session's work for `stop_auto` and says whether it stopped
+    any (unwired: none)."""
 
     def __init__(
         self,
@@ -239,7 +242,7 @@ class CardLine:
         copies_released: Callable[[], None],
         now: Callable[[], str],
         settings: SettingsService | None = None,
-        interrupt: Callable[[str], Awaitable[None]] | None = None,
+        interrupt: Callable[[str], Awaitable[bool]] | None = None,
     ) -> None:
         self._store = store
         self._workspaces = workspaces
@@ -251,7 +254,7 @@ class CardLine:
         self._now = now
         self._settings = settings
         self._interrupt = interrupt
-        self._held: Callable[[], bool] | None = None
+        self._held: Callable[[str | None, str | None], bool] | None = None
         self._stops: Callable[[], int] | None = None
         self._launch: Callable[[str], str | None] | None = None
         # Releases refused `card_busy`, by (vault id, card key), oldest first: the ref.
@@ -262,12 +265,18 @@ class CardLine:
         # Cards of `_auto` whose session has not started its first turn: the Stop-all count
         # their Start was admitted with (`observe`). Under `_auto_lock`, a subset of `_auto`.
         self._first: dict[tuple[str, str], int] = {}
+        # Check and fix sessions that have not started their first turn, oldest first: the card
+        # and the Stop-all count their claim was admitted with. Under `_auto_lock`.
+        self._claims: dict[str, tuple[tuple[str, str], int]] = {}
         self._auto_lock = threading.Lock()
-        self._tasks: set[asyncio.Task[None]] = set()  # first turns being interrupted
+        self._tasks: set[asyncio.Task[bool]] = set()  # first turns being interrupted
 
-    def bind_hold(self, held: Callable[[], bool], stops: Callable[[], int]) -> None:
-        """Bind whether automatic Starts are held now (Stop all, the plan pause), and how many
-        Stop alls ran since launch."""
+    def bind_hold(
+        self, held: Callable[[str | None, str | None], bool], stops: Callable[[], int]
+    ) -> None:
+        """Bind whether automatic Starts in a project (None: the vault) and of a Bot are held now
+        (Stop all, the plan pause of the account they run on), and how many Stop alls ran since
+        launch."""
         self._held = held
         self._stops = stops
 
@@ -282,9 +291,9 @@ class CardLine:
             return frozenset(self._auto)
 
     async def stop_auto(self) -> int:
-        """Interrupt, for every card started by itself, the session that holds its live task,
-        check or fix run (the Engineer's task session, or the Checker's or fixer's own): the
-        number of interrupts that did not fail. Logs instead of raising."""
+        """Stop, for every card started by itself, the session that holds its live task,
+        check or fix run (the Engineer's task session, or the Checker's or fixer's own): how
+        many had work and were stopped. Logs instead of raising."""
         with self._auto_lock:
             remembered = set(self._auto)
         if not remembered:
@@ -295,49 +304,49 @@ class CardLine:
             _LOGGER.warning("card auto starts not stopped: %s", type(exc).__name__)
             return 0
         sessions = [session for card, session in live.items() if card in remembered]
-        interrupt = self._interrupt
-        if not sessions:
-            return 0
-        if interrupt is None:
-            _LOGGER.warning("card auto starts not stopped: no interrupt")
-            return 0
-        stopped = 0
-        for session_id in sessions:
-            try:
-                await interrupt(session_id)
-            except Exception as exc:
-                _LOGGER.warning("card auto start not stopped: %s", type(exc).__name__)
-            else:
-                stopped += 1
-        return stopped
+        return sum(await asyncio.gather(*(self._stop(session) for session in sessions)))
+
+    def note_claim(self, vault_id: str, ref: str, session_id: str, admitted: int) -> None:
+        """Note a check or fix run just claimed for `session_id`, with the Stop-all count read
+        before its claim was admitted, until its first turn (`observe`)."""
+        with self._auto_lock:
+            while len(self._claims) >= MAX_AUTO_REMEMBERED:
+                del self._claims[next(iter(self._claims))]
+            self._claims[session_id] = ((vault_id, card_key(vault_id, ref)), admitted)
 
     def observe(self, session_id: str, envelope: Mapping[str, Any]) -> None:
         """The session observer's envelope, on the loop: the first `turn.started` of a card
-        started by itself is interrupted (`interrupt`, in a task) when a Stop all ran since its
-        Start was admitted, as a Stop all after the Start's answer found no turn to stop yet.
-        Later turns are left alone."""
+        started by itself, or of a check or fix run on one, is interrupted (`interrupt`, in a
+        task) when a Stop all ran since its Start or claim was admitted, as a Stop all after that
+        answer found no turn to stop yet. Later turns are left alone."""
         if envelope.get("type") != "turn.started":
             return
         with self._auto_lock:
-            card = next((card for card, own in self._auto.items() if own == session_id), None)
-            if card is None or card not in self._first:
+            card, admitted = self._claims.pop(session_id, (None, 0))
+            if card is None:
+                card = next((card for card, own in self._auto.items() if own == session_id), None)
+                if card is None or card not in self._first:
+                    return
+                admitted = self._first.pop(card)
+            elif card not in self._auto:  # as in `stop_auto`: only cards started by themselves
                 return
-            admitted = self._first.pop(card)
         if self._stop_count() == admitted:
             return
-        task = asyncio.get_running_loop().create_task(self._stop_first(session_id))
+        task = asyncio.get_running_loop().create_task(self._stop(session_id))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _stop_first(self, session_id: str) -> None:
+    async def _stop(self, session_id: str) -> bool:
+        """Whether `interrupt` stopped work of that session; logs instead of raising."""
         interrupt = self._interrupt
         if interrupt is None:
             _LOGGER.warning("card auto start not stopped: no interrupt")
-            return
+            return False
         try:
-            await interrupt(session_id)
+            return await interrupt(session_id)
         except Exception as exc:
             _LOGGER.warning("card auto start not stopped: %s", type(exc).__name__)
+            return False
 
     async def start(
         self,
@@ -401,7 +410,7 @@ class CardLine:
                     WorktreeCardRow(vault_id=vault_id, card_ref=ref, card_key=key), folder_id, auto,
                 )  # fmt: skip
             # A Stop all or the plan pause that landed since the admission holds it still.
-            if auto and not await asyncio.to_thread(self._still_admitted, admitted):
+            if auto and not await asyncio.to_thread(self._still_admitted, admitted, bot_id):
                 raise CodeError("auto_held")
         except Exception as exc:
             if auto and (held[0][1] if held else replaying):
@@ -470,7 +479,7 @@ class CardLine:
                 held.append,
             )
             # A Stop all or the plan pause that landed since the admission holds it still.
-            if not await asyncio.to_thread(self._still_admitted, admitted):
+            if not await asyncio.to_thread(self._still_admitted, admitted, bot_id):
                 raise CodeError("auto_held")
         except BaseException as failure:
             if held[0][1] if held else replaying:
@@ -689,14 +698,14 @@ class CardLine:
             _LOGGER.warning("card auto start held: %s", type(exc).__name__)
             return None
 
-    def _still_admitted(self, admitted: int | None) -> bool:
-        """Whether an automatic Start admitted with the Stop-all count `admitted` still is: no
-        Stop all ran since and the bound hold does not hold starts (an unbound, unreadable or
+    def _still_admitted(self, admitted: int | None, bot_id: str) -> bool:
+        """Whether an automatic Start of `bot_id` admitted with the Stop-all count `admitted` still
+        is: no Stop all ran since and the bound hold does not hold it (an unbound, unreadable or
         failing one does). In a worker thread: the hold reads the settings."""
         if admitted is None or self._stop_count() != admitted:
             return False
         try:
-            return self._held is not None and not self._held()
+            return self._held is not None and not self._held(None, bot_id)
         except Exception as exc:
             _LOGGER.warning("card auto start held: %s", type(exc).__name__)
             return False
@@ -832,7 +841,7 @@ class CardLine:
             if auto is not None:
                 if found.status != "todo" and not retry:
                     raise CodeError("card_changed")
-                self.require_auto_vault(vault_id)
+                self.require_auto_vault(vault_id, bot_id)
                 with self._store._connection() as connection:
                     if not card_auto_approved(connection, vault_id, key):
                         raise CodeError("auto_unapproved")
@@ -855,7 +864,7 @@ class CardLine:
         if auto is not None:
             if found.status != "todo" and not retry:
                 raise CodeError("card_changed")
-            self.require_auto(folder_id)
+            self.require_auto(folder_id, bot_id)
             with self._store._connection() as connection:
                 require(connection, vault_id, ref, key, auto, start_key)
         copy = self._store.card_copy(vault_id, key)
@@ -880,9 +889,9 @@ class CardLine:
         }
         found = work_card(self._reader, vault_id, ref, projects)
         if isinstance(found, CodeCard):
-            self.require_auto(projects[found.slug])
+            self.require_auto(projects[found.slug], bot_id)
         elif isinstance(found, PlainCard) or found == "card_not_found":
-            self.require_auto_vault(vault_id)
+            self.require_auto_vault(vault_id, bot_id)
         else:
             raise CodeError(found if found == "vault_unavailable" else "auto_off")
 
@@ -959,11 +968,11 @@ class CardLine:
             raise CodeError("failed")
         return {"worktree_id": row["worktree_id"], "branch": row["branch"]}
 
-    def require_auto(self, folder_id: str) -> None:
+    def require_auto(self, folder_id: str, bot_id: str) -> None:
         """An automatic Start's switch and hold: `auto_off` unless the card's project is in
         `bots.auto_projects` of settings that read and are not read-only, and is still a
         trusted (`ordinary`), persistent code folder; `auto_held` while the bound hold holds
-        starts, or when it is unbound or fails."""
+        `bot_id`'s starts, or when it is unbound or fails."""
         if self._settings is None:
             raise CodeError("auto_off")
         try:
@@ -980,9 +989,9 @@ class CardLine:
             raise CodeError("auto_off") from None
         if folder.policy != "ordinary" or not folder.persistent:
             raise CodeError("auto_off")
-        self._require_unheld()
+        self._require_unheld(bot_id)
 
-    def require_auto_vault(self, vault_id: str) -> None:
+    def require_auto_vault(self, vault_id: str, bot_id: str) -> None:
         """A plain card's automatic Start's switch and hold: `auto_vault_off` when the vault is
         in `bots.manual_vaults` or that list cannot be read, or the settings cannot be read or
         are read-only (unwired settings too); then `auto_held` as for a code card."""
@@ -996,12 +1005,14 @@ class CardLine:
             settings.effective["bots.manual_vaults"], vault_id
         ):
             raise CodeError("auto_vault_off")
-        self._require_unheld()
+        self._require_unheld(bot_id)
 
-    def _require_unheld(self) -> None:
-        """`auto_held` while the bound hold holds starts, or when it is unbound or fails."""
+    def _require_unheld(self, bot_id: str) -> None:
+        """`auto_held` while the bound hold holds `bot_id`'s starts, or when it is unbound or
+        fails. A code card's Bot also runs in the vault and only reaches its copy, so its account
+        is the Bot's or the vault's, never the project's."""
         try:
-            held = self._held is None or self._held()
+            held = self._held is None or self._held(None, bot_id)
         except Exception as exc:
             _LOGGER.warning("card auto start held: %s", type(exc).__name__)
             held = True
@@ -1107,7 +1118,8 @@ class CardLine:
         unless it replays: `session_id` is the key's session (`keyed_session`), the card is
         remembered as started by itself by it, the run is its live task run, and it was never
         prepared; ended after a turn its owner stopped (`bot_episodes.owner_stopped`) is
-        `owner_stopped`; ended less than `RETRY_WAIT_S` before now is `retry_early`. Then
+        `owner_stopped`; ended less than `RETRY_WAIT_S` from now is `retry_early` (an end far
+        ahead was stamped before the computer's clock was set back, and has waited). Then
         `retry_used` while a `card_runs` row or a `session_profile_bindings` row holds the key's
         session, a replay excepted. Then the keyed start's rule (`_require_start`), whose only
         refusal left is `auto_budget`."""
@@ -1123,7 +1135,9 @@ class CardLine:
                 raise CodeError("card_held")
         elif _owner_stopped(connection, newest[4], newest[0], newest[5]):
             raise CodeError("owner_stopped")  # final: before the wait and the one retry
-        elif (parse_stamp(self._now()) - parse_stamp(newest[3])).total_seconds() < RETRY_WAIT_S:
+        elif (
+            abs((parse_stamp(self._now()) - parse_stamp(newest[3])).total_seconds()) < RETRY_WAIT_S
+        ):
             raise CodeError("retry_early")
         if used and not replay:
             raise CodeError("retry_used")

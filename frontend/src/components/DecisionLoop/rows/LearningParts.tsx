@@ -16,17 +16,11 @@ import type {
   LearningShadowStats,
   LearningView,
 } from "../../../clients/decisionLoop/types";
-import { candidateLabel } from "../wording";
+import { candidateLabel, formatNumber } from "../wording";
 
 /** Not applicable: the Interruption bar's own Start and Based-on cells, and a null calibration or
  * question rate — the same character the bin ranges use ("0.2–0.4"). */
 const DASH = "–";
-
-/** `n` with thousands separators, pinned to en-US so a test's locale never moves the digits
- * (matches `DoingRows.tsx`'s own `formatNumber`). */
-function formatNumber(n: number): string {
-  return n.toLocaleString("en-US");
-}
 
 function formatPercent(rate: number): string {
   return `${Math.round(rate * 100)}%`;
@@ -37,10 +31,10 @@ function formatBrier(brier: number | null): string {
   return brier !== null ? formatNumber(brier) : DASH;
 }
 
-/** A short calendar date ("Sep 1, 2026"), fixed to en-US and UTC so it never moves with the
- * host's own locale or timezone. Shared by `WhatChanged`'s "Updated <date>" (once a day has
- * passed) and `LearningRows.tsx`'s own "Learning since <date>" line, so the Learning row's two
- * dates never drift into two styles. */
+/** A short calendar date ("Sep 1, 2026") in local time, as every other date on the page, fixed to
+ * en-US so it never moves with the host's own locale. Shared by `WhatChanged`'s "Updated <date>"
+ * (once a day has passed) and `LearningRows.tsx`'s own "Learning since <date>" line, so the
+ * Learning row's two dates never drift into two styles. */
 export function calendarDate(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
@@ -48,12 +42,11 @@ export function calendarDate(iso: string): string {
     year: "numeric",
     month: "short",
     day: "numeric",
-    timeZone: "UTC",
   });
 }
 
-/** The display word for a reach or attention-cost level, matching `DoingRows.tsx`'s own
- * `LEVEL_WORDS` (reach and costs never carry "silent", so this map leaves it out). */
+/** The display word for a reach or attention-cost level (reach and costs never carry "silent",
+ * so this map leaves it out). */
 const LEVEL_WORDS: Readonly<Partial<Record<DecisionLevel, string>>> = {
   list: "Listed",
   badge: "Badge",
@@ -222,6 +215,9 @@ export function AllNumbers({ learning }: AllNumbersProps) {
   );
 }
 
+const withFeedback = (n: number): string =>
+  `${formatNumber(n)} ${n === 1 ? "decision" : "decisions"} with feedback`;
+
 export interface CalibrationPartProps {
   calibration: LearningCalibration;
 }
@@ -232,7 +228,7 @@ export function CalibrationPart({ calibration }: CalibrationPartProps) {
   if (calibration.n === 0) {
     return <p className="dloop-hint">No feedback results yet.</p>;
   }
-  const summary = `Prediction error ${formatBrier(calibration.brier)} across ${formatNumber(calibration.n)} decisions with feedback. Lower is better; 0.25 is a coin-flip prediction.`;
+  const summary = `Prediction error ${formatBrier(calibration.brier)} across ${withFeedback(calibration.n)}. Lower is better; 0.25 is a coin-flip prediction.`;
   const bins = calibration.bins.filter((bin) => bin.n > 0);
   return (
     <>
@@ -243,7 +239,7 @@ export function CalibrationPart({ calibration }: CalibrationPartProps) {
             <li key={`${bin.low}-${bin.high}`}>
               {`Predicted usefulness ${formatNumber(bin.low)}–${formatNumber(bin.high)}: ${
                 bin.rate !== null ? formatPercent(bin.rate) : DASH
-              } counted useful (${formatNumber(bin.n)} decisions with feedback)`}
+              } counted useful (${withFeedback(bin.n)})`}
             </li>
           ))}
         </ul>
@@ -266,7 +262,7 @@ export function QuestionsPart({ questions }: QuestionsPartProps) {
         const no = question.no_rate !== null ? formatPercent(question.no_rate) : DASH;
         return (
           <li key={question.name}>
-            {`${question.label} When the model answered Yes: ${yes} counted useful (${formatNumber(question.yes_n)} decisions with feedback) · When the model answered No: ${no} counted useful (${formatNumber(question.no_n)} decisions with feedback)`}
+            {`${question.label} When the model answered Yes: ${yes} counted useful (${withFeedback(question.yes_n)}) · When the model answered No: ${no} counted useful (${withFeedback(question.no_n)})`}
           </li>
         );
       })}
@@ -288,10 +284,10 @@ export function ShadowPart({ shadow }: ShadowPartProps) {
   if (shadow.decisions === 0) {
     return <p className="dloop-hint">No comparison decisions yet.</p>;
   }
-  const agreement = `Same attention level as the version in use on ${formatNumber(shadow.agree)} of ${formatNumber(shadow.decisions)} decisions; same item type on ${formatNumber(shadow.kind_agree)}.`;
+  const agreement = `Same attention level as the version in use on ${formatNumber(shadow.agree)} of ${formatNumber(shadow.decisions)} ${shadow.decisions === 1 ? "decision" : "decisions"}; same item type on ${formatNumber(shadow.kind_agree)}.`;
   const labelled =
     shadow.labels > 0 && shadow.brier !== null && shadow.live_brier !== null
-      ? `Across ${formatNumber(shadow.labels)} decisions with feedback: prediction error ${formatNumber(shadow.brier)} for the comparison version, ${formatNumber(shadow.live_brier)} for the version in use.`
+      ? `Across ${withFeedback(shadow.labels)}: prediction error ${formatNumber(shadow.brier)} for the comparison version, ${formatNumber(shadow.live_brier)} for the version in use.`
       : null;
   return (
     <>

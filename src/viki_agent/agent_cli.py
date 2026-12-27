@@ -1,7 +1,7 @@
 """The viki-agent CLI: a chat's own loopback client to VIKI Agent's agent surface (ADR-086).
 
-Stdlib only. Reads `VIKI_AGENT_URL`/`VIKI_AGENT_KEY` from the chat's own environment, sends one
-request per call to `127.0.0.1`, and never prompts or reads stdin.
+Stdlib only. Reads `VIKI_AGENT_URL`/`VIKI_AGENT_KEY` from the chat's own environment, sends its
+requests to `127.0.0.1` alone, and never prompts or reads stdin.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ EXIT_PENDING = 3
 EXIT_UNREACHABLE = 4
 EXIT_NO_KEY = 5
 
-MAX_REPLY_BYTES = 1024 * 1024
+MAX_REPLY_BYTES = 2 * 1024 * 1024  # above the longest `chat read`, every character escaped
 # What --instructions-file and --mcp-file may hold, and --instructions too.
 MAX_FILE_BYTES = 64 * 1024
 
@@ -33,6 +33,14 @@ MAX_FILE_BYTES = 64 * 1024
 # before the CLI gives up waiting for it.
 CONNECT_TIMEOUT_S = 10
 REPLY_TIMEOUT_S = 60
+# Making, finishing, restoring or updating a worktree and starting a chat can take minutes on a
+# slow disk, and so can reading every outside tree or pull request: wait as long as fits under the
+# two minutes a chat's shell tool gives a command.
+SLOW_REPLY_TIMEOUT_S = 110
+_SLOW_RE = re.compile(
+    r"POST /api/agent/[^/]+/(worktrees|worktrees/[^/]+/(done|restore|update|abort)|chats)"
+    r"|GET /api/agent/[^/]+/projects/[^/]+/(outside|pulls)"
+)
 
 _URL_RE = re.compile(r"http://127\.0\.0\.1:([1-9]\d{0,4})/api/agent/([0-9a-f-]{36})")
 _KEY_RE = re.compile(r"[A-Za-z0-9_-]{16,128}")
@@ -41,6 +49,24 @@ _TIME_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _NO_CHAT_FIX = "Use a chat opened in the VIKI Agent window."
 _UNREACHABLE_FIX = "Open VIKI Agent, then run the command again."
 _NO_REPLY_FIX = "Run `viki-agent status --json` to check before running it again."
+# (command, action) -> fix, where the change shows in a list of its own and not in `status`.
+_NO_REPLY_FIXES: dict[tuple[str, str | None], str] = {
+    **dict.fromkeys(
+        (("worktree", name) for name in ("new", "done", "restore", "set")),
+        "Run `viki-agent worktree list` to check before running it again.",
+    ),
+    **dict.fromkeys(
+        (("worktree", "update"), ("worktree", "abort")),
+        "Run `viki-agent worktree health <id>` to check before running it again.",
+    ),
+    ("project", "fetch"): (
+        "Run `viki-agent project health <id>` to check before running it again."
+    ),
+    **dict.fromkeys(
+        (("chat", "start"), ("chat", "send"), ("chat", "stop")),
+        "Run `viki-agent chat list` to check before running it again.",
+    ),
+}
 # A `chat_ended` refusal whose `ended_by` is "owner": the owner's Stop is a decision, so the
 # generic "start a new worker" fix does not apply.
 _OWNER_ENDED_FIX = (
@@ -60,6 +86,14 @@ _WAIT_FIX = (
 _FIX_BY_CODE = {
     "stale_revision": "Run the command again.",
     "conflict": "Run the command again.",
+    "profile_changed": "Run the command again.",
+    "invalid_input": (
+        "VIKI Agent does not take one of these values; change it. A routine's deadline is 5 to 240 "
+        "minutes; names, texts and IDs have limits too."
+    ),
+    "invalid_schedule": "Use 1 to 4 different times as HH:MM, and with --weekly days 1 to 7.",
+    "invalid_timezone": "Use an IANA time zone name, such as Asia/Tokyo or UTC.",
+    "unchanged": "Nothing to change: it is saved already.",
     "secret_key": "Change it in Settings.",
     "read_only": "Open Settings.",
     "too_many_pending": "Ask the owner to decide the waiting changes.",
@@ -81,13 +115,15 @@ _FIX_BY_CODE = {
     "needs_key": (
         "A chat can give no keys: remove them from the MCP servers. Keys stay in Claude Code."
     ),
-    "profile_archived": "That profile is archived. Ask the owner to restore it in Agents.",
+    "profile_archived": "That profile is archived. Ask the owner to unarchive it in Bot settings.",
     "profile_missing": "Check the ID with viki-agent profiles list.",
     "too_long_to_review": "Too long to review here; change it in Settings.",
     "unknown_workspace": (
         "Pass the ID of a vault (routines, Bots) or a project (issues, pull) as --workspace; "
         "vault IDs are in `viki-agent status --json`, project IDs in `viki-agent project list`."
     ),
+    "workspace_missing": "Check --workspace: vault IDs are in `viki-agent status --json`.",
+    "workspace_unavailable": "Ask the owner to check that vault's folder; it can't be reached.",
     "gh_missing": "Ask the owner to install the GitHub CLI (gh) and sign in with gh auth login.",
     "gh_signed_out": "Ask the owner to run gh auth login in a terminal.",
     "name_taken": "Choose another --name.",
@@ -96,7 +132,16 @@ _FIX_BY_CODE = {
     "low_disk": "Free some disk space, or ask the owner to, then run it again.",
     "trust_required": "Ask the owner to trust this project in VIKI Agent.",
     "ref_not_found": "Check --from with git branch or git log, then run it again.",
+    "invalid_base": (
+        "Pass --from a commit ID instead: git rev-parse <branch> prints it. Or use a branch whose "
+        "name has only letters, numbers and . _ - /"
+    ),
+    "adopted": "Ask the owner to remove it in the VIKI Agent window: Projects, Remove worktree.",
+    "git_settings_changed": (
+        "The project's Git settings changed; ask the owner to review them in the window."
+    ),
     "pinned": "Unpin it first: viki-agent worktree set <id> --unpin",
+    "in_use": "A program has a file or folder open inside it. Close it, then try again.",
     "worktree_in_use": "A chat or task is using this worktree. Finish that first, then try again.",
     "bot_copy_root": "This is an agent's private copy; it can't be changed from a chat.",
     "locked": "It is locked; add --unlock and the owner still decides in the window.",
@@ -120,11 +165,17 @@ _FIX_BY_CODE = {
     "worktree_taken": "A worker already has this worktree. Make a new worktree for this work.",
     "chat_ended": "That worker has ended; start a new worker in a new worktree.",
     "chat_busy": "The worker is mid-turn. Wait until its turn ends, then send again.",
+    "unknown_chat": "Check the chat's ID with viki-agent chat list; it is not the worktree's.",
+    "chat_missing": "Its conversation is gone; start a new worker in a new worktree.",
+    "not_sent": (
+        "Check it with viki-agent chat list. If it ended, start a new worker in a new worktree; "
+        "if not, send again."
+    ),
     "not_your_worktree": "Only worktrees this chat made can have workers.",
     "not_allowed": "A worker can't start workers; only the chat that began them can.",
 }
 
-# The top help's closing line; the same sentence as `status.code_work` (agent_api.CODE_WORK).
+# The top help's closing line: what `status.code_work` (agent_api.CODE_WORK) tells an agent.
 _CODE_WORK = (
     "Code changes go in a worktree: run viki-agent worktree new --project <project> --name <name>, "
     "then work in the folder it prints. viki-agent project list names the projects."
@@ -168,7 +219,7 @@ _SYNC_FIX = {
     ),
     "abort_failed": "Run git status in the worktree, then git merge --abort there.",
     "checkout_busy": (
-        "Another chat's turn is running in this worktree; run it again once that turn ends."
+        "Another chat or its agents are working in this worktree; run it again once they stop."
     ),
     "stale_review": "The worktree moved since its head was read; run the command again.",
     "in_progress": (
@@ -190,9 +241,6 @@ _SYNC_FIX = {
     "worktree_moved": "The worktree changed while it was read; run the command again.",
     "git_failed": "Git failed; run git status in the worktree, then run it again.",
     "git_unavailable": "Ask the owner to check that Git is installed, then run it again.",
-    "git_settings_changed": (
-        "The project's Git settings changed; ask the owner to review them in the window."
-    ),
     "skipped": "Run it again in a moment.",
 }
 
@@ -490,7 +538,9 @@ def parser() -> argparse.ArgumentParser:
     worktree_list.set_defaults(handler=_cmd_worktree_list)
 
     worktree_new = _leaf(
-        worktree_sub, "new", help="Make a worktree and its scratch folder; prints both paths."
+        worktree_sub,
+        "new",
+        help="Make a worktree and its scratch folder; prints both paths. done deletes both.",
     )
     worktree_new.add_argument("--project", required=True)
     worktree_new.add_argument("--name", required=True)
@@ -510,7 +560,11 @@ def parser() -> argparse.ArgumentParser:
     pin_group.add_argument("--unpin", action="store_true")
     worktree_set.set_defaults(handler=_cmd_worktree_set)
 
-    worktree_done = _leaf(worktree_sub, "done", help="Finish a worktree (remove or archive it).")
+    done_words = (
+        "Finish a worktree (remove or archive it). Its scratch folder is deleted, not archived."
+    )
+    worktree_done = _leaf(worktree_sub, "done", help=done_words)
+    worktree_done.description = done_words
     worktree_done.add_argument("id")
     worktree_done.set_defaults(handler=_cmd_worktree_done)
 
@@ -601,7 +655,11 @@ def parser() -> argparse.ArgumentParser:
     chat_list = _leaf(chat_sub, "list", help="List this chat's worker chats.")
     chat_list.set_defaults(handler=_cmd_chat_list)
 
-    chat_read = _leaf(chat_sub, "read", help="Show one worker chat and its latest messages.")
+    chat_read = _leaf(
+        chat_sub,
+        "read",
+        help="Show one worker chat and its latest messages (a cut one is marked).",
+    )
     chat_read.add_argument("id")
     chat_read.set_defaults(handler=_cmd_chat_read)
 
@@ -626,6 +684,11 @@ def main(
     err: TextIO = sys.stderr,
 ) -> int:
     environment = os.environ if env is None else env
+    # Names and server messages can hold what a console or pipe's code page cannot: print an
+    # escape there instead of failing. UTF-8 output and `--json` (ASCII) are unchanged.
+    for stream in (out, err):
+        if reconfigure := getattr(stream, "reconfigure", None):  # a StringIO has none
+            reconfigure(errors="backslashreplace")
     top = parser()
     try:
         args = top.parse_args(list(argv))
@@ -691,7 +754,9 @@ def main(
             EXIT_UNREACHABLE,
             "no_reply",
             "VIKI Agent did not answer in time; the change may have been made.",
-            _NO_REPLY_FIX,
+            _NO_REPLY_FIXES.get(
+                (args.command, getattr(args, f"{args.command}_command", None)), _NO_REPLY_FIX
+            ),
         )
     except OSError:
         return _emit_error(
@@ -719,7 +784,8 @@ def _default_sender(port: int, key: str) -> _Call:
         try:
             connection.connect()  # a refusal or failure here: nothing was sent.
             assert connection.sock is not None
-            connection.sock.settimeout(REPLY_TIMEOUT_S)
+            slow = _SLOW_RE.fullmatch(f"{method} {path}") is not None
+            connection.sock.settimeout(SLOW_REPLY_TIMEOUT_S if slow else REPLY_TIMEOUT_S)
             try:
                 connection.request(method, path, body=payload, headers=headers)
                 response = connection.getresponse()
@@ -999,6 +1065,43 @@ def _read_text(path: str, code: str, limit: int | None = None) -> str:
     return text.replace("\r\n", "\n")
 
 
+def _flag_schedule(args: argparse.Namespace) -> dict[str, Any] | None:
+    """The kind, times and days that --daily or --weekly name; None when neither is given."""
+    if args.at is not None and args.weekly is None:
+        raise _CliError(
+            "unexpected_at",
+            "--at only applies with --weekly.",
+            "Add --weekly D[,...], or drop --at.",
+        )
+    if args.daily is not None:
+        return {"kind": "daily", "times": _parse_times(args.daily), "days": []}
+    if args.weekly is None:
+        return None
+    if args.at is None:
+        raise _CliError(
+            "missing_at",
+            "--weekly needs --at HH:MM[,...].",
+            "Add --at, for example --at 09:00.",
+        )
+    return {"kind": "weekly", "times": _parse_times(args.at), "days": _parse_days(args.weekly)}
+
+
+def _missing_timezone() -> _CliError:
+    return _CliError(
+        "missing_timezone",
+        "Daily and weekly routines need a timezone.",
+        "Add --timezone, for example --timezone Asia/Tokyo",
+    )
+
+
+def _manual_timezone() -> _CliError:
+    return _CliError(
+        "manual_timezone",
+        "A manual routine has no timezone.",
+        "Add --daily or --weekly with it, or drop --timezone.",
+    )
+
+
 def _cmd_routines_add(
     args: argparse.Namespace, call: _Call, as_json: bool, out: TextIO, err: TextIO
 ) -> int:
@@ -1006,36 +1109,15 @@ def _cmd_routines_add(
     if prompt is None:
         prompt = _read_text(args.prompt_file, "prompt_file")
 
-    if args.at is not None and args.weekly is None:
-        raise _CliError(
-            "unexpected_at",
-            "--at only applies with --weekly.",
-            "Add --weekly D[,...], or drop --at.",
-        )
-
-    if args.daily is not None:
-        kind, times, days = "daily", _parse_times(args.daily), []
-    elif args.weekly is not None:
-        if args.at is None:
-            raise _CliError(
-                "missing_at",
-                "--weekly needs --at HH:MM[,...].",
-                "Add --at, for example --at 09:00.",
-            )
-        kind, times, days = "weekly", _parse_times(args.at), _parse_days(args.weekly)
-    else:
-        kind, times, days = "manual", [], []
-
-    if kind == "manual":
-        timezone = None
+    repeat = _flag_schedule(args)
+    if repeat is None:
+        if args.timezone is not None:
+            raise _manual_timezone()
+        timing, timezone = {"kind": "manual", "times": [], "days": []}, None
     elif args.timezone is None:
-        raise _CliError(
-            "missing_timezone",
-            "Daily and weekly routines need a timezone.",
-            "Add --timezone, for example --timezone Asia/Tokyo",
-        )
+        raise _missing_timezone()
     else:
-        timezone = args.timezone
+        timing, timezone = repeat, args.timezone
 
     workspace_id = (
         args.workspace if args.workspace is not None else _active_workspace(_get(call, "status"))
@@ -1049,9 +1131,7 @@ def _cmd_routines_add(
         "workspace_id": workspace_id,
         "deadline_minutes": args.deadline_minutes,
         "schedule": {
-            "kind": kind,
-            "times": times,
-            "days": days,
+            **timing,
             "timezone": timezone,
             "start_date": None,
             "end_date": None,
@@ -1155,7 +1235,7 @@ _ROUTINE_FIX = _refusal_fix(
 _BOT_FIX = _refusal_fix(not_found="Check the ID with viki-agent status --json")
 _PROFILE_FIX = _refusal_fix(
     not_found="Check the ID with viki-agent profiles list.",
-    too_long_to_review="Too long to review on the card; ask the owner to change it in Agents.",
+    too_long_to_review="Too long for the review card; ask the owner to change it in Bot settings.",
 )
 
 
@@ -1194,39 +1274,18 @@ def _cmd_routines_show(
 def _edited_schedule(args: argparse.Namespace, stored: dict[str, Any]) -> dict[str, Any] | None:
     """The stored schedule with the given flags applied, or None when no flag touches it. The
     start and end dates stay, and so does the timezone unless --timezone names another."""
-    if args.at is not None and args.weekly is None:
-        raise _CliError(
-            "unexpected_at",
-            "--at only applies with --weekly.",
-            "Add --weekly D[,...], or drop --at.",
-        )
-    if args.daily is None and args.weekly is None and args.timezone is None:
+    repeat = _flag_schedule(args)
+    if repeat is None and args.timezone is None:
         return None
     schedule = dict(stored)
-    if args.daily is not None:
-        schedule.update(kind="daily", times=_parse_times(args.daily), days=[])
-    elif args.weekly is not None:
-        if args.at is None:
-            raise _CliError(
-                "missing_at",
-                "--weekly needs --at HH:MM[,...].",
-                "Add --at, for example --at 09:00.",
-            )
-        schedule.update(kind="weekly", times=_parse_times(args.at), days=_parse_days(args.weekly))
+    if repeat is not None:
+        schedule.update(repeat)
     elif schedule.get("kind") == "manual":
-        raise _CliError(
-            "manual_timezone",
-            "A manual routine has no timezone.",
-            "Add --daily or --weekly with it, or drop --timezone.",
-        )
+        raise _manual_timezone()
     if args.timezone is not None:
         schedule["timezone"] = args.timezone
     if schedule.get("timezone") is None:
-        raise _CliError(
-            "missing_timezone",
-            "Daily and weekly routines need a timezone.",
-            "Add --timezone, for example --timezone Asia/Tokyo",
-        )
+        raise _missing_timezone()
     return schedule
 
 
@@ -1409,6 +1468,10 @@ def _cmd_profiles_edit(
             "changes": changes,
         },
     )
+    error = body.get("error")
+    if status == 400 and isinstance(error, dict) and error.get("code") == "unchanged":
+        _print_body({"profile": profile}, as_json, out)
+        return EXIT_OK
     return _respond(body, status, as_json, out, err, fix_for=_profile_fix(body))
 
 

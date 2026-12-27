@@ -195,6 +195,19 @@ def test_a_body_over_the_limit_is_invalid() -> None:
     assert excinfo.value.code == "voicebox_invalid"
 
 
+def test_a_body_that_ends_before_its_length_is_invalid() -> None:
+    def behave(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", "100")
+        handler.end_headers()
+        handler.wfile.write(b"RIFF\x00\x00\x00\x00WAVEfmt ")
+
+    with _running_server(behave) as port, pytest.raises(VoiceboxError) as excinfo:
+        request("127.0.0.1", port, "GET", "/", None, STATUS_TIMEOUT_S, 1024)
+
+    assert excinfo.value.code == "voicebox_invalid"
+
+
 def test_a_redirect_status_is_returned_without_a_second_request() -> None:
     calls = 0
 

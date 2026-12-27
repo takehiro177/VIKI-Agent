@@ -12,13 +12,14 @@ export interface FaceProps {
   imageSize?: number;
   /** Show the small breathing presence dot bottom-right (VIKI is here / active). */
   presence?: boolean;
-  ringWidth?: number;
 }
+
+const RING_WIDTH = 1.5;
 
 /** A loaded custom assistant avatar, a bound profile's decorative `Avatar`, or a neutral
  * ring while identity is unresolved. An unbound assistant without a loaded custom avatar
  * has no portrait. */
-export function Face({ size, imageSize = size, presence = false, ringWidth = 1.5 }: FaceProps) {
+export function Face({ size, imageSize = size, presence = false }: FaceProps) {
   // Content-box dot (the ring adds outside it): 8/10/12 for 24/36/48. Offset −2, except
   // at 48 where the design pulls it in to −1.
   const presenceSize = 4 + size / 6;
@@ -28,7 +29,7 @@ export function Face({ size, imageSize = size, presence = false, ringWidth = 1.5
   const profile = unresolved ? null : identity.profile;
   // A bound chat never shows the app assistant's avatar, so it is not fetched for one; an
   // unresolved chat fetches nothing at all.
-  const { url } = useAvatarUrl(
+  const url = useAvatarUrl(
     identity.urls,
     unresolved || profile ? null : identity.assistantAvatarId,
     variantFor(imageSize),
@@ -37,7 +38,7 @@ export function Face({ size, imageSize = size, presence = false, ringWidth = 1.5
   return (
     <span className="face" style={{ width: size, height: size }}>
       {unresolved ? (
-        <span className="face-neutral" style={{ borderWidth: ringWidth }} aria-hidden="true" />
+        <span className="face-neutral" style={{ borderWidth: RING_WIDTH }} aria-hidden="true" />
       ) : profile ? (
         // Every site that renders Face also names the bound profile in visible text nearby, so
         // its icon here is decorative: without this, Avatar's own role="img" would announce the
@@ -73,7 +74,7 @@ export function Face({ size, imageSize = size, presence = false, ringWidth = 1.5
           alt=""
           width={size}
           height={size}
-          style={{ borderWidth: ringWidth }}
+          style={{ borderWidth: RING_WIDTH }}
         />
       ) : null}
       {presence ? (

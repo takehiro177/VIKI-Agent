@@ -12,8 +12,10 @@ import {
   findPaths,
   flattenRows,
   type GitLetter,
+  letterOf,
   pathKey,
   type TreeChild,
+  untrackedFolders,
   vaultLetters,
 } from "./explorerTree";
 import type { VaultRow } from "./vaultRows";
@@ -52,6 +54,15 @@ const noLetters = new Map<string, GitLetter>();
 
 test("pathKey folds backslashes and case", () => {
   expect(pathKey("Src\\A.TS")).toBe("src/a.ts");
+});
+
+test("a Mac's file name with its marks apart is the one Git prints joined", () => {
+  const stored = "notes/ガイド.md".normalize("NFD");
+  const printed = stored.normalize("NFC");
+  expect(stored).not.toBe(printed);
+  expect(pathKey(stored)).toBe(pathKey(printed));
+  expect(letterOf(new Map([[printed, "M"]]), stored)).toBe("M");
+  expect(letterOf(new Map([[stored, "M"]]), stored)).toBe("M"); // Git elsewhere
 });
 
 test("chatMarks keys both lists the same way", () => {
@@ -100,16 +111,49 @@ test("codeLetters maps every status pair", () => {
   });
 });
 
-test("codeLetters keeps the route's forward slashes, turns backslashes, skips folder entries", () => {
+test("codeLetters keeps the route's forward slashes, turns backslashes, and keeps an untracked folder", () => {
   const out = codeLetters(
     changes([entry("a\\b.ts", ".", "M"), entry("dir/", "?", "?", "untracked")]),
   );
-  expect([...out.keys()]).toEqual(["a/b.ts"]);
+  expect([...out.keys()]).toEqual(["a/b.ts", "dir/"]);
 });
 
-test("vaultLetters skips folder rows", () => {
+test("a path below an untracked folder is untracked; its own letter and its neighbours' stay", () => {
+  const letters = codeLetters(
+    changes([entry("src/new/", "?", "?", "untracked"), entry("src/old.ts", ".", "M")]),
+  );
+  expect(letterOf(letters, "src/new/deep/a.ts")).toBe("U");
+  expect(letterOf(letters, "src/new/")).toBe("U");
+  expect(letterOf(letters, "src/old.ts")).toBe("M");
+  expect(letterOf(letters, "src/newer.ts")).toBeNull();
+  expect(letterOf(letters, "src/")).toBeNull();
+  expect(changedPaths(letters, null, ["src/new/a.ts", "src/new/", "src/b.ts"])).toEqual([
+    "src/new/a.ts",
+  ]);
+});
+
+test("untrackedFolders names the folders whose files the window has not seen", () => {
+  const letters = codeLetters(
+    changes([entry("new/", "?", "?", "untracked"), entry("kept.ts", ".", "M")]),
+  );
+  const dirs: DirMap = new Map([
+    [
+      "new",
+      [
+        { name: "sub", dir: true },
+        { name: "a.ts", dir: false },
+      ],
+    ],
+  ]);
+  expect(untrackedFolders(new Map(), letters, new Set())).toEqual(["new/"]);
+  // Listed once and closed since: what it holds now is not known.
+  expect(untrackedFolders(dirs, letters, new Set())).toEqual(["new/"]);
+  expect(untrackedFolders(dirs, letters, new Set(["new"]))).toEqual(["new/sub/"]);
+});
+
+test("vaultLetters keeps an untracked folder with its trailing slash", () => {
   const out = vaultLetters([vrow("a.md", "M"), vrow("new/", "U", true), vrow("x/b.md", "D")]);
-  expect(Object.fromEntries(out)).toEqual({ "a.md": "M", "x/b.md": "D" });
+  expect(Object.fromEntries(out)).toEqual({ "a.md": "M", "new/": "U", "x/b.md": "D" });
 });
 
 test("dirsFromPaths nests, puts folders first, then casefolded names", () => {
@@ -151,6 +195,8 @@ test("findPaths matches the last segment, trimmed and casefolded", () => {
   const paths = ["src/Readme.md", "readme-dir/x.ts", "docs/guide.md"];
   expect(findPaths(paths, "  README ")).toEqual(["src/Readme.md"]);
   expect(findPaths(paths, "guide")).toEqual(["docs/guide.md"]);
+  const listed = "docs/ガイド.md".normalize("NFD"); // as macOS lists it
+  expect(findPaths([listed], "ガイド")).toEqual([listed]);
 });
 
 test("findPaths: a folder name matches the folder entry, not the files inside it", () => {
@@ -163,19 +209,9 @@ test("findPaths: an empty or blank query is every path", () => {
   expect(findPaths(paths, "   ")).toEqual(paths);
 });
 
-test("changedPaths is letters plus chat changes, no duplicates", () => {
-  const letters = new Map<string, GitLetter>([
-    ["a.ts", "M"],
-    ["gone.ts", "D"],
-  ]);
-  const marks = chatMarks(["A.ts", "b.ts"], []);
-  expect(changedPaths(letters, marks)).toEqual(["a.ts", "gone.ts", "b.ts"]);
-  expect(changedPaths(letters, null)).toEqual(["a.ts", "gone.ts"]);
-});
-
 test("changedPaths with nothing changed is empty", () => {
-  expect(changedPaths(noLetters, chatMarks([], ["r.ts"]))).toEqual([]);
-  expect(changedPaths(noLetters, null)).toEqual([]);
+  expect(changedPaths(noLetters, chatMarks([], ["r.ts"]), ["r.ts"])).toEqual([]);
+  expect(changedPaths(noLetters, null, ["r.ts"])).toEqual([]);
 });
 
 test("changedPaths among keeps the caller's spelling and drops what it does not list", () => {
@@ -193,7 +229,6 @@ const flat = (
   extra: {
     letters?: ReadonlyMap<string, GitLetter>;
     marks?: ChatMarks | null;
-    root?: string;
     depth?: number;
   } = {},
 ) =>
@@ -202,7 +237,6 @@ const flat = (
     open,
     letters: extra.letters ?? noLetters,
     marks: extra.marks ?? null,
-    ...(extra.root === undefined ? {} : { root: extra.root }),
     ...(extra.depth === undefined ? {} : { depth: extra.depth }),
   });
 
@@ -251,7 +285,7 @@ test("flatten: statuses become one row under the folder; an empty folder says em
     ["a", "loading"],
     ["b", "error"],
     ["c", "gone"],
-    ["d", "truncated"],
+    ["d", "links"],
     ["e", []],
     ["f", [{ name: "x.ts", dir: false }]],
   ]);
@@ -264,20 +298,13 @@ test("flatten: statuses become one row under the folder; an empty folder says em
     ["c", 0, null],
     ["c", 1, "gone"],
     ["d", 0, null],
-    ["d", 1, "truncated"],
+    ["d", 1, "links"],
     ["e", 0, null],
     ["e", 1, "empty"],
     ["f", 0, null],
     ["f/x.ts", 1, null],
   ]);
   expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
-});
-
-test("flatten: a truncated folder keeps its entries and adds the truncated row", () => {
-  // The listing carries entries or a status, never both: a status folder has no children.
-  const dirs: DirMap = new Map<string, DirValue>([["", "truncated"]]);
-  const rows = flat(dirs, new Set());
-  expect(rows.map((r) => [r.ref, r.status])).toEqual([["", "truncated"]]);
 });
 
 test("flatten: an empty root says empty, a missing open folder draws nothing extra", () => {
@@ -301,11 +328,11 @@ test("flatten: a file named like a status row cannot collide with it", () => {
   expect(rows.at(-1)?.key).not.toBe(rows2.at(-1)?.key);
 });
 
-test("flatten: root prefixes keys but not refs; depth starts where asked", () => {
-  const rows = flat(dirsFromPaths(["a/b.ts"]), "all", { root: "main:", depth: 2 });
-  expect(rows.map((r) => [r.key, r.ref, r.depth])).toEqual([
-    ["main:a", "a", 2],
-    ["main:a/b.ts", "a/b.ts", 3],
+test("flatten: depth starts where asked", () => {
+  const rows = flat(dirsFromPaths(["a/b.ts"]), "all", { depth: 2 });
+  expect(rows.map((r) => [r.key, r.depth])).toEqual([
+    ["a", 2],
+    ["a/b.ts", 3],
   ]);
 });
 
@@ -331,8 +358,7 @@ test("flatten: no marks means no mine or read", () => {
 
 test("flatten: a deleted file that only the changes list knows still draws with its letter", () => {
   const letters = new Map<string, GitLetter>([["old/gone.ts", "D"]]);
-  const paths = changedPaths(letters, null);
-  const rows = flat(dirsFromPaths(paths), "all", { letters });
+  const rows = flat(dirsFromPaths([...letters.keys()]), "all", { letters });
   expect(rows.map((r) => [r.ref, r.letter])).toEqual([
     ["old", null],
     ["old/gone.ts", "D"],

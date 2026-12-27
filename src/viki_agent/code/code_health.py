@@ -3,13 +3,14 @@ ahead and behind the base and the branch's own remote copy.
 
 Reads only. No lease, no fetch, no write: every Git call is `status`, `rev-parse`, `rev-list`,
 `config`, `remote get-url` or `symbolic-ref`, through `CodeGit`. A row costs at most
-`MAX_ROW_PROCESSES` Git processes, at most `MAX_PARALLEL` rows run at once, and a row not
+14 Git processes, at most `MAX_PARALLEL` rows run at once, and a row not
 started `ROW_START_BUDGET_S` after the read began answers `skipped`; a row that fails answers its
 own code and the others go on, and a main checkout that fails to read is `main: null`.
 
 The base is the main checkout's branch: its remote-tracking copy when that branch's remote is
-`ready` (`code_remote.select_remote`), else the local branch. Counts against it use the base's
-commit id, so a base that has no id yet (a remote never fetched) gives null counts.
+`ready` (`code_remote.select_remote`), else the local branch. While that remote copy is not here
+(a branch never pushed, or never fetched) `base.oid` is null and the counts are against the main
+checkout's own branch (`counted_base`); with neither, and with no base, they are null.
 """
 
 from __future__ import annotations
@@ -20,9 +21,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from viki_agent.code.code_checkout import _worktree
+from viki_agent.code.code_checkout import _worktree, operation
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import MAX_CHANGES, CodeGit, StatusRecord, status_records
 from viki_agent.code.code_remote import (
@@ -32,28 +33,14 @@ from viki_agent.code.code_remote import (
     select_remote,
     tracking_oid,
 )
-from viki_agent.code.worktree_archive import LONG_PATHS
 from viki_agent.code.worktrees import valid_branch
 from viki_agent.storage import SessionStore
 
 MAX_ROWS = 256  # `WorktreeService.views`' limit
 MAX_PARALLEL = 4
-MAX_ROW_PROCESSES = 14
 ROW_START_BUDGET_S = 20.0
 STATUS_TIMEOUT_S = 15.0
 
-Operation = Literal["merge", "rebase", "cherry_pick", "revert"]
-
-# The `--git-path` names `code_checkout._IN_PROGRESS` lists, each with what it means. A rebase
-# outranks the others: a stopped cherry-pick can sit inside one.
-_OPERATIONS: dict[str, Operation] = {
-    "MERGE_HEAD": "merge",
-    "CHERRY_PICK_HEAD": "cherry_pick",
-    "REVERT_HEAD": "revert",
-    "rebase-merge": "rebase",
-    "rebase-apply": "rebase",
-}
-_PRECEDENCE: tuple[Operation, ...] = ("rebase", "merge", "cherry_pick", "revert")
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _COUNTS = re.compile(r"(\d+)\t(\d+)\n?")
 
@@ -94,6 +81,15 @@ def sync_base(git: CodeGit, folder: Path) -> Base | None:
     return Base(branch, None, _local_oid(git, folder, f"refs/heads/{branch}"))
 
 
+def counted_base(git: CodeGit, folder: Path, base: Base | None) -> Base | None:
+    """What commits are counted and listed against: `base`, or the main checkout's own branch while
+    the base's remote copy is not here. For showing only: a local branch says nothing about what
+    the remote holds, so a pull request, a push and a merge proof never read it."""
+    if base is None or base.remote is None or base.oid is not None:
+        return base
+    return Base(base.branch, None, _local_oid(git, folder, f"refs/heads/{base.branch}"))
+
+
 def _local_oid(git: CodeGit, root: Path, ref: str) -> str | None:
     answer = git.answer(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     if answer is None:
@@ -104,26 +100,9 @@ def _local_oid(git: CodeGit, root: Path, ref: str) -> str | None:
     return lines[0]
 
 
-def operation(git: CodeGit, root: Path) -> Operation | None:
-    """The merge, rebase, cherry-pick or revert underway in `root`, from the files Git leaves
-    (`rev-parse --git-path`, then an existence test; nothing is opened)."""
-    args = [arg for name in _OPERATIONS for arg in ("--git-path", name)]
-    lines = git.output(root, "rev-parse", *args).splitlines()
-    if len(lines) != len(_OPERATIONS) or not all(lines):
-        raise CodeError("git_failed")
-    # A worktree's answers are absolute, which the join keeps.
-    live = {
-        kind
-        for kind, line in zip(_OPERATIONS.values(), lines, strict=True)
-        if (root / line).exists()
-    }
-    return next((kind for kind in _PRECEDENCE if kind in live), None)
-
-
 def _status(git: CodeGit, root: Path) -> tuple[dict[str, str], tuple[StatusRecord, ...]]:
     raw = git.output(
         root,
-        *LONG_PATHS,
         "status",
         "--porcelain=v2",
         "-z",
@@ -168,7 +147,8 @@ def _remote_name(git: CodeGit, root: Path, branch: str) -> str | None:
 
 def _remote(git: CodeGit, root: Path, branch: str | None, base: Base | None) -> dict[str, Any]:
     """The branch's remote. `compare_url` is the host's page to open a pull request against the
-    base, null without a ready remote, a base or a host VIKI can name."""
+    base, null without a ready remote, a base, a copy of the base from that remote (the host may
+    have no such branch) or a host VIKI can name."""
     none: dict[str, Any] = {
         "name": None,
         "state": "none",
@@ -186,12 +166,20 @@ def _remote(git: CodeGit, root: Path, branch: str | None, base: Base | None) -> 
     ahead = behind = None
     if tracking_oid(git, root, remote.name, branch) is not None:
         ahead, behind = _counts(git, root, f"refs/remotes/{remote.name}/{branch}")
+    page = None
+    if base is not None:
+        hosted = (
+            base.oid
+            if base.remote == remote.name
+            else tracking_oid(git, root, remote.name, base.branch)
+        )
+        page = None if hosted is None else compare_url(remote.url, branch, base.branch)
     return {
         "name": remote.name,
         "state": "ready",
         "ahead": ahead,
         "behind": behind,
-        "compare_url": None if base is None else compare_url(remote.url, branch, base.branch),
+        "compare_url": page,
     }
 
 
@@ -199,13 +187,15 @@ def _row(
     git: CodeGit,
     store: SessionStore,
     base: Base | None,
+    base_oid: str | None,
     workspace_id: str,
     folder: Path,
     worktree_id: str,
 ) -> dict[str, Any]:
-    """One worktree's health. Branch and head come from the one `status`, so the row costs the
-    row check's 3 processes, `status`, `operation`, the base counts, `select_remote`'s 4, the
-    tracking ref and the remote counts: 12, and one more inside a Bot copy."""
+    """One worktree's health, counted against `base_oid` (`counted_base`). Branch and head come
+    from the one `status`, so the row costs the row check's 3 processes, `status`, `operation`, the
+    base counts, `select_remote`'s 4, the tracking ref and the remote counts: 12, one more when the
+    base is not on the branch's remote, and one more inside a Bot copy."""
     with git.scope():
         root = _worktree(store, git, workspace_id, worktree_id, folder)
         headers, records = _status(git, root)
@@ -217,8 +207,8 @@ def _row(
             raise CodeError("git_failed")
         found = operation(git, root)
         ahead = behind = None
-        if base is not None and base.oid is not None:
-            ahead, behind = _counts(git, root, base.oid)
+        if base_oid is not None:
+            ahead, behind = _counts(git, root, base_oid)
         return {
             "worktree_id": worktree_id,
             "branch": branch,
@@ -292,7 +282,9 @@ class CodeHealth:
                     raise CodeError("unknown_worktree")
                 ids = [worktree_id]
             base = sync_base(self._git, folder)
-            worktrees = self._rows(workspace_id, folder, base, ids, began, clock)
+            counted = counted_base(self._git, folder, base)
+            base_oid = None if counted is None else counted.oid
+            worktrees = self._rows(workspace_id, folder, base, base_oid, ids, began, clock)
         return {
             "workspace_id": workspace_id,
             "base": None if base is None else base.as_json(),
@@ -305,6 +297,7 @@ class CodeHealth:
         workspace_id: str,
         folder: Path,
         base: Base | None,
+        base_oid: str | None,
         ids: list[str],
         began: float,
         clock: Callable[[], float],
@@ -316,7 +309,9 @@ class CodeHealth:
             if clock() - began >= ROW_START_BUDGET_S:
                 return {"worktree_id": worktree_id, "error": "skipped"}
             try:
-                return _row(self._git, self._store, base, workspace_id, folder, worktree_id)
+                return _row(
+                    self._git, self._store, base, base_oid, workspace_id, folder, worktree_id
+                )
             except CodeError as exc:
                 return {"worktree_id": worktree_id, "error": exc.code}
             except ValueError, OSError:

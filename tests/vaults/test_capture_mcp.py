@@ -462,7 +462,12 @@ def _run_s33(
 
 def test_scenario_33_delta_ack_and_aborted_result_pass(tmp_path: Path) -> None:
     ack = {"type": "system", "subtype": "status"}
-    result = {"type": "result", "subtype": "error_during_execution", "is_error": True}
+    result = {
+        "type": "result",
+        "subtype": "error_during_execution",
+        "is_error": True,
+        "terminal_reason": "aborted_streaming",
+    }
     obs, control = _run_s33(tmp_path, [_DELTA, ack, result])
 
     assert control.interrupts == 1
@@ -472,6 +477,22 @@ def test_scenario_33_delta_ack_and_aborted_result_pass(tmp_path: Path) -> None:
     assert obs["interrupt_error"] is None
     assert obs["collect_timed_out"] is False
     assert obs["result_subtype"] == "error_during_execution"
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        [{"type": "result", "subtype": "error_during_execution"}],  # no delta, so no interrupt
+        [{"type": capture.EXIT}],
+        [_DELTA, {"type": "result", "subtype": "error_during_execution"}],
+        [_DELTA, {"type": "result", "subtype": "success", "terminal_reason": "completed"}],
+    ],
+)
+def test_scenario_33_an_end_the_interrupt_did_not_cause_fails(
+    tmp_path: Path, frames: list[Any]
+) -> None:
+    obs, _ = _run_s33(tmp_path, frames)
+    assert obs["pass"] is False
 
 
 def test_scenario_33_process_exit_without_a_result_passes(tmp_path: Path) -> None:

@@ -5,7 +5,6 @@ import { useState } from "react";
 import type { CliUpdatesApi } from "../../clients/app/cliUpdatesApi";
 import type { CheckName, CheckResult, ProviderReadiness } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
-import type { CommandState } from "../../commands";
 import { commandFor } from "../../commands";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
@@ -18,7 +17,10 @@ import { CopyButton } from "../Conversation/Copy";
 import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
 import { CliUpdatesCard } from "./CliUpdatesCard";
 import { CodexAccountCard } from "./CodexAccount";
+import { localTime } from "./localTime";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
+import { READ_ONLY_NOTICE_ID } from "./ReadOnlyNotice";
+import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 import { SettingRow } from "./SettingRow";
 import "./Settings.css";
 
@@ -33,32 +35,6 @@ export interface ProvidersPageProps {
   codexAccount?: CodexAccount | undefined;
   /** Without it there is no Update all card (the recovery page). */
   cliUpdatesApi?: CliUpdatesApi | undefined;
-}
-
-function ReasonHint({ id, state }: { id: string; state: CommandState }) {
-  if (state.enabled || state.reason === null) return null;
-  return (
-    <span id={id} className="sr-only">
-      {t(state.reason)}
-    </span>
-  );
-}
-
-function describedBy(id: string, state: CommandState): string | undefined {
-  return state.enabled || state.reason === null ? undefined : id;
-}
-
-function reasonTitle(state: CommandState): string | undefined {
-  return state.enabled || state.reason === null ? undefined : t(state.reason);
-}
-
-/** `en-US`, medium date / short time (e.g. "Oct 9, 2026, 12:00 PM"); the raw string stands in for
- * a value `Date` cannot parse. Re-declared per page rather than shared, same as `ReasonHint`. */
-function localTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** The card-head pill's tone: a readiness string of "ready" reads ready, "missing"/"unusable"
@@ -397,7 +373,7 @@ export function ProvidersPage({
           spec={agentSpec}
           value={settings.effective[agentKey]}
           source={settings.sources[agentKey] ?? "default"}
-          readOnlyNoticeId={settings.read_only ? "providers-page-title" : null}
+          readOnlyNoticeId={settings.read_only ? READ_ONLY_NOTICE_ID : null}
           status={savingAgent ? "saving" : null}
           error={agentError}
           onChange={async (key, value) => {

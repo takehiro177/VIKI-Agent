@@ -4,9 +4,10 @@
  *   registers a workspace without selecting it, so without this the chat keeps
  *   saying no knowledge base is attached — followed by a capabilities+workspaces refresh
  *   regardless of whether the select itself lands;
- * - the per-field error text a create/open refusal renders on the field it concerns.
+ * - the per-field error text a create/open refusal renders on the field it concerns;
+ * - Escape as a second way to press Back.
  */
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type ShellApi, ShellApiError } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { errorText, t } from "../../i18n/t";
@@ -14,8 +15,7 @@ import { type PlatformKind, platformKind } from "../../platform";
 import type { ShellStore } from "../../state/shell";
 
 /** `mount_point` reads a different sentence per OS: Windows has its own drive-letter text,
- * macOS and Linux (no drive letters) share one POSIX sentence. A per-OS map like platform.ts's
- * `EXAMPLE_PATH_KEY`. */
+ * macOS and Linux (no drive letters) share one POSIX sentence. */
 const MOUNT_POINT_KEY: Readonly<Record<PlatformKind, Key>> = {
   windows: "field.unsupported_location.mount_point",
   mac: "field.unsupported_location.mount_point_posix",
@@ -37,7 +37,7 @@ export type SelectOutcome =
    * between one 409 and the next must not drop an item already ticked. */
   | { kind: "needs_ack"; workspaceId: string; required: string[]; acknowledged: string[] };
 
-function isStringArray(value: unknown): value is string[] {
+export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
@@ -69,15 +69,29 @@ export function useSelectAfterVaultAction(
   outcome: SelectOutcome | null;
   run: (workspaceId: string, acknowledged?: string[]) => void;
 } {
-  const blocked = useContext(VaultSwitchBlocked);
+  // `run` comes after a wait that can last many seconds: it reads the newest unsaved-work state, and
+  // switches the vault only while its form is still on the page.
+  const blocked = useRef(false);
+  blocked.current = useContext(VaultSwitchBlocked);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [outcome, setOutcome] = useState<SelectOutcome | null>(null);
 
   const run = useCallback(
     (workspaceId: string, acknowledged?: string[]) => {
+      if (!mounted.current) {
+        void store.afterMutation(["capabilities", "workspaces"]);
+        return;
+      }
       setOutcome({ kind: "pending" });
       void (async () => {
         try {
-          if (blocked) throw new ShellApiError(409, "vault_unsaved");
+          if (blocked.current) throw new ShellApiError(409, "vault_unsaved");
           const result = await api.selectWorkspace(crypto.randomUUID(), workspaceId, acknowledged);
           await store.afterMutation(["capabilities", "workspaces"]);
           setOutcome({ kind: "done", restartRequired: result.restart_required });
@@ -104,10 +118,29 @@ export function useSelectAfterVaultAction(
         }
       })();
     },
-    [api, store, blocked],
+    [api, store],
   );
 
   return { outcome, run };
+}
+
+/** Escape goes back as the Back button does, so not while the form waits for its answer: the
+ * request would go on with nowhere left to show a refusal. */
+export function useEscapeBack(onBack: () => void, waiting: boolean): void {
+  useEffect(() => {
+    if (waiting) return;
+    function onWindowKeyDown(event: KeyboardEvent): void {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Escape") return;
+      // The app menu can open over a form; Escape then belongs to the menu alone. Checking the
+      // live DOM, as useModalFocus.ts does, is right whichever window listener runs first.
+      if (document.querySelector('[role="menu"]') !== null) return;
+      event.stopImmediatePropagation();
+      onBack();
+    }
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [onBack, waiting]);
 }
 
 /** Whether the client genuinely cannot tell if the write landed: a dropped connection, a client

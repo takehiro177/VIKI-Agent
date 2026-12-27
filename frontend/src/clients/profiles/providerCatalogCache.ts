@@ -108,7 +108,9 @@ export function createCatalogCache(
     capabilities: (provider, signal) => part("capabilities", provider, signal),
     models: (provider, signal) => part("models", provider, signal),
     refresh(provider) {
-      void start(provider);
+      // A read that is already going may hold the older answer, so one more follows it.
+      const going = reading.get(provider);
+      void (going ? going.then(() => start(provider)) : start(provider));
     },
   };
 }

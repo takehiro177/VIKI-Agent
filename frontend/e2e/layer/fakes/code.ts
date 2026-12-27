@@ -1,9 +1,9 @@
 /**
- * Projects fakes for the scene builders (a port of the render harness's `_tree.tsx` and `_work.tsx`,
- * only what the Projects scene calls: the roots, review, sync and pull request clients). One code
- * project, "app", with one worktree, "fix-login", whose branch is ahead of its base and has an open
- * pull request. Browser-servable: nothing here imports `vitest` or Node. A call the scene does not
- * make stays pending; it is never answered with data the scene did not choose.
+ * Projects fakes for the scene builders, only what the Projects scene calls: the roots, review,
+ * sync and pull request clients. One code project, "app", with one worktree, "fix-login", whose
+ * branch is ahead of its base and has an open pull request. Browser-servable: nothing here imports
+ * `vitest` or Node. A call the scene does not make stays pending; it is never answered with data
+ * the scene did not choose.
  */
 import type { AppProps } from "../../../src/App";
 import type { PullJson, PullsApi } from "../../../src/clients/code/pullsApi";

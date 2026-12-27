@@ -21,13 +21,26 @@ import json
 import os
 import re
 import sys
+import unicodedata
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote
+
+from viki_agent import catalog
 
 HOME = Path.home()
 OWNER = HOME.name
-EMAIL = re.compile(r"[\w.+-]+@([\w-]+\.)+[A-Za-z]{2,}")
+# Every pattern here also reads JSON text, where a line break is a backslash and an "n". So an
+# address never starts inside an escape, and what an escape ends counts as the edge of a word. A
+# backslash before anything else is a plain one, as in DOMAIN\name.
+_HEX = "[0-9A-Fa-f]"
+_IN_ESCAPE = rf"(?<=\\)(?:[bfnrt]|u{_HEX}{{4}})" + "".join(
+    rf"|(?<=\\u{_HEX}{{{seen}}}){_HEX}{{{4 - seen}}}" for seen in range(4)
+)
+EMAIL = re.compile(rf"(?!{_IN_ESCAPE})[\w.+-]+@([\w-]+\.)+[A-Za-z]{{2,}}")
+_WORD_START = rf"(?:(?<![A-Za-z0-9])|(?<=\\[bfnrt])|(?<=\\u{_HEX}{{4}}))"
 # Words that identify you beyond your account name, such as a family name or an employer, stay in
 # a git-ignored JSON file, so the guard never publishes what it protects:
 #   {"replace": {"<word>": "<placeholder>"},
@@ -66,8 +79,21 @@ def private_word_pattern() -> re.Pattern[str] | None:
 def _whole_words(words: tuple[str, ...]) -> re.Pattern[str] | None:
     if not words:
         return None
-    # Whole words, so random ids and base64 never trip a short one.
-    return re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + r")\b", re.I)
+    # Whole words, so random ids and base64 never trip a short one. Only an ASCII letter or digit
+    # continues a word: Japanese text puts no space around a name.
+    return re.compile(
+        _WORD_START + "(?:" + "|".join(map(re.escape, words)) + ")(?![A-Za-z0-9])", re.I
+    )
+
+
+# An account name this short turns up inside ordinary words ("ken" in "token"), so it counts only
+# where no other letter touches it: alone, with digits (ken177), in a path, a slug or snake case.
+SHORT_NAME = 5
+
+
+@functools.cache
+def _short_name(name: str) -> re.Pattern[str]:
+    return re.compile(rf"{_WORD_START}(\d*){re.escape(name)}(?![A-Za-z])", re.I)
 
 
 ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "anthropic.com", "noreply.github.com")
@@ -100,7 +126,7 @@ BEARER_TOKEN = re.compile(r"[Bb]earer [A-Za-z0-9._~+/-]{20,}=*")
 # path form with no entry on BANNED, and the form the username rule alone leaves half standing.
 # Fixtures scrubbed before %VAULT-SLUG% existed carry the username-anonymised C--Users-owner-...,
 # which is not an offence — the name is already gone from it, only the public folder layout is left.
-SLUG_PATH = re.compile(r"\bC--Users-(?!owner\b)", re.I)
+SLUG_PATH = re.compile(_WORD_START + r"C--Users-(?!owner\b)", re.I)
 # The same slug on POSIX: a home directory has no drive letter, so the CLI's project folder
 # instead spells /home/<name> (Linux) or /Users/<name> (macOS, and some distros use /var/home/).
 SLUG_PATH_POSIX = re.compile(r"projects[\\/]+-(?:var-)?(?:home|Users)-(?!owner\b)", re.I)
@@ -190,7 +216,7 @@ def _path_forms(path: Path | PurePosixPath, name: str, platform: str) -> list[tu
     a fixture that replayed `%VAULT%` where a slug belongs would name a folder that does not exist.
     """
     raw = str(path)
-    slug = "".join(ch if ch.isalnum() else "-" for ch in raw)
+    slug = catalog.project_dir(HOME / ".claude", Path(path)).name
     if platform == "win32":
         forms = [
             raw.replace("\\", "\\\\\\\\"),
@@ -217,18 +243,49 @@ def scrub_text(text: str, vault: Path) -> str:
     text = SYNCED_PLUGIN.sub(lambda m: m[1] + SYNCED_PLACEHOLDER, text)
     text = EMAIL.sub(lambda m: "owner@example.com" if _is_foreign(m[0]) else m[0], text)
     if OWNER.lower() not in GENERIC_ACCOUNTS:
-        text = re.sub(re.escape(OWNER), "owner", text, flags=re.I)
+        if len(OWNER) <= SHORT_NAME:
+            text = _short_name(OWNER).sub(r"\1owner", text)
+        else:
+            text = re.sub(re.escape(OWNER), "owner", text, flags=re.I)
     if pattern := private_word_pattern():
         placeholders = {word.casefold(): value for word, value in PRIVATE_WORDS.items()}
         text = pattern.sub(lambda m: placeholders.get(m[0].casefold(), "Owner"), text)
     return text
 
 
+_ESCAPED_UNIT = re.compile(rf"\\+u({_HEX}{{4}})")
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _respelled(text: str) -> str | None:
+    """`text` with every `\\uXXXX` (however often its backslash was escaped) and `%XX` read as its
+    character, a space for each colour code, and full-width and decomposed letters in their usual
+    form; None when nothing differs."""
+    if text.isascii() and not any(mark in text for mark in ("\\u", "%", "\x1b")):
+        return None
+    plain = _ESCAPED_UNIT.sub(lambda unit: chr(int(unit[1], 16)), text)
+    # Two escapes of one character past U+FFFF are a surrogate pair until they are joined here.
+    plain = plain.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    plain = unquote(_COLOUR.sub(" ", plain))
+    plain = unicodedata.normalize("NFKC", plain)
+    return None if plain == text else plain
+
+
 def problems(text: str) -> list[str]:
+    """Everything banned in `text` as it stands, then what shows only once it is respelled."""
+    found = _problems_as_written(text)
+    if (plain := _respelled(text)) is not None:
+        found += (Counter(_problems_as_written(plain)) - Counter(found)).elements()
+    return found
+
+
+def _problems_as_written(text: str) -> list[str]:
     lowered = text.lower()
     found = [b for b in BANNED if b in lowered]
-    if OWNER.lower() not in GENERIC_ACCOUNTS and OWNER.lower() in lowered:
-        found.append(OWNER.lower())
+    owner = OWNER.lower()
+    named = owner not in GENERIC_ACCOUNTS and owner in lowered
+    if named and (len(OWNER) > SHORT_NAME or _short_name(OWNER).search(text)):
+        found.append(owner)
     if pattern := private_word_pattern():
         found += [m[0] for m in pattern.finditer(text)]
     found += [m[0] for m in SLUG_PATH.finditer(text)]
@@ -319,12 +376,19 @@ def main(
         msg = f"refusing to scrub {raw.name}: it records one of the owner's own sessions"
         print(msg, file=sys.stderr)
         return 1
-    lines = [line for line in raw.read_text(encoding="utf-8").splitlines() if line.strip()]
+    # Not splitlines(): a JSON string may hold U+2028 and the like, which end no line here.
+    lines = [line for line in raw.read_text(encoding="utf-8").split("\n") if line.strip()]
     # A transcript keeps whole entries of these types; a capture keeps one claude process.
     lines = kept_entries(lines, keep_types) if keep_types else process_lines(lines, process)
     scrubbed = [scrub_line(line, vault) for line in lines]
     for line in scrubbed:
         json.loads(line)  # scrubbing must never break a frame
+    if not scrubbed:
+        print(
+            f"refusing to write {dest}: no line is left, check --process and --keep-types",
+            file=sys.stderr,
+        )
+        return 1
     leftover = {p for line in scrubbed for p in problems(line)}
     leftover |= set(joined_block_problems(scrubbed))
     leftover = sorted(leftover)

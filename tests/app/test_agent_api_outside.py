@@ -14,7 +14,7 @@ import logging
 import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import httpx
 import pytest
@@ -26,7 +26,7 @@ from tests.app.test_agent_api_worktrees import STAMP, Trees, as_chat, other_chat
 from viki_agent.app import agent_api
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.outside_worktrees import OutsideListing, OutsideRow, OutsideService
-from viki_agent.code.worktrees import OutsideRemoval, Worktree, WorktreeError
+from viki_agent.code.worktrees import OutsideReason, OutsideRemoval, Worktree, WorktreeError
 from viki_agent.workspaces import root_key
 
 HEAD_A = "a" * 40
@@ -95,7 +95,9 @@ class FakeOutside:
 
 
 class OutsideTrees(Trees):
-    """`Trees` that also adopts, moves in and removes an outside tree."""
+    """`Trees` that also adopts, moves in and removes an outside tree (`removal` answers)."""
+
+    removal = OutsideRemoval("removed")
 
     current = listed()
 
@@ -138,7 +140,7 @@ class OutsideTrees(Trees):
             ignored_count,
             unlock,
         )
-        return OutsideRemoval("removed")
+        return self.removal
 
     async def move(
         self, worktree_id: str, name: str, policy_revision: int, root_physical_id: str
@@ -383,6 +385,21 @@ def test_outside_remove_is_held_and_applies_with_the_head_recorded_at_request_ti
     assert fake.calls == [
         ("remove_outside", workspace_id, revision, physical_id, LISTED, HEAD_A, 0, False)
     ]
+
+
+@pytest.mark.parametrize("reason", get_args(OutsideReason))
+def test_an_applied_removal_that_kept_the_folder_ends_failed_with_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: OutsideReason
+) -> None:
+    rig, fake, _workspace_id = outside_rig(tmp_path, monkeypatch, FakeOutside())
+    fake.removal = OutsideRemoval("kept", reason)
+    asked = rig.send("POST", "worktrees/outside-remove", remove_body())
+    refused = rig.decide(asked.json()["pending"]["change_id"])
+    assert code(refused) == (409, "worktree_kept")
+    words = agent_api._OUTSIDE_KEPT[reason]
+    assert refused.json()["error"]["message"] == f"Kept. {words}"
+    [change] = rig.send("GET", "status").json()["changes"]["recent"]
+    assert change["state"] == "failed"
 
 
 @pytest.mark.parametrize(

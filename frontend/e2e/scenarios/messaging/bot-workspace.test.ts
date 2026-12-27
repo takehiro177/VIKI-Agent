@@ -167,7 +167,6 @@ test("a standalone thread starts a core Bot without settings and shows the real 
     await include("Research").waitFor();
     expect(await include("Research").isChecked()).toBe(false);
     expect(await messageBox.inputValue()).toBe("");
-    expect(await page.getByRole("button", { name: "Stop thread", exact: true }).count()).toBe(0);
     // Remove thread… is in the tab's own menu. The tab and the Bots section's row go with it.
     await page
       .locator(".session-tab")

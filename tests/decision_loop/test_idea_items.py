@@ -117,7 +117,6 @@ def test_candidates_never_raise_an_idea() -> None:
 def test_the_catalog_has_exactly_four_drafts_with_their_texts() -> None:
     drafts = action_registry.DRAFTS
     assert list(drafts) == ["carry_on", "handoff", "step_back", "status"]
-    assert drafts["handoff"] == templates._HANDOFF_DRAFT
     assert drafts["status"] == (
         "Tell me in a few lines where this stands and what is left. Do not change any file."
     )

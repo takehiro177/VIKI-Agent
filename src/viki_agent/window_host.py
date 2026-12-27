@@ -3,8 +3,8 @@
 One JSON object per line each way. Server to app, stdout: `{"type":"open","id":N,"url":U}`,
 `{"type":"close","id":N}`. App to server, stdin: `{"type":"closed","id":N}`, `{"type":"wake"}`.
 The server shows and hides Magpie with `{"type":"magpie","id":N,"url":U}` and
-`{"type":"magpie_close","id":N}`. Its external links come back as
-`{"type":"magpie_open_url","id":N,"url":U}` and open through `winproc`.
+`{"type":"magpie_close","id":N}`; `{"type":"magpie_view","id":N,"view":V}` replaces its view. Its
+external links come back as `{"type":"magpie_open_url","id":N,"url":U}` and open through `winproc`.
 `{"type":"update_check","id":N,"manual":B}` asks the app to check for an update in window N:
 `manual` is true when the window asked (`updates.check`), false for `run_update_checks`.
 End of stdin: the app is gone.
@@ -15,8 +15,8 @@ End of stdin: the app is gone.
 the picker owner name the app's main process. `from_stdio` keeps a private dup of fd 1 for
 messages and points fd 1 at the null device, so no stray print can corrupt or leak a message.
 
-A line from the app that is neither message, or longer than MAX_LINE bytes, is logged with fixed
-text and skipped. No log line or exception here carries the URL.
+A line from the app that is none of its messages, or longer than MAX_LINE bytes, is logged with
+fixed text and skipped. No log line or exception here carries the URL.
 """
 
 from __future__ import annotations

@@ -80,6 +80,9 @@ describe("final", () => {
     expect(insertAt("Hi.", 3, "Next").draft).toBe("Hi. Next");
     expect(insertAt("Item 2", 6, "done").draft).toBe("Item 2 done");
     expect(insertAt("(note)", 6, "next").draft).toBe("(note) next");
+    expect(insertAt("Hola.", 5, "¿Qué tal?").draft).toBe("Hola. ¿Qué tal?");
+    expect(insertAt("Wait…", 5, "what").draft).toBe("Wait… what");
+    expect(insertAt("(b)", 0, "a").draft).toBe("a (b)");
   });
 
   it("puts no space after an opening bracket or a space", () => {
@@ -258,8 +261,8 @@ describe("dictationNotice", () => {
     expect(dictationNotice("setup_needed")).not.toContain("voice_setup.py");
   });
 
-  it("advises reinstalling dictation for model_mismatch", () => {
-    expect(dictationNotice("model_mismatch")).toContain("install dictation again");
+  it("advises Repair for model_mismatch", () => {
+    expect(dictationNotice("model_mismatch")).toContain("choose Repair");
   });
 
   it("states the two-minute limit and the other window", () => {

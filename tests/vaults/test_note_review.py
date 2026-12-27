@@ -64,6 +64,21 @@ def test_date_value_tolerates_surrounding_spaces_and_one_quote_pair():
 
 @pytest.mark.parametrize(
     "value",
+    [
+        "'2026-08-18'",
+        "2026-08-18T09:00",
+        "2026-08-18 09:00:00",
+        '"2026-08-18T23:30:00.123Z"',
+        "2026-08-18T00:30:00+09:00",
+        "2026-08-18 09:00:00 -05",
+    ],
+)
+def test_a_dated_value_keeps_the_day_as_written(value):
+    assert review(f"---\ncreated: {value}\n---\n").created == "2026-08-18"
+
+
+@pytest.mark.parametrize(
+    "value",
     ["2026-13-40", "2026-02-30", "08-18-2026", "2026/08/18", "bad", '"2026-08-18', '2026-08-18"'],
 )
 def test_malformed_or_impossible_dates_are_none(value):
@@ -75,7 +90,7 @@ def test_confidence_accepts_quoted_and_plain_scalars():
     assert review('---\nconfidence: "  high  "\n---\n').confidence == "  high  "
 
 
-@pytest.mark.parametrize("value", ["'quoted-wrong'", "123", "true", "-bad", "a,b"])
+@pytest.mark.parametrize("value", ["'quoted-wrong'", "123", "true", "-bad", "a: b"])
 def test_unsupported_confidence_scalar_is_none(value):
     assert review(f"---\nconfidence: {value}\n---\n").confidence is None
 
@@ -108,7 +123,21 @@ def test_summary_resolves_wikilinks_and_drops_emphasis_markup():
     result = review(
         "---\n---\n## Summary\nSee [[Target]] and [[Target|Display]], **bold** __x__ `code`.\n"
     )
-    assert result.summary == "See Target and Display, bold x code."
+    assert result.summary == "See Target and Display, bold x `code`."
+
+
+def test_summary_keeps_inline_code_as_written_and_never_cuts_inside_it():
+    kept = review("---\n---\n## Summary\nRead `src/__init__.py` and `50-maps/*.md`.\n")
+    assert kept.summary == "Read `src/__init__.py` and `50-maps/*.md`."
+    cut = review("---\n---\n## Summary\n" + "word " * 30 + "`" + "code " * 20 + "`\n")
+    assert cut.summary == ("word " * 30).rstrip() + "…"
+    unpaired = review("---\n---\n## Summary\n`" + "word " * 60 + "\n")
+    assert unpaired.summary == "`" + ("word " * 39).rstrip() + "…"
+
+
+def test_summary_goes_on_past_a_line_that_starts_with_a_number_or_tag():
+    result = review("---\n---\n## Summary\n#191 is merged.\n#pkm is its tag.\n")
+    assert result.summary == "#191 is merged. #pkm is its tag."
 
 
 def test_summary_link_patterns_exclude_brackets_from_every_class():

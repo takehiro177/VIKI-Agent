@@ -3,6 +3,7 @@
  * provider text is rendered as text or sanitized Markdown, with any character that hides or
  * reorders text written out as its code (DecisionText.tsx) and a line saying so. */
 import {
+  Fragment,
   type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
@@ -32,6 +33,9 @@ export const UNCERTAIN_RESULT =
   "The response delivery result is unknown. Its status will be checked after reconnecting.";
 export function approvalSaveFailed(provider: ChatAgent): string {
   return `The choice could not be saved, so it was not sent to ${agentLabel(provider)}. Check the storage location, then choose again.`;
+}
+export function answerTooLong(provider: ChatAgent): string {
+  return `The answer is too long to save, so it was not sent to ${agentLabel(provider)}. Shorten it, then send it again.`;
 }
 export const REQUEST_OVER = "This request has already ended.";
 // The reclaim only frees a previous launch's terminal rows, so a scope this launch
@@ -72,6 +76,7 @@ function noteFor(
   if (approval?.phase === "recorded") return "";
   if (approval?.refusal === "capacity") return CAPACITY_FAILED;
   if (approval?.refusal === "save") return approvalSaveFailed(provider);
+  if (approval?.refusal === "too_large") return answerTooLong(provider);
   if (approval?.refusal === "over") return REQUEST_OVER;
   if (answerState === "unknown" || approval?.phase === "ambiguous") return UNCERTAIN_RESULT;
   return "";
@@ -274,7 +279,7 @@ export function PermissionCard({
       ref={cardRef}
       className={`card${target ? " card-target" : ""}`}
       data-tool-use-id={target ? data.tool_use_id : undefined}
-      tabIndex={target ? -1 : undefined}
+      tabIndex={-1}
       role="group"
       aria-labelledby={`${cardId}-question`}
       aria-describedby={described.filter(Boolean).join(" ")}
@@ -433,32 +438,43 @@ function QuestionGroup({
       {recorded ? null : (
         <div className="card-options">
           {question.options.map((option, index) => (
-            // Keyed by position, not by label: two options can share a label (Cards.tsx docstring
-            // above), which would otherwise collide; the options array is fixed for the life of a
+            // Keyed by position, not by label: two options can share a label,
+            // which would otherwise collide; the options array is fixed for the life of a
             // card, so index is a stable identity here.
-            <button
-              // biome-ignore lint/suspicious/noArrayIndexKey: see above
-              key={index}
-              type="button"
-              className={`card-option${selection.has(index) ? " card-option--selected" : ""}`}
-              disabled={disabled}
-              aria-pressed={selection.has(index)}
-              onClick={() => onSelect(index)}
-            >
-              <span className="card-option-label jp">
-                <DecisionText text={option.label} />
-                {selection.has(index) ? (
-                  <span className="card-option-check" aria-hidden="true">
-                    <Icon name="check" size={12} />
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            <Fragment key={index}>
+              <button
+                type="button"
+                className={`card-option${selection.has(index) ? " card-option--selected" : ""}`}
+                disabled={disabled}
+                aria-pressed={selection.has(index)}
+                onClick={() => onSelect(index)}
+              >
+                <span className="card-option-label jp">
+                  <DecisionText text={option.label} />
+                  {selection.has(index) ? (
+                    <span className="card-option-check" aria-hidden="true">
+                      <Icon name="check" size={12} />
+                    </span>
+                  ) : null}
+                </span>
+                {option.description ? (
+                  <span className="card-option-desc jp">
+                    <DecisionText text={option.description} />
                   </span>
                 ) : null}
-              </span>
-              {option.description ? (
-                <span className="card-option-desc jp">
-                  <DecisionText text={option.description} />
-                </span>
+              </button>
+              {option.preview ? (
+                <figure
+                  className="card-option-preview"
+                  aria-label={`Preview of ${visibleText(option.label).text}`}
+                >
+                  <pre className="mono">
+                    <DecisionText text={option.preview} />
+                  </pre>
+                </figure>
               ) : null}
-            </button>
+            </Fragment>
           ))}
         </div>
       )}
@@ -535,7 +551,11 @@ export function QuestionCard({
     [
       question.header,
       question.question,
-      ...question.options.flatMap((option) => [option.label, option.description]),
+      ...question.options.flatMap((option) => [
+        option.label,
+        option.description,
+        option.preview ?? "",
+      ]),
     ].some((text) => visibleText(text).hidden),
   );
   const described = questions.map((_, index) => `${cardId}-question-${index}`);
@@ -625,7 +645,7 @@ export function QuestionCard({
       ref={cardRef}
       className={`card${target ? " card-target" : ""}`}
       data-tool-use-id={target ? data.tool_use_id : undefined}
-      tabIndex={target ? -1 : undefined}
+      tabIndex={-1}
       role="group"
       aria-labelledby={`${cardId}-header`}
       aria-describedby={described.join(" ")}

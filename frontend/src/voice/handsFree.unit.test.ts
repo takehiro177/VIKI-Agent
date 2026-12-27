@@ -145,6 +145,13 @@ describe("listening", () => {
     });
   });
 
+  test("a capture dictation could not make ends the mode with its own notice", () => {
+    expect(run([{ type: "captureFailed" }], at("listening"))).toMatchObject({
+      phase: "off",
+      notice: "capture_failed",
+    });
+  });
+
   test("a mic press only ends the capture: the loop waits for its result", () => {
     expect(run([{ type: "micPressed" }], at("listening"))).toEqual(at("listening"));
   });
@@ -326,3 +333,17 @@ describe("off", () => {
     expect(run([{ type: "dismiss" }], ended)).toEqual(HANDS_FREE_OFF);
   });
 });
+
+test("words refused because the box held other text say so", () => {
+  expect(run([{ type: "sendRefused", draft: true }], at("sending")).notice).toBe("draft_kept");
+  expect(run([{ type: "sendRefused" }], at("sending")).notice).toBe("send_blocked");
+});
+
+test.each(["busy", "other_window"] as const)(
+  "a start refused as %s says so and opens nothing",
+  (notice) => {
+    expect(run([{ type: "refused", notice }])).toEqual({ ...HANDS_FREE_OFF, notice });
+    const asked = run([{ ...ENTER, noticeSeen: false }]);
+    expect(run([{ type: "refused", notice }], asked)).toEqual({ ...HANDS_FREE_OFF, notice });
+  },
+);

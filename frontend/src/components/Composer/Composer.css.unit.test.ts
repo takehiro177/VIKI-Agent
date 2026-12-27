@@ -32,8 +32,8 @@ test("at S the Stop pill drops the Esc hint, not the Stop button", () => {
 
 test("at S the model chip truncates at 110px and keeps its whole label", () => {
   const narrow = narrowBlock(chip);
-  const rule = ruleIn(narrow, ".model-chip");
-  expect(rule).toMatch(/max-width:\s*110px/);
+  expect(ruleIn(narrow, ".model-chip")).toMatch(/max-width:\s*110px/);
+  const rule = ruleIn(chip, ".model-chip");
   expect(rule).toMatch(/text-overflow:\s*ellipsis/);
   expect(rule).toMatch(/overflow:\s*hidden/);
   // The ellipsis is the browser's, drawn over the same text node: nothing here shortens the

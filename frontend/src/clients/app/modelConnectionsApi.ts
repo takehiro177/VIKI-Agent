@@ -109,17 +109,25 @@ function parseListing(value: unknown): ModelConnectionsListing {
   };
 }
 
+// The server's `MAX_MODELS` (llm/gateway.py) and the connection's own model.
+const MAX_MODELS = 4097;
+
 function parseModels(answer: unknown): string[] {
   const value = record(answer);
   if (
     value?.ok !== true ||
     !Array.isArray(value.models) ||
-    value.models.length > 257 ||
+    value.models.length > MAX_MODELS ||
     !value.models.every(modelId)
   )
     throw invalid();
   return value.models as string[];
 }
+
+// The server's own limit for each request, plus the 30 seconds Magpie may take to start.
+const DISCOVER_MS = 45_000;
+const TEST_MS = 60_000;
+const TEST_TOOLS_MS = 125_000;
 
 export function createModelConnectionsApi(
   token: string,
@@ -182,17 +190,17 @@ export function createModelConnectionsApi(
       );
     },
     async test(connection, signal) {
-      return parseModels(await call("POST", "/test", { connection }, signal));
+      return parseModels(await call("POST", "/test", { connection }, signal, TEST_MS));
     },
     async testTools(connection, signal) {
       const answer = record(
-        await call("POST", "/test", { connection, check: "tools" }, signal, 95_000),
+        await call("POST", "/test", { connection, check: "tools" }, signal, TEST_TOOLS_MS),
       );
       if (answer?.ok !== true || answer.check !== "tools" || Object.keys(answer).length !== 2)
         throw invalid();
     },
     async discover(connection, signal) {
-      return parseModels(await call("POST", "/models", { connection }, signal));
+      return parseModels(await call("POST", "/models", { connection }, signal, DISCOVER_MS));
     },
   };
 }

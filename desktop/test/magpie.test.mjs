@@ -73,6 +73,9 @@ test("dashboard requests stay off VIKI, file and other local services", () => {
     "https://localhost/",
     "https://x.localhost/",
     "https://router.local/",
+    "https://localhost./",
+    "https://x.localhost./",
+    "https://printer.local./",
     "https://[::1]/",
     "https://192.168.1.1/",
     "ws://127.0.0.1:8765/ws",
@@ -118,6 +121,7 @@ test("external links require absolute web URLs without credentials or VIKI targe
   for (const url of [
     APP_ORIGIN,
     "http://localhost:8765/",
+    "http://localhost.:8765/",
     "http://[::1]:8765/",
     "https://user:password@example.com/",
     "https://example.test/has space",

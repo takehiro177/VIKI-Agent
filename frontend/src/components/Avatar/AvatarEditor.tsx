@@ -17,6 +17,7 @@ import { AssetsApiError } from "../../clients/media/assetsApi";
 import { AvatarsApiError } from "../../clients/media/avatarsApi";
 import { MediaContext } from "../../context/mediaContext";
 import { useModalFocus } from "../Dialog/useModalFocus";
+import { rootScale } from "../Shell/useLayoutMode";
 import {
   type Crop,
   cropForKey,
@@ -274,7 +275,7 @@ function noticeText(notice: Notice): string {
       return "Saving took too long. Save again.";
     case "decoder_unavailable":
       // The same install-fix sentence the chat attachment path shows (Attachments.tsx).
-      return "The image checker is not installed. Quit VIKI and run uv sync.";
+      return "The image checker is not installed. Quit VIKI Agent, then run its installer again, or uv sync in a source checkout.";
     case "failed":
       return "Could not save the avatar.";
   }
@@ -322,6 +323,8 @@ export function AvatarEditor({
   const [rotation, setRotation] = useState<Rotation>(0);
   const [crop, setCrop] = useState<Crop | null>(null);
   const [saving, setSaving] = useState(false);
+  // While a chosen file is read, Save waits: it would store the picture that file replaces.
+  const [reading, setReading] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   // A completion whose generation is no longer current (a newer choice, a changed crop or
@@ -385,10 +388,17 @@ export function AvatarEditor({
     // before it is ever decoded.
     dropSave();
     const generation = ++decodeGeneration.current;
-    if (file.size > MAX_FILE_BYTES) {
+    const tooLarge = file.size > MAX_FILE_BYTES;
+    setReading(!tooLarge);
+    if (tooLarge) {
       setNotice("too_large");
       return;
     }
+    await read(file, generation);
+    if (generation === decodeGeneration.current) setReading(false);
+  }
+
+  async function read(file: File, generation: number): Promise<void> {
     let measured: number | null;
     try {
       measured = await measurePixels(file);
@@ -540,8 +550,10 @@ export function AvatarEditor({
   function handlePointerMove(event: PointerEvent<HTMLDivElement>): void {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !geometry || !rotatedDims) return;
-    const dx = Math.round((event.clientX - drag.startX) / geometry.scale);
-    const dy = Math.round((event.clientY - drag.startY) / geometry.scale);
+    // The root zoom scales the preview and leaves the pointer's position alone.
+    const scale = geometry.scale * rootScale();
+    const dx = Math.round((event.clientX - drag.startX) / scale);
+    const dy = Math.round((event.clientY - drag.startY) / scale);
     changeCrop(moveCrop(drag.startCrop, dx, dy, rotatedDims.width, rotatedDims.height));
   }
 
@@ -653,7 +665,7 @@ export function AvatarEditor({
       <button
         type="button"
         className="btn go"
-        disabled={!assets || !avatars || !bitmap || !crop || saving}
+        disabled={!assets || !avatars || !bitmap || !crop || saving || reading}
         onClick={() => void save()}
       >
         Save

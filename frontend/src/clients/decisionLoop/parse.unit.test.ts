@@ -169,6 +169,11 @@ describe("parses every example", () => {
         expect(withPicture(quiet)?.picture).toEqual(quiet);
       }
     });
+    it("keeps the note that some task lists were not read", () => {
+      const partial = { ...picture, tasks_partial: true };
+      expect(withPicture(partial)?.picture).toEqual(partial);
+      expect(withPicture({ ...picture, tasks_partial: 1 })?.picture).toEqual(picture);
+    });
     it("reads a missing picture as null and keeps the page", () => {
       const { picture: _gone, ...older } = EXAMPLES.page;
       const parsed = parsePage(older);

@@ -50,7 +50,10 @@ _REQUIRED_RESOURCES = (
 )
 
 
-def _chunk(kind: bytes, data: bytes) -> bytes:
+# scripts/compiled_smoke_app.py uses these helpers too.
+
+
+def png_chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
@@ -70,9 +73,9 @@ def png(width: int, height: int) -> bytes:
     compressed += compressor.flush()
     return (
         b"\x89PNG\r\n\x1a\n"
-        + _chunk(b"IHDR", header)
-        + _chunk(b"IDAT", bytes(compressed))
-        + _chunk(b"IEND", b"")
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", bytes(compressed))
+        + png_chunk(b"IEND", b"")
     )
 
 
@@ -338,6 +341,18 @@ async def _check_avatar_transform(
     return True, ""
 
 
+def _reached_the_model(first_line: bytes) -> bool:
+    """Whether a voice worker's first line says that its engine loaded and met the stand-in
+    model: ready, or the model refused. Any other end proves nothing about the engine."""
+    try:
+        line = json.loads(first_line)
+    except ValueError:
+        return False
+    return isinstance(line, dict) and (
+        line.get("type") == "ready" or line.get("code") == "model_unavailable"
+    )
+
+
 async def _check_voice_worker(
     app: Path, root: Path, probe_env: Mapping[str, str]
 ) -> tuple[bool, str]:
@@ -366,6 +381,8 @@ async def _check_voice_worker(
     source_first = source_out.splitlines()[0] if source_out else b""
     if compiled_first != source_first:
         return False, f"first line differs: compiled {compiled_first!r} vs source {source_first!r}"
+    if not _reached_the_model(compiled_first):
+        return False, f"both exited {compiled_code} before the model: {compiled_first!r}"
     return True, ""
 
 

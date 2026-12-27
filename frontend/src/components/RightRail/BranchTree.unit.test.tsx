@@ -297,6 +297,8 @@ describe("states without rows", () => {
     const { container } = setup(tree({ state: "untrusted" }));
     expect(screen.getByText("Trust this project to work in it.")).toBeTruthy();
     expect(container.querySelector(".work-tree-base")).toBeNull();
+    // Its worktrees were not read, so no count is claimed.
+    expect(container.querySelector(".work-fold-total")?.textContent).toBe("");
   });
 
   test("gone: the folder line only", () => {

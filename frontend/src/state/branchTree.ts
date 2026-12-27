@@ -7,7 +7,7 @@ import type { CardRunView } from "../components/Kanban/kanbanCards";
 import { baseBranch, changedWords } from "../components/Projects/WorktreeFacts";
 import { runChat, shownRows } from "../components/RightRail/botHomeGroups";
 import { t, tf } from "../i18n/t";
-import type { ProjectGroup, ProjectRow, PullRead } from "./projects";
+import { arrowWords, type ProjectGroup, type ProjectRow, type PullRead } from "./projects";
 import { pullSummary } from "./pullSummary";
 import { type Stage, stageRank } from "./stage";
 
@@ -45,7 +45,7 @@ export interface TreeRow {
 }
 
 export interface BranchTree {
-  state: "ok" | "untrusted" | "gone";
+  state: "ok" | "untrusted" | "protected" | "gone";
   baseName: string | null;
   mainState: string | null;
   gitFailed: boolean;
@@ -61,11 +61,7 @@ const QUIET: ReadonlySet<Stage> = new Set<Stage>(["idle", "merged"]);
 
 function arrowsOf(row: ProjectRow): string {
   const g = row.facts.git;
-  if (g === null) return "";
-  return [
-    ...(g.ahead > 0 ? [tf("projects.line.ahead", { count: g.ahead })] : []),
-    ...((g.behind ?? 0) > 0 ? [tf("projects.line.behind", { count: g.behind ?? 0 })] : []),
-  ].join(" ");
+  return g === null ? "" : arrowWords(g);
 }
 
 /** The pull request of one worktree as the tree shows it, plus the branch it targets. */
@@ -171,7 +167,13 @@ function foldOf(groups: readonly TreeRow[][]): { shown: number; more: string | n
 
 export function branchTree(input: TreeInput): BranchTree {
   const { group, pulls } = input;
-  const state = group.gone ? "gone" : !group.trusted ? "untrusted" : "ok";
+  const state = group.gone
+    ? "gone"
+    : group.protection !== undefined
+      ? "protected"
+      : !group.trusted
+        ? "untrusted"
+        : "ok";
   const baseName =
     group.main?.branch ??
     (group.base

@@ -11,7 +11,7 @@ import pytest
 
 from tests.conversations.test_session import Drivers, gated, setup, watch
 from tests.test_driver_background import agent
-from viki_agent.events import BackgroundChanged, BackgroundShell, Error
+from viki_agent.events import BackgroundChanged, BackgroundShell, Error, TurnDone, Usage
 
 from replay import SID, init_frame, out, user_in
 
@@ -26,7 +26,7 @@ def counts(envelopes: Iterable[dict[str, Any]]) -> list[int]:
     return [e["data"]["agents"] for e in envelopes if e["type"] == "background.changed"]
 
 
-@pytest.mark.parametrize("drop", ["respawn", "crash", "close"])
+@pytest.mark.parametrize("drop", ["crash", "close"])
 async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -> None:
     drivers = Drivers()
     actor = gated(tmp_path, drivers).open(SID)
@@ -36,11 +36,7 @@ async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -
         driver, _, _, emit = drivers.made[0]
         emit(BackgroundChanged(agents=1))  # a count this driver never clears
         assert actor.background
-        if drop == "respawn":
-            assert await actor.set_effort("high")
-            await actor.send("synthetic")  # the effort change replaces the process first
-            assert len(drivers.made) == 2 and "session.started" in seen.types
-        elif drop == "crash":
+        if drop == "crash":
             driver.alive = False
             emit(Error(code="crashed", message="synthetic", recoverable=True))
             assert seen.types[-2:] == ["background.changed", "error"]
@@ -49,6 +45,65 @@ async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -
             assert seen.types[-2:] == ["background.changed", "session.closed"]
         assert counts(seen) == [1, 0] and not actor.background
         assert actor.recovery(None, 0)[0]["data"]["state"]["background"] == 0
+    finally:
+        await actor.close()
+
+
+async def test_the_actor_says_what_still_runs_after_its_turn(tmp_path: Path) -> None:
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).open(SID)
+    try:
+        await actor.start()
+        _driver, _, _, emit = drivers.made[0]
+        assert (actor.agents, actor.background) == (0, False)
+        emit(BackgroundChanged(agents=2))
+        assert (actor.agents, actor.background) == (2, True)
+        emit(BackgroundChanged(agents=0, shells=(BackgroundShell(**SHELL),)))
+        assert (actor.agents, actor.background) == (0, True)
+        emit(BackgroundChanged(agents=0))
+        assert (actor.agents, actor.background) == (0, False)
+    finally:
+        await actor.close()
+
+
+@pytest.mark.parametrize("path", ["send", "send_command"])
+async def test_a_picked_effort_waits_for_the_agents_and_then_applies(
+    tmp_path: Path, path: str
+) -> None:
+    """A new process would end the agents still working, so the message goes to the running one;
+    the first message after they end starts the process with the picked effort."""
+    drivers = Drivers()
+    actor = gated(tmp_path, drivers).open(SID)
+
+    async def message(text: str) -> None:
+        async def accept() -> str:
+            return text
+
+        async def intent() -> None:
+            return None
+
+        if path == "send":
+            assert await actor.send(text) is True
+        else:
+            result = await actor.send_command(
+                expected_generation=actor.generation, accept=accept, dispatch_intent=intent
+            )
+            assert result.status == "unknown"
+
+    try:
+        assert await actor.start()
+        driver, _, _, emit = drivers.made[0]
+        emit(BackgroundChanged(agents=1))
+        assert await actor.set_effort("max")
+        await message("meanwhile")
+        assert len(drivers.made) == 1 and driver.calls[-1] == "send meanwhile"
+        assert actor.agents == 1
+        emit(TurnDone(status="success", usage=Usage()))
+        emit(BackgroundChanged(agents=0))
+        await message("after")
+        assert driver.calls[-1] == "close" and len(drivers.made) == 2
+        assert drivers.made[1][2].effort == "max"
+        assert drivers.made[1][0].calls[-1] == "send after"
     finally:
         await actor.close()
 

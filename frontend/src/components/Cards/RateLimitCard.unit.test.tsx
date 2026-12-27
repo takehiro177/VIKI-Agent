@@ -17,6 +17,17 @@ test("with only the reading the card is as before", () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+test("a reply that goes on with paid extra usage is a notice that says so", () => {
+  const { container } = render(
+    <RateLimitCard data={{ ...rejected, status: "paid" }} agent="Claude Code" />,
+  );
+  expect(card(container)).toContain("NoticeUsing paid extra usage");
+  expect(card(container)).toContain(
+    "You reached your plan's limit, so this chat goes on with paid extra usage.",
+  );
+  expect(card(container)).not.toContain("Error");
+});
+
 test("a named agent is in the title of a rejected limit", () => {
   const { container } = render(<RateLimitCard data={rejected} agent="Codex" />);
   expect(card(container)).toContain("Codex has reached its usage limit");

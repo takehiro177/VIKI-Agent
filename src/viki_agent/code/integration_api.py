@@ -101,7 +101,9 @@ _MESSAGES = {
     "merge_failed": "The fast-forward stopped partway.",
     "no_remote": "There's no remote.",
     "remote_unsupported": "VIKI can't push to this remote.",
-    "push_rejected": "The remote rejected the push.",
+    "push_rejected": (
+        "Git, a hook or the remote refused the push. Run git push in a terminal to see why."
+    ),
     "push_failed": "Couldn't connect to the remote.",
     "bot_copy": "A Bot's copy changes only through its Bot.",
     "dirty_worktree": "Commit or discard this worktree's changes first.",

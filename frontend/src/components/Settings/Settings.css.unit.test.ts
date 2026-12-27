@@ -237,9 +237,9 @@ test("settings-row-meta is the one small text a row's meta line uses", () => {
   expect(meta).toMatch(/color:\s*var\(--t3\)/);
 });
 
-test("the row Reset button is a small, 24px-high .btn.txt.sm", () => {
+test("the row Reset button takes the status line's text size and the page's button height", () => {
   const reset = ruleIn(css, ".btn.sm.settings-reset");
-  expect(reset).toMatch(/height:\s*24px/);
+  expect(reset).not.toMatch(/height/);
   expect(reset).toMatch(/font-size:\s*12px/);
 });
 

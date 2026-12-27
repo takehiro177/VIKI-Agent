@@ -43,12 +43,10 @@ function Host({
   api,
   trusted = true,
   onPick = () => {},
-  restoreFocusOnPick,
 }: {
   api: CodeApi;
   trusted?: boolean;
   onPick?: (ref: string) => void;
-  restoreFocusOnPick?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -65,7 +63,6 @@ function Host({
           trusted={trusted}
           onPick={onPick}
           onClose={() => setOpen(false)}
-          {...(restoreFocusOnPick === undefined ? {} : { restoreFocusOnPick })}
         />
       )}
     </>
@@ -94,17 +91,6 @@ test("opens as a named modal dialog with the search field focused", () => {
   expect(document.activeElement).toBe(screen.getByLabelText("Find a file"));
 });
 
-test("a pick reports the ref, closes the dialog and returns the focus", async () => {
-  const onPick = vi.fn();
-  render(<Host api={fakeApi().api} onPick={onPick} />);
-  const opener = openIt();
-  await typeAndFind();
-  fireEvent.click(screen.getByText("src/b.ts"));
-  expect(onPick).toHaveBeenCalledWith("src/b.ts");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(opener);
-});
-
 test("it shows the folder searched as a visible title, besides the dialog's label", () => {
   render(<Host api={fakeApi().api} />);
   openIt();
@@ -113,22 +99,16 @@ test("it shows the folder searched as a visible title, besides the dialog's labe
   );
 });
 
-test("with restoreFocusOnPick off, a pick leaves the focus to what the pick opened", async () => {
+test("a pick reports the ref, closes the dialog and leaves the focus to what it opened", async () => {
   const onPick = vi.fn(() => screen.getByText("elsewhere").focus());
-  render(<Host api={fakeApi().api} onPick={onPick} restoreFocusOnPick={false} />);
+  render(<Host api={fakeApi().api} onPick={onPick} />);
   const opener = openIt();
   await typeAndFind();
   fireEvent.click(screen.getByText("src/b.ts"));
+  expect(onPick).toHaveBeenCalledWith("src/b.ts");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(screen.getByText("elsewhere"));
   expect(document.activeElement).not.toBe(opener);
-});
-
-test("with restoreFocusOnPick off, Escape still gives the focus back", () => {
-  render(<Host api={fakeApi().api} restoreFocusOnPick={false} />);
-  const opener = openIt();
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(document.activeElement).toBe(opener);
 });
 
 test("Escape closes it and the focus goes back", () => {

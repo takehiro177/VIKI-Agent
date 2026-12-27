@@ -136,7 +136,7 @@ function setup(over: Partial<CodePreviewProps> = {}, readFile = file()) {
     save: vi.fn(),
   };
   const registration = folder();
-  const recovery = { list: vi.fn().mockResolvedValue([]), forget: vi.fn() };
+  const recovery = { list: vi.fn().mockResolvedValue([]), finish: vi.fn(), forget: vi.fn() };
   const request = (path = "a.txt", row = registration, client = api): CodeOpenRequest => ({
     api: client,
     folder: { ...row },

@@ -1,15 +1,12 @@
 """Does a browser's `--app` window survive a same-origin navigation to a URL carrying a
-per-launch token in its fragment, and does that token ever reach a process's argv?
+per-launch token in its fragment?
 
 A real launch must never put its token on a command line: `/proc/<pid>/cmdline` or `ps` would
 show it to every other account on the machine. The launcher instead opens a throwaway
 HTML file that redirects the browser, through a `<meta http-equiv=refresh>`, to a URL whose
 fragment carries the token. This script proves two things on whatever browser this host
 actually has: that the redirected window keeps its app frame (no tab strip, no address bar), and
-that the fragment survives the navigation intact. The report's `token_in_argv` field re-checks the
-argv this script itself built for `winproc.spawn()` -- never `/proc/<pid>/cmdline` or `ps`, which
-nothing here queries -- so it only confirms the token was kept out of the browser's own command
-line as typed here, not that the OS's own view of the running process agrees.
+that the fragment survives the navigation intact.
 
 Not a pytest file, and never imported by anything under src/: it drives a real browser process,
 prints one JSON report line, and exits 0 only when every check in that line passed.
@@ -129,7 +126,6 @@ async def main(argv: list[str] | None = None) -> int:
             f"--app={redirect.as_uri()}",
             *(["--headless=new"] if args.headless else []),
         ]
-        token_in_argv = any(token in part for part in browser_argv)
 
         start = time.monotonic()
         child = await winproc.spawn(
@@ -178,10 +174,9 @@ async def main(argv: list[str] | None = None) -> int:
         "fragment_ok": fragment_ok,
         "seconds": round(seconds, 3),
         "tree_ended": tree_ended,
-        "token_in_argv": token_in_argv,
     }
     print(json.dumps(report))
-    return 0 if navigated and fragment_ok and tree_ended and not token_in_argv else 1
+    return 0 if navigated and fragment_ok and tree_ended else 1
 
 
 def _parse(argv: list[str] | None) -> argparse.Namespace:

@@ -822,6 +822,20 @@ test("opening the first file at the chat cap evicts the first eligible inactive 
   expect(parseLayout(serializeLayout(next))).toEqual(next);
 });
 
+test("a draft's tab is never evicted: the next tab that can go makes room, or a file is refused", () => {
+  let l = openTab(singlePane(), chatId(1));
+  l = openTab({ ...l, drafts: { [chatId(1)]: 1 } }, chatId(2));
+  for (let n = 3; n <= MAX_TABS; n += 1) l = openTab(l, chatId(n));
+  const next = openTab(l, chatId(MAX_TABS + 1));
+  expect(groupOf(next, chatId(1))).toBeDefined();
+  expect(next.drafts).toEqual({ [chatId(1)]: 1 });
+  expect(groupOf(next, chatId(2))).toBeUndefined();
+  expect(groups(next).flatMap((g) => g.tabs)).toHaveLength(MAX_TABS);
+
+  const all = Object.fromEntries(groups(l).flatMap((g) => g.tabs.map((tab, i) => [tab, i + 1])));
+  expect(openFile({ ...l, drafts: all }, FILE_A, () => true)).toBeNull();
+});
+
 function terminalId(n: number): string {
   return `11111111-1111-4111-8111-${n.toString(16).padStart(12, "0")}`;
 }

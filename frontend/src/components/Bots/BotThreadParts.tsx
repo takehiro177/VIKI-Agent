@@ -102,6 +102,16 @@ export function BotRecipient({
   );
 }
 
+/** What may follow a Bot's name in a typed address. Japanese puts no space after it, so a name in
+ * Latin letters also ends at the first character of another script. */
+const AFTER_LATIN_NAME = /[\s,:]|[^\p{ASCII}\p{Script=Latin}]/u;
+const AFTER_NAME = /[\s,:\u3001\uff0c\uff1a]/u;
+
+function nameEnds(text: string, name: string): boolean {
+  const next = text.charAt(name.length);
+  return (/[\p{ASCII}\p{Script=Latin}]$/u.test(name) ? AFTER_LATIN_NAME : AFTER_NAME).test(next);
+}
+
 /** A typed address is valid only for a unique enabled member. A selection uses the member
  * key directly so members with the same name are still addressable. */
 export function botMention<Member extends ThreadBot>(text: string, bots: readonly Member[]) {
@@ -112,18 +122,20 @@ export function botMention<Member extends ThreadBot>(text: string, bots: readonl
     prefix === null
       ? []
       : bots.filter(
-          (bot) =>
-            prefix.startsWith(bot.name.toLowerCase()) && /\s/u.test(prefix.charAt(bot.name.length)),
+          (bot) => prefix.startsWith(bot.name.toLowerCase()) && nameEnds(prefix, bot.name),
         );
   const longest = Math.max(0, ...exact.map((bot) => bot.name.length));
   const best = exact.filter((bot) => bot.name.length === longest);
   const target = best.length === 1 ? best[0] : undefined;
-  const body = longest ? query.slice(longest + 1).trimStart() : text;
+  const body = longest
+    ? query.slice(longest + 1).replace(/^[,:\u3001\uff0c\uff1a]?\s*/u, "")
+    : text;
   // A trailing mention in the message cannot consume an unresolved address at the front.
   const term = prefix ?? (at < 0 ? null : text.slice(text.lastIndexOf("@") + 1).toLowerCase());
   const matches =
     term === null || target ? [] : bots.filter((bot) => bot.name.toLowerCase().startsWith(term));
-  // A manual pick replaces an unknown address, keeping the words typed after it.
+  // A manual pick replaces an unknown address, keeping the words typed after it. The
+  // address is the Latin part right after @, or a first word in another script with a space after it.
   const rest =
     prefix === null
       ? at < 0
@@ -131,7 +143,7 @@ export function botMention<Member extends ThreadBot>(text: string, bots: readonl
         : text.slice(0, text.lastIndexOf("@"))
       : matches.length
         ? ""
-        : query.replace(/^@\S*\s*/u, "");
+        : query.replace(/^@(?:[\u0021-\u007e\p{Script=Latin}]+|\S+(?=\s))?\s*/u, "");
   return {
     target,
     matches,

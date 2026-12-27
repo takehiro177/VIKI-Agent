@@ -96,7 +96,8 @@ export function noteLine(text: string): string {
       collapsed.startsWith("VIKI_HANDOFF ")
     )
       return "";
-    return collapsed.length > NOTE_CHARS ? `${collapsed.slice(0, NOTE_CHARS - 1)}…` : collapsed;
+    const chars = Array.from(collapsed); // code points: a cut never splits an emoji
+    return chars.length > NOTE_CHARS ? `${chars.slice(0, NOTE_CHARS - 1).join("")}…` : collapsed;
   }
   return "";
 }

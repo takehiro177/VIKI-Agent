@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
-import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
 import type { CodeApi } from "../../clients/code/codeApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { EditorHandle, EditorOptions } from "../../components/Workbench/codemirror";
@@ -61,6 +61,7 @@ vi.mock("../../components/Terminals/TerminalScreens", () => ({
     mount(): void {}
     unmount(): void {}
     focus(): void {}
+    claim(): void {}
     dispose(): void {}
     fit(): void {}
     retain(): void {}
@@ -165,7 +166,12 @@ const terminals: Terminals = {
   start: async () => ({ code: "unavailable" }),
   close: () => true,
 };
-const streams: TerminalStreams = { attach: () => () => {}, input: () => {}, resize: () => {} };
+const streams: TerminalStreams = {
+  attach: () => () => {},
+  input: () => {},
+  resize: () => {},
+  claim: () => {},
+};
 
 async function settled(): Promise<void> {
   await act(async () => {
@@ -429,6 +435,63 @@ test("with no project the key is left to the browser", async () => {
   await settled();
 
   expect(palette()).toBeNull();
+});
+
+test("a palette the user was taken away from stays closed on the way back", async () => {
+  await mount({
+    stored: openTab(must(openThread(chatPane(), THREAD)), CHAT),
+  });
+  ctrlP();
+  await settled();
+  expect(palette()).not.toBeNull();
+
+  await clickTab("b1");
+  expect(palette()).toBeNull();
+  await clickTab(CHAT);
+  expect(palette()).toBeNull();
+});
+
+test.each([
+  ["an Outline row", ".chat-home-outline-row", "[data-turn-id]"],
+  ["a run's Jump", ".run-jump", ".routing"],
+])("%s brings the chat back from behind a terminal tab", async (_name, control, target) => {
+  const { socket } = await mount({ stored: openTab(must(openTerminal(chatPane(), X)), CHAT) });
+  const receive = (seq: number, type: string, data: object) =>
+    act(() =>
+      socket.receive({
+        v: 2,
+        generation: GENERATION,
+        request_id: "",
+        type,
+        session_id: CHAT,
+        seq,
+        data,
+      } as Parameters<typeof socket.receive>[0]),
+    );
+  receive(1, "user.message", {
+    text: "Draft the plan",
+    command: "",
+    at: "2026-12-07T09:00:00Z",
+  });
+  receive(2, "subagent.started", {
+    block_id: "a1",
+    agent: "researcher",
+    model: "",
+    description: "Survey sources",
+    reason: "",
+  });
+  await clickTab("t1");
+  expect(document.querySelector("[data-turn-id]")).toBeNull();
+
+  await act(async () => {
+    fireEvent.click(document.querySelector(control) as Element);
+  });
+  await settled();
+
+  expect(document.getElementById(`session-tab-${CHAT}`)?.getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  expect(document.activeElement).toBe(document.querySelector(target));
 });
 
 test("a focused terminal keeps Ctrl+P", async () => {

@@ -105,6 +105,19 @@ describe("botCardGroups", () => {
     ]);
   });
 
+  it("lists a card that waits for the first Start under Needs you, not under Planned", () => {
+    const t = card("t", ["engineer"]);
+    const groups = botCardGroups({
+      lanes: [lane("todo", [t])],
+      set: none,
+      runs: new Map(),
+      botId: "b-eng",
+      seat: "engineer",
+      starts: [t],
+    });
+    expect(ids(groups)).toEqual([["needs", ["t"]]]);
+  });
+
   it("omits groups with no cards", () => {
     const groups = botCardGroups({
       lanes: [lane("todo", [card("t", ["engineer"])])],

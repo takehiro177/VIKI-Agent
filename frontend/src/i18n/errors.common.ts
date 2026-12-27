@@ -29,6 +29,8 @@ export const catalog = defineCatalog({
     "error.unavailable": "The operation could not be completed.",
     "error.corrupt": "The app store is damaged.",
     "error.recovery_required": "The app store needs recovery.",
+    "error.unfinished_save":
+      "A vault or project has an unfinished save or note operation, so this can't change yet. Resolve it under Recovery in that vault's Vault view, or under Stopped saves when you edit a file of that project, then try again.",
     "error.incompatible": "The app store was written by another version.",
     "error.unsafe_path": "The path contains a link that cannot be trusted.",
     "error.insecure_permissions": "The app data folder's permissions are too open.",
@@ -36,6 +38,8 @@ export const catalog = defineCatalog({
     "error.invalid_preferences":
       "Saved session preferences contain a value that could not be used.",
 
+    "error.no_answer":
+      "No answer came. It may have finished: check what this page shows now before you try again.",
     "error.timeout": "No answer in time.",
     "error.network_error": "The server could not be reached.",
     "error.invalid_response": "The server's answer had an unexpected shape.",

@@ -2,7 +2,7 @@
  * The inbox's proposal section: vault note, skill, question-wording and vault-change proposals
  * awaiting review, grouped by what needs attention now, what has already been handed off, and
  * what is recorded history. It reads the list itself and records nothing beyond each row's own
- * approve/edit/reject/later action (a question or change proposal offers only approve and
+ * approve/edit/reject action (a question or change proposal offers only approve and
  * reject; a question's reject relabels Undo once its wording is in use, a change's approve
  * relabels Draft again once it is approved), routed through the decision queue's undo window. A
  * change or action proposal never offers Review details: the app composes no note text to inspect, only
@@ -65,7 +65,7 @@ export interface DecisionSectionProps {
    * active workspace: every vault row's actions go disabled with the "other vault" hint. */
   activeWorkspaceId?: string | null;
   /** Runs a row's decided action once the queue's undo window expires, or once a reason is
-   * confirmed. Absent, a row's approve/edit/reject/later buttons still render (so a keyboard
+   * confirmed. Absent, a row's approve/edit/reject buttons still render (so a keyboard
    * dispatch elsewhere still finds them structurally) but enqueue a no-op send. */
   onAct?: (row: ProposalRow, action: ApprovalAction, note: string) => Promise<void>;
 }
@@ -176,6 +176,12 @@ export function DecisionSection({
   const [stateFilter, setStateFilter] = useState("");
   const [reload, setReload] = useState(0);
   const [reason, setReason] = useState<ReasonState | null>(null);
+  // The reason last typed for each row, kept until its send succeeds: a failed or undone reject
+  // starts from it.
+  const reasons = useRef(new Map<string, string>());
+  // Rows whose send succeeded and that no list read since has covered: they still show their old
+  // state, so their buttons stay off.
+  const answered = useRef(new Set<string>());
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyId = useId();
   const queue = useDecisionQueue();
@@ -208,12 +214,13 @@ export function DecisionSection({
     const target = pendingFocusRef.current;
     if (!target) return;
     pendingFocusRef.current = null;
-    focusNextRow(target);
+    if (!focusNextRow(target)) target.focus();
   }, [reason]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey and reload are trigger-only; nothing in the body reads them
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    const covered = [...answered.current];
     api
       .decisions(controller.signal)
       .then((inbox) => {
@@ -224,6 +231,7 @@ export function DecisionSection({
           focused instanceof HTMLElement && row && sectionRef.current?.contains(row)
             ? { element: focused, row }
             : null;
+        for (const id of covered) answered.current.delete(id);
         setItems(inbox.items);
         setLoadFailed(false);
         setLoading(false);
@@ -238,62 +246,56 @@ export function DecisionSection({
     return () => controller.abort();
   }, [api, refreshKey, reload]);
 
-  // Section row: approve/later send right away; a vault or skill edit opens the
-  // inspector (it changes the note itself, not a queued decision); any reject first asks why,
-  // through ReasonDialog.
+  function enqueue(row: ProposalRow, spec: ApprovalActionSpec, note: string): void {
+    queue.enqueue(row.id, `${spec.label} · ${row.title}`, () =>
+      onAct
+        ? onAct(row, spec.action, note).then(() => {
+            reasons.current.delete(row.id);
+            answered.current.add(row.id);
+            setReload((count) => count + 1);
+          })
+        : Promise.resolve(),
+    );
+  }
+
+  // Section row: a vault or skill edit opens the inspector (it changes the note itself, not a
+  // queued decision); an action that takes a reason first asks why, through ReasonDialog; the
+  // rest send right away.
   function handleAction(
     row: ProposalRow,
     spec: ApprovalActionSpec,
     event: ReactMouseEvent<HTMLButtonElement>,
   ): void {
-    if (spec.action === "approve" || spec.action === "later") {
-      queue.enqueue(row.id, `${spec.label} · ${row.title}`, () =>
-        onAct ? onAct(row, spec.action, "") : Promise.resolve(),
-      );
-      return;
-    }
-    if (
-      spec.action === "edit" &&
-      (row.kind === "vault_proposal" || row.kind === "skill_proposal")
-    ) {
+    if (spec.action === "edit") {
       onInspect(row);
       return;
     }
+    // The pressed button is disabled once its send is queued, which would drop focus to the page.
     const rowEl = event.currentTarget.closest<HTMLElement>("[data-approval-row]");
+    rowEl?.focus();
+    if (spec.note === null) {
+      enqueue(row, spec, "");
+      return;
+    }
     setReason({ row, spec, rowEl });
   }
 
   function confirmReason(note: string): void {
     if (!reason) return;
     const { row, spec, rowEl } = reason;
-    queue.enqueue(row.id, `${spec.label} · ${row.title}`, () =>
-      onAct ? onAct(row, spec.action, note) : Promise.resolve(),
-    );
+    reasons.current.set(row.id, note);
+    enqueue(row, spec, note);
     pendingFocusRef.current = rowEl;
     setReason(null);
   }
 
   const sources = [...new Set(items.map(sourceOf))];
-  // Raw states collide only where one state means different things by kind: "open" is
-  // "Proposed" for a vault or skill proposal but "Being tried" for a question proposal (see
-  // QUESTION_STATUS_LABELS, imported above from approvalKinds). Split the Status filter's
-  // options there, one per caption, so each kind gets its own option; every other state still
-  // keys by its own raw value, unchanged, and a state that happens to share one caption across
-  // kinds (e.g. "rejected") still merges into a single option.
-  const captionsByState = new Map<string, Set<string>>();
-  for (const item of items) {
-    const captions = captionsByState.get(item.state) ?? new Set<string>();
-    captions.add(optionLabel(item));
-    captionsByState.set(item.state, captions);
-  }
-  const filterKey = (item: ProposalRow): string =>
-    (captionsByState.get(item.state)?.size ?? 0) > 1 ? optionLabel(item) : item.state;
-  const stateOptions = [
-    ...new Map(items.map((item) => [filterKey(item), optionLabel(item)] as const)),
-  ];
+  // Keyed by caption: one state reads differently by kind ("open" is "Proposed" or "Being
+  // tried"), and a key that changed with the list's mix would hide the rows it was set to show.
+  const stateOptions = [...new Set(items.map(optionLabel))];
   const matches = (item: ProposalRow) =>
     (!sourceFilter || sourceOf(item) === sourceFilter) &&
-    (!stateFilter || filterKey(item) === stateFilter);
+    (!stateFilter || optionLabel(item) === stateFilter);
   const shown = items.filter(matches);
   const groups = GROUPS.map((group, index) => ({
     ...group,
@@ -310,7 +312,8 @@ export function DecisionSection({
       {loading ? <Loading announce={false}>Reading proposals…</Loading> : null}
       {sourceFilter || stateFilter ? (
         <p>
-          {shown.length} of {items.length} returned proposals match these filters.
+          {shown.length} of {items.length} returned{" "}
+          {items.length === 1 ? "proposal matches" : "proposals match"} these filters.
         </p>
       ) : null}
       {(loading || loadFailed) && everLoaded ? (
@@ -353,13 +356,11 @@ export function DecisionSection({
           Status
           <select value={stateFilter} onChange={(event) => setStateFilter(event.target.value)}>
             <option value="">All statuses</option>
-            {stateFilter && !stateOptions.some(([key]) => key === stateFilter) ? (
-              <option value={stateFilter}>
-                {STATUS_LABELS[stateFilter] ?? stateFilter} (not returned)
-              </option>
+            {stateFilter && !stateOptions.includes(stateFilter) ? (
+              <option value={stateFilter}>{stateFilter} (not returned)</option>
             ) : null}
-            {stateOptions.map(([key, caption]) => (
-              <option key={key} value={key}>
+            {stateOptions.map((caption) => (
+              <option key={caption} value={caption}>
                 {caption}
               </option>
             ))}
@@ -385,13 +386,15 @@ export function DecisionSection({
           </h3>
           {key !== "recorded" || historyOpen ? (
             <p className="decision-group-count">
-              {rows.length} returned proposals; {rows.filter(matches).length} shown.
+              {rows.length} returned {rows.length === 1 ? "proposal" : "proposals"};{" "}
+              {rows.filter(matches).length} shown.
             </p>
           ) : null}
           <div className="decision-group-rows" id={key === "recorded" ? historyId : undefined}>
             {key !== "recorded" || historyOpen
               ? rows.filter(matches).map((item) => {
                   const actions = approvalActions(item, { activeWorkspaceId });
+                  const busy = queue.isPending(item.id) || answered.current.has(item.id);
                   return (
                     <div
                       key={item.id}
@@ -511,7 +514,7 @@ export function DecisionSection({
                             className="btn alt sm"
                             data-approval-action={spec.action}
                             title={spec.hint}
-                            disabled={!spec.enabled || queue.isPending(item.id)}
+                            disabled={!spec.enabled || busy}
                             onClick={(event) => handleAction(item, spec, event)}
                           >
                             {spec.label}
@@ -524,7 +527,7 @@ export function DecisionSection({
                             className="btn alt sm"
                             data-approval-open
                             aria-label={`Review details ${item.title} · ${sourceOf(item)}`}
-                            disabled={queue.isPending(item.id)}
+                            disabled={busy}
                             onClick={() => onInspect(item)}
                           >
                             Review details
@@ -541,10 +544,9 @@ export function DecisionSection({
       {reason ? (
         <ReasonDialog
           title={reason.row.title}
-          noteLabel={
-            reason.spec.note === "edit" ? "What to change (optional)" : "Reason (optional)"
-          }
-          confirmLabel={reason.spec.note === "edit" ? "Approve with edits" : reason.spec.label}
+          noteLabel="Reason (optional)"
+          confirmLabel={reason.spec.label}
+          initialNote={reasons.current.get(reason.row.id)}
           onConfirm={confirmReason}
           onCancel={() => setReason(null)}
         />

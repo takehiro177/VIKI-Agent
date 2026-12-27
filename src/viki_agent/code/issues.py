@@ -41,6 +41,9 @@ from viki_agent.storage import SessionStore
 
 GH_TIMEOUT_S = 20.0
 MAX_GH_RUNS = 2
+# How long a read of the issues or of one branch's pull request waits for a slot: the window
+# gives up on an issue read after 30 s, and `gh` may take 20 of them.
+READ_WAIT_S = 5.0
 MAX_OUTPUT_CHARS = 1 << 20
 MAX_LIST = 50
 MAX_QUERY_CHARS = 256
@@ -318,7 +321,7 @@ class IssueReader:
         """At most `MAX_LIST` open issues, in `gh`'s order, with `query` as its search."""
         if query is not None and not valid_query(query):
             raise ValueError("a search of 1 to 256 characters with no control character")
-        with self.gh.slot():
+        with self.gh.slot(wait=READ_WAIT_S):
             target = self.gh.target(workspace_id, worktree_id)
             repo = target.repo
             args = ["issue", "list", "--repo", "/".join(repo), "--state", "open"]
@@ -328,19 +331,19 @@ class IssueReader:
             found = self.gh.read(target.root, args, git_dir=target.git_dir)
         if not isinstance(found, list):
             raise CodeError("gh_invalid_output")
-        issues = (_issue(item, repo) for item in found[:MAX_LIST])
+        issues = (_issue(item) for item in found[:MAX_LIST])
         return tuple(issue for issue in issues if issue is not None)
 
     def issue(self, workspace_id: str, worktree_id: str | None, number: int) -> IssueDetail:
         """One issue, open or closed, its text cut to `MAX_BODY_CHARS` with `BODY_CUT` after."""
         if not valid_number(number):
             raise ValueError("an issue number from 1 to 2**31 - 1")
-        with self.gh.slot():
+        with self.gh.slot(wait=READ_WAIT_S):
             target = self.gh.target(workspace_id, worktree_id)
             repo = target.repo
             args = ["issue", "view", str(number), "--repo", "/".join(repo), "--json", VIEW_FIELDS]
             found = self.gh.read(target.root, args, git_dir=target.git_dir)
-        issue = _issue(found, repo)
+        issue = _issue(found)
         if not isinstance(found, dict) or issue is None or issue.number != number:
             raise CodeError("gh_invalid_output")
         body = _plain(found.get("body"), MAX_BODY_CHARS + 1, lines=True)
@@ -361,12 +364,11 @@ class IssueReader:
         )
 
 
-def _issue(item: object, repo: tuple[str, str]) -> Issue | None:
+def _issue(item: object) -> Issue | None:
     """The checked fields of one issue from `gh`, or None when its number, title or link is
     not usable: a github.com issue page of that number. The link's owner and name may differ
-    from `repo`, which `gh` was asked about with `--repo`: a renamed or transferred repository
+    from the ones `gh` was asked about with `--repo`: a renamed or transferred repository
     answers with its new name."""
-    del repo  # asked of `gh`; the answer's links may name the repository's new home
     if not isinstance(item, dict):
         return None
     number, url = item.get("number"), item.get("url")

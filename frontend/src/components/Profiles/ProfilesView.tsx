@@ -56,12 +56,15 @@ import {
   ProfileModelField,
   profileDefaultHelp,
 } from "./ProfileModelField";
-import { problemText } from "./profileCopy";
+import { problemText, profileFullKey } from "./profileCopy";
+import { typedOverSaved } from "./profileMerge";
 import { SEAT_STARTERS, type SeatStarter, starterDocument } from "./seatStarters";
 import "./ProfilesView.css";
 
 type Phase = "loading" | "ready" | "error";
 type Owner = { api: ProfileApi; archived: boolean; reload: number };
+/** The last list read; it stays on screen while the same list is read again. */
+type Listed = { api: ProfileApi; archived: boolean; rows: ProfileSummary[] };
 type DetailOwner = { api: ProfileApi; profileId: string; reload: number };
 type LookSnapshot = {
   api: ProfileApi;
@@ -74,7 +77,9 @@ type LookFailure = { api: ProfileApi; profileId: string; operation: number };
 type DiscardAction =
   | { kind: "choose"; profileId: string }
   | { kind: "new" }
-  | { kind: "starter"; starter: SeatStarter };
+  | { kind: "starter" | "starterText"; starter: SeatStarter };
+
+const NO_ROWS: readonly ProfileSummary[] = [];
 
 const ERRORS: Record<string, string> = {
   cancelled: "The request was cancelled.",
@@ -83,9 +88,8 @@ const ERRORS: Record<string, string> = {
   invalid_response: "The profile service returned an invalid response.",
   response_too_large: "The profile response is too large.",
   not_found: "The profile or revision was not found.",
-  conflict: "The profile changed. Reload it before trying again.",
+  conflict: "The profile changed. Select it in the list again, then try once more.",
   command_conflict: "This retry no longer matches the original change.",
-  capacity: "The profile limit has been reached.",
   newer_version: "This profile was created by a newer version.",
   unauthorized: "Authentication is required.",
   forbidden_origin: "This window cannot change profiles.",
@@ -97,7 +101,13 @@ const ERRORS: Record<string, string> = {
 
 function errorMessage(error: unknown): string {
   const code = error instanceof ProfileApiError ? error.code : "unavailable";
+  const full = profileFullKey(code);
+  if (full) return t(full);
   return ERRORS[code] ?? "Profiles are unavailable.";
+}
+
+function isConflict(error: unknown): boolean {
+  return error instanceof ProfileApiError && error.code === "conflict";
 }
 
 function launchErrorMessage(error: unknown): string {
@@ -108,7 +118,6 @@ function launchErrorMessage(error: unknown): string {
     workspace_unavailable: "The active vault is unavailable.",
     provider_unavailable: "The provider is unavailable.",
     settings_unavailable: "Settings are unavailable.",
-    capability_unverified: "Provider capability evidence is incomplete.",
     conflict: "The profile or vault changed. Reload before trying again.",
     command_conflict: "This retry no longer matches the original draft request.",
     session_exists: "That draft session already exists.",
@@ -224,7 +233,7 @@ function executionFieldReason(
 }
 
 /** The names of a profile's own MCP servers; null when the stored value is not a list this app can
- * read (it still blocks launch, so Agents › Profiles offers to remove it). */
+ * read (it still blocks launch). */
 function ownServerNames(value: Record<string, unknown> | null): readonly string[] | null {
   if (value === null) return [];
   return readConfiguration(value)?.map((draft) => draft.name) ?? null;
@@ -325,14 +334,14 @@ export function ProfilesView({
   mcpServersApi?: McpServersApi;
   /** Bot settings' per-server switches. Without it the section is not drawn. */
   mcpOff?: BotMcpOffStore;
-  /** The prepared session and the identity it is bound to, from the prepare answer itself. */
   /** Opens an ordinary, editable Codex chat. Bot authority and model settings stay here. */
   onCodexRole?(context: string): void;
+  /** The prepared session and the identity it is bound to, from the prepare answer itself. */
   onPrepared?(sessionId: string, identity: ProfileSessionIdentity | null): void;
 }): ReactElement {
   const { set: setBotLook } = useContext(BotHuesContext);
   const [showArchived, setShowArchived] = useState(false);
-  const [rows, setRows] = useState<ProfileSummary[]>([]);
+  const [listed, setListed] = useState<Listed | null>(null);
   const [listPhase, setListPhase] = useState<Phase>("loading");
   const [listError, setListError] = useState("");
   const [listOwner, setListOwner] = useState<Owner | null>(null);
@@ -382,7 +391,8 @@ export function ProfilesView({
   const compareController = useRef<AbortController | null>(null);
   const detailController = useRef<AbortController | null>(null);
   const command = useRef<{ key: string; id: string } | null>(null);
-  const duplicateTarget = useRef<{ key: string; id: string } | null>(null);
+  // Kept with its command until a refresh, so pressing again gets the first copy's receipt.
+  const duplicateTarget = useRef<{ key: string; id: string; commandId: string } | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const lookSnapshot = useRef<LookSnapshot | null>(null);
   const lookResetOperation = useRef(0);
@@ -434,8 +444,8 @@ export function ProfilesView({
   const refreshBots = () => setBotReload((value) => value + 1);
   const team = useBotRows(
     selectedId || botAgents ? bots : null,
-    json([selectedId, workspaceId, botReload]),
-    "clear",
+    botReload,
+    json([selectedId, workspaceId]),
   );
   const [archiveFor, setArchiveFor] = useState<ProfileDefinition | null>(null);
   // A profile can serve Bots in more than one vault. Its link opens this vault's Bot,
@@ -561,14 +571,13 @@ export function ProfilesView({
   useEffect(() => {
     const mine = ++listGeneration.current;
     const controller = new AbortController();
-    setRows([]);
     setListPhase("loading");
     setListError("");
     setListOwner({ api, archived: showArchived, reload: listReload });
     api.list(showArchived, controller.signal).then(
       (result) => {
         if (mine !== listGeneration.current) return;
-        setRows(result);
+        setListed({ api, archived: showArchived, rows: result });
         setListPhase("ready");
       },
       (error) => {
@@ -621,7 +630,8 @@ export function ProfilesView({
     listOwner?.api === api &&
     listOwner.archived === showArchived &&
     listOwner.reload === listReload;
-  const visibleRows = ownedList ? rows : [];
+  const visibleRows =
+    listed?.api === api && listed.archived === showArchived ? listed.rows : NO_ROWS;
   const visibleListPhase = ownedList ? listPhase : "loading";
   // Open a single Bot directly. Keep a profile draft or explicit selection intact.
   useEffect(() => {
@@ -651,6 +661,7 @@ export function ProfilesView({
   function performDiscard(action: DiscardAction): void {
     if (action.kind === "choose") choose(action.profileId);
     else if (action.kind === "new") createNew();
+    else if (action.kind === "starterText") applyStarterText(action.starter);
     else startFrom(action.starter);
   }
 
@@ -667,6 +678,7 @@ export function ProfilesView({
     setNewId(null);
     setMutationError("");
     setComparison(null);
+    setCompareError("");
     command.current = null;
     if (profileId === selectedId) {
       setDetailReload((value) => value + 1);
@@ -696,6 +708,7 @@ export function ProfilesView({
     setDetailError("");
     setMutationError("");
     setComparison(null);
+    setCompareError("");
     command.current = null;
   }
 
@@ -708,17 +721,31 @@ export function ProfilesView({
     setMutationError("");
   }
 
+  /** A seat profile takes its starter's Purpose and Instructions; every other field stays. */
+  function applyStarterText({ purpose, instructions }: SeatStarter): void {
+    setDocument((current) =>
+      current ? { ...current, identity: { ...current.identity, purpose }, instructions } : current,
+    );
+  }
+
   function commandId(operation: string, payload: unknown): string {
     const key = json([operation, payload]);
     if (command.current?.key !== key) command.current = { key, id: crypto.randomUUID() };
     return command.current.id;
   }
 
+  /** Two revisions compared belong to the profile as it stood; a copy or a new revision has others. */
+  function dropComparison(): void {
+    ++compareGeneration.current;
+    compareController.current?.abort();
+    setComparison(null);
+    setCompareError("");
+  }
+
   function refresh(profileId: string): void {
     ++lookResetOperation.current;
     setLookFailure(null);
-    ++compareGeneration.current;
-    compareController.current?.abort();
+    dropComparison();
     setNewId(null);
     setSelectedId(profileId);
     setListReload((value) => value + 1);
@@ -752,9 +779,23 @@ export function ProfilesView({
       if (!receipt || mine !== mutationGeneration.current || mutationApi.current !== api) return;
       refresh(receipt.profile_id);
     } catch (error) {
-      if (mine === mutationGeneration.current && mutationApi.current === api) {
+      if (mine !== mutationGeneration.current || mutationApi.current !== api) return;
+      if (!definition || newId || !isConflict(error)) {
         setMutationError(errorMessage(error));
+        // With no answer a new profile may be saved: the list then has it to select.
+        if (
+          newId &&
+          error instanceof ProfileApiError &&
+          (error.status === 0 || error.code === "intake_timeout")
+        )
+          setListReload((value) => value + 1);
+        return;
       }
+      const read = await keepTyped(definition.profile_id, document ?? target);
+      if (mine !== mutationGeneration.current || mutationApi.current !== api) return;
+      if (!read) setMutationError(t("profiles.conflict.unread"));
+      // Remove all is a choice on a clean form, not something typed.
+      else if (target !== document) setMutationError(t("profiles.conflict.pick"));
     } finally {
       if (mine === mutationGeneration.current && mutationApi.current === api) setMutating(false);
     }
@@ -778,6 +819,56 @@ export function ProfilesView({
       setMutating(false);
   }
 
+  /** Makes `saved` the revision this form edits; `working` gives the form's own document. */
+  function takeSaved(
+    saved: ProfileDefinition,
+    working: (current: ProfileDocumentV1 | null) => ProfileDocumentV1 | null,
+  ): void {
+    setDefinition(saved);
+    setBaseline(saved.document);
+    setDocument(working);
+    dropComparison();
+    setLeftRevision(String(saved.revision));
+    setRightRevision(String(saved.current_revision));
+    setListReload((value) => value + 1);
+    command.current = null;
+  }
+
+  /** The saved profile after a save was refused because it changed elsewhere; null when it could
+   * not be read or this view has moved on. */
+  async function readSaved(profileId: string): Promise<ProfileDefinition | null> {
+    const mine = mutationGeneration.current;
+    try {
+      const saved = await api.get(profileId);
+      const current = currentProfileRef.current;
+      return mine === mutationGeneration.current &&
+        current.api === api &&
+        current.profileId === profileId
+        ? saved
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** After a refused save: the form edits the saved revision, with everything in `typed` that
+   * differs from the old one laid over it. Nothing is sent; the next save is the user's own. False
+   * when `readSaved` has nothing. */
+  async function keepTyped(profileId: string, typed: ProfileDocumentV1): Promise<boolean> {
+    const saved = await readSaved(profileId);
+    if (!saved || !baseline) return false;
+    const { document: merged, both } = typedOverSaved(baseline, typed, saved.document);
+    takeSaved(saved, () => merged);
+    if (json(merged) === json(saved.document)) setMutationError("");
+    else if (saved.archived) setMutationError(t("profiles.conflict.archived"));
+    else if (both.length === 0) setMutationError(t("profiles.conflict.kept"));
+    else
+      setMutationError(
+        tf("profiles.conflict.both", { parts: both.map((label) => t(label)).join(", ") }),
+      );
+    return true;
+  }
+
   /** The row save already saved one revision. The form becomes what it would be had the profile
    * always carried that server list: the saved definition and the baseline are that revision, and
    * only the working document's tools.mcp_configuration is replaced, so every other unsaved edit
@@ -785,19 +876,18 @@ export function ProfilesView({
    * revision is read again. It changes nothing unless the receipt's profile is the one now chosen
    * (read from a ref, before the read and after it). refresh() is not used: it resets the working
    * document. The busy state is the row save's own and ends with it. */
-  async function rebaseOnSaved(receipt: ProfileReceipt): Promise<void> {
+  async function rebaseOnSaved(receipt: ProfileReceipt): Promise<boolean> {
     const chosen = (): boolean =>
       currentProfileRef.current.api === api &&
       currentProfileRef.current.profileId === receipt.profile_id;
-    if (!chosen()) return;
+    if (!chosen()) return true;
     const mine = mutationGeneration.current;
     setMutationError("");
     try {
       const saved = await api.get(receipt.profile_id, receipt.revision);
-      if (mine !== mutationGeneration.current || mutationApi.current !== api || !chosen()) return;
-      setDefinition(saved);
-      setBaseline(saved.document);
-      setDocument((current) =>
+      if (mine !== mutationGeneration.current || mutationApi.current !== api || !chosen())
+        return true;
+      takeSaved(saved, (current) =>
         current
           ? {
               ...current,
@@ -808,13 +898,10 @@ export function ProfilesView({
             }
           : current,
       );
-      setLeftRevision(String(saved.revision));
-      setRightRevision(String(saved.current_revision));
-      setListReload((value) => value + 1);
-      command.current = null;
-    } catch (error) {
-      if (mine === mutationGeneration.current && mutationApi.current === api)
-        setMutationError(errorMessage(error));
+      return true;
+    } catch {
+      // The row that saved says so, unless this view has moved on.
+      return mine !== mutationGeneration.current || mutationApi.current !== api;
     }
   }
 
@@ -837,9 +924,18 @@ export function ProfilesView({
     setMutationError("");
     try {
       const id = commandId("archive", payload);
-      await api.archive(definition.profile_id, id, definition.state_revision, archived);
-      if (mine === mutationGeneration.current && mutationApi.current === api)
-        refresh(definition.profile_id);
+      const receipt = await api.archive(
+        definition.profile_id,
+        id,
+        definition.state_revision,
+        archived,
+      );
+      if (mine !== mutationGeneration.current || mutationApi.current !== api) return;
+      if (dirty) {
+        // Text typed before the profile was archived elsewhere stays in the form.
+        setDefinition({ ...definition, archived, state_revision: receipt.state_revision });
+        setListReload((value) => value + 1);
+      } else refresh(definition.profile_id);
     } catch (error) {
       if (mine === mutationGeneration.current && mutationApi.current === api)
         setMutationError(errorMessage(error));
@@ -850,26 +946,23 @@ export function ProfilesView({
 
   async function duplicate(): Promise<void> {
     if (!definition) return;
-    const targetKey = json([definition.profile_id, definition.revision, "claude"]);
+    const targetKey = json([definition.profile_id, definition.revision]);
     if (duplicateTarget.current?.key !== targetKey)
-      duplicateTarget.current = { key: targetKey, id: crypto.randomUUID() };
-    const targetId = duplicateTarget.current.id;
-    const payload = {
-      source: definition.profile_id,
-      revision: definition.revision,
-      targetId,
-      duplicateProvider: "claude",
-    };
+      duplicateTarget.current = {
+        key: targetKey,
+        id: crypto.randomUUID(),
+        commandId: crypto.randomUUID(),
+      };
+    const target = duplicateTarget.current;
     const mine = ++mutationGeneration.current;
     setMutating(true);
     setMutationError("");
     try {
-      const id = commandId("duplicate", payload);
       const receipt = await api.duplicate(
         definition.profile_id,
-        id,
+        target.commandId,
         definition.revision,
-        targetId,
+        target.id,
         "claude",
       );
       if (mine === mutationGeneration.current && mutationApi.current === api)
@@ -1017,10 +1110,14 @@ export function ProfilesView({
       if (visibleListPhase === "loading" || listAtStart !== listGeneration.current) {
         setListReload((value) => value + 1);
       } else {
-        setRows((rows) =>
-          rows.map((row) =>
-            row.profile_id === profile_id ? { ...row, ...saved, runtime: target.runtime } : row,
-          ),
+        setListed(
+          (list) =>
+            list && {
+              ...list,
+              rows: list.rows.map((row) =>
+                row.profile_id === profile_id ? { ...row, ...saved, runtime: target.runtime } : row,
+              ),
+            },
         );
       }
       ++compareGeneration.current;
@@ -1031,7 +1128,11 @@ export function ProfilesView({
       setRightRevision(String(receipt.revision));
       command.current = null;
     } catch (error) {
-      if (current()) setMutationError(errorMessage(error));
+      if (!current()) return;
+      const saved = isConflict(error) ? await readSaved(profile_id) : null;
+      if (!current()) return;
+      if (saved) takeSaved(saved, () => saved.document);
+      setMutationError(saved ? t("profiles.conflict.pick") : errorMessage(error));
     } finally {
       if (rowSave.current === mine) setRowSaving(false);
     }
@@ -1277,7 +1378,11 @@ export function ProfilesView({
           <ProfileBotLink
             api={bots}
             team={team}
-            refresh={refreshBots}
+            // Also the profile: a revision saved elsewhere refuses this one's Bot.
+            refresh={() => {
+              refreshBots();
+              setDetailReload((value) => value + 1);
+            }}
             profileId={profileId}
             revision={definition.current_revision}
             workspaceId={workspaceId}
@@ -1364,7 +1469,11 @@ export function ProfilesView({
       {pendingDiscard ? (
         <ConfirmDialog
           label={t("bots.confirm.discard")}
-          body="Discard your unsaved changes to this profile?"
+          body={
+            pendingDiscard.kind === "starterText"
+              ? "This replaces the Purpose and Instructions you typed. Your other changes stay."
+              : "Discard your unsaved changes to this profile?"
+          }
           confirmLabel={t("bots.confirm.discardAction")}
           destructive
           irreversible
@@ -1421,8 +1530,21 @@ export function ProfilesView({
       <div className="profiles-layout">
         <div className="profiles-catalog">
           {!botSettings ? seatNote : null}
-          {visibleListPhase === "loading" ? <Loading>Loading profiles…</Loading> : null}
-          {visibleListPhase === "error" ? <p role="alert">{listError}</p> : null}
+          {visibleListPhase === "loading" && visibleRows.length === 0 ? (
+            <Loading>Loading profiles…</Loading>
+          ) : null}
+          {visibleListPhase === "error" ? (
+            <p role="alert">
+              {listError}{" "}
+              <button
+                type="button"
+                className="btn alt sm"
+                onClick={() => setListReload((value) => value + 1)}
+              >
+                {t("common.button.retry")}
+              </button>
+            </p>
+          ) : null}
           {visibleListPhase === "ready" && visibleRows.length === 0 ? (
             <p>No profiles found.</p>
           ) : null}
@@ -1506,7 +1628,18 @@ export function ProfilesView({
         <div className="profile-detail">
           {!botSettings ? botLook : null}
           {detailPhase === "loading" ? <Loading>Loading profile…</Loading> : null}
-          {detailPhase === "error" ? <p role="alert">{detailError}</p> : null}
+          {detailPhase === "error" ? (
+            <p role="alert">
+              {detailError}{" "}
+              <button
+                type="button"
+                className="btn alt sm"
+                onClick={() => setDetailReload((value) => value + 1)}
+              >
+                {t("common.button.retry")}
+              </button>
+            </p>
+          ) : null}
           {!document && detailPhase === "ready" ? (
             <p className="profile-selection-hint">Select a profile to review its configuration.</p>
           ) : null}
@@ -1540,6 +1673,11 @@ export function ProfilesView({
                       definition={definition}
                       disabled={mutating || definition.archived}
                       onRevised={rebaseOnSaved}
+                      onStale={() =>
+                        document
+                          ? keepTyped(definition.profile_id, document)
+                          : Promise.resolve(false)
+                      }
                       onBusy={setRowSaving}
                     />
                   )}
@@ -1590,13 +1728,15 @@ export function ProfilesView({
                       type="button"
                       className="btn alt sm"
                       disabled={mutating || definition.archived}
-                      onClick={() =>
-                        setDocument({
-                          ...document,
-                          identity: { ...document.identity, purpose: starter.purpose },
-                          instructions: starter.instructions,
-                        })
-                      }
+                      onClick={() => {
+                        // Asks only when typed text here would be replaced.
+                        if (
+                          document.identity.purpose !== baseline?.identity.purpose ||
+                          document.instructions !== baseline?.instructions
+                        )
+                          setPendingDiscard({ kind: "starterText", starter });
+                        else applyStarterText(starter);
+                      }}
                     >
                       {t("bots.starter.use")}
                     </button>
@@ -1921,6 +2061,7 @@ export function ProfilesView({
                 {usage}
                 <button
                   type="submit"
+                  className="btn go"
                   disabled={mutating || Boolean(definition?.archived) || !(newId || dirty)}
                 >
                   {newId ? "Create profile" : "Save revision"}
@@ -1982,12 +2123,14 @@ export function ProfilesView({
                           <p>{definition.archived ? "Archived" : "Active"}</p>
                         </section>
                       ) : null}
-                      {dirty ? <p>Save or discard this edit first.</p> : null}
+                      {dirty && !definition.archived ? (
+                        <p>Save or discard this edit first.</p>
+                      ) : null}
                       {usage}
                       <button
                         type="button"
                         disabled={
-                          mutating || dirty || (!definition.archived && team.state === "loading")
+                          mutating || (!definition.archived && (dirty || team.state === "loading"))
                         }
                         onClick={() => {
                           if (!definition.archived && (users || team.state === "error"))

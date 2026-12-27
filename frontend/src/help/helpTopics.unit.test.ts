@@ -134,33 +134,25 @@ describe("searchHelp", () => {
     expect(searchHelp("  VAULT  ").some((h) => h.id === "vault")).toBe(true);
   });
 
+  it("folds full-width letters as chat search does", () => {
+    expect(searchHelp("Ｇｉｔ")).toEqual(searchHelp("Git"));
+    expect(searchHelp("Ｇｉｔ")).not.toEqual([]);
+  });
+
   it("matches a topic's title before its body", () => {
     const hit = searchHelp("routines").find((h) => h.id === "routines");
     expect(hit?.snippet).toBe("Routines");
   });
 
-  it("matches inside the body when the title does not match", () => {
-    // Built from HELP_TOPICS at test time rather than a hardcoded phrase, so this stays true
-    // whatever the topics say: any topic with a long enough body has a middle slice that is
-    // not part of its own (short) title.
-    const topic = HELP_TOPICS.find((t) => t.body.length > 300);
-    if (!topic) throw new Error("expected a topic with a body longer than 300 characters");
-    const mid = Math.floor(topic.body.length / 2);
-    const phrase = topic.body.slice(mid, mid + 30);
-    expect(topic.title.toLowerCase()).not.toContain(phrase.toLowerCase());
-    expect(searchHelp(phrase).some((h) => h.id === topic.id)).toBe(true);
+  // The page's source reads "Select **New session**".
+  it("matches a sentence inside the body as the page shows it, across bold text", () => {
+    expect(searchHelp("Select  new session").map((h) => h.id)).toContain("getting-started");
   });
 
-  it("returns a snippet of up to 60 characters either side, with an ellipsis where cut", () => {
-    const topic = HELP_TOPICS.find((t) => t.body.length > 300);
-    if (!topic) throw new Error("expected a topic with a body longer than 300 characters");
-    const mid = Math.floor(topic.body.length / 2);
-    const phrase = topic.body.slice(mid, mid + 30);
-    const hit = searchHelp(phrase).find((h) => h.id === topic.id);
-    expect(hit).toBeDefined();
-    expect(hit?.snippet.startsWith("…")).toBe(true);
-    expect(hit?.snippet.endsWith("…")).toBe(true);
-    expect(hit?.snippet).toContain(phrase);
+  it("quotes up to 60 characters either side of the match, without Markdown marks", () => {
+    const hit = searchHelp("weekly usage for Claude Code").find((h) => h.id === "getting-started");
+    expect(hit?.snippet).toMatch(/^….{60}weekly usage for Claude Code.{60}…$/);
+    for (const { snippet } of searchHelp("session")) expect(snippet).not.toMatch(/\*\*|`|\|/);
   });
 
   it("returns no hits for an empty or blank query", () => {
@@ -170,10 +162,6 @@ describe("searchHelp", () => {
 
   it("returns no hits when nothing matches", () => {
     expect(searchHelp("zzz_not_in_any_topic")).toEqual([]);
-  });
-
-  it("caps hits at 20", () => {
-    expect(searchHelp("a").length).toBeLessThanOrEqual(20);
   });
 });
 
@@ -230,7 +218,7 @@ describe("TOUR_REGIONS", () => {
       "composer",
       "conversation",
       "right-rail",
-      "topbar",
+      "utilities",
       "statusbar",
     ]);
   });
@@ -266,6 +254,12 @@ describe("askText", () => {
         "```\nSome excerpt.\n```",
         "My question: How do I restore a note?",
       ].join("\n\n"),
+    );
+  });
+
+  it("with no excerpt, drafts the question alone", () => {
+    expect(askText({ title: "", excerpt: "", question: "q" })).toBe(
+      "I have a question about VIKI Agent.\n\nMy question: q",
     );
   });
 

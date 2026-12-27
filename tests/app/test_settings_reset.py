@@ -2,12 +2,14 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.app.test_settings import CID_A, CID_B, CID_C, _service, _store
 from viki_agent.app import settings
-from viki_agent.storage import SessionStore
+from viki_agent.state import Prefs
+from viki_agent.storage import SessionStore, StateError
 
 EXPECTED = frozenset(
     {
@@ -15,6 +17,10 @@ EXPECTED = frozenset(
         "chat.codex_mode",
         "chat.worker_mode",
         "privacy.hide_previews",
+        "chat.other_sign_in",
+        "chat.claude_accounts",
+        "chat.claude_account_picks",
+        "workbench.worktree_cleanup",
         "decision.never_send",
         "decision.send_level",
         "decision.daily_cap_usd",
@@ -25,12 +31,19 @@ EXPECTED = frozenset(
         "routines.paused",
         "bots.manual_vaults",
         "bots.mcp_off",
+        "bots.codex",
+        "bots.codex_models",
         "bots.max_tasks",
         "bots.auto_reflect",
         "bots.auto_dream",
         "bots.auto_projects",
+        "chat.worker_agent",
     }
-) | frozenset(k for k in settings.KEYS if k.startswith(("decision.grant.", "decision.limit.")))
+) | frozenset(
+    k
+    for k in settings.KEYS
+    if k.startswith(("decision.grant.", "decision.limit.", "decision.watch."))
+)
 
 
 def _seed(store: SessionStore, document: str, version: int = 1) -> None:
@@ -52,6 +65,12 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
             "bots.manual_vaults": json.dumps([CID_B]),
             "decision.never_send": '["#private"]',
             "privacy.hide_previews": True,
+            "chat.other_sign_in": False,
+            "chat.claude_account_picks": json.dumps({f"bot:{CID_B}": "default"}),
+            "workbench.worktree_cleanup": False,
+            "bots.codex": json.dumps([CID_B]),
+            "chat.worker_agent": "codex",
+            "decision.watch.chats": False,
         }
     )
     _seed(
@@ -69,9 +88,37 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
     after = service.reset(CID_A).document
     assert after.values == kept
     assert service.codex_mode() == "ask"
+    assert service.flag("workbench.worktree_cleanup") is False
+    assert service.claude_account_picks() == {f"bot:{CID_B}": "default"}
     assert service.reset(CID_A).document == after
     assert service.reset(CID_C).document == after
     assert settings.SAFETY_KEYS == EXPECTED and settings.KEYS.keys() >= EXPECTED
+
+
+def test_a_store_busy_after_the_commit_does_not_lose_the_new_chat_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    seen: list[str | None] = []
+    service = settings.SettingsService(
+        store, provider_defaults=Prefs, on_chat_defaults=lambda prefs: seen.append(prefs.model)
+    )
+
+    def busy() -> object:
+        raise StateError("busy")
+
+    write = store.update_settings
+
+    def then_busy(*args: Any) -> Any:
+        written = write(*args)
+        monkeypatch.setattr(store, "get_settings", busy)
+        return written
+
+    monkeypatch.setattr(store, "update_settings", then_busy)
+    saved, _replayed = service.patch(CID_A, 0, {"chat.default_model": "sonnet"})
+    assert saved.effective["chat.default_model"] == "sonnet" and seen == ["sonnet"]
+    service.reset(CID_B)
+    assert seen == ["sonnet", None]
 
 
 @pytest.mark.parametrize("entry", ["none", "other", "selected", "unreadable"])

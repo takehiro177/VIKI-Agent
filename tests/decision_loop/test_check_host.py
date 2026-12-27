@@ -188,6 +188,16 @@ def _snapshot(root: Path) -> dict[str, tuple[int, bytes | None]]:
     return found
 
 
+def test_many_runs_in_worktrees_keep_the_folder_known(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    [check_id] = _ran(rig, 1)
+    head = _head(rig.folder)
+    for _ in range(KEEP_RUNS + 2):
+        _record(rig.store, check_id, "c" * 40, worktree_id=str(uuid.uuid4()))
+    passed = CheckFolder(rig.workspace_id, "repo", head, "passed", ())
+    assert _host(rig).folder(rig.workspace_id, NOW) == passed
+
+
 def test_a_new_commit_lists_its_pending_checks_after_ten_minutes(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     [check_id] = _ran(rig, 1)
@@ -197,6 +207,19 @@ def test_a_new_commit_lists_its_pending_checks_after_ten_minutes(tmp_path: Path)
     assert host.read(NOW) == EMPTY
     assert host.read(NOW + EVERY) == EMPTY
     assert host.read(NOW + SETTLE - SECOND) == EMPTY  # nine minutes and fifty-nine seconds
+    assert host.read(NOW + SETTLE) == CheckLook(
+        (CheckFolder(rig.workspace_id, "repo", head, "waiting", (check_id,)),)
+    )
+
+
+def test_a_clock_set_back_restarts_the_settle(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    [check_id] = _ran(rig, 1)
+    head = _advance(rig.folder)
+    host = _host(rig)
+    host.read(NOW + timedelta(hours=9))
+
+    assert host.read(NOW) == EMPTY
     assert host.read(NOW + SETTLE) == CheckLook(
         (CheckFolder(rig.workspace_id, "repo", head, "waiting", (check_id,)),)
     )
@@ -418,6 +441,21 @@ def test_every_folder_read_before_stays_answered_until_read_again(
         ]
     looked = _looked(calls)
     assert len(looked) == 6 and looked[2:] == looked[:2] * 2
+
+
+def test_a_folder_read_before_the_clock_was_set_back_is_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path)
+    _ran(rig, 1)
+    host = _host(rig)
+    host.read(NOW)
+    calls = _spy(monkeypatch, rig.git)
+    earlier = NOW - timedelta(hours=1)
+    host.read(earlier)
+    assert len(_looked(calls)) == 1
+    host.read(earlier)
+    assert len(_looked(calls)) == 1
 
 
 def test_a_stale_marked_folder_is_read_first(

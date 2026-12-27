@@ -32,7 +32,8 @@
   border-bottom: 1px solid var(--line);
 }
 
-.wtable-detail td {
+/* On a box inside the cell: a cell that is itself a grid loses its colspan. */
+.wtable-detail {
   display: grid;
   gap: 4px;
 }

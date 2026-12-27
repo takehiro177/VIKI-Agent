@@ -1,10 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { StrictMode } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { OpenRequest, RunsApi } from "../../clients/conversations/runsApi";
 import type { Card, SessionView } from "../../state/view";
 import { emptyView } from "../../state/view";
-import { useRunRequests } from "./runRequests";
+import { RETRY_MS, useRunRequests } from "./runRequests";
 
 interface Deferred {
   resolve: (value: OpenRequest[]) => void;
@@ -295,4 +295,33 @@ test("the newer read's success stands even when the earlier, now-aborted read se
   pending[0]?.resolve([openRequest("tu-1", { run: "r-old", raisedAt: 1 })]);
   await settle();
   expect(result.current.get("s1")?.get("tu-1")).toEqual({ run: "r-new", raisedAt: 2 });
+});
+
+test("a failed read is tried again while its cards are still open, and not after they are gone", async () => {
+  vi.useFakeTimers();
+  try {
+    const { api, calls, pending } = fakeApi();
+    const sessions = { s1: session("s1", [permissionCard("tu-1")]) };
+    const { result, rerender } = renderRunRequests(api, { sessions });
+    pending[0]?.reject(new Error("overloaded"));
+    await settle();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RETRY_MS);
+    });
+    expect(calls).toHaveLength(2);
+    pending[1]?.resolve([openRequest("tu-1", { run: "r1" })]);
+    await settle();
+    expect(result.current.get("s1")?.get("tu-1")?.run).toBe("r1");
+
+    rerender({ sessions: { s1: session("s1", [permissionCard("tu-2")]) } });
+    pending[2]?.reject(new Error("overloaded"));
+    await settle();
+    rerender({ sessions: { s1: session("s1", []) } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+    });
+    expect(calls).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

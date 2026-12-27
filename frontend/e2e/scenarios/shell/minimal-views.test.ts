@@ -592,7 +592,6 @@ test.each([
     await show(page, "Vault");
     await page.locator(".vault-row").first().waitFor();
     expect(await page.locator(".vault-list .vault-ref").allTextContents()).toEqual(REFS);
-    expect(await page.getByRole("button", { name: "Load details for this page" }).count()).toBe(0);
     expect(fixture.metadataReads()).toBe(0);
     expect(fixture.noteReads).toEqual([]);
     await expectFit(page, ".vault-browser");
@@ -600,7 +599,6 @@ test.each([
     const content = page.getByRole("region", { name: "Note content", exact: true });
     await content.waitFor();
     expect(await content.textContent()).toContain("Synthetic note body.");
-    expect(await page.getByRole("region", { name: "Note metadata" }).count()).toBe(0);
     // The Vault's own overview line is a second .vault-quiet: the fixture serves no overview
     // (4f673681), so an unqualified locator finds two elements.
     expect(

@@ -370,8 +370,11 @@ class CommandRunner:
         record = await storage_call(lambda: self.service.get(command_id))
         return self._recover(record)
 
-    async def list(self, *, after: str | None = None, limit: int = 50) -> CommandPage:
-        page = await storage_call(lambda: self.service.list(after=after, limit=limit))
+    async def list(
+        self, *, after: str | None = None, limit: int = 50, newest: bool = False
+    ) -> CommandPage:
+        read = self.service.recent if newest else self.service.list
+        page = await storage_call(lambda: read(after=after, limit=limit))
         return replace(
             page,
             commands=[

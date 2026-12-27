@@ -6,7 +6,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { t as tr } from "../../i18n/t";
 import { emptyView, type Turn } from "../../state/view";
 import { DictationContext } from "../../voice/dictationContext";
 import type {
@@ -20,11 +19,7 @@ import type { HandsFreeBridge, HandsFreeComposerEvent } from "../../voice/handsF
 import { createReadAloud } from "../../voice/readAloud";
 import { withSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import { useHandsFree } from "../../voice/useHandsFree";
-import {
-  ReadAloudContext,
-  type ReadAloudSettings,
-  useReadAloudReply,
-} from "../Conversation/ReadAloud";
+import type { ReadAloudSettings } from "../../voice/useReadAloudSettings";
 import { Composer } from "./Composer";
 
 beforeEach(() => {
@@ -61,6 +56,7 @@ const settled = () =>
 function dictation() {
   const log: string[] = [];
   const sockets: VoiceSocketHandlers[] = [];
+  const captures: CaptureOptions[] = [];
   const api = {
     status: vi.fn(async () => READY),
     clearFallback: vi.fn(async () => READY),
@@ -74,10 +70,10 @@ function dictation() {
         close: vi.fn(),
       };
     }),
-    startCapture: vi.fn(async (options: CaptureOptions) => ({
-      deviceId: options.deviceId,
-      stop: vi.fn(async () => {}),
-    })),
+    startCapture: vi.fn(async (options: CaptureOptions) => {
+      captures.push(options);
+      return { deviceId: options.deviceId, stop: vi.fn(async () => {}) };
+    }),
     microphones: vi.fn(async () => []),
     workletUrl: "/worklet.js",
   } satisfies DictationApi;
@@ -108,6 +104,11 @@ function dictation() {
     final: (text: string, segment = 0) =>
       message({ type: "final", capture_id: id(), segment, text }),
     done: () => message({ type: "done", capture_id: id() }),
+    /** The microphone is unplugged, or the server stops the capture. */
+    cut: (how: "mic_lost" | "capture_cap" | "overloaded") =>
+      how === "mic_lost"
+        ? captures.at(-1)?.onEnded()
+        : message({ type: "stopping", capture_id: id(), reason: how }),
     failed: () => message({ type: "error", code: "worker_crashed", capture_id: id() }),
   };
 }
@@ -249,11 +250,7 @@ const REPLY: Turn = {
 };
 const ZIRA = { name: "Zira", voiceURI: "Zira", lang: "en-US", localService: true, default: false };
 
-function Reply(): ReactElement {
-  return <div>{useReadAloudReply(REPLY).controls}</div>;
-}
-
-/** App's wiring cut down to the loop: `useHandsFree` above a toggle, a reply with its own Read, and
+/** App's wiring cut down to the loop: `useHandsFree` above a toggle, and
  * the Composer only while the chat is shown (App renders no composer on any other view). */
 async function mountWindow() {
   const voice = dictation();
@@ -295,21 +292,13 @@ async function mountWindow() {
     });
     return (
       <DictationContext.Provider value={voice.api}>
-        <ReadAloudContext.Provider value={readAloud}>
-          <output data-testid="phase">{handsFree.state.phase}</output>
-          <button type="button" onClick={handsFree.toggle}>
-            Hands-free
-          </button>
-          <Reply />
-          {chatShown ? (
-            <Composer
-              running={false}
-              onSend={onSend}
-              onStop={vi.fn()}
-              handsFree={handsFree.bridge}
-            />
-          ) : null}
-        </ReadAloudContext.Provider>
+        <output data-testid="phase">{handsFree.state.phase}</output>
+        <button type="button" onClick={handsFree.toggle}>
+          Hands-free
+        </button>
+        {chatShown ? (
+          <Composer running={false} onSend={onSend} onStop={vi.fn()} handsFree={handsFree.bridge} />
+        ) : null}
       </DictationContext.Provider>
     );
   }
@@ -325,7 +314,14 @@ async function mountWindow() {
     onSend,
     phase: () => screen.getByTestId("phase").textContent,
     enter: () => click("Hands-free"),
-    read: () => click(tr("readaloud.read.label")),
+    /** Another playback on the shared controller, as a Settings preview starts one. */
+    playElsewhere: async () => {
+      const { controller } = readAloud;
+      act(() => {
+        controller.play(controller.begin("preview"), "preview", [REPLY_TEXT], ZIRA as never, 1);
+      });
+      await settled();
+    },
     show: async (chatShown: boolean) => {
       rerender(<Window chatShown={chatShown} />);
       await settled();
@@ -333,13 +329,13 @@ async function mountWindow() {
   };
 }
 
-test("a reply's own Read while hands-free listens ends the mode quietly: the capture is cancelled, nothing it heard is sent, and the Read plays", async () => {
+test("another playback while hands-free listens ends the mode quietly: the capture is cancelled, nothing it heard is sent, and the playback goes on", async () => {
   const t = await mountWindow();
   await t.enter();
   expect(t.phase()).toBe("listening");
   await t.capturing();
   const capture = t.id();
-  await t.read();
+  await t.playElsewhere();
   expect(t.phase()).toBe("off");
   expect(t.log).toContain(`cancel ${capture}`);
   expect(t.spoken).toEqual([REPLY_TEXT]);
@@ -403,4 +399,30 @@ test("a failed continuation keeps the prefix in the draft without sending it", a
   expect(t.onSend).not.toHaveBeenCalled();
   expect(t.box.value).toBe("prefix");
   expect(t.events()).toEqual(["captureDone", "sendRefused"]);
+});
+
+test.each(["mic_lost", "capture_cap", "overloaded"] as const)(
+  "a sentence cut off by %s stays in the draft and is not sent",
+  async (how) => {
+    const t = await mount(true);
+    await t.capturing();
+    act(() => t.cut(how));
+    act(() => t.final("delete the old drafts, but not"));
+    act(() => t.done());
+    await settled();
+    expect(t.onSend).not.toHaveBeenCalled();
+    expect(t.box.value).toBe("delete the old drafts, but not");
+    expect(t.events()).toEqual(["captureDone", "sendRefused"]);
+  },
+);
+
+test("a microphone lost after the pause cut nothing: the words are sent", async () => {
+  const t = await mount(true);
+  await t.capturing();
+  act(() => t.heard());
+  act(() => t.cut("mic_lost"));
+  act(() => t.final("buy milk"));
+  act(() => t.done());
+  await settled();
+  expect(t.onSend).toHaveBeenCalledExactlyOnceWith("buy milk");
 });

@@ -15,7 +15,6 @@ function view(phase: DictationPhase, extra: Partial<DictationView> = {}): Dictat
     elapsedMs: 0,
     notice: null,
     fallback: null,
-    toggled: false,
     ...extra,
   };
 }
@@ -98,6 +97,16 @@ test("pointerdown presses without taking the box's focus, pointerup releases", (
   expect(c.press).toHaveBeenCalledTimes(1);
   fireEvent.pointerUp(mic());
   expect(c.release).toHaveBeenCalledTimes(1);
+});
+
+test("a right or middle click starts nothing", () => {
+  const c = controls();
+  render(<MicButton view={view("idle")} controls={c} />);
+  for (const button of [1, 2]) {
+    fireEvent.pointerDown(mic(), { button });
+    fireEvent.pointerUp(mic(), { button });
+  }
+  expect(c.press).not.toHaveBeenCalled();
 });
 
 test("pointerdown captures the pointer so a release off the button still arrives", () => {
@@ -185,6 +194,16 @@ test("the fallback line names the code and Try GPU again calls retryGpu", () => 
   expect(screen.getByText(/backend_missing/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try GPU again" }));
   expect(c.retryGpu).toHaveBeenCalledTimes(1);
+});
+
+test("a recording whose model lacks the saved language says that Auto is used", () => {
+  render(
+    <DictationStrip
+      view={view("recording", { languageUnavailable: true })}
+      controls={controls()}
+    />,
+  );
+  expect(screen.getByText(/saved language is not available/)).toBeTruthy();
 });
 
 test("an idle strip with a notice shows it, and Dismiss calls dismiss", () => {

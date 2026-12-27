@@ -129,8 +129,9 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
 
   const identity = shown ? identityOf(shown) : (gone?.key ?? "");
   const hold = useOpenHold(identity);
-  const seenKeys = [...ideas.map((item) => item.item_key), shown?.item?.item_key].join(" ");
-  useSeen(root, seenKeys, launcher);
+  const episodes = new Map(ideas.map((item) => [item.item_key, item.episode_id]));
+  if (shown?.item) episodes.set(shown.item.item_key, shown.item.episode_id);
+  useSeen(root, episodes, `${[...episodes].flat().join(" ")} ${shown?.item?.item_key}`, launcher);
 
   const message = shown?.row?.asks ? props.messageOf(shown.row.asks.sessionId) : "";
 
@@ -259,6 +260,7 @@ export function DecisionQueue(props: DecisionQueueProps): ReactElement {
               <ItemCard
                 key={shown.item.item_key}
                 item={shown.item}
+                pending={store.pending}
                 onAction={(action) => store.act(action, shown.item)}
                 onFeedback={(value, reason) => store.feedback(shown.item, value, reason)}
               />
@@ -385,14 +387,17 @@ function List({
   );
 }
 
-/** Reports each suggestion as seen, once, when most of its entry or of its card is on screen.
- * `keys` changes with what there is to watch. */
+/** Reports each suggestion as seen, once per decision on it, when most of its entry or of its card
+ * is on screen. `episodes` holds each item key's decision; `keys` changes with what there is to
+ * watch. */
 function useSeen(
   root: React.RefObject<HTMLElement | null>,
+  episodes: ReadonlyMap<string, string>,
   keys: string,
   launcher: LauncherItemsStore,
 ): void {
-  const reported = useRef(new Set<string>());
+  /** The decision last reported for each item key. */
+  const reported = useRef(new Map<string, string>());
   // biome-ignore lint/correctness/useExhaustiveDependencies: changed keys are new elements to watch
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") return;
@@ -401,10 +406,12 @@ function useSeen(
         const fresh = new Set<string>();
         for (const { target, intersectionRatio } of changes) {
           const key = (target as HTMLElement).dataset.idea;
-          if (key && intersectionRatio >= 0.6 && !reported.current.has(key)) fresh.add(key);
+          const episode = key && episodes.get(key);
+          if (episode && intersectionRatio >= 0.6 && reported.current.get(key) !== episode)
+            fresh.add(key);
         }
         if (fresh.size === 0) return;
-        for (const key of fresh) reported.current.add(key);
+        for (const key of fresh) reported.current.set(key, episodes.get(key) ?? "");
         launcher.get()?.shown([...fresh]);
       },
       { threshold: 0.6 },

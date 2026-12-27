@@ -389,3 +389,10 @@ describe("BotRoutines", () => {
     expect(screen.getByLabelText("Name")).toHaveProperty("value", "My draft");
   });
 });
+
+it("claims neither routines, a loaded list nor a scheduler state when the first read failed", () => {
+  setup({ snapshot: { status: "error", items: [], scheduler: null, error: "unavailable" } });
+  expect(screen.getByRole("alert").textContent).toBe("Routines could not be loaded.");
+  expect(screen.queryByText("This Bot has no routines.")).toBeNull();
+  expect(screen.queryByText("Scheduler unavailable or stopped")).toBeNull();
+});

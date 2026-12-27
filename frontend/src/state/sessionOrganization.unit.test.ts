@@ -6,7 +6,6 @@ import {
   isArchiveOnly,
   type MissingRecord,
   missingRecords,
-  moveTab,
   moveTabTo,
   orderTabs,
   sessionLabel,
@@ -176,12 +175,6 @@ const D = "dddddddd-dddd-dddd-dddd-dddddddddddd";
 
 test("orderTabs puts pinned first and keeps each group's order", () => {
   expect(orderTabs([A, B, C, D], [C, A])).toEqual([A, C, B, D]);
-});
-
-test("moveTab swaps inside the tab's own group only", () => {
-  expect(moveTab([A, B, C, D], C, -1, [A, B])).toEqual([A, B, C, D]);
-  expect(moveTab([A, B, C, D], B, -1, [A, B])).toEqual([B, A, C, D]);
-  expect(moveTab([A, B, C, D], C, 1, [A, B])).toEqual([A, B, D, C]);
 });
 
 test("moveTabTo moves before a tab or to the group's end, never across groups", () => {

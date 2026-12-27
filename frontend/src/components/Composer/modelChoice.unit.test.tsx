@@ -258,6 +258,49 @@ test("a rejected receipt fails a pending model pick", async () => {
   expect(screen.getByTestId("text").textContent).toBe("Couldn't switch to Sonnet 5");
 });
 
+test("a refused model pick still says so when an effort was picked meanwhile", async () => {
+  const receipt = deferred<ControlOutcome>();
+  const { result } = renderHook(() =>
+    useModelChoice({
+      sessionId: "s1",
+      model: "fable",
+      effort: "high",
+      error: null,
+      setModel: () => receipt.promise,
+      setEffort: vi.fn(async () => "applied" as ControlOutcome),
+      labelOf,
+      schedule: fakeSchedule().schedule,
+    }),
+  );
+  act(() => result.current.pickModel("sonnet"));
+  await act(async () => result.current.pickEffort("low"));
+  await act(async () => receipt.resolve("rejected"));
+  expect(result.current.note).toEqual({ kind: "failed", text: "Couldn't switch to Sonnet 5" });
+});
+
+test("another chat's refused model pick says nothing here", async () => {
+  const receipt = deferred<ControlOutcome>();
+  const { result, rerender } = renderHook(
+    ({ sessionId }: { sessionId: string }) =>
+      useModelChoice({
+        sessionId,
+        model: "fable",
+        effort: "high",
+        error: null,
+        setModel: () => receipt.promise,
+        setEffort: vi.fn(async () => "applied" as ControlOutcome),
+        labelOf,
+        schedule: fakeSchedule().schedule,
+      }),
+    { initialProps: { sessionId: "s1" } },
+  );
+  act(() => result.current.pickModel("sonnet"));
+  rerender({ sessionId: "s2" });
+  await act(async () => result.current.pickEffort("low"));
+  await act(async () => receipt.resolve("rejected"));
+  expect(result.current.note).toEqual({ kind: "pending", text: "low from your next message" });
+});
+
 test("a fresh error after the pick fails it even though the receipt itself was not rejected", async () => {
   const pending = deferred<ControlOutcome>();
   const setModel = vi.fn(() => pending.promise);
@@ -375,8 +418,37 @@ test("an effort pick the receipt applies notes pending-saved; info.effort catchi
   expect(screen.getByTestId("kind").textContent).toBe("");
 });
 
-test("an effort pick the receipt does not apply fails at once", async () => {
-  const setEffort = vi.fn(async () => "rejected" as ControlOutcome);
+test("a saved effort's note names the agents it waits for, and the next message once they end", async () => {
+  const setEffort = vi.fn(async () => "applied" as ControlOutcome);
+  const { result, rerender } = renderHook(
+    ({ agentsWorking }: { agentsWorking: boolean }) =>
+      useModelChoice({
+        sessionId: "s1",
+        model: "sonnet",
+        effort: "high",
+        error: null,
+        setModel: vi.fn(),
+        setEffort,
+        labelOf,
+        agentsWorking,
+        schedule: fakeSchedule().schedule,
+      }),
+    { initialProps: { agentsWorking: true } },
+  );
+  await act(async () => result.current.pickEffort("max"));
+  expect(result.current.note).toEqual({
+    kind: "pending",
+    text: "max from your first message after its agents finish",
+  });
+  rerender({ agentsWorking: false });
+  expect(result.current.note).toEqual({ kind: "pending", text: "max from your next message" });
+});
+
+test.each([
+  ["rejected", "Couldn't switch to max effort"],
+  ["unknown", "No answer came. max effort may be set."],
+] as const)("an effort pick whose receipt is %s says so at once", async (outcome, text) => {
+  const setEffort = vi.fn(async (): Promise<ControlOutcome> => outcome);
   render(
     <Harness
       sessionId="s1"
@@ -394,7 +466,7 @@ test("an effort pick the receipt does not apply fails at once", async () => {
     await Promise.resolve();
   });
   expect(screen.getByTestId("kind").textContent).toBe("failed");
-  expect(screen.getByTestId("text").textContent).toBe("Couldn't switch to max effort");
+  expect(screen.getByTestId("text").textContent).toBe(text);
 });
 
 test("a same-value pick does nothing, for either control", () => {
@@ -709,4 +781,69 @@ test("the disabled chip carries a title naming when it will be available", () =>
     />,
   );
   expect(chip.title).toBe("Fable 5.1 · xhigh\nfable");
+});
+
+/** A chat that runs at low, with the server's own word on the effort that waits. */
+function waitingEffort(nextEffort: string, save: () => Promise<ControlOutcome>) {
+  const setEffort = vi.fn((_id: string, _value: string) => save());
+  const hook = renderHook(
+    (props: { sessionId: string; effort: string; nextEffort: string }) =>
+      useModelChoice({
+        ...props,
+        model: "sonnet",
+        error: null,
+        setModel: vi.fn(),
+        setEffort,
+        labelOf,
+        schedule: fakeSchedule().schedule,
+      }),
+    { initialProps: { sessionId: "one", effort: "low", nextEffort } },
+  );
+  return { setEffort, ...hook };
+}
+
+test("a saved effort is still shown and can be taken back after looking at another chat", async () => {
+  const { result, rerender, setEffort } = waitingEffort("", async () => "applied");
+  await act(async () => result.current.pickEffort("max"));
+  rerender({ sessionId: "one", effort: "low", nextEffort: "max" });
+  rerender({ sessionId: "two", effort: "low", nextEffort: "" });
+  expect(result.current.note).toBeNull();
+  rerender({ sessionId: "one", effort: "low", nextEffort: "max" });
+  expect(result.current.note).toEqual({ kind: "pending", text: "max from your next message" });
+  await act(async () => result.current.pickEffort("max")); // already the saved one
+  await act(async () => result.current.pickEffort("low"));
+  expect(setEffort.mock.calls).toEqual([
+    ["one", "max"],
+    ["one", "low"],
+  ]);
+  rerender({ sessionId: "one", effort: "low", nextEffort: "" });
+  expect(result.current.note).toBeNull();
+});
+
+test("a saved effort that another window took back is no longer shown and can be picked again", async () => {
+  const { result, rerender, setEffort } = waitingEffort("", async () => "applied");
+  await act(async () => result.current.pickEffort("max"));
+  rerender({ sessionId: "one", effort: "low", nextEffort: "max" });
+  rerender({ sessionId: "one", effort: "low", nextEffort: "" });
+  expect(result.current.note).toBeNull();
+  await act(async () => result.current.pickEffort("max"));
+  expect(setEffort).toHaveBeenCalledTimes(2);
+});
+
+test("while a new effort is being saved, the one saved before it can be picked again", async () => {
+  const { result, setEffort } = waitingEffort("high", () => new Promise(() => {}));
+  act(() => result.current.pickEffort("max"));
+  act(() => result.current.pickEffort("high"));
+  expect(setEffort.mock.calls).toEqual([
+    ["one", "max"],
+    ["one", "high"],
+  ]);
+});
+
+test("a saved effort is noted as running once a process starts with it", async () => {
+  const { result, rerender } = waitingEffort("", async () => "applied");
+  await act(async () => result.current.pickEffort("max"));
+  rerender({ sessionId: "one", effort: "low", nextEffort: "max" });
+  rerender({ sessionId: "one", effort: "max", nextEffort: "" });
+  expect(result.current.note).toEqual({ kind: "applied", text: "Now at max effort" });
 });

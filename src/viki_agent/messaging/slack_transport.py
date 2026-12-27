@@ -10,12 +10,12 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from viki_agent.api_json import unique_object
-from viki_agent.messaging.mattermost_http import _constant, _float
 from viki_agent.messaging.mattermost_transport import (
     _QUIET_LOGGER,
+    FRAME_LIMIT,
     _failure_callback,
     _NoRedirectConnect,
+    json_frame,
 )
 from viki_agent.messaging.messaging_channel import RemoteBinding, RemotePost
 from viki_agent.messaging.messaging_config import valid_slack_id
@@ -23,8 +23,6 @@ from viki_agent.messaging.slack_http import SlackHttp, _socket_url, normalize_po
 
 OPEN_DEADLINE_S = AUTH_DEADLINE_S = ACK_DEADLINE_S = 5.0
 CLOSE_DEADLINE_S = 1.0
-_FRAME_LIMIT = 128 * 1024
-_DEPTH_LIMIT = 32
 _DEDUP_LIMIT = 4096
 
 
@@ -35,39 +33,6 @@ class SlackTransportError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__(self.code)
-
-
-def _object(raw: object) -> dict[str, Any]:
-    if (
-        not isinstance(raw, str)
-        or len(raw) > _FRAME_LIMIT
-        or len(raw.encode("utf-8")) > _FRAME_LIMIT
-    ):
-        raise ValueError("invalid_frame")
-    # Reject depth before json.loads allocates nested containers; quoted braces are data.
-    depth, quoted, escaped = 0, False, False
-    for char in raw:
-        if quoted:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quoted = False
-        elif char == '"':
-            quoted = True
-        elif char in "[{":
-            depth += 1
-            if depth > _DEPTH_LIMIT:
-                raise ValueError("invalid_frame")
-        elif char in "]}":
-            depth -= 1
-    value = json.loads(
-        raw, object_pairs_hook=unique_object, parse_constant=_constant, parse_float=_float
-    )
-    if not isinstance(value, dict):
-        raise ValueError("invalid_frame")
-    return value
 
 
 def _envelope_id(frame: dict[str, Any]) -> str:
@@ -88,7 +53,7 @@ def _remember(seen: dict[str, None], key: str) -> bool:
     """Record a key in a rolling window; the oldest key leaves when the window is full."""
     if key in seen:
         return False
-    while len(seen) >= max(_DEDUP_LIMIT, 1):
+    while len(seen) >= _DEDUP_LIMIT:
         del seen[next(iter(seen))]
     seen[key] = None
     return True
@@ -152,7 +117,7 @@ async def _envelope(
 
 async def _authenticate(socket: Any, binding: RemoteBinding, seen: dict[str, None]) -> None:
     while True:
-        frame = _object(await socket.recv())
+        frame = json_frame(await socket.recv())
         if frame.get("type") == "hello":
             info = frame.get("connection_info")
             if not isinstance(info, dict) or info.get("app_id") != binding.scope[1]:
@@ -169,7 +134,7 @@ async def _discard_buffered(socket: Any, binding: RemoteBinding, seen: dict[str,
                 raw = await socket.recv()
         except TimeoutError:
             return
-        await _envelope(socket, _object(raw), binding, seen, None)
+        await _envelope(socket, json_frame(raw), binding, seen, None)
 
 
 async def posted(
@@ -209,7 +174,7 @@ async def posted(
             proxy=None,
             compression=None,
             user_agent_header=None,
-            max_size=_FRAME_LIMIT,
+            max_size=FRAME_LIMIT,
             max_queue=4,
             open_timeout=OPEN_DEADLINE_S,
             close_timeout=CLOSE_DEADLINE_S,
@@ -232,7 +197,7 @@ async def posted(
                     if http.binding != binding:
                         raise ValueError("binding_revoked")
                     candidate = await _envelope(
-                        socket, _object(await socket.recv()), binding, seen, cutoff
+                        socket, json_frame(await socket.recv()), binding, seen, cutoff
                     )
                     if candidate is not None:
                         yield candidate

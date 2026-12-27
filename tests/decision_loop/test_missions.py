@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import sqlite3
+import threading
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Iterator, Mapping
@@ -62,6 +63,8 @@ from viki_agent.decision_loop.wire import MAX_STARTED
 from viki_agent.domain import SCRATCH_WORKSPACE_ID
 from viki_agent.drivers.claude.control import PERMISSION_MODES
 from viki_agent.events import (
+    BackgroundChanged,
+    BackgroundShell,
     Error,
     Event,
     PermissionRequested,
@@ -72,6 +75,7 @@ from viki_agent.events import (
     Status,
     ToolDone,
     TurnDone,
+    TurnStarted,
     TurnStatus,
     Usage,
 )
@@ -117,8 +121,10 @@ def plan_card(card: str = "plan-1", agent: str = "", plan: str = "") -> Permissi
     )
 
 
-def tool_card(card: str = "tool-1") -> PermissionRequested:
-    return PermissionRequested(tool_use_id=card, kind="tool", tool="Bash", summary="ls")
+def tool_card(card: str = "tool-1", agent: str = "") -> PermissionRequested:
+    return PermissionRequested(
+        tool_use_id=card, kind="tool", tool="Bash", summary="ls", agent=agent
+    )
 
 
 def item(
@@ -378,8 +384,7 @@ async def test_prepare_remembers_plan_before_create_and_sends_the_brief(rig: Rig
     )
     assert len({mission.mission_id, session_id}) == 2
     assert rig.service.running() == [mission]
-    assert rig.service.is_mission(session_id)
-    assert not rig.service.is_mission(CHAT) and not rig.service.is_mission("not-an-id")
+    assert rig.service.missions_among([session_id, CHAT, "not-an-id"]) == {session_id}
     assert rig.service.started_since(WALL) == [session_id]
     assert rig.service.started_since(WALL + timedelta(milliseconds=1)) == []
     assert len(rig.actor(mission).subscribers) == 1  # watched until it ends
@@ -950,6 +955,7 @@ async def test_taken_names_the_keys_a_mission_holds(rig: Rig) -> None:
     keys = [look(1).item_key, look(3).item_key, item(2).item_key]
     assert rig.service.taken(keys) == frozenset({look(1).item_key, item(2).item_key})
     assert rig.service.taken(iter(keys[1:2])) == frozenset() == rig.service.taken([])
+    assert rig.service.held_keys() == rig.service.taken(keys)
     for bad in (["not-a-key"], [look(1).item_key.upper()], "a" * 64, [None]):
         with pytest.raises(DecisionLoopError) as caught:
             rig.service.taken(bad)  # type: ignore[arg-type]
@@ -1532,11 +1538,28 @@ def test_owner_chat_refuses_profile_rooted_run_bot_and_viki_chats(rig: Rig) -> N
             "state_revision,created_at,updated_at) VALUES (?,?,?,?,?,1,?,?)",
             (uid(41), uid(22), SCOPE, bot, "e" * 64, at, at),
         )
+        for n, (kind, thread, review) in enumerate(
+            [("task", None, None), ("check", None, "a" * 64), ("thread", uid(59), None)]
+        ):
+            connection.execute(
+                "INSERT INTO card_runs VALUES (?,?,?,?,?,?,?,?,?,'ended',?,?)",
+                (
+                    uid(51 + n), SCOPE, uid(41), uid(61 + n), thread, str(n) * 64,
+                    "kanban/card.md", kind, review, at, at,
+                ),
+            )  # fmt: skip
+        connection.execute(
+            "INSERT INTO worker_chats (session_id,parent_session,worktree_id,vault_id,created_at) "
+            "VALUES (?,?,?,?,?)",
+            (uid(71), CHAT, uid(72), SCOPE, at),
+        )
     insert_row(rig.store, 5, "done", at)  # a mission's chat: uid(1005)
 
     assert rig.service.owner_chat(CHAT)
     for chat in (profile, rooted, run, bot, uid(1005), CHAT.upper(), "not-an-id", "", None):
         assert not rig.service.owner_chat(chat)  # type: ignore[arg-type]
+    # A card's thread is the user's own chat with the Bot.
+    assert rig.store.automatic_sessions() == {run, uid(1005), uid(61), uid(62), uid(71)}
 
 
 def insert_look(
@@ -1661,6 +1684,24 @@ async def test_a_chat_that_cannot_be_made_fails_the_mission(
     assert (row["state"], row["reason"]) == ("failed", "not_sent")
     assert [mission.reason for mission in await rig.service.poll(WALL)] == ["not_sent"]
     assert messages(caplog) == ["decision mission chat not created: RuntimeError"]
+
+
+async def test_a_chat_whose_row_cannot_be_stored_is_closed(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No list names it, so it must not stay open."""
+
+    def busy(*args: object) -> None:
+        raise DecisionLoopError("unavailable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rig.service, "_insert", busy)
+        with pytest.raises(DecisionLoopError):
+            await rig.start()
+    assert [call[0] for call in rig.host.calls] == ["remember", "create", "close"]
+    assert rig.host.actors == {} and rows(rig.store) == []
+    await rig.start()
+    assert len(rig.host.actors) == 1
 
 
 @pytest.mark.parametrize("by_owner", [False, True])
@@ -2150,6 +2191,99 @@ async def test_a_stopped_second_look_is_no_longer_a_finding_even_if_its_end_is_u
     assert rig.actor(mission).interrupts == 1 and rig.service.findings() == []
 
 
+# ---- a turn that leaves background agents at work ----------------------------------------------
+
+
+async def left_working(rig: Rig, *events: Event) -> tuple[MissionRecord, FakeActor]:
+    """VIKI's own second look, still running: its turn is done, an agent it started works on."""
+    mission = await second(rig)
+    actor = rig.actor(mission)
+    for event in (TurnStarted(turn_id=TURN), BackgroundChanged(agents=1), *events, done()):
+        actor.emit(event)
+    assert await rig.service.poll(rig.clock.wall()) == []
+    assert stored_ending(rig) == ("running", "")
+    assert ("close", mission.session_id) not in rig.host.calls
+    return mission, actor
+
+
+async def test_the_turn_an_agents_end_wakes_ends_the_mission(rig: Rig) -> None:
+    mission, actor = await left_working(rig)
+    for event in (TurnStarted(turn_id=TURN), BackgroundChanged(agents=0), flaw_plan()):
+        actor.emit(event)
+    assert await rig.service.poll(rig.clock.wall()) == []
+    assert [finding.mission_id for finding in rig.service.findings()] == [mission.mission_id]
+    for event in (RequestAnswered(tool_use_id="plan-1"), Status(mode="auto"), done()):
+        actor.emit(event)
+    await rig.service.poll(rig.clock.wall())
+    assert stored_ending(rig) == ("done", "accepted:flaw")
+
+
+async def test_an_agents_end_that_wakes_no_turn_ends_the_mission(rig: Rig) -> None:
+    mission, actor = await left_working(rig)
+    actor.emit(BackgroundChanged(agents=0))
+    (report,) = await rig.service.poll(rig.clock.wall())
+    assert (report.state, report.reason, report.title) == ("done", "nothing", CHAT_TITLE)
+    assert ("close", mission.session_id) in rig.host.calls
+
+
+async def test_a_crash_with_an_agent_at_work_is_a_failure(rig: Rig) -> None:
+    _mission, actor = await left_working(rig)
+    actor.emit(BackgroundChanged(agents=0))  # the process ended, and its agents with it
+    actor.emit(Error(code="crashed", message="", recoverable=True))
+    (report,) = await rig.service.poll(rig.clock.wall())
+    assert (report.state, report.reason) == ("failed", "crashed")
+
+
+async def test_a_chat_closed_with_an_agent_at_work_found_nothing_out(rig: Rig) -> None:
+    _mission, actor = await left_working(rig)
+    actor.live = False
+    actor.emit(BackgroundChanged(agents=0))
+    assert await rig.service.poll(rig.clock.wall()) == []
+    assert stored_ending(rig) == ("running", "")
+    actor.emit(SessionClosed(reason="requested"))
+    assert await rig.service.poll(rig.clock.wall()) == []
+    assert stored_ending(rig) == ("unknown", "closed")
+
+
+async def test_an_agents_card_holds_the_deadline_past_the_turn(rig: Rig) -> None:
+    mission, actor = await left_working(rig, tool_card(agent="Explore"))
+    rig.clock.advance(MISSION_MINUTES * 60)
+    assert await rig.service.poll(rig.clock.wall()) == []
+    assert stored_ending(rig) == ("running", "")
+    actor.emit(RequestCancelled(tool_use_id="tool-1"))
+    await rig.service.poll(rig.clock.wall())
+    assert stored_ending(rig) == ("stopped", "deadline")
+    assert ("close", mission.session_id) in rig.host.calls
+
+
+@pytest.mark.parametrize("woken", [False, True])
+async def test_stop_ends_the_agents_a_mission_left_at_work(rig: Rig, woken: bool) -> None:
+    mission, actor = await left_working(rig)
+    if woken:  # one agent's end woke a turn while another works on
+        actor.emit(TurnStarted(turn_id=TURN))
+    stopped = await rig.service.stop(mission.mission_id)
+    assert (stopped.state, stopped.reason) == ("stopped", "owner")
+    assert actor.interrupts == int(woken)
+    await rig.service.poll(rig.clock.wall())
+    assert rig.host.calls[-1] == ("close", mission.session_id)
+
+
+@pytest.mark.parametrize("running", [False, True])
+async def test_stop_closes_a_mission_whose_background_command_runs(rig: Rig, running: bool) -> None:
+    """A command's end wakes the stopped chat as an agent's does."""
+    mission = await second(rig)
+    actor = rig.actor(mission)
+    shell = BackgroundShell(block_id="b", description="npm run dev", started_at="t")
+    actor.emit(TurnStarted(turn_id=TURN))
+    if running:
+        actor.emit(BackgroundChanged(agents=0, shells=(shell,)))
+    stopped = await rig.service.stop(mission.mission_id)
+    assert (stopped.state, stopped.reason) == ("stopped", "owner")
+    assert actor.interrupts == 1
+    await rig.service.poll(rig.clock.wall())
+    assert (("close", mission.session_id) in rig.host.calls) is running
+
+
 async def planned(rig: Rig, n: int = 1, *, candidate: str = "stalled_project") -> MissionRecord:
     """VIKI's own project plan `n`, running."""
     record = stored(rig.store, SCOPE, project_plan(n, candidate=candidate))
@@ -2268,9 +2402,10 @@ async def test_a_project_plan_reports_only_its_failures(store: SessionStore) -> 
     plain = await rig.start(7, work="run")
     after = Rig(store, clock=FakeClock(WALL + timedelta(hours=1)))
     assert await after.service.reconcile() == 2
-    assert [(m.mission_id, m.state, m.reason) for m in await after.service.poll(WALL)] == [
-        (plain.mission_id, "unknown", "app_closed")
-    ]
+    # The two failures of listed items that no cycle reported are answered again before it.
+    reported = [(m.mission_id, m.state, m.reason) for m in await after.service.poll(WALL)]
+    assert reported[-1] == (plain.mission_id, "unknown", "app_closed")
+    assert sorted(reason for _, _, reason in reported[:-1]) == ["not_logged_in", "not_sent"]
     assert {row["mission_id"]: row["reason"] for row in rows(store) if row["state"] == "unknown"}[
         kept.mission_id
     ] == "app_closed"
@@ -2422,6 +2557,30 @@ async def test_stop_interrupts_marks_owner_and_keeps_the_chat(rig: Rig) -> None:
     assert caught.value.code == "unknown_item"
 
 
+async def test_a_stop_all_during_a_starts_settings_read_starts_no_chat(rig: Rig) -> None:
+    """The start has no row yet for Stop all to find, so it compares the count under the lock."""
+    entered, gate = threading.Event(), threading.Event()
+    read = rig.service._read_settings
+
+    def slow() -> DecisionSettings:
+        entered.set()
+        gate.wait(HANG_GUARD_S)
+        return read()
+
+    rig.service._read_settings = slow
+    start = asyncio.ensure_future(rig.start())
+    assert await asyncio.to_thread(entered.wait, HANG_GUARD_S)
+    # Stop all counts itself, then waits for the lock the start holds.
+    stop = asyncio.ensure_future(rig.service.stop_all())
+    await asyncio.sleep(0)
+    assert rig.service._stop_alls == 1
+    gate.set()
+    with pytest.raises(MissionError, match="busy"):
+        await start
+    assert await stop == []
+    assert rows(rig.store) == [] and rig.host.calls == []
+
+
 async def test_stop_all_stops_every_open_mission(rig: Rig) -> None:
     first = await rig.start(1)
     rig.clock.advance(1)
@@ -2533,6 +2692,26 @@ async def test_reconcile_makes_open_missions_unknown_at_startup(store: SessionSt
     assert after.host.calls == []
     assert [row["state"] for row in rows(store)] == ["unknown", "done", "unknown"]
     assert finished.state == "done"
+
+
+async def test_a_failed_read_of_earlier_reports_leaves_no_mission_open(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One left open would hold every start VIKI makes on its own until the next launch."""
+    running = await Rig(store).start(1)
+    after = Rig(store, clock=FakeClock(WALL + timedelta(hours=1)))
+
+    def refuse(now: datetime) -> list[MissionRecord]:
+        raise DecisionLoopError("unavailable")
+
+    monkeypatch.setattr(after.service, "_unclosed", refuse)
+    with pytest.raises(DecisionLoopError):
+        await after.service.reconcile()
+    assert after.service.running() == []
+    ended = await after.service.poll(after.clock.wall())
+    assert [(mission.mission_id, mission.reason) for mission in ended] == [
+        (running.mission_id, "app_closed")
+    ]
 
 
 def test_started_since_lists_the_newest_chats_first(rig: Rig) -> None:

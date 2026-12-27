@@ -8,7 +8,11 @@ import { commandFor } from "../../commands";
 import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { UseAcknowledgement } from "../Onboarding/UseAcknowledgement";
-import { unionAcknowledgements, VaultSwitchBlocked } from "../Onboarding/useVaultAction";
+import {
+  isStringArray,
+  unionAcknowledgements,
+  VaultSwitchBlocked,
+} from "../Onboarding/useVaultAction";
 import { describedBy, ReasonHint, reasonTitle } from "./ReasonHint";
 
 export interface OtherVaultsProps {
@@ -35,10 +39,6 @@ interface AckNeeded {
   workspaceId: string | null;
   required: string[];
   acknowledged: string[];
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
@@ -95,9 +95,14 @@ export function OtherVaults({ api, store, snapshot }: OtherVaultsProps) {
     setSelectError(null);
     try {
       await api.cancelBootstrap(crypto.randomUUID(), workspaceId);
-      await store.afterMutation(["capabilities", "workspaces"]);
     } catch (error) {
-      setSelectError(error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable"));
+      const failure = error instanceof ShellApiError ? error : new ShellApiError(0, "unavailable");
+      // Already cancelled, by a press whose answer was lost or in another window.
+      if (failure.code !== "unknown_workspace") setSelectError(failure);
+    }
+    try {
+      // With no answer too: the cancellation may be made.
+      await store.afterMutation(["capabilities", "workspaces"]);
     } finally {
       setCancelling(null);
     }

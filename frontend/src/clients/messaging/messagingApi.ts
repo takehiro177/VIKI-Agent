@@ -30,7 +30,7 @@ export const MESSAGING_FIELDS: Record<MessagingProvider, readonly MessagingField
   discord: ["bot_token", "owner_id", "client_url"],
 };
 export const MESSAGING_SECRET_FIELDS: readonly MessagingField[] = ["bot_token", "app_token"];
-export type MessagingConfigSource = "none" | "saved" | "unreadable";
+export type MessagingConfigSource = "none" | "saved" | "unreadable" | "busy";
 export interface MessagingProviderConfig {
   source: MessagingConfigSource;
   values: Partial<Record<MessagingField, string>>;
@@ -40,7 +40,6 @@ export interface MessagingApi {
   get(signal?: AbortSignal): Promise<MessagingStatus>;
   enable(provider: MessagingProvider, signal?: AbortSignal): Promise<MessagingStatus>;
   disable(provider: MessagingProvider, signal?: AbortSignal): Promise<MessagingStatus>;
-  disableMattermost(signal?: AbortSignal): Promise<MessagingStatus>;
   config(signal?: AbortSignal): Promise<MessagingConfig>;
   save(
     provider: MessagingProvider,
@@ -70,7 +69,7 @@ const STATES: readonly MessagingState[] = [
   "connected",
   "stopped",
 ];
-const CONFIG_SOURCES: readonly MessagingConfigSource[] = ["none", "saved", "unreadable"];
+const CONFIG_SOURCES: readonly MessagingConfigSource[] = ["none", "saved", "unreadable", "busy"];
 const NON_SECRET_FIELDS: Record<MessagingProvider, readonly MessagingField[]> = Object.fromEntries(
   MESSAGING_PROVIDERS.map((provider) => [
     provider,
@@ -258,7 +257,6 @@ export function createMessagingApi(token: string, fetchImpl: typeof fetch = fetc
     get: (signal) => request("/api/v2/messaging", "GET", parseStatus, signal),
     enable: (provider, signal) => change(provider, "enable", signal),
     disable: (provider, signal) => change(provider, "disable", signal),
-    disableMattermost: (signal) => change("mattermost", "disable", signal),
     config: (signal) => request("/api/v2/messaging/config", "GET", parseConfig, signal),
     save,
     remove,

@@ -414,13 +414,6 @@
   align-self: flex-start;
 }
 
-.profile-editor > button[type="submit"] {
-  border-color: var(--or);
-  background: var(--or);
-  color: var(--on-or);
-  font-weight: 500;
-}
-
 .profile-detail pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -380,3 +380,28 @@ test("a slow view update sends the latest pending appearance after it completes"
   expect(api.view.mock.calls[0]?.[1].appearance.scale).toBe(1);
   expect(api.view.mock.calls[1]?.[1].appearance.scale).toBe(1.3);
 });
+
+test("a failed status read offers to read again, not the disabled Open", async () => {
+  const magpie = magpieApi();
+  magpie.status.mockRejectedValueOnce(new Error("offline"));
+  const listing = { revision: 0, connections: [], default_model: null };
+  render(
+    <ModelConnectionsContext.Provider
+      value={{
+        magpie,
+        list: async () => listing,
+        save: async () => listing,
+        remove: async () => listing,
+        updateKey: async () => listing,
+        test: async () => [],
+        discover: async () => [],
+      }}
+    >
+      <MagpiePanel onConnect={vi.fn()} connectionDisabled={false} />
+    </ModelConnectionsContext.Provider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  const open = screen.getByRole("button", { name: "Open Magpie" });
+  await waitFor(() => expect(open.matches(":disabled")).toBe(false));
+  expect(screen.queryByRole("alert")).toBeNull();
+});

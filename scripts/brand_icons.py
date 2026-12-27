@@ -13,7 +13,7 @@ Every size uses VIKI's full globe mark; there is no simplified small-size
 variant. The welcome mark's 640px source image supports its 160 CSS px display size at 4x density.
 The favicon carries a frame for every size Windows asks for; window_icon also uses it for the
 taskbar. The script stamps the favicon
-link in `frontend/index.html` and the mark's welcome URL with hashes of
+link in `frontend/index.html` and the mark's URLs in `MARK_SOURCE_PATHS` with hashes of
 their bytes so changed artwork has different URLs from previously cached images.
 
 Every output is deterministic given the committed master, so running this script again with no
@@ -37,7 +37,10 @@ MASTER_PATH = REPO / "scripts" / "brand" / "viki-mark.png"
 FAVICON_PATH = REPO / "frontend" / "public" / "favicon.ico"
 INDEX_PATH = REPO / "frontend" / "index.html"
 MARK_PATH = REPO / "frontend" / "public" / "brand" / "mark.png"
-MARK_SOURCE_PATHS = (REPO / "frontend" / "src" / "components" / "Conversation" / "States.css",)
+MARK_SOURCE_PATHS = (
+    REPO / "frontend" / "src" / "components" / "Conversation" / "States.css",
+    REPO / "frontend" / "src" / "components" / "DecisionLoop" / "Launcher.tsx",
+)
 
 # The original black emblem on white, shared by both themes.
 PAPER = (255, 255, 255)

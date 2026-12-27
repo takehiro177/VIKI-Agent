@@ -267,6 +267,78 @@ def test_no_reply_after_sending_exits_4_with_its_own_message() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("argv", "listing"),
+    [
+        (["worktree", "new", "--project", "p", "--name", "n"], "worktree list"),
+        (["worktree", "done", "x"], "worktree list"),
+        (["worktree", "restore", "x"], "worktree list"),
+        (["worktree", "set", "x", "--pin"], "worktree list"),
+        (["worktree", "abort", "x"], "worktree health <id>"),
+        (["worktree", "update", "x"], "worktree health <id>"),
+        (["project", "fetch", "x"], "project health <id>"),
+        (["chat", "start", "--worktree", "x", "--message", "go"], "chat list"),
+        (["chat", "send", "x", "--message", "go"], "chat list"),
+        (["chat", "stop", "x"], "chat list"),
+    ],
+)
+def test_no_reply_names_the_list_that_shows_what_the_command_changed(
+    argv: list[str], listing: str
+) -> None:
+    def send(method: str, path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        raise agent_cli._NoReply("boom")
+
+    code, out, _err = _run([*argv, "--json"], _status_env(), send)
+    error = json.loads(out)["error"]
+    assert (code, error["code"]) == (4, "no_reply")
+    assert error["fix"] == f"Run `viki-agent {listing}` to check before running it again."
+
+
+@pytest.mark.parametrize(
+    ("method", "operation", "slow"),
+    [
+        ("POST", "worktrees", True),
+        ("POST", "worktrees/x/done", True),
+        ("POST", "worktrees/x/restore", True),
+        ("POST", "worktrees/x/update", True),
+        ("POST", "worktrees/x/abort", True),
+        ("GET", "projects/x/outside", True),
+        ("GET", "projects/x/pulls", True),
+        ("POST", "chats", True),
+        ("GET", "worktrees", False),
+        ("GET", "projects/x/health", False),
+        ("GET", "chats", False),
+        ("POST", "worktrees/x/set", False),
+        ("POST", "chats/x/send", False),
+    ],
+)
+def test_only_the_slow_operations_wait_longer_for_their_reply(
+    monkeypatch: pytest.MonkeyPatch, method: str, operation: str, slow: bool
+) -> None:
+    waits: list[float] = []
+
+    class Connection:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            self.sock = self
+
+        def connect(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def settimeout(self, seconds: float) -> None:
+            waits.append(seconds)
+
+        def request(self, *_args: Any, **_kwargs: Any) -> None:
+            raise TimeoutError
+
+    monkeypatch.setattr(agent_cli.http.client, "HTTPConnection", Connection)
+    with pytest.raises(agent_cli._NoReply):
+        agent_cli._default_sender(1, "k")(method, f"/api/agent/{SAMPLE_GRANT}/{operation}", None)
+    assert waits == [110 if slow else 60]
+
+
 def test_key_never_appears_in_output() -> None:
     key = "s3cr3tkeyvalue0123456789ABCDEF"
     env = {
@@ -551,10 +623,25 @@ def test_exit_constants_match_the_design() -> None:
 
 
 def test_the_top_help_ends_with_the_code_work_sentence() -> None:
-    from viki_agent.app.agent_api import CODE_WORK
+    ending = agent_cli.parser().epilog
+    assert ending is not None and ending.startswith("Code changes go in a worktree: run viki-agent")
+    assert ending in " ".join(agent_cli.parser().format_help().split())
 
-    assert agent_cli.parser().epilog == CODE_WORK
-    assert CODE_WORK in " ".join(agent_cli.parser().format_help().split())
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        (["worktree", "--help"], "done deletes both"),
+        (["worktree", "done", "--help"], "scratch folder is deleted, not archived"),
+    ],
+)
+def test_the_worktree_help_says_done_deletes_the_scratch_folder(
+    argv: list[str], said: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _out, _err = _run(argv, {})
+
+    assert code == 0
+    assert said in " ".join(capsys.readouterr().out.split())
 
 
 def test_help_exits_0() -> None:

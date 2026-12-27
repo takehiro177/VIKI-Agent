@@ -95,6 +95,22 @@ describe("createSpokenStream", () => {
     ]);
   });
 
+  test("a last stretch with only a list is spoken once, when the reply ends", () => {
+    const stream = createSpokenStream();
+    const reply = [
+      textBlock("Let me check the build first."),
+      toolsBlock(),
+      textBlock("- The build passed.\n- Two tests were skipped."),
+    ];
+    expect(stream.update(reply, false)).toEqual([
+      { text: "Let me check the build first.", group: 0 },
+    ]);
+    expect(stream.update(reply, true)).toEqual([
+      { text: "The build passed. Two tests were skipped.", group: 1 },
+    ]);
+    expect(stream.update(reply, true)).toEqual([]);
+  });
+
   test("drops Markdown, a link's address, a bare URL and emoji from the spoken text", () => {
     const stream = createSpokenStream();
     const reply =

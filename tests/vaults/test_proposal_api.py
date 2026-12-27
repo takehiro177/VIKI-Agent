@@ -254,7 +254,8 @@ def test_a_malformed_create_body_is_400(harness: Harness, raw: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [{}, {"action": "apply"}, {"action": 1}, {"action": "handoff", "x": 1}]
+    "body",
+    [{}, {"action": "apply"}, {"action": 1}, {"action": []}, {"action": "handoff", "x": 1}],
 )
 def test_a_malformed_action_body_is_400(harness: Harness, body: dict[str, Any]) -> None:
     proposal_id = harness.create().json()["proposal"]["id"]

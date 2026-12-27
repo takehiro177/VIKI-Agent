@@ -1,5 +1,5 @@
 .skills-summary {
-  max-height: min(48vh, 440px);
+  max-height: min(48vh / var(--font-scale, 1), 440px);
   overflow-y: auto;
 }
 
@@ -26,7 +26,7 @@
 }
 
 .skills-browser-body {
-  max-height: min(32vh, 240px);
+  max-height: min(32vh / var(--font-scale, 1), 240px);
   overflow-y: auto;
   padding: 8px 2px 4px;
   color: var(--t1);

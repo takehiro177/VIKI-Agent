@@ -30,14 +30,23 @@ export function SessionLimitToast({
 }: SessionLimitToastProps): ReactElement {
   // Escape belongs to the window, not the toast, so it dismisses even when focus never left
   // the composer; the IME guard matches SearchPalette's — a candidate-window Escape is the
-  // IME's, not ours. There is no other timer here: see the module doc on why nothing auto-hides.
+  // IME's, not ours. No timer hides it: it stays until the user closes a chat or dismisses it.
+  // Capture phase, so the key the toast takes never also stops a reply from the message box.
   useEffect(() => {
     function onWindowKeyDown(event: globalThis.KeyboardEvent): void {
       if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") onDismiss();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An open dialog or menu keeps its own Escape, and so does a dialog or a terminal that has
+      // the keyboard.
+      if (document.querySelector('[aria-modal="true"], [role="menu"], .menu-panel')) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[role="dialog"], .xterm-helper-textarea')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onDismiss();
     }
-    window.addEventListener("keydown", onWindowKeyDown);
-    return () => window.removeEventListener("keydown", onWindowKeyDown);
+    window.addEventListener("keydown", onWindowKeyDown, true);
+    return () => window.removeEventListener("keydown", onWindowKeyDown, true);
   }, [onDismiss]);
 
   return (
@@ -53,7 +62,9 @@ export function SessionLimitToast({
           <path d="M3 3l10 10M13 3 3 13" />
         </svg>
       </button>
-      <div className="toast-title jp">Up to {maxLiveSessions} sessions can run at once</div>
+      <div className="toast-title jp">
+        Up to {maxLiveSessions} {maxLiveSessions === 1 ? "session" : "sessions"} can run at once
+      </div>
       <div className="toast-sub jp">Close one to start a new session.</div>
       {onRaiseLimit ? (
         <div className="toast-raise">

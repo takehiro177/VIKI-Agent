@@ -362,11 +362,82 @@ describe("RoutineDetail", () => {
     const api = fakeApi({ detail: detail({ state: "tested" }), setState });
     setup(api);
     fireEvent.click(await screen.findByText(label("enable")));
-    expect((await screen.findByRole("alert")).textContent).toBe(t("routines.error.conflict"));
+    expect((await screen.findByRole("alert")).textContent).toBe(t("routines.error.changed"));
     fireEvent.click(screen.getByText(label("enable")));
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(t("routines.error.generic")),
     );
+  });
+
+  test.each(["conflict", "invalid_transition", "not_found"])(
+    "a %s refusal reads the routine again, and the next press sends what it is now",
+    async (code) => {
+      const setState = vi
+        .fn()
+        .mockRejectedValueOnce(new RoutinesApiError(409, code))
+        .mockResolvedValue({});
+      const get = vi
+        .fn()
+        .mockResolvedValueOnce(detail({ state: "tested", state_revision: 4 }))
+        .mockResolvedValue(detail({ state: "tested", state_revision: 5 }));
+      const handlers = setup(fakeApi({ get, setState }));
+      fireEvent.click(await screen.findByText(label("enable")));
+      expect((await screen.findByRole("alert")).textContent).not.toContain("Reload");
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      expect(handlers.onChanged).toHaveBeenCalledTimes(1);
+      expect(setState).toHaveBeenCalledTimes(1);
+      await act(async () => {});
+      fireEvent.click(screen.getByText(label("enable")));
+      await waitFor(() => expect(setState).toHaveBeenCalledTimes(2));
+      expect(setState.mock.calls.map((call) => call[3])).toEqual([4, 5]);
+    },
+  );
+
+  test("Run now after a lost answer starts a new run once the earlier one is over", async () => {
+    const run = vi
+      .fn()
+      .mockRejectedValueOnce(new RoutinesApiError(408, "intake_timeout"))
+      .mockResolvedValueOnce({ attempt_id: "a1", ended: true })
+      .mockResolvedValue({ attempt_id: "a2" });
+    setup(fakeApi({ detail: detail({ state: "enabled" }), run }));
+    fireEvent.click(await screen.findByText(label("run_now")));
+    await screen.findByRole("alert");
+    expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText(label("run_now")));
+    await screen.findByText(t("routines.action.accepted"));
+    const ids = run.mock.calls.map((call) => call[1]);
+    expect(ids).toHaveLength(3);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  test("Run now after a lost answer starts nothing while the earlier run goes on", async () => {
+    const run = vi
+      .fn()
+      .mockRejectedValueOnce(new RoutinesApiError(0, "unavailable"))
+      .mockResolvedValue({ attempt_id: "a1" });
+    setup(fakeApi({ detail: detail({ state: "enabled" }), run }));
+    fireEvent.click(await screen.findByText(label("run_now")));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByText(label("run_now")));
+    await screen.findByText(t("routines.action.accepted"));
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    [0, "unavailable"],
+    [408, "intake_timeout"],
+  ])("a change with no answer (%i) says so and reads the routine again", async (status, code) => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce(detail({ state: "enabled" }))
+      .mockResolvedValue(detail({ state: "paused" }));
+    const setState = vi.fn().mockRejectedValue(new RoutinesApiError(status, code));
+    const { onChanged } = setup(fakeApi({ get, setState }));
+    fireEvent.click(await screen.findByText(label("pause")));
+    expect((await screen.findByRole("alert")).textContent).toBe(t("projects.table.no_answer"));
+    expect(await screen.findByText(label("enable"))).toBeTruthy();
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   test("a keyed id is reused after a failure and new after success", async () => {
@@ -470,23 +541,58 @@ describe("RoutineDetail", () => {
 
   test("a needs_decision block has its own sentence; billing still could not start", async () => {
     const api = fakeApi({ detail: detail({ state: "enabled" }) });
-    setup(api, { attention: { kind: "blocked", reason: "needs_decision" } });
+    setup(api, { attention: { kind: "blocked", reason: "needs_decision", sessionId: "s1" } });
     expect(await screen.findByText(t("routines.attention.needs_decision"))).toBeTruthy();
     cleanup();
-    setup(api, { attention: { kind: "blocked", reason: "billing" } });
+    setup(api, { attention: { kind: "blocked", reason: "billing", sessionId: "s1" } });
     expect(await screen.findByText(/could not start/)).toBeTruthy();
   });
 
   test("blocked and expired attention", async () => {
     const api = fakeApi({ detail: detail({ state: "enabled" }) });
-    setup(api, { attention: { kind: "blocked", reason: "overlap" } });
+    setup(api, { attention: { kind: "blocked", reason: "overlap", sessionId: "s1" } });
     expect(
       await screen.findByText(
         tf("routines.attention.blocked", { reason: t("routines.reason.overlap") }),
       ),
     ).toBeTruthy();
     cleanup();
-    setup(api, { attention: { kind: "expired" } });
+    setup(api, { attention: { kind: "expired", sessionId: "s1" } });
     expect(await screen.findByText(t("routines.attention.expired"))).toBeTruthy();
+  });
+});
+
+describe("next runs", () => {
+  const slot = {
+    at: "2026-12-26T00:00:00.000Z",
+    local: "2026-12-26T09:00+09:00",
+    zone: "Asia/Tokyo",
+    offset_minutes: 540,
+    note: null,
+  };
+  const daily = (state: RoutineDetailData["state"]) => {
+    const base = detail();
+    return detail({
+      state,
+      next_five: [slot],
+      document: { ...base.document, schedule: { ...base.document.schedule, kind: "daily" } },
+    });
+  };
+
+  test.each([
+    ["draft", true],
+    ["tested", true],
+    ["paused", true],
+    ["enabled", false],
+  ] as const)("a %s routine lists them, conditional: %s", async (state, conditional) => {
+    setup(fakeApi({ detail: daily(state) }));
+    expect(await screen.findByText(/2026-12-26T09:00/)).toBeTruthy();
+    expect(screen.queryByText(t("routines.preview.if_enabled")) !== null).toBe(conditional);
+  });
+
+  test("an archived routine lists none", async () => {
+    setup(fakeApi({ detail: daily("archived") }));
+    expect(await screen.findByText(t("routines.next_none"))).toBeTruthy();
+    expect(screen.queryByText(/2026-12-26T09:00/)).toBeNull();
   });
 });

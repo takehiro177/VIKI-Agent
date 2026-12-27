@@ -355,6 +355,29 @@ def test_a_replay_answers_the_same_proposal_id_and_a_rewrite_conflicts(harness: 
     assert len(harness.store.list_vault_proposals(harness.wid)) == 1
 
 
+def test_an_applied_proposal_makes_room_for_the_notes_next_one(harness: Harness) -> None:
+    done = harness.create()
+    written = harness.note("notes/a.md", SECRET)
+
+    item = harness.service.create(harness.wid, "notes/a.md", SECRET + "More\n", written)
+
+    assert item["state"] == "open" and item["id"] != done["id"]
+    assert [row["proposal_id"] for row in harness.store.list_vault_proposals(harness.wid)] == [
+        item["id"]
+    ]
+
+
+def test_the_same_text_over_a_changed_note_is_no_replay(harness: Harness) -> None:
+    item = harness.create()
+    changed = harness.note("notes/a.md", "Someone else rewrote this\n")
+
+    with pytest.raises(ProposalError) as refused:
+        harness.service.create(harness.wid, "notes/a.md", SECRET, changed)
+
+    assert refused.value.code == "proposal_conflict"
+    assert refused.value.extra == {"proposal_id": item["id"]}
+
+
 def test_the_two_hundredth_proposal_is_the_last(harness: Harness) -> None:
     for index in range(MAX_PROPOSALS):
         harness.store.write_vault_proposal(
@@ -398,7 +421,7 @@ def test_a_failed_seal_is_unavailable_and_carries_no_text(
 
 
 def _store_raises(monkeypatch: pytest.MonkeyPatch, harness: Harness, code: str) -> None:
-    def refuse(*args: Any) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
         raise StateError(code)
 
     monkeypatch.setattr(harness.store, "write_vault_proposal", refuse)
@@ -445,7 +468,8 @@ def test_the_states_are_re_derived_from_the_note_on_every_call(harness: Harness)
     assert harness.service.detail(proposal_id)["state"] == "applied"
 
     harness.note("notes/a.md", "Someone else rewrote this\n")
-    assert harness.service.detail(proposal_id)["state"] == "stale"
+    moved_on = harness.service.detail(proposal_id)
+    assert moved_on["state"] == "stale" and moved_on["attention"] is False
 
     (harness.root / "notes" / "a.md").unlink()
     gone = harness.service.detail(proposal_id)
@@ -500,6 +524,24 @@ def test_a_note_that_differs_by_more_than_line_endings_reads_stale(
     harness.note("notes/a.md", written)
 
     assert harness.service.detail(cast(str, item["id"]))["state"] == "stale"
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["one\nthree\n", "one\r\nthree", "one\nthree"],
+    ids=["lf", "one_line_break_less", "lf_one_line_break_less"],
+)
+def test_a_crlf_proposal_written_from_the_handoff_reads_applied(
+    harness: Harness, written: str
+) -> None:
+    """The editor proposes a CRLF note's text with CRLF ends."""
+    base = harness.note("notes/a.md", "one\r\ntwo\r\n")
+    item = harness.service.create(harness.wid, "notes/a.md", "one\r\nthree\r\n", base)
+    harness.service.handoff(cast(str, item["id"]))
+
+    harness.note("notes/a.md", written)
+
+    assert harness.service.detail(cast(str, item["id"]))["state"] == "applied"
 
 
 def test_a_note_still_at_its_base_or_further_off_does_not_read_applied(harness: Harness) -> None:

@@ -301,8 +301,16 @@ async def test_invalid_purpose_leaves_nothing(tmp_path: Path, purpose: str) -> N
 
 @needs_git
 @pytest.mark.parametrize(
-    "base", ["--upload-pack=x", "a..b", "main@{1}", "HEAD", "a b", "nope", "feature/none", "0" * 40]
+    "base", ["--upload-pack=x", "a..b", "main@{1}", "HEAD", "a b", "fix/#12", "修正"]
 )
+async def test_a_base_name_that_is_not_accepted_says_so(tmp_path: Path, base: str) -> None:
+    home = _home(tmp_path)
+    assert await home.refusal(base=base) == "invalid_base"
+    home.assert_untouched()
+
+
+@needs_git
+@pytest.mark.parametrize("base", ["nope", "feature/none", "0" * 40])
 async def test_ref_not_found_leaves_nothing(tmp_path: Path, base: str) -> None:
     home = _home(tmp_path)
     assert await home.refusal(base=base) == "ref_not_found"

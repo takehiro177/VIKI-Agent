@@ -271,6 +271,20 @@ describe("vault operations API", () => {
     }
   });
 
+  it("reads a full recovery list of long Japanese names, each character six bytes", async () => {
+    const entries = Array.from({ length: 256 }, (_, n) => ({
+      recovery_id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      kind: "deleted",
+      ref: `30-knowledge/${"\u3042".repeat(80)}${n}.md`,
+      byte_size: 10,
+      created_at: "2026-10-02T00:00:00Z",
+      expires_at: "2026-11-01T00:00:00Z",
+    }));
+    const body = JSON.stringify({ entries, stuck: [] }).replaceAll("\u3042", "\\u3042");
+    const { api } = apiWith(() => new Response(body));
+    await expect(api.recovery(ID)).resolves.toMatchObject({ entries });
+  });
+
   it("forgets a stuck operation and types the answer", async () => {
     const answer = { operation_id: COMMAND, recovery_ids: [ID], stage_retained: true };
     const { api, fetcher } = apiWith(() => json(answer));
@@ -288,28 +302,31 @@ describe("vault operations API", () => {
     }
   });
 
-  it("resolves a publication row with the choice and types the answer", async () => {
-    const answer = {
-      operation_id: COMMAND,
-      choice: "forget",
-      stage_retained: false,
-      backup_retained: true,
-    };
-    const { api, fetcher } = apiWith(() => json(answer));
-    await expect(api.resolve(COMMAND, "forget")).resolves.toEqual(answer);
-    const call = sent(fetcher);
-    expect(call.route).toBe(`/api/v2/vault-publications/${COMMAND}/resolve`);
-    expect(call.body).toEqual({ choice: "forget" });
-    for (const body of [
-      { ...answer, choice: "other" },
-      { ...answer, backup_retained: undefined },
-    ]) {
-      const { api: other } = apiWith(() => json(body));
-      await expect(other.resolve(COMMAND, "forget")).rejects.toMatchObject({
-        code: "unavailable",
-      });
-    }
-  });
+  it.each(["finish", "forget"] as const)(
+    "resolves a publication row with %s and types the answer",
+    async (choice) => {
+      const answer = {
+        operation_id: COMMAND,
+        choice,
+        stage_retained: false,
+        backup_retained: true,
+      };
+      const { api, fetcher } = apiWith(() => json(answer));
+      await expect(api.resolve(COMMAND, choice)).resolves.toEqual(answer);
+      const call = sent(fetcher);
+      expect(call.route).toBe(`/api/v2/vault-publications/${COMMAND}/resolve`);
+      expect(call.body).toEqual({ choice });
+      for (const body of [
+        { ...answer, choice: "other" },
+        { ...answer, backup_retained: undefined },
+      ]) {
+        const { api: other } = apiWith(() => json(body));
+        await expect(other.resolve(COMMAND, choice)).rejects.toMatchObject({
+          code: "unavailable",
+        });
+      }
+    },
+  );
 
   it("does not fetch when the signal is already aborted and passes its own signal on", async () => {
     const aborted = new AbortController();

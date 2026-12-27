@@ -121,7 +121,10 @@ export function useBotAgents(
         if (!latest) throw new Error("Invalid Bot agent setting");
         if (latest.includes(id) === codex) return null;
         return {
-          [KEY]: JSON.stringify(codex ? [...latest, id] : latest.filter((row) => row !== id)),
+          // Sorted, as the server stores it.
+          [KEY]: JSON.stringify(
+            codex ? [...latest, id].sort() : latest.filter((row) => row !== id),
+          ),
         };
       });
     },

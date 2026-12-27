@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   textDelta,
@@ -39,21 +39,65 @@ function formatLate(container: HTMLElement): void {
   container.querySelector(".md")?.dispatchEvent(new Event("markdownformat", { bubbles: true }));
 }
 
-test("search windows mark omitted history before current turns", () => {
+test("a search window says after its last saved turn that newer ones are missing", () => {
   const initial = view([turnStarted, textDone("current")]);
   const current = initial.turns[0];
   if (!current) throw new Error("expected a turn");
-  const selected: SessionView = {
-    ...initial,
-    turns: [{ ...current, id: "selected-history", history: true }, current],
-  };
-  const { container, rerender } = render(
-    <Conversation view={selected} historyGap nowMs={NOW} onOpenUrl={vi.fn()} />,
+  const saved = { ...current, id: "selected-history", history: true };
+  const selected: SessionView = { ...initial, historyGap: true, turns: [saved, current] };
+  const onReturn = vi.fn();
+  const shown = (view: SessionView) => (
+    <Conversation view={view} nowMs={NOW} onOpenUrl={vi.fn()} onReturnToLatest={onReturn} />
   );
-  expect(container.querySelector('[data-turn-id="selected-history"] [role="note"]')).toBeNull();
-  expect(container.querySelector(`[data-turn-id="${current.id}"] [role="note"]`)).not.toBeNull();
-  rerender(<Conversation view={selected} nowMs={NOW} onOpenUrl={vi.fn()} />);
-  expect(container.querySelector('[role="note"]')).toBeNull();
+  const { container, rerender } = render(shown(selected));
+  const note = () => container.querySelectorAll('[role="note"]');
+  expect(note()).toHaveLength(1);
+  expect(container.querySelector('[data-turn-id="selected-history"] [role="note"]')).not.toBeNull();
+  // The same with no turn of this launch after it.
+  rerender(shown({ ...selected, turns: [saved] }));
+  expect(note()).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Return to latest" }));
+  expect(onReturn).toHaveBeenCalledOnce();
+  rerender(shown({ ...selected, historyGap: false }));
+  expect(note()).toHaveLength(0);
+});
+
+test("a message sent from this window brings the column back to its end; a delta alone does not", () => {
+  const first = view([turnStarted, textDelta("one")]);
+  const shown = (current: SessionView, sent?: number) => (
+    <div className="conversation-scroll">
+      <Conversation view={current} sent={sent} nowMs={NOW} onOpenUrl={vi.fn()} />
+    </div>
+  );
+  const { container, rerender } = render(shown(first));
+  const host = container.querySelector(".conversation-scroll") as HTMLElement;
+  hostMetrics(host, 1000);
+  rerender(shown(first));
+  host.scrollTop = 100;
+  host.dispatchEvent(new Event("scroll"));
+  hostMetrics(host, 1900);
+  const more = view([textDelta(" two")], first);
+  rerender(shown(more));
+  expect(host.scrollTop).toBe(100);
+  rerender(shown(more, 1));
+  expect(host.scrollTop).toBe(1500);
+  expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
+});
+
+test("Jump to latest leaves the focus on the last turn, not on the page", () => {
+  const current = view([turnStarted, textDone("one")]);
+  render(
+    <Conversation
+      view={current}
+      initialScroll={{ top: 0, following: false }}
+      nowMs={NOW}
+      onOpenUrl={vi.fn()}
+    />,
+  );
+  const jump = screen.getByRole("button", { name: /Jump to latest/ });
+  jump.focus();
+  fireEvent.click(jump);
+  expect(document.activeElement?.getAttribute("data-turn-id")).toBe(current.turns.at(-1)?.id);
 });
 
 function hostMetrics(host: HTMLElement, height: number): void {

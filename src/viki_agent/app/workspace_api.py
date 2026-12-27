@@ -56,12 +56,14 @@ _STATUS = {
     "protected_root": 403,
     "protected_unresolved": 403,
     "protected_moved": 403,
+    "protected_nested": 409,
     "protected_recreated": 409,
     "stale_inspection": 409,
     "project_busy": 409,
     "unknown_workspace": 404,
     "destination_not_empty": 409,
     "overlaps_registration": 409,
+    "registered_folder_gone": 409,
     "case_collision": 409,
     "stale_revision": 409,
     "kind_mismatch": 409,
@@ -81,6 +83,18 @@ _PROTECTION_MESSAGE = (
     + ACCOUNT_HINT
     + "."
 )
+_UNFINISHED_SAVE = (
+    "A vault or project has an unfinished save or note operation. Resolve it under Recovery in "
+    "that vault, or under Stopped saves when you edit a file of that project, then try again."
+)
+
+
+def _store_reads(workspaces: WorkspaceService) -> bool:
+    try:
+        workspaces.list()
+    except StateError:
+        return False
+    return True
 
 
 def _identity_json(workspace: Workspace) -> dict[str, object]:
@@ -227,6 +241,10 @@ def workspace_routes(
             return _json({"error": body}, status)
         except StateError as exc:
             logger.warning("workspace route refused: %s", exc.code)
+            # A live save or operation row freezes every registration under the code a damaged
+            # store has too, and only a damaged store cannot be read.
+            if exc.code == "recovery_required" and await run_sync(_store_reads, workspaces):
+                return _failure("unfinished_save", _UNFINISHED_SAVE, 409)
             # A CHECK or UNIQUE refusal means a value this layer admitted does not fit the
             # store's contract: that is the caller's input, not an unavailable store.
             return _failure(exc.code, exc.message, 400 if exc.code == "invalid_input" else 503)

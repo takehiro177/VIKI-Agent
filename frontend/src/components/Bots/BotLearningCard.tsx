@@ -9,7 +9,7 @@ import {
 } from "../../clients/messaging/botLearningApi";
 import type { BotRow } from "../../clients/messaging/botsApi";
 import type { Key } from "../../i18n";
-import { t, tf } from "../../i18n/t";
+import { t, tf, tn } from "../../i18n/t";
 import { visibleTimeout } from "../../state/visibility";
 import { Loading } from "../Loading/Loading";
 import "./BotLearningCard.css";
@@ -33,13 +33,6 @@ export interface BotLearningCardProps {
   pollMs?: number;
 }
 
-const OP_KEYS: Record<LearningProposal["op"], Key> = {
-  lesson_add: "bots.learning.op.lesson_add",
-  fact_add: "bots.learning.op.fact_add",
-  profile_add: "bots.learning.op.profile_add",
-  record_supersede: "bots.learning.op.record_supersede",
-  record_retire: "bots.learning.op.record_retire",
-};
 const STATE_KEYS: Record<LearningProposal["state"], Key> = {
   open: "bots.learning.state.open",
   applied: "bots.learning.state.applied",
@@ -47,16 +40,39 @@ const STATE_KEYS: Record<LearningProposal["state"], Key> = {
   stale: "bots.learning.state.stale",
   undone: "bots.learning.state.undone",
 };
+/** The words for the reasons a run ends with (`bot_proposals.RUN_REASONS`). */
+const REASON_KEYS: Readonly<Record<string, Key>> = {
+  no_episodes: "bots.learning.reason.no_episodes",
+  not_sent: "bots.learning.reason.not_sent",
+  deadline: "bots.learning.reason.deadline",
+  cancelled: "bots.learning.reason.cancelled",
+  error: "bots.learning.reason.error",
+  no_reply: "bots.learning.reason.no_reply",
+  over_limit: "bots.learning.reason.over_limit",
+  app_closed: "bots.learning.reason.app_closed",
+  internal: "bots.learning.reason.internal",
+  too_many_sessions: "bots.learning.reason.too_many_sessions",
+  cli_missing: "bots.learning.reason.cli_missing",
+  not_logged_in: "bots.learning.reason.not_logged_in",
+  billing: "bots.learning.reason.billing",
+  crashed: "bots.learning.reason.crashed",
+};
+
 const MODE_KEYS: Record<LearningRun["mode"], Key> = {
   reflect: "bots.learning.run.reflect",
   dream: "bots.learning.run.dream",
   import: "bots.learning.run.import",
 };
+/** The most marked chats the server lists (`bot_episodes.MAX_MARKS_SHOWN`). */
+const MARKS_SHOWN = 50;
 const UNDOABLE = new Set(["lesson_add", "fact_add", "profile_add"]);
 
-function message(error: unknown): string {
-  if (error instanceof BotLearningApiError) return error.detail || error.code;
-  return "unavailable";
+/** The words for a failed Learning request: the server's own sentence, or, for a failure that
+ * brought none, what to do next. */
+export function learningFailure(error: unknown): string {
+  return error instanceof BotLearningApiError && error.detail
+    ? tf("bots.learning.failed", { message: error.detail })
+    : t("bots.learning.noAnswer");
 }
 
 export function BotLearningCard({
@@ -69,7 +85,8 @@ export function BotLearningCard({
   pollMs = 3000,
 }: BotLearningCardProps) {
   const [overview, setOverview] = useState<LearningOverview | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** Reads that failed since the last answer. */
+  const [failed, setFailed] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,40 +98,72 @@ export function BotLearningCard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt and refresh are explicit reload requests
   useEffect(() => {
     const controller = new AbortController();
-    setFailed(false);
     void api.overview(botId, controller.signal).then(
       (value) => {
-        if (!controller.signal.aborted && current.current === botId) setOverview(value);
+        if (controller.signal.aborted || current.current !== botId) return;
+        setOverview(value);
+        setFailed(0);
       },
       () => {
-        if (!controller.signal.aborted && current.current === botId) setFailed(true);
+        if (!controller.signal.aborted && current.current === botId)
+          setFailed((count) => count + 1);
       },
     );
     return () => controller.abort();
   }, [api, botId, attempt, refresh]);
 
   const running = overview?.bot_id === botId ? overview.running : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a failed poll waits for the next one too
   useEffect(() => {
-    if (overview?.bot_id !== botId || !overview.running) return;
+    if (overview?.bot_id !== botId) return;
+    // A run can end while the overview is read: its row then still waits for the result.
+    if (!overview.running && !overview.runs.some((run) => run.state === "running")) return;
     return visibleTimeout(() => setAttempt((value) => value + 1), pollMs);
-  }, [overview, botId, pollMs]);
+  }, [overview, failed, botId, pollMs]);
 
-  async function act(action: () => Promise<unknown>): Promise<void> {
+  // A press disables its button, and the read that follows may take it away. The focus goes back to
+  // it, else to the card, unless the user has moved on.
+  const card = useRef<HTMLElement>(null);
+  const pressed = useRef<{ button: HTMLElement; before: LearningOverview | null } | null>(null);
+  useEffect(() => {
+    if (busy || !pressed.current) return;
+    const { button, before } = pressed.current;
+    if (document.activeElement === document.body)
+      (button.isConnected && !button.matches(":disabled") ? button : card.current)?.focus({
+        preventScroll: true,
+      });
+    if (overview !== before) pressed.current = null;
+  }, [busy, overview]);
+
+  async function act(action: () => Promise<unknown>, describe = learningFailure): Promise<void> {
     if (disabled || busy) return;
+    const button = document.activeElement;
+    pressed.current =
+      button instanceof HTMLElement && card.current?.contains(button)
+        ? { button, before: overview }
+        : null;
     setBusy(true);
     setError(null);
     try {
       await action();
     } catch (failure) {
-      setError(tf("bots.learning.failed", { message: message(failure) }));
+      setError(describe(failure));
     } finally {
       setBusy(false);
       setAttempt((value) => value + 1);
     }
   }
 
+  const retry = (
+    <>
+      <p role="alert">{t("bots.learning.error")}</p>
+      <button type="button" className="btn alt sm" onClick={() => setAttempt((v) => v + 1)}>
+        {t("bots.learning.retry")}
+      </button>
+    </>
+  );
   const ready = overview?.bot_id === botId ? overview : null;
-  if (!ready || failed) {
+  if (!ready) {
     return (
       <section
         id={`bot-learning-${botId}`}
@@ -123,16 +172,7 @@ export function BotLearningCard({
         aria-label={t("bots.learning")}
       >
         <h3>{t("bots.learning")}</h3>
-        {failed ? (
-          <>
-            <p role="alert">{t("bots.learning.error")}</p>
-            <button type="button" className="btn alt sm" onClick={() => setAttempt((v) => v + 1)}>
-              {t("bots.learning.retry")}
-            </button>
-          </>
-        ) : (
-          <Loading>{tf("bots.learning.loading", { name })}</Loading>
-        )}
+        {failed > 0 ? retry : <Loading>{tf("bots.learning.loading", { name })}</Loading>}
       </section>
     );
   }
@@ -140,7 +180,16 @@ export function BotLearningCard({
   const open = ready.proposals.filter((item) => item.state === "open");
   const decided = ready.proposals.filter((item) => item.state !== "open");
   const off = disabled || busy;
+  // A run still going has no result yet; the card's "A learning run is going" line says it.
+  const finished = ready.runs.filter((run) => run.state !== "running");
   const appKept = ready.records_kept === "app";
+  const setAuto = (key: Parameters<LearningAuto["set"]>[0], value: boolean) => {
+    if (auto)
+      void act(
+        () => auto.set(key, value),
+        () => t("bots.learning.autoFailed"),
+      );
+  };
   const decide = (item: LearningProposal, action: ProposalAction) =>
     void act(async () => {
       const state = await api.decide(item.proposal_id, action).finally(onDecided);
@@ -150,6 +199,7 @@ export function BotLearningCard({
 
   return (
     <section
+      ref={card}
       id={`bot-learning-${botId}`}
       tabIndex={-1}
       className="bot-learning-card"
@@ -158,6 +208,7 @@ export function BotLearningCard({
       <header>
         <h3>{t("bots.learning")}</h3>
       </header>
+      {failed > 0 ? retry : null}
       <p>{tf("bots.learning.intro", { name })}</p>
       {appKept ? <p className="bots-note">{t("bots.memory.keptApp")}</p> : null}
       <div className="bots-actions">
@@ -184,14 +235,16 @@ export function BotLearningCard({
             disabled={off}
             onClick={() => void act(() => api.importLegacy(botId))}
           >
-            {tf("bots.learning.import", { count: ready.legacy_files })}
+            {tn("bots.learning.import", ready.legacy_files, { count: ready.legacy_files })}
           </button>
         ) : null}
       </div>
       {running ? <p role="status">{t("bots.learning.running")}</p> : null}
       {ready.episodes.unreflected > 0 ? (
         <p className="bots-note">
-          {tf("bots.learning.unreflected", { count: ready.episodes.unreflected })}
+          {tn("bots.learning.unreflected", ready.episodes.unreflected, {
+            count: ready.episodes.unreflected,
+          })}
         </p>
       ) : null}
       {auto ? (
@@ -200,9 +253,7 @@ export function BotLearningCard({
             <input
               type="checkbox"
               checked={auto.reflect}
-              onChange={(event) =>
-                void act(() => auto.set("bots.auto_reflect", event.target.checked))
-              }
+              onChange={(event) => setAuto("bots.auto_reflect", event.target.checked)}
             />
             {t("bots.learning.autoReflect")}
           </label>
@@ -210,9 +261,7 @@ export function BotLearningCard({
             <input
               type="checkbox"
               checked={auto.dream}
-              onChange={(event) =>
-                void act(() => auto.set("bots.auto_dream", event.target.checked))
-              }
+              onChange={(event) => setAuto("bots.auto_dream", event.target.checked)}
             />
             {t("bots.learning.autoDream")}
           </label>
@@ -224,7 +273,7 @@ export function BotLearningCard({
       <ul className="bot-learning-list" aria-label={t("bots.learning.waiting")}>
         {open.map((item) => (
           <li key={item.proposal_id}>
-            <strong>{t(OP_KEYS[item.op])}</strong>
+            <strong>{t(`bots.learning.op.${item.op}`)}</strong>
             {item.claim ? <p className="bot-learning-claim">{item.claim}</p> : null}
             {item.target_claim ? (
               <p className="bot-learning-old">
@@ -281,7 +330,7 @@ export function BotLearningCard({
             {decided.map((item) => (
               <li key={item.proposal_id}>
                 <span>
-                  {t(OP_KEYS[item.op])} · {t(STATE_KEYS[item.state])}
+                  {t(`bots.learning.op.${item.op}`)} · {t(STATE_KEYS[item.state])}
                 </span>
                 {item.claim ? <p className="bot-learning-claim">{item.claim}</p> : null}
                 {item.state === "applied" && UNDOABLE.has(item.op) ? (
@@ -310,32 +359,38 @@ export function BotLearningCard({
             <li key={item.memory_id}>
               <p className="bot-learning-claim">{item.claim}</p>
               <small>
-                {tf("bots.learning.uses", {
+                {tn("bots.learning.uses", item.uses, {
                   uses: item.uses,
                   helpful: item.helpful,
                   harmful: item.harmful,
                 })}
               </small>
+              {item.no_room ? <small>{t("bots.learning.noRoom")}</small> : null}
             </li>
           ))}
         </ul>
       )}
-      {ready.runs.length > 0 ? (
+      {finished.length > 0 ? (
         <details>
           <summary>{t("bots.learning.runs")}</summary>
           <ul className="bot-learning-list">
-            {ready.runs.map((run) => (
+            {finished.map((run) => (
               <li key={run.run_id}>
-                {run.state === "failed"
+                {run.state === "failed" && run.reason !== "proposals_full"
                   ? tf("bots.learning.run.failed", {
                       mode: t(MODE_KEYS[run.mode]),
-                      reason: run.reason,
+                      reason: t(REASON_KEYS[run.reason] ?? "bots.learning.reason.other"),
                     })
-                  : tf("bots.learning.run.summary", {
-                      mode: t(MODE_KEYS[run.mode]),
-                      proposed: run.proposed,
-                      rejected: run.rejected,
-                    })}
+                  : tf(
+                      run.state === "failed"
+                        ? "bots.learning.run.full"
+                        : "bots.learning.run.summary",
+                      {
+                        mode: t(MODE_KEYS[run.mode]),
+                        proposed: run.proposed,
+                        rejected: run.rejected,
+                      },
+                    )}
               </li>
             ))}
           </ul>
@@ -345,6 +400,9 @@ export function BotLearningCard({
         <details>
           <summary>{t("bots.learning.tainted")}</summary>
           <p className="bots-note">{t("bots.learning.taintedHelp")}</p>
+          {ready.tainted_sessions.length >= MARKS_SHOWN ? (
+            <p className="bots-note">{tf("bots.learning.taintedCut", { count: MARKS_SHOWN })}</p>
+          ) : null}
           <ul className="bot-learning-list">
             {ready.tainted_sessions.map((item) => (
               <li key={item.session_id}>

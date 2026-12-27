@@ -1,7 +1,7 @@
 /**
  * When Bot Home asks the store for fresh facts about the projects its cards' worktrees live in.
  * Nothing here reads or waits by itself: the hook calls `refreshRoots()`, `nudge(ids)` (the store's
- * health read, which has its own gap) and `askPulls?.(id)` (the pull-request read, one `gh` each),
+ * health read, which has its own gap) and `askPulls?.(id)` (the project's pull-request read),
  * and watches each project's `PullRead` settle. It is `state/pullRefresh.ts`'s rule over several
  * projects, so the back-off is that file's `backoff`.
  *

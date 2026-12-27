@@ -1,7 +1,6 @@
 /**
- * Helpers the scene builders share (a port of the render harness's `_kit.ts`): session frames, a
- * per-session feeder, `makeLive`, `until` and the context and limits clients. Browser-servable:
- * nothing here imports `vitest` or Node.
+ * Helpers the scene builders share: session frames, a per-session feeder, `makeLive`, `until` and
+ * the context and limits clients. Browser-servable: nothing here imports `vitest` or Node.
  * Session frames carry `request_id: ""`; frames can be sent only after `socket.open()`.
  */
 import { GENERATION } from "../../../src/accept/m3b/fakes";

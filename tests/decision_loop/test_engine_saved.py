@@ -19,7 +19,16 @@ from typing import Any
 
 import pytest
 
-from tests.decision_loop.test_engine import JST, KEY, LOGGER, PREPARE, SCOPE, observation, task
+from tests.decision_loop.test_engine import (
+    JST,
+    KEY,
+    LOGGER,
+    PREPARE,
+    SCOPE,
+    key_of,
+    observation,
+    task,
+)
 from tests.decision_loop.test_engine_ideas import FakeIdeas, reply
 from tests.decision_loop.test_engine_picture import Detect, FakeChats, PictureRig, chat
 from viki_agent.automation.routines import stamp
@@ -159,7 +168,7 @@ class SavedRig(PictureRig):
             clock=self.clock,
             attended=lambda: self.attended,
             zone=JST,
-            plan_reading=lambda: self.reading,
+            plan_reading=lambda *_: self.reading,
             seats=self.seats,
             chats=self.chats,
             ideas=self.ideas,
@@ -624,7 +633,7 @@ async def test_with_no_saved_record_a_pass_is_as_before(
     assert inputs.served == tuple(expected)
     assert reads == []
     (mission,) = rig.missions.running()
-    assert mission.item_key == item_key("tasks_due", "10-projects/plan/tasks.md", "Task a")
+    assert mission.item_key == key_of("Task a")
 
 
 def test_saved_actions_is_a_json_name() -> None:

@@ -74,6 +74,12 @@ test("a report missing a required key is refused", async () => {
   expect((error as ContextApiError).code).toBe("invalid_response");
 });
 
+test("a chat over its window reads above 100%", async () => {
+  const report = { ...validDocument, percentage: 104 };
+  const api = createContextApi("secret", async () => Response.json(report));
+  expect((await api.get(sessionId)).percentage).toBe(104);
+});
+
 test("a float token count is refused", async () => {
   const request = async () => Response.json({ ...validDocument, total_tokens: 1200.5 });
   const api = createContextApi("secret", request);

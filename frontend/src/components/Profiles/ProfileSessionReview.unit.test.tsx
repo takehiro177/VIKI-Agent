@@ -60,9 +60,22 @@ it("reloads the bound revision and maps a current launch blocker to the way on",
   expect(await screen.findByText(/Profile instructions · Review helper · revision 2/)).toBeTruthy();
   const alert = screen.getByRole("alert").textContent ?? "";
   expect(alert).toContain("capabilities changed");
-  expect(alert).toContain("start a new draft from the profile in Agents");
+  expect(alert).toContain("open this profile in Bot settings on the Bots page");
+  expect(alert).not.toContain("in Agents");
   expect(alert).not.toContain("capability_changed");
   expect(source.prepare).not.toHaveBeenCalled();
+});
+
+it("sends a Bot's chat that cannot start again to a new conversation from the Bot", async () => {
+  const bound = preview("a", "Review helper", {
+    blockers: ["launch_changed"],
+    bot_memory: { bot_id: "bot", ref: "bot-memory/bot", routine: false },
+  });
+  render(<ProfileSessionReview api={api(vi.fn().mockResolvedValue(bound))} sessionId="a" />);
+  const alert = (await screen.findByRole("alert")).textContent ?? "";
+  expect(alert).toContain("start a new conversation from the Bot.");
+  expect(alert).not.toContain("in Agents");
+  expect(alert).not.toContain("Bot settings");
 });
 
 it("says where a launchable chat's instructions go: the composer, or a Bot's system prompt", async () => {
@@ -440,7 +453,32 @@ it.each([
   const alert = (await screen.findByRole("alert")).textContent ?? "";
   expect(alert).toContain(words);
   expect(alert).not.toContain(code);
-  expect(alert).not.toContain("start a new draft from the profile in Agents");
+  expect(alert).not.toContain("To continue after that");
+});
+
+it.each(["connection_missing", "connections_unavailable", "connection_invalid"])(
+  "says only what %s means when the server names the model field too",
+  async (code) => {
+    const blockers = ["runtime.model", code];
+    const source = api(vi.fn().mockResolvedValue(preview("a", "Helper", { blockers })));
+    render(<ProfileSessionReview api={source} sessionId="a" />);
+    const alert = (await screen.findByRole("alert")).textContent ?? "";
+    expect(alert).not.toContain("has not confirmed");
+    expect(alert).not.toContain("To continue after that");
+  },
+);
+
+it("names the chat's own permission mode in a Codex Bot review", async () => {
+  const bot = preview("b", "Agent", {
+    runtime: "codex",
+    launchable: true,
+    blockers: [],
+    warnings: [],
+    prefs: { mode: "ask", effort: "high", model: null },
+  });
+  render(<ProfileSessionReview api={api(vi.fn().mockResolvedValue(bot))} sessionId="b" />);
+  expect(await screen.findByText(/ask you before going beyond the sandbox/)).toBeTruthy();
+  expect(screen.queryByText(/without asking/)).toBeNull();
 });
 
 it("explains Full access and keeps Claude Code controls out of a Codex Bot review", async () => {
@@ -449,6 +487,7 @@ it("explains Full access and keeps Claude Code controls out of a Codex Bot revie
     launchable: true,
     blockers: [],
     warnings: [],
+    prefs: { mode: "full_access", effort: "high", model: null },
   });
   render(<ProfileSessionReview api={api(vi.fn().mockResolvedValue(bot))} sessionId="b" />);
   expect(
@@ -457,4 +496,17 @@ it("explains Full access and keeps Claude Code controls out of a Codex Bot revie
     ),
   ).toBeTruthy();
   expect(screen.queryByText(/system prompt/)).toBeNull();
+});
+
+it.each([
+  ["mcp_revoked", true],
+  ["auto_off", false],
+])("words the %s blocker, not its code; new conversation offered: %s", async (code, newStart) => {
+  const source = api(
+    vi.fn().mockResolvedValue(preview("a", "Review helper", { blockers: [code], warnings: [] })),
+  );
+  render(<ProfileSessionReview api={source} sessionId="a" />);
+  const alert = (await screen.findByRole("alert")).textContent ?? "";
+  expect(alert).not.toContain(code);
+  expect(alert.includes("To continue after that")).toBe(newStart);
 });

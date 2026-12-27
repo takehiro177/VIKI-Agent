@@ -32,7 +32,6 @@ class FakeSynth extends EventTarget {
   voiceList: SpeechSynthesisVoice[] = [];
   calls: string[] = [];
   spoken: FakeUtterance[] = [];
-  paused = false;
   throwOnSpeak = false;
   getVoices() {
     return this.voiceList;
@@ -44,14 +43,6 @@ class FakeSynth extends EventTarget {
   }
   cancel() {
     this.calls.push("cancel");
-  }
-  pause() {
-    this.calls.push("pause");
-    this.paused = true;
-  }
-  resume() {
-    this.calls.push("resume");
-    this.paused = false;
   }
 }
 
@@ -143,46 +134,22 @@ test("chunks play in order, one at a time, with the voice, its lang and the rate
   expect(synth.calls).not.toContain("cancel");
 });
 
-test("pause, resume and stop drive the synth and the status, and notify", () => {
+test("stop drives the synth and the status, and notifies", () => {
   const { synth, controller, start } = setup();
   let notified = 0;
   const unsubscribe = controller.subscribe(() => {
     notified += 1;
   });
   start("a", ["one", "two"]);
-  controller.pause();
-  expect(controller.statusOf("a")).toBe("paused");
-  controller.resume();
-  expect(controller.statusOf("a")).toBe("speaking");
-  expect(synth.calls).toEqual(["speak", "pause", "resume"]);
+  const started = notified;
   controller.stop();
   expect(controller.statusOf("a")).toBe("idle");
-  expect(synth.calls).toEqual(["speak", "pause", "resume", "cancel"]);
-  expect(notified).toBeGreaterThanOrEqual(4);
+  expect(synth.calls).toEqual(["speak", "cancel"]);
+  expect(notified).toBe(started + 1);
   unsubscribe();
   const before = notified;
   start("a", ["x"]);
   expect(notified).toBe(before);
-});
-
-test("stop while paused cancels, then resumes the synth so the next Read speaks", () => {
-  const { synth, controller, start } = setup();
-  start("a", ["one"]);
-  controller.pause();
-  controller.stop();
-  expect(synth.calls).toEqual(["speak", "pause", "cancel", "resume"]);
-  expect(synth.paused).toBe(false);
-  expect(start("b", ["two"]).ok).toBe(true);
-  expect(synth.spoken.at(-1)?.text).toBe("two");
-});
-
-test("pause and resume do nothing in the wrong status", () => {
-  const { synth, controller, start } = setup();
-  controller.pause();
-  controller.resume();
-  start("a", ["one"]);
-  controller.resume();
-  expect(synth.calls).toEqual(["speak"]);
 });
 
 test("a stale ticket, a spent ticket, empty chunks or an unknown voice speak nothing", () => {
@@ -267,27 +234,20 @@ test("a throwing speak fails the playback", () => {
   expect(controller.statusOf("a")).toBe("failed");
 });
 
-test("pagehide stops and devicechange pauses", () => {
+test.each(["pagehide", "devicechange"])("%s stops a playback", (event) => {
   const { synth, target, devices, controller, start } = setup();
   start("a", ["one"]);
-  devices.dispatchEvent(new Event("devicechange"));
-  expect(controller.statusOf("a")).toBe("paused");
-  expect(synth.calls).toEqual(["speak", "pause"]);
-  target.dispatchEvent(new Event("pagehide"));
+  (event === "pagehide" ? target : devices).dispatchEvent(new Event(event));
   expect(controller.statusOf("a")).toBe("idle");
-  expect(synth.calls).toEqual(["speak", "pause", "cancel", "resume"]);
+  expect(synth.calls).toEqual(["speak", "cancel"]);
 });
 
-test("devicechange leaves a hands-free playback speaking, and still pauses any other", () => {
+test("devicechange leaves a hands-free playback speaking", () => {
   const { synth, devices, controller, start } = setup();
   start("handsfree:t2", ["one"]);
   devices.dispatchEvent(new Event("devicechange"));
   expect(controller.statusOf("handsfree:t2")).toBe("speaking");
   expect(synth.calls).toEqual(["speak"]);
-  start("a", ["two"]);
-  devices.dispatchEvent(new Event("devicechange"));
-  expect(controller.statusOf("a")).toBe("paused");
-  expect(synth.calls.at(-1)).toBe("pause");
 });
 
 test("pagehide cancels a pending start", () => {
@@ -385,8 +345,6 @@ test("without speechSynthesis nothing is supported and nothing throws", async ()
   expect(await controller.loadVoices()).toEqual([]);
   const ticket = controller.begin("a");
   expect(controller.play(ticket, "a", ["x"], ZIRA, 1)).toBe(false);
-  controller.pause();
-  controller.resume();
   controller.stop();
 });
 

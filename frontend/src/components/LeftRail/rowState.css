@@ -23,8 +23,9 @@
 
 /* The rest of the design's row chrome, which LeftRail.css has no state to hang it on.
    `.sess-live` is applied there but not styled by it; the design gives it its own slightly
-   lifted ground, which is what separates a held session from a transcript row at a glance. */
-.sess-live {
+   lifted ground, which is what separates a held session from a transcript row at a glance. The
+   selected row keeps its own fill. */
+.sess-live:not(.sess-selected) {
   background: var(--fill-pill);
 }
 

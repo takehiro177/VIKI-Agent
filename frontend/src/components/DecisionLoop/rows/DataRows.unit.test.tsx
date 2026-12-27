@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createFakeDecisionLoopApi } from "../../../clients/decisionLoop/fake";
-import type {
-  DataSummaryView,
-  DecisionLoopApi,
-  PageView,
+import {
+  type DataSummaryView,
+  type DecisionLoopApi,
+  DecisionLoopApiError,
+  type PageView,
 } from "../../../clients/decisionLoop/types";
 import { t, tf } from "../../../i18n/t";
 import { localDate, shiftDay, topicLabel } from "./DataParts";
@@ -49,7 +50,7 @@ function decisionCount(api: ReturnType<typeof createFakeDecisionLoopApi>): numbe
   return summary(api).decisions.decisions + summary(api).decisions.reports;
 }
 
-test("Data row chip and summary load only on its first open", async () => {
+test("the summary loads on open and again on each later open, old numbers staying", async () => {
   const { api } = props();
   expect(screen.getByRole("status").textContent).toBe(tf("decision_page.data.chip", { n: 23 }));
   expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(0);
@@ -57,10 +58,11 @@ test("Data row chip and summary load only on its first open", async () => {
   await screen.findByRole("article", { name: t("decision_page.data.kind.decisions.name") });
   expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Data" }));
-  fireEvent.click(screen.getByRole("button", { name: "Data" }));
-  await waitFor(() =>
-    expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(1),
-  );
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Data" })));
+  expect(
+    screen.getByRole("article", { name: t("decision_page.data.kind.decisions.name") }),
+  ).toBeTruthy();
+  expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(2);
 });
 
 test("closing while summary is pending keeps its one request and renders the result on reopen", async () => {
@@ -193,9 +195,7 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
   const cards = screen.getAllByRole("article");
   expect(cards).toHaveLength(7);
   const [decisions, suggestions, calls, chats, proposals, preferences, key] = cards;
-  expect(decisions?.textContent).toContain(
-    tf("decision_page.data.kind.decisions.count", data.decisions),
-  );
+  expect(decisions?.textContent).toContain("1,280 decisions · 4 reports");
   expect(decisions?.querySelectorAll(".dloop-card-detail")[0]?.textContent).toBe(
     tf("decision_page.data.dates", {
       oldest: localDate(data.decisions.oldest ?? ""),
@@ -204,7 +204,7 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
   );
   expect(decisions?.textContent).toContain(
     tf("decision_page.data.kind.decisions.limit", {
-      max: data.decisions.max,
+      max: "10,000",
       days: data.decisions.retention_days,
     }),
   );
@@ -243,7 +243,7 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
     }),
   );
   expect(calls?.textContent).toContain(
-    tf("decision_page.data.kind.calls.limit", { max: data.calls.max }),
+    tf("decision_page.data.kind.calls.limit", { max: data.calls.max.toLocaleString("en-US") }),
   );
   expect(
     within(calls as HTMLElement)
@@ -261,9 +261,7 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
   );
   expect(chats?.textContent).toContain(t("decision_page.data.kind.chats.kept"));
   expect(chats?.textContent).toContain(t("decision_page.data.no_limit"));
-  expect(proposals?.textContent).toContain(
-    tf("decision_page.data.kind.proposals.count", data.proposals),
-  );
+  expect(proposals?.textContent).toContain("1 wording · 1 vault change");
   expect(proposals?.querySelectorAll(".dloop-card-detail")[0]?.textContent).toBe(
     tf("decision_page.data.dates", {
       oldest: localDate(data.proposals.oldest ?? ""),
@@ -282,9 +280,7 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
       .map((meter) => meter.getAttribute("aria-valuenow")),
   ).toEqual([String(data.proposals.wordings), String(data.proposals.changes)]);
   expect(proposals?.textContent).toContain(t("decision_page.data.kind.proposals.kept"));
-  expect(preferences?.textContent).toContain(
-    tf("decision_page.data.kind.preferences.count", data.preferences),
-  );
+  expect(preferences?.textContent).toContain("1 topic stopped");
   expect(preferences?.querySelectorAll(".dloop-card-detail")[0]?.textContent).toBe(
     tf("decision_page.data.changed", { date: localDate(data.preferences.updated ?? "") }),
   );
@@ -300,6 +296,17 @@ test("all seven inventory cards show summary values, date lines, limits, notes a
   expect(key?.textContent).toContain(t("decision_page.data.kind.key.limit"));
   for (const card of cards)
     expect(card.querySelector(".dloop-card-detail")?.textContent).toBeTruthy();
+});
+
+test("a stored key that can't be opened counts and keeps the date of its last save", async () => {
+  const { api } = props();
+  const data = summary(api);
+  data.key.saved = false;
+  data.key.updated = "2026-11-01T12:00:00.000Z";
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  const key = await screen.findByRole("article", { name: t("decision_page.data.kind.key.name") });
+  expect(key.textContent).toContain(t("decision_page.data.kind.key.unreadable"));
+  expect(key.textContent).not.toContain(t("decision_page.data.kind.key.missing"));
 });
 
 test("null card dates use dates.none and preference/key timestamps use changed", async () => {
@@ -501,8 +508,11 @@ test("delete all confirms exact count and sections, then deletes, reloads and re
     within(dialog).getByRole("button", { name: t("decision_page.data.confirm.delete") }),
   );
   await screen.findByText(tf("decision_page.data.all.done", { n: 23 }));
-  expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(2);
+  await waitFor(() =>
+    expect(api.requests.filter((request) => request.method === "dataSummary")).toHaveLength(2),
+  );
   expect(onRefresh).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Data" }));
 });
 
 test.each([
@@ -628,7 +638,7 @@ test.each([
 const DELETED_LINE = [
   tf("decision_page.data.deleted", { n: 1 }),
   tf("decision_page.data.deleted.kept", { n: 1 }),
-  tf("decision_page.data.deleted.gone", { n: 1 }),
+  t("decision_page.data.deleted.gone.one"),
 ].join(" ");
 
 function summaryRequests(api: ReturnType<typeof createFakeDecisionLoopApi>): number {
@@ -726,6 +736,22 @@ test("a summary re-read that fails after a record delete keeps the result and of
   expect(screen.getByText(DELETED_LINE)).toBeTruthy();
 });
 
+test("delete all whose answer was lost says so and reads the counts again", async () => {
+  const { api } = props();
+  api.deleteEpisodes = vi.fn().mockRejectedValue(new DecisionLoopApiError("timeout", 0));
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  await screen.findByText(/decisions match/);
+  const before = summaryRequests(api);
+  fireEvent.click(screen.getByRole("button", { name: t("decision_page.data.all.button") }));
+  fireEvent.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", {
+      name: t("decision_page.data.confirm.delete"),
+    }),
+  );
+  await screen.findByText(t("decision_page.data.all.unanswered"));
+  await waitFor(() => expect(summaryRequests(api)).toBe(before + 1));
+});
+
 test("delete all shows its result when the summary read after it fails, and reloads the browser", async () => {
   const { api } = props();
   api.deleteEpisodes = vi.fn(async () => {
@@ -757,4 +783,29 @@ test("delete all shows its result when the summary read after it fails, and relo
   await screen.findByText(/decisions match/);
   expect(recordReads()).toBeGreaterThan(before);
   expect(screen.getByText(tf("decision_page.data.all.done", { n: 23 }))).toBeTruthy();
+});
+
+test("the topic filter names an action chosen in the topic table, and Any topic clears it", async () => {
+  const api = createFakeDecisionLoopApi();
+  api.data.data_summary.topics = [
+    { topic: "act_chat_stalled", held: 1, shown: 5, reports: 0, useful: 1, wrong: 0 },
+  ];
+  props({ api });
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Chat stalled" }));
+  const topic = screen.getByRole<HTMLSelectElement>("combobox", { name: "Topic" });
+  expect(topic.selectedOptions[0]?.textContent).toBe("Chat stalled");
+  const asked = () =>
+    api.requests.filter((request) => request.method === "dataRecords").at(-1)?.args[0];
+  await waitFor(() => expect(asked()).toMatchObject({ topic: "act_chat_stalled" }));
+
+  // Its last record gone, the topic leaves the summary; the filter still shows what it filters by.
+  api.data.data_summary.topics = [];
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Chat stalled" })).toBeNull());
+  expect(topic.value).toBe("act_chat_stalled");
+
+  fireEvent.change(topic, { target: { value: "" } });
+  await waitFor(() => expect(asked()).toMatchObject({ topic: null }));
 });

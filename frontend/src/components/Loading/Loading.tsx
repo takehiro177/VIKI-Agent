@@ -112,14 +112,9 @@ export function Spinner({ className }: { className?: string }) {
 }
 
 /** The confirmation tick shown after a save, 14 px, `currentColor`. */
-export function Check({ className }: { className?: string }) {
+export function Check() {
   return (
-    <svg
-      className={className ? `check-mark ${className}` : "check-mark"}
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <svg className="check-mark" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <path d="M3.5 8.5l3 3 6-7" />
     </svg>
   );

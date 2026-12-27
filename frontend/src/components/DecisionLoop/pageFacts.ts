@@ -99,15 +99,16 @@ function lookFacts(look: PageInputs["look"]): PageFactsView["second_look"] {
 }
 
 /** The open chat's context share to report, or null while there is none: no `look` input, no open
- * chat, or a `contextPercent` that is not a whole number from 0 to 100. The client sends no
- * threshold; the server decides what counts as nearly full. */
+ * chat, or a `contextPercent` that is not a whole number from 0 up. A context over its limit
+ * reads as 100, the most the server takes. The client sends no threshold; the server decides
+ * what counts as nearly full. */
 function contextFacts(look: PageInputs["look"]): PageFactsView["context"] {
   const view = look?.view;
   const percent = view?.contextPercent;
-  if (!view || percent == null || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+  if (!view || percent == null || !Number.isInteger(percent) || percent < 0) {
     return null;
   }
-  return { session: view.sessionId, percent };
+  return { session: view.sessionId, percent: Math.min(100, percent) };
 }
 
 /** What the open chat's last reply fetched, or null while there is none: no `look` input, no open
@@ -134,8 +135,9 @@ function fitsSkillName(name: string): boolean {
 }
 
 /** The vault skill names already run in this chat: a Skill tool call's own name (`row.row.rest`,
- * trimmed) from a "tools" or "routing" block, or a slash command (`user.command` less its leading
- * "/"). Kept when they fit `fitsSkillName`, distinct, first-seen order (oldest turn first; within
+ * trimmed) from a "tools" or "routing" block, a slash command (`user.command` less its leading
+ * "/"), or, in a Codex chat, which has neither, a message that starts with "/name" or names the
+ * skill's file as **Use this skill** does. Kept when they fit `fitsSkillName`, distinct, first-seen order (oldest turn first; within
  * a turn, its own prompt before its blocks), at most `MAX_SUGGEST_USED`. */
 function usedSkillNames(view: SessionView): string[] {
   const used: string[] = [];
@@ -147,6 +149,11 @@ function usedSkillNames(view: SessionView): string[] {
   };
   for (const turn of view.turns) {
     if (turn.user?.command) add(turn.user.command.slice(1));
+    else if (turn.user) {
+      const typed = /^\s*\/([\w-]+)(?=\s|$)/.exec(turn.user.text);
+      const named = /Use the skill at \.claude\/skills\/([\w-]+)\/SKILL\.md/.exec(turn.user.text);
+      for (const match of [typed, named]) if (match?.[1]) add(match[1]);
+    }
     for (const block of turn.blocks) {
       if (block.kind !== "tools" && block.kind !== "routing") continue;
       const rows = block.kind === "tools" ? block.rows : block.tools;

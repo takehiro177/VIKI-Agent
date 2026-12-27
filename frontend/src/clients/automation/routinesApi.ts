@@ -72,6 +72,9 @@ export interface RoutineItem {
   last_run: RoutineRun | null;
   /** The newest run with an attempt: a newer skip (an overlap, a pause) can hide it from `last_run`. */
   last_attempt: RoutineRun | null;
+  /** Every run with an attempt of `last_attempt`'s slot, newest first and at most 10: a card
+   * routine starts one per waiting card. Absent on an older server. Read with `lastAttempts`. */
+  last_batch?: RoutineRun[];
   active_run: ActiveRun | null;
   /** Every open run, newest first; absent on an older server, which sends only `active_run`.
    * Read with `openRuns`, never directly. */
@@ -127,6 +130,8 @@ export interface RunStarted {
   occurrence_id: string;
   attempt_id: string;
   session_id: string;
+  /** The command had started this run before, and it is over: nothing runs now. */
+  ended?: boolean;
 }
 export type RoutineStateAction = "enable" | "pause" | "archive";
 
@@ -164,6 +169,13 @@ export class RoutinesApiError extends Error {
     super(code);
     this.name = "RoutinesApiError";
   }
+}
+
+/** Whether a change's answer never came, so the server may have made it. */
+export function unheard(error: unknown): boolean {
+  return (
+    error instanceof RoutinesApiError && (error.status === 0 || error.code === "intake_timeout")
+  );
 }
 
 const TIMEOUT_MS = 15_000;
@@ -242,6 +254,11 @@ function parseItem(value: unknown): RoutineItem {
   // Older servers omit `last_attempt`; require it once every server sends it.
   const lastAttempt = item.last_attempt ?? null;
   if (lastAttempt !== null) parseRun(lastAttempt);
+  const lastBatch = item.last_batch;
+  if (lastBatch !== undefined) {
+    if (!Array.isArray(lastBatch)) return invalid();
+    for (const run of lastBatch) parseRun(run);
+  }
   const active = item.active_run ?? null;
   if (active !== null) parseActiveRun(active);
   // Older servers omit `active_runs`, sending only `active_run`; `openRuns` falls back for them.
@@ -255,6 +272,7 @@ function parseItem(value: unknown): RoutineItem {
     schedule,
     last_run: item.last_run ?? null,
     last_attempt: lastAttempt,
+    last_batch: lastBatch,
     active_run: active,
     active_runs: activeRuns,
   } as RoutineItem;
@@ -264,6 +282,13 @@ function parseItem(value: unknown): RoutineItem {
  * `active_run` alone, else none. */
 export function openRuns(item: RoutineItem): ActiveRun[] {
   return item.active_runs ?? (item.active_run ? [item.active_run] : []);
+}
+
+/** The attempts of the item's newest slot, newest first: the server's `last_batch` when it sends
+ * one, else `last_attempt`'s alone, else none. */
+export function lastAttempts(item: RoutineItem): RunAttempt[] {
+  const runs = item.last_batch ?? (item.last_attempt ? [item.last_attempt] : []);
+  return runs.flatMap((run) => (run.attempt ? [run.attempt] : []));
 }
 function parseNextFive(value: unknown): NextSlot[] {
   if (!Array.isArray(value)) return invalid();
@@ -349,6 +374,7 @@ function parseStarted(value: unknown): RunStarted {
     occurrence_id: isString,
     attempt_id: isString,
     session_id: isString,
+    ended: (ended) => ended === undefined || typeof ended === "boolean",
   }) as unknown as RunStarted;
 }
 

@@ -17,11 +17,12 @@
  *   `open()` carries no such guard — it always runs, concurrently with whatever plain read happens
  *   to be going.
  * - A failed read clears stale suggestions. The draft stays editable while the user retries.
- * - Pending feedback hides just its target in the latest server view. On failure, removing
- *   that filter restores the item in order if it still exists. A confirmed dismissal hides
- *   only that episode in reads already in flight. The next fresh view is authoritative.
- * - `observe()` never throws and is never retried; a "shown" key already posted for the view
- *   currently on screen is dropped, and the de-dup resets the moment a new view replaces it.
+ * - Pending feedback hides just its target in the latest server view; "useful", which can leave
+ *   an item open, hides nothing until the server answers. On failure, removing that filter
+ *   restores the item in order if it still exists. A confirmed removal hides only that episode
+ *   in reads already in flight. The next fresh view is authoritative.
+ * - `observe()` never throws and is never retried. Which cards count as shown is the caller's to
+ *   know: this hook does not see the panel open and close.
  * - No timer runs while `visible` is false. Becoming visible (including already being visible at
  *   mount) fires one immediate read; the 15 s interval restarts counting from that same moment.
  * - Unmounting aborts every plain read and `open()` call still in flight. `feedback`/`observe`
@@ -91,13 +92,14 @@ export interface UseDecisionLauncherResult {
   checking: boolean;
   /** Re-checks through `launcher/open`; see the module doc. */
   open(): void;
-  /** Answers one item (or held-back episode) with source "launcher"; see the module doc. */
+  /** Answers one item (or held-back episode) with source "launcher" unless told otherwise, and
+   * says whether the server saved it; see the module doc. Never rejects. */
   feedback(
     target: FeedbackTarget,
     value: FeedbackValue,
     reason?: FeedbackReason,
     source?: "launcher" | "page",
-  ): void;
+  ): Promise<boolean>;
   /** Posts an observation best effort; never throws, never retried. */
   observe(event: ObserveEvent, keys: string[]): void;
   /** Forces a plain read now (folded with whatever plain-read discipline already applies). */
@@ -132,8 +134,6 @@ export function useDecisionLauncher(
   const openRef = useRef<AbortController | null>(null);
   const plainInFlightRef = useRef<AbortController | null>(null);
   const refreshPending = useRef(false);
-  // "shown" de-dup, reset to empty every time `view` is replaced (one epoch per view).
-  const shownRef = useRef<Set<string>>(new Set());
   // Every AbortController for a plain read or an `open()` call still outstanding; unmount aborts
   // and clears all of them.
   const controllersRef = useRef<Set<AbortController>>(new Set());
@@ -145,7 +145,6 @@ export function useDecisionLauncher(
       setReceived(next);
       setHidden((rows) => rows.filter((row) => row.through === undefined || seq <= row.through));
       setError(error);
-      shownRef.current = new Set();
     },
     [],
   );
@@ -199,11 +198,11 @@ export function useDecisionLauncher(
       value: FeedbackValue,
       reason?: FeedbackReason,
       source: "launcher" | "page" = "launcher",
-    ): Promise<void> => {
+    ): Promise<boolean> => {
       const mySeq = ++seqRef.current;
       const entry = { target };
       const episode = received?.items.find((item) => matches(item, target))?.episode_id;
-      setHidden((rows) => [...rows, entry]);
+      if (value !== "useful") setHidden((rows) => [...rows, entry]);
 
       const body: FeedbackBody =
         "item_key" in target
@@ -225,7 +224,7 @@ export function useDecisionLauncher(
       let confirmed: HiddenItem | undefined;
       try {
         const result = await api.feedback(body);
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current) return true;
         // Another request may already have read the old list, in either response order.
         // A useful label can leave an item open, so only hide a confirmed removal.
         if (
@@ -236,9 +235,10 @@ export function useDecisionLauncher(
           confirmed = { target: { episode_id: episode }, through: seqRef.current };
         }
         applyView(mySeq, result);
+        return true;
       } catch (err) {
-        if (!isMountedRef.current) return;
-        setError(codeOf(err));
+        if (isMountedRef.current) setError(codeOf(err));
+        return false;
       } finally {
         if (isMountedRef.current)
           setHidden((rows) => {
@@ -252,14 +252,7 @@ export function useDecisionLauncher(
 
   const observe = useCallback(
     (event: ObserveEvent, keys: string[]): void => {
-      let toSend = keys;
-      if (event === "shown") {
-        const fresh = keys.filter((key) => !shownRef.current.has(key));
-        for (const key of fresh) shownRef.current.add(key);
-        toSend = fresh;
-      }
-      if (toSend.length === 0) return;
-      void api.observe(event, toSend).catch(() => {});
+      void api.observe(event, keys).catch(() => {});
     },
     [api],
   );

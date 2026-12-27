@@ -31,6 +31,8 @@ from viki_agent.events import (
     TextDelta,
     TextDone,
     ThinkingDelta,
+    ToolRow,
+    ToolStarted,
     TurnDone,
     TurnStarted,
     Usage,
@@ -827,6 +829,41 @@ def test_eight_full_steers_fit_the_snapshot_budget_with_content_cards_and_state_
     assert len(state.steers) == stream_state.MAX_STEERS
 
     assert encoded_size(state.snapshot()) < stream_state.MAX_SNAPSHOT_BYTES
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_long_agents_calls_never_read_as_the_chats_own(
+    monkeypatch: pytest.MonkeyPatch, ended: bool
+) -> None:
+    """Its calls push its start out of the budget: a running agent is named again in the oldest
+    turn, and an ended one's calls go with its start."""
+    monkeypatch.setattr(stream_state, "MAX_CONTENT_RECORDS", 12)
+    state = StreamState()
+    events: list[Any] = [
+        UserMessage(text="start an agent"),
+        TurnStarted(turn_id=OTHER),
+        SubagentStarted(block_id="agent-1", agent="Explore", model="inherit", description=""),
+        TurnDone(status="success", usage=Usage(), context_percent=None),
+        UserMessage(text="and meanwhile"),
+        TurnStarted(turn_id=SID),
+    ]
+    row = ToolRow(head="Read", rest="a.ts")
+    events += [
+        ToolStarted(block_id=f"b{n}", tool="Read", row=row, parent_id="agent-1") for n in range(20)
+    ]
+    if ended:
+        events.append(SubagentDone(block_id="agent-1", status="completed"))
+    for seq, event in enumerate(events, start=1):
+        _append(state, event, seq)
+
+    items = state.snapshot()["events"]
+    calls = [item for item in items if item["type"] == "tool.started"]
+    started = [i for i, item in enumerate(items) if item["type"] == "subagent.started"]
+    if ended:
+        assert (started, calls) == ([], [])
+    else:
+        assert started == [2] and len(calls) > 5
+        assert [item["type"] for item in items[:2]] == ["user.message", "turn.started"]
 
 
 def test_a_delta_never_measures_the_session_state(monkeypatch: pytest.MonkeyPatch) -> None:

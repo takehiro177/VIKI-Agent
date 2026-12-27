@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { withSpokenAnswerRequest } from "./spokenAnswer";
-import { withoutVoiceTag } from "./voiceRecall";
+import { sentWords, withoutVoiceTag } from "./voiceRecall";
 
 describe("withoutVoiceTag", () => {
   test("strips a voice turn's request", () => {
@@ -14,5 +14,14 @@ describe("withoutVoiceTag", () => {
 
   test("leaves a typed turn's text unchanged", () => {
     expect(withoutVoiceTag("buy milk")).toBe("buy milk");
+  });
+
+  test("sentWords also leaves out the folders the app names after the message", () => {
+    const folders = JSON.stringify({ primary_cwd: "/a", additional_folders: ["/b"] });
+    const block = `\nSelected projects for this conversation:\n${folders}\nNative permissions govern access to these folders.`;
+    expect(sentWords(withSpokenAnswerRequest("buy milk") + block)).toBe("buy milk");
+    expect(sentWords(`buy milk${block}`)).toBe("buy milk");
+    expect(sentWords(block.slice(1))).toBe(""); // a picture sent with no words
+    expect(sentWords(`buy milk${block} and eggs`)).toBe(`buy milk${block} and eggs`);
   });
 });

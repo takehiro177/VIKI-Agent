@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,12 +28,12 @@ from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import protection, winproc
 from viki_agent.code import check_runs, code_checks
 from viki_agent.code.check_output import Slice
-from viki_agent.code.check_runs import KEEP_RUNS, SETTLE_WAIT_S, CheckRunner
+from viki_agent.code.check_runs import KEEP_RUNS, MAX_LIVE_RUNS, SETTLE_WAIT_S, CheckRunner
 from viki_agent.code.code_checks import CheckService, CodeRunError
 from viki_agent.code.code_files import CodeFiles
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.session_roots import SessionRoots
-from viki_agent.storage import CheckRow, CheckRunRow, SessionStore
+from viki_agent.storage import CheckRow, CheckRunRow, SessionStore, StateError
 from viki_agent.workspaces import WorkspaceService
 
 HANG_GUARD_S = 30.0
@@ -106,10 +106,10 @@ class Rig:
         service = CheckService(self.store, self.workspaces)
         return service.add_check(self.workspace_id, name, command, 600).check_id
 
-    def row(self, path: Path) -> None:
+    def row(self, path: Path, worktree_id: str = WORKTREE) -> None:
         self.store.insert_worktree(
             {
-                "worktree_id": WORKTREE,
+                "worktree_id": worktree_id,
                 "workspace_id": self.workspace_id,
                 "path": str(path),
                 "branch": BRANCH,
@@ -120,7 +120,7 @@ class Rig:
             },
             limit=32,
         )
-        self.store.update_worktree_state(WORKTREE, "creating", "ready", STAMP)
+        self.store.update_worktree_state(worktree_id, "creating", "ready", STAMP)
 
     def worktree(self) -> Path:
         """A real `git worktree add` of the folder and its `ready` row."""
@@ -485,6 +485,79 @@ def _spawner(spawned: list[str]) -> Callable[..., Any]:
     return spawn
 
 
+class _Printed(_Exited):
+    """A shell whose command printed one line and exited 0."""
+
+    def __init__(self) -> None:
+        self._chunks = [b"viki\r\n"]
+
+    def read(self) -> bytes:
+        return self._chunks.pop() if self._chunks else b""
+
+
+def _full_disk(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """The store takes no finished run until the event is set."""
+    freed = threading.Event()
+    finish = rig.store.finish_check_run
+
+    def refusing(run_id: str, **fields: Any) -> bool:
+        if not freed.is_set():
+            raise StateError("unavailable")
+        return finish(run_id, **fields)
+
+    monkeypatch.setattr(rig.store, "finish_check_run", refusing)
+    return freed
+
+
+@pytest.mark.usefixtures("windows")
+@pytest.mark.parametrize("saves", ["list", "start", "close"])
+async def test_a_finished_run_the_store_refuses_is_answered_and_saved_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saves: str
+) -> None:
+    rig = _rig(tmp_path, repo=False)
+    check_id = rig.check("echo viki")
+    freed = _full_disk(rig, monkeypatch)
+    runner = rig.runner(start=lambda _command, **_kwargs: _Printed())
+    run_id = (await runner.start(check_id, None))["run_id"]
+    await _settled(runner, check_id)
+
+    [listed] = await runner.runs(check_id)
+    assert (listed["outcome"], listed["exit_code"], listed["output_bytes"]) == ("passed", 0, 6)
+    assert (await runner.cancel(run_id))["outcome"] == "passed"
+    assert await _text(runner, run_id) == "viki\r\n"
+    stored = rig.store.get_check_run(run_id)
+    assert stored is not None and stored["outcome"] == "running"
+    assert runner.known(stored) == listed
+
+    freed.set()
+    if saves == "list":
+        await runner.runs(check_id)
+    elif saves == "start":
+        await runner.start(check_id, None)
+        await _settled(runner, check_id)
+    else:
+        await runner.close()
+    stored = rig.store.get_check_run(run_id)
+    assert stored is not None and stored["tail"] is not None
+    assert {**stored, "tail": None} == listed
+    assert runner.known(stored) == stored
+    assert await _text(runner, run_id) == "viki\r\n"
+
+
+@pytest.mark.usefixtures("windows")
+async def test_a_deleted_checks_unsaved_run_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _rig(tmp_path, repo=False)
+    check_id = rig.check("echo viki")
+    _full_disk(rig, monkeypatch)
+    runner = rig.runner(start=lambda _command, **_kwargs: _Printed())
+    run_id = (await runner.start(check_id, None))["run_id"]
+    await _settled(runner, check_id)
+    await runner.delete(check_id)
+    assert await _refusal(runner.output(run_id, 0)) == "unknown_run"
+
+
 @pytest.mark.usefixtures("windows")
 async def test_a_check_deleted_before_the_reservation_does_not_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -631,3 +704,160 @@ async def test_off_windows_every_method_taking_an_id_refuses_before_any_lookup(
     ):
         assert await _refusal(call) == "unsupported_platform"
     assert not runner.in_worktree(WORKTREE)
+
+
+@windows_only
+async def test_text_in_the_computers_code_page_is_readable(tmp_path: Path) -> None:
+    try:
+        "é".encode("oem")
+    except UnicodeEncodeError:
+        pytest.skip("this computer's code page has no é")
+    rig = _rig(tmp_path)
+    runner = rig.runner()
+    started, _row = await _run(rig, runner, rig.check("echo café"))
+    assert "café" in await _text(runner, started["run_id"])
+
+
+# --- a setup that waits for a run to end --------------------------------------------------------
+
+SECOND = "00000000-0000-4000-8000-000000000002"
+
+
+class _Shell:
+    """A command that runs until `end`, or until it is killed."""
+
+    pid = 1
+
+    def __init__(self) -> None:
+        self._ended = threading.Event()
+
+    def end(self) -> None:
+        self._ended.set()
+
+    def read(self) -> bytes:
+        self._ended.wait(HANG_GUARD_S)
+        return b""
+
+    def wait(self, _timeout: float | None) -> int:
+        self._ended.wait(HANG_GUARD_S)
+        return 0
+
+    kill_tree = release = end
+
+
+@dataclass
+class _Waits:
+    """A runner whose commands end when told, and two ready worktrees."""
+
+    rig: Rig
+    runner: CheckRunner
+    shells: list[tuple[str, _Shell]]
+
+    async def end_first(self) -> None:
+        """End the oldest run, and wait until it has left and what it let start has started."""
+        run = next(iter(self.runner._live.values()))
+        self.shells[0][1].end()
+        async with asyncio.timeout(HANG_GUARD_S):
+            await run.done.wait()
+            await asyncio.gather(*self.runner._next)
+
+    def ran_in(self) -> list[str]:
+        return [name for name, _shell in self.shells]
+
+
+@pytest.fixture
+async def waits(tmp_path: Path, windows: None) -> AsyncIterator[_Waits]:
+    rig = _rig(tmp_path, repo=False)
+    for worktree_id in (WORKTREE, SECOND):
+        path = rig.short / worktree_id[-1]
+        path.mkdir()
+        rig.row(path, worktree_id)
+    shells: list[tuple[str, _Shell]] = []
+
+    def start(_command: str, *, cwd: Path, env: dict[str, str]) -> Any:
+        shell = _Shell()
+        shells.append((cwd.name, shell))
+        return shell
+
+    runner = rig.runner(start=start)
+    yield _Waits(rig, runner, shells)
+    await runner.close()
+
+
+async def test_a_setup_waits_while_its_check_runs_elsewhere(waits: _Waits) -> None:
+    check_id = waits.rig.check("install")
+    await waits.runner.start_or_wait(check_id, WORKTREE)
+    await waits.runner.start_or_wait(check_id, SECOND)
+    assert waits.ran_in() == ["1"]
+    assert not waits.runner.waiting(check_id, WORKTREE)
+    assert waits.runner.waiting(check_id, SECOND)
+    await waits.end_first()
+    assert waits.ran_in() == ["1", "2"]
+    assert not waits.runner.waiting(check_id, SECOND)
+
+
+async def test_a_setup_waits_for_a_free_run_slot(waits: _Waits) -> None:
+    for index in range(MAX_LIVE_RUNS):
+        await waits.runner.start(waits.rig.check("busy", f"busy {index}"), None)
+    check_id = waits.rig.check("install")
+    await waits.runner.start_or_wait(check_id, WORKTREE)
+    assert waits.runner.waiting(check_id, WORKTREE)
+    await waits.end_first()
+    assert waits.ran_in()[MAX_LIVE_RUNS:] == ["1"]
+
+
+async def test_any_other_refusal_of_a_setup_is_raised_and_waits_for_nothing(waits: _Waits) -> None:
+    check_id = waits.rig.check("install")
+    waits.rig.roots.block(WORKTREE)
+    assert await _refusal(waits.runner.start_or_wait(check_id, WORKTREE)) == "worktree_not_ready"
+    assert not waits.runner.waiting(check_id, WORKTREE)
+
+
+def _restore(waits: _Waits, _check_id: str) -> None:
+    """Removed and made ready again under the same id, before the run ended."""
+    later = "2026-10-05T00:00:00.000Z"
+    store = waits.rig.store
+    store.update_worktree_state(SECOND, "ready", "removing", later)
+    store.update_worktree_state(SECOND, "removing", "ready", later)
+
+
+def _trust_again(waits: _Waits, _check_id: str) -> None:
+    spaces, project = waits.rig.workspaces, waits.rig.workspace_id
+    spaces.set_policy(str(uuid.uuid4()), project, 2, "existing_readonly", [])
+    required = spaces.inspect_policy(project).acknowledgements_required
+    spaces.set_policy(str(uuid.uuid4()), project, 3, "ordinary", required)
+
+
+def _folder_gone(waits: _Waits, _check_id: str) -> None:
+    (waits.rig.short / "2").rmdir()
+
+
+@pytest.mark.parametrize("change", [_restore, _trust_again, _folder_gone])
+async def test_a_waiting_setup_is_dropped_when_what_admitted_it_changed(
+    waits: _Waits, change: Callable[[_Waits, str], None]
+) -> None:
+    check_id = waits.rig.check("install")
+    await waits.runner.start_or_wait(check_id, WORKTREE)
+    await waits.runner.start_or_wait(check_id, SECOND)
+    change(waits, check_id)
+    await waits.end_first()
+    assert waits.ran_in() == ["1"]
+    assert not waits.runner.waiting(check_id, SECOND)
+
+
+async def test_a_deleted_check_no_longer_waits(waits: _Waits) -> None:
+    for index in range(MAX_LIVE_RUNS):
+        await waits.runner.start(waits.rig.check("busy", f"busy {index}"), None)
+    check_id = waits.rig.check("install")
+    await waits.runner.start_or_wait(check_id, WORKTREE)
+    await waits.runner.delete(check_id)
+    assert not waits.runner.waiting(check_id, WORKTREE)
+
+
+async def test_closing_drops_a_waiting_setup(waits: _Waits) -> None:
+    check_id = waits.rig.check("install")
+    await waits.runner.start_or_wait(check_id, WORKTREE)
+    await waits.runner.start_or_wait(check_id, SECOND)
+    await waits.runner.close()
+    assert waits.ran_in() == ["1"]
+    assert not waits.runner.waiting(check_id, SECOND)

@@ -200,15 +200,16 @@ class Wired:
     hold bound to it, in order."""
 
     line: CardLine
-    interrupt: Callable[[str], Awaitable[None]]
-    holds: list[Callable[[], bool]]
+    interrupt: Callable[[str], Awaitable[bool]]
+    holds: list[Callable[..., bool]]
 
 
 class FakeActor:
     """A session actor as far as the card line's interrupt reaches it."""
 
-    def __init__(self, *, busy: bool, fail: bool = False) -> None:
+    def __init__(self, *, busy: bool, background: bool = False, fail: bool = False) -> None:
         self.busy = busy
+        self.background = background
         self.fail = fail
         self.interrupts = 0
 
@@ -377,7 +378,7 @@ async def auto_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
             super().__init__(*args, **kwargs)
             wired.append(Wired(self, kwargs["interrupt"], []))
 
-        def bind_hold(self, held: Callable[[], bool], stops: Callable[[], int]) -> None:
+        def bind_hold(self, held: Callable[..., bool], stops: Callable[[], int]) -> None:
             wired[-1].holds.append(held)
             super().bind_hold(held, stops)
 
@@ -398,10 +399,10 @@ async def auto_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
 async def test_the_hold_is_decisions_and_bound_before_any_route_serves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    holds: list[tuple[Callable[[], bool], Callable[[], int]]] = []
+    holds: list[tuple[Callable[..., bool], Callable[[], int]]] = []
 
     class Recorded(CardLine):
-        def bind_hold(self, held: Callable[[], bool], stops: Callable[[], int]) -> None:
+        def bind_hold(self, held: Callable[..., bool], stops: Callable[[], int]) -> None:
             holds.append((held, stops))
             super().bind_hold(held, stops)
 
@@ -463,16 +464,23 @@ async def test_stop_all_interrupts_the_automatic_cards_session_and_holds_the_nex
 
 
 @needs_git
+@pytest.mark.parametrize("kind", ["task", "check"])
 async def test_a_stop_all_before_the_cards_first_turn_interrupts_that_turn(
-    auto_stack: AutoStack, monkeypatch: pytest.MonkeyPatch
+    auto_stack: AutoStack, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """Stop all lands after the 201 while the card's thread has no process yet, so nothing is
-    interrupted then; the session's first `turn.started`, reaching the manager's observer, is."""
+    """Stop all lands after the 201 (the Start's, or the card's check claim's) while that thread
+    has no process yet, so nothing is interrupted then; the session's first `turn.started`,
+    reaching the manager's observer, is."""
     auto_stack.switch_on()
     auto_stack.reading()
     bot = await auto_stack.stack.bot()
     session_id = str(uuid.uuid4())
     assert (await auto_stack.start(bot, session_id)).status_code == 201
+    if kind == "check":
+        auto_stack.turn(session_id)
+        await auto_stack.ended(session_id)
+        session_id = str(uuid.uuid4())
+        assert (await auto_stack.claim(bot, session_id, "a" * 64)).status_code == 201
     manager = auto_stack.stack.manager
     actor, own = FakeActor(busy=True), manager.get
     present = [False]
@@ -505,11 +513,39 @@ async def test_the_interrupt_reaches_only_a_busy_live_session_and_never_raises(
     failing = FakeActor(busy=True, fail=True)
     actors = {"busy": busy, "idle": idle, "failing": failing}
     monkeypatch.setattr(auto_stack.stack.manager, "get", actors.get)
-    for session_id in ("missing", "idle", "busy", "failing"):
-        await wired.interrupt(session_id)
+    stopped = [await wired.interrupt(sid) for sid in ("missing", "idle", "busy", "failing")]
+    assert stopped == [False, False, True, False]
     assert (busy.interrupts, idle.interrupts, failing.interrupts) == (1, 0, 1)
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("RuntimeError" in message for message in warnings)
+
+
+@needs_git
+@pytest.mark.parametrize("close_fails", [False, True])
+async def test_the_interrupt_closes_a_chat_whose_background_work_goes_on(
+    auto_stack: AutoStack, monkeypatch: pytest.MonkeyPatch, close_fails: bool
+) -> None:
+    """An agent or a background command outlives an interrupt and can wake the chat again, so
+    only the close stops it, whether or not a turn runs too."""
+    [wired] = auto_stack.wired
+    manager = auto_stack.stack.manager
+    resting = FakeActor(busy=False, background=True)
+    turning = FakeActor(busy=True, background=True)
+    actors = {"resting": resting, "turning": turning}
+    closed: list[str] = []
+
+    async def close(session_id: str) -> None:
+        closed.append(session_id)
+        if close_fails:
+            raise RuntimeError("synthetic close failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager, "get", actors.get)
+        patch.setattr(manager, "close", close)
+        stopped = [await wired.interrupt(session_id) for session_id in actors]
+    assert stopped == [not close_fails] * 2
+    assert closed == ["resting", "turning"]
+    assert (resting.interrupts, turning.interrupts) == (0, 1)
 
 
 @needs_git
@@ -563,6 +599,9 @@ async def test_a_bot_pinning_an_unlisted_model_is_refused_flagged_and_dry_run_al
         ready["bot_id"]: None,
     }
     refused(await auto_stack.start(pinned, str(uuid.uuid4()), auto=False), "model_unlisted")
+    auto_stack.reading()  # a check claim waits out Decision's hold, held until a plan reading
+    claim = await auto_stack.claim(pinned, str(uuid.uuid4()), "a" * 64)
+    assert (claim.status_code, claim.json()["error"]["code"]) == (409, "model_unlisted")
     assert await auto_stack.runs(pinned) == []
     started = await auto_stack.start(ready, str(uuid.uuid4()), auto=False)
     assert started.status_code == 201, started.text

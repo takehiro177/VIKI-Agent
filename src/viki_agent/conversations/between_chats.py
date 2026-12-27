@@ -34,9 +34,9 @@ SCAN_BYTES = 8 * 1024 * 1024
 MAX_MESSAGES = 20
 TEXT_CHARS = 200
 NAME_CHARS = 64
-# The open tag's match window: far more than any real tag (from, from-name, timestamp and
-# optionally hop-chain, from-mode) ever needs, so an unterminated attribute run only ever costs a
-# bounded scan rather than the whole (up to SCAN_BYTES) carrier.
+# The open tag's match window: far more than any real tag (from, from-name and
+# optionally hop-chain, from-mode, timestamp) ever needs, so an unterminated attribute run only
+# ever costs a bounded scan rather than the whole (up to SCAN_BYTES) carrier.
 OPEN_TAG_MAX_CHARS = 4096
 
 _MARKER = b"<cross-session-message"
@@ -54,7 +54,7 @@ _TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z", 
 
 @dataclass(frozen=True, kw_only=True)
 class Received:
-    at: str  # the first carrier's timestamp attribute, verbatim
+    at: str  # the first carrier's own time, or its entry's, verbatim
     from_address: str  # the raw `from` attribute: a "uds:" address, or any other string
     from_name: str  # the `from-name` attribute, clipped
     text: str  # the first non-blank body line, clipped
@@ -123,15 +123,16 @@ def _carrier_of(entry: dict[str, Any]) -> str | None:
 
 def received_messages(raw: bytes) -> list[Received]:
     """Every `<cross-session-message>` element `raw` (one transcript's bytes, or a tail window of
-    one) carries through a recognised carrier, deduped by element text within these bytes — the
-    first carrier to record one wins and gives its `at`.
+    one) carries through a recognised carrier, deduped by sender and body within these bytes (one
+    message's carriers differ in `hop-chain`) — the first carrier to record one wins. Its `at` is
+    the element's `timestamp`, else the transcript entry's own.
 
     Fails closed line by line: a line that does not hold the marker, is not one of the three
     carrier shapes, or whose tag does not parse exactly as the module docstring describes
-    (a duplicate attribute, an empty or missing `from`/`from-name`, no closing tag, or a
-    timestamp that does not fullmatch the ISO 8601 shape), contributes nothing."""
+    (a duplicate attribute, an empty or missing `from`/`from-name`, no closing tag, or a time
+    that does not fullmatch the ISO 8601 shape), contributes nothing."""
     out: list[Received] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     for line in _iter_lines(raw):
         if _MARKER not in line:
             continue
@@ -165,17 +166,19 @@ def received_messages(raw: bytes) -> list[Received]:
         close_at = carrier.find(_CLOSE_TAG, match.end())
         if close_at == -1:
             continue
-        if not _TIMESTAMP_RE.fullmatch(attrs.get("timestamp", "")):
+        own_time = attrs.get("timestamp", "")
+        at = own_time or entry.get("timestamp")
+        if not isinstance(at, str) or not _TIMESTAMP_RE.fullmatch(at):
             continue
-        element = carrier[: close_at + len(_CLOSE_TAG)]
-        if element in seen:
-            continue
-        seen.add(element)
         body = carrier[match.end() : close_at]
+        key = (from_address, from_name, own_time, body)
+        if key in seen:
+            continue
+        seen.add(key)
         first_line = next((ln for ln in body.split("\n") if ln.strip()), "")
         out.append(
             Received(
-                at=attrs["timestamp"],
+                at=at,
                 from_address=from_address,
                 from_name=clipped_name,
                 text=_clip16(first_line, TEXT_CHARS),

@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AssetsApi, AssetsApiError } from "../../clients/media/assetsApi";
+import { tn } from "../../i18n/t";
 import {
   type Attachment,
   type AttachmentLimits,
@@ -9,6 +10,7 @@ import {
   type FileRefusal,
   isDocument,
   MAX_DOCUMENT_BYTES,
+  MAX_TEXT_INSERT_BYTES,
   sortFiles,
   type TurnAttachment,
 } from "../../turnInput";
@@ -25,6 +27,8 @@ export interface MediaComposerProps extends ComposerProps {
   limits?: AttachmentLimits;
   /** Given only where a vault write is offered; it reaches the strip's keep control. */
   keepInVault?: KeepInVaultContext | undefined;
+  /** Called as the box closes with files still on their way, with the line that says so. */
+  onLeftBehind?: ((note: string) => void) | undefined;
 }
 
 const RESTORED_PREFIX = "restored-";
@@ -63,6 +67,7 @@ type SortReason =
   | FileRefusal
   | "capabilities_pending"
   | "document_failed"
+  | "not_utf8"
   | "text_only"
   | "text_limit";
 
@@ -96,8 +101,10 @@ function refusalMessage(
         return `Couldn't read "${name}". Open VIKI Agent again, then retry.`;
       if (item.documentCode === "too_large") return `"${name}" is too large to read as a document.`;
       return `Could not read "${name}". Try a text export or a smaller document.`;
+    case "not_utf8":
+      return `"${name}" isn't UTF-8 text. Save it as UTF-8, then add it again.`;
     case "text_too_large":
-      return `"${name}" is a text file over 100 KB. Paste the part you need into the message.`;
+      return `"${name}" is too large (${MAX_TEXT_INSERT_BYTES / 1024} KiB per text file). Paste the part you need, or put the file in the vault or the chat's folder and name it in your message.`;
     case "text_only":
       return `"${name}" is an image. This conversation accepts text only.`;
     case "text_limit":
@@ -129,12 +136,15 @@ function MediaComposerWithApi({
   destinationLabel,
   limits,
   keepInVault,
+  onLeftBehind,
   ...props
 }: MediaComposerProps & { api: AssetsApi }): ReactElement {
   const [capabilities, setCapabilities] = useState<
     (AttachmentLimits & { maxDimension: number }) | null
   >(null);
   const [capabilityFailed, setCapabilityFailed] = useState(false);
+  const [capabilityRead, setCapabilityRead] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `capabilityRead` asks for another read.
   useEffect(() => {
     const controller = new AbortController();
     setCapabilities(null);
@@ -149,7 +159,7 @@ function MediaComposerWithApi({
           if (!controller.signal.aborted) setCapabilityFailed(true);
         });
     return () => controller.abort();
-  }, [api, textOnly]);
+  }, [api, textOnly, capabilityRead]);
   const effective = limits ?? capabilities ?? undefined;
   const capabilitiesPending = Boolean(!textOnly && api.capabilities && !capabilities);
   const persistedRef = useRef(persisted);
@@ -177,6 +187,22 @@ function MediaComposerWithApi({
   useEffect(
     () => () => {
       documentGeneration.current += 1;
+    },
+    [],
+  );
+  // Leaving a chat closes this box, which stops its uploads and drops its document offers.
+  const unfinished = useRef<readonly string[]>([]);
+  const leftBehind = useRef(onLeftBehind);
+  leftBehind.current = onLeftBehind;
+  useEffect(
+    () => () => {
+      const names = unfinished.current;
+      if (names.length)
+        leftBehind.current?.(
+          tn("shell.files_left", names.length, {
+            names: names.map((name) => `“${name}”`).join(", "),
+          }),
+        );
     },
     [],
   );
@@ -237,7 +263,7 @@ function MediaComposerWithApi({
   });
   // A delivered picker row hides itself from `allItems` for good (below), once its asset is in
   // `delivered`: the strip then shows it only through `persisted`. If `persisted` later drops
-  // that asset (a same-key draft conflict resolved with "use-server"), the row still sits in the
+  // that asset (an accepted send cleared the draft, or Drafts was reset), the row still sits in the
   // picker's own list and still counts toward `addFiles`'s limit, refusing a batch the user
   // cannot see anywhere. Clearing it here, whenever `persisted` itself changes, keeps that count
   // matched to what the strip shows.
@@ -268,6 +294,12 @@ function MediaComposerWithApi({
       ),
     ];
   }, [persisted, picker.attachments, unavailableAssets]);
+  unfinished.current = [
+    ...picker.attachments
+      .filter((item) => item.status === "queued" || item.status === "uploading")
+      .map((item) => item.name),
+    ...documentOffers.map((offer) => offer.file.name),
+  ];
   const pending = picker.attachments.some((item) => item.status !== "ready");
   const hasUnavailable = allItems.some((item) => item.error === "unavailable");
   const uploading = picker.attachments.some(
@@ -329,6 +361,7 @@ function MediaComposerWithApi({
         addRefusals(sorted.images.map((file) => ({ name: file.name, reason: "text_only" })));
       } else if (sorted.images.length && capabilitiesPending) {
         addRefusals([{ name: null, reason: "capabilities_pending" }]);
+        if (capabilityFailed) setCapabilityRead((read) => read + 1);
       } else if (sorted.images.length) {
         lastPickerBatch.current = sorted.images;
         picker.addFiles(sorted.images, source);
@@ -340,7 +373,16 @@ function MediaComposerWithApi({
         ]);
       addRefusals(sorted.refused);
     },
-    [capabilitiesPending, allItems, effective, picker, addRefusals, textOnly, api.documentText],
+    [
+      capabilitiesPending,
+      capabilityFailed,
+      allItems,
+      effective,
+      picker,
+      addRefusals,
+      textOnly,
+      api.documentText,
+    ],
   );
   const insertDocument = useCallback(
     async (offer: DocumentOfferItem) => {
@@ -349,11 +391,17 @@ function MediaComposerWithApi({
       setInserting((current) => new Set(current).add(offer.id));
       const owner = documentGeneration.current;
       let text: string;
+      let failure: SortReason = "document_failed";
       try {
-        text =
-          isDocument(offer.file.name) && api.documentText
-            ? await api.documentText(offer.file)
-            : new TextDecoder("utf-8", { fatal: true }).decode(await offer.file.arrayBuffer());
+        if (isDocument(offer.file.name) && api.documentText) {
+          text = await api.documentText(offer.file);
+        } else {
+          const bytes = await offer.file.arrayBuffer();
+          // From here only the file's encoding can be at fault, unless it holds no text at all.
+          failure = "not_utf8";
+          text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          if (!text.trim()) failure = "document_failed";
+        }
         if (!text.trim() || text.includes("\u0000")) throw new Error("No readable text");
       } catch (error) {
         if (owner !== documentGeneration.current || removed.current.has(offer)) return;
@@ -361,7 +409,7 @@ function MediaComposerWithApi({
         addRefusals([
           {
             name: offer.file.name,
-            reason: "document_failed",
+            reason: failure,
             documentCode: error instanceof AssetsApiError ? error.code : undefined,
           },
         ]);
@@ -379,7 +427,10 @@ function MediaComposerWithApi({
       const value = editor.value ?? "";
       const separator = value.length > 0 && !value.endsWith("\n") ? "\n\n" : "";
       const inserted = `${value}${separator}${text}`;
-      if (new TextEncoder().encode(inserted).byteLength > 1_048_576) {
+      if (
+        new TextEncoder().encode(inserted).byteLength > 1_048_576 ||
+        inserted.length > (editor.maxLength ?? Number.POSITIVE_INFINITY)
+      ) {
         addRefusals([{ name: offer.file.name, reason: "text_limit" }]);
         documentInsertions.current.delete(offer);
         return;
@@ -410,9 +461,11 @@ function MediaComposerWithApi({
       ? "Reading document…"
       : hasFailed
         ? "Remove or retry the attachments that failed."
-        : outsideLimits
-          ? "The attachments exceed the destination's limits."
-          : props.blockedReason;
+        : picker.attachments.some((item) => item.status === "cancelled")
+          ? "Remove the attachments you cancelled."
+          : outsideLimits
+            ? "The attachments exceed the destination's limits."
+            : props.blockedReason;
   return (
     <Composer
       {...props}
@@ -427,9 +480,7 @@ function MediaComposerWithApi({
       attachmentStrip={
         <section aria-label={destinationLabel}>
           {capabilityFailed ? (
-            <p role="status">
-              Image attachments are unavailable. Reopen this conversation to try again.
-            </p>
+            <p role="status">Image attachments are unavailable. Add an image to try again.</p>
           ) : null}
           {allItems.length && capabilities ? (
             <p className="attachment-limits">

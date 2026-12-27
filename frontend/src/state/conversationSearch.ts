@@ -2,8 +2,9 @@ import type {
   HistoryAnchorPage,
   MatchSnapshot,
 } from "../clients/conversations/conversationSearchApi";
+import { withoutVoiceTag } from "../voice/voiceRecall";
 import { applyHistoryPage } from "./sessionReducer";
-import type { SessionView, Turn } from "./view";
+import { rejoinPrompt, type SessionView, type Turn } from "./view";
 
 export interface AppSearchHit {
   kind: "app_turn";
@@ -16,13 +17,13 @@ export interface AppSearchHit {
 
 function content(turn: Turn, role: AppSearchHit["role"]): string {
   return role === "user"
-    ? (turn.user?.text ?? "")
+    ? withoutVoiceTag(turn.user ? rejoinPrompt(turn.user) : "")
     : turn.blocks
         .filter((block) => block.kind === "text")
         .map((block) => block.text)
         .join("\n\n");
 }
-const fold = (value: string): string =>
+export const fold = (value: string): string =>
   value
     .normalize("NFKC")
     .toLowerCase()
@@ -107,12 +108,17 @@ async function revision(source: string): Promise<string> {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
+/** The most live matches the panel lists. */
+export const MAX_APP_HITS = 100;
+
+/** The newest matches among the live turns, oldest first; one past `MAX_APP_HITS` when there are
+ * more. */
 export async function searchAppTurns(view: SessionView, query: string): Promise<AppSearchHit[]> {
   if (!view.generation) return [];
   const hits: AppSearchHit[] = [];
-  for (const turn of view.turns) {
+  for (const turn of view.turns.toReversed()) {
     if (turn.history) continue;
-    for (const role of ["user", "assistant"] as const) {
+    for (const role of ["assistant", "user"] as const) {
       const snapshot = matchSnapshot(content(turn, role), query);
       if (snapshot)
         hits.push({
@@ -123,10 +129,10 @@ export async function searchAppTurns(view: SessionView, query: string): Promise<
           revision: await revision(appTurnSource(view, turn, role)),
           snapshot,
         });
-      if (hits.length === 100) return hits;
+      if (hits.length > MAX_APP_HITS) return hits.reverse();
     }
   }
-  return hits;
+  return hits.reverse();
 }
 /** The exact hash input, or null once this hit no longer names a live turn in its generation. */
 export function appHitSource(view: SessionView, hit: AppSearchHit): string | null {
@@ -138,7 +144,8 @@ export async function currentAppHit(view: SessionView, hit: AppSearchHit): Promi
   return source !== null && (await revision(source)) === hit.revision;
 }
 
-/** A searched window replaces historical projection only. In-flight socket pages are invalidated. */
+/** A searched window replaces historical projection only. In-flight socket pages are invalidated.
+ * The view itself keeps that newer turns are missing: it outlives the selection and the search. */
 export function applyHistoryAnchorPage(
   view: SessionView,
   page: HistoryAnchorPage,
@@ -153,5 +160,7 @@ export function applyHistoryAnchorPage(
     },
   );
   const turn = next.turns.filter((item) => item.history)[page.anchor_turn_index];
-  return turn ? { view: next, turnId: turn.id } : null;
+  return turn
+    ? { view: { ...next, historyGap: page.newer_after_uuid !== null }, turnId: turn.id }
+    : null;
 }

@@ -3,7 +3,7 @@ import { t } from "../i18n/t";
 import { FAILED, PENDING } from "./pullFacts";
 
 export interface PullSummary {
-  /** "Open", "Draft" or "Merged", then " · " and the review decision when GitHub gave one. */
+  /** "Open", "Draft", "Merged" or "Closed", then " · " and the review decision when there is one. */
   stateLine: string;
   passed: number;
   failed: number;
@@ -15,7 +15,9 @@ export interface PullSummary {
 /** The card's words and counts for one pull request. A check counts as running when it has no
  * conclusion and has not completed, or when its conclusion says it is still waiting. */
 export function pullSummary(pull: PullJson): PullSummary {
-  const state = pull.is_draft ? t("pulls.is_draft") : t(`pulls.state.${pull.state}`);
+  // GitHub keeps the draft mark on a pull request that was closed as a draft.
+  const draft = pull.is_draft && pull.state === "OPEN";
+  const state = draft ? t("pulls.is_draft") : t(`pulls.state.${pull.state}`);
   const stateLine =
     pull.review_decision === null
       ? state

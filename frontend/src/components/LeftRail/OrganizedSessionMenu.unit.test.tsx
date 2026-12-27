@@ -84,7 +84,8 @@ test("pending metadata actions refuse selection but Copy ID remains available", 
   ).toBeNull();
 });
 
-test("copy writes the exact session ID and announces success after the menu closes", async () => {
+test("copy writes the exact session ID and announces success for a moment after the menu closes", async () => {
+  vi.useFakeTimers();
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   render(<OrganizedSessionMenu {...props()} />);
@@ -93,6 +94,9 @@ test("copy writes the exact session ID and announces success after the menu clos
   expect(writeText).toHaveBeenCalledExactlyOnceWith(ID);
   expect(screen.getByRole("status").textContent).toBe("ID copied");
   expect(screen.queryByRole("menu")).toBeNull();
+  // The next row's Copy ID replaces the clipboard, so this row must not keep saying it.
+  act(() => vi.runAllTimers());
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 test("the copied status clears after two seconds and a failure stays", async () => {

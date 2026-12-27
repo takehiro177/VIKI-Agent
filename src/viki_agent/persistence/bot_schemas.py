@@ -218,7 +218,9 @@ BOT_LEARNING_SCHEMAS_V54 = {
     ),
 }
 
-# Delete order for a removed Bot or workspace: proposals before the runs they name.
+# What a removed workspace takes with it, in any order, and a removed Bot too but for its chats'
+# marks and each card's last Stop: the store never turns SQLite's foreign keys on, so no
+# REFERENCES or ON DELETE CASCADE in this file acts, and each delete is in code.
 LEARNING_TABLES = (
     "bot_proposals",
     "bot_runs",

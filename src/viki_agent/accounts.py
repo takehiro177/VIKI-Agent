@@ -17,13 +17,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from viki_agent.drivers.base import StartError
+from viki_agent.events import ErrorCode
 
 log = logging.getLogger(__name__)
 
 DEFAULT = "default"
+MSG_PICKS_UNREAD = "Couldn't read which Claude account this chat uses. Try again."
 MSG_ACCOUNT_GONE = (
-    "This chat's Claude account is no longer set up. Choose another in Settings › Chat."
+    "This chat's Claude account is no longer set up. Choose another in Settings › Vault, the "
+    "project's Settings or Bot settings, or start a new chat on another account."
 )
+# What a refusal says when it is about an extra account: the drivers' own words send the user to
+# a plain `claude`, which signs in the default home.
+ACCOUNT_REFUSALS: Mapping[ErrorCode, str] = {
+    "not_logged_in": (
+        'This chat\'s Claude account "{label}" is signed out. Sign in from this chat or in '
+        "Settings › Chat, then send your message again."
+    ),
+    "billing": (
+        'This chat\'s Claude account "{label}" is signed in to, or set up to bill, an account '
+        "other than your Claude subscription. Sign in to it with your Claude subscription in "
+        "Settings › Chat, remove the setting that Settings › Providers lists, or turn on Let "
+        "Claude Code use its other sign-in methods in Settings › Chat. Then restart VIKI Agent."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -33,7 +50,8 @@ class Account:
     home: Path
 
 
-def _key(path: Path) -> str:
+def folder_key(path: Path) -> str:
+    """What two spellings of one account folder share."""
     normalized = os.path.normpath(path)
     if os.name == "nt":
         normalized = os.sep.join(part.rstrip(" .") for part in normalized.split(os.sep))
@@ -57,23 +75,25 @@ class ClaudeAccounts:
     ) -> None:
         """`entries` are `chat.claude_accounts`'s stored objects. One whose folder is relative,
         an existing file, the default home or another entry's folder is dropped, and one WARNING
-        line says how many were, naming no path."""
+        line says how many were, naming no path. `picks` raises a RuntimeError when it cannot be
+        read."""
         self.default_home = default_home
         self._picks = picks
-        seen = {_key(default_home)}
+        seen = {folder_key(default_home)}
         kept: list[Account] = []
         for entry in entries:
             home = Path(entry["folder"])
-            if not home.is_absolute() or home.is_file() or _key(home) in seen:
+            if not home.is_absolute() or home.is_file() or folder_key(home) in seen:
                 continue
             if _same_home(home, default_home) or any(_same_home(home, a.home) for a in kept):
                 continue
-            seen.add(_key(home))
+            seen.add(folder_key(home))
             kept.append(Account(entry["id"], entry["label"], home))
         if dropped := len(entries) - len(kept):
             log.warning("claude accounts skipped: %d", dropped)
         self.extra = tuple(kept)
         self._by_id = {account.account_id: account for account in kept}
+        self._skipped = tuple(e["id"] for e in entries if e["id"] not in self._by_id)
 
     @property
     def homes(self) -> tuple[Path, ...]:
@@ -100,10 +120,16 @@ class ClaudeAccounts:
     def for_new(self, account: str | None, bot_id: str | None, workspace_id: str | None) -> Path:
         """The home a new chat runs on: `account` when the chat was created with one, else the
         pick for `bot:<bot_id>`, else for `workspace:<workspace_id>`, else the default. Raises
-        StartError when the first of those that is set names no account."""
+        StartError when the first of those that is set names no account, or when the picks cannot
+        be read and more than one account is stored."""
         chosen = account
         if chosen is None:
-            picks = self._picks()
+            try:
+                picks = self._picks()
+            except RuntimeError:
+                if self.extra or self._skipped:
+                    raise StartError("internal", MSG_PICKS_UNREAD) from None
+                picks = {}
             chosen = (bot_id and picks.get(f"bot:{bot_id}")) or (
                 workspace_id and picks.get(f"workspace:{workspace_id}")
             )
@@ -116,9 +142,17 @@ class ClaudeAccounts:
 
     def views(self) -> list[dict[str, object]]:
         """Each account, the default first, as the UI lists it: no path, only whether its folder
-        exists now (Claude Code creates a missing one at sign-in)."""
+        exists now (Claude Code creates a missing one at sign-in). The default one also names the
+        stored entries this launch skipped, when there are any."""
+        default: dict[str, object] = {
+            "id": DEFAULT,
+            "label": None,
+            "folder_exists": self.default_home.is_dir(),
+        }
+        if self._skipped:
+            default["skipped"] = list(self._skipped)
         return [
-            {"id": DEFAULT, "label": None, "folder_exists": self.default_home.is_dir()},
+            default,
             *(
                 {
                     "id": account.account_id,

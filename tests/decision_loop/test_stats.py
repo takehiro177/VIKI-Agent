@@ -18,7 +18,7 @@ import hashlib
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -50,6 +50,7 @@ from viki_agent.decision_loop.contracts import (
 from viki_agent.decision_loop.cycle import ShadowSummary, TrialSummary, encode_answers
 from viki_agent.decision_loop.missions import _day
 from viki_agent.decision_loop.proposals import MAX_PROPOSALS
+from viki_agent.decision_loop.saved_offers import OFFER
 from viki_agent.decision_loop.state import MUTED_OR_WRONG, RECENT, RECENT_FEEDBACK, History
 from viki_agent.decision_loop.stats import (
     COUNT_WINDOW_DAYS,
@@ -283,6 +284,12 @@ def test_data_summary_counts_days_topics_and_isolates_every_table(
                     "body,created_at,updated_at) VALUES (?,?,?,?,x'7b7d',?,?)",
                     (str(uuid.uuid4()), scope, name, _sha256(name), earlier, stamp(NOW)),
                 )
+        for offered in (oldest, stamp(NOW)):  # offers to save an action: not counted, no dates
+            connection.execute(
+                "INSERT INTO decision_proposals (proposal_id,scope,name,proposed_sha256,"
+                "body,created_at,updated_at) VALUES (?,?,?,?,x'7b7d',?,?)",
+                (str(uuid.uuid4()), SCOPE, OFFER, _sha256(offered), offered, offered),
+            )
         connection.execute(
             "INSERT INTO decision_missions (mission_id,scope,session_id,item_key,work,state,"
             "reason,body,created_at,updated_at,deadline_at,finished_at) "
@@ -329,7 +336,7 @@ def test_data_summary_counts_days_topics_and_isolates_every_table(
         "open": 1,
         "closed": 1,
         "oldest": earlier,
-        "newest": stamp(NOW),
+        "newest": earlier,
         "max_open": MAX_OPEN_ITEMS,
         "closed_days": CLOSED_KEEP_DAYS,
     }
@@ -1713,7 +1720,8 @@ def test_audit_uses_recorded_facts_when_the_suggestion_has_gone(
         ],
     )
     result = stats.audit(SCOPE, NOW, agenda=DecisionAgenda(store))
-    assert result[0]["context"] == "2 in the inbox · Oldest 2026-10-01 12:30+00:00"
+    oldest = datetime(2026, 10, 1, 12, 30, tzinfo=UTC).astimezone()
+    assert result[0]["context"] == f"2 in the inbox · Oldest {oldest:%Y-%m-%d %H:%M}"
     assert result[0]["why"] == ""
 
 
@@ -1889,13 +1897,14 @@ def test_review_is_due_until_labelled_or_skipped(
     assert stats.review(SCOPE, next_week) == (False, 0)  # a new week starts with an empty sample
 
 
-def test_review_is_due_again_once_review_seen_predates_this_week(
-    stats: DecisionLoopStats, store: SessionStore
+@pytest.mark.parametrize("days", [-1, 30], ids=["last-week", "a-clock-ahead"])
+def test_review_is_due_again_once_review_seen_is_not_this_week(
+    stats: DecisionLoopStats, store: SessionStore, days: int
 ) -> None:
     start = week_start(NOW)
     row = _row(level="silent", created_at=stamp(start - timedelta(days=1)))
     _seed(store, [row])
-    _seed_preferences(store, SCOPE, {"review_seen": stamp(start - timedelta(days=1))})
+    _seed_preferences(store, SCOPE, {"review_seen": stamp(start + timedelta(days=days))})
     assert stats.review(SCOPE, NOW) == (True, 1)
 
 

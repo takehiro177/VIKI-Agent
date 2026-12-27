@@ -136,6 +136,7 @@ def _prepared(tmp_path: Path, **runtime: Any) -> tuple[ProfileLaunchService, App
         lambda: readiness,
         vault,
         lambda _: False,
+        last_cli_version=lambda _: None,
         connections=Connections(settings),
         route_can_start=lambda: True,
     )

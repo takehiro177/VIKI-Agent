@@ -38,6 +38,12 @@ function reasonCopy(code: string): string {
   return catalogText(code) ?? tf("profiles.problem.unknown", { code });
 }
 
+/** The sentence for a refusal that a store of profiles or saved versions is full; else null. */
+export function profileFullKey(code: string): Key | null {
+  const key = `profiles.full.${code}` as Key;
+  return key in en ? key : null;
+}
+
 const chatCodes = new Set([
   "transcript_missing",
   "profile_archived",

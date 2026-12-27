@@ -48,12 +48,13 @@ def _two_question_item() -> dict[str, Any]:
 
 
 def _unfence(post: str) -> str:
-    assert post.startswith("```text\n") and post.endswith("\n```")
-    return post[len("```text\n") : -len("\n```")]
+    opener = re.match(r"```(text)?\n", post)  # Slack's block names no language
+    assert opener and post.endswith("\n```")
+    return post[opener.end() : -len("\n```")]
 
 
 def _part_body(part: str) -> str:
-    """The chunk inside one `Part X of Y` ```text post, as `render` produces it."""
+    """The chunk inside one `Part X of Y` block, as `render` produces it."""
     part = re.sub(r"^Part \d+ of \d+\n", "", part)
     return _unfence(part)
 
@@ -94,6 +95,18 @@ def test_question_post_formats_header_options_and_multi_select() -> None:
             "  Pick one or more.",
         ]
     )
+
+
+def test_question_post_says_an_option_has_a_preview() -> None:
+    options = [{**_option("Two columns"), "preview": "+--+\n|  |"}, _option("One column")]
+    body = _unfence(
+        question_cards.question_post(_item([_question(options=options)]), desktop=False)
+    )
+    assert body.split("\n")[2:] == [
+        "  1. Two columns",
+        "     Has a preview: see it in VIKI Agent.",
+        "  2. One column",
+    ]
 
 
 def test_question_post_no_questions() -> None:

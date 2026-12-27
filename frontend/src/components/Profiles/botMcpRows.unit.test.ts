@@ -64,6 +64,12 @@ describe("claudeCodeRows", () => {
     expect(rows.map((row) => row.name)).toEqual(["viki_theirs"]);
   });
 
+  it("leaves out an own server the running chat still has after it was removed or renamed", () => {
+    const github = { ...server("viki_github"), source: "dynamic" };
+    expect(claudeCodeRows([github], NONE, [])).toEqual([]);
+    expect(claudeCodeRows([github], NONE, ["code"])).toEqual([]);
+  });
+
   it("sorts by name and keeps the order when a state changes", () => {
     const before = claudeCodeRows([server("b"), server("a", "failed"), server("c")], NONE, []);
     const after = claudeCodeRows([server("b", "failed"), server("a"), server("c")], NONE, []);

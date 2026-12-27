@@ -56,7 +56,15 @@ function run(overrides: Partial<SuggestionRun> = {}): SuggestionRun {
 }
 
 function listing(overrides: Partial<CaptureListing> = {}): CaptureListing {
-  return { captures: [], projects: [], partial: false, omitted: 0, run: null, ...overrides };
+  return {
+    captures: [],
+    projects: [],
+    partial: false,
+    omitted: 0,
+    omitted_projects: 0,
+    run: null,
+    ...overrides,
+  };
 }
 
 function fakeApi(overrides: Partial<CapturesApi> = {}): CapturesApi {
@@ -133,7 +141,7 @@ describe("CaptureTriage: status lines", () => {
 
   it("shows the empty line when 00-inbox/ has no captures", async () => {
     render(<CaptureTriage {...baseProps()} />);
-    expect(await screen.findByText("00-inbox/ is empty.")).toBeTruthy();
+    expect(await screen.findByText("No notes in 00-inbox/.")).toBeTruthy();
   });
 
   it("keeps incomplete empty scans explicit and retries only the read", async () => {
@@ -146,9 +154,9 @@ describe("CaptureTriage: status lines", () => {
     expect(
       await screen.findByText("No notes listed in 00-inbox/ · some files were not read"),
     ).toBeTruthy();
-    expect(screen.queryByText("00-inbox/ is empty.")).toBeNull();
+    expect(screen.queryByText("No notes in 00-inbox/.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("00-inbox/ is empty.")).toBeTruthy();
+    expect(await screen.findByText("No notes in 00-inbox/.")).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(2);
     expect(suggest).not.toHaveBeenCalled();
   });
@@ -169,6 +177,18 @@ describe("CaptureTriage: status lines", () => {
     ).toBeTruthy();
   });
 
+  it("says how many projects are left out, with nothing to try again", async () => {
+    const theListing = listing({ captures: [capture(), capture({ ref: "00-inbox/b.md" })] });
+    theListing.omitted_projects = 3;
+    render(
+      <CaptureTriage {...baseProps({ api: fakeApi({ list: vi.fn(async () => theListing) }) })} />,
+    );
+    expect(
+      await screen.findByText("2 notes in 00-inbox/ · 3 more projects not listed"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("shows the error line and Try again on a failed load; Try again reloads", async () => {
     const list = vi
       .fn()
@@ -178,7 +198,7 @@ describe("CaptureTriage: status lines", () => {
     expect(await screen.findByText("Could not read 00-inbox/.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("1 notes in 00-inbox/")).toBeTruthy();
+    expect(await screen.findByText("1 note in 00-inbox/")).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(2);
   });
 });
@@ -186,7 +206,7 @@ describe("CaptureTriage: status lines", () => {
 describe("CaptureTriage: suggestion bar", () => {
   it("disables Ask VIKI to suggest with no captures", async () => {
     render(<CaptureTriage {...baseProps()} />);
-    await screen.findByText("00-inbox/ is empty.");
+    await screen.findByText("No notes in 00-inbox/.");
     const button = screen.getByRole("button", { name: "Ask VIKI to suggest" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
@@ -199,7 +219,7 @@ describe("CaptureTriage: suggestion bar", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     const button = screen.getByRole("button", { name: "Ask VIKI to suggest" }) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     expect(
@@ -209,7 +229,7 @@ describe("CaptureTriage: suggestion bar", () => {
     ).toBeTruthy();
   });
 
-  it("states that suggestions are kept until the app closes", async () => {
+  it("states that suggestions are kept until the next ones", async () => {
     render(
       <CaptureTriage
         {...baseProps({
@@ -217,8 +237,8 @@ describe("CaptureTriage: suggestion bar", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
-    expect(screen.getByText("Suggestions are kept until VIKI Agent closes.")).toBeTruthy();
+    await screen.findByText("1 note in 00-inbox/");
+    expect(screen.getByText("Suggestions are kept until VIKI suggests again.")).toBeTruthy();
   });
 
   it("calls suggest(workspaceId) and disables the button while starting", async () => {
@@ -262,7 +282,10 @@ describe("CaptureTriage: suggestion bar", () => {
     );
     expect(await screen.findByText("VIKI is suggesting…")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
-    expect(onOpenChat).toHaveBeenCalledWith("22222222-2222-2222-2222-222222222222");
+    expect(onOpenChat).toHaveBeenCalledWith(
+      "22222222-2222-2222-2222-222222222222",
+      screen.getByRole("dialog"),
+    );
   });
 
   it("omits Open chat while running when onOpenChat is not given", async () => {
@@ -300,7 +323,7 @@ describe("CaptureTriage: suggestion bar", () => {
       />,
     );
     expect(
-      await screen.findByText("Suggestions from 2026-10-09T01:00:00.000Z: 2 of 2 captures."),
+      await screen.findByText(/^Suggestions from Oct \d+, 2026, \d+:\d\d\s[AP]M: 2 captures\.$/),
     ).toBeTruthy();
   });
 
@@ -331,7 +354,7 @@ describe("CaptureTriage: suggestion bar", () => {
     );
     expect(
       await screen.findByText(
-        "Suggestions from 2026-10-09T01:00:00.000Z: 1 of 3 captures. 2 could not be used.",
+        /^Suggestions from Oct \d+, 2026, \d+:\d\d\s[AP]M: 1 capture\. 2 could not be used\.$/,
       ),
     ).toBeTruthy();
   });
@@ -372,7 +395,7 @@ describe("CaptureTriage: suggestion bar", () => {
       />,
     );
     const acceptAll = (await screen.findByRole("button", {
-      name: "Accept all 1 suggestions",
+      name: "Accept 1 suggestion",
     })) as HTMLButtonElement;
     expect(acceptAll.disabled).toBe(false);
     fireEvent.click(acceptAll);
@@ -410,6 +433,7 @@ describe("CaptureTriage: suggestion bar", () => {
     ["no_captures", "There is nothing to suggest for."],
     ["not_active_vault", "This vault is not the one open in this window."],
     ["some_future_code", "Could not ask VIKI."],
+    ["unavailable", "No answer came. If no suggestion run shows here, ask again."],
   ])("maps a suggest() start failure %s to %s", async (code, sentence) => {
     const suggest = vi.fn().mockRejectedValue(new CapturesApiError(code));
     render(
@@ -510,7 +534,7 @@ describe("CaptureTriage: cards", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "task" } });
     expect(screen.getByLabelText("Project")).toBeTruthy();
@@ -535,7 +559,7 @@ describe("CaptureTriage: cards", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
     expect(screen.queryByText(/^Chosen:/)).toBeNull();
   });
@@ -554,7 +578,7 @@ describe("CaptureTriage: cards", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(onChoices).toHaveBeenCalledWith([
       {
@@ -579,7 +603,7 @@ describe("CaptureTriage: cards", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     fireEvent.click(screen.getByRole("button", { name: "Open note" }));
     expect(onOpenNote).toHaveBeenCalledWith("00-inbox/note.md", expect.any(HTMLElement));
   });
@@ -619,7 +643,7 @@ describe("CaptureTriage: pruning stale choices", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     // The prune runs once the new listing lands, which can be a render after its text shows.
     await waitFor(() => expect(onChoices).toHaveBeenCalledWith([kept]));
   });
@@ -642,7 +666,7 @@ describe("CaptureTriage: pruning stale choices", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     expect(onChoices).not.toHaveBeenCalled();
   });
 
@@ -654,13 +678,13 @@ describe("CaptureTriage: pruning stale choices", () => {
     const { rerender } = render(
       <ControlledTriage {...baseProps({ api: fakeApi({ list: list1 }) })} />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByText(/^Chosen:/)).toBeTruthy();
 
     const list2 = vi.fn(async () => listing({ captures: [captureAt("2026-10-10T08:00:00.000Z")] }));
     rerender(<ControlledTriage {...baseProps({ api: fakeApi({ list: list2 }) })} />);
-    await screen.findByText("Modified 2026-10-10T08:00:00.000Z");
+    await screen.findByText(/^Modified Oct 10, 2026, /);
     // The prune runs once the new listing lands, which can be a render after its text shows.
     await waitFor(() => expect(screen.queryByText(/^Chosen:/)).toBeNull());
   });
@@ -675,7 +699,7 @@ describe("CaptureTriage: footer", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     expect(screen.getByText("0 chosen")).toBeTruthy();
     const file = screen.getByRole("button", { name: "File 0 with VIKI" }) as HTMLButtonElement;
     expect(file.disabled).toBe(true);
@@ -689,7 +713,7 @@ describe("CaptureTriage: footer", () => {
         })}
       />,
     );
-    await screen.findByText("1 notes in 00-inbox/");
+    await screen.findByText("1 note in 00-inbox/");
     expect(
       screen.getByText("Your choices stay until you file them or reload this window."),
     ).toBeTruthy();
@@ -800,6 +824,42 @@ describe("CaptureTriage: footer", () => {
   });
 });
 
+describe("CaptureTriage: choices a listing cannot confirm", () => {
+  const chosen = {
+    ref: "00-inbox/a.md",
+    revision: "a".repeat(64),
+    modified: "2026-10-09T12:00:00.000Z",
+    destination: { to: "knowledge" as const, project: null },
+    via: "owner" as const,
+  };
+  const read = capture({
+    ref: chosen.ref,
+    revision: chosen.revision,
+    modified: chosen.modified,
+  });
+
+  it("shows and counts the choice of a capture that could not be read this time", async () => {
+    const held = { ...read, revision: null, preview: null, unread: "unavailable" as const };
+    const api = fakeApi({ list: vi.fn(async () => listing({ captures: [held] })) });
+    const onChoices = vi.fn();
+    render(<CaptureTriage {...baseProps({ api, choices: [chosen], onChoices })} />);
+    expect(await screen.findByText("1 chosen")).toBeTruthy();
+    expect(screen.getByText(/^Chosen:/)).toBeTruthy();
+    expect(onChoices).not.toHaveBeenCalled();
+  });
+
+  it("keeps the choice a cut-short listing left out when the others are filed", async () => {
+    const left = { ...chosen, ref: "00-inbox/b.md" };
+    const api = fakeApi({
+      list: vi.fn(async () => listing({ captures: [read], partial: true })),
+    });
+    const onChoices = vi.fn();
+    render(<CaptureTriage {...baseProps({ api, choices: [chosen, left], onChoices })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "File 1 with VIKI" }));
+    await waitFor(() => expect(onChoices).toHaveBeenCalledExactlyOnceWith([left]));
+  });
+});
+
 describe("rechecking a capture before filing", () => {
   const original = capture();
   const choice: TriageChoice = {
@@ -838,6 +898,26 @@ describe("rechecking a capture before filing", () => {
       expect(onChoices).toHaveBeenCalledWith([]);
       expect(screen.getByRole("alert").textContent).toContain("changed");
     }
+  });
+
+  it("stops filing when a cut-short recheck leaves the capture out, and keeps the choice", async () => {
+    const onFile = vi.fn(() => true);
+    const onChoices = vi.fn();
+    const list = vi
+      .fn<CapturesApi["list"]>()
+      .mockResolvedValueOnce(listing({ captures: [original] }))
+      .mockResolvedValue(listing({ partial: true }));
+    render(
+      <CaptureTriage
+        {...baseProps({ api: fakeApi({ list }), choices: [choice], onFile, onChoices })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "File 1 with VIKI" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not check the captures. Try again.",
+    );
+    expect(onFile).not.toHaveBeenCalled();
+    expect(onChoices).not.toHaveBeenCalled();
   });
 
   it("does not use old instructions if the user changes the destination during a check", async () => {

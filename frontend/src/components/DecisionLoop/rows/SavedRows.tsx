@@ -18,9 +18,9 @@ import type {
 } from "../../../clients/decisionLoop/types";
 import { t, tf } from "../../../i18n/t";
 import { StateMark } from "../../LeftRail/StateMark";
-import { DecisionRow, Switch, useRowOpen } from "../DecisionRow";
-import { relativeTime } from "../wording";
-import type { DecisionRowsProps } from "./DoingRows";
+import type { DecisionRowsProps } from "../DecisionRow";
+import { DecisionRow, focusRowHeading, SavingButton, Switch, useRowOpen } from "../DecisionRow";
+import { failureLine, relativeTime } from "../wording";
 import { ConfirmLine } from "./SetupRows";
 
 export interface SavedRowProps extends DecisionRowsProps {
@@ -46,6 +46,7 @@ export function SavedRow({
   writable,
   api,
   onPage,
+  onRefresh,
   nowMs = Date.now(),
   open: openProp,
   onToggle: onToggleProp,
@@ -65,8 +66,11 @@ export function SavedRow({
     try {
       const next = await api.preference(body);
       onPage?.(next);
-    } catch {
-      setError(t("decision_page.saved.error"));
+      if (body.name === "retire") setRetiring(null);
+      // The pressed button is gone from the page this answered.
+      if (["retire", "turn_on", "try_again"].includes(body.name)) focusRowHeading("saved");
+    } catch (err) {
+      setError(failureLine(err, t("decision_page.saved.error"), onRefresh));
     } finally {
       setBusy(false);
     }
@@ -135,14 +139,14 @@ export function SavedRow({
                 {retired ? null : (
                   <div className="dloop-button-row">
                     {row.state === "ready" ? (
-                      <button
-                        type="button"
+                      <SavingButton
                         className="btn go sm"
-                        disabled={disabled}
+                        disabled={!writable}
+                        saving={busy}
                         onClick={() => void send({ name: "turn_on", candidate: name })}
                       >
                         {t("decision_page.saved.turn_on")}
-                      </button>
+                      </SavingButton>
                     ) : null}
                     {row.by_itself !== null ? (
                       <span className="dloop-saved-switch">
@@ -160,43 +164,45 @@ export function SavedRow({
                         />
                       </span>
                     ) : null}
-                    <button
-                      type="button"
+                    <SavingButton
                       className="btn alt sm"
-                      disabled={disabled}
+                      disabled={!writable}
+                      saving={busy}
                       onClick={() =>
                         void send({ name: row.muted ? "unmute" : "mute", candidate: name })
                       }
                     >
                       {row.muted ? t("decision_page.saved.unmute") : t("decision_page.saved.mute")}
-                    </button>
+                    </SavingButton>
                     {row.paused ? (
-                      <button
-                        type="button"
+                      <SavingButton
                         className="btn alt sm"
-                        disabled={disabled}
+                        disabled={!writable}
+                        saving={busy}
                         onClick={() => void send({ name: "try_again", candidate: name })}
                       >
                         {t("decision_page.saved.try_again")}
-                      </button>
+                      </SavingButton>
                     ) : null}
                     {retiring === row.name ? (
                       <ConfirmLine
                         text={t("decision_page.saved.retire_confirm")}
                         confirmLabel={t("decision_page.saved.retire_yes")}
-                        busy={disabled}
+                        openerId={`${uid}-${row.name}-retire`}
+                        busy={busy}
                         onConfirm={() => void send({ name: "retire", candidate: name })}
                         onCancel={() => setRetiring(null)}
                       />
                     ) : (
-                      <button
-                        type="button"
+                      <SavingButton
+                        id={`${uid}-${row.name}-retire`}
                         className="btn alt sm"
-                        disabled={disabled}
+                        disabled={!writable}
+                        saving={busy}
                         onClick={() => setRetiring(row.name)}
                       >
                         {t("decision_page.saved.retire")}
-                      </button>
+                      </SavingButton>
                     )}
                   </div>
                 )}

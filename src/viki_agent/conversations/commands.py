@@ -476,6 +476,21 @@ class CommandService:
             summaries = [self._summary(row) for row in rows[:limit]]
             return CommandPage(summaries, summaries[-1].command_id if len(rows) > limit else None)
 
+    def recent(self, *, after: str | None = None, limit: int = 50) -> CommandPage:
+        """`list`, newest first. The cursor is `<created_at>_<command_id>` of the last row, so it
+        still works once that row is gone."""
+        if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
+            raise CommandError("invalid_page")
+        before = None
+        if after is not None:
+            at, _, command_id = after.partition("_")
+            before = (_timestamp_page(at), _uuid(command_id, "invalid_page"))
+        with self._access():
+            rows = self._store.list_recent_commands(self._scope, before, limit + 1)
+            summaries = [self._summary(row) for row in rows[:limit]]
+        last = summaries[-1] if len(rows) > limit else None
+        return CommandPage(summaries, f"{last.created_at}_{last.command_id}" if last else None)
+
     def uncertain(self, since: str, limit: int) -> tuple[CommandSummary, ...]:
         """Sends an earlier launch left `unknown` (a send that failed, or one cut off while
         `accepted` or `dispatching`), newest first. `native_unconfirmed` rows are left out.

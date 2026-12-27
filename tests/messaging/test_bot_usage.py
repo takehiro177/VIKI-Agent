@@ -125,11 +125,11 @@ class _Roots:
         known = {**self.unlisted, **self.listed}
         return {sid: known[sid] for sid in session_ids if sid in known}
 
-    def transcript_roots(self) -> dict[str, Path]:
+    def transcript_roots_page(self) -> tuple[dict[str, Path], bool]:
         self.snapshots += 1
         if self.fail:
             raise StateError("unavailable")
-        return dict(self.listed)
+        return dict(self.listed), False
 
 
 def _bound(service: BotService, roots: _Roots) -> tuple[BotUsage, Path]:
@@ -446,6 +446,7 @@ def test_a_subagent_entry_that_is_a_folder_or_resolves_outside_is_never_read(
     main = _write(projects / f"{chat}.jsonl", [_line(0)])
     folder = main.parent.resolve() / chat / "subagents"
     z = _write(folder / "agent-z.jsonl", [_line(1)])
+    in_run = _write(folder / "workflows" / "wf-1" / "agent-w.jsonl", [_line(3)])
     if entry == "folder":
         (folder / "agent-x.jsonl").mkdir()
     else:
@@ -465,10 +466,10 @@ def test_a_subagent_entry_that_is_a_folder_or_resolves_outside_is_never_read(
 
     # The candidate list itself excludes the entry, by name: a Windows folder's stat size is 0,
     # so the spy alone could not tell a skipped folder from an empty read.
-    assert [path.name for path in bot_usage._agents(main, chat)] == ["agent-z.jsonl"]
-    assert usage.capture(workspace_id) == Capture(frozenset({chat}), 0, 2)
-    assert opened == [main, z]
-    assert {row[1] for row in _calls(service)} == {"msg_000000", "msg_000001"}
+    assert bot_usage._agents(main, chat) == [z, in_run]
+    assert usage.capture(workspace_id) == Capture(frozenset({chat}), 0, 3)
+    assert opened == [main, z, in_run]
+    assert {row[1] for row in _calls(service)} == {"msg_000000", "msg_000001", "msg_000003"}
 
 
 def test_a_small_budget_leaves_sessions_pending_and_later_captures_reach_the_same_rows(
@@ -948,3 +949,18 @@ def test_store_faults_raise_bot_usage_errors(
     with pytest.raises(BotUsageError) as failure:
         usage.capture(_id())
     assert failure.value.code == expected
+
+
+def test_calls_a_background_agent_adds_after_its_turn_are_recorded(service: BotService) -> None:
+    bot = _bot(service)
+    sid = _owned_chat(service, bot)
+    usage, projects = _usage(service)
+    _write(projects / f"{sid}.jsonl", [_line(1)])
+    agent = projects / sid / "subagents" / "agent-a1.jsonl"
+    _write(agent, [_line(2)])
+    first = usage.capture(bot["workspace_id"])
+    assert (first.added, first.pending) == (2, 0)
+    _write(agent, [_line(3), _line(4)], append=True, mtime_ns=_MTIME_NS + 600 * 10**9)
+    later = usage.capture(bot["workspace_id"])
+    assert (later.added, later.pending) == (2, 0)
+    assert usage.capture(bot["workspace_id"]).added == 0

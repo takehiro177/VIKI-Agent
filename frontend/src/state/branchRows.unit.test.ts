@@ -137,6 +137,24 @@ test("added in a commit and edited since stays A; deleted since is D", () => {
   expect(out.rows.map((r) => r.letter)).toEqual(["A", "D"]);
 });
 
+test("a repository inside the folder keeps its name and its slash", () => {
+  const { rows } = branchRows(
+    review({
+      entries: [
+        {
+          path: "vendor/lib/",
+          change: "added",
+          kind: "nested_repository",
+          digest: "d",
+          added: null,
+          deleted: null,
+        },
+      ],
+    }),
+  );
+  expect(rows.map((r) => [r.path, r.name, r.dir])).toEqual([["vendor/lib/", "lib", "vendor"]]);
+});
+
 test("without an integration read the rows are the uncommitted entries; a cut in either read is a cut", () => {
   const solo = branchRows(
     review({

@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 from viki_agent import protection
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.state import AppState
-from viki_agent.storage import DraftRecord, SessionStore, StateError
+from viki_agent.storage import DraftRecord, SessionStore, StateError, draft_context
 from viki_agent.turn_input import Attachment, TurnInput, TurnInputError, coerce
 from viki_agent.workspaces import root_key
 
@@ -183,12 +183,14 @@ def _present(path: Path) -> bool:
 def decode_draft(scope: str, key: str, record: DraftRecord) -> Draft:
     revision, size, saved_at = _metadata(record)
     ciphertext = record["body"]
+    if ciphertext is None:  # the chat has sent and has no row (`SessionStore._get_draft`)
+        return Draft(key, revision, "", saved_at)
     if not isinstance(ciphertext, bytes) or not 0 < len(ciphertext) <= MAX_CIPHERTEXT_BYTES:
         raise DraftError("corrupt")
     format_value = record.get("format", 1)
     if format_value not in {1, 2, 3}:
         raise DraftError("corrupt")
-    context = f"VIKI draft v{format_value}\0{scope}\0{key}\0{revision}".encode("ascii")
+    context = draft_context(scope, key, revision, format_value)
     plaintext = protection.unprotect(ciphertext, context=context)
     if len(plaintext) > MAX_CIPHERTEXT_BYTES:
         raise DraftError("corrupt")
@@ -229,7 +231,7 @@ class DraftService:
         require_private_store(self._store)
 
     def _context(self, key: str, revision: int, format_value: int = 1) -> bytes:
-        return f"VIKI draft v{format_value}\0{self._scope}\0{key}\0{revision}".encode("ascii")
+        return draft_context(self._scope, key, revision, format_value)
 
     def _decode(self, key: str, record: DraftRecord) -> Draft:
         return decode_draft(self._scope, key, record)
@@ -393,7 +395,7 @@ class DraftService:
                 or total_bytes - previous_size + len(plaintext) > MAX_SCOPE_BYTES
             ):
                 raise DraftError("capacity")
-            if record is None and keys >= MAX_DRAFT_KEYS:
+            if (record is None or record["body"] is None) and keys >= MAX_DRAFT_KEYS:
                 raise _KeysFull()
             revision = current.revision + 1
             ciphertext = protection.protect(
@@ -476,7 +478,7 @@ class DraftService:
                 or total_bytes - previous_size + turn.text_bytes > MAX_SCOPE_BYTES
             ):
                 raise DraftError("capacity")
-            if record is None and keys >= MAX_DRAFT_KEYS:
+            if (record is None or record["body"] is None) and keys >= MAX_DRAFT_KEYS:
                 raise _KeysFull()
             revision = current.revision + 1
             ciphertext = protection.protect(

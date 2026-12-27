@@ -8,13 +8,15 @@ this order, each a key, one space and a value:
     Example: "<a verbatim quote from the work it was learned from>"   (one or two lines)
 
 A claim of any other shape is not a lesson, whatever else it says: it stays a fact. Values are
-one line of printable text without surrounding spaces; an example is quoted with straight double
+one line of text without surrounding spaces; an example is quoted with straight double
 quotes that the quote itself may not contain.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from viki_agent.one_line import is_one_line
 
 MAX_TRIGGER_CHARS = 300
 MAX_ACTION_CHARS = 500
@@ -30,13 +32,7 @@ class Lesson:
 
 
 def _value(text: str, maximum: int) -> bool:
-    return (
-        0 < len(text) <= maximum
-        and text == text.strip()
-        and text.isprintable()
-        and " " not in text
-        and " " not in text
-    )
+    return 0 < len(text) <= maximum and text == text.strip() and is_one_line(text)
 
 
 def _example(text: str) -> bool:

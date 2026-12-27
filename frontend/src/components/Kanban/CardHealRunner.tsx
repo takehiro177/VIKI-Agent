@@ -19,7 +19,8 @@
  * kind would get) also stops that kind for the listing, so a held Ops delivery does not hold back the
  * retries and the other way round; a kind stays in `HealInput.held` from its `held` answer until the
  * next answer for that kind (not per read), so the cards waiting on it stay in Needs you without
- * flicker while the hold lasts. `used` makes a retry's card `stalled` and an Ops attempt not asked
+ * flicker while the hold lasts. `unready` is asked again like `busy`, but its card alone goes back to
+ * Needs you until another answer, as nothing clears it before the owner repairs the profile. `used` makes a retry's card `stalled` and an Ops attempt not asked
  * again; `spent` makes the card `spent` (the server's start budget is the truth); `refused` and
  * `failed` are never asked again in this window (a retry then counts as used, a delivery as
  * `ops_failed`). `stopped` adds W's session (`workerSession`) to `memory.stopped`, so the card
@@ -56,13 +57,15 @@ import { type KanbanListing, kanbanLanes } from "./kanbanCards";
 import { useKanbanRead } from "./useKanbanRead";
 import { type SessionFor, useStartKeys } from "./useStartKeys";
 
-/** What a launch answers: `started`; `busy` and `held` (asked again later); `used` (the key was
+/** What a launch answers: `started`; `busy` and `held` (asked again later); `unready` (asked again
+ * later too, but the Bot's profile needs the owner's repair first); `used` (the key was
  * used before); `spent` (the card's start budget is spent); `stopped` (the owner stopped W's run);
  * `unapproved` (the owner must start it first); `refused` and `failed` (never again). */
 export type HealLaunchResult =
   | "started"
   | "busy"
   | "held"
+  | "unready"
   | "used"
   | "spent"
   | "unapproved"
@@ -86,6 +89,7 @@ interface Memory {
   dead: Set<string>;
   spent: Set<string>;
   stopped: Set<string>;
+  unready: Set<string>;
   started: Map<string, number>;
 }
 
@@ -102,6 +106,7 @@ function memoryFor(botsApi: object): Memory {
       dead: new Set(),
       spent: new Set(),
       stopped: new Set(),
+      unready: new Set(),
       started: new Map(),
     };
     healMemory.set(botsApi, memory);
@@ -271,7 +276,8 @@ export function CardHealRunner({
           }
           setSettled((count) => count + 1);
         },
-        Math.max(0, at - Date.now()),
+        // A browser runs a timer of over 24.8 days at once; an early one only looks again.
+        Math.min(86_400_000, Math.max(0, at - Date.now())),
       );
       wake.current = { timer, atMs: at };
     }
@@ -305,7 +311,9 @@ export function CardHealRunner({
       if (signal.aborted && result !== "started") result = "busy";
       if (result === "held") heldKinds.current.add(kind);
       else heldKinds.current.delete(kind);
-      if (result === "busy" || result === "held") {
+      if (result === "unready") memory.unready.add(id);
+      else memory.unready.delete(id);
+      if (result === "busy" || result === "held" || result === "unready") {
         memory.tried.delete(id);
         busy.current.set(id, listing);
         if (result === "held") held.current[kind] = listing;

@@ -33,6 +33,8 @@ export const catalog = defineCatalog({
       "Magpie is missing from this build. Installed copies of VIKI Agent include it.",
     "magpie.missing_source":
       "A copy run from source prepares it once with this command, run in the repository folder. Then open this page again.",
+    "magpie.unread": "Couldn't read Magpie's status.",
+    "magpie.reread": "Try again",
     "magpie.failed":
       "Couldn't open Magpie. Check that its local ports are free, then try Open Magpie again.",
     "llm.switch_agent": "Choosing a default here switches new chats to Claude Code.",
@@ -107,6 +109,11 @@ export const catalog = defineCatalog({
     "llm.keys_help":
       "VIKI encrypts direct API keys on this computer and leaves them out of settings exports.",
     "llm.failed": "Couldn't complete this request. Check the connection and try again.",
+    "llm.invalid_connection":
+      "Check the name, URL, model ID and key. The URL, model ID and key can't contain spaces.",
+    "llm.busy": "Two connection checks are already running. Try again when one finishes.",
+    "llm.connection_limit":
+      "The connection list is full. Remove a connection before adding another.",
     "llm.unreadable":
       "Saved model connections can't be opened on this computer, for example because they were made on another computer or account. To start again, reset Settings in Data › Reset: that removes the saved connections and their keys.",
     "llm.stale": "Settings changed in another window. Reload the connections before saving again.",

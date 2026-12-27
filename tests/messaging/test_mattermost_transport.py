@@ -165,7 +165,7 @@ async def test_auth_before_events_and_startup_queue_discard(install: Any, auth: 
     socket.put(event(post(create_at=CUTOFF - 1)))
     socket.put(event(post(message="accepted after startup")))
     result = await asyncio.wait_for(task, 0.05)
-    assert result == {**post(message="accepted after startup"), "_fresh_cutoff_ms": CUTOFF}
+    assert result == post(message="accepted after startup")
     assert calls == 1
     assert json.loads(socket.sent[0]) == {
         "seq": 1,
@@ -370,7 +370,6 @@ async def test_reaction_frames_yield_only_owner_thumbs(
         "emoji_name": emoji,
         "create_at": CUTOFF + 7,
         "choice": choice,
-        "_fresh_cutoff_ms": CUTOFF,
     }
     await iterator.aclose()
 

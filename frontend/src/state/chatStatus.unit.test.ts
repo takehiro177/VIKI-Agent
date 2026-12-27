@@ -169,6 +169,7 @@ describe("chatStatus turn and askedAt", () => {
 
   it("counts for a new chat with nothing run: no older page, nothing pending", () => {
     expect(chatStatus(view({ historyCursor: null })).turn).toBe(0);
+    expect(chatStatus(view({ historyCursor: null, truncated: true })).turn).toBeNull();
   });
 
   it("reads askedAt from the last turn's prompt only when that turn asked", () => {

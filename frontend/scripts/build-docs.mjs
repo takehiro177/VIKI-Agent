@@ -56,7 +56,7 @@ const ALERTS = {
 };
 const ALERT_MARKER = /^\s*\[!(note|tip|important|warning|caution)\][ \t]*\n?/i;
 const BOT_ICON = /(?:^|\/)assets\/bots\/([\w-]+)\.svg$/;
-
+// A list item whose bold opening is a label: "**Label:** text", "**Label.** text", "**Label** — text".
 const LABEL_SEPARATOR = /^(?:\s*:\s*|\s*[–—]\s*|\s+-\s+)/;
 const STATUS_BADGES = {
   yes: "yes",
@@ -66,6 +66,9 @@ const STATUS_BADGES = {
   "not available": "no",
   refused: "refused",
 };
+
+// The raw HTML tags the pages use on purpose. The manual renders none of them.
+const PAGE_TAGS = new Set("a div h3 img kbd p picture source table td tr".split(" "));
 
 function visit(node, callback) {
   callback(node);
@@ -84,46 +87,6 @@ export function diagramDigest(code) {
   return createHash("sha256").update(code.replace(/\r\n?/g, "\n")).digest("hex");
 }
 
-function folderCards(code) {
-  const roots = [];
-  const stack = [];
-  let previous;
-  for (const line of code.replace(/\r\n?/g, "\n").split("\n")) {
-    if (!line.trim()) continue;
-    const indent = line.length - line.trimStart().length;
-    if (previous && indent > previous.indent + 2) {
-      previous.description = `${previous.description} ${line.trim()}`.trim();
-      continue;
-    }
-    const [name, ...description] = line.trim().split(/\s{2,}/);
-    const item = { name, description: description.join(" "), indent, children: [] };
-    while (stack.length && stack.at(-1).indent >= indent) stack.pop();
-    (stack.at(-1)?.children ?? roots).push(item);
-    stack.push(item);
-    previous = item;
-  }
-  function list(items) {
-    return element(
-      "ul",
-      { className: ["folder-cards"] },
-      items.map((item) =>
-        element("li", { className: ["folder-card"] }, [
-          element("code", { className: ["folder-name"] }, [{ type: "text", value: item.name }]),
-          ...(item.description
-            ? [
-                element("p", { className: ["folder-description"] }, [
-                  { type: "text", value: item.description },
-                ]),
-              ]
-            : []),
-          ...(item.children.length ? [list(item.children)] : []),
-        ]),
-      ),
-    );
-  }
-  return list(roots);
-}
-
 function diagramPresentation(root, source, entries) {
   return () => (tree) => {
     const seen = new Set();
@@ -138,70 +101,60 @@ function diagramPresentation(root, source, entries) {
         source,
         path.join(root, "docs/assets/diagrams", `${entry.asset_slug}.svg`),
       );
-      const children =
-        entry.asset_slug === "app-data-folders"
-          ? [caption, folderCards(node.value)]
-          : [
-              element("div", { className: ["diagram-tools"] }, [
-                element(
-                  "a",
-                  { href: assetUrl, ariaLabel: `Open full-size diagram: ${entry.caption}` },
-                  [
-                    { type: "text", value: "Open full-size diagram" },
-                    element("span", { ariaHidden: true }, [{ type: "text", value: " ↗" }]),
-                  ],
-                ),
-              ]),
-              element(
-                "div",
-                {
-                  className: ["diagram-canvas"],
-                  tabIndex: 0,
-                  role: "region",
-                  ariaLabel: entry.caption,
-                },
-                [
-                  element(
-                    "img",
-                    {
-                      src: assetUrl,
-                      alt: entry.caption,
-                      loading: "lazy",
-                    },
-                    [],
-                  ),
-                ],
-              ),
-              caption,
-              element("details", { className: ["diagram-description"] }, [
-                element("summary", {}, [{ type: "text", value: "Text description" }]),
-                element(
-                  "ul",
-                  {},
-                  node.value
-                    .split(/\r?\n/)
-                    .map((line) =>
-                      line
-                        .replace(/[\u2500-\u257f▲▼►▶→↔]/g, " ")
-                        .replace(/<[-=]+>|[-=]+>|<[-=]+/g, " ")
-                        .replace(/(^|\s)[|\\/^](?=\s|$)/g, " ")
-                        .replace(/\s+/g, " ")
-                        .trim(),
-                    )
-                    .filter((line) => line && line !== "v")
-                    .map((line) => element("li", {}, [{ type: "text", value: line }])),
-                ),
-              ]),
-            ];
+      const children = [
+        element("div", { className: ["diagram-tools"] }, [
+          element("a", { href: assetUrl, ariaLabel: `Open full-size diagram: ${entry.caption}` }, [
+            { type: "text", value: "Open full-size diagram" },
+            element("span", { ariaHidden: true }, [{ type: "text", value: " ↗" }]),
+          ]),
+        ]),
+        element(
+          "div",
+          {
+            className: ["diagram-canvas"],
+            tabIndex: 0,
+            role: "region",
+            ariaLabel: entry.caption,
+          },
+          [
+            element(
+              "img",
+              {
+                src: assetUrl,
+                alt: entry.caption,
+                loading: "lazy",
+              },
+              [],
+            ),
+          ],
+        ),
+        caption,
+        element("details", { className: ["diagram-description"] }, [
+          element("summary", {}, [{ type: "text", value: "Text description" }]),
+          element(
+            "ul",
+            {},
+            node.value
+              .split(/\r?\n/)
+              .map((line) =>
+                line
+                  .replace(/[\u2500-\u257f▲▼►▶→↔]/g, " ")
+                  .replace(/<[-=]+>|[-=]+>|<[-=]+/g, " ")
+                  .replace(/(^|\s)[|\\/^](?=\s|$)/g, " ")
+                  .replace(/\s+/g, " ")
+                  .trim(),
+              )
+              .filter((line) => line && line !== "v")
+              .map((line) => element("li", {}, [{ type: "text", value: line }])),
+          ),
+        ]),
+      ];
       node.type = "paragraph";
       node.children = [];
       node.data = {
         hName: "figure",
         hProperties: {
-          className: [
-            "manual-diagram",
-            ...(entry.asset_slug === "app-data-folders" ? ["manual-folder-map"] : []),
-          ],
+          className: ["manual-diagram"],
         },
         hChildren: children,
       };
@@ -487,6 +440,20 @@ function markdownLinks(source) {
   return links;
 }
 
+/** Markdown reads an unescaped `<placeholder>` as a tag, and the manual would drop the word. */
+function refuseLostWords(page, source) {
+  visit(parser.parse(source), (node) => {
+    if (node.type !== "html") return;
+    const markup = node.value.replace(/<!--[\s\S]*?-->/g, "");
+    for (const [tag, name] of markup.matchAll(/<\/?([^\s/>]*)[^>]*>?/g)) {
+      if (PAGE_TAGS.has(name)) continue;
+      throw new Error(
+        `${page}:${node.position.start.line}: ${tag} is no HTML tag the pages use, so the manual would lose it. For a placeholder write \\${tag}.`,
+      );
+    }
+  });
+}
+
 function searchTopics(root, destination, sources) {
   const topics = [];
   for (const [file, html] of sources) {
@@ -627,6 +594,7 @@ export function createSite({ root, entry = "docs/index.html", diagrams = docDiag
     if (relative.startsWith("docs/assets/motion/")) continue;
     const sourceText = fs.readFileSync(source, "utf8");
     if (source.endsWith(".md")) {
+      refuseLostWords(relative, sourceText);
       pages.set(source, sourceText);
       for (const url of markdownLinks(sourceText)) discover(source, url);
     } else {
@@ -1108,7 +1076,11 @@ export function validateSite(site) {
   return { pages: visited.size, links };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+// Node gives this module its real path, while argv keeps the spelling of a linked folder.
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === fs.realpathSync(path.resolve(process.argv[1]))
+) {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const check = process.argv.includes("--check");
   try {

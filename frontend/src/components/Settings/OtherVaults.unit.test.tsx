@@ -41,6 +41,7 @@ function fakeStore(): ShellStore {
     refreshCapabilities: vi.fn(async () => {}),
     refreshSettings: vi.fn(async () => {}),
     refreshWorkspaces: vi.fn(async () => {}),
+    rereadWorkspaces: vi.fn(async () => {}),
     patch: vi.fn(async () => {
       throw new Error("not used by OtherVaults");
     }),
@@ -222,6 +223,24 @@ test("a failed cancel shows the refusal instead of failing silently", async () =
   );
   // The pending chip is still there: the row was never quietly cleared.
   expect(within(row).getByText("Creation is still in progress")).toBeTruthy();
+});
+
+test.each([
+  [new ShellApiError(0, "timeout"), "No answer in time."],
+  [new ShellApiError(404, "unknown_workspace"), null],
+])("a cancel answered with %s reads the vaults again", async (failure, words) => {
+  const workspace = workspaceFixture({ name: "New vault", bootstrap: "pending" });
+  const listing = listingFixture([workspace]);
+  const capabilities = capabilitiesFixture({ workspace: { chat_only: false } });
+  const api = fakeShellApi({ workspaces: listing });
+  const store = fakeStore();
+  api.fail("cancelBootstrap", failure);
+  render(<OtherVaults api={api} store={store} snapshot={snapshotFixture(capabilities, listing)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(store.afterMutation).toHaveBeenCalledWith(["capabilities", "workspaces"]),
+  );
+  expect(screen.queryByRole("alert")?.textContent ?? null).toBe(words);
 });
 
 test("a failed select shows the refusal instead of failing silently", async () => {

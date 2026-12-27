@@ -19,9 +19,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import stat
 import threading
 import uuid
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,7 +34,6 @@ from anyio.to_thread import run_sync
 
 from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
-from viki_agent.decision_loop.improve import match_tokens
 from viki_agent.domain import CanonicalRoot, PolicyKind
 from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.messaging import card_runs
@@ -47,7 +48,7 @@ from viki_agent.messaging.bot_proposals import (
 )
 from viki_agent.messaging.bot_recall import compose, creator_for
 from viki_agent.messaging.bots import BotError, BotService
-from viki_agent.messaging.dream_ops import DUPLICATE_FACT, Proposal
+from viki_agent.messaging.dream_ops import DUPLICATE_FACT, Proposal, gist, repeats
 from viki_agent.storage import SessionStore, StateError
 from viki_agent.vaults import lesson_body, memory_record
 from viki_agent.vaults.memory import MemoryItem, MemoryService, MemoryServiceError
@@ -60,6 +61,8 @@ log = logging.getLogger(__name__)
 
 MAX_IMPORT_FILES = 40
 MAX_IMPORT_READS = 400  # earlier memory files one import call reads looking for new proposals
+# A record's lines less its two fences and eleven fields: a correction or retirement adds fields.
+MAX_IMPORT_LINES = memory_record.MAX_RECORD_LINES - 13
 # A lesson used this often, found helpful SKILL_MARGIN more times than harmful, and judged helpful
 # in at least SKILL_SCORE_SESSIONS sessions is offered as a skill.
 SKILL_USES = 10
@@ -134,8 +137,12 @@ class BotLearning:
         self.recorder = EpisodeRecorder(self.episodes, tasks=tasks, now=now)
         self.skills: SkillProposalService | None = None
         self._recalled: dict[str, tuple[str, ...]] = {}
+        self._working: dict[str, str] = {}  # the Bot of each watched session in a turn
         self._lock = threading.Lock()
         self._deciding: set[str] = set()
+        self._importing = threading.Lock()
+        # The fence of each session's running process; an entry goes with its process.
+        self._fences: weakref.WeakValueDictionary[str, WriteFence] = weakref.WeakValueDictionary()
 
     def _stamp(self) -> str:
         return stamp(self.now())
@@ -170,7 +177,7 @@ class BotLearning:
             with self._lock:
                 lessons = self._recalled.get(session_id, ())
             self.recorder.watch(session_id, info, lessons)
-        return WriteFence(
+        fence = WriteFence(
             FenceRoots(
                 cwd=vault,
                 vault=vault,
@@ -183,6 +190,8 @@ class BotLearning:
             own=names,
             card_run=lambda: self._card_run(session_id),
         )
+        self._fences[session_id] = fence
+        return fence
 
     def _card_run(self, session_id: str) -> bool:
         """Blocks. Whether the session has a card run the app started; a read error propagates,
@@ -192,15 +201,30 @@ class BotLearning:
 
     def observe(self, session_id: str, envelope: dict[str, Any]) -> None:
         self.recorder.observe(session_id, envelope)
+        kind = envelope.get("type")
+        if kind == "turn.started":
+            info = self.recorder.watching(session_id)
+            if info is not None:
+                with self._lock:
+                    self._working[session_id] = info.bot_id
+        elif kind in ("turn.done", "session.closed"):
+            with self._lock:
+                self._working.pop(session_id, None)
+
+    def working(self, bot_id: str) -> bool:
+        """Whether a watched session of this Bot is in the middle of a turn."""
+        with self._lock:
+            return bot_id in self._working.values()
 
     def records(self, workspace_id: str) -> tuple[MemoryItem, ...]:
-        """Read both stores across policy changes. Only the vault supplies the owner's profile."""
-        items = self.memories.list(workspace_id).items
+        """Read both stores across policy changes. Only the vault supplies the owner's profile.
+        A listing cut short raises: a Bot would lose the unseen records without a word."""
+        items = self.memories.complete(workspace_id)
         if self.app_records is None:
             return items
         return items + tuple(
             item
-            for item in self.app_records.list(workspace_id).items
+            for item in self.app_records.complete(workspace_id)
             if (item.fields.creator or "").startswith("bot:")
         )
 
@@ -211,6 +235,8 @@ class BotLearning:
             stats = self.proposals.stats(workspace_id, bot_id)
         except (MemoryServiceError, StateError) as error:
             log.warning("Bot recall skipped: %s", type(error).__name__)
+            with self._lock:  # this start gets no lesson, so none counts as used in it
+                self._recalled.pop(session_id, None)
             return ""
         recall = compose(items, bot_id, stats, self.now())
         with self._lock:
@@ -218,7 +244,13 @@ class BotLearning:
         return recall.text
 
     def untaint(self, session_id: str) -> bool:
-        return self.episodes.untaint(session_id)
+        """Blocks. Clear the session's own mark, in the store and in its open chat."""
+        removed = self.episodes.untaint(session_id)
+        self.recorder.forget_taint(session_id)
+        fence = self._fences.get(session_id)
+        if fence is not None:
+            fence.forget_taint()
+        return removed
 
     def bot(self, bot_id: str) -> dict[str, Any]:
         try:
@@ -290,6 +322,7 @@ class BotLearning:
         except MemoryServiceError:
             items, records_readable = (), False
         mine = creator_for(bot_id)
+        left_out = compose(items, bot_id, stats, self.now()).left_out
         for item in items:
             if item.fields.creator != mine or item.state == "retired":
                 continue
@@ -304,6 +337,7 @@ class BotLearning:
                     "helpful": stat.helpful if stat else 0,
                     "harmful": stat.harmful if stat else 0,
                     "last_used_at": stat.last_used_at if stat else None,
+                    "no_room": item.fields.id in left_out,
                 }
             )
         return {
@@ -443,19 +477,46 @@ class BotLearning:
                 admission.root_physical_id,
             )
             return None
-        corrected = await holder.correct(
+        try:
+            corrected = await holder.correct(
+                admission.workspace_id,
+                stored.target_id,
+                stored.target_sha256,
+                body["claim"],
+                admission.policy_revision,
+                admission.root_physical_id,
+                sources=_sources(body),
+            )
+        except MemoryServiceError as error:
+            if error.code != "already_corrected":
+                raise
+            replacement_id = error.extra["replacement_id"]
+        else:
+            return corrected.record.memory_id
+        # A previous try may have saved this proposal's replacement and then failed to retire
+        # the old record. Finish that one; a correction from anywhere else makes this stale.
+        replacement = await run_sync(holder.lookup, admission.workspace_id, replacement_id)
+        if (
+            replacement is None
+            or replacement.state != "active"
+            or replacement.claim != body["claim"]
+            or replacement.fields.creator != creator_for(stored.bot_id)
+            or replacement.fields.sources != tuple(_sources(body))
+        ):
+            raise MemoryServiceError("conflict")
+        await holder.retire(
             admission.workspace_id,
             stored.target_id,
             stored.target_sha256,
-            body["claim"],
             admission.policy_revision,
             admission.root_physical_id,
-            sources=_sources(body),
+            retired_by=replacement_id,
         )
-        return corrected.record.memory_id
+        return replacement_id
 
     async def undo(self, proposal_id: str) -> None:
-        """Retire the record an applied add wrote; other ops have no undo."""
+        """Retire the record an applied add wrote; other ops have no undo. A record that is not
+        what the add wrote any more is refused with `record_changed`."""
         stored = await self._claim(proposal_id)
         try:
             if stored.state != "applied" or stored.op not in ADD_OPS or not stored.result_id:
@@ -465,6 +526,8 @@ class BotLearning:
                 holder, item = await run_sync(
                     self._holder, admission, stored.result_id, stored.bot_id
                 )
+                if item is not None and item.fields.retired_by is not None:
+                    raise LearningError("corrected")
                 if item is not None and item.state != "retired":
                     _verify_add(stored, item)
                     if holder is self.memories:
@@ -477,7 +540,8 @@ class BotLearning:
                         admission.root_physical_id,
                     )
             except MemoryServiceError as error:
-                raise LearningError(error.code) from None
+                changed = error.code == "conflict"
+                raise LearningError("record_changed" if changed else error.code) from None
             await run_sync(
                 lambda: self.proposals.decide(
                     proposal_id, expected="applied", state="undone", now=self._stamp()
@@ -528,6 +592,7 @@ class BotLearning:
                     skill_text(item.fields.id, lesson, bot_name),
                     "repeated_request",
                     sessions,
+                    new_only=True,
                 )
             except SkillProposalError:
                 continue
@@ -560,8 +625,13 @@ class BotLearning:
         `nothing_new`, so this is a plain file count, not a prediction of what a click offers."""
         return len(self._legacy_refs(workspace_id, bot_id))
 
-    def import_legacy(self, bot_id: str, trigger: str = "user") -> Run:
-        """Blocks. Up to MAX_IMPORT_FILES new `fact_add` proposals, one per earlier memory file
+    def import_legacy(self, bot_id: str) -> Run:
+        """Blocks. One import at a time: each must see what the one before offered."""
+        with self._importing:
+            return self._import_legacy(bot_id)
+
+    def _import_legacy(self, bot_id: str) -> Run:
+        """Up to MAX_IMPORT_FILES new `fact_add` proposals, one per earlier memory file
         of this Bot (its body, without frontmatter), reading at most MAX_IMPORT_READS of them in
         sorted order so a Bot with many earlier files is imported over several calls. A ref
         already behind an open, rejected or applied proposal (`ProposalStore.fact_add_notes`,
@@ -580,12 +650,12 @@ class BotLearning:
             items = self.records(workspace_id)
         except MemoryServiceError as error:
             raise LearningError(error.code) from None
-        seen = [match_tokens(item.claim) for item in items if item.state != "retired"]
+        seen = [gist(item.claim) for item in items if item.state != "retired"]
         noted: set[str] = set()
         for stored in self.proposals.fact_add_notes(bot_id):
             claim = stored.body.get("claim", "")
             if claim:
-                seen.append(match_tokens(claim))
+                seen.append(gist(claim))
             for note in stored.body.get("notes", []):
                 if isinstance(note, dict) and isinstance(note.get("note"), str):
                     noted.add(note["note"])
@@ -611,10 +681,10 @@ class BotLearning:
             claim = _body(note.source)
             if claim is None:
                 continue
-            tokens = match_tokens(claim)
-            if any(_overlap(tokens, other) >= DUPLICATE_FACT for other in seen):
+            new = gist(claim)
+            if repeats(new, seen, DUPLICATE_FACT):
                 continue
-            seen.append(tokens)
+            seen.append(new)
             proposals.append(
                 Proposal(
                     "fact_add",
@@ -625,15 +695,19 @@ class BotLearning:
                 )
             )
         run = self.proposals.start_run(workspace_id, bot_id, "import", "user", None, self._stamp())
-        stored_count = self.proposals.add(run, proposals, self._stamp())
-        self.proposals.finish_run(
-            run.run_id,
-            reason="" if stored_count else "nothing_new",
-            episodes=0,
-            proposed=stored_count,
-            rejected=read - stored_count,
-            now=self._stamp(),
-        )
+        reason, stored_count, no_room = "internal", 0, 0
+        try:
+            stored_count, no_room = self.proposals.add(run, proposals, self._stamp())
+            reason = "proposals_full" if no_room else "" if stored_count else "nothing_new"
+        finally:
+            self.proposals.finish_run(
+                run.run_id,
+                reason=reason,
+                episodes=0,
+                proposed=stored_count,
+                rejected=read - stored_count - no_room,
+                now=self._stamp(),
+            )
         return run
 
 
@@ -677,6 +751,8 @@ def skill_text(memory_id: str, lesson: lesson_body.Lesson, bot_name: str) -> str
     trigger, its action and first example as the body."""
     trigger = " ".join(lesson.trigger.split()).replace('"', "'")
     description = f"{trigger} (a lesson {' '.join(bot_name.split())} learned)"[:200]
+    # `native_assets._frontmatter` reads no backslash inside quotes and ends at any `---`.
+    description = re.sub("-{3,}", "-", description.replace("\\", "/"))
     lines = [
         "---",
         f"name: lesson-{memory_id[:8]}",
@@ -692,10 +768,6 @@ def skill_text(memory_id: str, lesson: lesson_body.Lesson, bot_name: str) -> str
     return "\n".join(lines) + "\n"
 
 
-def _overlap(left: frozenset[str], right: frozenset[str]) -> float:
-    return len(left & right) / len(left | right) if left and right else 0.0
-
-
 def _body(source: str) -> str | None:
     """A memory file's text as one record claim: frontmatter dropped, blank lines and trailing
     spaces dropped; None when nothing is left or it is too large for a record."""
@@ -708,7 +780,10 @@ def _body(source: str) -> str | None:
     claim = "\n".join(line.rstrip() for line in lines if line.strip())
     if not claim or "\r" in claim:
         return None
-    if len(claim.encode("utf-8")) > memory_record.MAX_CLAIM_BYTES:
+    if (
+        len(claim.encode("utf-8")) > memory_record.MAX_CLAIM_BYTES
+        or claim.count("\n") >= MAX_IMPORT_LINES
+    ):
         return None
     return claim
 

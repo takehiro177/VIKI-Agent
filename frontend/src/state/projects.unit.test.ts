@@ -58,6 +58,7 @@ function folder(over: Partial<WorkspaceJson> & { workspace_id: string }): Worksp
     policy: "ordinary",
     policy_revision: 3,
     root_physical_id: "phys-1",
+    identity: { established: false, git_root_oids: 0, inherits_from: null, probed_at: "" },
     ...over,
   } as WorkspaceJson;
 }
@@ -188,6 +189,7 @@ function pullsOf(
 }
 
 const OID_B = "b".repeat(40);
+const ORIGIN = { name: "origin/main", oid: OID_B, remote: "origin" } as const;
 const NO_REMOTE = { name: null, state: "none", ahead: null, behind: null } as const;
 
 function healthRow(wt: WorktreeJson, over: Partial<HealthWorktreeJson> = {}): HealthWorktreeJson {
@@ -477,10 +479,24 @@ describe("projectRows", () => {
 
   test("an untrusted project's rows offer Trust this project", () => {
     const [group] = rowsFor({
-      folders: [folder({ workspace_id: P1, name: "a", policy: "protected" })],
+      folders: [folder({ workspace_id: P1, name: "a", policy: "existing_readonly" })],
       worktrees: [tree({ branch: "a", name: "a" })],
     });
+    expect(group?.protection).toBeUndefined();
     expect(group?.rows[0]?.action).toEqual<PrimaryAction>({ kind: "trust" });
+  });
+
+  test.each([
+    ["matched", "vault-1"],
+    ["chosen", null],
+  ] as const)("a project protected as %s offers no Trust", (protection, inherits_from) => {
+    const identity = { established: false, git_root_oids: 0, inherits_from, probed_at: "" };
+    const [group] = rowsFor({
+      folders: [folder({ workspace_id: P1, name: "a", policy: "protected", identity })],
+      worktrees: [tree({ branch: "a", name: "a" })],
+    });
+    expect(group).toMatchObject({ trusted: false, protection });
+    expect(group?.rows[0]?.action).toEqual<PrimaryAction>({ kind: "none" });
   });
 
   test("a merged decision offers Clean up, and only a merged one", () => {
@@ -554,7 +570,9 @@ describe("projectRows", () => {
         upstream: null,
         remote: false,
         fastForward: false,
+        uncounted: false,
         base: "main",
+        baseCopy: "local",
       });
       expect(group?.rows[0]?.gitUnknown).toBe(false);
     });
@@ -610,15 +628,14 @@ describe("projectRows", () => {
       expect(odd).toMatchObject({ remote: false, upstream: null });
     });
 
-    test("a null base gives zero counts", () => {
+    test("a null base leaves the commits uncounted", () => {
       const wt = wtx();
       const [group] = rowsFor({
         worktrees: [wt],
         health: healthOf([healthRow(wt, { base_ahead: null, base_behind: null })], { base: null }),
       });
       expect(group?.rows[0]?.facts.git).toMatchObject({
-        ahead: 0,
-        behind: 0,
+        uncounted: true,
         base: "",
         fastForward: false,
       });
@@ -877,7 +894,7 @@ describe("projectRows", () => {
       for (const code of ["gh_missing", "gh_signed_out"] as const) {
         const [group] = rowsFor({
           worktrees: [wt],
-          health: healthOf([published(wt, null)]),
+          health: healthOf([published(wt, null)], { base: ORIGIN }),
           pulls: pullsOf([], { refusal: code }),
         });
         const row = group?.rows[0];
@@ -906,30 +923,46 @@ describe("projectRows", () => {
       const wt = tree({ branch: "viki/pr", name: "pr", purpose: "Fix login" });
       const [group] = rowsFor({
         worktrees: [wt],
-        health: healthOf([published(wt, null)]),
+        health: healthOf([published(wt, null)], { base: ORIGIN }),
         pulls: pullsOf([pullRow(wt, null, false)]),
       });
       expect(group?.rows[0]?.action).toEqual({
         kind: "publish",
         via: "gh",
         branch: "viki/pr",
-        base: "main",
+        base: "origin/main",
         title: "Fix login",
       });
+    });
+
+    test.each([
+      ["with no copy from the remote", { name: "origin/feature", oid: null, remote: "origin" }],
+      ["of this computer only", { name: "feature", oid: OID_B, remote: null }],
+    ])("commits on a base %s show, with no pull request offered into it", (_name, base) => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      for (const upstream of [null, { ahead: 0, behind: 0 }]) {
+        const [group] = rowsFor({
+          worktrees: [wt],
+          health: healthOf([published(wt, upstream)], { base }),
+          pulls: pullsOf([pullRow(wt, null, false)]),
+        });
+        expect(group?.rows[0]?.facts.git).toMatchObject({ ahead: 1, base: "feature" });
+        expect(group?.rows[0]?.action).toEqual({ kind: "start_chat" });
+      }
     });
 
     test("a pushed branch with no pull request offers Open draft PR, titled by its name", () => {
       const wt = tree({ branch: "viki/pr", name: "pr" });
       const [group] = rowsFor({
         worktrees: [wt],
-        health: healthOf([published(wt, { ahead: 0, behind: 0 })]),
+        health: healthOf([published(wt, { ahead: 0, behind: 0 })], { base: ORIGIN }),
         pulls: pullsOf([pullRow(wt, null, false)]),
       });
       expect(group?.rows[0]?.action).toEqual({
         kind: "open_draft",
         via: "gh",
         branch: "viki/pr",
-        base: "main",
+        base: "origin/main",
         title: "pr",
       });
     });
@@ -938,7 +971,7 @@ describe("projectRows", () => {
       const wt = tree({ branch: "viki/pr", name: "pr" });
       const [group] = rowsFor({
         worktrees: [wt],
-        health: healthOf([published(wt, { ahead: 0, behind: 0 })]),
+        health: healthOf([published(wt, { ahead: 0, behind: 0 })], { base: ORIGIN }),
         pulls: pullsOf([pullRow(wt)]),
       });
       expect(group?.rows[0]).toMatchObject({
@@ -963,6 +996,33 @@ describe("projectRows", () => {
       expect(elsewhere?.stage).toBe("idle");
     });
 
+    test.each([
+      ["changes", { changes: 1 }, { stage: "idle", action: { kind: "commit" } }],
+      ["a conflict", { changes: 1, conflicts: 1 }, { stage: "needs_you" }],
+      ["another commit", { head_oid: OID_B }, { stage: "idle" }],
+      ["nothing new", {}, { stage: "merged", action: { kind: "clean_up" } }],
+    ])("a merged pull request beside a worktree with %s", (_name, over, shown) => {
+      const wt = tree({ branch: "viki/pr", name: "pr" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        health: healthOf([healthRow(wt, { head_oid: HEAD, remote, ...over })], { base: ORIGIN }),
+        pulls: pullsOf([pullRow(wt, { state: "MERGED" })]),
+      });
+      expect(group?.rows[0]).toMatchObject(shown);
+    });
+
+    test("an adopted worktree whose pull request merged is removed, never cleaned up", () => {
+      const wt = tree({ branch: "viki/pr", name: "pr", origin: "adopted" });
+      const [group] = rowsFor({
+        worktrees: [wt],
+        pulls: pullsOf([pullRow(wt, { state: "MERGED" })]),
+      });
+      expect(group?.rows[0]).toMatchObject({
+        stage: "merged",
+        action: { kind: "remove_worktree" },
+      });
+    });
+
     test("the cleanup plan's merged verdict still makes a row merged with no pull read", () => {
       const wt = tree({ branch: "viki/pr", name: "pr" });
       const [group] = rowsFor({
@@ -980,7 +1040,7 @@ describe("projectRows", () => {
       });
       const [group] = rowsFor({
         worktrees: [wt],
-        health: healthOf([published(wt, { ahead: 0, behind: 0 })]),
+        health: healthOf([published(wt, { ahead: 0, behind: 0 })], { base: ORIGIN }),
         pulls: pullsOf([pullRow(wt)]),
       });
       expect(group?.rows[0]?.action.kind).not.toBe("merge");
@@ -1047,7 +1107,7 @@ describe("projectRows", () => {
       });
       const [group] = rowsFor({
         worktrees: [wt],
-        health: healthOf([published(wt, null)]),
+        health: healthOf([published(wt, null)], { base: ORIGIN }),
         pulls: pullsOf([pullRow(wt, null, false)]),
       });
       expect(group?.rows[0]?.facts.bot).toBe(false);
@@ -1228,6 +1288,9 @@ describe("words", () => {
 
   test("the other codes a named create answers have their own words", () => {
     expect(createRefusalText("ref_not_found")).toBe("Can't find that branch or commit.");
+    expect(createRefusalText("invalid_base")).toBe(
+      "VIKI Agent can't start from a branch with this name. It can use names with letters, numbers, and . _ - / (up to 100 characters).",
+    );
     expect(createRefusalText("invalid_purpose")).toBe(
       "Keep the purpose to 200 characters or fewer.",
     );
@@ -1251,6 +1314,11 @@ describe("words", () => {
   test("a kept reason shows the cleanup words", () => {
     const wt = tree({ branch: "a" });
     expect(keptReasonText(decision(wt, "dirty"))).toBe("It has uncommitted changes.");
+    // Just after midnight here, whatever day it is in UTC.
+    const local = new Date(2026, 11, 26, 0, 30).toISOString();
+    expect(keptReasonText({ ...decision(wt, "recent"), eligible_at: local })).toContain(
+      "2026-12-26",
+    );
     expect(keptReasonText(decision(wt, "pr_open"))).toBe("Its pull request is still open.");
   });
 
@@ -1272,6 +1340,24 @@ describe("words", () => {
     }
   });
 });
+
+test.each(["creating", "ready"] as const)(
+  "a worktree being made is listed once, as its pending row (%s)",
+  (state) => {
+    // `ready` while its include files are still copied: the create has not answered yet.
+    const making = tree({ branch: "viki/new", name: "new", state });
+    const entry: PendingCreation = {
+      id: "pending-1",
+      workspaceId: P1,
+      target: { workspaceId: P1, policyRevision: 3, rootPhysicalId: "phys-1" },
+      form: { name: "new" },
+      phase: "setting_up",
+      error: null,
+    };
+    const [group] = rowsFor({ worktrees: [making], pending: [entry] });
+    expect(group?.rows.map((row) => row.kind)).toEqual(["pending"]);
+  },
+);
 
 describe("createProjectsStore", () => {
   interface Deferred<T> {
@@ -1486,6 +1572,72 @@ describe("createProjectsStore", () => {
     );
   });
 
+  test("start reads at most two cleanup plans at once; stop drops the waiting ones", async () => {
+    const reads: Deferred<DecisionJson[]>[] = [];
+    const { store, calls } = setup();
+    calls.cleanup.mockImplementation(deferred(reads));
+    store.start([P1, P2, VAULT]);
+    await flush();
+    expect(calls.cleanup.mock.calls.map((c) => c[0])).toEqual([P1, P2]);
+    expect(calls.worktrees).toHaveBeenCalledTimes(1);
+    reads[0]?.resolve([]);
+    await flush();
+    expect(calls.cleanup.mock.calls.map((c) => c[0])).toEqual([P1, P2, VAULT]);
+    store.refresh([P1, P2, VAULT]);
+    store.stop();
+    reads[1]?.resolve([]);
+    await flush();
+    expect(calls.cleanup).toHaveBeenCalledTimes(3);
+  });
+
+  test("a waiting cleanup plan of a project no longer listed is not read", async () => {
+    const reads: Deferred<DecisionJson[]>[] = [];
+    const { store, calls } = setup();
+    calls.cleanup.mockImplementation(deferred(reads));
+    store.start([P1, P2, VAULT]);
+    store.refresh([P1, P2]);
+    for (let i = 0; i < 4; i++) {
+      reads[i]?.resolve([]);
+      await flush();
+    }
+    expect(calls.cleanup.mock.calls.map((c) => c[0])).toEqual([P1, P2, P1, P2]);
+  });
+
+  test.each<[string, Partial<HealthWorktreeJson>]>([
+    ["shows changes", { changes: 2 }],
+    ["shows a conflict", { conflicts: 1 }],
+    ["shows a running rebase", { operation: "rebase" }],
+    ["is at another head", { head_oid: "d".repeat(40) }],
+  ])("a merged verdict is dropped once a newer health read %s", async (_, later) => {
+    const wt = tree({ branch: "a", name: "a" });
+    let row = healthRow(wt, { head_oid: HEAD });
+    const sync = {
+      health: vi.fn(async () => ({
+        workspace_id: P1,
+        base: null,
+        main: null,
+        worktrees: [row],
+      })),
+    };
+    const calls = {
+      roots: vi.fn(async () => ({ roots: [], truncated: false })),
+      worktrees: vi.fn(async () => ({ worktrees: [wt], truncated: false })),
+      cleanup: vi.fn(async () => [decision(wt, "merged", "remove")]),
+    };
+    const store = createProjectsStore(calls as unknown as RootsApi, {
+      timers: { set: () => 1, clear: () => undefined },
+      sync: sync as unknown as SyncApi,
+    });
+    const verdict = () => store.getSnapshot().decisions.get(P1)?.byWorktree.get(wt.worktree_id);
+    store.start([P1]);
+    await flush();
+    expect(verdict()?.reason).toBe("merged");
+    row = healthRow(wt, { head_oid: HEAD, ...later });
+    store.gitChanged(P1);
+    await flush();
+    expect(verdict()).toBeUndefined();
+  });
+
   test("a failed merge-plan read marks that project failed and keeps what it knew", async () => {
     const wt = tree({ branch: "a", name: "a" });
     const { store, calls } = setup([wt], { cleanup: [decision(wt, "merged", "remove")] });
@@ -1571,6 +1723,55 @@ describe("createProjectsStore", () => {
       calls.create.mockRejectedValueOnce(new Error("network"));
       await store.create(target, { name: "n" });
       expect(store.getSnapshot().pending[0]?.error).toBe("unavailable");
+    });
+
+    test("a create whose answer never came is made when the list has its worktree", async () => {
+      const made = tree({ branch: "viki/n", name: "n", created_at: "2026-12-01T00:00:00.000Z" });
+      const { calls } = setup([made]);
+      calls.create.mockRejectedValue(new TypeError("network"));
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        now: () => Date.parse(made.created_at),
+      });
+      expect(await store.create(target, { name: "n", firstMessage: "go" })).toEqual(made);
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test("a create with no answer waits while the server still makes the worktree", async () => {
+      const made = tree({ branch: "viki/n", name: "n", state: "creating" });
+      const listed = [made];
+      const { calls, armed, timers } = setup(listed);
+      calls.create.mockRejectedValue(new RootsApiError("unavailable"));
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        timers,
+        now: () => Date.parse(made.created_at),
+      });
+      store.start([]);
+      const answer = store.create(target, { name: "n", base: "dev" });
+      await flush();
+      expect(store.getSnapshot().pending[0]?.phase).toBe("setting_up");
+      listed[0] = { ...made, state: "ready" };
+      [...armed.values()][0]?.callback();
+      expect(await answer).toMatchObject({ worktree_id: made.worktree_id, state: "ready" });
+      expect(store.getSnapshot().pending).toEqual([]);
+    });
+
+    test("an older worktree of the name does not make an unanswered create succeed", async () => {
+      const older = tree({ branch: "viki/n", name: "n" });
+      const { calls } = setup([older]);
+      calls.create.mockRejectedValue(new RootsApiError("unavailable"));
+      const store = createProjectsStore(calls as unknown as RootsApi, {
+        now: () => Date.parse(older.created_at) + 60_000,
+      });
+      expect(await store.create(target, { name: "n", base: "dev" })).toBeNull();
+      expect(store.getSnapshot().pending[0]).toMatchObject({ error: "unavailable" });
+    });
+
+    test("retry sends the project's identity as it is now", async () => {
+      const { store, calls } = setup();
+      calls.create.mockRejectedValue(new RootsApiError("trust_required"));
+      await store.create(target, { name: "n", base: "dev" });
+      await store.retry("pending-1", { targetOf: () => ({ ...target, policyRevision: 5 }) });
+      expect(calls.create.mock.calls[1]?.[1]).toMatchObject({ policy_revision: 5 });
     });
 
     test("retry sends the same form again and, on success, clears the row", async () => {
@@ -1921,6 +2122,20 @@ describe("createProjectsStore", () => {
       reads[0]?.resolve(answer(P1));
       await flush();
       expect(healthOfP1(store)).toBeUndefined();
+    });
+
+    test("stop leaves the read that follows a git action, for the Work tab", async () => {
+      const reads: Deferred<HealthJson>[] = [];
+      const { store, sync } = withSync();
+      sync.health.mockImplementation(deferred(reads) as never);
+      store.start([]);
+      await flush();
+      store.gitChanged(P1);
+      store.stop();
+      expect(reads[0]?.signal?.aborted).toBe(false);
+      reads[0]?.resolve(answer(P1));
+      await flush();
+      expect(healthOfP1(store)).toMatchObject({ status: "ok" });
     });
 
     test("gitChanged reads only the project it names", async () => {
@@ -2836,6 +3051,63 @@ describe("createProjectsStore", () => {
         [P1, "failed", "unavailable"],
         [P2, "failed", "unavailable"],
       ]);
+    });
+
+    test.each([
+      ["the root is recorded: the rows end as made", true],
+      ["nothing was recorded: the rows fail", false],
+    ])("a lost answer reads the lists again, %s", async (_name, recorded) => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(new RootsApiError("unavailable"));
+      Object.assign(calls, {
+        roots: vi.fn(async () => ({ roots: recorded ? [taskRoot()] : [], truncated: false })),
+        worktrees: vi.fn(async () => ({
+          worktrees: recorded ? madeTrees() : [],
+          truncated: false,
+        })),
+      });
+      const unopened = vi.fn();
+      const made = await store.createAcross(targets, { name: "fix" }, start, unopened);
+      expect(made).toEqual(recorded ? madeTrees() : null);
+      expect(unopened).toHaveBeenCalledTimes(recorded ? 1 : 0);
+      expect(rowsNow(store)).toEqual(
+        recorded
+          ? []
+          : [
+              [P1, "failed", "unavailable"],
+              [P2, "failed", "unavailable"],
+            ],
+      );
+      expect(calls.startTask).toHaveBeenCalledTimes(1);
+    });
+
+    test("a lost answer waits between two trees, until the root is recorded", async () => {
+      const { store, calls, start } = across();
+      calls.startTask.mockRejectedValueOnce(new RootsApiError("unavailable"));
+      const [first, second] = madeTrees().map((one) => ({
+        ...one,
+        created_at: new Date().toISOString(),
+      })) as [WorktreeJson, WorktreeJson];
+      const listed = [[first], [first, { ...second, state: "creating" as const }], [first, second]];
+      calls.worktrees.mockImplementation(async () => ({
+        worktrees: listed[0] ?? [],
+        truncated: false,
+      }));
+      store.start([]);
+      const made = store.createAcross(targets, { name: "fix" }, start);
+      for (let read = 0; read < 3; read += 1) {
+        store.refresh([]);
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(rowsNow(store)).toEqual([
+          [P1, "setting_up", null],
+          [P2, "setting_up", null],
+        ]);
+        if (read < 2) listed.shift();
+      }
+      calls.roots.mockResolvedValue({ roots: [taskRoot()], truncated: false });
+      store.refresh([]);
+      expect(await made).toEqual([first, second]);
+      expect(rowsNow(store)).toEqual([]);
     });
 
     test("Retry on a failed Also in row sends the whole task again, all rows setting up", async () => {

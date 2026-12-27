@@ -1,13 +1,11 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fakeRest, GENERATION, sessionRow, snapshotData } from "../../accept/m3b/fakes";
-import type { ResetOutcome } from "../../clients/app/shellApi";
-import { type DurableApi, DurableApiError } from "../../clients/conversations/durableApi";
+import { type ResetOutcome, ShellApiError } from "../../clients/app/shellApi";
+import { DurableApiError } from "../../clients/conversations/durableApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import type { BotsApi } from "../../clients/messaging/botsApi";
 import type { SavedBotThread } from "../../clients/messaging/botThreadGroups";
-import type { PreparedProfilePreview } from "../../clients/profiles/profileLaunchApi";
-import { t } from "../../i18n/t";
 import { fakeDurable } from "../../testDurable";
 import { FAKE_WORKSPACE_ID } from "../../testShell";
 import {
@@ -190,14 +188,15 @@ test("archived Bot main and task chats can be unarchived in Bots without opening
 });
 
 test.each([
-  ["done", 1, true, true],
-  ["partial", 1, true, true],
-  ["done", 0, true, false],
-  ["refused", 1, true, false],
-  ["done", 1, false, false],
+  ["done", 1, true, true, false],
+  ["partial", 1, true, true, false],
+  ["done", 0, true, false, false],
+  ["done", 0, true, true, true],
+  ["refused", 1, true, false, false],
+  ["done", 1, false, false, false],
 ] as const)(
-  "a command reset (%s, %i removed, matching workspace %s) reconciles only affected groups",
-  async (status, count, matching, reloads) => {
+  "a command reset (%s, %i removed, matching workspace %s) reloads groups: %s, first answer lost: %s",
+  async (status, count, matching, reloads, lost) => {
     const app = setup();
     const saved: SavedBotThread = {
       thread_id: "00000000-0000-4000-8000-000000000044",
@@ -226,16 +225,22 @@ test.each([
       fireEvent.click(screen.getByRole("menuitem", { name: "Data locations" })),
     );
     fireEvent.click(screen.getByLabelText("Send history"));
-    await click("Reset");
-    fireEvent.change(screen.getByLabelText("Type RESET to confirm."), {
-      target: { value: "RESET" },
-    });
-    await act(async () =>
-      fireEvent.click(
-        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reset" }),
-      ),
-    );
-    await settled();
+    if (lost)
+      app.shell.reset = vi
+        .fn(app.shell.reset)
+        .mockRejectedValueOnce(new ShellApiError(0, "timeout"));
+    for (let press = 0; press < (lost ? 2 : 1); press += 1) {
+      await click("Reset");
+      fireEvent.change(screen.getByLabelText("Type RESET to confirm."), {
+        target: { value: "RESET" },
+      });
+      await act(async () =>
+        fireEvent.click(
+          within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reset" }),
+        ),
+      );
+      await settled();
+    }
     expect(app.bots.groups.mock.calls.length - reads).toBe(reloads ? 1 : 0);
     expect(screen.queryAllByText("Saved team task").length === 0).toBe(reloads);
     expect(app.bots.chat).not.toHaveBeenCalled();
@@ -486,7 +491,7 @@ test("Bots primary navigation opens canonical identity and activity without star
   ).toBe(false);
 });
 
-test("Bot memory forgetting opens an unsent request for file confirmation", async () => {
+test("Ask to review opens an unsent request scoped to the Bot's memory folder", async () => {
   const durable = fakeDurable();
   const vaultApi = memoryApiFixture();
   const { launch, socket } = setup({ durable, vaultApi });
@@ -502,7 +507,7 @@ test("Bot memory forgetting opens an unsent request for file confirmation", asyn
   await settled();
   expect(screen.getByRole("button", { name: "Bot settings" })).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask to forget all…");
+  await click("Ask to review");
   await settled();
   expect(launch.prepare).toHaveBeenCalledWith(
     PROFILE,
@@ -517,169 +522,9 @@ test("Bot memory forgetting opens an unsent request for file confirmation", asyn
     `this Bot's requested folder at bot-memory/${BOT}/`,
   );
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toContain(
-    "Ask me to confirm the listed files before changing or deleting anything.",
+    "Do not change the files.",
   );
   expect(durable.submissions).toEqual([]);
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-});
-
-test("asking Bot to change memory opens main chat and appends only the server-bound unsent request", async () => {
-  const vaultApi = memoryApiFixture();
-  const { bots, socket } = setup({ vaultApi });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: { ...prepared, bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false } },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(bots.chat).toHaveBeenCalledExactlyOnceWith(bot);
-  expect(vaultApi.entries).toHaveBeenCalledWith(
-    FAKE_WORKSPACE_ID,
-    undefined,
-    expect.any(AbortSignal),
-  );
-  expect(sessionStorage.getItem("viki.selected")).toBe(SESSION);
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toContain(
-    `bot-memory/${BOT}`,
-  );
-  expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
-});
-
-test("a Codex main chat keeps its draft when asked to change Bot memory", async () => {
-  const durable = fakeDurable();
-  const draft = { key: SESSION, revision: 1, text: "Keep my draft", saved_at: STAMP };
-  durable.drafts.set(SESSION, draft);
-  const { bots } = setup({ vaultApi: memoryApiFixture(), durable });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: {
-      ...prepared,
-      runtime: "codex",
-      draft: { ...draft, attachments: [] },
-      bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-    },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByRole("textbox", { name: "Message" })).toHaveProperty("value", draft.text);
-  expect(screen.getByText(/These memory requests require Claude Code/)).toBeTruthy();
-  expect(durable.saves).toEqual([]);
-});
-
-test("a never-started Bot accepts the profile revision in its first chat preview", async () => {
-  const vaultApi = memoryApiFixture();
-  const neverStarted = { ...bot, chat: { ...bot.chat, profile_revision: null } };
-  const { bots } = setup({ vaultApi }, (api) => {
-    vi.mocked(api.list).mockResolvedValue({
-      bots: [neverStarted],
-      scheduler: { state: "running", attended: true, paused: false },
-    });
-    vi.mocked(api.get).mockResolvedValue({
-      bot: neverStarted,
-      chat_status: { state: "prepared", blockers: [] },
-    });
-  });
-  bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: neverStarted.state_revision,
-    preview: { ...prepared, bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false } },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toContain(
-    `bot-memory/${BOT}`,
-  );
-  expect(screen.queryByText(t("bots.memory.draftError"))).toBeNull();
-});
-
-test("memory request lock spans Bot chat preparation and editor loading", async () => {
-  const vaultApi = memoryApiFixture();
-  const durable = fakeDurable();
-  let resolveDraft!: (draft: {
-    key: string;
-    revision: number;
-    text: string;
-    saved_at: string;
-  }) => void;
-  durable.getDraft = vi.fn(
-    () =>
-      new Promise<Awaited<ReturnType<DurableApi["getDraft"]>>>(
-        (resolve) => (resolveDraft = resolve),
-      ),
-  );
-  const { bots } = setup({ vaultApi, durable });
-  let resolveChat!: (answer: {
-    bot_id: string;
-    state_revision: number;
-    preview: PreparedProfilePreview;
-  }) => void;
-  bots.chat.mockImplementation(() => new Promise((resolve) => (resolveChat = resolve)));
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  const ask = screen.getByRole("button", { name: "Ask Planner to change…" });
-  await act(async () => {
-    fireEvent.click(ask);
-    fireEvent.click(ask);
-  });
-  expect(bots.chat).toHaveBeenCalledTimes(1);
-  expect(ask).toHaveProperty("disabled", true);
-  await act(async () =>
-    resolveChat({
-      bot_id: BOT,
-      state_revision: 1,
-      preview: {
-        ...prepared,
-        bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false },
-      },
-    }),
-  );
-  await waitFor(() => expect(resolveDraft).toBeTypeOf("function"));
-  expect(ask).toHaveProperty("disabled", true);
-  expect(durable.saves).toEqual([]);
-  await act(async () => resolveDraft({ key: SESSION, revision: 0, text: "", saved_at: STAMP }));
-  await settled();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toContain(
-    `bot-memory/${BOT}`,
-  );
-});
-
-test("a Bot memory request without a server binding opens chat with the started-before-memory line", async () => {
-  const vaultApi = memoryApiFixture();
-  const { bots, socket } = setup({ vaultApi });
-  bots.chat.mockResolvedValue({ bot_id: BOT, state_revision: 1, preview: prepared });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await settled();
-  expect(screen.getByText(t("bots.memory.noBinding"))).toBeTruthy();
-  expect(sessionStorage.getItem("viki.selected")).toBe(SESSION);
-  expect(
-    socket.sent.some(
-      (message) => message.type === "session.open" && message.session_id === SESSION,
-    ),
-  ).toBe(true);
   expect(socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });
 
@@ -752,51 +597,4 @@ test("a Bot binding is reacquired after workspace away and back", async () => {
   // count never calls and the Memory dialog calls once it lists a file.
   expect(screen.queryByRole("dialog", { name: "Bot memory" })).toBeNull();
   expect(vaultApi.note).not.toHaveBeenCalled();
-});
-
-test("a workspace roundtrip during editor loading refuses the Bot memory request", async () => {
-  const durable = fakeDurable();
-  let resolveDraft!: (draft: {
-    key: string;
-    revision: number;
-    text: string;
-    saved_at: string;
-  }) => void;
-  durable.getDraft = vi.fn(
-    () =>
-      new Promise<Awaited<ReturnType<DurableApi["getDraft"]>>>(
-        (resolve) => (resolveDraft = resolve),
-      ),
-  );
-  const vaultApi = memoryApiFixture();
-  const app = setup({ vaultApi, durable });
-  const shellStore = mountedShellStore(app.container);
-  app.bots.chat.mockResolvedValue({
-    bot_id: BOT,
-    state_revision: 1,
-    preview: { ...prepared, bot_memory: { bot_id: BOT, ref: `bot-memory/${BOT}`, routine: false } },
-  });
-  await settled();
-  await openBots();
-  await click("Planner");
-  await settled();
-  await act(async () => fireEvent.click(screen.getByText("Bot memory")));
-  await click("Ask Planner to change…");
-  await waitFor(() => expect(resolveDraft).toBeTypeOf("function"));
-  const original = app.shell.data.capabilities;
-  const active = original.workspace.active;
-  if (!active) throw new Error("The fixture has no active workspace");
-  app.shell.data.capabilities = {
-    ...original,
-    workspace: { ...original.workspace, active: { ...active, id: SECOND, name: "Other vault" } },
-  };
-  await act(async () => shellStore.refreshCapabilities());
-  app.shell.data.capabilities = original;
-  await act(async () => shellStore.refreshCapabilities());
-  await act(async () => resolveDraft({ key: SESSION, revision: 0, text: "", saved_at: STAMP }));
-  await settled();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe("");
-  expect(durable.saves).toEqual([]);
-  expect(durable.submissions).toEqual([]);
-  expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });

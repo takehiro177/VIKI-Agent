@@ -7,8 +7,12 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { askText, HELP_GROUPS, HELP_TOPICS, searchHelp, TOUR_REGIONS } from "../../help/helpTopics";
+import { LeftRail } from "../LeftRail/LeftRail";
+import { HelpMenu } from "../TopBar/HelpMenu";
+import { TopBar } from "../TopBar/TopBar";
 import { HelpCenter } from "./HelpCenter";
 import {
   type HelpTopicId,
@@ -216,6 +220,18 @@ describe("a topic page", () => {
     expect(target.current).toEqual({ kind: "topic", id: vaultTopic.related[0] });
   });
 
+  test("a page opened from inside another starts at its top, with the keyboard in it", () => {
+    act(() => openHelp({ kind: "topic", id: "vault" }));
+    const { container } = renderCenter();
+    const page = () => container.querySelector(".help-page") as HTMLElement;
+    const card = container.querySelector(".help-related .help-hit") as HTMLElement;
+    page().scrollTop = 900;
+    card.focus();
+    fireEvent.click(card);
+    expect(page().scrollTop).toBe(0);
+    expect(document.activeElement).toBe(page());
+  });
+
   test("troubleshooting's action opens Settings diagnostics and closes", () => {
     act(() => openHelp({ kind: "topic", id: "troubleshooting" }));
     const { result: target } = renderHook(() => useHelpTarget());
@@ -300,9 +316,15 @@ describe("search", () => {
     );
   });
 
-  test("no match teaches the user to try another word, or ask VIKI", () => {
+  test("no match teaches the user to try another word", () => {
     act(() => openHelp({ kind: "search", query: "zzz_not_in_any_topic" }));
     renderCenter();
+    screen.getByText("No help page matches “zzz_not_in_any_topic”. Try another word.");
+  });
+
+  test("no match offers Ask VIKI only where its button is", () => {
+    act(() => openHelp({ kind: "search", query: "zzz_not_in_any_topic" }));
+    renderCenter({ onAsk: vi.fn(() => true) });
     screen.getByText("No help page matches “zzz_not_in_any_topic”. Try another word, or ask VIKI.");
   });
 });
@@ -370,6 +392,17 @@ describe("Ask VIKI", () => {
   });
 });
 
+describe("Ask VIKI's refused leave", () => {
+  test("null keeps the dialog open without claiming there is no room", () => {
+    act(() => openHelp({ kind: "topic", id: "vault" }));
+    const { result: target } = renderHook(() => useHelpTarget());
+    renderCenter({ onAsk: vi.fn(() => null) });
+    fireEvent.click(screen.getByRole("button", { name: "Ask VIKI" }));
+    expect(target.current).toEqual({ kind: "topic", id: "vault" });
+    expect(screen.queryByText(/no room for another draft/)).toBeNull();
+  });
+});
+
 describe("What's new", () => {
   test("renders public release notes through Markdown", async () => {
     const notes = "# What's new\n\nExample release note.\n";
@@ -379,13 +412,19 @@ describe("What's new", () => {
     screen.getByText("Example release note.");
   });
 
-  test("a rejected load says What's new isn't available in this build", async () => {
+  test("a rejected load says it could not be loaded, and Try again loads it", async () => {
     act(() => openHelp({ kind: "whats-new" }));
-    renderCenter({ loadWhatsNew: () => Promise.reject(new Error("offline")) });
-    await screen.findByText("What's new isn't available in this build.");
+    const load = vi
+      .fn<() => Promise<{ default: string }>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ default: "Example release note." });
+    renderCenter({ loadWhatsNew: load });
+    await screen.findByText("What's new couldn't be loaded. Try again, or reload the window.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Example release note.");
   });
 
-  test("empty release notes say the same thing", async () => {
+  test("empty release notes say What's new isn't available in this build", async () => {
     act(() => openHelp({ kind: "whats-new" }));
     renderCenter({
       loadWhatsNew: () => Promise.resolve({ default: " \n\t" }),
@@ -424,6 +463,19 @@ describe("initial focus", () => {
 });
 
 describe("the tour target", () => {
+  test.each([
+    ["wide", (help: ReactNode) => <LeftRail workspace={{ label: "Vault" }} utilities={help} />],
+    ["narrow", (help: ReactNode) => <TopBar appMenu={help} />],
+  ] as const)("points at Help and the App menu in a %s window", (_width, place) => {
+    render(place(<HelpMenu />));
+    act(() => openHelp({ kind: "tour" }));
+    renderCenter();
+    while (!screen.queryByRole("heading", { name: "Help and settings" }))
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    const pointedAt = document.querySelector(".tour-highlight");
+    expect(pointedAt?.querySelector('[aria-label="Help"]')).toBeTruthy();
+  });
+
   test("renders Tour instead of the backdrop dialog, with the getting-started steps", () => {
     act(() => openHelp({ kind: "tour" }));
     renderCenter();

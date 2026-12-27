@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { FakeSocket, GENERATION } from "../accept/m3b/fakes";
+import { FakeSocket, GENERATION, snapshotData } from "../accept/m3b/fakes";
 import { createViki } from "./viki";
 
 function connected() {
@@ -46,6 +46,26 @@ function liveList(socket: FakeSocket) {
 }
 
 afterEach(() => vi.useRealTimers());
+
+test("a chat on the server's live list stays after its history lease releases", () => {
+  const { viki, socket } = connected();
+  const id = crypto.randomUUID();
+  socket.receive({
+    v: 2,
+    type: "vault.sessions",
+    session_id: "",
+    generation: GENERATION,
+    request_id: "",
+    seq: 1,
+    data: { others: [], live: [id] },
+  });
+  const data = snapshotData();
+  socket.synchronize(id, GENERATION, 0, { ...data, state: { ...data.state, live: true } });
+  const requestId = viki.client.subscriptionId(id);
+  viki.actions.observeHistorySession?.(id)();
+  expect(viki.client.subscriptionId(id)).toBe(requestId);
+  expect(viki.store.getSnapshot().sessions[id]?.synced).toBe(true);
+});
 
 test("history leases release the last ephemeral view and ignore its late frames", () => {
   const { viki, socket } = connected();

@@ -33,10 +33,11 @@ describe("pullSummary", () => {
     );
   });
 
-  test("a draft says Draft instead of the state", () => {
+  test("an open draft says Draft; one closed as a draft says Closed", () => {
     expect(pullSummary(pull({ is_draft: true, review_decision: "APPROVED" })).stateLine).toBe(
       "Draft · Approved",
     );
+    expect(pullSummary(pull({ is_draft: true, state: "CLOSED" })).stateLine).toBe("Closed");
   });
 
   test("counts passed, failed and running checks", () => {

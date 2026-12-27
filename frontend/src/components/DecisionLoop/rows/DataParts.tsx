@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { DataDay, DataTopic } from "../../../clients/decisionLoop/types";
-import { t, tf } from "../../../i18n/t";
+import { t, tf, tn } from "../../../i18n/t";
 import { candidateLabel, formatNumber } from "../wording";
 import "./DataParts.css";
 
@@ -93,7 +93,7 @@ export function InventoryCard({
 }: InventoryCardProps) {
   const headingId = useId();
   return (
-    <article className="dloop-card" aria-labelledby={headingId}>
+    <article className="dloop-inventory-card" aria-labelledby={headingId}>
       <h4 id={headingId}>{name}</h4>
       <p className="dloop-card-meaning">{meaning}</p>
       <p className="dloop-card-count">{formatNumber(count)}</p>
@@ -257,11 +257,15 @@ export function ActivityChart({
   const weekly = range === 365;
   const summary = tf("decision_page.data.activity.summary", {
     range: rangeLabel(range),
-    decisions: formatNumber(totalDecisions),
+    decisions: tn("decision_page.count.decisions", totalDecisions, {
+      n: formatNumber(totalDecisions),
+    }),
     held: formatNumber(totals.held),
     listed: formatNumber(totals.listed),
     attention: formatNumber(totals.attention),
-    reports: formatNumber(totals.reports),
+    reports: tn("decision_page.count.reports", totals.reports, {
+      n: formatNumber(totals.reports),
+    }),
   });
   const max = Math.max(
     1,
@@ -431,7 +435,9 @@ export function AnswerBars({
   );
   const reportsLine = (
     <p className="dloop-data-hint">
-      {tf("decision_page.data.answers.reports", { n: formatNumber(totals.reports) })}
+      {tn("decision_page.data.answers.reports", totals.reports, {
+        n: formatNumber(totals.reports),
+      })}
     </p>
   );
   if (totals.shown === 0 && totals.held === 0) {
@@ -571,7 +577,7 @@ export function TopicTable({
       </table>
       {hidden > 0 ? (
         <button className="btn txt sm" type="button" onClick={() => setShowAll(true)}>
-          {tf("decision_page.data.topics.show_all", { n: hidden })}
+          {tf("decision_page.data.topics.show_all", { n: topics.length })}
         </button>
       ) : null}
     </div>

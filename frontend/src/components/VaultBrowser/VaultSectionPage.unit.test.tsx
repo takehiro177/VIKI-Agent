@@ -41,6 +41,24 @@ function detail(ref: string, tags: string[] | null = null): OverviewNote {
   };
 }
 
+it.each([
+  ["just after midnight", 0, 5],
+  ["just before midnight", 23, 55],
+])("Everything else names the local day a folder last changed %s", (_when, hour, minute) => {
+  render(
+    <VaultSectionPage
+      section="else"
+      listing={[row("notes/a.md", new Date(2026, 11, 25, hour, minute).getTime() / 1000)]}
+      overview={null}
+      listingPartial={false}
+      onOpen={() => {}}
+      onBrowse={() => {}}
+    />,
+  );
+  // The folder's own line, and its latest note's card.
+  expect(screen.getAllByText("File changed 2026-12-25")).toHaveLength(2);
+});
+
 it("uses singular and plural listing counts", () => {
   const { rerender } = render(
     <VaultSectionPage
@@ -345,7 +363,7 @@ it("ranks maps by linked notes and opens one as a map", () => {
     <VaultSectionInsight
       section="maps"
       overview={overview([
-        { ...detail("50-maps/small.md"), title: "Small", links: 1 },
+        { ...detail("50-maps/small.md"), title: null, links: 1, complete: false },
         { ...detail("50-maps/big.md"), title: "Big", links: 9 },
         { ...detail("50-maps/empty.md"), title: "Empty", links: 0 },
       ])}
@@ -356,7 +374,7 @@ it("ranks maps by linked notes and opens one as a map", () => {
   const maps = within(screen.getByRole("list", { name: "Maps by linked notes" })).getAllByRole(
     "button",
   );
-  expect(maps.map((map) => map.textContent)).toEqual(["Big9 linked", "Small1 linked"]);
+  expect(maps.map((map) => map.textContent)).toEqual(["Big9 linked", "small1+ linked"]);
   fireEvent.click(maps[0] as HTMLElement);
   expect(onOpen).toHaveBeenCalledWith("50-maps/big.md", "map", maps[0]);
 });

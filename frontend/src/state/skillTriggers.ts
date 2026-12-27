@@ -78,8 +78,9 @@ function correctionHint(view: SessionView): SkillHint | null {
   return null;
 }
 
+/** The long mark (U+30FC) belongs to no one script, but stands inside Katakana words. */
 function isCjk(ch: string): boolean {
-  return /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(ch);
+  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30fc]/u.test(ch);
 }
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 
@@ -123,15 +124,18 @@ function jaccard(a: readonly string[], b: readonly string[]): number {
 }
 
 /** This chat's first prompt (its own `SessionRow`, else its first turn's user text) matches at
- * least 2 of the up-to-10 other rows (newest `modified` first), skipping empty or slash prompts. */
+ * least 2 of the up-to-10 other rows (newest `modified` first), skipping empty or slash prompts.
+ * Only a first prompt the user typed counts: a routine sends the same one on every run, and a fork
+ * holds its source's. */
 function repeatedRequestHint(view: SessionView, sessions: readonly SessionRow[]): SkillHint | null {
   const thisRow = sessions.find((row) => row.session_id === view.sessionId);
+  if (thisRow?.automatic) return null;
   const pivotText = thisRow ? thisRow.first_prompt : (view.turns[0]?.user?.text ?? "");
   const pivotTokens = tokenize(pivotText);
   if (pivotTokens.length < 3) return null;
 
   const others = sessions
-    .filter((row) => row.session_id !== view.sessionId)
+    .filter((row) => row.session_id !== view.sessionId && !row.automatic)
     .sort((a, b) => parseModified(b.modified) - parseModified(a.modified))
     .slice(0, 10);
 

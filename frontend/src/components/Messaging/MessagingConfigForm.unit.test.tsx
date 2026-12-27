@@ -306,6 +306,15 @@ describe("Save changes is enabled only when the input is complete, fresh, and th
     expect(save().disabled).toBe(true);
   });
 
+  it("keeps every field off while busy, since a landed save refills them", () => {
+    renderForm({ config: savedMattermost(), busy: true });
+    for (const name of ["Server URL", "Your user ID", "Bot token"])
+      expect(screen.getByLabelText<HTMLInputElement>(name).disabled).toBe(true);
+    cleanup();
+    renderForm({ config: savedMattermost(), busy: false });
+    expect(screen.getByLabelText<HTMLInputElement>("Bot token").disabled).toBe(false);
+  });
+
   it("disabled while busy, even with a complete fresh form", () => {
     renderForm({ config: noneConfig(), busy: true });
     fill("Server URL", "https://x.example.com");

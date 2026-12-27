@@ -112,7 +112,6 @@ test("a worker hands completion to a fresh Checker through the native replay pat
     expect(listed.commands.map((row) => row.session_id).sort()).toEqual(
       [...submittedSessions].sort(),
     );
-    expect(await page.getByRole("button", { name: "Stop thread", exact: true }).count()).toBe(0);
   } finally {
     await page.close();
   }

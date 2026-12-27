@@ -33,6 +33,7 @@ export function createSessionWindowsApi(
         const value: unknown = await boundedJson(response, 8192).catch(() => null);
         const row = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
         if (response.ok && row?.opened === true && Object.keys(row).length === 1) return;
+        if (response.ok && row === null) throw new Error("unreadable answer");
         const error =
           row?.error && typeof row.error === "object"
             ? (row.error as Record<string, unknown>)

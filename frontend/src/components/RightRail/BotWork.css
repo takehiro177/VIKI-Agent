@@ -42,7 +42,9 @@
 .bot-work time {
   display: block;
 }
-.bot-work > .rail-section {
+/* The grid's gap sets the space at every density. */
+.bot-work > .rail-section,
+html[data-density="compact"] .bot-work > .rail-section {
   margin-top: 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);

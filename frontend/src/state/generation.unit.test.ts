@@ -152,6 +152,19 @@ test("new target waits for matching synchronization and a correlated local recei
   viki.client.close();
 });
 
+test("a send tells a receipt that never came from a send that never went out", async () => {
+  const { viki, socket } = setup();
+  const id = viki.actions.newSession();
+  socket.synchronize(id);
+  const sent = viki.actions.sendTurn(id, "sent once");
+  await flush();
+  expect(last(socket, "turn.send")).toMatchObject({ text: "sent once" });
+  socket.onclose?.({ code: 1006 });
+  expect(await sent).toBe("unknown");
+  expect(await viki.actions.sendTurn(id, "never sent")).toBe("rejected");
+  viki.client.close();
+});
+
 test("disconnect settles a waiting new-target submission and never dispatches it after reconnect", async () => {
   vi.useFakeTimers();
   const { viki, socket, sockets } = setup();
@@ -289,6 +302,7 @@ test("history errors stop automatic paging and leave session controls usable", a
   const change = viki.actions.setEffort("a", "low");
   socket.acknowledge(last(socket, "session.set_effort"));
   expect(await change).toBe("applied");
+  expect(viki.store.getSnapshot().sessions.a?.nextEffort).toBe("low");
   expect(viki.store.getSnapshot().status).toBe("open");
   viki.client.close();
 });

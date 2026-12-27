@@ -58,6 +58,7 @@ class CaptureListing:
     projects: tuple[str, ...]
     partial: bool
     omitted: int
+    omitted_projects: int
 
 
 def _modified_stamp(mtime: float) -> str:
@@ -75,8 +76,10 @@ def _modified_stamp(mtime: float) -> str:
 
 
 def _captured_value(frontmatter: dict[str, str]) -> str | None:
-    value = frontmatter.get("captured")
-    return value if value is not None and 1 <= len(value) <= 64 else None
+    value = frontmatter.get("captured", "")
+    if len(value) > 1 and value[0] in "\"'" and value[-1] == value[0]:
+        value = value[1:-1]
+    return value if 1 <= len(value) <= 64 else None
 
 
 def _preview(text: str) -> tuple[str, bool]:
@@ -196,4 +199,5 @@ class CaptureService:
             projects=tuple(sorted(projects, key=str.casefold)[:MAX_PROJECTS]),
             partial=scan.partial or omitted > 0 or budget_cut,
             omitted=omitted,
+            omitted_projects=max(0, len(projects) - MAX_PROJECTS),
         )

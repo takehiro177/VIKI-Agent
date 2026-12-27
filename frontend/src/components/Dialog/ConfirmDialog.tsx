@@ -62,9 +62,8 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
-  const bodyId = useId();
-  const sectionsId = useId();
-  const shownSections = sections?.filter((section) => section.items.length > 0);
+  const id = useId();
+  const shownSections = (sections ?? []).filter((section) => section.items.length > 0);
   useModalFocus({ active: true, dialogRef, initialFocusRef: cancelRef, onDismiss: onCancel });
   // The card sits in the page's flow, wherever its host mounts it, and useModalFocus focuses
   // Cancel without scrolling while it makes the rest of the window inert. Mounted outside the
@@ -83,19 +82,19 @@ export function ConfirmDialog({
       role="alertdialog"
       aria-modal="true"
       aria-label={label}
-      aria-describedby={
-        shownSections?.length
-          ? [bodyId, ...shownSections.map((_, index) => `${sectionsId}-${index}`)].join(" ")
-          : undefined
-      }
+      aria-describedby={[
+        `${id}-body`,
+        ...shownSections.map((_, index) => `${id}-${index}`),
+        ...(irreversible ? [`${id}-final`] : []),
+      ].join(" ")}
       tabIndex={-1}
       className={className ? `confirm-dialog ${className}` : "confirm-dialog"}
     >
-      <p id={shownSections?.length ? bodyId : undefined}>{body}</p>
-      {shownSections?.map((section, index) => (
+      <p id={`${id}-body`}>{body}</p>
+      {shownSections.map((section, index) => (
         <div key={section.heading}>
           <p className="confirm-dialog-heading">{section.heading}</p>
-          <ul className="confirm-dialog-list" id={`${sectionsId}-${index}`}>
+          <ul className="confirm-dialog-list" id={`${id}-${index}`}>
             {section.items.map((item) => (
               <li key={item}>{item}</li>
             ))}
@@ -103,7 +102,9 @@ export function ConfirmDialog({
         </div>
       ))}
       {irreversible ? (
-        <p className="confirm-dialog-irreversible">{t("common.confirm.irreversible")}</p>
+        <p className="confirm-dialog-irreversible" id={`${id}-final`}>
+          {t("common.confirm.irreversible")}
+        </p>
       ) : null}
       {error ? (
         <p className="settings-error" role="alert">

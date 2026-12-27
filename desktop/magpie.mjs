@@ -126,6 +126,9 @@ export function createMagpiePanel(
   let lastAppearance = "";
   let styleKey = null;
   let generation = 0;
+  // What the page on screen was when a navigation began, until the next page is there: a refused
+  // navigation keeps the page.
+  let before = null;
 
   async function styleDashboard() {
     const current = ++generation;
@@ -240,32 +243,47 @@ export function createMagpiePanel(
     });
     page.on("will-attach-webview", (event) => event.preventDefault());
     page.on("before-input-event", (event, input) => {
-      if (input.type === "keyDown" && input.key === "Escape") {
+      // Escape during a conversion belongs to the input method.
+      if (input.type === "keyDown" && input.key === "Escape" && !input.isComposing) {
         event.preventDefault();
         close();
       }
     });
   }
+  // Electron says that a navigation started before it asks whether to allow it, so the page that
+  // stays was hidden already.
+  function keepPage() {
+    if (closed || before === null) return;
+    const kept = before;
+    before = null;
+    ({ documentReady, failed, styleKey } = kept);
+    if (documentReady) void styleDashboard();
+  }
   contents.on("will-frame-navigate", (event) => {
     if (isAppUrl(event.url, origin)) return;
     event.preventDefault();
+    if (event.isMainFrame) keepPage();
     if (event.isMainFrame && allowsMagpieOpenUrl(event.url, appOrigin)) onOpenExternal(event.url);
   });
   contents.on("will-redirect", (event) => {
-    if (!isAppUrl(event.url, origin)) event.preventDefault();
+    if (isAppUrl(event.url, origin)) return;
+    event.preventDefault();
+    if (event.isMainFrame) keepPage();
   });
   contents.on("did-start-navigation", (_event, _target, inPlace, mainFrame) => {
     if (mainFrame && !inPlace) {
+      before ??= { documentReady, failed, styleKey };
       documentReady = false;
       presentationReady = false;
+      failed = false;
       styleKey = null;
       generation += 1;
       layout();
     }
   });
   contents.on("dom-ready", () => {
+    before = null;
     documentReady = true;
-    failed = false;
     refreshAppearance(true);
   });
   const headerNavigation = (event) => {
@@ -274,15 +292,15 @@ export function createMagpiePanel(
   };
   header.webContents.on("will-frame-navigate", headerNavigation);
   header.webContents.on("will-navigate", headerNavigation);
+  function showFailure() {
+    if (closed) return;
+    failed = true;
+    void header.webContents.loadURL(magpieHeader(appearance(), true)).catch(() => {});
+  }
   contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
-    if (!closed && isMainFrame && code !== -3) {
-      failed = true;
-      void header.webContents.loadURL(magpieHeader(appearance(), true)).catch(() => {});
-    }
+    if (isMainFrame && code !== -3) showFailure();
   });
-  contents.on("render-process-gone", () => {
-    if (!closed) void header.webContents.loadURL(magpieHeader(appearance(), true)).catch(() => {});
-  });
+  contents.on("render-process-gone", showFailure);
 
   win.contentView.addChildView(header);
   win.contentView.addChildView(dashboard);

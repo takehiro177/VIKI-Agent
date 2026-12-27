@@ -362,6 +362,32 @@ test("a closed chat's tab stays and reopens existing-only", async () => {
   expect(selectedTab()).toBe(B);
 });
 
+test("a chat closed from another window does not hand its place to a draft's tab", async () => {
+  const { socket } = mount();
+  await settled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "half written message" },
+  });
+  await openTabs([A]);
+  const draft = () => screen.getByRole("tab", { name: /^Draft 1/ });
+  expect(draft().getAttribute("aria-selected")).toBe("false");
+  expect(selectedTab()).toBe(A);
+
+  act(() =>
+    socket.receive({
+      v: 2,
+      type: "session.closed",
+      session_id: A,
+      generation: GENERATION,
+      request_id: "",
+      seq: 1,
+      data: { reason: "requested" },
+    }),
+  );
+  expect(tabIdsShown()).toContain(A);
+  expect(draft().getAttribute("aria-selected")).toBe("false");
+});
+
 test("a stored two-pane layout opens each pane's chat existing-only once and selects the focused one", async () => {
   storeLayout(twoPanes());
   const { socket } = mount();

@@ -246,8 +246,13 @@ async def test_a_second_decision_while_applying_is_refused_and_apply_runs_once()
             second = await client.post(url, headers=WRITE, json={"decision": decision})
             assert second.status_code == 409 and code(second) == "not_pending"
         assert len(workers) == 1
+        # Every window sees it is under way; the chat's own list of waiting changes does not.
+        [working] = (await client.get(PATH, headers=AUTH)).json()["changes"]
+        assert working["state"] == "applying" and "error" not in working
+        assert changes.for_session(SESSION)["pending"] == []
         gate.set()
         answer = await asyncio.wait_for(first, HANG_GUARD_S)
+        assert (await client.get(PATH, headers=AUTH)).json()["changes"] == []
     assert answer.json() == {"state": "applied", "result": {"revision": 1}}
     assert calls == 1 and changes.seq == 1 and not workers
 
@@ -291,6 +296,47 @@ def test_a_refused_apply_answers_its_own_code_and_is_not_retried() -> None:
     assert again.status_code == 409 and code(again) == "not_pending"
     assert apply.calls == 1 and changes.seq == 0
     assert states(changes) == ["failed"]
+
+
+def test_a_failed_apply_stays_listed_with_its_reason_until_dismissed() -> None:
+    clock, alive = Clock(), {GRANT}
+    changes = AgentChanges(alive.__contains__, clock=clock)
+    error = AgentChangeError("update_conflict", 409, "The merge stopped with 2 conflicts.")
+    change_id = held(changes, Apply(error=error))
+    client = TestClient(app_for(changes), base_url=BASE)
+    decide(client, change_id)
+    # Neither its deadline nor the end of its chat takes the result away.
+    clock.now += 10_000
+    alive.clear()
+    [failed] = client.get(PATH, headers=AUTH).json()["changes"]
+    assert failed == {
+        "change_id": change_id,
+        "session_id": SESSION,
+        "kind": "setting",
+        "summary": SUMMARY,
+        "expires_in_s": 0,
+        "state": "failed",
+        "error": "The merge stopped with 2 conflicts.",
+    }
+    stop = decide(client, change_id, "stop")
+    assert stop.status_code == 400 and code(stop) == "invalid_input"
+    for _ in range(2):  # a second window may close the same card
+        dismissed = decide(client, change_id, "dismiss")
+        assert dismissed.status_code == 200 and dismissed.json() == {"state": "dismissed"}
+    assert client.get(PATH, headers=AUTH).json()["changes"] == []
+
+
+def test_failed_applies_take_no_slot_and_only_the_newest_16_stay_listed() -> None:
+    changes = AgentChanges(lambda grant_id: True)
+    client = TestClient(app_for(changes), base_url=BASE)
+    ids = [held(changes, Apply()) for _ in range(agent_changes.MAX_PENDING_PER_CHAT - 1)]
+    failed: list[str] = []
+    for _ in range(agent_changes.MAX_FAILED + 1):
+        failed.append(held(changes, Apply(error=RuntimeError())))
+        decide(client, failed[-1])
+    listed = client.get(PATH, headers=AUTH).json()["changes"]
+    assert [view["change_id"] for view in listed] == ids + failed[1:]
+    assert {view.get("error") for view in listed} == {None, "Couldn't apply the change."}
 
 
 def test_an_unexpected_apply_error_answers_unavailable_and_logs_only_its_type(

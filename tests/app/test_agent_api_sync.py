@@ -343,6 +343,29 @@ def test_update_on_another_chats_tree_waits_for_apply_and_applies_the_same_updat
     assert update.calls == [("update", theirs.worktree_id, revision, physical_id, OID, "base")]
 
 
+@pytest.mark.parametrize(
+    ("conflicts", "message"),
+    [
+        (1, "The merge stopped with 1 conflict. Fix it in a chat."),
+        (2, "The merge stopped with 2 conflicts. Fix them in a chat."),
+    ],
+)
+def test_an_applied_update_that_stops_with_conflicts_ends_failed(
+    tmp_path: Path, conflicts: int, message: str
+) -> None:
+    views: list[WorktreeView] = []
+    rig, _trees, _health, update, _ws, _reg = sync_rig(
+        tmp_path, lambda ws: views.append(tree("theirs", ws, owner=OTHER)) or views
+    )
+    update.outcome = UpdateResult("conflict", OID, True, "origin/main", conflicts)
+    body = {"source": "base", "head_oid": OID}
+    held = rig.send("POST", f"worktrees/{views[0].worktree_id}/update", body)
+    stopped = rig.decide(held.json()["pending"]["change_id"])
+    assert code(stopped) == (409, "update_conflict")
+    assert stopped.json()["error"]["message"] == message
+    assert [entry["state"] for entry in rig.journal()] == ["failed"]
+
+
 def test_abort_on_a_window_tree_waits_for_apply(tmp_path: Path) -> None:
     views: list[WorktreeView] = []
     rig, _trees, _health, update, _ws, _reg = sync_rig(

@@ -57,6 +57,26 @@ def test_empty_title_uses_name_and_json_preserves_literal_codepoints():
     )
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "知識の「整理」、その2",
+        "What's new, and why?",
+        "か\u3099",  # a decomposed "ga", as macOS and some converters write it
+        "知識\u3000整理",
+        'C# at 100%, "done" & [more]!',
+        "Re:Plan no#1",
+        "2026-12-25 review",
+        "🧠 ideas",
+    ],
+)
+def test_a_plain_value_is_read_by_yamls_own_rule(value):
+    result = header(f"title: {value}\ntype: {value}\nstatus: {value}\ntags:\n  - {value}")
+    assert result.frontmatter_state == "ready"
+    assert (result.display_title, result.type, result.status) == (value, value, value)
+    assert result.tags == [value]
+
+
 def test_exact_delimiters_and_eof_versus_prefix_closure():
     for opening in (" ---", "--- "):
         assert (
@@ -118,7 +138,25 @@ def test_byte_and_complete_line_caps_do_not_admit_an_unobserved_closing_marker()
         "*alias",
         "|",
         "-title",
-        "a,b",
+        "? a",
+        ": a",
+        ", a",
+        "[a",
+        "{a",
+        "!tag",
+        "> a",
+        "%a",
+        "@a",
+        "`a`",
+        "What: why",
+        "Why:",
+        "~",
+        "2026-12-25T09:00:00Z",
+        "2026-12-25 9:00:00 +09:00",
+        "zero\u200bwidth",
+        "turned\u202eround",
+        "line\u2028end",
+        "private\ue000use",
     ],
 )
 def test_unsupported_scalar_clears_all_header_values(value):

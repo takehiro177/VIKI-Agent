@@ -159,7 +159,7 @@ describe("usageLine next run and order", () => {
     expect(after?.sub).toBe("next run tomorrow 09:00");
     const lead = usageLine({ ...base, nextRuns: [tomorrow] });
     expect(lead?.text).toBe("Next run Tomorrow 09:00");
-    // A date or weekday keeps its own capital: only Today and Tomorrow are lowercased.
+    // A date or weekday keeps its own capital: only Tomorrow is lowercased.
     const far = usageLine({ ...base, reading: reading(), nextRuns: [later] });
     expect(far?.sub).toBe(`next run ${whenLabel(later, NOW)}`);
     expect(far?.sub).not.toMatch(/^next run [a-z]/);

@@ -34,7 +34,6 @@ from typing import Any
 
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit, chunks
-from viki_agent.code.worktree_archive import LONG_PATHS
 from viki_agent.code.worktree_probe import tree_bytes
 from viki_agent.code.worktree_ready import LIST_TIMEOUT_S, parts, readable_include
 from viki_agent.code.worktrees import WorktreeError, WorktreeService, _delete_trash
@@ -62,7 +61,7 @@ _SELF_IGNORE = re.compile(r"(.+):\d+:\*\t(.+)")
 
 def _listed(git: CodeGit, tree: Path, *options: str) -> list[str]:
     raw = git.output(
-        tree, *LONG_PATHS, "ls-files", "-z", "--others", "--ignored", *options,
+        tree, "ls-files", "-z", "--others", "--ignored", *options,
         timeout=LIST_TIMEOUT_S,
     )  # fmt: skip
     return [name for name in raw.split("\0") if name]
@@ -83,9 +82,7 @@ def _answered(git: CodeGit, tree: Path, *options: str, paths: list[str]) -> list
     pathspec magic."""
     lines: list[str] = []
     for batch in chunks(paths):
-        found = git.answer(
-            tree, *LONG_PATHS, "--no-literal-pathspecs", "check-ignore", *options, "--", *batch
-        )
+        found = git.answer(tree, "--no-literal-pathspecs", "check-ignore", *options, "--", *batch)
         lines += (found or "").split("\n")
     return lines
 
@@ -312,7 +309,8 @@ class Reclaimer:
         `PREVIEW_DEADLINE_S` from the start, which `idle_trees` also keeps to: trees not
         reached by then are `not_reached` skips. The deadline is a `monotonic()` moment, which
         `idle_trees` reads as a `time.monotonic` one (the default). A folder that cannot be
-        measured is left out. No token, and no plan held, when nothing is reclaimable."""
+        measured is left out, and a tree with nothing else is a skip: `not_reached` when the time
+        was up, else `unmeasured`. No token, and no plan held, when nothing is reclaimable."""
         self._claim()
         try:
             deadline = self._monotonic() + PREVIEW_DEADLINE_S
@@ -325,7 +323,7 @@ class Reclaimer:
                     skipped.append({"worktree_id": worktree_id, "reason": "not_reached"})
                     continue
                 try:
-                    entries = await asyncio.to_thread(
+                    entries, left_out = await asyncio.to_thread(
                         self._measure, Path(idle.row["path"]), idle.code_root, deadline
                     )
                 except CodeError as exc:
@@ -334,19 +332,28 @@ class Reclaimer:
                     continue
                 if entries:
                     pinned.append(_Pinned(worktree_id, idle.row["workspace_id"], entries))
+                elif left_out:
+                    skipped.append({"worktree_id": worktree_id, "reason": left_out})
             return self._hold(pinned, skipped)
         finally:
             self._busy = False
 
-    def _measure(self, tree: Path, code_root: Path, deadline: float) -> tuple[tuple[str, int], ...]:
+    def _measure(
+        self, tree: Path, code_root: Path, deadline: float
+    ) -> tuple[tuple[tuple[str, int], ...], str]:
+        """The measured folders, largest first, and why one was left out ("" when none was)."""
         sized: list[tuple[str, int]] = []
+        left_out = ""
         for name in ignored_folders(self._git, tree, code_root):
             if self._monotonic() >= deadline:
+                left_out = "not_reached"
                 break
             size = folder_bytes(tree, name)
-            if size is not None:
+            if size is None:
+                left_out = "unmeasured"
+            else:
                 sized.append((name, size))
-        return tuple(sorted(sized, key=lambda entry: (-entry[1], entry[0])))
+        return tuple(sorted(sized, key=lambda entry: (-entry[1], entry[0]))), left_out
 
     def _hold(self, pinned: list[_Pinned], skipped: list[dict[str, str]]) -> dict[str, Any]:
         self._plan = None

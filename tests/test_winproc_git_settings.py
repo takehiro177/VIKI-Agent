@@ -102,7 +102,8 @@ def test_default_git_argv_and_environment_are_unchanged(
     expected_env = {**parent, **_history_env()}
     if index is not None:
         expected_env["GIT_INDEX_FILE"] = str(index)
-    assert seen == [(argv + ["status"], {"cwd": tmp_path, "timeout": 0.04, "env": expected_env})]
+    options = {"cwd": tmp_path, "timeout": 0.04, "env": expected_env, "keep_cr": False}
+    assert seen == [(argv + ["status"], options)]
     assert parent == {"PATH": "synthetic-bin", "GIT_CONFIG_PARAMETERS": "synthetic-parent"}
 
 

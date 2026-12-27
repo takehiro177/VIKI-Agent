@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 import type { AgentInfo, Envelope, HistoryItem, PermissionRequestedData } from "../protocol";
 import { rosterRunning, runningAgents } from "./rows";
 import {
+  approvalLine,
   groupRuns,
   type RunRequests,
   type RunRow,
@@ -560,14 +561,13 @@ test("runLine on a row with one pending request names its tool and summary, with
   expect(runLine(withRequest)).toBe("Wants to write a.md");
 });
 
-test("runLine on a row with several pending requests adds how many more are waiting", () => {
-  const block = routing("r1");
+test("approvalLine adds how many more requests are waiting", () => {
   const requests = [
     permissionCard("req-1", "researcher", { tool: "Write", summary: "a.md" }).data,
     permissionCard("req-2", "researcher", { tool: "Edit", summary: "b.md" }).data,
     permissionCard("req-3", "researcher", { tool: "Bash", summary: "ls" }).data,
   ];
-  expect(runLine(row(block, { requests }))).toBe("Wants to write a.md (+2 more)");
+  expect(approvalLine(requests)).toBe("Wants to write a.md (+2 more)");
 });
 
 test("runLine on a running row with no requests shows its newest nested tool row, trailing an ellipsis while it is not done", () => {

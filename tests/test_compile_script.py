@@ -110,6 +110,7 @@ def test_build_defaults_to_the_real_stage_and_subprocess_run() -> None:
         "distribution": importlib.metadata.distribution,
         "inventory": licence_inventory.write,
         "magpie": prepare_magpie.stage,
+        "magpie_check": prepare_magpie.check,
     }
 
 
@@ -142,6 +143,7 @@ def test_build_stages_runs_nuitka_and_reports_the_binary(
         distribution=_distribution(_NOT_EDITABLE),
         inventory=_no_inventory,
         magpie=lambda *_: None,
+        magpie_check=lambda _: None,
     )
 
     assert staged == [repo]
@@ -165,6 +167,7 @@ def test_build_refuses_a_nonzero_nuitka_exit(tmp_path: Path) -> None:
             tmp_path / "out",
             run=fake_run,
             stage=lambda r: r,
+            magpie_check=lambda _: None,
             distribution=_distribution(_NOT_EDITABLE),
         )
 
@@ -185,6 +188,7 @@ def test_build_refuses_a_missing_binary(tmp_path: Path) -> None:
             out,
             run=fake_run,
             stage=lambda r: r,
+            magpie_check=lambda _: None,
             distribution=_distribution(_NOT_EDITABLE),
         )
 
@@ -214,6 +218,7 @@ def test_build_proceeds_without_a_direct_url_json(tmp_path: Path) -> None:
         distribution=_distribution(None),
         inventory=_no_inventory,
         magpie=lambda *_: None,
+        magpie_check=lambda _: None,
     )
 
     assert staged == [repo]
@@ -245,6 +250,7 @@ def test_build_writes_the_licence_inventory_after_the_binary_check(tmp_path: Pat
         distribution=_distribution(_NOT_EDITABLE),
         inventory=fake_inventory,
         magpie=lambda *_: None,
+        magpie_check=lambda _: None,
     )
 
     assert calls == [(dist, out / "viki-agent-licences.json")]
@@ -278,6 +284,7 @@ def test_build_surfaces_an_inventory_refusal(tmp_path: Path, error: RuntimeError
             distribution=_distribution(_NOT_EDITABLE),
             inventory=fake_inventory,
             magpie=lambda *_: None,
+            magpie_check=lambda _: None,
         )
 
 
@@ -311,6 +318,7 @@ def test_build_deletes_a_stale_inventory_when_the_inventory_step_raises(tmp_path
             distribution=_distribution(_NOT_EDITABLE),
             inventory=fake_inventory,
             magpie=lambda *_: None,
+            magpie_check=lambda _: None,
         )
 
     assert not stale.exists()
@@ -335,6 +343,7 @@ def test_build_deletes_a_stale_inventory_when_nuitka_fails(tmp_path: Path) -> No
             out,
             run=fake_run,
             stage=lambda r: r,
+            magpie_check=lambda _: None,
             distribution=_distribution(_NOT_EDITABLE),
         )
 
@@ -425,6 +434,7 @@ def test_build_refuses_non_ui_private_resources_before_nuitka(tmp_path: Path) ->
             distribution=_distribution(_NOT_EDITABLE),
             inventory=_no_inventory,
             magpie=lambda *_: None,
+            magpie_check=lambda _: None,
         )
 
 
@@ -450,4 +460,19 @@ def test_build_refuses_private_compiled_output_before_inventory(tmp_path: Path) 
             distribution=_distribution(_NOT_EDITABLE),
             inventory=_boom,
             magpie=lambda *_: None,
+            magpie_check=lambda _: None,
+        )
+
+
+def test_build_refuses_an_unprepared_magpie_before_nuitka(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    with pytest.raises(ValueError, match="python scripts/prepare_magpie.py"):
+        compile_script.build(
+            repo,
+            tmp_path / "out",
+            run=_boom,
+            stage=_boom,
+            distribution=_distribution(_NOT_EDITABLE),
+            inventory=_boom,
         )

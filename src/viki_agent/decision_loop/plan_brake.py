@@ -1,7 +1,8 @@
 """The plan brake: whether VIKI holds the chats it starts on its own, and until when.
 
 Every start VIKI makes on its own asks `plan_hold` first; the user's own start does not. The
-rule, over the newest plan reading (`conversations.limits_api.sanitize_reading`'s shape):
+rule, over the newest plan reading of the Claude account the start would run on (`PlanReading`, in
+`conversations.limits_api.sanitize_reading`'s shape):
 
 - No reading yet (None) holds with no end, at every brake, "off" included: the reading lives in
   memory, so until Claude Code reports the plan's use in this launch, VIKI cannot tell a reached
@@ -28,10 +29,13 @@ from datetime import UTC, datetime, timedelta
 # `datetime.fromtimestamp`, which fails on the platform's calendar limits.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-PlanReading = Callable[[], Mapping[str, object] | None]
+# `plan_reading(workspace_id, bot_id)`: the newest reading of the account a new chat rooted in that
+# project, or of that Bot, runs on. No workspace is the folder the app runs in, where every chat
+# without a project of its own runs. It may read the settings: call it in a worker thread.
+PlanReading = Callable[[str | None, str | None], Mapping[str, object] | None]
 
 
-def no_reading() -> None:
+def no_reading(_workspace_id: str | None, _bot_id: str | None) -> None:
     """The default `PlanReading`: no reading, so every start VIKI makes on its own is held."""
     return None
 

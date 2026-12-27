@@ -5,8 +5,10 @@ import {
   ProfileLaunchApiError,
   type ProfileSessionIdentity,
 } from "../../clients/profiles/profileLaunchApi";
-import { tf } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
+import { defaultCodexMode } from "../../state/chatAgents";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
+import { problemText } from "./profileCopy";
 import "./ProfileSessionReview.css";
 
 /** A bound profile session's launch never repairs itself: each blocker code from
@@ -28,31 +30,44 @@ const BLOCKER_REASON: Record<string, string> = {
   connection_invalid:
     "This profile's saved model connection is no longer valid. Update it in Settings or choose another model.",
 };
-/** These four reasons already say the way on, so no drift sentence follows them. */
-const CONNECTION_CODES = new Set([
+/** These reasons already say the way on, so no drift sentence follows them. */
+const SAYS_WAY_ON = new Set([
+  "auto_off",
   "connection_bot_only",
+  "connection_missing",
+  "connections_unavailable",
+  "connection_invalid",
+]);
+const CONNECTION_REASONS = new Set([
   "connection_missing",
   "connections_unavailable",
   "connection_invalid",
 ]);
 const CLAUDE_DEFAULT = "Claude Code's default";
 /** Every blocker but provider_unavailable is drift: nothing brings the old launch back, so the
- * only way on is a fresh draft. A conversation this session is already sending is unaffected —
- * it keeps going until it ends on its own; only starting it again is refused. */
-const DRIFT_WAY_ON =
-  "A conversation this session is already sending keeps going until it ends. " +
-  "To continue after that, start a new draft from the profile in Agents.";
+ * only way on is a new conversation, which only a Bot starts. A conversation this session is
+ * already sending is unaffected: it keeps going until it ends on its own; only starting it again
+ * is refused. */
+const DRIFT = "A conversation this session is already sending keeps going until it ends.";
+const BOT_WAY_ON = "To continue after that, start a new conversation from the Bot.";
+const PROFILE_WAY_ON =
+  "To continue after that, open this profile in Bot settings on the Bots page, choose Use as Bot " +
+  "or Open Bot, and start a conversation there.";
 /** provider_unavailable is not drift — nothing about this launch changed, so a new draft would
  * fail the identical way once the provider is unavailable. The way on is to fix the provider,
  * not to discard this draft. */
 const PROVIDER_WAY_ON = "Check Settings, then use Refresh review.";
 
-function blockedReason(blockers: readonly string[]): string {
-  const reasons = blockers.map(
-    (code) => BLOCKER_REASON[code] ?? `This profile launch is blocked (${code}).`,
-  );
-  if (blockers.every((code) => CONNECTION_CODES.has(code))) return [...new Set(reasons)].join(" ");
-  const wayOn = blockers.includes("provider_unavailable") ? PROVIDER_WAY_ON : DRIFT_WAY_ON;
+function blockedReason(sent: readonly string[], bot: boolean): string {
+  // The server names the model field beside the connection's own code, which says what to do.
+  const blockers = sent.some((code) => CONNECTION_REASONS.has(code))
+    ? sent.filter((code) => code !== "runtime.model")
+    : sent;
+  const reasons = blockers.map((code) => BLOCKER_REASON[code] ?? problemText(code));
+  if (blockers.every((code) => SAYS_WAY_ON.has(code))) return [...new Set(reasons)].join(" ");
+  const wayOn = blockers.includes("provider_unavailable")
+    ? PROVIDER_WAY_ON
+    : `${DRIFT} ${bot ? BOT_WAY_ON : PROFILE_WAY_ON}`;
   return `${[...new Set(reasons)].join(" ")} ${wayOn}`;
 }
 
@@ -144,6 +159,7 @@ export function ProfileSessionReview({
   const preview = result.preview;
   if (!preview) return null;
   if (preview.runtime === "codex") {
+    const mode = defaultCodexMode(preview.prefs.mode);
     return (
       <details className="profile-session-review" open={preview.launchable ? undefined : true}>
         <summary>
@@ -154,9 +170,11 @@ export function ProfileSessionReview({
           {preview.prefs.effort === "default" ? "Model default" : preview.prefs.effort}.
         </p>
         <p>
-          Codex uses this Bot’s saved instructions and team list. Full access lets it edit files,
-          run commands and use the network without asking. Claude Code connections and MCP servers
-          stay off.
+          Codex uses this Bot’s saved instructions and team list.{" "}
+          {mode === "full_access"
+            ? "Full access lets it edit files, run commands and use the network without asking."
+            : t(`codex.mode.${mode}`)}{" "}
+          Claude Code connections and MCP servers stay off.
         </p>
         {!preview.launchable && (
           <p role="alert">
@@ -195,7 +213,9 @@ export function ProfileSessionReview({
       <button type="button" onClick={() => setRefresh((value) => value + 1)}>
         Refresh review
       </button>
-      {!preview.launchable ? <p role="alert">{blockedReason(preview.blockers)}</p> : null}
+      {!preview.launchable ? (
+        <p role="alert">{blockedReason(preview.blockers, preview.bot_memory !== undefined)}</p>
+      ) : null}
       <p>
         Vault policy: {preview.policy}. Model:{" "}
         {preview.prefs.model === null

@@ -8,12 +8,12 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ReadAloudSettings } from "../components/Conversation/ReadAloud";
 import { emptyView, type SessionView, type Turn } from "../state/view";
 import type { DictationApi } from "./dictationTypes";
 import { HANDS_FREE_OFF, REARM_DELAY_MS } from "./handsFree";
 import { type AudioOut, createReadAloud } from "./readAloud";
 import { FIRST_AUDIO_DEADLINE_MS, type UseHandsFreeOptions, useHandsFree } from "./useHandsFree";
+import type { ReadAloudSettings } from "./useReadAloudSettings";
 import { type VoiceboxApi, VoiceboxError, type VoiceboxSettings } from "./voiceboxApi";
 import {
   type PackState,
@@ -183,7 +183,6 @@ function setup({
   } as unknown as DictationApi;
   const settings: VoiceboxSettings = {
     api,
-    url: "http://voicebox.invalid",
     speakWhileWriting,
     ...(engine !== undefined ? { engine } : {}),
   };
@@ -331,6 +330,45 @@ test("a first chunk failing before the speaking render recovers", async () => {
   expect(t.reports()).toEqual([["fallback", "audio_failed"]]);
   await t.endSpeech();
   expect(t.phase()).toBe("rearming");
+});
+
+test.each([
+  ["with a system voice, it reads the answer", [ZIRA], "speaking", "fallback"],
+  ["with none, the mode ends", [], "off", "failed"],
+] as const)(
+  "a later sentence of early speech that fails: %s",
+  async (_name, voices, phase, event) => {
+    const t = setup({ voices: [...voices], speakWhileWriting: true });
+    await t.think();
+    await t.update([T1, turn("t2", "running", `${A} The sec`)]);
+    await t.answer(0);
+    await t.update([T1, turn("t2", "success", `${A} ${B}`)]);
+    await t.fail(1, "voicebox_busy");
+    await t.end();
+    expect(t.played).toEqual([A]);
+    expect(t.spoken).toEqual(voices.length > 0 ? [`${A} ${B}`] : []);
+    expect(t.phase()).toBe(phase);
+    expect(t.now().note).toBe(voices.length > 0 ? "voice_fallback" : null);
+    expect(t.reports()).toEqual([[event, "voicebox_busy"]]);
+  },
+);
+
+test("a mic press while early speech sounds silences the turn, and the loop re-arms at its end", async () => {
+  const t = setup({ speakWhileWriting: true });
+  await t.think();
+  await t.update([T1, turn("t2", "running", `${A} The sec`)]);
+  expect(t.now().sounding).toBe(false);
+  await t.answer(0);
+  expect(t.now().sounding).toBe(true);
+  act(() => t.now().interrupt());
+  expect(t.controller.statusOf("handsfree:t2")).toBe("idle");
+  expect(t.now().sounding).toBe(false);
+  expect(t.phase()).toBe("thinking");
+  await t.update([T1, turn("t2", "success", `${A} ${B}`)]);
+  expect(t.phase()).toBe("rearming");
+  expect(t.asked()).toEqual([A]);
+  expect(t.spoken).toEqual([]);
+  expect(t.reports()).toEqual([]);
 });
 
 test("early speech whose audio ended before its turn ended re-arms", async () => {
