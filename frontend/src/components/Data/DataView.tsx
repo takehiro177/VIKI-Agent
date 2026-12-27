@@ -101,13 +101,13 @@ export function DataView({
 
   return (
     <div className="data-view">
-      <header className="data-view-header">
+      <header className="page-head">
         {renderBack?.(() => onNavigate({ view: "chat" })) ?? (
           <button type="button" className="btn txt sm" onClick={() => onNavigate({ view: "chat" })}>
             {t("shell.nav.back_to_chat")}
           </button>
         )}
-        <h1 ref={h1Ref} tabIndex={-1}>
+        <h1 className="page-title" ref={h1Ref} tabIndex={-1}>
           {t("data.title")}
         </h1>
       </header>

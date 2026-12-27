@@ -132,7 +132,7 @@ test("the value keeps its identity while the mode does not change", () => {
 // These are the supported src/viki_agent/app/settings.py font scales. The viewport still uses CSS pixels;
 // root zoom reduces the local width available to dock a rail inside it.
 test.each(
-  [0.85, 1, 1.15, 1.3, 1.5].flatMap((scale) =>
+  [0.75, 0.85, 1, 1.15, 1.3, 1.5].flatMap((scale) =>
     [800, 1280].map((threshold) => ({ scale, threshold })),
   ),
 )(
@@ -161,6 +161,7 @@ test("live root style changes update both docking decisions without a window res
   expect(result.current).toEqual({ leftDocked: true, rightDocked: false });
   for (const [scale, leftDocked, rightDocked] of [
     ["1.5", false, false],
+    ["0.75", true, true],
     ["0.85", true, true],
     ["1.15", true, false],
     ["1.3", true, false],

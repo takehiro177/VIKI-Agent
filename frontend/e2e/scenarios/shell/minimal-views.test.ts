@@ -450,7 +450,10 @@ async function expectFit(page: Page, selector: string) {
       ...root.querySelectorAll<HTMLElement>(
         "button,input,select,textarea,summary,small,p,span,h1,h2,h3,dt,dd,pre",
       ),
-    ].filter((el) => el.getClientRects().length > 0);
+    ].filter(
+      // Back stands 8px outside the page, so that its arrow's tip is on the page's edge.
+      (el) => el.getClientRects().length > 0 && el.closest(".page-back") === null,
+    );
     return {
       width: innerWidth,
       root: bounds(root),

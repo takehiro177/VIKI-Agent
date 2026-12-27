@@ -296,9 +296,7 @@ describe("BotRoutines", () => {
 
   it("uses shared global routine settings and labels their scope", async () => {
     const { all } = setup();
-    expect(
-      screen.getByText("These scheduling and notification settings apply to all routines."),
-    ).toBeTruthy();
+    expect(screen.getByText("These settings apply to every Bot's routines.")).toBeTruthy();
     await click("Pause all");
     expect(all.onSettings).toHaveBeenCalledWith({ "routines.paused": true });
   });

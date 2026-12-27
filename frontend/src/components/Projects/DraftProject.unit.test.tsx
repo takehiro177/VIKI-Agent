@@ -33,7 +33,7 @@ test("a draft whose project was changed since the pick says what to do, not 'Try
       words = refusalText((error as { code: string }).code);
     }
   });
-  expect(words).toBe("Project changed — choose again");
+  expect(words).toBe("Project changed. Choose again.");
   expect(startTask).not.toHaveBeenCalled();
 });
 

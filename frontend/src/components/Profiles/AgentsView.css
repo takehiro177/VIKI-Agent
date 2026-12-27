@@ -33,6 +33,11 @@
   outline-offset: 2px;
 }
 
+/* The profiles list inside the Agents page has no Back beside its title. */
+.agents-view .profiles-view .page-title {
+  margin-inline-start: 0;
+}
+
 .native-assets,
 .tools-inventory {
   display: flex;

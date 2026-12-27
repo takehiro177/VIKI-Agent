@@ -688,7 +688,6 @@ export function QuestionCard({
               className="jp"
               value={otherText}
               disabled={answered}
-              placeholder="Enter a response…"
               onChange={(event) => setOtherText(event.target.value)}
               onKeyDown={(event) => {
                 if (isComposingEvent(event)) return; // the IME's own Enter closes its candidate window

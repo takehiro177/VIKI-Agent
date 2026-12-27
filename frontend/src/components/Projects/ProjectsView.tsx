@@ -419,7 +419,13 @@ export function ProjectsView({
                 type="button"
                 className="btn go sm"
                 disabled={creatable.length === 0 || openRefused}
-                title={openRefused ? noWorktreeWords(open) : undefined}
+                title={
+                  openRefused
+                    ? noWorktreeWords(open)
+                    : creatable.length === 0
+                      ? t("projects.new_worktree.off")
+                      : undefined
+                }
                 onClick={() => openForm(selection ? { workspaceId: selection.workspaceId } : {})}
               >
                 {t("projects.new_worktree")}

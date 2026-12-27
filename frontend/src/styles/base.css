@@ -85,6 +85,66 @@ body {
   }
 }
 
+/* Every field starts from the app's own box, not the browser's. `:where` keeps these at no
+   specificity, so any component rule wins. */
+:where(
+  select,
+  textarea,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+) {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--b-alt);
+  border-radius: 6px;
+  background: var(--s0);
+  color: var(--t0);
+  font: inherit;
+  font-size: 13px;
+}
+
+:where(textarea) {
+  resize: vertical;
+}
+
+/* The message box dims with its composer, not by itself. */
+:where(select, input, textarea:not(.composer-box)):where(:disabled) {
+  opacity: 0.5;
+}
+
+/* A column is at least as wide as the longest word of its name, also in a box that breaks words
+   anywhere. */
+:where(thead th) {
+  overflow-wrap: normal;
+}
+
+/* A button without a class starts as the app's quiet one. Tabs and options have their own looks. */
+:where(button:not([class], [role])) {
+  padding: 6px 12px;
+  border: 1px solid var(--b-alt);
+  border-radius: 6px;
+  background: none;
+  color: var(--t0);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+:where(button:not([class], [role])):where(:hover) {
+  background: var(--fill-hi);
+}
+
+:where(button:not([class], [role])):where(:disabled, [aria-disabled="true"]) {
+  background: none;
+  cursor: default;
+  opacity: 0.5;
+}
+
+:where(select, input, textarea, button:not([class], [role])):where(:focus-visible) {
+  outline: 2px solid var(--or);
+  outline-offset: 2px;
+}
+
 .lbl {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -153,6 +213,15 @@ body {
   color: var(--t2);
 }
 
+/* A primary button that is off is an outline with quiet text, not a gray block. */
+.btn.go:disabled,
+.btn.go[aria-disabled="true"] {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--t3);
+  opacity: 1;
+}
+
 .btn.sm {
   height: 32px;
   padding: 0 12px;
@@ -186,8 +255,9 @@ body {
   color: var(--t1);
 }
 
-/* The Back row of a page (App's renderBack). It follows `.btn.sm` and `.btn.txt`, at the same
-   specificity, so its inline-start padding of 0 wins and Back's text starts on the page's edge. */
+/* Back (App's renderBack). The chat view draws it as a row; it follows `.btn.sm` and `.btn.txt`,
+   at the same specificity, so its inline-start padding of 0 wins and the arrow starts on the
+   edge. */
 .page-back {
   display: flex;
   flex-wrap: wrap;
@@ -209,6 +279,21 @@ body {
 
 html[data-motion="reduce"] .btn {
   transition: none;
+}
+
+/* On a page it is an arrow beside the title, and takes no room: with no top or left it stands
+   where it would in the flow, over the space `.page-title` leaves. The 8px start puts the arrow's
+   tip on the page's edge. */
+.app-view .page-back {
+  position: absolute;
+  z-index: 1;
+}
+
+.app-view .page-back > .btn {
+  justify-content: center;
+  width: 32px;
+  margin-inline-start: -8px;
+  padding: 0;
 }
 
 .btn:has(> .ico) {
@@ -274,16 +359,17 @@ html[data-motion="reduce"] summary::before {
 .page-head {
   display: grid;
   grid-template-columns: minmax(min(10rem, 100%), 1fr) auto;
-  align-items: center;
+  align-items: start;
   gap: 4px 16px;
   margin: 0 0 16px;
 }
 
+/* A 32px line that starts 32px in: Back stands beside it. */
 .page-title {
-  margin: 0;
+  margin: 0 0 0 32px;
   font-size: 24px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 32px;
   color: var(--t0);
   text-wrap: balance;
 }
@@ -360,6 +446,7 @@ html[data-motion="reduce"] summary::before {
 .page-head > .page-actions {
   grid-row: 1;
   grid-column: 2;
+  min-height: 32px;
 }
 
 .attention-count {
@@ -398,6 +485,11 @@ html[data-motion="reduce"] summary::before {
   background: var(--fill-hi);
   box-shadow: inset 2px 0 0 var(--or);
   color: var(--t0);
+}
+
+.mi[data-disabled] {
+  color: var(--t3);
+  cursor: default;
 }
 
 .mi .d {
@@ -519,6 +611,10 @@ html[data-motion="reduce"] summary::before {
   }
 
   .btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  :where(select, input, textarea, button:not([class], [role])):where(:focus-visible) {
     outline: 2px solid Highlight;
   }
 

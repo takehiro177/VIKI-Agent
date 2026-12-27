@@ -231,7 +231,7 @@ export const catalog = defineCatalog({
     "bots.search.empty": "No Bots match your search.",
     "bots.home.title": "Choose a Bot for the work",
     "bots.home.body":
-      "Keep ongoing work in a Bot's main chat. Start a task thread for a separate topic. Chief can route work through Kanban when its skills are installed.",
+      "Keep ongoing work in a Bot's main chat. Start a task thread for a separate topic.",
     "bots.config": "Bot settings",
     "bots.subagents": "Subagents",
     "bots.subagents.tab": "Subagents & skills",

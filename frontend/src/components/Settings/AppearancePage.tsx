@@ -53,10 +53,9 @@ const LABEL_KEY: Readonly<Record<AppearanceKey, Key>> = {
   reduce_motion: "settings.key.accessibility_reduce_motion.label",
 };
 
-const DESC_KEY: Readonly<Record<AppearanceKey, Key>> = {
-  theme: "settings.key.appearance_theme.desc",
+/** Only the rows that say more than their label and choices do. */
+const DESC_KEY: Readonly<Partial<Record<AppearanceKey, Key>>> = {
   density: "settings.key.appearance_density.desc",
-  font_scale: "settings.key.accessibility_font_scale.desc",
   reduce_motion: "settings.key.accessibility_reduce_motion.desc",
 };
 
@@ -110,8 +109,8 @@ function AppearanceRow({
   const documentKey = DOCUMENT_KEY[appKey];
   const controlId = `appearance-${appKey}`;
   const descId = `${controlId}-desc`;
-  const showDescription = appKey === "reduce_motion" || appKey === "density";
-  const describedBy = [showDescription ? descId : null, readOnlyReasonId]
+  const descKey = DESC_KEY[appKey];
+  const describedBy = [descKey ? descId : null, readOnlyReasonId]
     .filter((id): id is string => id !== null)
     .join(" ");
   const meta = rowMeta(source, applies);
@@ -119,9 +118,9 @@ function AppearanceRow({
     <div className="settings-row" data-setting-key={documentKey}>
       <div className="settings-row-label">
         <label htmlFor={controlId}>{t(LABEL_KEY[appKey])}</label>
-        {showDescription && (
+        {descKey && (
           <p className="settings-row-desc" id={descId}>
-            {t(DESC_KEY[appKey])}
+            {t(descKey)}
           </p>
         )}
       </div>

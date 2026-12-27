@@ -17,7 +17,8 @@
 .vault-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  /* The tall search field must not move the title. */
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px 24px;
   margin: 0;
@@ -29,11 +30,6 @@
   align-items: baseline;
   gap: 2px 12px;
   min-width: 0;
-}
-
-.vault-head-title > .page-title,
-.vault-head-title > .page-intro {
-  margin: 0;
 }
 
 .vault-search {
@@ -508,6 +504,24 @@
 .vault-inspector textarea {
   max-width: 100%;
   overflow: auto;
+}
+
+/* A note is written across the whole width: its path and its text each under their label. */
+.vault-editor :is(label, input, textarea) {
+  display: block;
+  width: 100%;
+}
+
+.vault-editor label {
+  font-size: 13px;
+}
+
+.vault-editor :is(input, textarea) {
+  margin-block: 4px 8px;
+}
+
+.vault-editor > .btn {
+  margin-inline-end: 8px;
 }
 
 /* Links and backlinks under the text: two columns once the reader is wide enough. */

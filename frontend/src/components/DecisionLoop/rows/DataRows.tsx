@@ -43,8 +43,8 @@ function changed(value: string | null): string {
 
 function proposalCounts(wordings: number, changes: number): string {
   return tf("decision_page.data.kind.proposals.count", {
-    wordings: tn("decision_page.count.wordings", wordings, { n: wordings }),
-    changes: tn("decision_page.count.vault_changes", changes, { n: changes }),
+    wordings: tn("decision_page.count.wordings", wordings, { n: formatNumber(wordings) }),
+    changes: tn("decision_page.count.vault_changes", changes, { n: formatNumber(changes) }),
   });
 }
 
@@ -199,7 +199,7 @@ export function DataRow({
           heading: t("decision_page.data.all.removes"),
           items: [
             tn("decision_page.data.all.remove.decisions", decisionCount, {
-              n: decisionCount,
+              n: formatNumber(decisionCount),
             }),
             t("decision_page.data.all.remove.suggestions"),
             t("decision_page.data.all.remove.calls"),
@@ -298,10 +298,13 @@ export function DataRow({
                 count={summary.suggestions.open + summary.suggestions.closed}
                 dates={dates(summary.suggestions.oldest, summary.suggestions.newest)}
                 limit={tf("decision_page.data.kind.suggestions.limit", {
-                  max: summary.suggestions.max_open,
+                  max: formatNumber(summary.suggestions.max_open),
                   days: summary.suggestions.closed_days,
                 })}
-                note={tf("decision_page.data.kind.suggestions.count", summary.suggestions)}
+                note={tf("decision_page.data.kind.suggestions.count", {
+                  open: formatNumber(summary.suggestions.open),
+                  closed: formatNumber(summary.suggestions.closed),
+                })}
                 meters={[
                   {
                     id: "suggestions",
@@ -357,7 +360,7 @@ export function DataRow({
                 count={summary.chats.count}
                 dates={dates(summary.chats.oldest, summary.chats.newest)}
                 limit={t("decision_page.data.no_limit")}
-                note={`${tn("decision_page.data.kind.chats.count", summary.chats.count, { n: summary.chats.count, running: summary.chats.running })} ${t("decision_page.data.kind.chats.kept")}`}
+                note={`${tn("decision_page.data.kind.chats.count", summary.chats.count, { n: formatNumber(summary.chats.count), running: formatNumber(summary.chats.running) })} ${t("decision_page.data.kind.chats.kept")}`}
                 actions={[]}
               />
               <InventoryCard
@@ -378,7 +381,9 @@ export function DataRow({
                     label: tn(
                       "decision_page.data.proposals.meter.wordings",
                       summary.proposals.wordings,
-                      { n: summary.proposals.wordings },
+                      {
+                        n: formatNumber(summary.proposals.wordings),
+                      },
                     ),
                   },
                   {
@@ -388,7 +393,9 @@ export function DataRow({
                     label: tn(
                       "decision_page.data.proposals.meter.changes",
                       summary.proposals.changes,
-                      { n: summary.proposals.changes },
+                      {
+                        n: formatNumber(summary.proposals.changes),
+                      },
                     ),
                   },
                 ]}
@@ -400,7 +407,7 @@ export function DataRow({
                 count={summary.preferences.muted}
                 dates={changed(summary.preferences.updated)}
                 limit={t("decision_page.data.kind.preferences.limit")}
-                note={`${tn("decision_page.data.kind.preferences.count", summary.preferences.muted, { muted: summary.preferences.muted })} ${summary.preferences.learned ? t("decision_page.data.kind.preferences.learned") : t("decision_page.data.kind.preferences.not_learned")} ${t("decision_page.data.kind.preferences.kept")}`}
+                note={`${tn("decision_page.data.kind.preferences.count", summary.preferences.muted, { muted: formatNumber(summary.preferences.muted) })} ${summary.preferences.learned ? t("decision_page.data.kind.preferences.learned") : t("decision_page.data.kind.preferences.not_learned")} ${t("decision_page.data.kind.preferences.kept")}`}
                 actions={[
                   {
                     label: t("decision_page.data.open_learning"),
@@ -501,7 +508,9 @@ export function DataRow({
         ) : null}
         {/* Outside the summary block: the result must show even when the read after it fails. */}
         {deleted !== null ? (
-          <p role="status">{tn("decision_page.data.all.done", deleted, { n: deleted })}</p>
+          <p role="status">
+            {tn("decision_page.data.all.done", deleted, { n: formatNumber(deleted) })}
+          </p>
         ) : null}
       </div>
     </DecisionRow>

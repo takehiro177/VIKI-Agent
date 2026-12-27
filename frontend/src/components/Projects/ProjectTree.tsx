@@ -49,7 +49,7 @@ export interface ProjectTreeProps {
 }
 
 /** One line of why: the stage's own words, or a failed creation's refusal. */
-function whyText(row: ProjectRow): string {
+function whyText(row: ProjectRow): string | null {
   if (row.facts.protected) return t("projects.why.protected");
   if (row.action.kind === "trust") return t("projects.why.untrusted");
   if (row.stage === "needs_you" && row.kind === "pending") return createRefusalText(row.error);
@@ -73,11 +73,12 @@ function RowLine({
   const worktreeId = row.worktreeId;
   const steps = showsSteps(row) && row.pendingId !== null ? row.pendingId : null;
   const git = gitWords(row);
+  const why = whyText(row);
   const pr = prWords(row).words;
   // Nothing to press while GitHub is the one to act: the words stand in for the button.
   const waiting = action.kind === "waiting_checks" || action.kind === "waiting_review";
   return (
-    <li className="projects-row" data-stage={row.stage} data-key={row.key}>
+    <li className="projects-row" data-kind={row.kind} data-stage={row.stage} data-key={row.key}>
       <StageMark stage={row.stage} />
       <div className="projects-row-body">
         <div className="projects-row-title">
@@ -106,9 +107,9 @@ function RowLine({
             base={base}
             onRetry={props.onRetry}
           />
-        ) : (
-          <p className="projects-row-why">{whyText(row)}</p>
-        )}
+        ) : why !== null ? (
+          <p className="projects-row-why">{why}</p>
+        ) : null}
         {git ? <p className="projects-row-git">{git}</p> : null}
         {pr ? (
           <p className="projects-row-git">

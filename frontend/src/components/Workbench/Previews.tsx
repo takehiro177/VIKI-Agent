@@ -33,6 +33,8 @@ const copy = {
   port: "Port",
   submit: "Start",
   submitting: "Starting…",
+  fill: `Enter a command and a port from ${PORT_MIN} to ${PORT_MAX} first.`,
+  removing: "Wait until it is removed.",
   none: "No previews.",
   open: "Open preview",
   opening: "Opening…",
@@ -345,6 +347,7 @@ function PreviewsPanel({
                             data-preview={id}
                             data-action="remove"
                             disabled={removing.has(id)}
+                            title={removing.has(id) ? copy.removing : undefined}
                             onClick={() =>
                               void runAction(setRemoving, preview, () => api.remove(id))
                             }
@@ -388,7 +391,12 @@ function PreviewsPanel({
                   onChange={(event) => setPort(event.target.value)}
                 />
               </label>
-              <button type="submit" className="btn go sm" disabled={starting || !startable}>
+              <button
+                type="submit"
+                className="btn go sm"
+                disabled={starting || !startable}
+                title={startable ? undefined : copy.fill}
+              >
                 {starting ? copy.submitting : copy.submit}
               </button>
             </form>

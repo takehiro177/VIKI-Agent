@@ -231,7 +231,7 @@ export const catalog = defineCatalog({
     "routines.editor.retest": "After you save, it needs a test run again.",
     "routines.editor.enabled_note":
       "What you save is used from the next scheduled run. A run in progress continues with its original content.",
-    "routines.editor.no_profiles": "There are no profiles. Create one on the Agents screen.",
+    "routines.editor.no_profiles": "There are no profiles yet. Create one in Bots › Bot settings.",
     "routines.editor.profiles_failed": "Could not load your profiles.",
     "routines.retry": "Retry",
     "routines.editor.discard": "Discard unsaved changes?",

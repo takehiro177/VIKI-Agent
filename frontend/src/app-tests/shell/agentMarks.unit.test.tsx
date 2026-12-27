@@ -364,7 +364,7 @@ test("an ordinary chat's tab leads with Claude Code and names what it runs on", 
   await receive(app, PLAIN, started("sonnet"));
   await settled();
   expect(lead(PLAIN)?.querySelector('img[src="/logos/agents/claude.svg"]')).toBeTruthy();
-  expect(tab(PLAIN)?.getAttribute("title")).toBe("VIKI · Powered by Claude · Sonnet · low");
+  expect(tab(PLAIN)?.getAttribute("title")).toBe("VIKI · Sonnet · low");
 });
 
 /** Chat `id` working and reported live while the other tab `away` is the one on screen: the
@@ -422,7 +422,7 @@ test("a Bot chat's tab keeps its face and names the Bot with what it runs on", a
   await settled();
   expect(lead(SESSION)?.querySelector(".bot-face")).toBeTruthy();
   expect(lead(SESSION)?.querySelector(".viki-mark")).toBeNull();
-  expect(tab(SESSION)?.getAttribute("title")).toBe("Planner · Powered by Claude · Sonnet · low");
+  expect(tab(SESSION)?.getAttribute("title")).toBe("Planner · Sonnet · low");
 });
 
 test("a chat's Live now row leads with Claude Code", async () => {
@@ -446,9 +446,7 @@ test("a chat's Home names the model it runs on", async () => {
   app.socket.synchronize(PLAIN, GENERATION);
   await receive(app, PLAIN, started("sonnet"));
   await settled();
-  expect(window.document.querySelector(".chat-home-runs")?.textContent).toBe(
-    "Powered by Claude · Sonnet · low",
-  );
+  expect(window.document.querySelector(".chat-home-runs")?.textContent).toBe("Sonnet · low");
 });
 
 test("the saved connections are read only once a chat runs on one", async () => {

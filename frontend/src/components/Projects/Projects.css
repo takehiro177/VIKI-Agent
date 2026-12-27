@@ -8,18 +8,11 @@
   align-items: start;
   gap: 24px;
   min-width: 0;
-  padding: 24px;
   color: var(--t1);
 }
 
 .projects-view[data-page="open"] {
   grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
-}
-
-/* Back's row sits outside the view (a note may come between), so it takes the view's own inline
-   padding to share its edge. */
-.page-back:has(~ .projects-view) {
-  padding-inline: 24px;
 }
 
 .projects-tree-pane {
@@ -86,6 +79,17 @@
   font-size: 13px;
   line-height: 1.5;
   color: var(--t2);
+}
+
+/* A narrow window's open page has no title: its own back link is the first line, so it leaves
+   Back its room. So does App's note above the view. */
+.page-back + .projects-view .projects-page-pane > .projects-back {
+  margin-inline-start: 32px;
+}
+
+.app-view > .projects-note {
+  margin-bottom: 12px;
+  padding: 6px 0 6px 32px;
 }
 
 .projects-groups,
@@ -294,6 +298,58 @@ button.projects-row-name {
   outline-offset: 2px;
 }
 
+/* Beside an open page the tree is a list, not a table squeezed into a third of the window: a
+   bordered row each, its name and task over its facts, its stage at the right. What the page
+   itself holds (the row's buttons and why, and "Next:") is left out; a creation that failed has
+   no page, so its row keeps them. */
+.projects-view[data-page="open"] .projects-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.projects-view[data-page="open"] .projects-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.projects-view[data-page="open"] .projects-row > .stage-mark {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.projects-view[data-page="open"] .projects-row-body {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.projects-view[data-page="open"]
+  .projects-row[data-kind="worktree"]
+  :is(.projects-row-actions, .projects-row-why),
+.projects-view[data-page="open"] .projects-next {
+  display: none;
+}
+
+/* The tree's head: "Projects" and its buttons share a line as long as they fit. The title keeps
+   Back's line when the buttons take two. */
+.projects-view[data-page="open"] .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.projects-view[data-page="open"] .page-head > .page-actions {
+  flex: 1;
+  gap: 6px;
+}
+
+.projects-view[data-page="open"] .page-head .btn {
+  padding-inline: 8px;
+}
+
 .projects-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -334,21 +390,6 @@ button.projects-row-name {
 .projects-dialog :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
   width: 100%;
   min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--g2);
-  color: var(--t0);
-  font: inherit;
-}
-
-.projects-dialog textarea {
-  resize: vertical;
-}
-
-.projects-dialog :is(input, select, textarea):focus-visible {
-  outline: 2px solid var(--or);
-  outline-offset: 1px;
 }
 
 .projects-dialog-start {
@@ -379,8 +420,7 @@ button.projects-row-name {
   .projects-group-name:focus-visible,
   .projects-row-name:focus-visible,
   .projects-next:focus-visible,
-  .worktree-chip:focus-visible,
-  .projects-dialog :is(input, select, textarea):focus-visible {
+  .worktree-chip:focus-visible {
     outline-color: Highlight;
   }
 }
@@ -388,7 +428,6 @@ button.projects-row-name {
 @media not all and (min-width: 800px) {
   .projects-view {
     grid-template-columns: minmax(0, 1fr);
-    padding: 16px;
   }
 
   .projects-row {

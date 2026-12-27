@@ -42,7 +42,7 @@ export const catalog = defineCatalog({
     "profiles.execution.limits": "Limits",
     "profiles.workspace.anyVault": "This profile may start in any registered vault.",
     "profiles.technicalEvidence": "Technical evidence",
-    "profiles.available": "Available.",
+    "profiles.available": "Available",
     "profiles.notEvaluated": "Not evaluated yet",
     "profiles.cannotApplyChat": "Cannot apply in a chat",
     "profiles.savedRuntimeLine":

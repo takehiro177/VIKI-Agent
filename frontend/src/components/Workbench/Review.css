@@ -38,7 +38,6 @@
 
 .review-bar select,
 .review-form textarea {
-  box-sizing: border-box;
   max-width: 100%;
 }
 
@@ -55,8 +54,6 @@
 
 .review-form textarea {
   min-height: 5em;
-  font: inherit;
-  resize: vertical;
 }
 
 .review-reason {

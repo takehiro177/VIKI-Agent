@@ -181,7 +181,7 @@ it("uses the folder catalog default type and shows a custom authored type", () =
       onOpen={() => {}}
     />,
   );
-  expect(screen.getByText("Maps · plan")).toBeTruthy();
+  expect(screen.getByText("Maps · Plan")).toBeTruthy();
 });
 
 it("has no section kicker for a root note", () => {
@@ -320,9 +320,9 @@ it("leaves out the section a list already names and keeps a non-default type", (
   const { container, rerender } = render(card(null, true));
   expect(container.querySelector(".note-card-kicker")).toBeNull();
   rerender(card("thinking", true));
-  expect(container.querySelector(".note-card-kicker")?.textContent).toBe("thinking");
+  expect(container.querySelector(".note-card-kicker")?.textContent).toBe("Thinking");
   rerender(card("thinking", false));
-  expect(container.querySelector(".note-card-kicker")?.textContent).toBe("Knowledge · thinking");
+  expect(container.querySelector(".note-card-kicker")?.textContent).toBe("Knowledge · Thinking");
 });
 
 it("the Featured card summary shows plain text, not wikilinks or Markdown marks", () => {

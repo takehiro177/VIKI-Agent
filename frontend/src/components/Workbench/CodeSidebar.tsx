@@ -86,9 +86,6 @@ export function CodeSidebar({ api, folder, selected, onOpen }: CodeSidebarProps)
 
   return (
     <section className="code-sidebar" aria-label="Code sidebar">
-      <div className="code-sidebar-folder">
-        <span className="chip">{folder.policy === "ordinary" ? "Trusted" : "Not trusted"}</span>
-      </div>
       {unsavedRefs.length > 0 && (
         <fieldset className="code-sidebar-unsaved">
           <legend>Unsaved changes</legend>

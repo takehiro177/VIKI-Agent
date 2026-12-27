@@ -160,7 +160,6 @@ function setup(over: Partial<BotsViewProps> = {}) {
     activeWorkspaceId: "w1",
     selectedId: null,
     onSelect: vi.fn(),
-    onBack: vi.fn(),
     onCreateProfile: vi.fn(),
     onOpenChat: vi.fn(),
     onOpenSession: vi.fn(),
@@ -1660,11 +1659,11 @@ describe("BotsView", () => {
     expect(within(head).getByRole("heading", { name: "Bots" }).className).toBe("page-title");
     expect(head.querySelector("p.page-intro")).toBeNull();
     const actions = head.querySelector("div.page-actions") as HTMLElement;
-    expect(within(actions).getByRole("button", { name: "New Bot" }).className).toBe("btn go");
+    expect(within(actions).getByRole("button", { name: "New Bot" }).className).toBe("btn go sm");
     expect(within(actions).queryByRole("button", { name: "Refresh Bots" })).toBeNull();
     expect(
       within(actions).getByRole("button", { name: "Reset Bots in this vault" }).className,
-    ).toBe("btn txt");
+    ).toBe("btn txt sm");
   });
 
   it("leaves existing history usable when the canonical source is missing", async () => {
