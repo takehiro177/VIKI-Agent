@@ -856,8 +856,13 @@ test("64 accepted excerpt sends allow another with an attachment, a plain send a
   expect(current?.attachments).toEqual([]);
   expect(service.submissions).toHaveLength(65);
   expect(await send("plain message", [])).toBe(true);
-  // The first page of Send history holds the newest sends. Choose a retained receipt on it.
-  settledCommand = service.submissions[63]?.command_id;
+  // The stand-in gives every send one time, so the first page of Send history goes by id, the
+  // highest first. Choose a retained receipt on it.
+  settledCommand = service.submissions
+    .slice(1, 65)
+    .map((command) => command.command_id)
+    .sort()
+    .at(-1);
   await act(async () =>
     fireEvent.click(
       screen.getByRole("button", { name: /^(Send history|Find, select and export)/ }),

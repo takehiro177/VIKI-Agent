@@ -315,13 +315,16 @@ async def test_what_can_be_refused_is_refused_before_the_card(
 async def test_the_card_tells_two_chats_with_one_title_apart() -> None:
     rig = Rig()
     rig.says_yes = False
-    twins = [chat(1, "Release", "idle"), chat(2, "release", "idle", used="no time"), ME]
-    for number in (1, 2):
-        rig.chats = twins
-        assert code(await rig.call(ident(number))) == "declined"
+    one, other = chat(1, "Release", "idle"), chat(2, "release", "idle", used="no time")
+    asking = replace(ME, title="Release")  # the asking chat can be the one with the same title
+    for meant, chats in ((one, [one, other, ME]), (other, [one, other, ME]), (one, [asking, one])):
+        rig.chats = chats
+        assert code(await rig.call(meant.session_id)) == "declined"
+    named = f"To: Release (Codex, idle), last used {USED}, id 00000001"
     assert [card.text.splitlines()[0] for card in rig.cards] == [
-        f"To: Release (Codex, idle), last used {USED}, id 00000001",
+        named,
         "To: release (Codex, idle), id 00000002",
+        named,
     ]
 
 
