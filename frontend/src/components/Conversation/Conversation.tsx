@@ -2,6 +2,7 @@
 
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import {
+  Fragment,
   memo,
   type ReactElement,
   type ReactNode,
@@ -11,14 +12,25 @@ import {
   useRef,
   useState,
 } from "react";
-import type { TurnStatus } from "../../protocol";
+import type { AgentProvider, TurnStatus } from "../../protocol";
 import type { ExcerptApi } from "../../state/excerptApi";
+import { returnedId } from "../../state/handovers";
 import { timeLabel } from "../../state/rows";
-import type { Block, NoticeBlock, SessionView, ToolBlock, Turn } from "../../state/view";
+import type {
+  Block,
+  HandbackBlock,
+  HandoverBlock,
+  NoticeBlock,
+  SessionView,
+  ToolBlock,
+  Turn,
+} from "../../state/view";
 import { NoticeRow, RoutingRow, ThoughtRow, ToolBlockRows } from "./Blocks";
 import "./Conversation.css";
 import { t, tf } from "../../i18n/t";
+import { agentLabel } from "../../state/chatAgents";
 import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
+import { AgentIcon } from "../AgentMark/AgentMark";
 import { Avatar } from "../Avatar/Avatar";
 import { useIdentity } from "../Avatar/identity";
 import { Face } from "../Face/Face";
@@ -26,6 +38,7 @@ import { Icon } from "../Icon/Icon";
 import { SourcesStrip } from "../Sources/SourcesStrip";
 import { AttachmentImages } from "./AttachmentImages";
 import { ExcerptText } from "./ExcerptText";
+import { handoversAsText, type RenderHandovers } from "./Handovers";
 import { Markdown } from "./Markdown";
 
 /** What the name row over a sent message says when no display name is configured. */
@@ -45,7 +58,19 @@ export interface UserTurnProps {
   onOpenVault?: ((ref: string, start: number) => void) | undefined;
 }
 
-export function UserTurn({
+/** Memoized on what it shows. App hands every render a new `nowMs`, which changes the label only
+ * when the day does; without this, each streamed token re-rendered every message in the chat. */
+export const UserTurn = memo(UserTurnRow, (before, after) => {
+  const { nowMs: beforeMs, ...rest } = before;
+  const { nowMs: afterMs, ...next } = after;
+  const keys = new Set([...Object.keys(rest), ...Object.keys(next)]) as Set<keyof typeof rest>;
+  return (
+    [...keys].every((key) => rest[key] === next[key]) &&
+    timeLabel(before.user.at, beforeMs) === timeLabel(after.user.at, afterMs)
+  );
+});
+
+function UserTurnRow({
   user,
   nowMs,
   userLabel = DEFAULT_USER_LABEL,
@@ -56,6 +81,18 @@ export function UserTurn({
   const identity = useIdentity();
   const heard = withoutSpokenAnswerRequest(user.text);
   const text = heard ?? user.text;
+  // Another agent wrote this task: it never shows as the user's own bubble.
+  if (user.fromAgent)
+    return (
+      <div className="turn-from-agent">
+        <div className="turn-from-name">
+          <AgentIcon agent={user.fromAgent} size={16} />
+          <span>{tf("handover.from", { agent: agentLabel(user.fromAgent) })}</span>
+          <span className="turn-from-at">{timeLabel(user.at, nowMs)}</span>
+        </div>
+        <div className="turn-from-text jp">{text}</div>
+      </div>
+    );
   return (
     <div className="turn-user">
       <div className="user-turn jp">
@@ -99,7 +136,7 @@ export function UserTurn({
 
 /** Everything a tool/notice panel does not swallow into itself: rendered one at a time, in
  * order, by `renderBlock`. */
-type PlainBlock = Exclude<Block, ToolBlock | NoticeBlock>;
+type PlainBlock = Exclude<Block, ToolBlock | NoticeBlock | HandoverBlock | HandbackBlock>;
 
 function isPanelBlock(block: Block): block is ToolBlock | NoticeBlock {
   return block.kind === "tools" || block.kind === "notice";
@@ -112,6 +149,13 @@ interface PanelItem {
   blocks: (ToolBlock | NoticeBlock)[];
 }
 
+interface HandoverItem {
+  kind: "handovers";
+  id: string;
+  /** Neighbouring handovers, or one wait for them. */
+  blocks: HandoverBlock[] | [HandbackBlock];
+}
+
 interface PlainItem {
   kind: "plain";
   block: PlainBlock;
@@ -120,11 +164,43 @@ interface PlainItem {
   index: number;
 }
 
+/** A turn the app opened already says how these ended, at its top: a `handover_result` in its
+ * reply draws no second line for them. */
+function replyBlocks(turn: Turn): readonly Block[] {
+  if (!turn.returned) return turn.blocks;
+  const named = new Set(turn.returned.map(([handover]) => handover));
+  return turn.blocks.map((block) => {
+    if (block.kind === "handover") named.delete(block.handover); // a follow-up has its own result
+    return block.kind === "handback" && block.done
+      ? { ...block, states: block.states.filter((item) => !named.has(item.handover)) }
+      : block;
+  });
+}
+
+/** What stands where a message would in such a turn: the same line as after a wait. */
+function returnedWait(turn: Turn): [HandbackBlock] {
+  const states = (turn.returned ?? []).map(([handover, state]) => ({ handover, state }));
+  return [{ kind: "handback", id: returnedId(turn), done: true, states }];
+}
+
 /** Folds every maximal run of ADJACENT "tools"/"notice" blocks into one `PanelItem`, in arrival
  * order — see this file's "Grouped tool/notice panels" contract above. */
-function groupBlocks(blocks: readonly Block[]): (PanelItem | PlainItem)[] {
-  const items: (PanelItem | PlainItem)[] = [];
+function groupBlocks(blocks: readonly Block[]): (PanelItem | HandoverItem | PlainItem)[] {
+  const items: (PanelItem | HandoverItem | PlainItem)[] = [];
   blocks.forEach((block, index) => {
+    if (block.kind === "handback") {
+      items.push({ kind: "handovers", id: block.id, blocks: [block] });
+      return;
+    }
+    if (block.kind === "handover") {
+      const last = items.at(-1);
+      if (last?.kind === "handovers" && last.blocks[0]?.kind === "handover") {
+        (last.blocks as HandoverBlock[]).push(block);
+      } else {
+        items.push({ kind: "handovers", id: block.id, blocks: [block] });
+      }
+      return;
+    }
     if (!isPanelBlock(block)) {
       items.push({ kind: "plain", block, index });
       return;
@@ -160,7 +236,7 @@ function renderBlock(
   onOpenUrl: (url: string) => void,
   targetBlockId: string | undefined,
   onDraftMarkdown: ((content: string) => void) | undefined,
-): ReactElement {
+): ReactElement | null {
   switch (block.kind) {
     case "text":
       return (
@@ -210,6 +286,9 @@ export interface ReplyProps {
    * `renderBlock` so the one routing block it names, if any, renders with `target={true}`. */
   targetBlockId?: string | undefined;
   onDraftMarkdown?: ((content: string) => void) | undefined;
+  /** Draws the handover blocks; must keep one identity, as this component is memoized. */
+  renderHandovers?: RenderHandovers | undefined;
+  asker?: AgentProvider | undefined;
 }
 
 /** Memoized on the turn, which is what stops a delta from re-rendering the whole transcript: the
@@ -218,8 +297,8 @@ export interface ReplyProps {
  * its tool rows and its thoughts are never reconciled again. `onOpenUrl` is stable (see
  * MemoizedMarkdown above), so nothing else defeats it.
  *
- * Deliberately NOT on the `.turn` wrapper below: that one also renders `UserTurn`, which takes
- * `nowMs` — `Date.now()` at every App render — so a memo there would never bail out. */
+ * Deliberately NOT on the `.turn` wrapper below: that one takes callbacks App makes anew at every
+ * render, so a memo there would never bail out. `UserTurn` has its own. */
 function EarlierConversation({
   context,
   userLabel,
@@ -265,13 +344,15 @@ export const Reply = memo(function Reply({
   onOpenUrl,
   targetBlockId,
   onDraftMarkdown,
+  renderHandovers = handoversAsText,
+  asker = "claude",
 }: ReplyProps): ReactElement {
   const identity = useIdentity();
   const unresolved = identity.unresolved ?? false;
   const profile = unresolved ? null : identity.profile;
   const running = turn.status === "running";
   const lastIndex = turn.blocks.length - 1;
-  const items = groupBlocks(turn.blocks);
+  const items = groupBlocks(replyBlocks(turn));
   return (
     <div className={running ? "reply reply-has-activity" : "reply"}>
       <Face size={36} presence={running} />
@@ -285,18 +366,19 @@ export const Reply = memo(function Reply({
             </>
           ) : null}
         </div>
-        {items.map((item) =>
-          item.kind === "panel"
-            ? renderPanel(item, running)
-            : renderBlock(
-                item.block,
-                item.index === lastIndex,
-                running,
-                onOpenUrl,
-                targetBlockId,
-                turn.status === "success" ? onDraftMarkdown : undefined,
-              ),
-        )}
+        {items.map((item) => {
+          if (item.kind === "panel") return renderPanel(item, running);
+          if (item.kind === "handovers")
+            return <Fragment key={item.id}>{renderHandovers(item.blocks, turn, asker)}</Fragment>;
+          return renderBlock(
+            item.block,
+            item.index === lastIndex,
+            running,
+            onOpenUrl,
+            targetBlockId,
+            turn.status === "success" ? onDraftMarkdown : undefined,
+          );
+        })}
         {turn.status === "cancelled" ? <div className="reply-cancelled">Stopped</div> : null}
       </div>
     </div>
@@ -400,6 +482,7 @@ function canRetry(turn: Turn, onRetryTurn: ((turn: Turn) => void) | undefined): 
   return (
     Boolean(onRetryTurn) &&
     !turn.history &&
+    !turn.user?.fromAgent &&
     (turn.status === "error" || turn.status === "cancelled") &&
     Boolean(turn.user)
   );
@@ -479,7 +562,7 @@ const TurnMenu = memo(function TurnMenu({
               New chat with this turn
             </Dropdown.Item>
           ) : null}
-          {turn.user && onReusePrompt ? (
+          {turn.user && !turn.user.fromAgent && onReusePrompt ? (
             <Dropdown.Item className="mi" onSelect={() => onReusePrompt(turn)}>
               Edit in a new chat
             </Dropdown.Item>
@@ -509,6 +592,8 @@ export interface ConversationProps {
   jumpTo?: { turnId: string; request: number; blockId?: string } | undefined;
   historyGap?: boolean;
   selectedTurns?: ReadonlySet<string>;
+  /** Selection mode: each finished turn shows its checkbox. */
+  selecting?: boolean;
   onSelectTurn?: (turnId: string, selected: boolean) => void;
   onQuoteTurn?: (turn: Turn) => void;
   onBranchTurn?: (turn: Turn) => void;
@@ -520,6 +605,8 @@ export interface ConversationProps {
   /** Extra actions for a finished turn, drawn in its `.turn-actions` row just before the turn's
    * "More actions" menu (TurnMenu, above). */
   renderTurnActions?: (turn: Turn) => ReactNode;
+  /** Draws a reply's handovers with their buttons; without it they read as text. */
+  renderHandovers?: RenderHandovers;
   initialScroll?: SavedScroll | undefined;
   onRememberScroll?: (value: SavedScroll) => void;
   tabPanel?: boolean;
@@ -539,18 +626,22 @@ export interface ConversationProps {
   workspaceId?: string;
   onOpenVault?: (ref: string, start: number) => void;
   onDraftMarkdown?: (content: string) => void;
+  /** A message on its way that the chat does not hold yet (state/outgoing.ts). */
+  outgoing?: { text: string; images: number } | undefined;
 }
 
 export function Conversation({
   jumpTo,
   historyGap = false,
   selectedTurns,
+  selecting = false,
   onSelectTurn: onSelectTurnProp,
   onQuoteTurn: onQuoteTurnProp,
   onBranchTurn: onBranchTurnProp,
   onReusePrompt: onReusePromptProp,
   onRetryTurn,
   renderTurnActions,
+  renderHandovers,
   initialScroll,
   onRememberScroll,
   tabPanel,
@@ -562,9 +653,11 @@ export function Conversation({
   userLabel,
   excerptApi,
   workspaceId,
-  onOpenVault,
+  onOpenVault: onOpenVaultProp,
   onDraftMarkdown,
+  outgoing,
 }: ConversationProps): ReactElement {
+  const onOpenVault = useMenuAction(onOpenVaultProp);
   const onQuoteTurn = useMenuAction(onQuoteTurnProp);
   const onSelectTurn = useMenuAction(onSelectTurnProp);
   const onBranchTurn = useMenuAction(onBranchTurnProp);
@@ -931,6 +1024,12 @@ export function Conversation({
                 workspaceId={workspaceId}
                 onOpenVault={onOpenVault}
               />
+            ) : turn.returned ? (
+              (renderHandovers ?? handoversAsText)(
+                returnedWait(turn),
+                turn,
+                view.provider ?? view.info?.provider ?? "claude",
+              )
             ) : null}
             {turn.blocks.length > 0 ? (
               <Reply
@@ -938,13 +1037,23 @@ export function Conversation({
                 onOpenUrl={onOpenUrl}
                 targetBlockId={targetBlockId}
                 onDraftMarkdown={onDraftMarkdown}
+                renderHandovers={renderHandovers}
+                asker={view.provider ?? view.info?.provider}
               />
             ) : null}
             <SourcesStrip turn={turn} sessionId={view.sessionId} />
             {turn.status !== "running" && (menuOffered || retryable || renderTurnActions) ? (
               <div className="turn-actions">
-                {selectedTurns?.has(turn.id) ? (
-                  <span className="turn-selected chip">Selected for export</span>
+                {selecting && onSelectTurn ? (
+                  <label className="turn-select">
+                    <input
+                      type="checkbox"
+                      className="turn-select-box"
+                      checked={selectedTurns?.has(turn.id) ?? false}
+                      onChange={(event) => onSelectTurn(turn.id, event.target.checked)}
+                    />
+                    Select for export
+                  </label>
                 ) : null}
                 {retryable ? (
                   <button type="button" onClick={() => onRetryTurn?.(turn)}>
@@ -984,6 +1093,14 @@ export function Conversation({
           </div>
         </div>
       ))}
+      {outgoing ? (
+        <div className="outgoing-turn">
+          <div className="outgoing-text jp">{outgoing.text}</div>
+          <div className="user-at">
+            {outgoing.images > 0 ? `+${outgoing.images} images · Sending…` : "Sending…"}
+          </div>
+        </div>
+      ) : null}
       {/* The jump-to-latest pill. Sticky rather than absolutely placed over the composer: the
           state that decides it (are we at the live edge) lives here, with the scroll listener,
           and lifting it out to App would need a second channel back down to scroll. Negative

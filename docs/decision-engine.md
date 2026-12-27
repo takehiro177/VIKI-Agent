@@ -5,9 +5,11 @@ what should happen next and starts the work you allow. A call that needs judgmen
 you. For example, it can bring you a blocked card's question, prepare a plan for a stalled
 project or run saved checks on a new commit. The optional
 [Decision model](#what-needs-the-decision-model) also weighs each item against your goals and
-feedback.
+feedback, and each due task and card against [what you have already decided](#decisions).
 
-On the **Decision** page, choose what it watches, what it suggests and what it can start on its own.
+On the **Decision** page, you [answer what waits for you](using-the-app.md#what-waits-for-you).
+Under **How VIKI decides**, choose what it watches, what it suggests and what it can start on its
+own.
 
 Turn on **Proactive VIKI** and keep an app window open. While Decision is active,
 the floating launcher shows why an item came up and what you can do next.
@@ -19,7 +21,8 @@ under their own settings.
 
 ## Turning it on
 
-Select the **Decision** icon in the left sidebar. The page opens with the **Proactive VIKI** card:
+Select the **Decision** icon in the left sidebar, then **How VIKI decides**. The **Proactive VIKI**
+card comes first:
 
 - **While it’s off**, Decision skips its checks and starts. Kanban can still start eligible
   cards and run Verifier. Choose **Turn proactive VIKI on** to start Decision.
@@ -30,7 +33,7 @@ Select the **Decision** icon in the left sidebar. The page opens with the **Proa
 - **Pause and Focus:** Pause stops checks and starts. Focus keeps VIKI watching but holds nudges and
   alerts. Both leave Kanban's automatic work under its own settings.
 
-Under the card, **How VIKI works** explains the page in steps. Each opens its settings:
+Under the card, **How VIKI works** explains the settings in steps. Each opens its own:
 
 - **Notices:** what VIKI watches, in **What VIKI watches**.
 - **Decides:** how VIKI judges each item, in **Decision model**.
@@ -42,17 +45,18 @@ Two more lines follow the steps. **Learns** opens **How VIKI is doing**, and **Y
 it's on, it is one line you can open.
 
 The settings below follow those steps in four groups, each with a number: **What VIKI notices**
-(**What VIKI watches**), **How VIKI decides** (**Decision model** and
+(**What VIKI watches**), **What VIKI decides with** (**Decision model** and
 **What leaves this computer**), **How VIKI tells you** (**How VIKI may reach you**) and
 **Work VIKI can start** (**What VIKI may do**). **History and learning** comes last, without a
-number. While settings can't change, one notice under the page title says so.
+number. While settings can't change, one notice above them says so.
 
 ### What needs the Decision model
 
 Some of what VIKI does needs the Decision model. Everything else also works with simple rules.
 
-- **Needs the model:** badges, nudges and alerts, plans and work chats for due tasks, and Note
-  links, Superseded notes and **Sources to learn** proposals.
+- **Needs the model:** badges, nudges and alerts, plans and work chats for due tasks, the
+  [decision that settles a due task or a card](#decisions), and Note links, Superseded notes and
+  **Sources to learn** proposals.
 - **Also works with simple rules:** listed items, looks, second looks, project plans, inbox
   suggestions, saved checks, Bot starts and archiving ticked tasks.
 
@@ -98,6 +102,7 @@ For an item it may send, VIKI writes a short description, within **What leaves t
 - the item;
 - permitted evidence;
 - active project titles;
+- titles of [accepted decisions](#decisions), for a due task or a Kanban card;
 - current activity;
 - recent feedback.
 
@@ -108,6 +113,7 @@ JEV returns structured answers to questions VIKI supplies:
 | Goal link, whether you need to decide, novelty, actionability, similarity to muted items and fit with your current work | Probabilities for yes/no questions | Inputs to local relevance and attention scoring |
 | Importance | A score with confidence and probabilities | An input to how strongly VIKI should surface an item |
 | Kind | A choice such as inform, ask, suggest, ready or report, with confidence and probabilities | An input to the item's presentation |
+| Which accepted decision settles a due task or a card, and whether the item goes against one | A choice with confidence and probabilities, and a probability for a yes/no question | The item names the decision and stays listed; a due task that goes against one waits for you to start it |
 | Useful work | A choice among none, prepare, run and coordinate, with confidence and probabilities | An input to eligible plan or work-chat selection, subject to your grants |
 
 - **The `coordinate` probability:** contributes to whether work may help. That model category does
@@ -118,8 +124,9 @@ JEV returns structured answers to questions VIKI supplies:
 VIKI also asks whether an item concerns a private matter. That answer does not replace
 **Never send**: exclusions are applied before the request.
 
-Every request opens with VIKI's guide for answering, the same for every item, and each question
-points to it. The guide asks JEV to:
+Every request opens with VIKI's guide for answering, and each question points to it. It is the
+same for every item, with one more line when the request carries decisions. The guide asks JEV
+to:
 
 - answer each question on its own, from the request alone, and lean to no where nothing in it
   supports a yes;
@@ -302,7 +309,7 @@ group of items on or off:
 | **Routines** | Your routines, and [your Bots' routine runs](#bot-runs) waiting for your OK or your answer; the Bot runs VIKI starts or offers follow **Start Bots' work** instead |
 | **Self-improvement** | [Offers to improve VIKI and your vault](#self-improvement) |
 | **Kanban** | [Kanban cards](#kanban-cards) that need you or stopped moving |
-| **Decisions** | [Decisions](#decisions) that wait for your answer or are due a second look |
+| **Decisions** | [Decisions](#decisions) that wait for your answer or are due a second look; with the Decision model, the decision that settles a due task or a card |
 | **Vault health** | [Stopped saves, deleted notes about to expire, a nearly full store for deleted notes and memories to review](#vault-chats-and-bridges) |
 | **Messaging** | [Messaging bridges](#vault-chats-and-bridges) that stopped |
 | **Pull requests** | Pull requests and checks of your worktrees' branches, read with your `gh`; off by default |
@@ -315,6 +322,8 @@ and so does the matching line in [What VIKI may do](#what-viki-may-do):
 - **Inbox:** off also stops inbox suggestions.
 - **Vault changes:** off also stops Note links and Superseded notes proposals, which need the
   Decision model.
+- **Decisions:** off also stops VIKI from sending accepted decisions with due tasks and cards, and from
+  naming one on them.
 - **Self-improvement:** off stops skill suggestions, **Sources to learn**, feedback reviews and
   vault upkeep proposals. **Sources to learn**, Note links and Superseded notes need the Decision
   model.
@@ -488,6 +497,23 @@ answer. A decision you keep gets its next date, or none. Nothing is sent until y
   **Not useful**, it returns when another decision comes up, or after 30 days if one still waits.
 - **Reading decisions:** VIKI reads a note again only after the note changes. It follows at most 512
   notes, the most recently changed first.
+
+With the Decision model, VIKI also weighs each due task and Kanban card against what you have
+already decided. When a decision settles one, the item names it first, as in
+“Decided: Releases go out on Thursdays”, and the name opens the note.
+
+- **Which decisions:** up to eight with `status: accepted`. Those of the item's own project come
+  first, by the note's `up` link or its `project/` tag, then the newest.
+- **File names only:** the model sees the note's file name without `.md` and nothing else of the
+  note, not even a `title` in its front matter. Name the note after the decision itself:
+  “Releases go out on Thursdays” tells it what “Release day” does not.
+- **When an item goes against one:** its **Why now** says so, and VIKI leaves the start of a due task
+  to you. A card is only marked: [Bots](#start-bots-work) and Kanban start it as before.
+- **What a decision cannot do:** take an item it settles off the list, or let VIKI do more than your
+  settings allow. The model reads these titles beside your goals, so one can sway how it rates an
+  item, as a goal does.
+- **When your decisions change:** VIKI asks about each due task and card once more, within the same
+  limits and daily cap. Work that has ended does not start again.
 
 ### Bot runs
 
@@ -712,7 +738,13 @@ These kinds of item follow their own rules for what reaches the Decision model.
 
 - **Kanban cards:** with any tag on **Never send**, or `kanban/` as a folder there, card items stay
   out of every request and VIKI's own rules list them.
-- **Decisions:** VIKI's own rules list this item, and no request or [idea run](#ideas) mentions it.
+- **Due tasks and Kanban cards:** while **Decisions** is on in **What VIKI watches**, a request about
+  one also carries the titles of up to eight accepted [decisions](#decisions), never their reasons,
+  their options or anyone's words. **Never send** leaves a decision out by its folder or its tags.
+  Add `decisions/` there to keep every decision's title on this computer. Otherwise one you changed
+  since yesterday is named in requests, as any changed note is, whatever the switch says.
+- **Decisions that need you:** VIKI's own rules list this item, and no request or
+  [idea run](#ideas) mentions it.
 - **Bot runs:** a Bot's item sends only its kind to the Decision model. The seat, the routine and
   its cards stay on this computer.
 - **Vault, chats and bridges:** the items VIKI notices elsewhere in the app send only their kind to
@@ -843,9 +875,9 @@ which wait in **Approvals** instead.
 At most two chats that Decision starts run at once, each against its own daily limit. VIKI starts
 none of its own while one is open, so one stays free for yours.
 
-- **Session list:** while its plan waits, the chat shows in **Live now**, marked **Needs you**, with
-  **Waiting for plan approval**; the chip appears once it settles back into the list. A chat VIKI started shows a **Started by VIKI**
-  chip in your session list.
+- **Session list:** while its plan waits, the chat shows under **Needs you** in
+  [the live list](using-the-app.md#the-live-list) with **Approve the plan** and the plan's title. A
+  chat VIKI started shows a **Started by VIKI** chip once it settles back into the dated list.
 - **Stop and Stop all:** stop one on its own with **Stop**, or all together with **Stop all**.
   **Stop all** also keeps VIKI from starting chats or Bot runs of its own for one check interval
   after you press it, as **How often VIKI checks** sets it.
@@ -878,23 +910,28 @@ Apart from the notice of a Bot whose delivery you turned on, VIKI does not messa
 to your phone.
 
 Ordinary Claude Code chats can start **Claude Code** or **Codex** workers, each in a worktree
-the chat made. Choose **Worker agent** and set **Worker permissions** to **Ask** or **Auto** in
-**Settings › Chat › Worker chats**. **Off**, the default, blocks new workers. Decision's grants
-and daily limits don't apply to workers. They don't count toward the two chats above. At most 3 workers run at once in all, across
-every VIKI chat, and each chat can start 12 in all. [Worker chats](security.md#worker-chats) says
-what a worker can and can't do.
+the chat made. In **Settings › Chat › Worker chats**, choose **Worker agent** and set **Hand work to
+other agents** to **Ask**, the default, or **Auto**. **Off** blocks new workers. Decision's grants
+and daily limits don't apply to workers. They don't count toward the two chats above. At most 3
+workers run at once in all, across every VIKI chat, and each chat can start 12 in all. Work a chat
+[hands to another agent](using-the-app.md#hand-work-to-another-agent) counts toward both limits, and
+**Stop all** and the holds below apply to it too. [Worker chats](security.md#worker-chats) says what
+a worker can and can't do.
 
 - **Session list:** a worker shows the **Started by VIKI** chip, like the chats Decision starts.
 - **Running chats:** each running worker gets its own row, "Worker in *worktree* — running
-  *time*", with **Open** and **Stop**. **Stop** interrupts a turn it is running and ends it for
-  VIKI, which can send it nothing more; the chat stays open for you.
+  *time*", with **Open** and **Stop**. Work a chat handed over reads "Worker in the asking
+  chat's folder" and leaves the list when it ends. **Stop** interrupts a turn it is running and
+  ends it for VIKI, which can send it nothing more; the chat stays open for you.
 - **Stop all:** counts the running workers and stops them too. It first notes that you pressed
   it, then stops the workers after the missions, seat runs and check runs, so a message VIKI had
-  not yet sent a worker is not sent.
+  not yet sent a worker is not sent. A reply VIKI Agent started because handed-over work came back
+  ends too.
 - **Held:** for one check interval after **Stop all**, and while **Pause automatic starts at Claude
   plan usage** holds, VIKI can't start a worker or send one a message. After a restart there is no
-  plan reading yet, so workers wait for Claude Code's first plan usage report. Proactive VIKI's
-  **Off**, **Pause** and quiet hours don't hold workers. **Worker permissions** controls them.
+  plan reading yet, so workers wait for Claude Code's first plan usage report. The pause reads
+  Claude's plan, so it doesn't hold work a chat hands to Codex. Proactive VIKI's **Off**, **Pause**
+  and quiet hours don't hold workers. **Hand work to other agents** controls them.
 
 ### Held starts and daily limits
 
@@ -905,6 +942,7 @@ the item yourself as under **Ask first**.
   and inbox suggestions can still run. Decision can also defer a chat until a better moment.
 - Quiet hours hold automatic saved checks and inbox suggestions. Chats to plan or do a due
   task can still start. Bot routines need **Stop at a draft** to start automatically in quiet hours.
+- A due task that goes against an accepted [decision](#decisions) waits for you to start it.
 - The Claude plan usage pause below leaves saved checks enabled.
 
 Once you reach the daily limit for a kind of Decision chat, its items offer no start.
@@ -1105,10 +1143,11 @@ removes the history behind a shadow week's count and the offer tally, so both st
 
 **The silent week.** A new saved action only watches for a week. It matches items as it will once
 it is on, but VIKI makes no model call for them, shows you nothing, and leaves them out of the
-[weekly check](#weekly-check). Under **Decision** › **Work VIKI can start** › **Saved actions**
-the row reads "In shadow", with how many items it would have raised since you saved it and up to
-five examples. After the week it reads "Ready to turn on", and it keeps matching silently until you
-press **Turn on**. Then it raises its items, each at most a badge, with its buttons.
+[weekly check](#weekly-check). Under **Decision** › **How VIKI decides** ›
+**Work VIKI can start** › **Saved actions** the row reads "In shadow", with how many items it would
+have raised since you saved it and up to five examples. After the week it reads "Ready to turn on",
+and it keeps matching silently until you press **Turn on**. Then it raises its items, each at most
+a badge, with its buttons.
 
 **By itself.** An action with a plan button has a **By itself** switch, on when you save it. Once the
 action is on, with the switch on and **Prepare drafts** set to **Allowed**, VIKI starts the plan chat

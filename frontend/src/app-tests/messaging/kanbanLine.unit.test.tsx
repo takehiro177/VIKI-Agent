@@ -594,32 +594,35 @@ test.each(["start", "check"])(
     expect(line.start.mock.calls.every(([, body]) => body.auto === true)).toBe(true);
     expect(launch.prepare).not.toHaveBeenCalled();
     if (route === "start") expect(retryTimer(timeouts)).toBeUndefined();
-    const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
-    expect(icons().getByRole("button", { name: "Kanban, 2 need you" })).toBeTruthy();
-    expect(needs.getByText(WAIT_FOR_START)).toBeTruthy();
-    expect(needs.getByRole("heading", { name: /^Needs you · 2/ })).toBeTruthy();
+    expect(liveCard(TODO_REF)?.textContent).toContain(t("live_now.line.card.start"));
+    expect(screen.getByRole("heading", { name: "Needs you 2" })).toBeTruthy();
     expect(tileOf(TODO_REF).getByText(WAIT_FOR_START)).toBeTruthy();
-    await click(needs.getByRole("button", { name: "Start" }));
+    await click(tileOf(TODO_REF).getByRole("button", { name: "Start" }));
     expect(line.start.mock.calls.filter(([, body]) => !body.auto).map(([, body]) => body)).toEqual([
       { ref: TODO_REF, bot_id: ENGINEER, session_id: expect.any(String) },
     ]);
     expect(sentText(durable)).toHaveLength(1);
     expect(screen.queryByText(WAIT_FOR_START)).toBeNull();
-    expect(icons().getByRole("button", { name: "Kanban, 1 need you" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Needs you 1" })).toBeTruthy();
   },
 );
 
-test("with the server's runner the window starts nothing, and the badge still counts a first Start", async () => {
+/** The card's row in the left sidebar's list of what needs the owner. */
+const liveCard = (ref: string) =>
+  document.querySelector<HTMLElement>(`[data-live-key="card:${ref}"]`);
+
+test("with the server's runner the window starts nothing, and the sidebar still lists a first Start", async () => {
   const mounted = mount({ tags: PLAIN });
   const { line, bots, launch } = mounted;
   const list = vi.mocked(bots.list);
   const answer = await bots.list();
   list.mockResolvedValue({ ...answer, card_runner: true });
   line.check.mockImplementation(async (_vault, cards) => cards.map(() => "auto_unapproved"));
-  // Kanban never opens: the read-only dry run alone tells the badge.
+  // Kanban never opens: the read-only dry run alone tells the sidebar.
   await waitFor(() =>
-    expect(icons().getByRole("button", { name: "Kanban, 2 need you" })).toBeTruthy(),
+    expect(liveCard(TODO_REF)?.textContent).toContain(t("live_now.line.card.start")),
   );
+  expect(screen.getByRole("heading", { name: "Needs you 2" })).toBeTruthy();
   await settled();
   expect(line.check).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, [
     { ref: TODO_REF, bot_id: ENGINEER, auto: true },
@@ -666,7 +669,7 @@ async function provenRun(over: Partial<BotCardRun> = {}) {
   return { report, proven };
 }
 
-// The server's hold is a minute old, so the badge leaves it alone until the owner can close it.
+// The server's hold is a minute old, so the sidebar leaves it alone until the owner can close it.
 test.each([
   ["no", null, "Publish"],
   ["an open", "OPEN", "Approve"],
@@ -694,12 +697,11 @@ test.each([
     await openKanban();
     const publish = () => tileOf(REVIEW_REF).queryAllByRole("button", { name: "Publish" });
     const approve = () => screen.queryAllByRole("button", { name: "Approve" });
-    const badge = (n: number) => icons().queryByRole("button", { name: `Kanban, ${n} need you` });
     if (route === "Publish") {
       await waitFor(() => expect(publish()).toHaveLength(1));
       await settled();
       expect(approve()).toHaveLength(0);
-      expect(badge(1)).toBeNull();
+      expect(liveCard(REVIEW_REF)).toBeNull();
       return;
     }
     if (route === "Send back") {
@@ -708,7 +710,7 @@ test.each([
           tileOf(REVIEW_REF).getByText(`Proven · ${t("kanban.landing.branch_merged")}`),
         ).toBeTruthy(),
       );
-      await waitFor(() => expect(badge(1)).toBeTruthy());
+      await waitFor(() => expect(liveCard(REVIEW_REF)).toBeTruthy());
       expect(screen.getAllByRole("button", { name: /^Send back/ })).toHaveLength(1);
       expect(approve()).toHaveLength(0);
       expect(publish()).toHaveLength(0);
@@ -716,7 +718,7 @@ test.each([
       return;
     }
     await waitFor(() => expect(approve()).toHaveLength(1));
-    await waitFor(() => expect(badge(1)).toBeTruthy());
+    await waitFor(() => expect(liveCard(REVIEW_REF)).toBeTruthy());
     expect(publish()).toHaveLength(0);
     expect(tileOf(REVIEW_REF).queryByText(t("kanban.card.publish_waiting"))).toBeNull();
   },
@@ -739,9 +741,7 @@ test.each([true, false])(
     expect(screen.queryAllByRole("button", { name: "Approve" })).toHaveLength(0);
     if (on) return;
     expect(screen.getAllByRole("button", { name: /^Send back/ }).length).toBeGreaterThan(0);
-    await waitFor(() =>
-      expect(icons().getByRole("button", { name: /^Kanban, \d need you$/ })).toBeTruthy(),
-    );
+    await waitFor(() => expect(liveCard(REVIEW_REF)).toBeTruthy());
   },
 );
 

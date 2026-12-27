@@ -618,7 +618,12 @@ function NeedsYouArticle({
   }
 
   return (
-    <article className="kanban-needs-item" aria-labelledby={titleId}>
+    <article
+      className="kanban-needs-item"
+      aria-labelledby={titleId}
+      data-card={card.ref}
+      tabIndex={-1}
+    >
       <div className="kanban-needs-meta">
         <span className="kanban-chip" data-stage={stage}>
           <Icon name={LANE_GLYPH[stage]} size={14} />

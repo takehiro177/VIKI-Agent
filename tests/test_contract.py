@@ -31,6 +31,8 @@ NESTED = (
     events.QuestionOption,
     events.Question,
     events.ToolRow,
+    events.HandoverStart,
+    events.HandoverDone,
     events.Usage,
     events.OtherSession,
     events.BackgroundShell,

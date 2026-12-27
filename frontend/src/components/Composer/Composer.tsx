@@ -82,6 +82,8 @@ export interface ComposerProps {
   selection?: { start: number; end: number };
   onSelection?: (start: number, end: number) => void;
   submitDisabled?: boolean;
+  /** The words the chat already shows as "Sending…"; the box dims them until it is cleared. */
+  sendingText?: string | undefined;
   running: boolean;
   /** While `running`, joined by a Steer button that sends right away instead of waiting: Enter
    * and the button then run `attemptSend` without its usual refusal for `running`. A text that
@@ -90,6 +92,8 @@ export interface ComposerProps {
   /** Success may clear an uncontrolled editor; controlled clearing belongs to the caller. */
   onSend: (text: string) => Promise<boolean>;
   onStop: () => void;
+  /** Given while turns are being selected: Escape leaves that mode instead of stopping. */
+  onExitSelection?: () => void;
   /** The textarea's accessible name. Default "Message"; LauncherChat passes
    * "Message VIKI". Nothing else about the box changes with it. */
   label?: string;
@@ -243,10 +247,12 @@ export function Composer({
   selection,
   onSelection,
   submitDisabled = false,
+  sendingText,
   running,
   steer,
   onSend,
   onStop,
+  onExitSelection,
   label = "Message",
   placeholder,
   maxLength,
@@ -937,7 +943,11 @@ export function Composer({
         return;
       }
       if (dictating) dictationControls.cancel();
-      else if (running) onStop();
+      else if (onExitSelection) {
+        // Leaving selection mode never stops the reply.
+        event.preventDefault();
+        onExitSelection();
+      } else if (running) onStop();
       return;
     }
     if (event.key === "ArrowUp") {
@@ -1082,7 +1092,7 @@ export function Composer({
             aria-autocomplete={suggestions ? "list" : undefined}
             aria-controls={suggestions?.id}
             aria-activedescendant={suggestions?.activeId}
-            className="composer-box jp"
+            className={`composer-box jp${sendingText !== undefined && trimTrailingNewlines(text) === sendingText ? " sending" : ""}`}
             rows={1}
             maxLength={maxLength}
             value={text}

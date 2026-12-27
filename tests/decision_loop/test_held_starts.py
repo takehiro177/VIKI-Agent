@@ -177,6 +177,17 @@ def test_held_start_first_match_order_is_brake_then_quiet_then_busy_then_later()
     assert held_start("code_look", "prepare", "allowed", "at", Holds()) == "later"
 
 
+def test_against_a_decision_comes_after_the_limit_and_needs_an_allowed_grant() -> None:
+    every = Holds(brake=True, quiet=True, busy=True)
+    spent = replace(every, limited=frozenset({"prepare", "run"}))
+    for work in ("prepare", "run"):
+        assert held_start("tasks_due", work, "allowed", "at", spent, against=True) == "limit"
+        assert held_start("tasks_due", work, "allowed", "at", every, against=True) == "against"
+        assert held_start("tasks_due", work, "ask", "now", Holds(), against=True) is None
+        assert held_start("tasks_due", work, "off", "now", every, against=True) is None
+    assert held_start("tasks_due", "none", "allowed", "now", every, against=True) is None
+
+
 def test_held_start_any_other_candidate_type_is_none() -> None:
     assert held_start("approvals", "run", "allowed", "now", Holds(brake=True, busy=True)) is None
 

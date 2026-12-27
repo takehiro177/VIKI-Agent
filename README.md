@@ -93,7 +93,8 @@ and tells you why.
 The Decision Engine watches your active projects, due tasks, cards, chats and repositories.
 When a project stalls, a task slips or a new commit lands, it decides whether to stay quiet,
 suggest a step, prepare a plan or start work you allow. **Why now** gives the reason. The
-optional Decision model also weighs each item against your goals.
+optional Decision model also weighs each item against your goals, and each due task and card
+against what you have already decided.
 
 [Decision guide](docs/decision-engine.md) · [Where goals come from](docs/decision-engine.md#where-goals-come-from)
 
@@ -249,8 +250,8 @@ settings, choose whether Bots can start work on code cards.
 
 An ordinary Claude Code chat can split a change across up to three workers at once, each in
 its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
-**Claude Code** or **Codex** for new workers and set **Worker permissions** to **Ask** or
-**Auto**.
+**Claude Code** or **Codex** for new workers. **Hand work to other agents** sets whether their
+requests come to you or go through auto mode.
 
 [Worker chats](docs/decision-engine.md#chats-viki-starts)
 
@@ -292,8 +293,8 @@ and evidence stay when you switch.
 
 Start your shell, or any of 19 known coding agents you have installed, such as Codex, Gemini
 CLI or OpenCode ([all 19](#supported-agents)), as a tab in the project or worktree you
-choose. Each tab, and its row in **Live now**, shows whether the program is working, waiting
-for you or ready, as far as its output tells.
+choose. Each tab, and its row in the left sidebar, shows whether the program is working,
+waiting for you or ready, as far as its output tells.
 
 [Terminals](docs/using-the-app.md#terminals)
 
@@ -361,8 +362,9 @@ first line. Select one to open that chat.
 - **[Decision model](docs/decision-engine.md#what-jev-contributes)**: optional. JEV, TypeSafe's
   model, rates what the Decision Engine notices. It has its own key, and you choose what leaves
   this computer.
-- **[Live now](docs/using-the-app.md#live-now)**: the chats, Bot turns and routine runs this window
-  is running, at the top of the left sidebar.
+- **[What needs you comes first](docs/using-the-app.md#the-live-list)**: the top of the left sidebar
+  lists every chat, Bot, card, routine and terminal that waits for you, the longest wait first,
+  above what finished and what is working.
 - **[Issues to worktrees](docs/using-the-app.md#issues)**: a project's open GitHub issues, read
   through your own `gh`, each one a click from a new worktree.
 - **[Several Claude accounts](docs/configuration.md#several-claude-accounts)**: pick one for each

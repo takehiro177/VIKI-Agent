@@ -95,6 +95,27 @@ test("copy writes the exact session ID and announces success after the menu clos
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+test("the copied status clears after two seconds and a failure stays", async () => {
+  vi.useFakeTimers();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  render(<OrganizedSessionMenu {...props()} />);
+  const copy = async () => {
+    open();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Copy ID" })));
+  };
+  await copy();
+  act(() => vi.advanceTimersByTime(1999));
+  expect(screen.getByRole("status").textContent).toBe("ID copied");
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByRole("status")).toBeNull();
+
+  writeText.mockRejectedValue(Error("refused"));
+  await copy();
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(screen.getByRole("status").textContent).toBe("Copy failed");
+});
+
 test.each([
   undefined,
   {
@@ -168,18 +189,45 @@ test.each([false, true])(
   },
 );
 
-test("pending metadata refuses unread and color edits", () => {
+test.each([false, true])(
+  "test wait follows Color and toggles only its row (%s)",
+  async (marked) => {
+    vi.useFakeTimers();
+    const toggle = vi.fn();
+    const onColor = vi.fn();
+    const values = props({ onColor, testWait: { marked, toggle } });
+    render(<OrganizedSessionMenu {...values} />);
+    open();
+    const name = marked ? "Clear test wait" : "Mark as waiting for tests";
+    expectItemIcon(name, "clock");
+    const color = screen.getByRole("menuitem", { name: "Color label" });
+    color.focus();
+    fireEvent.keyDown(color, { key: "ArrowDown" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const item = screen.getByRole("menuitem", { name });
+    expect(document.activeElement).toBe(item);
+    fireEvent.keyDown(item, { key: "Enter" });
+    expect(toggle).toHaveBeenCalledExactlyOnceWith();
+    expect(onColor).not.toHaveBeenCalled();
+    expect(values.onArchive).not.toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+  },
+);
+
+test("pending metadata refuses unread, color and test wait edits", () => {
   const onUnread = vi.fn();
   const onColor = vi.fn();
-  render(<OrganizedSessionMenu {...props({ pending: true, onUnread, onColor })} />);
+  const testWait = { marked: false, toggle: vi.fn() };
+  render(<OrganizedSessionMenu {...props({ pending: true, onUnread, onColor, testWait })} />);
   open();
-  for (const name of ["Mark as unread", "Color label"]) {
+  for (const name of ["Mark as unread", "Color label", "Mark as waiting for tests"]) {
     const item = screen.getByRole("menuitem", { name });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(item);
   }
   expect(onUnread).not.toHaveBeenCalled();
   expect(onColor).not.toHaveBeenCalled();
+  expect(testWait.toggle).not.toHaveBeenCalled();
   expect(screen.queryByRole("menuitemradio")).toBeNull();
 });
 

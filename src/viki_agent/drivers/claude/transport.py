@@ -9,8 +9,9 @@ call) therefore stays empty, so a busy conversation can never stall the control 
 
 Outbound, `write()` passes every line through `amend_initialize()`: the SDK's initialize
 request gains `"perTaskStopAffordance": true`, which tells claude that an interrupt ends only the
-turn and spares background agents, and, for a Bot session, `"appendSystemPrompt"` with that Bot's
-instructions, memory rule and Bot rules (ADR-084); every other line goes out byte for byte.
+turn and spares background agents, for a Bot session, `"appendSystemPrompt"` with that Bot's
+instructions, memory rule and Bot rules (ADR-084) and, for a chat with the app's own tools,
+`"sdkMcpServers"` naming their server; every other line goes out byte for byte.
 
 Ending a process: `shutdown()` closes stdin and lets claude flush its transcript while the
 reader keeps draining stdout (so the last frames and the EXIT frame still reach the sink);
@@ -140,12 +141,17 @@ def parse_line(line: bytes) -> Frame | None:
     return frame if isinstance(frame, dict) else None
 
 
-def amend_initialize(data: str, append_system_prompt: str | None = None) -> str:
+def amend_initialize(
+    data: str,
+    append_system_prompt: str | None = None,
+    sdk_mcp_servers: Sequence[str] = (),
+) -> str:
     """Amend one outbound line. A JSON object whose `type` is "control_request" and whose
-    `request.subtype` is "initialize" gets `request["perTaskStopAffordance"] = True` and, when
-    `append_system_prompt` is given, `request["appendSystemPrompt"]` set to it; it is re-encoded
-    with json.dumps (the SDK's own encoding), keeping its line ending. Any other line, or one
-    that does not parse, is returned as it came."""
+    `request.subtype` is "initialize" gets `request["perTaskStopAffordance"] = True`,
+    `request["appendSystemPrompt"]` when `append_system_prompt` is given, and
+    `request["sdkMcpServers"]` when `sdk_mcp_servers` names any; it is re-encoded with json.dumps
+    (the SDK's own encoding), keeping its line ending. Any other line, or one that does not
+    parse, is returned as it came."""
     try:
         frame = json.loads(data)  # a trailing \n or \r\n is JSON whitespace
     except ValueError, RecursionError:
@@ -160,6 +166,8 @@ def amend_initialize(data: str, append_system_prompt: str | None = None) -> str:
     request["perTaskStopAffordance"] = True
     if append_system_prompt is not None:
         request["appendSystemPrompt"] = append_system_prompt
+    if sdk_mcp_servers:
+        request["sdkMcpServers"] = list(sdk_mcp_servers)
     return json.dumps(frame) + data[len(data.rstrip("\r\n")) :]
 
 
@@ -179,9 +187,11 @@ class ClaudeTransport(Transport):
         poll_s: float = POLL_S,
         max_frame: int = MAX_FRAME,
         append_system_prompt: str | None = None,
+        sdk_mcp_servers: Sequence[str] = (),
     ) -> None:
         self._argv = list(argv)
         self._append_system_prompt = append_system_prompt
+        self._sdk_mcp_servers = tuple(sdk_mcp_servers)
         self._cwd = cwd
         self._env = dict(env)
         self._sink = sink
@@ -225,7 +235,8 @@ class ClaudeTransport(Transport):
             if not self._ready or stdin is None or stdin.is_closing():
                 raise CLIConnectionError("claude is not accepting input")
             try:
-                stdin.write(amend_initialize(data, self._append_system_prompt).encode("utf-8"))
+                line = amend_initialize(data, self._append_system_prompt, self._sdk_mcp_servers)
+                stdin.write(line.encode("utf-8"))
                 await stdin.drain()
             except (OSError, RuntimeError) as exc:
                 self._ready = False

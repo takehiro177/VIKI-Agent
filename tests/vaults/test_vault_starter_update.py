@@ -153,7 +153,7 @@ assert {
 } == CHANGED_SINCE_V7
 
 # Files that ship only after v7, which the plan offers to add: V30's skill and template, and
-# V31's verifier agent. It takes the place of the checker agent, whose untouched file goes.
+# V32's verifier agent. It takes the place of the checker agent, whose untouched file goes.
 ADDED_SINCE_V7 = frozenset(
     target for target in starter.MANAGED if target not in HISTORY.versions[7]
 )

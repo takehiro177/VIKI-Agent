@@ -154,6 +154,8 @@ export interface KanbanViewProps {
   /** The heal runner's view: its chips show on the tiles, and a stopped card it is healing leaves
    * Needs you. Without it (or from another workspace) the tiles and Needs you keep today's rule. */
   heal?: HealView | null;
+  /** Brings this card into view and focuses it once Kanban is read, again for each `serial`. */
+  focusCard?: { ref: string; serial: number };
 }
 
 /** Message mode's one open draft (P3): composed from a tile, previewed, and sent only by the
@@ -353,6 +355,7 @@ export function KanbanView({
   onReleaseCard,
   onLetItLand,
   heal,
+  focusCard,
 }: KanbanViewProps) {
   const id = useId();
   const kanban = useKanbanRead({
@@ -429,6 +432,19 @@ export function KanbanView({
 
   const ready = state.phase === "ready" && state.workspaceId === workspaceId ? state : null;
   const laneHost = useCardMotion(workspaceId, ready?.items);
+  const pageRef = useRef<HTMLElement>(null);
+  const focusedSerial = useRef<number | undefined>(undefined);
+  const cardsRead = ready !== null && !ready.reading;
+  useEffect(() => {
+    if (!focusCard || !cardsRead || focusedSerial.current === focusCard.serial) return;
+    focusedSerial.current = focusCard.serial;
+    // Needs you comes before the lanes, so the first match is the card's entry when it has one.
+    const card = [...(pageRef.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [])].find(
+      (node) => node.dataset.card === focusCard.ref,
+    );
+    card?.scrollIntoView?.({ block: "center" });
+    card?.focus({ preventScroll: true });
+  }, [focusCard, cardsRead]);
   const lanes = ready ? kanbanLanes(ready.listing, ready.items, nowMs ?? Date.now()) : [];
   const confirmVisible =
     publishAsk !== null &&
@@ -1148,7 +1164,7 @@ export function KanbanView({
   }
 
   return (
-    <section className="kanban kanban-page" aria-labelledby={`${id}-title`}>
+    <section className="kanban kanban-page" aria-labelledby={`${id}-title`} ref={pageRef}>
       <header className="page-head">
         <h1 className="page-title" id={`${id}-title`} tabIndex={-1} ref={focusHeading}>
           {t("kanban.title")}
@@ -1354,6 +1370,7 @@ export function KanbanView({
                             className="kanban-card"
                             data-card={card.ref}
                             data-lane={lane.id}
+                            tabIndex={-1}
                           >
                             <button
                               type="button"

@@ -15,7 +15,13 @@ export type SceneId =
   | "bot-home-drawer"
   | "bot-settings-mcp"
   | "kanban"
-  | "projects-worktree";
+  | "projects-worktree"
+  | "busy-window"
+  | "decision-busy"
+  | "decision-asking"
+  | "decision-many"
+  | "decision-one"
+  | "decision-empty";
 
 export interface SceneMeta {
   id: SceneId;
@@ -167,5 +173,61 @@ export const SCENES: Record<SceneId, SceneMeta> = {
       // A changed-file row on the page's Changes tab, from the fake review client.
       "section.worktree-page .review-entries .review-entry",
     ],
+  },
+  // 18 chats in tabs (`live-list.test.ts` opens it at more sizes).
+  "busy-window": {
+    id: "busy-window",
+    viewport: { width: 1440, height: 860 },
+    theme: "dark",
+    scale: 1,
+    expects: [
+      '[data-region="left-rail"] .live-now-group[data-group="needs"] [data-kind="card"]',
+      ".session-strip .tab-list-button",
+      '[data-region="right-rail"] .needs-you',
+    ],
+  },
+  // The Decision page on that day, opened from the right sidebar's Decide
+  // (`decision-page.test.ts` uses these five).
+  "decision-busy": {
+    id: "decision-busy",
+    viewport: { width: 1440, height: 860 },
+    theme: "light",
+    scale: 1,
+    steps: ['.needs-you button:has-text("Decide")'],
+    expects: [".dqueue-pane .card", ".dqueue-list li:nth-child(7)"],
+  },
+  // Four chats that ask, one after the other.
+  "decision-asking": {
+    id: "decision-asking",
+    viewport: { width: 1440, height: 860 },
+    theme: "dark",
+    scale: 1,
+    steps: ['.needs-you button:has-text("Decide")'],
+    expects: [".dqueue-pane .card", ".dqueue-list li:nth-child(4)"],
+  },
+  // 50 things that wait, the four chats among them.
+  "decision-many": {
+    id: "decision-many",
+    viewport: { width: 1000, height: 800 },
+    theme: "dark",
+    scale: 1,
+    steps: ['button.rail-icon[aria-label^="Decision"]'],
+    expects: [".dqueue-pane .dqueue-line", ".dqueue-list li:nth-child(50)"],
+  },
+  "decision-one": {
+    id: "decision-one",
+    viewport: { width: 780, height: 800 },
+    theme: "light",
+    scale: 1.5,
+    steps: ['[data-region="left-rail-toggle"]', 'button.rail-icon[aria-label^="Decision"]'],
+    expects: [".dqueue-pane .card", ".dqueue-list li"],
+  },
+  "decision-empty": {
+    id: "decision-empty",
+    viewport: { width: 1440, height: 860 },
+    theme: "light",
+    scale: 1,
+    steps: ['button.rail-icon[aria-label^="Decision"]'],
+    expects: [".dqueue-empty"],
   },
 };

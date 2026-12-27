@@ -377,11 +377,11 @@ test("a settled chat on screen shows no mark", async () => {
   expect(markOf(SESSION)).toBeNull();
 });
 
-test("long chat titles have the same readable floor beside Bot faces", () => {
+test("long chat titles have the same floor beside Bot faces", () => {
   const css = readCss(import.meta.url, "../../components/Sessions/Sessions.css");
-  const rule = ruleIn(css, ".session-tab:not(:has(.session-tab-stem))");
-  expect(rule).toMatch(/flex:\s*0 0 auto/);
-  expect(rule).toMatch(/min-width:\s*min\(220px, 100%\)/);
+  const rule = ruleIn(css, ".session-tab");
+  expect(rule).toMatch(/flex:\s*0 1 200px/);
+  expect(rule).toMatch(/min-width:\s*min\(150px, 100%\)/);
 });
 
 const TERMINAL = "11111111-1111-4111-8111-111111111111";

@@ -27,13 +27,13 @@
  *   row of the same session, the card's data joins that row's `requests` and attribution stops
  *   there. Otherwise the type rule applies, unchanged: matched against that same session's own
  *   running rows with `block.agent === data.agent`. Exactly one match and the card's data joins
- *   that row's `requests`; zero matches or several and it joins the session's one `SessionNeed`
- *   instead — an agent *type* cannot tell two same-type runs apart (their `run` id can), and the
- *   generic "subagent" fallback never names a real run either. A question card, and a card with
- *   the main thread's `""` agent, are never attributed anywhere, `requests` or not.
- * - `waitingSince` (on a `RunRow` and on a `SessionNeed`) is the smallest `raisedAt` that
- *   `requests` reports for any one of its own `requests` cards, by `tool_use_id`; `null` when
- *   none of them are known to `requests` — including whenever `groupRuns` is called without it.
+ *   that row's `requests`; zero matches or several and it joins none: an agent *type* cannot tell
+ *   two same-type runs apart (their `run` id can), and the generic "subagent" fallback never
+ *   names a real run either. A question card, and a card with the main thread's `""` agent, are
+ *   never attributed anywhere, `requests` or not.
+ * - `waitingSince` is the smallest `raisedAt` that `requests` reports for any one of the row's own
+ *   `requests` cards, by `tool_use_id`; `null` when none of them are known to `requests` —
+ *   including whenever `groupRuns` is called without it.
  * - Grouping: an `ended` row always goes to `done` (background forced `false`), ahead of every
  *   other rule. Otherwise: a running row with any `requests` → `needs`; running with none →
  *   `working`; a completed or failed row that is still `live` and not yet in `reviewed` →
@@ -46,6 +46,8 @@
  */
 
 import type { OpenRequest } from "../clients/conversations/runsApi";
+import type { Key } from "../i18n";
+import { t, tf } from "../i18n/t";
 import type { PermissionRequestedData } from "../protocol";
 import type { RoutingBlock, SessionView, ToolRowView } from "./view";
 
@@ -71,19 +73,11 @@ export interface RunRow {
   requests: PermissionRequestedData[];
 }
 
-export interface SessionNeed {
-  sessionId: string;
-  requests: PermissionRequestedData[];
-  /** The smallest known `raisedAt` among `requests`, else `null`. See the module doc. */
-  waitingSince: number | null;
-}
-
 export interface RunGroups {
   needs: RunRow[];
   working: RunRow[];
   review: RunRow[];
   done: RunRow[];
-  unattributed: SessionNeed[];
 }
 
 export function runKey(sessionId: string, blockId: string): string {
@@ -99,7 +93,6 @@ export function groupRuns(
   const working: RunRow[] = [];
   const review: RunRow[] = [];
   const done: RunRow[] = [];
-  const unattributed: SessionNeed[] = [];
 
   for (const [sessionId, view] of Object.entries(sessions)) {
     const sessionRequests = requests?.get(sessionId);
@@ -121,7 +114,6 @@ export function groupRuns(
       }
     }
 
-    const chatLevel: PermissionRequestedData[] = [];
     for (const card of view.cards) {
       if (card.kind !== "permission") continue;
       const agent = card.data.agent;
@@ -139,16 +131,7 @@ export function groupRuns(
         (row) => row.block.status === "running" && row.block.agent === agent,
       );
       if (owners.length === 1) owners.at(0)?.requests.push(card.data);
-      else chatLevel.push(card.data);
     }
-    if (chatLevel.length > 0) {
-      unattributed.push({
-        sessionId,
-        requests: chatLevel,
-        waitingSince: earliestRaisedAt(sessionRequests, chatLevel),
-      });
-    }
-
     for (const row of rows) {
       row.waitingSince = earliestRaisedAt(sessionRequests, row.requests);
       if (row.ended) {
@@ -171,7 +154,7 @@ export function groupRuns(
   review.reverse();
   done.reverse();
 
-  return { needs, working, review, done, unattributed };
+  return { needs, working, review, done };
 }
 
 /** The smallest `raisedAt` that `sessionRequests` reports for any of `cards`, by `tool_use_id`;
@@ -274,15 +257,42 @@ export function runLine(row: RunRow): string {
   return row.block.summary ?? "";
 }
 
-/** `runLine`'s words for pending permission requests: the first one's tool and summary, plus
- * how many more are waiting. Live now (liveNow.ts) words a chat's own waiting card the same way.
- * "" for none. */
+/** What each tool's request asks to do. A tool with no words here is named instead. */
+const ASK: Readonly<Record<string, Key>> = {
+  Bash: "live_now.ask.run",
+  PowerShell: "live_now.ask.run",
+  Shell: "live_now.ask.run",
+  "Codex command": "live_now.ask.run",
+  Read: "live_now.ask.read",
+  Edit: "live_now.ask.change",
+  NotebookEdit: "live_now.ask.change",
+  Write: "live_now.ask.write",
+  Grep: "live_now.ask.search",
+  Glob: "live_now.ask.search",
+  WebFetch: "live_now.ask.open",
+  WebSearch: "live_now.ask.web",
+  Agent: "live_now.ask.agent",
+  Task: "live_now.ask.agent",
+  Workflow: "live_now.ask.agent",
+  "Hand over": "live_now.ask.hand_over",
+};
+
+/** `runLine`'s words for pending permission requests: what the first one asks to do, plus how
+ * many more are waiting. Live now (liveNow.ts) words a chat's own waiting card the same way. ""
+ * for none. */
 export function approvalLine(requests: readonly PermissionRequestedData[]): string {
   const first = requests.at(0);
   if (!first) return "";
-  const more = requests.length - 1;
-  const suffix = more > 0 ? ` (+${more} more)` : "";
-  return `Waiting for approval · ${first.tool} ${first.summary}${suffix}`;
+  const known = ASK[first.tool];
+  // An MCP tool is `mcp__server__name`; a Codex command's summary is its folder.
+  let what = known
+    ? (first.host_command ?? first.summary)
+    : first.tool.replace(/^mcp__/, "").replace("__", " · ");
+  // The work's title, without its task.
+  if (first.tool === "Hand over") what = what.split("\n", 1)[0] ?? "";
+  const ask = what ? tf(known ?? "live_now.ask.use", { what }) : t("live_now.line.approval");
+  const count = requests.length - 1;
+  return count > 0 ? tf("live_now.ask.more", { ask, count }) : ask;
 }
 
 /** `runLine`'s words for one tool row: its head and rest, trailing " …" while it is not done.

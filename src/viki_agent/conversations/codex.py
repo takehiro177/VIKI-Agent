@@ -19,11 +19,13 @@ from viki_agent.catalog import (
     history_page_bytes,
 )
 from viki_agent.conversations.continuation import MARKER
+from viki_agent.conversations.handovers import shown_preview
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
 from viki_agent.events import (
     Event,
+    HandoverReturned,
     SessionRow,
     TextDone,
     TurnDone,
@@ -51,7 +53,7 @@ _LARGE_FRAME = 64 * 1024 * 1024
 # one more try is made only with time for this many of its slowest read: the try and the summary.
 _RESERVE_READS = 2.5
 _SHORTENED = (
-    "Note from VIKI Agent: this reply could not be read from Codex in full. Only your first "
+    "Note from VIKI Agent: this reply could not be shown in full. Only your first "
     "message and the last answer are shown here. The steps and any messages in between are "
     "left out."
 )
@@ -69,7 +71,7 @@ def _one_line(value: object) -> str:
 
 def _preview(value: object) -> str:
     # Native previews may already be a single line, or cut midway through a quotation.
-    text = value[:512] if isinstance(value, str) else ""
+    text = shown_preview(value)[:512] if isinstance(value, str) else ""
     for marker in (
         MARKER.strip(),
         "Selected projects for this conversation:",
@@ -156,6 +158,14 @@ def _slim(parts: list[_Part], room: int) -> tuple[list[_Part], int]:
     return kept[::-1], omitted
 
 
+def _ends(parts: list[_Part]) -> list[_Part]:
+    """The first message and the last answer, as in Codex's own summary of a turn."""
+    began = (UserMessage, HandoverReturned)
+    asked = [p for p in parts if any(isinstance(e, began) for e in p.events)]
+    answered = [p for p in parts if any(isinstance(e, TextDone) for e in p.events)]
+    return [*asked[:1], *answered[-1:]]
+
+
 def _shortened(head: dict[str, Any], parts: list[_Part]) -> list[_Part]:
     """Say where a summary left things out. How much it left out is not known."""
     note: list[Event] = [TextDone(block_id=f"{head.get('id')}-shortened", text=_SHORTENED)]
@@ -170,7 +180,7 @@ def _turn_events(frame: list[Event], parts: list[_Part]) -> list[Event]:
     opened = False
     for part in parts:
         for event in part.events:
-            if not opened and not isinstance(event, UserMessage):
+            if not opened and not isinstance(event, (UserMessage, HandoverReturned)):
                 events.append(started)
                 opened = True
             events.append(event)
@@ -511,7 +521,10 @@ class CodexConversations:
         first = reading.cursor is None
         pace, turn_pace = _Pace(), _Pace(_WHOLE_TURN_LIMITS)
         while taken < _TURN_LIMIT:
-            limit = min(turn_pace.limit, _TURN_LIMIT - taken) if view == "full" else 1
+            # A batch the page ends inside takes a second read to name the place. Short of
+            # time, ask for one turn, whose own answer names it.
+            batch = view == "full" and not reading.hurried()
+            limit = min(turn_pace.limit, _TURN_LIMIT - taken) if batch else 1
             params = {
                 "threadId": thread,
                 "cursor": reading.cursor,
@@ -576,6 +589,9 @@ class CodexConversations:
                     if parts is None or (later and sum(p.size for p in parts) > room):
                         full, omitted = True, 0  # This turn starts the next page.
                         break
+                    # Messages are never cut, so a page's first turn can hold too many.
+                    if not shortened and sum(p.size for p in parts if p.message) > room:
+                        parts, omitted = _shortened(turn, _ends(parts)), 0
                     parts, slimmed = _slim(parts, room)
                     omitted += slimmed
                     events = _turn_events(frame, parts)

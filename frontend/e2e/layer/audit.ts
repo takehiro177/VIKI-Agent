@@ -18,7 +18,8 @@
  *     see or press.
  *  4. control-outside: a control off the window sideways, off it vertically with no scroller on y
  *     to reach it, or across the sideways edges of its nearest scroller. A control that is also
- *     wholly clipped is reported by rule 3 as well.
+ *     wholly clipped is reported by rule 3 as well. A tab its strip has scrolled past is fine when
+ *     the strip has its list of all tabs (`.tab-list-button`), which reaches every one.
  *  5. second-scrollbar: a scroller inside another scroller on the same axis.
  *  6. sideways-scroll: an element that scrolls on x (its `overflow-x` is `auto` or `scroll` and its
  *     content is wider than it) although no rule asked for that. The browser computes `overflow-x`
@@ -240,7 +241,8 @@ export function auditLayout(page: Page): Promise<Offender[]> {
 
     // 4. control-outside
     for (const el of live) {
-      if (!isControl(el)) continue;
+      if (!isControl(el) || el.matches(".session-strip:has(> .tab-list-button) .session-tab *"))
+        continue;
       const rect = el.getBoundingClientRect();
       let nearest: Element | null = null;
       let onY = false;

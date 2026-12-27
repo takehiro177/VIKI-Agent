@@ -700,6 +700,38 @@ WORKER_INDEXES = {
 DECISION_ACTIONS_SCHEMA_STEP = 51
 CODEX_SESSIONS_SCHEMA_STEP = 52
 CODEX_VAULT_ACCESS_SCHEMA_STEP = 53
+# Step 57: a chat hands work to another agent. The other chat is a worker (`child_session`) that may
+# run in the asking chat's own folder, so `worker_chats.worktree_id` may be NULL. `handovers` holds
+# one row per ask, a follow-up included: `number` names the other chat within `parent_session`,
+# `call_id` is the asking agent's tool call. Ids, times and codes only, and no foreign keys.
+HANDOVER_SCHEMA_STEP = 57
+WORKER_SCHEMAS_V57 = {
+    "worker_chats": WORKER_SCHEMAS["worker_chats"].replace(
+        "worktree_id TEXT NOT NULL UNIQUE CHECK(length(worktree_id) = 36)",
+        "worktree_id TEXT UNIQUE CHECK(worktree_id IS NULL OR length(worktree_id) = 36)",
+    ),
+}
+HANDOVER_SCHEMAS = {
+    "handovers": """CREATE TABLE handovers (
+    parent_session TEXT NOT NULL CHECK(length(parent_session) = 36),
+    call_id TEXT NOT NULL CHECK(length(call_id) BETWEEN 1 AND 256),
+    number INTEGER NOT NULL CHECK(number >= 1),
+    child_session TEXT NOT NULL CHECK(length(child_session) = 36),
+    agent TEXT NOT NULL CHECK(length(agent) BETWEEN 1 AND 32),
+    asked_at TEXT NOT NULL CHECK(length(asked_at) = 24),
+    done_at TEXT CHECK(done_at IS NULL OR length(done_at) = 24),
+    outcome TEXT CHECK(outcome IS NULL
+        OR outcome IN ('finished','failed','limit','stopped','interrupted')),
+    resets_at INTEGER,
+    given_at TEXT CHECK(given_at IS NULL OR length(given_at) = 24),
+    PRIMARY KEY (parent_session, call_id),
+    CHECK((done_at IS NULL) = (outcome IS NULL)),
+    CHECK(resets_at IS NULL OR outcome IS 'limit')
+) STRICT""",
+}
+HANDOVER_INDEXES = {
+    "handovers_child": "CREATE INDEX handovers_child ON handovers(child_session)",
+}
 SCHEMA_VERSION = CARD_PROOF_SCHEMA_STEP
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
@@ -796,6 +828,7 @@ _RECOGNISED_VERSIONS = (
     BOT_TAINT_ORIGIN_SCHEMA_STEP,
     DECISION_SAVED_SCHEMA_STEP,
     CARD_APPROVAL_SCHEMA_STEP,
+    HANDOVER_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1133,7 +1166,10 @@ def decode_codex_effort(raw: str) -> str | None:
 
 
 def _error(exc: OSError | sqlite3.Error) -> StateError:
-    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    extended = getattr(exc, "sqlite_errorcode", 0)
+    if extended == sqlite3.SQLITE_READONLY_ROLLBACK:
+        return StateError("recovery_required")
+    code = extended & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
         return StateError("busy")
     if code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
@@ -1284,6 +1320,15 @@ if sys.platform != "win32":
                     os.close(held[0])
 
 
+_STORE_SHAPE = (
+    "SELECT (SELECT application_id FROM pragma_application_id), "
+    "(SELECT user_version FROM pragma_user_version), "
+    "(SELECT journal_mode FROM pragma_journal_mode), "
+    "json_group_array(json_array(type, name, tbl_name, sql)) "
+    "FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'"
+)
+
+
 class SessionStore:
     def __init__(
         self,
@@ -1291,6 +1336,7 @@ class SessionStore:
         initial_sessions: Callable[[], dict[str, SessionRecord]],
     ) -> None:
         self.path = path.absolute()
+        self._shared = threading.local()
         try:
             exists = self._check_paths()
             if not exists:
@@ -1491,22 +1537,20 @@ class SessionStore:
     def _validate(
         self, connection: sqlite3.Connection, versions: tuple[int, ...] = (SCHEMA_VERSION,)
     ) -> None:
-        # One read snapshot: a migration step committing between these reads would otherwise
-        # pair one version's number with another's schema and answer `incompatible`. Inside a
-        # caller's transaction the reads already share one. `END`, SQLite's alias of COMMIT,
-        # closes it, so a `COMMIT` in a statement trace still marks a published write.
-        snapshot = not connection.in_transaction
-        if snapshot:
-            connection.execute("BEGIN")
-        identity = connection.execute("PRAGMA application_id").fetchone()[0]
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        schema = connection.execute(
-            "SELECT type, name, tbl_name, sql FROM sqlite_schema "
-            "WHERE name NOT GLOB 'sqlite_*' ORDER BY name"
-        ).fetchall()
-        journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        if snapshot:
-            connection.execute("END")
+        # One statement, so one read snapshot: a migration step committing between two reads would
+        # otherwise pair one version's number with another's schema and answer `incompatible`.
+        # One row, because sqlite3 gives up the interpreter lock on every row it fetches: with
+        # another thread busy in Python, a row per schema object made one check take a second.
+        try:
+            shape = connection.execute(_STORE_SHAPE).fetchone()
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) != sqlite3.SQLITE_ERROR:
+                raise
+            # JSON holds no BLOB, and no schema this app wrote has one.
+            raise StateError("incompatible") from None
+        identity, version, journal_mode, objects = shape
+        # Names are unique and ASCII, so this is the order `ORDER BY name` gives.
+        schema = sorted((tuple(row) for row in json.loads(objects)), key=lambda row: row[1])
         session_schema = _SCHEMA if version >= 7 else _SESSION_SCHEMA_V6
         # The three tables that carry a format token were rebuilt twice: at step 6, which added
         # the column, and at step 10, which widened its CHECK to format 3.
@@ -1619,7 +1663,8 @@ class SessionStore:
             expected.extend(("table", name, name, sql) for name, sql in CARD_LINK_SCHEMAS.items())
             expected.sort(key=lambda value: value[1])
         if version >= WORKER_SCHEMA_STEP:
-            expected.extend(("table", name, name, sql) for name, sql in WORKER_SCHEMAS.items())
+            workers = WORKER_SCHEMAS_V57 if version >= HANDOVER_SCHEMA_STEP else WORKER_SCHEMAS
+            expected.extend(("table", name, name, sql) for name, sql in workers.items())
             expected.extend(
                 ("index", name, "worker_chats", sql) for name, sql in WORKER_INDEXES.items()
             )
@@ -1710,6 +1755,12 @@ class SessionStore:
         if version >= CARD_APPROVAL_SCHEMA_STEP:
             expected.append(("table", "card_approvals", "card_approvals", CARD_APPROVAL_SCHEMA))
             expected.sort(key=lambda value: value[1])
+        if version >= HANDOVER_SCHEMA_STEP:
+            expected.extend(("table", name, name, sql) for name, sql in HANDOVER_SCHEMAS.items())
+            expected.extend(
+                ("index", name, "handovers", sql) for name, sql in HANDOVER_INDEXES.items()
+            )
+            expected.sort(key=lambda value: value[1])
         if (
             identity != APPLICATION_ID
             or version not in versions
@@ -1774,6 +1825,16 @@ class SessionStore:
     def _connection(
         self, *, write: bool = False, versions: tuple[int, ...] = (SCHEMA_VERSION,)
     ) -> Iterator[sqlite3.Connection]:
+        shared: sqlite3.Connection | None = getattr(self._shared, "connection", None)
+        if shared is not None and not write and versions == (SCHEMA_VERSION,):
+            row_factory, shared.row_factory = shared.row_factory, None
+            try:
+                yield shared
+            except (OSError, sqlite3.Error) as exc:
+                raise _error(exc) from None
+            finally:
+                shared.row_factory = row_factory
+            return
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -1809,12 +1870,23 @@ class SessionStore:
                 if write:
                     connection.execute("COMMIT")
             except (OSError, sqlite3.Error) as exc:
-                if (
-                    isinstance(exc, sqlite3.Error)
-                    and getattr(exc, "sqlite_errorcode", 0) == sqlite3.SQLITE_READONLY_ROLLBACK
-                ):
-                    raise StateError("recovery_required") from None
                 raise _error(exc) from None
+
+    @contextlib.contextmanager
+    def shared_read(self) -> Iterator[None]:
+        """Give every read this thread makes until exit one validated connection, for a caller
+        that makes dozens: SQLite parses the whole schema again on each open. It holds no
+        transaction, so each statement still reads what is committed, and a write still opens,
+        checks and reserves its own connection."""
+        if getattr(self._shared, "connection", None) is not None:
+            yield
+            return
+        with self._connection() as connection:
+            self._shared.connection = connection
+            try:
+                yield
+            finally:
+                self._shared.connection = None
 
     def _create(self, records: dict[str, SessionRecord]) -> None:
         descriptor, name = tempfile.mkstemp(
@@ -1864,7 +1936,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in (*CHECK_SCHEMAS_V47.values(), *CHECK_INDEXES_V47.values()):
                 connection.execute(sql)
-            for sql in (*WORKER_SCHEMAS.values(), *WORKER_INDEXES.values()):
+            for sql in (*WORKER_SCHEMAS_V57.values(), *WORKER_INDEXES.values()):
                 connection.execute(sql)
             for sql in SKILL_SCHEMAS.values():
                 connection.execute(sql)
@@ -1897,6 +1969,8 @@ class SessionStore:
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(CARD_APPROVAL_SCHEMA)
+            for sql in (*HANDOVER_SCHEMAS.values(), *HANDOVER_INDEXES.values()):
+                connection.execute(sql)
             connection.executemany(
                 "INSERT INTO sessions (session_id, mode, effort, model) VALUES (?, ?, ?, ?)",
                 [(sid, row["mode"], row["effort"], row["model"]) for sid, row in records.items()],
@@ -2466,7 +2540,31 @@ class SessionStore:
             )
             target, added = CARD_APPROVAL_SCHEMA_STEP, ()
         elif version == CARD_APPROVAL_SCHEMA_STEP:
-            # Step 57 adds proof fields that read as unproven and an empty send-back ledger.
+            # Step 57 rebuilds worker_chats, whose worktree_id may now be NULL, and adds handovers,
+            # empty. _validate compares exact text, so the old table is renamed aside and every row
+            # copied; its index goes with it. A build through 56 refuses the store by its header:
+            # rollback means reverting to that build and restoring this step's verified backup
+            # (app.sqlite3.v56-backup-<id>.sqlite3), which loses every change made since then.
+            workers = connection.execute("SELECT count(*) FROM worker_chats").fetchone()[0]
+            connection.execute("ALTER TABLE worker_chats RENAME TO worker_chats_v56")
+            for sql in WORKER_SCHEMAS_V57.values():
+                connection.execute(sql)
+            connection.execute(
+                "INSERT INTO worker_chats (session_id,parent_session,worktree_id,vault_id,"
+                "created_at,ended_at,ended_by) SELECT session_id,parent_session,worktree_id,"
+                "vault_id,created_at,ended_at,ended_by FROM worker_chats_v56"
+            )
+            connection.execute("DROP TABLE worker_chats_v56")
+            for sql in (
+                *WORKER_INDEXES.values(),
+                *HANDOVER_SCHEMAS.values(),
+                *HANDOVER_INDEXES.values(),
+            ):
+                connection.execute(sql)
+            counts["worker_chats"] = workers
+            target, added = HANDOVER_SCHEMA_STEP, tuple(HANDOVER_SCHEMAS)
+        elif version == HANDOVER_SCHEMA_STEP:
+            # Step 58 adds proof fields that read as unproven and an empty send-back ledger.
             for column in CARD_PROOF_COLUMNS:
                 connection.execute("ALTER TABLE card_runs ADD COLUMN " + column)
             connection.execute("DROP INDEX card_runs_review")

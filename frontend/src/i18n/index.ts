@@ -25,6 +25,7 @@ import { catalog as commands } from "./commands";
 import { catalog as common } from "./common";
 import { catalog as data } from "./data";
 import { catalog as decisionPage } from "./decisionPage";
+import { catalog as decisionQueue } from "./decisionQueue";
 import { catalog as decisions } from "./decisions";
 import { catalog as errorsCommon } from "./errors.common";
 import { catalog as errorsData } from "./errors.data";
@@ -32,6 +33,7 @@ import { catalog as errorsDiagnostics } from "./errors.diagnostics";
 import { catalog as errorsSettings } from "./errors.settings";
 import { catalog as errorsWorkspaces } from "./errors.workspaces";
 import { catalog as explorer } from "./explorer";
+import { catalog as handover } from "./handover";
 import { catalog as handsFree } from "./handsFree";
 import { catalog as issues } from "./issues";
 import { catalog as kanban } from "./kanban";
@@ -46,6 +48,7 @@ import { catalog as readAloud } from "./readAloud";
 import { catalog as routines } from "./routines";
 import { catalog as settings } from "./settings";
 import { catalog as shell } from "./shell";
+import { catalog as tabs } from "./tabs";
 import { catalog as terminals } from "./terminals";
 import { catalog as vault } from "./vault";
 import { catalog as workspaces } from "./workspaces";
@@ -83,6 +86,7 @@ export const en = {
   ...modelConnections.en,
   ...kanban.en,
   ...decisionPage.en,
+  ...decisionQueue.en,
   ...vault.en,
   ...profiles.en,
   ...terminals.en,
@@ -93,7 +97,9 @@ export const en = {
   ...workTab.en,
   ...explorer.en,
   ...chatHome.en,
+  ...tabs.en,
   ...cliUpdates.en,
+  ...handover.en,
 };
 
 /** Every catalog key, merged from every module. */
@@ -131,6 +137,7 @@ export const modules = {
   modelConnections,
   kanban,
   decisionPage,
+  decisionQueue,
   vault,
   profiles,
   terminals,
@@ -141,5 +148,7 @@ export const modules = {
   workTab,
   explorer,
   chatHome,
+  tabs,
   cliUpdates,
+  handover,
 };

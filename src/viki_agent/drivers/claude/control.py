@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from claude_agent_sdk import CanUseTool, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher
+from claude_agent_sdk import (
+    CanUseTool,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    HookMatcher,
+    McpSdkServerConfig,
+)
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.drivers.claude import no_tools
@@ -285,13 +291,20 @@ class ClaudeControl:
         *,
         control_timeout_s: float = CONTROL_TIMEOUT_S,
         hooks: dict[HookEvent, list[HookMatcher]] | None = None,
+        app_server: McpSdkServerConfig | None = None,
     ) -> None:
         self._transport = transport
         self._timeout = control_timeout_s
         # `hooks` only for a Bot session, a worker chat or the idea run: the SDK lists them in
-        # initialize.
+        # initialize. `app_server` holds the app's own tools: the SDK answers its frames, and the
+        # transport names it to claude (`sdk_mcp_servers`).
         self._client = ClaudeSDKClient(
-            ClaudeAgentOptions(can_use_tool=can_use_tool, hooks=hooks), transport=transport
+            ClaudeAgentOptions(
+                can_use_tool=can_use_tool,
+                hooks=hooks,
+                mcp_servers={app_server["name"]: app_server} if app_server else {},
+            ),
+            transport=transport,
         )
 
     async def start(self) -> dict[str, Any]:

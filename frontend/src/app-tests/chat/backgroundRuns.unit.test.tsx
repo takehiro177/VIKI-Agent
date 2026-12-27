@@ -1,17 +1,14 @@
 /**
- * App-level wiring for the runs client, and for Needs you.
- * `runsApi` feeds `useRunRequests`, whose per-session attribution reaches both `needsYou()`'s and
- * AgentRuns' own `requests`; `onDecide` is `decideRequest`, a fresh read of `viki.store` that
- * answers through the same durable `approvals.decide` the chat's own cards use; `runs` reaches
- * both AgentRuns' own Stop and, for a run that needs the user (hidden from AgentRuns by its own
- * `hideNeeds`), the matching Stop in Needs you. The attribution rule, the Stop state machine and
- * RequestActions' own rendering are proven at the component level already
- * (state/runGroups.unit.test.ts, components/RightRail/AgentRuns.unit.test.tsx, RunStop.unit.test.tsx,
- * RequestActions.unit.test.tsx, NeedsYou.unit.test.tsx); what only a full App render can prove is
+ * App-level wiring for the runs client, and for a run that waits for the user.
+ * `runsApi` feeds `useRunRequests`, whose per-session attribution reaches AgentRuns' `requests`;
+ * Peek's `onDecide` is `decideRequest`, a fresh read of `viki.store` that answers through the same
+ * durable `approvals.decide` the chat's own cards use; `runs` reaches the row's own Stop. The
+ * attribution rule, the Stop state machine and RequestActions' own rendering are proven at the
+ * component level already (state/runGroups.unit.test.ts, components/RightRail/AgentRuns.unit.test.tsx,
+ * RunStop.unit.test.tsx, RequestActions.unit.test.tsx); what only a full App render can prove is
  * that these props, and `decideRequest`'s own guard, actually reach there from a real
- * socket-driven session — including that AgentRuns and Needs you share one
- * `useRunStops` (App's own, over the groups), so a run Stopped from either keeps its phase if it
- * moves to the other list before it ends.
+ * socket-driven session, and that a run keeps one row, and one Stop phase, as it starts or ceases
+ * to wait.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -128,6 +125,16 @@ function requestCancelled(
   return frame(sessionId, seq, "request.cancelled", { tool_use_id: toolUseId }, nativeRequest);
 }
 
+/** Opens Peek on the waiting run, from its row on the Agents list. */
+async function peek(sessionId: string): Promise<void> {
+  const open = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(`[data-run-key="${sessionId}:a1"] .run-open`);
+    if (!found) throw new Error("no row for the run");
+    return found;
+  });
+  await act(async () => void fireEvent.click(open));
+}
+
 /** Clicks New session and returns the new chat's id: the chat on screen from then on — copied
  * from src/app-tests/agents/runPanel.unit.test.tsx (every App test file here scripts its own frames). */
 function newSession(socket: FakeSocket): string {
@@ -138,7 +145,7 @@ function newSession(socket: FakeSocket): string {
   return opened.session_id;
 }
 
-test("a card the requests read joins to the second of two same-type runs lists under Needs you", async () => {
+test("a card the requests read joins to the second of two same-type runs waits on that run's row", async () => {
   const rest = fakeRest({ rails: emptyRails() });
   const { viki, socket } = fakeViki();
   const requests = vi.fn(
@@ -160,16 +167,17 @@ test("a card the requests read joins to the second of two same-type runs lists u
 
   await waitFor(() => expect(requests).toHaveBeenCalledWith(sessionId, expect.any(AbortSignal)));
 
-  // The card now lists only under Needs you (AgentRuns mounts with hideNeeds); its own RunStop,
-  // sent, names the run it joined to directly — proving the join to a2, not a1, by id.
-  const row = () => container.querySelector(".need-native") as HTMLElement;
-  await waitFor(() => expect(row()).not.toBeNull());
-  fireEvent.click(within(row()).getByRole("button", { name: "Stop researcher in this chat" }));
-  fireEvent.click(within(row()).getByRole("button", { name: "Stop run" }));
+  // The join is by id: the request's own words show on a2's row and not on a1's.
+  const row = (block: string) =>
+    container.querySelector(`[data-run-key="${sessionId}:${block}"]`) as HTMLElement;
+  await waitFor(() => expect(row("a2").textContent).toContain("run tests"));
+  expect(row("a1").textContent).not.toContain("run tests");
+  fireEvent.click(within(row("a2")).getByRole("button", { name: "Stop researcher in this chat" }));
+  fireEvent.click(within(row("a2")).getByRole("button", { name: "Stop run" }));
   expect(stop).toHaveBeenCalledWith(sessionId, "a2");
 });
 
-test("Allow once in Needs you reaches the durable ledger as allow: true", async () => {
+test("Allow once in a waiting run's Peek reaches the durable ledger as allow: true", async () => {
   const rest = fakeRest({ rails: emptyRails() });
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
@@ -195,14 +203,14 @@ test("Allow once in Needs you reaches the durable ledger as allow: true", async 
 
   // The card is in the selected column until a new chat makes it off screen.
   fireEvent.click(screen.getByText("New session"));
-  const allowOnce = await screen.findByRole("button", { name: "Allow once: Bash run tests" });
-  fireEvent.click(allowOnce);
+  await peek(sessionId);
+  fireEvent.click(await screen.findByRole("button", { name: "Allow once: Bash run tests" }));
 
   await waitFor(() => expect(durable.approvals.size).toBe(1));
   expect([...durable.approvals.values()][0]?.choice).toEqual({ kind: "permission", allow: true });
 });
 
-test("Deny in Needs you reaches the durable ledger as allow: false", async () => {
+test("Deny in a waiting run's Peek reaches the durable ledger as allow: false", async () => {
   const rest = fakeRest({ rails: emptyRails() });
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
@@ -227,8 +235,8 @@ test("Deny in Needs you reaches the durable ledger as allow: false", async () =>
   act(() => socket.receive(permissionRequested(sessionId, 3, "tu1")));
 
   fireEvent.click(screen.getByText("New session"));
-  const deny = await screen.findByRole("button", { name: "Deny: Bash run tests" });
-  fireEvent.click(deny);
+  await peek(sessionId);
+  fireEvent.click(await screen.findByRole("button", { name: "Deny: Bash run tests" }));
 
   await waitFor(() => expect(durable.approvals.size).toBe(1));
   expect([...durable.approvals.values()][0]?.choice).toEqual({ kind: "permission", allow: false });
@@ -259,6 +267,7 @@ test("answering while the socket is closed shows the not-ready error, never the 
   act(() => socket.receive(permissionRequested(sessionId, 3, "tu1")));
 
   fireEvent.click(screen.getByText("New session"));
+  await peek(sessionId);
   const allowOnce = await screen.findByRole("button", { name: "Allow once: Bash run tests" });
 
   // decideRequest's guard: snapshot.status !== "open" rejects with not_ready before approvals.decide.
@@ -319,7 +328,7 @@ test("no runsApi means a running row offers no Stop", async () => {
   expect(row.querySelector(".run-stop")).toBeNull();
 });
 
-test("a tool request raised a minute and a little ago shows waiting 1m 5s on its Needs you row", async () => {
+test("a tool request raised a minute and a little ago shows waiting 1m 5s on its run's row", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-08T09:01:05.000Z"));
 
@@ -343,17 +352,13 @@ test("a tool request raised a minute and a little ago shows waiting 1m 5s on its
   act(() => socket.receive(permissionRequested(sessionId, 3, "tu1")));
 
   await waitFor(() => expect(requests).toHaveBeenCalledWith(sessionId, expect.any(AbortSignal)));
-  const row = () => container.querySelector(".need-native") as HTMLElement;
-  await waitFor(() => expect(row()).not.toBeNull());
-
-  expect(row().querySelector(".need-meta")?.textContent).toBe(
-    "this chat · waiting for approval · researcher · waiting 1m 5s",
-  );
+  const row = () => container.querySelector(`[data-run-key="${sessionId}:a1"]`) as HTMLElement;
+  await waitFor(() => expect(row().textContent).toContain("waiting 1m 5s"));
 });
 
 // --- one stop state for a run wherever it lists -----------------------------------------------
 
-test("a stop sent from Needs you, then the request cancelled before the run ends: the Working row shows Stopping…, and after 30 s the unconfirmed line with Try again", async () => {
+test("a stop sent on a waiting run, then the request cancelled before the run ends: the row still shows Stopping…, and after 30 s the unconfirmed line with Try again", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date("2026-10-08T09:00:00.000Z"));
   const rest = fakeRest({ rails: emptyRails() });
@@ -375,21 +380,20 @@ test("a stop sent from Needs you, then the request cancelled before the run ends
   act(() => socket.receive(subagentStarted(sessionId, 2, "a1", "Survey sources")));
   act(() => socket.receive(permissionRequested(sessionId, 3, "tu1", nr)));
 
-  const need = () => container.querySelector(".need-native") as HTMLElement;
-  await waitFor(() => expect(need()).not.toBeNull());
-  fireEvent.click(within(need()).getByRole("button", { name: "Stop researcher in this chat" }));
+  const row = () => container.querySelector(`[data-run-key="${sessionId}:a1"]`) as HTMLElement;
+  await waitFor(() => expect(row().textContent).toContain("run tests"));
+  fireEvent.click(within(row()).getByRole("button", { name: "Stop researcher in this chat" }));
   await act(async () => {
-    fireEvent.click(within(need()).getByRole("button", { name: "Stop run" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Stop run" }));
   });
   expect(stop).toHaveBeenCalledWith(sessionId, "a1");
-  expect(within(need()).getByRole("status").textContent).toContain("Stopping…");
+  expect(within(row()).getByRole("status").textContent).toContain("Stopping…");
 
-  // The request is withdrawn before the run itself ends: the row leaves Needs you for
-  // AgentRuns' own Working group. Without a shared RunStops, Working would start it idle again
-  // (the unconfirmed line could then never appear) instead of keeping the same "Stopping…".
+  // The request is withdrawn before the run itself ends: the run ceases to wait and keeps the same
+  // "Stopping…". A row that started idle again could never show the unconfirmed line.
   act(() => socket.receive(requestCancelled(sessionId, 4, "tu1", nr)));
-  await waitFor(() => expect(container.querySelector(".need-native")).toBeNull());
-  const row = () => container.querySelector(`[data-run-key="${sessionId}:a1"]`) as HTMLElement;
+  await waitFor(() => expect(row().textContent).not.toContain("run tests"));
+  expect(container.querySelectorAll(`[data-run-key="${sessionId}:a1"]`)).toHaveLength(1);
   expect(within(row()).getByRole("status").textContent).toContain("Stopping…");
 
   // 31 s pass with no new frame; AgentRuns' own 1 s interval updates the elapsed stop state.
@@ -400,7 +404,7 @@ test("a stop sent from Needs you, then the request cancelled before the run ends
   expect(within(row()).getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
-test("a stop sent from Working, then the run asks: Needs you's row shows Stopping…", async () => {
+test("a stop sent from Working, then the run asks: the row still shows Stopping…", async () => {
   const rest = fakeRest({ rails: emptyRails() });
   const { viki, socket } = fakeViki();
   const stop = vi.fn(async () => {});
@@ -421,45 +425,9 @@ test("a stop sent from Working, then the run asks: Needs you's row shows Stoppin
   expect(stop).toHaveBeenCalledWith(sessionId, "a1");
   expect(within(row()).getByRole("status").textContent).toContain("Stopping…");
 
-  // The run raises its own request while the stop is still in flight (the reverse order): the
-  // row leaves AgentRuns' own Working (hidden there by hideNeeds) for Needs you instead.
+  // The run raises its own request while the stop is still in flight (the reverse order).
   act(() => socket.receive(permissionRequested(sessionId, 3, "tu1")));
-  const need = () => container.querySelector(".need-native") as HTMLElement;
-  await waitFor(() => expect(need()).not.toBeNull());
-  expect(within(need()).getByRole("status").textContent).toContain("Stopping…");
-});
-
-// --- focus survives the section's own last row ------------------------------------------------
-
-test("an applied Allow once that empties Needs you lands focus on the run's own row in Working, not the page", async () => {
-  const rest = fakeRest({ rails: emptyRails() });
-  const { viki, socket } = fakeViki();
-  const durable = fakeDurable();
-  // request.answered only drops the card whose binding it names exactly (sessionReducer's
-  // sameRequest), same as requestCancelled above: this pins one both frames share.
-  const nr: NativeRequest = { runtime_id: GENERATION, request_id: "tu1-request", turn_id: "t1" };
-  const { container } = render(<App durable={durable} viki={viki} rest={rest} />);
-  act(() => socket.open());
-  await waitFor(() => expect(rest.calls).toContain("rails"));
-
-  const sessionId = newSession(socket);
-  act(() => socket.receive(userMessage(sessionId, 1)));
-  act(() => socket.receive(subagentStarted(sessionId, 2, "a1", "Survey sources")));
-  act(() => socket.receive(permissionRequested(sessionId, 3, "tu1", nr)));
-
-  fireEvent.click(screen.getByText("New session"));
-  const allowOnce = await screen.findByRole("button", { name: "Allow once: Bash run tests" });
-  allowOnce.focus();
-  fireEvent.click(allowOnce);
-  await waitFor(() => expect(durable.approvals.size).toBe(1));
-
-  // The server confirms the answer: Needs you drops to zero rows and the whole section unmounts
-  // with it, Open Approvals included — this is the section's own last-row case, not its sibling one.
-  act(() => socket.receive(frame(sessionId, 4, "request.answered", { tool_use_id: "tu1" }, nr)));
-  await waitFor(() => expect(container.querySelector(".need-native")).toBeNull());
-
-  const workingRow = container.querySelector(`[data-run-key="${sessionId}:a1"]`);
-  expect(workingRow).not.toBeNull();
-  expect(document.activeElement).not.toBe(document.body);
-  expect(workingRow?.contains(document.activeElement)).toBe(true);
+  await waitFor(() => expect(row().textContent).toContain("run tests"));
+  expect(container.querySelectorAll(`[data-run-key="${sessionId}:a1"]`)).toHaveLength(1);
+  expect(within(row()).getByRole("status").textContent).toContain("Stopping…");
 });

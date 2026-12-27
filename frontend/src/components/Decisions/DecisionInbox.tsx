@@ -23,6 +23,7 @@ import {
   useState,
 } from "react";
 import type { DecisionItem, NativeDecision } from "../../state/decisions";
+import { cardLine } from "../../state/liveNow";
 import { visibleLine } from "../Cards/visibleText";
 import { isComposingKeydown } from "../Composer/ime";
 import { useModalFocus } from "../Dialog/useModalFocus";
@@ -50,6 +51,16 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
   );
 }
 
+/** What a request asks, and the summary when those words leave out part of what would run: a tool
+ * without words of its own, or a command whose words drop its folder. */
+function askOf({ card }: NativeDecision): { words: string; rest: string } {
+  const words = cardLine(card);
+  if (card.kind !== "permission" || card.data.kind !== "tool") return { words, rest: "" };
+  const { summary, host_command } = card.data;
+  const said = host_command === undefined && words.endsWith(summary);
+  return { words, rest: said ? "" : summary };
+}
+
 const NOT_ACTIONABLE_NOTE = "Answer this one in its conversation: press Enter.";
 const NO_EDIT_NOTE = "Edit is not available for this item.";
 const KEYS_LINE = "Keys: j and k move · a approve · e edit · r reject · Enter opens";
@@ -63,6 +74,8 @@ export interface DecisionInboxProps {
   renderAnswer: (item: DecisionItem) => ReactNode;
   onOpenConversation: (item: NativeDecision, origin: HTMLDivElement) => void;
   onClose: () => void;
+  /** Where the focus goes on close when the control that opened this is gone. */
+  restoreFocus?: () => HTMLElement | null;
   /** Arms the 5 s undo window for a native row's own a (allow) or r (deny) key.
    * Absent, or the row is not an inline permission (a plan or a question never is), the row
    * answers only "press Enter" — the inline card it already renders keeps its own immediate
@@ -95,6 +108,7 @@ function DecisionInboxPanel({
   renderAnswer,
   onOpenConversation,
   onClose,
+  restoreFocus,
   onDecide,
   children,
 }: DecisionInboxProps): ReactElement {
@@ -107,7 +121,13 @@ function DecisionInboxPanel({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutsId = useId();
 
-  useModalFocus({ active: true, dialogRef, initialFocusRef: closeRef, onDismiss: onClose });
+  useModalFocus({
+    active: true,
+    dialogRef,
+    initialFocusRef: closeRef,
+    onDismiss: onClose,
+    restoreFocus,
+  });
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
     const dialog = dialogRef.current;
@@ -247,51 +267,56 @@ function DecisionInboxPanel({
             <p className="decision-inbox-empty">No conversation requests are waiting.</p>
           ) : (
             <ul className="decision-inbox-rows">
-              {natives.map((item) => (
-                <li
-                  key={item.id}
-                  className="decision-inbox-row"
-                  data-approval-row
-                  data-id={item.id}
-                  tabIndex={-1}
-                >
-                  <div className="decision-row-kind">
-                    {item.kind === "question"
-                      ? "Question"
-                      : item.card.kind === "permission" && item.card.data.kind === "plan"
-                        ? "Plan review"
-                        : "Tool request"}
-                  </div>
-                  <div className="decision-row-session">{sessionLabel(item.origin.session_id)}</div>
-                  <div className="decision-row-meta">
-                    {workspaceName ? `${workspaceName} · ` : ""}
-                    {item.provider} · {item.actor}
-                  </div>
-                  {/* The row's a and r keys answer from these two lines, so they read as what
-                      was sent: hidden characters as their codes, line breaks drawn (visibleText.ts). */}
-                  <div className="decision-row-action mono">{visibleLine(item.action)}</div>
-                  <div className="decision-row-resource">{visibleLine(item.resource)}</div>
-                  <div className="decision-row-revision mono">#{item.revision.slice(0, 8)}</div>
-                  <p className="decision-row-consequence">
-                    {item.inline
-                      ? "Allow once lets the tool try this action. Deny refuses this request."
-                      : "Review and answer in its conversation."}
-                  </p>
-                  {item.inline ? (
-                    <div className="decision-row-answer">{renderAnswer(item)}</div>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn alt sm decision-row-open"
-                    data-approval-open
-                    onClick={() => {
-                      if (dialogRef.current) onOpenConversation(item, dialogRef.current);
-                    }}
+              {natives.map((item) => {
+                const { words, rest } = askOf(item);
+                return (
+                  <li
+                    key={item.id}
+                    className="decision-inbox-row"
+                    data-approval-row
+                    data-id={item.id}
+                    tabIndex={-1}
                   >
-                    Open conversation
-                  </button>
-                </li>
-              ))}
+                    <div className="decision-row-kind">
+                      {item.kind === "question"
+                        ? "Question"
+                        : item.card.kind === "permission" && item.card.data.kind === "plan"
+                          ? "Plan review"
+                          : "Tool request"}
+                    </div>
+                    <div className="decision-row-session">
+                      {sessionLabel(item.origin.session_id)}
+                    </div>
+                    <div className="decision-row-meta">
+                      {workspaceName ? `${workspaceName} · ` : ""}
+                      {item.provider} · {item.actor}
+                    </div>
+                    {/* The row's a and r keys answer from these lines, so they read as what was
+                      sent: uncut, hidden characters as codes, line breaks drawn (visibleText.ts). */}
+                    <div className="decision-row-action">{visibleLine(words)}</div>
+                    {rest ? <div className="decision-row-resource">{visibleLine(rest)}</div> : null}
+                    <div className="decision-row-revision mono">#{item.revision.slice(0, 8)}</div>
+                    <p className="decision-row-consequence">
+                      {item.inline
+                        ? "Allow once lets the tool try this action. Deny refuses this request."
+                        : "Review and answer in its conversation."}
+                    </p>
+                    {item.inline ? (
+                      <div className="decision-row-answer">{renderAnswer(item)}</div>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn alt sm decision-row-open"
+                      data-approval-open
+                      onClick={() => {
+                        if (dialogRef.current) onOpenConversation(item, dialogRef.current);
+                      }}
+                    >
+                      Open conversation
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {children}

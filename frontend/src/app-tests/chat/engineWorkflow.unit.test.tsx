@@ -11,6 +11,7 @@ import {
   snapshotData,
 } from "../../accept/m3b/fakes";
 import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
+import { DurableApiError } from "../../clients/conversations/durableApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
 import type { Envelope, EventMap, SessionRow, SessionStartedData } from "../../protocol";
 import { quotedContinuation } from "../../state/chatHandoff";
@@ -462,6 +463,60 @@ test.each(ENGINES)(
 );
 
 test(
+  "a new chat shows the sent words until the server's own copy arrives",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submissions).toHaveLength(1), WAIT);
+    await waitFor(() => expect(message().value).toBe(""), WAIT);
+    const row = () => document.querySelector(".outgoing-turn");
+    expect(row()?.textContent).toBe(`${PROMPT}Sending…`);
+
+    const id = String(durable.submissions[0]?.session_id);
+    act(() =>
+      socket.receive(
+        frame(id, 1, "user.message", { text: PROMPT, command: "", at: "2026-12-26T00:00:00Z" }),
+      ),
+    );
+    expect(row()).toBeNull();
+    expect(document.querySelectorAll(".user-turn")).toHaveLength(1);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a refused send takes its row away and keeps the words in the box",
+  async () => {
+    const durable = fakeDurable();
+    const { socket } = mount(durable);
+    nextChatMode(socket, "default");
+    let refuse = () => {};
+    vi.spyOn(durable, "submitCommand").mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = () => reject(new DurableApiError(409, "turn_running"));
+        }),
+    );
+    fireEvent.click(await screen.findByText("New session", {}, WAIT));
+    fireEvent.change(message(), { target: { value: PROMPT } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(durable.submitCommand).toHaveBeenCalled(), WAIT);
+    expect(document.querySelector(".outgoing-turn")?.textContent).toContain(PROMPT);
+    expect(message().classList.contains("sending")).toBe(true);
+
+    await act(async () => refuse());
+    await waitFor(() => expect(document.querySelector(".outgoing-turn")).toBeNull(), WAIT);
+    expect(message().value).toBe(PROMPT);
+    expect(message().classList.contains("sending")).toBe(false);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
   "a mode change while preparing the first command blocks dispatch and an unconfirmed retry",
   async () => {
     const durable = fakeDurable();
@@ -477,11 +532,11 @@ test(
       expect(change).toMatchObject({ mode: "plan" });
       return String(change?.session_id);
     }, WAIT);
-    vi.spyOn(durable, "getDraftCommand").mockImplementationOnce(async () => {
+    // The confirmation and the change after it land before the send that waits for the first.
+    act(() => {
+      socket.receive(frame(id, 1, "status", { state: "idle", mode: "plan" }));
       socket.receive(frame(id, 2, "status", { state: "idle", mode: "auto" }));
-      return null;
     });
-    act(() => socket.receive(frame(id, 1, "status", { state: "idle", mode: "plan" })));
     await screen.findByText(/Choose a mode in the chat header/, {}, WAIT);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -997,12 +1052,13 @@ test(
     await reopenMeetingChat(socket, EDIT_TURN);
     nextChatMode(socket, "full_access");
     await chooseCodex();
-    const lookup = durable.getDraftCommand.bind(durable);
-    vi.spyOn(durable, "getDraftCommand").mockImplementationOnce(async (id, revision) => {
-      socket.receive(
-        frame(EDIT_TURN, 1, "user.message", { text: "Sent elsewhere", command: "", at: "" }),
-      );
-      return lookup(id, revision);
+    const save = durable.saveDraft.bind(durable);
+    vi.spyOn(durable, "saveDraft").mockImplementation(async (key, ...draft) => {
+      if (key !== EDIT_TURN)
+        socket.receive(
+          frame(EDIT_TURN, 1, "user.message", { text: "Sent elsewhere", command: "", at: "" }),
+        );
+      return save(key, ...draft);
     });
     fireEvent.change(message(), { target: { value: "Keep these words" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

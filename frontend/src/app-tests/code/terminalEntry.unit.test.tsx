@@ -679,12 +679,14 @@ test("Live now: a terminal's row has its state and line, counts when it failed, 
   const working = liveRow(`terminal:${X}`);
   expect(working?.getAttribute("data-kind")).toBe("terminal");
   expect(working?.getAttribute("data-state")).toBe("working");
-  expect(working?.querySelector(".live-now-line")?.textContent).toBe(t("terminals.line.working"));
-  expect(working?.querySelector(".live-now-caption")?.textContent).toBe("Code lab");
-  expect(liveRow(`terminal:${Y}`)?.getAttribute("data-state")).toBe("failed");
-  expect(document.querySelector(".live-now-head")?.textContent).toBe(
-    `${t("live_now.title")} · ${t("live_now.need_you.one")}`,
+  expect(working?.querySelector(".live-now-open")?.getAttribute("title")).toBe(
+    `Code lab · ${t("terminals.line.working")}`,
   );
+  expect(liveRow(`terminal:${Y}`)?.getAttribute("data-state")).toBe("failed");
+  expect([...document.querySelectorAll(".live-now-head")].map((head) => head.textContent)).toEqual([
+    "Needs you 1",
+    "Working 1",
+  ]);
 
   // From another page, the row shows its tab in the chat.
   await act(async () => {

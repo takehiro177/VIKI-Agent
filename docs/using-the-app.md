@@ -250,6 +250,88 @@ any other version, newer ones included, its message stays in the box with a note
 > After an error, stop, disconnect, window close or restart, check **Send history**
 > in the chat header’s search panel before resending. **Restore text** opens the message for review.
 
+### Hand work to another agent
+
+In an ordinary Claude Code or Codex chat, ask for the other agent by name, for example "Have Codex
+write the tests for the parser". The chat's agent hands that part over, goes on with its own part
+and uses the result in the same reply. It can also decide to hand over a long part that has its own
+files. The work can go to the other agent or to a second chat of the same one, whichever is
+installed and signed in when the chat's process starts.
+
+After you sign in to the other agent or turn the setting on, close a Claude Code chat and open it
+again. In Codex, start a new chat: a Codex chat keeps the tools it began with, so one from before
+can't hand work over.
+
+A card in the chat shows the logos of both agents, the title, the time and the other agent's newest
+step. It shows the model too when the chat's agent chose one.
+
+- **When the other agent needs you:** its permission request, question or plan is on the card.
+  Answer it there, or in the other agent's own chat.
+- **Open:** shows the other agent's own chat beside this one. You can read all of it there and
+  write to it. It works in the mode it shows. **Auto** and **Approve for me** work only while the
+  setting below is on **Auto** and the chat that asked is in **Auto**, **Approve for me** or
+  **Full access**.
+- **Stop:** ends that work. What it changed so far stays in the folder.
+- **Details:** unfold the card for the task, the last steps and, at the end, the whole result.
+- **Give to this chat:** starts a reply that reads a result which still waits (below).
+- **Several at once:** the cards stand together under a line with the counts. **Show more** lists
+  the ones past the third.
+
+While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for Claude Code". If
+you write in the chat then, the wait ends and the agent reads your message first. The other agent
+goes on working.
+
+If the reply ends before the other agent does, the result comes back by itself. A line in the chat
+names the work that ended, then the chat's agent reads the result and answers. That reply uses your
+plan like any other. The result waits on the card instead, with **Give to this chat**, when:
+
+- you pressed **Stop** in the chat, or **Stop all**, after the work had ended;
+- you closed the chat, or VIKI Agent has started again since;
+- no VIKI Agent window was open when the work ended, or the chat's last reply had failed;
+- **Hand work to other agents** is **Off**;
+- in a Claude Code chat, your plan usage is at its limit or at the one you set in **Pause automatic
+  starts at Claude plan usage**;
+- a Codex chat is in **Full access**, where nothing would check what a result leads it to do;
+- 10 such replies have started since your last message.
+
+One click brings back every result that waits in the chat. Except after a stop, a closed chat or a
+restart, they also come back by themselves once the chat's next reply has ended well.
+
+**Stop** in the chat also stops the work it handed over, and so does **Stop all**. Closing the
+chat's tab leaves that work running. If VIKI Agent closes first, the card reads "Stopped when
+VIKI Agent closed" and nothing starts again by itself. Ask the chat's agent to send the other one on
+with it.
+
+**Settings › Chat › Worker chats › Hand work to other agents** decides how it starts:
+
+| Choice | What happens |
+|---|---|
+| **Off** | Chats hand nothing over. A chat can still read what it handed over before. |
+| **Ask** (the default) | A card asks you before the other agent starts. The other agent then asks for permissions as in **Manual** or **Ask for approval**. |
+| **Auto** | In a chat that is itself in **Auto**, **Approve for me** or **Full access**, the other agent starts without a card and works in **Auto** or **Approve for me**. In any other mode a card asks you first, as under **Ask**. |
+
+A follow-up to work you already allowed starts without another card. The other agent works in a
+mode no wider than the asking chat's, and never in **Full access**. For example, a chat in
+**Manual** starts Codex in **Ask for approval**, and a Codex chat in **Ask for approval** starts
+Claude Code in **Manual**, whatever the setting says. Codex can edit files in the folder in each of
+its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
+
+- **Where it works:** in the same folder as your chat, at the same time. The chat's agent is told to
+  give the other one separate files, but nothing locks a file that both change.
+- **Limits:** at most 3 at work over all chats, and 12 from one chat. Worker chats count toward
+  both. Giving the same agent a follow-up doesn't count again.
+- **What it costs:** each piece of work is a chat of its own and uses that agent's plan and
+  usage limits. An agent at its limit is not started, and the card says so. When it gets there
+  midway, the card names the time the usage resets, if the agent gives one. **Pause automatic
+  starts at Claude plan usage** holds work for Claude Code, not for Codex. Until a Claude Code chat
+  has reported your plan usage after VIKI Agent opened, the pause doesn't know it. A Codex chat then
+  asks you before each start of Claude Code, also under **Auto**.
+- **Who can't hand work over:** chats on a model connection such as a local LLM, Bots, routines,
+  profile chats, a chat that was itself handed work, and an agent's own subagents.
+
+[Work handed over in a chat](security.md#work-handed-over-in-a-chat) says what the other agent can
+do and what leaves your computer.
+
 ### Activity and colors
 
 The tile orb above the message box shows the chat's observed activity, with a status caption.
@@ -273,47 +355,73 @@ In the chat log:
 - **Tool activity:** amber. Tool errors include a red **Error** label.
 - **Links in replies:** blue and underlined.
 
-### Live now
+### The live list
 
-**Live now** sits at the top of the left list, under **Search sessions** and above the dated list. It
-shows only while it has rows. Its header reads **Live now** and the count of rows that need you or
-failed. A chat can be in it when this window holds it with a Claude Code process in this app: your
-chats, Bots' chats, task threads, Bot-thread turns and routine runs. A chat another program holds is
-left out.
+The top of the left sidebar lists your live work in groups, what needs you first:
 
-A chat is in Live now by the first rule that fits:
+- **Needs you:** everything that waits for you, one row for each thing to go to:
+  - a chat with an open permission, plan or question card
+  - a chat that could not start, whose process stopped with an error, or whose last reply ended in
+    an error you have not seen
+  - a terminal that waits for input or ended with an error
+  - a shared Bot thread that waits for you
+  - a Kanban card that is blocked, ready for your review, stopped or waiting for your first Start
+  - a routine whose last run could not start, or timed out while it waited for you
+  - a change VIKI proposes
+- **Finished:** a chat whose last reply finished since you last opened it in this window, or that is
+  marked unread, and a terminal that ended without an error.
+- **Working:** a chat with a reply or background agents running, and a terminal that works.
+- **Terminals:** a terminal at its prompt.
 
-- **Needs you:** a permission, plan or question card is open.
-- **Working:** a reply is running, or its background agents still run.
-- **Failed:** the chat could not start, its process stopped with an error, or its last reply ended
-  in an error you have not seen.
-- **Done:** the last reply finished since you last opened the chat in this window, or the chat is
-  marked unread.
+A group shows only while it has rows, with their number. While the chat of a Kanban card or a
+routine needs you, that chat is its one row, so it counts once. The chats are the ones this window
+holds with an agent's process in this app: yours, Bots' chats, task threads, Bot-thread turns and
+routine runs. A chat another program holds is left out.
 
-Any other chat is not in Live now. While a chat is in it, the chat is not in the list below. It goes
-back to its place there, with its pin, date group and color label, once it has settled and you have
-seen it. The window keeps when you last opened each chat in memory only, so a reload starts fresh.
+In each group the longest comes first, and every row says how long it has been there. Point at the
+time to see since when. A row keeps its place until its group changes, so a new row never moves the
+ones above it. For a terminal, and for a chat that failed to start, the time counts from when this
+window first saw the state, and a reload starts it again. **Needs you** stays in view while the
+groups under it scroll.
 
-The chat on screen keeps its place. Opened from the list, it stays in the list while it works.
-Opened from Live now, it stays there until you open another chat or leave Chat. It keeps its own
-state while it works or waits for you, and reads as **Ready** once it has settled. Rows that need
-you and failed rows come first, then the rest, by title and never by time.
+While a chat is in the live list, it is not in the dated list below. It goes back to its place
+there, with its pin, date group and color label, once it has settled and you have seen it. The
+window keeps when you last opened each chat in memory only, so a reload starts fresh.
 
-A row shows a state mark, a mark for a Bot's chat or a routine run, the title and, when the window
-knows it, the time the chat entered its state. Under it come the Bot's name, the routine's name or
-the folder label, and one line worked out from what the window already holds, with nothing written
-by the agent for it: the waiting request, why the chat failed to start or stopped, the running tool
-and its target, **Thinking** or **Writing**, how many background agents run, or else the last
-finished reply text (for a failed reply with none, its error). The line is cut at 120 characters. A
-chat's row leads with its agent's logo, or with its saved connection's letter, and a terminal's row with
-its agent's icon; Bot and routine rows keep their own icons.
-A row shows as much of that as fits, and pointing at the line shows all of it. Selecting a row opens
-that chat, from another page too, and closes the drawer in a narrow window. A page with unsaved
-edits that you choose to stay on keeps the chat from opening. The row's actions button has **Stop**
-while a reply runs, and **Close session**.
+The chat on screen keeps its place. Opened from the dated list, it stays there while it works, and
+joins the live list when it needs you. Opened from the live list, it stays in it until you open
+another chat or leave Chat: a finished chat reads as **Ready**, and a failed one stays under
+**Needs you**.
 
-Below 800 px wide, where the list is a drawer, the top bar's button for it shows a dot and how many
-rows wait for you (`frontend/src/state/liveNow.ts` `liveNowOf`).
+A row leads with its state and what it is: a chat's agent logo or its saved connection's letter, a
+terminal's agent icon, or the mark of a Bot, a routine, a Bot thread, a Kanban card or a proposal.
+Under **Needs you**, a second line gives the Bot, the routine or the folder and says what the row
+waits for, such as "Wants to run git push origin main". In the other groups, and in a low window,
+point at the row to read that line: the running tool and its target, **Thinking** or **Writing**,
+how many background agents run, or the last finished reply. VIKI Agent works the line out from what
+the window already holds and cuts it at 120 characters.
+
+Selecting a row opens its chat, terminal, thread or routine, Kanban for a card and **Approvals** for a
+proposal, from another page too. It closes the drawer in a narrow window. A page with unsaved edits
+that you choose to stay on keeps the row from opening. The row's menu (⋯) shows while you point at
+the row. For a chat it holds the same actions as in the dated list, such as **Rename…**, **Pin** and
+**Archive**, with **Stop** while a reply runs and **Close session**. A terminal's has **End
+terminal**.
+
+The number under **Needs you** is the one count of what waits for you. The right sidebar's
+**Needs you** shows the same number, and so does a sidebar's button in the top bar when the window
+is too narrow to dock it (`frontend/src/state/liveNow.ts` `placeLiveNow`).
+
+In the dated list, **Awaiting result** means the chat has yet to receive a command result.
+**Using tool…** means a different tool has a request open. After a reply ends, the row shows
+what the agent still reports as active. **Background command** and **Background agent** name
+the kind of work. **Background work** means both. A chat that needs your answer moves to
+**Needs you**.
+
+If tests are in a separate queue, you can mark an open, idle chat in this window. In its
+**Session menu**, choose **Mark as waiting for tests**. The chat then stands in the dated list
+with a clock and **Test queue**. The mark does not start or track tests. Choose **Clear test
+wait** to remove it. Starting the next turn or closing the chat also clears it.
 
 ### Attachments and turn actions
 
@@ -332,8 +440,11 @@ warning if your changes cannot be saved.
 - **Dictation:** when available, puts recognized words into the box for review. It does not send
   them.
 - **More actions (⋯):** under each finished turn, holds **Quote into draft**,
-  **New chat with this turn**, **Edit in a new chat** and **Select for export**. A selected turn
-  shows Selected for export.
+  **New chat with this turn**, **Edit in a new chat** and **Select for export**.
+- **Selecting turns to export:** **Select for export**, or **Select turns to export** in the chat's
+  row menu, puts a checkbox on each finished turn and shows a bar with **Select all**,
+  **Export Markdown** and **Export JSON with attachments**. **Close selection** (×) or `Esc` clears
+  the selection; `Esc` here does not stop a running reply.
 - **Resizing the box:** drag the line above the message box to resize it. Double-click the line, or
   press Enter on it, to reset its height.
 
@@ -502,25 +613,29 @@ it and send it yourself.
 
 ### Needs you and Approvals
 
-In a chat, **Needs you** stays at the top of the right sidebar, above its tabs, and shows the number of waiting items.
+In a chat, **Needs you** stays at the top of the right sidebar, above its tabs: one line with how
+many items wait, the same number as in [the live list](#the-live-list). Select **Decide** to answer
+them one after the other on [the Decision page](#what-waits-for-you).
 
-A tool permission from a chat that's off screen can be answered in the list with **Allow once** or **Deny**. The row shows the whole command beside the buttons, on the lines it was written on. A long command scrolls, and a line under it says when part of it is out of view. For half a second after the buttons appear or move, a mouse click on **Allow once** or **Deny** is ignored and the buttons look dimmed; the keyboard still works. An agent run opened from the VIKI panel lists its waiting tool requests the same way, with the same buttons. Other tool permissions, plans and questions open their chat; selecting a plan or question focuses its exact card. New requests are announced once per batch: a single request gets a short description, while several get a count.
+When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when
+something needs you. Its accessible description and tooltip give the same number. New requests are
+announced once per batch: a single request gets a short description, while several get a count.
 
-When the window is too narrow to dock the right panel, the **VIKI panel** toggle shows a dot when something needs you. Its accessible description and tooltip give the waiting count.
+The **Turn on desktop notices** button under **Needs you** enables the same notification setting
+used for routine notices. VIKI Agent offers desktop notices only while it is in the background.
+Browser notification permission and quiet hours still apply.
 
-The **Turn on desktop notices** button in **Needs you** enables the same notification setting used for routine notices. VIKI Agent offers desktop notices only while it is in the background. Browser notification permission and quiet hours still apply.
+An agent run that waits for a tool permission comes first under **Working** in the VIKI panel's
+agent list, with what it wants to do and how long it has waited. Open the run to answer with
+**Allow once** or **Deny**, or stop it with **Stop**. The run shows the whole command beside the
+buttons, on the lines it was written on; a long one scrolls, and a line under it says when part of
+it is out of view. For half a second after the buttons appear or move, a mouse click on them is
+ignored and they look dimmed; the keyboard still works.
 
-The list shows:
-
-- tool requests, plans and questions from your chats
-- the note and skill changes VIKI proposes
-
-From that list:
-
-- **Open Approvals:** in the list's heading, opens **Approvals**, the review screen. It lets
-  you answer eligible tool requests and open any request in its chat.
-- **A waiting proposal:** selecting it opens Approvals on it.
-- Open the conversation to answer plans, questions and Codex approval requests.
+**Approvals** is the review screen for all waiting requests and for the note and skill changes VIKI
+proposes. **Open Approvals** on the Decision page opens it, and so does a proposal in the live list.
+You can answer eligible tool requests there and open any request in its chat, where you answer
+plans, questions and Codex approval requests.
 
 **Conversation requests** lists waiting tool permissions, plans and questions. Read the action
 and target before choosing **Allow once** or **Deny**. Check the conversation for the result.
@@ -704,9 +819,9 @@ The left sidebar lists sessions; opening an old session resumes its conversation
 **New session** and **Search sessions** come first, then a row of icons for the app's areas, in
 this order: **Chat**, **Kanban**, **Projects**, **Vault**, **Decision**, **Routines**,
 **Capabilities** and **Messaging**. **Agents** shows only when the team is not in the sidebar.
-Hover an icon to read its name; a number on an icon counts what needs you there.
+Hover an icon to read its name.
 
-Below the icons, and below **Live now** while it shows, comes a **Bots** section: one row for each
+Below the icons and [the live list](#the-live-list) comes a **Bots** section: one row for each
 Bot of the active vault, each unfolding to that Bot's chats (see [Bots](#bots) and
 [Bots in the left sidebar](bots.md#bots-in-the-left-sidebar)). The dated list under it sits under
 a **Chats** heading; select the heading to fold the list. Bots are not in the row of icons; the
@@ -718,11 +833,24 @@ With chats open in tabs, the tabs sit in the conversation header, and the select
 chat's title.
 
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
-or finished since you last opened it: the same mark as in [Live now](#live-now). The tab of a
+or finished since you last opened it: the same mark as in [the live list](#the-live-list). The tab of a
 Bot's chat or task thread shows that Bot's icon before the title; a routine run's tab does not. A
 chat's tab leads with its agent's logo, or with the first letter of its saved model connection's name
 when it runs on one; a Bot's chat leads with the Bot's face and a terminal with its agent's icon.
 Hover a chat's tab, or open its **Home** in the right sidebar, to see the model it runs on.
+
+A tab at rest shows what it is, its title and its state. Its menu (⋯) and its × show while you point
+at the tab, and on the tab in front.
+
+- **Pin** in the menu keeps the tab at the start of the strip, without a ×. Select its pin mark to
+  unpin it.
+- **Rename…** in a chat tab's menu names the chat.
+
+With four or more tabs, **All** and their number at the end of the strip list every tab: those that
+need you, finished and working, the longest first, then those with nothing new. Choose one to go to
+it. **Close the N with nothing new** closes the tabs of chats that have nothing new and nothing
+unsent in their message box; the chats stay. It leaves the tab in front, pinned tabs, drafts, files,
+terminals and threads open.
 
 Show up to four chats side by side:
 
@@ -806,17 +934,21 @@ chat, it returns to the list once VIKI Agent confirms the send.
 
 ### Search and chat tools
 
-Press `Ctrl`+`K` (⌘+`K` on macOS) to search session titles and the text you and Claude Code wrote.
+Press `Ctrl`+`K` (⌘+`K` on macOS) to go to a live chat or to search session titles and the text you
+and Claude Code wrote.
 
+- With nothing typed it lists the chats of [the live list](#the-live-list) in the same order, without
+  the one on screen. `Enter` opens the first, which is the one that has waited for you longest.
+- Typing narrows those chats by title and searches every session.
 - Search excludes tool output and sessions in **Other**.
 - It can report partial results when a scan reaches its limit. Try a narrower query or open the
   transcript.
 
 The search button in the chat header, or `Ctrl`+`F` (⌘+`F` on macOS), opens the chat's own tools
-under the header. `Esc` closes them. With them you can:
+under the header. **Close** (×) or `Esc` closes them. With them you can:
 
 - search this conversation
-- select turns to export
+- export the selected turns
 - import a read-only copy
 
 In the code editor, `Ctrl`+`F` searches the file instead.
@@ -980,6 +1112,9 @@ words, the reason, the options you turned down and what would reopen the questio
   page becomes a proposed note for you to accept.
 - **While one waits:** VIKI [lists it](decision-engine.md#decisions) in its launcher once it has
   waited a day, and an accepted one again when its `revisit` date has come.
+- **On your work:** with the optional Decision model, a due task or a card
+  [names the decision that settles it](decision-engine.md#decisions), and says when it goes against
+  one.
 - **What it permits:** nothing by itself. Sending, deleting, pushing and paying still need your word
   each time.
 
@@ -992,8 +1127,9 @@ earlier starter gets the template and `/decide` as a **Starter update** (see
 [Choose or create a vault](#choose-or-create-a-vault)).
 
 A decision note names people, quotes them and says in its title what was decided. With the optional
-Decision model on, VIKI's requests can include a changed note's title, path and opening. To hold
-these notes back, add `decisions/` under
+Decision model on, VIKI's requests can include a changed note's title, path and opening, and a
+request about a due task or a card carries the file names of up to eight accepted decisions. To
+hold these notes back, add `decisions/` under
 [**Never send**](decision-engine.md#what-leaves-this-computer).
 
 ### The Vault view
@@ -1436,7 +1572,7 @@ show a ready worktree from the earlier conversation when its project remains sha
 this chat. **This chat** shows its project and names the worktree, and **Project** marks
 the worktree **here**. In Projects and in **Work**, the worktree's stage follows the chat,
 and **Open chat** opens it. The chat itself still runs in the vault. A Kanban card shows a chip "name · stage"
-for each worktree made for it; the chip opens the worktree's page. In **Live now**, a chat that
+for each worktree made for it; the chip opens the worktree's page. In [the live list](#the-live-list), a chat that
 works in a worktree reads "name · stage" under its title.
 
 #### Review: the pull request
@@ -1700,9 +1836,11 @@ project list` shows them.
   A worktree you make with **New worktree** in the window goes in the work home, like a chat's.
 - **Worker chats:** Open **Settings › Chat › Worker chats**. Under **Worker agent**, choose
   **Claude Code** (the default) or **Codex** for new workers. Existing workers keep their agent.
-  Set **Worker permissions** to **Ask** or **Auto** to turn workers on. **Off** is the default.
-  Ask an ordinary Claude Code chat to split the work. It can start up to 3 workers at once,
-  each in a worktree it made. A Codex chat can do the work but can't start workers.
+  **Hand work to other agents** sets their permissions: **Ask**, the default, or **Auto**. **Off**
+  blocks them. Ask an ordinary Claude Code chat to split the work. It can start up to 3 workers
+  at once, each in a worktree it made. **Ask** doesn't ask before a worker starts. A Codex chat
+  can do the work but can't start workers. To have the result come back into the same reply, let
+  the chat [hand work to another agent](#hand-work-to-another-agent) instead.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
@@ -1712,10 +1850,10 @@ project list` shows them.
 - An upgrade leaves one [backup](troubleshooting.md#read-only-recovery-window) at the database
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
-  cards with recorded runs approved. Version 57 records card proof. Checks made before it have no
-  recorded proof, so review those cards yourself. An upgrade from 56 leaves
-  `app.sqlite3.v56-backup-<id>.sqlite3`. An older VIKI Agent refuses a newer database.
-  Restoring the backup loses changes made since the upgrade.
+  cards with recorded runs approved. Version 57 records work a chat hands to another agent. Version
+  58 records card proof. Checks made before it have no recorded proof, so review those cards
+  yourself. An upgrade from 56 leaves `app.sqlite3.v56-backup-<id>.sqlite3`. An older VIKI Agent
+  refuses a newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
   chats there. They would start as ordinary chats with a `viki-agent` key.
 
@@ -1997,7 +2135,7 @@ will not find it there.
 ### Terminal tabs
 
 A terminal tab shows the terminal icon, its title and, after the title, a state mark: the same
-marks the rows in **Live now** use. It has no pin, and it splits, moves and reorders like a chat
+marks the rows in [the live list](#the-live-list) use. It has no pin, and it splits, moves and reorders like a chat
 tab. Its pane has no message box.
 
 With a **Shell** or coding agent tab focused, **Work** shows the project checkout you chose in
@@ -2012,7 +2150,7 @@ To give an agent a separate checkout, create a worktree in **Projects** and sele
 
 - **Working:** the program is doing something. The mark is a breathing dot.
 - **Needs input:** the program is waiting on you. The mark is a question mark.
-- **Ready:** the program looks done. The tab has no mark, and its row in **Live now** reads
+- **Ready:** the program looks done. The tab has no mark, and its row in the live list reads
   **Ready**.
 - **Ended:** the shell itself has ended: a check mark, or the failed mark when it ended with an
   error. Starting an agent leaves the shell open once that agent ends, so a tab can read **Ready**
@@ -2022,7 +2160,7 @@ The state comes from the terminal's own output: a status some coding agents repo
 and Gemini CLI's own title, or, lacking either, a guess from output arriving shortly after you
 type. See [Known issues](known-issues.md#terminals) for where that guess can mislead.
 
-Each open terminal also has a row in **Live now** with its state. A terminal waiting for input and
+Each open terminal also has a row in [the live list](#the-live-list) with its state. A terminal waiting for input and
 a terminal that ended with an error both count in its header, as the rows that need you or failed.
 
 When, off screen, a tab's program needs input, finishes, fails or ends, a screen reader hears
@@ -2030,7 +2168,7 @@ When, off screen, a tab's program needs input, finishes, fails or ends, a screen
 mark until you open it. With desktop notices on, the app also sends a notice then.
 
 - **Close the tab:** the × or `Alt`+`W` closes the tab and keeps the terminal running.
-- **End terminal:** in the tab's menu, or the menu of its **Live now** row, stops the terminal.
+- **End terminal:** in the tab's menu, or the menu of its row in the live list, stops the terminal.
 - **A terminal that ended by itself:** its pane reads "{title} ended (exit code N)." with
   **Start again**, which restarts it in the same tab with the same folder, worktree and program,
   and **Close {title}**, for example **Close PowerShell**.
@@ -2083,8 +2221,7 @@ header (**Memory**, **Settings** and a **⋯** menu), then **Usage** and **Lesso
 you**, then the Bot's Kanban cards by state, answered in place (a working card shows its worktree
 and a closed card how it ended), then **Automations**: the Bot's routines with **Run now**, and the latest run with
 **Open latest run chat**. **Context & loadout** opens from the context ring in the message box.
-The Kanban icon in the left sidebar shows how many cards wait for you, and its name reads "Kanban, N
-need you". See [Bots](bots.md#task-threads) for the groups and the header menu.
+A card that waits for you is also a row in [the live list](#the-live-list). See [Bots](bots.md#task-threads) for the groups and the header menu.
 
 Each row says what its Bot is doing, and shows the same status when you point at one. See
 [Bots](bots.md) for profile revisions, context limits, routine controls and removal.
@@ -2227,8 +2364,9 @@ start chats: see Settings › Bots" in the Bots list, and **Switch to <model>** 
 profile to the closest listed model when you click it, for every Bot on that profile. The app
 reads Claude Code's version when it starts, so after a Claude Code update the flag shows once the
 app has seen the new version, after a restart or its version check. A start whose chat doesn't
-open doesn't count as the card's start. If the Bot's profile was the reason, the card starts by
-itself once the Bot is fixed; otherwise press **Start**, or reload the window.
+open doesn't count as the card's start. If the Bot's profile was the reason, a card that already
+qualifies for automatic work can start again once the Bot is fixed. Otherwise press **Start**, or
+reload the window.
 
 The project switch alone does not push anything. Save a command under **Prove and merge** to
 let VIKI Agent push the proven commit and request a squash merge. A public repository makes the
@@ -2356,9 +2494,35 @@ after a process restart. The Codex ring updates when Codex reports context use.
 
 ## Decision
 
-**Decision** is the page of VIKI's Decision Engine, which works out what should happen next and
-why. Use it to choose when VIKI suggests a step, asks first or acts on its own. For example, you can let VIKI prepare plans for stalled projects and ask before it
-runs your saved checks. Open the launcher to see what VIKI suggests and why.
+**Decision** is where you answer what waits for you, and where you set VIKI's Decision Engine,
+which works out what should happen next and why. Choose when VIKI suggests a step, asks first or
+acts on its own. For example, you can let VIKI prepare plans for stalled projects and ask before it
+runs your saved checks.
+
+### What waits for you
+
+With many chats at work, answer them one after the other in one place. Select **Decide** in the
+right sidebar, or the **Decision** icon in the left sidebar. **Waiting for you** lists everything
+that needs you, the longest wait first, beside the one you are answering:
+
+- **A question, a plan or a permission:** read the chat's last message and answer on its own card,
+  a Bot's chat too. The next one opens once the answer is taken. An answer that could not be saved
+  stays, with a note.
+- **Anything else:** the row says why it waits, and its button opens the place where you answer it:
+  the stopped chat, the terminal, the Bot thread, the Kanban card, the routine or **Approvals**. A
+  Kanban card also shows what you decided before about it, when VIKI's Decision Engine found it.
+- **When you have time:** what VIKI suggests, with the same buttons as in
+  [its panel](#panel-menu-and-items). A suggestion counts as seen once it was on screen.
+
+Your picks and typed text stay with a question while you look at another one or at its chat, until
+you answer it or the window reloads. For half a second after an entry opens or its chat asks for
+something else, its buttons take no click and no key, so a double click never answers the next one.
+When a request ends somewhere else while you work on it, the page says so and waits for you to go
+on.
+
+From the keyboard, `j` and `k` move through the list, `1` to `9` choose an option and `Enter`
+submits. On a button you reached with `Tab`, `Enter` presses that button. **Open Approvals** opens
+[the review screen](#needs-you-and-approvals).
 
 ### VIKI's launcher and panel
 
@@ -2406,12 +2570,12 @@ available, **Hands-free** lets you ask out loud.
 
 ### Decision settings
 
-Open **Decision** in the left sidebar for the full settings. Decision checks for proactive work only
-while all of these hold:
+Open **Decision** in the left sidebar and choose **How VIKI decides** for the full settings.
+Decision checks for proactive work only while all of these hold:
 
-- **Proactive VIKI** is enabled. The **Proactive VIKI** card at the top of the page says VIKI
-  checks nothing until you turn it on; **How VIKI works** under it says what VIKI watches and
-  what would leave this computer.
+- **Proactive VIKI** is enabled. The **Proactive VIKI** card at the top says VIKI checks nothing
+  until you turn it on; **How VIKI works** under it says what VIKI watches and what would leave
+  this computer.
 - Proactivity is unpaused.
 - An app window is open.
 
@@ -2435,6 +2599,8 @@ More settings:
 Within **What VIKI watches**:
 
 - **Kanban:** lists Kanban cards that need you and the cards that stopped moving.
+- **Decisions:** lists the decisions that wait for you. With the Decision model, a due task or a card
+  also names [the decision that settles it](decision-engine.md#decisions).
 - **Vault health** and **Messaging** list stopped saves, deleted notes about to expire, memories
   whose cited notes changed, and messaging bridges that stopped.
 

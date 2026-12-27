@@ -35,9 +35,20 @@
   flex-direction: column;
 }
 
+/* Turns off screen are not laid out: in a long chat every late Markdown answer and every key
+   typed in the message box otherwise laid out the whole transcript again. `auto` keeps each
+   turn's real height once it has been drawn. The clip margin keeps focus rings and the routing
+   outline, which reach past the turn's edge, whole. */
+.conversation-list > .turn {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 500px;
+  overflow-clip-margin: 8px;
+}
+
 /* .user-turn is the bubble itself (the acceptance tests select it directly); this wrapper only
    right-aligns it and the timestamp under it. */
-.turn-user {
+.turn-user,
+.outgoing-turn {
   align-self: flex-end;
   display: flex;
   flex-direction: column;
@@ -45,7 +56,8 @@
   max-width: min(100%, 560px);
 }
 
-.user-turn {
+.user-turn,
+.outgoing-text {
   background: var(--chat-prompt-fill);
   border: 1px solid var(--b2);
   border-inline-start: 3px solid var(--chat-prompt);
@@ -55,6 +67,80 @@
   line-height: 24px;
   color: var(--t0);
   white-space: pre-wrap;
+}
+
+/* A task another agent wrote: at the start side, never the user's bubble. */
+.turn-from-agent {
+  align-self: stretch;
+  min-width: 0;
+}
+
+.turn-from-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.turn-from-text {
+  margin-top: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--b2);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--t1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The head of a chat that took work over, with the way back. */
+.handed-by {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--b2);
+  background: var(--g1);
+  font-size: 13px;
+  color: var(--t3);
+}
+
+.handover-text {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+}
+
+.handover-task {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.handover-heading {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.handover-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.outgoing-text {
+  overflow-wrap: anywhere;
+  opacity: 0.7;
 }
 
 .cmd-chip {
@@ -89,7 +175,8 @@
   gap: 12px;
 }
 
-.turn-user + .reply {
+.turn-user + .reply,
+.turn-from-agent + .reply {
   margin-top: 12px;
 }
 

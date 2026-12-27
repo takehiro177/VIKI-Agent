@@ -13,6 +13,8 @@ It logs nothing.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
 from collections.abc import Callable, Mapping
 from typing import get_args
@@ -92,6 +94,7 @@ class PlanLimits:
 
     def __init__(self) -> None:
         self._reading: dict[str, object] | None = None
+        self._first = asyncio.Event()
 
     def observe(self, reading: object) -> None:
         """Keep a sanitized copy of `reading` when `sanitize_reading` finds it fit; the newest fit
@@ -99,10 +102,17 @@ class PlanLimits:
         sanitized = sanitize_reading(reading)
         if sanitized is not None:
             self._reading = sanitized
+            self._first.set()
 
     def latest(self) -> dict[str, object] | None:
         """A copy of the newest fit reading, or None before any was observed."""
         return copy.deepcopy(self._reading) if self._reading is not None else None
+
+    async def known(self, timeout_s: float) -> None:
+        """Wait for the first fit reading, at most `timeout_s`."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(timeout_s):
+                await self._first.wait()
 
 
 def limits_routes(

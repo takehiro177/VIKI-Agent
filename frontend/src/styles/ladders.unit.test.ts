@@ -103,7 +103,7 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: "Conversation/Conversation.css",
-    selector: ".user-turn",
+    selector: ".user-turn, .outgoing-text",
     prop: "font-size",
     value: "15px",
     reason: "chat reading size",

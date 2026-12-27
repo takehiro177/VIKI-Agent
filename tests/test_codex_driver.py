@@ -373,6 +373,7 @@ async def test_native_codex_permissions_on_start_resume_and_turn(
         {"additional_roots": ("other",)},
         {"model": "viki-llm/connection"},
         {"effort": "high"},
+        {"app_tools": Mock()},
     ],
 )
 def test_codex_bot_requires_an_isolated_launch(tmp_path: Path, override: Frame) -> None:
@@ -1309,7 +1310,7 @@ async def test_codex_bot_judges_a_line_typed_over_two_turns(
         done = {"threadId": THREAD, "turnId": "first", "item": item}
         assert driver._notification("item/completed", done) is None
     await typed("second", " push\n")
-    assert len(stops) == (not ended)
+    assert len(stops) == 1  # text reported after the end still joins its line
 
 
 async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(
@@ -1323,6 +1324,26 @@ async def test_codex_bot_stops_past_its_limit_of_unfinished_lines(
         await driver._typed_text(turn, str(number), "y")
     assert stops == []
     await driver._typed_text(turn, "one more", "y")
+    assert stops == [turn]
+
+
+async def test_codex_bot_input_reported_after_its_program_ended_uses_no_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _bot(tmp_path, thread_id=THREAD)
+    turn = driver._turn = codex_driver._Turn(id=TURN)
+    stops: list[object] = []
+    monkeypatch.setattr(driver, "_stop_unreviewed", stops.append)
+    for number in range(codex_driver._MAX_ENDED_PROGRAMS + 100):
+        item = {"id": str(number), "type": "commandExecution", "status": "completed"}
+        driver._notification("item/completed", {"threadId": THREAD, "turnId": "old", "item": item})
+        await driver._typed_text(turn, str(number), "q")
+    assert stops == []
+    assert len(driver._typed) == len(driver._ended) == codex_driver._MAX_ENDED_PROGRAMS
+    # Late input is still judged as one line.
+    last = next(reversed(driver._ended))
+    await driver._typed_text(turn, last, "\ngit")
+    await driver._typed_text(turn, last, " push\n")
     assert stops == [turn]
 
 
@@ -1688,6 +1709,7 @@ def _worker(tmp_path: Path, **overrides: object) -> CodexDriver:
         {"bot_prompt": "Review."},
         {"check_roots": None},
         {"model": "viki-llm/connection"},
+        {"app_tools": Mock()},
     ],
 )
 def test_codex_worker_requires_an_isolated_checked_launch(tmp_path: Path, override: Frame) -> None:
@@ -1742,7 +1764,7 @@ async def test_codex_worker_uses_only_its_worktree_on_start_resume_and_turn(
         assert request["approvalPolicy"] == "on-request"
         assert request["approvalsReviewer"] == reviewer
     guidance = launch["developerInstructions"]
-    assert "AGENTS.md" in guidance and "worktree" in guidance
+    assert "AGENTS.md" in guidance and "Work only in this folder" in guidance
     assert "push" in guidance and "publish" in guidance
     config = launch["config"]
     assert config["notify"] == []

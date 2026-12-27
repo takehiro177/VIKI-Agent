@@ -1435,9 +1435,9 @@ test("Needs you stays before Bot activity with a pending main-chat question", as
     }),
   );
   await settled();
-  const need = container.querySelector(".need-open");
+  const need = container.querySelector(".needs-you");
   const activity = screen.getByRole("region", { name: "Bot activity" });
-  if (!need) throw new Error("Needs you row is missing");
+  if (!need) throw new Error("Needs you is missing");
   expect(need.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 

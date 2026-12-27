@@ -78,8 +78,9 @@ commands.
 
 ## Decision settings
 
-Decision's settings are on the **Decision** page, not in launch variables. A change applies
-without a restart. See [What VIKI watches](decision-engine.md#what-viki-watches) for its switches
+Decision's settings are on the **Decision** page under **How VIKI decides**, not in launch
+variables. A change applies without a restart. See
+[What VIKI watches](decision-engine.md#what-viki-watches) for its switches
 and [What VIKI may do](decision-engine.md#what-viki-may-do) for each grant's default, daily limit
 and vault policy.
 

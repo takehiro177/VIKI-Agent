@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, OTHER, SID, _downgrade_card_proof, _workspace
+from tests.persistence.test_storage import _STAMP, OTHER, SID, _downgrade_handovers, _workspace
 from tests.persistence.test_storage_schema45 import _id, _insert, _run
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
@@ -27,7 +27,7 @@ _DDL = """CREATE TABLE card_approvals (
 def _v55_store(tmp_path: Path) -> Path:
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        _downgrade_card_proof(connection)
+        _downgrade_handovers(connection)
         connection.execute("DROP TABLE IF EXISTS card_approvals")
         connection.execute("PRAGMA user_version=55")
         _insert(connection, "card_runs", _run())
@@ -65,7 +65,7 @@ def test_fresh_store_has_empty_approvals_removed_with_their_workspace(tmp_path: 
     store.update_workspace(SID, lambda current, rows: _workspace(SID))
     store.update_workspace(OTHER, lambda current, rows: _workspace(OTHER))
     with store._connection(write=True) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='card_approvals'"
         ).fetchone() == (_DDL,)
@@ -88,7 +88,7 @@ def test_v55_uses_first_start_per_workspace_and_card_and_keeps_one_backup(tmp_pa
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert connection.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         after = _every_row(connection)
@@ -97,7 +97,8 @@ def test_v55_uses_first_start_per_workspace_and_card_and_keeps_one_backup(tmp_pa
             (SID, "b" * 64, _STAMP),
             (OTHER, "a" * 64, _STAMP),
         ]
-        assert after.pop("card_send_backs") == []  # step 57's columns read as unproven
+        assert after.pop("handovers") == []
+        assert after.pop("card_send_backs") == []  # step 58's columns read as unproven
         proof = (None,) * len(storage.CARD_PROOF_COLUMNS)
         assert after == {**before, "card_runs": [row + proof for row in before["card_runs"]]}
     (backup,) = tmp_path.glob("app.sqlite3.v*-backup-*.sqlite3")

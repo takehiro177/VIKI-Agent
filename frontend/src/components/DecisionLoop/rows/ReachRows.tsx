@@ -108,6 +108,7 @@ export const WATCH_ITEMS: readonly WatchItem[] = [
     label: "Decisions",
     group: "vault",
     description: "Decisions that wait for your answer or are due a second look.",
+    dep: "decision_page.watch.dep.decisions",
   },
   {
     key: "decision.watch.vault_health",
@@ -217,7 +218,6 @@ export function WatchRow({
     <DecisionRow
       id="watch"
       name="What VIKI watches"
-      description={t("decision_page.watch.description")}
       status={`${onCount} of ${WATCH_ITEMS.length} on`}
       control={null}
       open={open}
@@ -350,7 +350,6 @@ export function ReachRow({
     <DecisionRow
       id="reach"
       name="How VIKI may reach you"
-      description={t("decision_page.reach.description")}
       status={`${nudgesWord} · ${alertsOn ? "Alerts on" : "Alerts off"}`}
       control={null}
       open={open}

@@ -249,9 +249,10 @@ The Bot's icon changes with its state:
 - **Dimmed:** while it is not started.
 - **A star:** marks Chief, the front door.
 
-A Bot's chats, task threads and Bot-thread turns also appear in **Live now** at the top of the left
-list while they need you, work, fail or have just finished, each row naming the Bot (see
-[Live now](using-the-app.md#live-now)).
+A Bot's chats, task threads and Bot-thread turns also appear in
+[the live list](using-the-app.md#the-live-list) at the top of the left sidebar while they need you,
+work, fail or have just finished. Under **Needs you** the row's second line names the Bot; in the
+other groups, point at the row to see it.
 
 ### Bots in the left sidebar
 
@@ -278,7 +279,7 @@ you set in memory only, so a reload starts fresh.
 
 Under an unfolded Bot, its main chat comes first. The row uses the chat title when available. Chats that need you or failed come next, then
 chats that are working, then the rest, each group with the newest first. A chat with a state shows
-that state's mark, the same mark as in **Live now**. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
+that state's mark, the same mark as in the live list. A provider icon identifies the agent. A session linked to a recent card run shows its task type,
 worktree and pull request number when known. Chats that settled more than a day ago fold under **Show N older** when there are two or
 more of them; a chat that is in front stays in the list. **Hide older** folds them again.
 
@@ -288,7 +289,7 @@ Bot that cannot open its chat at all, for example because its profile or its con
 archived: the Bots page says what blocks it.
 
 Routine runs and the turns of a shared Bot thread are not listed under a Bot. They show in
-**Live now** while they are live. A task thread that a Bot works a Kanban card in is one of its
+[the live list](using-the-app.md#the-live-list) while they are live. A task thread that a Bot works a Kanban card in is one of its
 chats and is listed with them.
 
 Under the Bots, the section lists this vault's shared threads, one row each. A row shows the
@@ -801,9 +802,9 @@ A chain pauses:
 - when Verifier fails the same work three times in one send.
 
 Review the log before continuing. A thread paused for your answer, after its repair message, or
-after Verifier's third unsuccessful attempt also shows a row under **Needs you**, naming the Bot
-when it can, until the window reloads (pause notes are not saved); select it to open the thread's
-tab.
+after Verifier's third unsuccessful attempt also shows a row under **Needs you** in the left
+sidebar, naming the Bot when it can, until the window reloads (pause notes are not saved); select it
+to open the thread's tab.
 
 ### Saved threads
 
@@ -1929,7 +1930,7 @@ What the skills do:
 - **`/standup`:** appends Needs you, Stuck and Done since yesterday to today's daily note, and
   changes no card.
 
-Starter 31 includes the Verifier agent, card template and updated `/kanban` instructions. The
+Starter 32 includes the Verifier agent, card template and updated `/kanban` instructions. The
 `/kanban` skill and the card template (`## Request` and the Handoff field) came with starter 23,
 passing a card on and asking a seat for a part with starter 24, and looking up and recording
 decisions with starter 30. All reach an older vault through starter updates, as **Starter

@@ -570,15 +570,13 @@ function tabDrag(type: string, x: number, y: number, payload: string): Event {
   return event;
 }
 
-test("a restored thread tab in front opens no chat and selects none; its tab reads Shared thread, has no pin, and its pane draws the loading body and no message box", async () => {
+test("a restored thread tab in front opens no chat and selects none; its tab reads Shared thread, and its pane draws the loading body and no message box", async () => {
   seed(onePane(TAB));
   const sinks = await mount();
 
   expect(tabIds()).toEqual([A, TAB]);
   expect(focusedGroup(stored()).active).toBe(TAB);
   expect(tabButton(TAB).querySelector(".session-tab-label")?.textContent).toBe("# Shared thread");
-  expect(document.querySelector(`[data-pin-for="${TAB}"]`)).toBeNull();
-  expect(document.querySelector(`[data-pin-for="${A}"]`)).not.toBeNull();
   expect(threadBody()).not.toBeNull();
   expect(messageBoxes()).toHaveLength(0);
   expect(selectedChat()).toBeUndefined();

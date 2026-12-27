@@ -5,8 +5,8 @@ Plain definitions for the words VIKI Agent uses throughout the app.
 ## Terms
 
 ### Approvals
-Where permission requests and questions from a running chat wait for you. Open it from
-**Open Approvals** in **Needs you**, then choose **Allow once** or **Deny**.
+Where permission requests and questions from a running chat wait for you. Open it with
+**Open Approvals** on the **Decision** page, then choose **Allow once** or **Deny**.
 
 ### Archive
 Hides a chat from the active list. Each agent keeps its own transcript.
@@ -44,10 +44,10 @@ the agent reports it. In a Claude Code chat, select the ring and choose **Open C
 for the full report.
 
 ### Decision
-The page for VIKI's Decision Engine, which weighs what changed against your goals and
-feedback. It suggests what to do next, with the reason, and starts work you allow, such as
-a plan for an overdue task. Its optional model assesses the work. Local rules, your
-permissions and daily limits determine what can start.
+Where you answer what waits for you, and where you set what VIKI's Decision Engine may do. The
+engine weighs what changed against your goals and feedback. It suggests what to do next, with the
+reason, and starts work you allow, such as a plan for an overdue task. Its optional model assesses
+the work. Local rules, your permissions and daily limits determine what can start.
 
 ### Decision model
 TypeSafe's optional assessment model used by Decision. It returns probabilities, scores and
@@ -65,8 +65,8 @@ An outcome you choose. Decision reads active project overview titles from
 `10-projects/<slug>/<slug>.md` as goal context when their front matter has `type: project`
 and `status: active`. Chat and Bots can be used without a goal note.
 
-### Live now
-A section at the top of the left sidebar's list of chats. It shows the chats, routine runs and terminals that need you or are working, and only while it has rows.
+### Live list
+The groups at the top of the left sidebar: **Needs you**, **Finished**, **Working** and **Terminals**. Each shows only while it has rows, the longest first.
 
 ### Main checkout
 The folder you added as a project, as opposed to a worktree of it. A chat there reads **{project} · main checkout**.

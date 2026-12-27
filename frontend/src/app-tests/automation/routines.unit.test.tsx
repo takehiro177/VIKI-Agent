@@ -10,6 +10,7 @@ import { App } from "../../App";
 import { emptyRails, fakeRest, fakeViki, GENERATION, REQUEST } from "../../accept/m3b/fakes";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { RoutineItem, RoutinesApi } from "../../clients/automation/routinesApi";
+import { createFakeDecisionLoopApi } from "../../clients/decisionLoop/fake";
 import type { Envelope } from "../../protocol";
 import type { VaultApi } from "../../state/vaultApi";
 import { fakeDurable } from "../../testDurable";
@@ -190,10 +191,14 @@ async function waitingTransition(notificationsEnabled: boolean): Promise<FakeNot
   await settled();
   expect(shown).toHaveLength(0);
   await openCard(fake);
-  expect(routinesTab().textContent).toBe("1");
-  expect(routinesTab().getAttribute("aria-label")).toBe("Routines, 1 need you");
+  expect(needingRoutines()).toHaveLength(1);
   return shown;
 }
+
+/** The routine rows under the left rail's Needs you. */
+const needingRoutines = () => [
+  ...document.querySelectorAll('.live-now-group[data-group="needs"] [data-kind="routine"]'),
+];
 
 const routinesTab = () =>
   within(screen.getByRole("navigation", { name: "Navigation and sessions" })).getByRole("button", {
@@ -234,18 +239,63 @@ test("the Routines tab opens the Routines view", async () => {
   expect(screen.getByRole("button", { name: "Morning digest" })).toBeTruthy();
 });
 
-test("the tab counts a routine whose run session holds an open card", async () => {
+test("a routine whose run session holds an open card is one row under Needs you, and its icon has no count", async () => {
   const { viki, socket } = fakeViki();
   render(
     <App viki={viki} rest={fakeRest()} durable={fakeDurable()} routinesApi={routinesApi().api} />,
   );
   act(() => socket.open());
   await screen.findByText("Morning digest");
+  expect(needingRoutines()).toEqual([]);
+  await openCard({ viki, socket });
+  expect(needingRoutines()).toHaveLength(1);
   expect(routinesTab().getAttribute("aria-label")).toBe("Routines");
   expect(routinesTab().textContent).toBe("");
-  await openCard({ viki, socket });
-  expect(routinesTab().textContent).toBe("1");
-  expect(routinesTab().getAttribute("aria-label")).toBe("Routines, 1 need you");
+});
+
+test("Open routine on the Decision page opens the routine whose run was blocked", async () => {
+  const blocked = item({
+    routine_id: "r-blocked",
+    name: "Weekly report",
+    last_run: {
+      occurrence_id: "o-1",
+      kind: "schedule",
+      scheduled_for: null,
+      trigger_id: null,
+      revision: 1,
+      state: "claimed",
+      reason: null,
+      recorded_at: "2026-10-05T00:01:00.000Z",
+      attempt: {
+        attempt_id: "a-2",
+        session_id: "blocked-run",
+        state: "finished",
+        outcome: "blocked",
+        reason: "needs_decision",
+        profile_id: null,
+        profile_revision: null,
+        native_version: null,
+        created_at: "2026-10-05T00:00:00.000Z",
+        dispatched_at: null,
+        finished_at: null,
+      },
+    },
+  });
+  const { viki } = fakeViki();
+  render(
+    <App
+      viki={viki}
+      rest={fakeRest()}
+      durable={fakeDurable()}
+      routinesApi={routinesApi([DIGEST, blocked]).api}
+      decisionApi={createFakeDecisionLoopApi()}
+    />,
+  );
+  await click(await screen.findByRole("button", { name: "Decide" }));
+  await click(await screen.findByRole("button", { name: "Open routine" }));
+  expect(inRoutinesView()).not.toBeNull();
+  const row = screen.getByRole("button", { name: "Weekly report" });
+  expect(row.getAttribute("aria-current")).toBe("true");
 });
 
 test("a rail row opens the Routines view with that routine selected", async () => {

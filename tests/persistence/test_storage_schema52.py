@@ -39,13 +39,14 @@ def test_step_52_preserves_claude_sessions_and_fences_v51_readers(
     store = migrated.store
     assert storage.CODEX_SESSIONS_SCHEMA_STEP == 52
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         assert _every_row(connection) == {
             **before,
             "codex_sessions": [],
             "decision_saved_actions": [],
             "card_send_backs": [],
             "card_approvals": [],
+            "handovers": [],
         }
     assert migrated.prefs(SID) == Prefs(mode="plan", effort="high", model="preserved-claude-model")
     assert store.codex_session(SID) is None

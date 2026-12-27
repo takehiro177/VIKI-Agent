@@ -230,6 +230,13 @@ async def test_reassigned_additional_worktree_refuses_resume_and_continuation(
     assert env.store.get_session_root(SID) is None
 
 
+async def test_a_chat_handed_work_gets_the_first_folder_alone(env: Env) -> None:
+    _, trees = await _task(env)
+    await env.roots.continue_in(SESSION, SID, primary=True)
+    assert await env.roots.resolve(SID) == trees[0]
+    assert await env.roots.codex_folders(SID) == ()
+
+
 @pytest.mark.parametrize("slot", [0, 1])
 async def test_redirected_worktree_blocks_launch_and_continuation(
     env: Env, monkeypatch: pytest.MonkeyPatch, slot: int

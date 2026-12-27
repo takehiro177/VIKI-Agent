@@ -85,7 +85,7 @@ These decisions define an organization. VIKI makes them persistent, accessible a
 | Capability | What VIKI Agent does | What stays with people |
 |---|---|---|
 | Collective memory | Chats and Bots can read one [vault](using-the-app.md#share-a-vault-through-git), and a Claude Code reply lists the notes it read. A vault made with **Start with VIKI** [keeps each decision as a note](using-the-app.md#keep-a-decision), and chats and Bots look there before they ask. VIKI drafts skills and literature notes, and [Bots propose lessons](bots.md#learning). The optional Decision model also proposes links between notes | You decide, and tell a chat or answer a card so it is recorded. You approve each draft and lesson, and share the vault by pulling, committing and pushing with Git |
-| Decision intelligence | The [Decision Engine](decision-engine.md) applies rules to due tasks, stalled projects, decisions that wait for you, cards, inbox captures, chats, runs and repository changes, and **Why now** gives its reason. The optional [Decision model](decision-engine.md#what-needs-the-decision-model) also weighs them against the titles of your active projects and your feedback | You choose the goals, what VIKI watches and what it may read. A chat or a Bot reads the decision itself when it does the work |
+| Decision intelligence | The [Decision Engine](decision-engine.md) applies rules to due tasks, stalled projects, decisions that wait for you, cards, inbox captures, chats, runs and repository changes, and **Why now** gives its reason. The optional [Decision model](decision-engine.md#what-needs-the-decision-model) also weighs them against the titles of your active projects and your feedback, and due tasks and cards against the decisions you accepted | You choose the goals, what VIKI watches and what it may read. A chat or a Bot reads the decision itself when it does the work |
 | Proactive execution | VIKI starts the [plans, chats, checks and Bot routines you allow](decision-engine.md#what-viki-may-do), within daily limits. On [Kanban](bots.md#kanban), Bots work cards, check each requirement and, with your proof command, can push and merge proven code | You settle the questions Bots stop at, and you merge what you have not allowed |
 
 ## The parts and the value they provide
@@ -295,7 +295,8 @@ Decision and Claude Code use separate model connections:
 
 ## Proactive attention: Decision
 
-Select the **Decision** icon in the left sidebar to set up the proactive loop:
+Select the **Decision** icon in the left sidebar, then **How VIKI decides**, to set up the proactive
+loop:
 
 - **Proactive VIKI:** enables the loop.
 - **Decision model:** saves its key and selects a version.
@@ -384,7 +385,8 @@ See the [Decision guide](decision-engine.md).
 
 ### Decision and Approvals have different jobs
 
-- The **Decision** page concerns what VIKI chooses to show, hold back or begin.
+- The **Decision** page is where you answer what waits for you, one thing after the other, and
+  where you set what VIKI chooses to show, hold back or begin.
 - The **Approvals** view concerns proposals and choices you review: tool requests, plans and
   questions, note proposals for a protected vault, skill proposals, vault-upkeep proposals and
   proposed question wording.

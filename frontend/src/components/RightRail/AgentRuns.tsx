@@ -1,7 +1,8 @@
 /**
- * AgentRuns: the right rail's run list — every subagent run of the open chats, grouped by what
- * it needs from the user right now (state/runGroups.ts computes the groups and words each row;
- * this component only renders them). Needs you, Working and Ready for review show only while
+ * AgentRuns: the right rail's run list — every subagent run of the open chats, grouped by where
+ * it stands (state/runGroups.ts computes the groups and words each row; this component only
+ * renders them). A run that waits for the user comes first under Working and says so: its chat is
+ * the one row under Needs you. Working and Ready for review show only while
  * they hold a row; Done folds under a `<details>` whose open state this component holds (closed
  * by default), newest first within each chat, chats in the reverse of the order this window
  * first added them — so the fold survives Peek replacing and then restoring the groups.
@@ -27,8 +28,7 @@
  *
  * Stop and answers: a running row (needs or working, never an `ended` one) shows its own
  * `RunStop` after Jump once `runs` is given, keyed by `useRunStops` with `row.key` — the caller's
- * own `RunStops`, via the optional `stops` prop (App shares one over all groups with
- * Needs you too, so a run Stopped from either keeps its phase in the other), when given, else
+ * own `RunStops`, via the optional `stops` prop (App's own outlives this list), when given, else
  * this component's own hook, so it also works on its own. Peek gets the same
  * control after "Jump to chat", plus a `requests` section offering Allow once/Deny for its own
  * run's pending tool requests once `onDecide` is given; either prop left out keeps the matching
@@ -38,7 +38,6 @@
 import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { SubagentsApi } from "../../clients/conversations/subagentsApi";
-import type { PermissionRequestedData } from "../../protocol";
 import type { ShellRow } from "../../state/backgroundShells";
 import {
   groupRuns,
@@ -46,7 +45,6 @@ import {
   type RunRow,
   runCounts,
   runLine,
-  type SessionNeed,
 } from "../../state/runGroups";
 import { shortAge } from "../../state/shortAge";
 import type { SessionView } from "../../state/view";
@@ -68,11 +66,9 @@ export interface AgentRunsProps {
   onReviewed: (keys: readonly string[]) => void;
   onJump: (sessionId: string, blockId: string | null) => boolean;
   api?: SubagentsApi | undefined;
-  hideNeeds?: boolean;
   runs?: RunsApi | undefined;
-  /** The caller's own `useRunStops`, shared with another list of the same runs — Needs
-   * you, in App's own wiring — so a run Stopped from one keeps its phase in the other. Omitted:
-   * this component builds its own, over its own running rows. */
+  /** The caller's own `useRunStops`, so a stop under way outlives this list. Omitted: this
+   * component builds its own, over its own running rows. */
   stops?: RunStops | undefined;
   requests?: RunRequests | undefined;
   onDecide?(sessionId: string, toolUseId: string, allow: boolean): Promise<AnswerOutcome>;
@@ -80,15 +76,6 @@ export interface AgentRunsProps {
    * Working, counted there and in the empty check, with Jump only — no Stop, no Peek. Omitted:
    * the list renders as before. */
   shells?: readonly ShellRow[] | undefined;
-}
-
-/** The sole agent name a chat-level need's requests name, unless they disagree or it is only
- * ever the generic "subagent" fallback — neither tells the user anything a real run name would. */
-function needAgent(requests: readonly PermissionRequestedData[]): string | null {
-  const names = new Set(requests.map((request) => request.agent));
-  if (names.size !== 1) return null;
-  const [name] = names;
-  return name !== undefined && name !== "subagent" ? name : null;
 }
 
 export function AgentRuns({
@@ -100,7 +87,6 @@ export function AgentRuns({
   onReviewed,
   onJump,
   api,
-  hideNeeds,
   runs,
   stops,
   requests,
@@ -287,22 +273,6 @@ export function AgentRuns({
     );
   }
 
-  function renderNeed(need: SessionNeed): ReactElement {
-    const agent = needAgent(need.requests);
-    const message = `A subagent is waiting for approval${agent ? ` · ${agent}` : ""}`;
-    return (
-      <div className="run run-need" key={`need:${need.sessionId}`}>
-        <span className="run-body">
-          <span className="run-line">{chatLabel(need.sessionId)}</span>
-          <span className="run-line">{message}</span>
-        </span>
-        <button type="button" className="run-jump" onClick={() => onJump(need.sessionId, null)}>
-          Jump
-        </button>
-      </div>
-    );
-  }
-
   if (peekedRow !== undefined && api) {
     const peekedRunning = peekedRow.block.status === "running" && !peekedRow.ended;
     return (
@@ -339,10 +309,8 @@ export function AgentRuns({
     );
   }
 
-  const needCount = groups.needs.length + groups.unattributed.length;
   const empty =
-    needCount === 0 &&
-    groups.working.length === 0 &&
+    runningRows.length === 0 &&
     shells.length === 0 &&
     groups.review.length === 0 &&
     groups.done.length === 0;
@@ -353,26 +321,15 @@ export function AgentRuns({
         <p className="runs-empty">No agent runs in open chats.</p>
       ) : (
         <>
-          {needCount > 0 && !hideNeeds ? (
-            <div className="run-group" data-group="needs">
-              <div className="run-group-head">
-                <span className="lbl">
-                  Needs you <span className="run-group-count">{needCount}</span>
-                </span>
-              </div>
-              {groups.needs.map(renderRun)}
-              {groups.unattributed.map(renderNeed)}
-            </div>
-          ) : null}
-          {groups.working.length + shells.length > 0 ? (
+          {runningRows.length + shells.length > 0 ? (
             <div className="run-group">
               <div className="run-group-head">
                 <span className="lbl">
                   Working{" "}
-                  <span className="run-group-count">{groups.working.length + shells.length}</span>
+                  <span className="run-group-count">{runningRows.length + shells.length}</span>
                 </span>
               </div>
-              {groups.working.map(renderRun)}
+              {runningRows.map(renderRun)}
               {shells.map(renderShell)}
             </div>
           ) : null}

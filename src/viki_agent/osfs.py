@@ -236,6 +236,15 @@ def fsync_dir(path: str | os.PathLike[str]) -> None:
         os.close(fd)
 
 
+def _read_up_to(read: Callable[[int], bytes | None], amount: int) -> bytes:
+    """`amount` bytes, or fewer only at the end of the file. One system read may return less than
+    it was asked for, as a Windows drive under WSL does after 64 KiB."""
+    data = bytearray()
+    while len(data) < amount and (chunk := read(amount - len(data))):
+        data += chunk
+    return bytes(data)
+
+
 def read_regular(
     path: str | os.PathLike[str],
     limit: int,
@@ -263,7 +272,7 @@ def read_regular(
             if offset:
                 source.seek(offset)
                 size = max(0, size - offset)
-            return source.read(min(limit, size + 1))
+            return _read_up_to(source.read, min(limit, size + 1))
     # O_NOCTTY: a link to a terminal must not become this process's controlling terminal just
     # because it was opened; the plain open this replaces had the same exposure.
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
@@ -280,7 +289,7 @@ def read_regular(
         if offset:
             os.lseek(fd, offset, os.SEEK_SET)
             size = max(0, size - offset)
-        return os.read(fd, min(limit, size + 1))
+        return _read_up_to(lambda amount: os.read(fd, amount), min(limit, size + 1))
     finally:
         os.close(fd)
 

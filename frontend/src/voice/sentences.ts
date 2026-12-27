@@ -212,7 +212,7 @@ export function createSpokenStream(parse: (text: string) => ParseResult = parseM
     const texts: string[] = [];
     let parts: string[] = [];
     for (const block of blocks) {
-      if (block.kind === "tools") {
+      if (block.kind === "tools" || block.kind === "handover" || block.kind === "handback") {
         texts.push(parts.join("\n\n"));
         parts = [];
         continue;

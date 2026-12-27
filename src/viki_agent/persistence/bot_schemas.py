@@ -291,9 +291,9 @@ CARD_APPROVAL_SCHEMA = """CREATE TABLE card_approvals (
     PRIMARY KEY (workspace_id, card_key)
 ) STRICT"""
 
-# Step 57 adds nullable columns and a ledger. No existing check has a server verdict, including
+# Step 58 adds nullable columns and a ledger. No existing check has a server verdict, including
 # a check whose note said PASS. Match SQLite's ADD COLUMN spelling before the table checks.
-CARD_PROOF_SCHEMA_STEP = 57
+CARD_PROOF_SCHEMA_STEP = 58
 # A lost process cannot sign a proof, and must not spend the repair slot.
 # Keep its session history without reserving the next check of that handoff.
 CARD_RUN_INDEXES = {

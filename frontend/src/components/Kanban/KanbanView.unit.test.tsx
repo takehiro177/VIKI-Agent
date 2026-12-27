@@ -3286,4 +3286,46 @@ describe("KanbanView card line: Start, Publish and release (C3)", () => {
       );
     });
   });
+
+  describe("focusCard", () => {
+    const cards: Api = {
+      entries: async () => listingOf(["kanban/asks.md", "kanban/quiet.md"]),
+      metadata: async () =>
+        batchOf([item("kanban/asks.md", { status: "blocked" }), item("kanban/quiet.md")]),
+    };
+    const focused = () => document.activeElement as HTMLElement;
+
+    it("focuses the card's Needs you entry, once per serial", async () => {
+      const view = setup(cards, { focusCard: { ref: "kanban/asks.md", serial: 1 } });
+      await waitFor(() => expect(focused().matches(".kanban-needs-item")).toBe(true));
+      expect(focused().dataset.card).toBe("kanban/asks.md");
+
+      focused().blur();
+      view.rerender(
+        <KanbanView {...view.props} focusCard={{ ref: "kanban/asks.md", serial: 1 }} />,
+      );
+      expect(focused()).toBe(document.body);
+      view.rerender(
+        <KanbanView {...view.props} focusCard={{ ref: "kanban/asks.md", serial: 2 }} />,
+      );
+      expect(focused().dataset.card).toBe("kanban/asks.md");
+    });
+
+    it("focuses the tile of a card with no entry, after a read that ends later", async () => {
+      const listing = deferred<unknown>();
+      setup(
+        { ...cards, entries: () => listing.promise as ReturnType<Api["entries"]> },
+        { focusCard: { ref: "kanban/quiet.md", serial: 1 } },
+      );
+      await act(async () => listing.resolve(await cards.entries("w1")));
+      await waitFor(() => expect(focused().matches("li.kanban-card")).toBe(true));
+      expect(focused().dataset.card).toBe("kanban/quiet.md");
+    });
+
+    it("leaves focus alone for a card that is not there", async () => {
+      setup(cards, { focusCard: { ref: "kanban/gone.md", serial: 1 } });
+      await screen.findByRole("button", { name: "quiet" });
+      expect(focused().matches("h1")).toBe(true);
+    });
+  });
 });

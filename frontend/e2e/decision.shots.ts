@@ -138,6 +138,7 @@ async function open(size: (typeof SIZES)[number], theme: Theme, enabled = true):
   await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
   await navigateSidebar(page, "Decision");
   await page.getByRole("heading", { name: "Decision", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "How VIKI decides" }).click();
   const proactiveControl = enabled
     ? page.getByRole("button", { name: "Pause for 1 hour", exact: true })
     : page.getByRole("button", { name: "Turn proactive VIKI on", exact: true });

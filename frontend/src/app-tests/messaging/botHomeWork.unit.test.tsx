@@ -285,8 +285,8 @@ function limitsApi() {
     utilization: null,
     resets_at: null,
     windows: {
-      five_hour: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 3600 },
-      seven_day: null,
+      five_hour: { utilization: 0.2, resets_at: Date.now() / 1000 + 3 * 3600 },
+      seven_day: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 24 * 3600 },
     },
   };
   return { get: vi.fn(async () => reading) } satisfies LimitsApi;
@@ -629,10 +629,10 @@ test("a Bot's Home shows a chip with facts, the usage line, a lesson with Apply 
   expect(chip.textContent).toContain(`${UP_ARROW}1`);
   expect(chip.textContent).toContain("no PR");
 
-  // Usage: the plan's five-hour use; today's use is on Bots > Usage, whose summary a Home never
+  // Home shows weekly plan usage. Today's use is on Bots > Usage, whose summary a Home never
   // asks for (it runs a full server capture under the store's write lock).
   const usage = home().getByRole("region", { name: "Usage" });
-  expect(usage.textContent).toContain("38% of the 5-hour limit");
+  expect(usage.textContent).toContain("38% of the weekly limit");
   expect(usage.textContent).not.toContain("tokens today");
   expect(app.usage.summary).not.toHaveBeenCalled();
 

@@ -26,8 +26,9 @@ afterAll(async () => {
 async function openDecision(page: Page) {
   const dialog = page.getByRole("dialog", { name: "VIKI" });
   await dialog.getByRole("button", { name: "More", exact: true }).click();
-  const response = page.waitForResponse(`${server.origin}/api/v2/decision/page`);
   await page.getByRole("menuitem", { name: "Open Decision" }).click();
+  const response = page.waitForResponse(`${server.origin}/api/v2/decision/page`);
+  await page.getByRole("tab", { name: "How VIKI decides" }).click();
   expect((await response).status()).toBe(200);
   await page.locator(".dloop-page .dloop-card, .dloop-page [role=alert]").first().waitFor();
   expect(await page.locator(".dloop-page [role=alert]").allTextContents()).toEqual([]);
@@ -65,6 +66,7 @@ test("Decision retries a failed load and accepts a weekly check with recorded co
     await route.fulfill({ response, json: body });
   });
   await page.getByRole("button", { name: "Decision", exact: true }).click();
+  await page.getByRole("tab", { name: "How VIKI decides" }).click();
   const decision = page.locator(".dloop-page");
   await decision.getByText("Decision is unavailable right now.").waitFor();
   await decision.getByRole("button", { name: "Retry" }).click();
@@ -270,6 +272,7 @@ test("a decision left open for a day is listed, and going through it only fills 
     await page.goto(appUrl(vault.port));
     await page.locator('html[data-app-ready="true"]').waitFor();
     await page.getByRole("button", { name: "Decision", exact: true }).click();
+    await page.getByRole("tab", { name: "How VIKI decides" }).click();
     await page.getByRole("button", { name: "Turn proactive VIKI on" }).click();
     await page.locator(".dloop-launcher").click();
     const panel = page.getByRole("dialog", { name: "VIKI" });

@@ -6,7 +6,9 @@
 /* Keep setup and provider status together above the transcript. In short or
    enlarged windows both prompts share one scroll area, leaving room to type. */
 .chat-setup-notices {
-  flex: none;
+  /* Gives up height, and scrolls, when the tools panel or selection bar need the room. */
+  flex: 0 1 auto;
+  min-height: 24px;
   max-height: 25%;
   overflow-y: auto;
 }

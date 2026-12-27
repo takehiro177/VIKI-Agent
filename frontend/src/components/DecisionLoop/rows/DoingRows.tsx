@@ -268,7 +268,6 @@ export function DoRow({
     <DecisionRow
       id="do"
       name="What VIKI may do"
-      description={t("decision_page.do.description")}
       status={status}
       control={null}
       open={open}

@@ -19,7 +19,7 @@ import pytest
 from viki_agent import domain, protection, storage
 from viki_agent.conversations import approvals, commands
 from viki_agent.state import MAX_MODEL_BYTES, MAX_SESSION_ID_BYTES, AppState, Prefs
-from viki_agent.storage import APPLICATION_ID, SCHEMA_VERSION, StateError
+from viki_agent.storage import APPLICATION_ID, SCHEMA_VERSION, SessionStore, StateError
 
 SID = "00000000-0000-4000-8000-000000000001"
 OTHER = "00000000-0000-4000-8000-000000000002"
@@ -880,6 +880,62 @@ def test_unknown_schema_three_is_refused_without_backup(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("*.v3-backup-*"))
 
 
+def test_a_shared_read_sees_writes_made_meanwhile_and_ends_with_its_block(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "app.sqlite3", dict)
+    count = "SELECT count(*) FROM settings_probe"
+    with store._connection() as alone:  # noqa: SLF001
+        before = alone.execute("SELECT count(*) FROM sessions").fetchone()[0]
+    with store.shared_read():
+        with store._connection() as first:  # noqa: SLF001
+            first.row_factory = sqlite3.Row
+            with store._connection() as nested:  # noqa: SLF001
+                assert nested is first
+                assert type(nested.execute("SELECT 1").fetchone()) is tuple
+            assert type(first.execute("SELECT 1").fetchone()) is sqlite3.Row
+        with store._connection(write=True) as writer:  # noqa: SLF001
+            assert writer is not first
+            writer.execute("INSERT INTO sessions (session_id, mode, effort) VALUES ('s', 'm', 'e')")
+        with store._connection() as later:  # noqa: SLF001
+            assert later.execute("SELECT count(*) FROM sessions").fetchone()[0] == before + 1
+        with pytest.raises(StateError), store._connection() as broken:  # noqa: SLF001
+            broken.execute(count)
+    with store._connection() as after:  # noqa: SLF001
+        assert after is not first
+
+
+def test_a_store_whose_schema_holds_a_blob_is_incompatible(tmp_path: Path) -> None:
+    path = tmp_path / "app.sqlite3"
+    store = SessionStore(path, dict)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA writable_schema=ON")
+    connection.execute("UPDATE sqlite_schema SET sql=CAST(sql AS BLOB) WHERE name='sessions'")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(StateError) as refused, store._connection():  # noqa: SLF001
+        pass
+
+    assert refused.value.code == "incompatible"
+
+
+def test_a_store_check_reads_its_shape_in_one_statement(tmp_path: Path) -> None:
+    """One statement is one snapshot (`test_storage_busy.py`, t8). It is also what keeps a check
+    short: every statement and every fetched row gives up the interpreter lock, and a check that
+    fetched a row per schema object took a second whenever another thread was busy."""
+    path = tmp_path / "app.sqlite3"
+    store = SessionStore(path, dict)
+    connection = sqlite3.connect(path, isolation_level=None)
+    ran: list[str] = []
+    connection.set_trace_callback(ran.append)
+    try:
+        store._validate(connection)  # noqa: SLF001 - own module, own test
+    finally:
+        connection.close()
+
+    # SQLite reports a statement's own inner steps, its pragma functions, as `--` comments.
+    assert [sql for sql in ran if not sql.startswith("--")] == [storage._STORE_SHAPE]  # noqa: SLF001
+
+
 @pytest.mark.parametrize("origin", ["fresh", 1, 2, 3, 4])
 def test_current_schema_validates_with_the_unique_autoindex_invisible(
     tmp_path: Path, origin: object
@@ -986,6 +1042,8 @@ _CURRENT_SCHEMA_NAMES = sorted(
         "codex_sessions",
         *storage.DECISION_SAVED_SCHEMAS,
         "card_approvals",
+        *storage.HANDOVER_SCHEMAS,
+        *storage.HANDOVER_INDEXES,
     ]
 )
 _ROUTINE_TABLES = ",".join(f"'{name}'" for name in storage.ROUTINE_SCHEMAS)
@@ -1652,7 +1710,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 57
+    assert SCHEMA_VERSION == 58
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1672,7 +1730,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (57,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (58,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2279,6 +2337,8 @@ _SCHEMA_SEVEN_TABLES = sorted(
             if name not in storage.PROJECT_SCHEMAS
             and name not in {"workspaces_active", "task_attempts_active", "codex_sessions"}
             and name != "card_approvals"
+            and name not in storage.HANDOVER_SCHEMAS
+            and name not in storage.HANDOVER_INDEXES
             and name not in storage.ROUTINE_SCHEMAS
             and name not in storage.BOOKMARK_SCHEMAS
             and name not in storage.DECISION_SCHEMAS
@@ -2298,7 +2358,7 @@ _SCHEMA_SEVEN_TABLES = sorted(
             and name not in storage.BOT_LEARNING_INDEXES
             and name not in storage.CARD_RUN_SCHEMAS
             and name not in storage.CARD_RUN_INDEXES
-            and name != "card_send_backs"  # Added with format 57.
+            and name != "card_send_backs"  # Added with format 58.
             and name not in storage.CARD_LINK_SCHEMAS
             and name not in storage.WORKER_SCHEMAS
             and name not in storage.WORKER_INDEXES
@@ -2383,7 +2443,8 @@ _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
 def _downgrade_card_proof(connection: sqlite3.Connection) -> None:
-    """Restore the v55 card columns and remove the send-back ledger."""
+    """Undo step 58: restore the v57 card columns and remove the send-back ledger. An older fixture
+    is left as it is."""
     connection.execute("DROP TABLE IF EXISTS card_send_backs")
     names = {row[1] for row in connection.execute("PRAGMA table_info(card_runs)")}
     if "interrupted" in names:
@@ -2395,9 +2456,24 @@ def _downgrade_card_proof(connection: sqlite3.Connection) -> None:
             connection.execute(f"ALTER TABLE card_runs DROP COLUMN {name}")
 
 
-def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo steps 54 through 57 on a current fixture, leaving older fixtures untouched."""
+def _downgrade_handovers(connection: sqlite3.Connection) -> None:
+    """Undo steps 58 and 57 on a current fixture: undo step 58, drop handovers and put
+    worker_chats back to its step-49 DDL with its rows. An older fixture is left as it is."""
     _downgrade_card_proof(connection)
+    if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='handovers'").fetchone():
+        return
+    connection.execute("DROP TABLE handovers")
+    connection.execute("ALTER TABLE worker_chats RENAME TO worker_chats_v57")
+    connection.execute(storage.WORKER_SCHEMAS["worker_chats"])
+    connection.execute("INSERT INTO worker_chats SELECT * FROM worker_chats_v57")
+    connection.execute("DROP TABLE worker_chats_v57")
+    for sql in storage.WORKER_INDEXES.values():
+        connection.execute(sql)
+
+
+def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
+    """Undo steps 54 through 58 on a current fixture, leaving older fixtures untouched."""
+    _downgrade_handovers(connection)
     connection.execute("DROP TABLE IF EXISTS card_approvals")
     connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
     if any(
@@ -2408,7 +2484,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 57 so a fixture validates at 51."""
+    """Undo steps 52 through 58 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2519,15 +2595,16 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
-def _after_steps_50_to_57(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
-    """Add empty tables and nullable proof fields on existing card rows. These fixtures have no
-    prior card runs, so step 56 adds an empty approvals table."""
+def _after_steps_50_to_58(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """Steps 56 to 58 add empty tables, and step 58 nullable proof fields on existing card rows.
+    These fixtures have no prior card runs, so the approvals table is empty too."""
     after = {
         **before,
         "bot_lesson_scores": [],
         "codex_sessions": [],
         "decision_saved_actions": [],
         "card_approvals": [],
+        "handovers": [],
         "card_send_backs": [],
     }
     if "card_runs" in before:

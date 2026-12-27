@@ -35,6 +35,7 @@ async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -
         seen = watch(actor)
         driver, _, _, emit = drivers.made[0]
         emit(BackgroundChanged(agents=1))  # a count this driver never clears
+        assert actor.background
         if drop == "respawn":
             assert actor.set_effort("high")
             await actor.send("synthetic")  # the effort change replaces the process first
@@ -46,7 +47,7 @@ async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -
         else:
             await actor.close()
             assert seen.types[-2:] == ["background.changed", "session.closed"]
-        assert counts(seen) == [1, 0]
+        assert counts(seen) == [1, 0] and not actor.background
         assert actor.recovery(None, 0)[0]["data"]["state"]["background"] == 0
     finally:
         await actor.close()

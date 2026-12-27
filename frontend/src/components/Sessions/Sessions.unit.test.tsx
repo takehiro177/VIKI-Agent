@@ -5,7 +5,7 @@ import {
   SessionMetadataError,
 } from "../../clients/conversations/sessionMetadataApi";
 import { readCss, ruleIn } from "../../testing/css";
-import { SessionOrganizer, SessionTabs, useSessionMetadata } from "./Sessions";
+import { SessionTabs, useSessionMetadata } from "./Sessions";
 
 afterEach(cleanup);
 const session: SessionMetadata = {
@@ -56,20 +56,6 @@ test("keyboard arrows move selection and Delete only invokes close", () => {
   expect(select).toHaveBeenCalledTimes(1);
 });
 
-test("organizer exposes pin/archive/rename and offers reload after a failed CAS", async () => {
-  const patch = vi.fn(async () => null);
-  const reload = vi.fn();
-  render(<SessionOrganizer session={session} onPatch={patch} onReload={reload} />);
-  fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), {
-    target: { value: "Renamed" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByRole("alert")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
-  expect(reload).toHaveBeenCalled();
-  expect(patch).toHaveBeenCalledWith({ title: "Renamed" });
-});
-
 test("a 409 from the metadata hook is reported as a conflict, not a generic failure", async () => {
   const api = {
     list: vi.fn(async () => [session]),
@@ -81,21 +67,18 @@ test("a 409 from the metadata hook is reported as a conflict, not a generic fail
   function Harness() {
     const store = useSessionMetadata(api);
     return (
-      <SessionOrganizer
-        session={session}
-        onPatch={(patch) => store.update(session.session_id, patch)}
-        pending={store.pending.has(session.session_id)}
-        errorCode={store.error}
-      />
+      <button
+        type="button"
+        onClick={() => void store.update(session.session_id, { title: "Renamed" })}
+      >
+        {store.error ?? "save"}
+      </button>
     );
   }
   render(<Harness />);
   await waitFor(() => expect(api.list).toHaveBeenCalled());
-  fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), {
-    target: { value: "Renamed" },
-  });
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-  expect(screen.getByText("The session changed elsewhere. Reload before saving.")).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "save" })));
+  expect(screen.getByRole("button").textContent).toBe("conflict");
 });
 
 test("metadata hook uses expected revision zero for an unknown session", async () => {
@@ -600,7 +583,7 @@ test("a pinned tab has no close button", () => {
   expect(close).not.toHaveBeenCalled();
 });
 
-test("the pin toggle reports the opposite state", () => {
+test("a pinned tab keeps its pin mark, which unpins; an unpinned tab has no pin button", () => {
   const pin = vi.fn();
   render(
     <SessionTabs
@@ -614,12 +597,50 @@ test("the pin toggle reports the opposite state", () => {
   );
   const chat = screen.getByRole("button", { name: "Pin: Chat" });
   expect(chat.getAttribute("aria-pressed")).toBe("true");
+  expect(chat.querySelector("svg")).not.toBeNull();
   fireEvent.click(chat);
   expect(pin).toHaveBeenCalledWith(session.session_id, false);
-  const other = screen.getByRole("button", { name: "Pin: Second" });
-  expect(other.getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(other);
-  expect(pin).toHaveBeenCalledWith(second.session_id, true);
+  expect(screen.queryByRole("button", { name: "Pin: Second" })).toBeNull();
+});
+
+test("the tab menu starts with Pin or Unpin, even without menuFor", () => {
+  const pin = vi.fn();
+  render(
+    <SessionTabs
+      sessions={[session, second]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      pinned={new Set([session.session_id])}
+      onPin={pin}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions: Chat" }));
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Unpin"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+  expect(pin).toHaveBeenLastCalledWith(session.session_id, false);
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions: Second" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+  expect(pin).toHaveBeenLastCalledWith(second.session_id, true);
+});
+
+test("Pin comes before the items menuFor gives, and a row that cannot be pinned has neither", () => {
+  render(
+    <SessionTabs
+      sessions={[session, { ...second, pinnable: false as const }]}
+      selectedId={session.session_id}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+      onPin={vi.fn()}
+      menuFor={(id) => (id === session.session_id ? [{ label: "Export", onSelect: vi.fn() }] : [])}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Tab actions: Second" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Tab actions: Chat" }));
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Pin",
+    "Export",
+  ]);
 });
 
 test("Ctrl+Shift+Arrow moves a tab past its neighbour", () => {
@@ -723,10 +744,11 @@ test("dropping on the last tab of a group moves to the end of that group", () =>
 test("only Escape stops at the pin, tab menu and close buttons", () => {
   render(
     <SessionTabs
-      sessions={[session]}
-      selectedId={session.session_id}
+      sessions={[session, second]}
+      selectedId={second.session_id}
       onSelect={vi.fn()}
       onClose={vi.fn()}
+      pinned={new Set([session.session_id])}
       onPin={vi.fn()}
       menuFor={() => [{ label: "Export", onSelect: vi.fn() }]}
     />,
@@ -735,7 +757,7 @@ test("only Escape stops at the pin, tab menu and close buttons", () => {
   const spy = (event: KeyboardEvent) => seen.push(event.key);
   window.addEventListener("keydown", spy);
   try {
-    for (const name of ["Pin: Chat", "Tab actions: Chat", "Close: Chat"]) {
+    for (const name of ["Pin: Chat", "Tab actions: Second", "Close: Second"]) {
       const button = screen.getByRole("button", { name });
       fireEvent.keyDown(button, { key: "Escape" });
       fireEvent.keyDown(button, { key: "n", altKey: true });
@@ -1006,16 +1028,19 @@ test("in a tab the folder caption gives way before the title, on the selected ta
   );
 });
 
-test("a chat or terminal tab stops shrinking while its title has room; a file tab does not", () => {
-  expect(ruleIn(sessionsCss, ".session-tab:not(:has(.session-tab-stem))")).toMatch(
-    /min-width:\s*min\(220px, 100%\)/,
-  );
-  // The plain rule keeps the old floor for anything else; a file tab gets the chat tabs' floor,
-  // or its title shrinks to ".t" beside pin, menu and close.
-  expect(ruleIn(sessionsCss, ".session-tab")).toMatch(/min-width:\s*110px/);
-  expect(ruleIn(sessionsCss, ".session-tab:has(.session-tab-stem)")).toMatch(
-    /min-width:\s*min\(150px, 100%\)/,
-  );
+test("a chat tab shrinks from 200px between 150px and 240px; the shown one stays at 250px", () => {
+  const rest = ruleIn(sessionsCss, ".session-tab");
+  expect(rest).toMatch(/flex:\s*0 1 200px/);
+  expect(rest).toMatch(/min-width:\s*min\(150px, 100%\)/);
+  expect(rest).toMatch(/max-width:\s*min\(240px, 100%\)/);
+  for (const state of ["selected", "active"]) {
+    const rule = ruleIn(
+      sessionsCss,
+      `.session-tab[data-${state}="true"]:not(:has(.session-tab-stem))`,
+    );
+    expect(rule).toMatch(/flex:\s*0 0 auto/);
+    expect(rule).toMatch(/max-width:\s*min\(250px, 100%\)/);
+  }
 });
 
 test("a file tab's stem sizes to its text so the extension sits right against it", () => {
@@ -1047,20 +1072,17 @@ test("the open file's tab keeps its own width in a crowded strip; the resting ta
   }
 });
 
-test("a resting file tab hides pin and menu until hover or focus, so its name keeps letters", () => {
-  // Scoped to a resting file tab; a pinned tab and an open menu keep their button.
-  const resting = String.raw`\.session-tab:has\(\.session-tab-stem\):not\(\[data-selected="true"\], \[data-active="true"\], :hover, :focus-within\)\s+`;
+test("a resting tab hides menu and close until hover or focus; a file tab keeps close", () => {
   // The formatter wraps a long selector, so compare it on one line.
   const flat = sessionsCss.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")");
+  const resting = String.raw`:not\(\[data-selected="true"\], \[data-active="true"\], :hover, :focus-within\)`;
   expect(flat).toMatch(
     new RegExp(
-      `${resting}\\.session-tab-pin:not\\(\\[aria-pressed="true"\\]\\)\\s*\\{[^}]*display:\\s*none`,
+      `\\.session-tab${resting} \\.session-tab-menu:not\\(\\[aria-expanded="true"\\]\\)\\s*\\{[^}]*display:\\s*none`,
     ),
   );
   expect(flat).toMatch(
-    new RegExp(
-      `${resting}\\.session-tab-menu:not\\(\\[aria-expanded="true"\\]\\)\\s*\\{[^}]*display:\\s*none`,
-    ),
+    /\.session-tab:not\(:has\(\.session-tab-stem\), \[data-selected="true"\], \[data-active="true"\], :hover, :focus-within\) \.session-tab-close\s*\{[^}]*display:\s*none/,
   );
 });
 
@@ -1072,16 +1094,17 @@ test("the unsaved dot is about 8px and centred on the title's line", () => {
 });
 
 /** jsdom lays nothing out: the strip gets a view from x=100 to `view.right`, every tab a 150px
- * box, and a tab's place follows the strip's scroll. */
-function layOutStrip(view: { right: number }) {
+ * box, and a tab's place follows the strip's scroll. `scale` is the text size's root zoom, which
+ * makes a rect that much larger than the element's own pixels. */
+function layOutStrip(view: { right: number }, scale = 1) {
   const boxOf = (left: number, right: number) =>
     ({ left, right, top: 0, bottom: 30, width: right - left, height: 30 }) as DOMRect;
   function laidOut(this: Element): DOMRect {
     if (this.matches(".session-tabs")) return boxOf(100, view.right);
     const strip = this.parentElement;
     if (!strip || !this.matches(".session-tab")) return boxOf(0, 0);
-    const left = 100 + [...strip.children].indexOf(this) * 150 - strip.scrollLeft;
-    return boxOf(left, left + 150);
+    const own = [...strip.children].indexOf(this) * 150 - strip.scrollLeft;
+    return boxOf(100 + own * scale, 100 + (own + 150) * scale);
   }
   return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(laidOut);
 }
@@ -1116,6 +1139,24 @@ const tabsNamed = (...digits: string[]): Tab[] =>
     session_id: `${digit}23e4567-e89b-12d3-a456-426614174000`,
     title: `Tab ${digit}`,
   }));
+
+test("with larger text the strip scrolls by its own pixels, so the tab lands in view", () => {
+  document.documentElement.style.setProperty("--font-scale", "1.5");
+  // Two tabs of 225 screen pixels fit.
+  const rects = layOutStrip({ right: 550 }, 1.5);
+  try {
+    const [b, c, d] = tabsNamed("2", "3", "4") as [Tab, Tab, Tab];
+    const base = { onSelect: vi.fn(), onClose: vi.fn(), sessions: [session, b, c, d] };
+    const { rerender } = render(<SessionTabs {...base} selectedId={d.session_id} />);
+    const strip = screen.getByRole("tablist");
+    expect(strip.scrollLeft).toBe(300);
+    rerender(<SessionTabs {...base} selectedId={b.session_id} />);
+    expect(strip.scrollLeft).toBe(150);
+  } finally {
+    rects.mockRestore();
+    document.documentElement.style.removeProperty("--font-scale");
+  }
+});
 
 test("a strip scrolls itself, and nothing else, to keep the tab its pane shows in view", () => {
   const rects = layOutStrip({ right: 400 });
@@ -1169,6 +1210,26 @@ test("a strip scrolls itself, and nothing else, to keep the tab its pane shows i
   }
 });
 
+test("a strip that scrolls right starts with a whole tab", () => {
+  // The view is 380px wide: two tabs and a half.
+  const rects = layOutStrip({ right: 480 });
+  try {
+    const [b, c, d] = tabsNamed("2", "3", "4") as [Tab, Tab, Tab];
+    render(
+      <SessionTabs
+        sessions={[session, b, c, d]}
+        selectedId={d.session_id}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    // The last tab ends at 600, so 220 would show it; the third tab starts at 300.
+    expect(screen.getByRole("tablist").scrollLeft).toBe(300);
+  } finally {
+    rects.mockRestore();
+  }
+});
+
 test("a strip the user scrolled away from the shown tab stays put until another tab is shown", () => {
   const view = { right: 400 };
   const rects = layOutStrip(view);
@@ -1191,10 +1252,11 @@ test("a strip the user scrolled away from the shown tab stays put until another 
     watching()[0]?.run();
     expect(strip.scrollLeft).toBe(0);
     // Showing another tab is the user's own move: the strip goes to it.
+    view.right = 400;
     rerender(<SessionTabs {...base} sessions={[session, b, c, d]} selectedId={d.session_id} />);
-    expect(strip.scrollLeft).toBe(350);
+    expect(strip.scrollLeft).toBe(300);
     // That tab is whole in view again, so a narrower strip is followed once more.
-    view.right = 250;
+    view.right = 350;
     watching()[0]?.run();
     expect(strip.scrollLeft).toBe(450);
   } finally {
@@ -1255,7 +1317,7 @@ test("a tab row without lead or pinnable renders exactly as before", () => {
   expect(container.querySelector(".session-tab-select")?.innerHTML).toBe(
     '<span class="session-tab-label" title="Chat">Chat</span>',
   );
-  expect(screen.getByRole("button", { name: "Pin: Chat" })).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Tab actions: Chat" })).not.toBeNull();
 });
 
 test("a tab row's lead is drawn before its title inside the tab", () => {
