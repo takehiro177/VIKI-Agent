@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CodexProviderApi, CodexStatus } from "../clients/app/codexProviderApi";
+import type { AccountStatus, AskedAccountApi } from "../clients/app/accountApi";
 
 type Action = "check" | "sign_in" | "cancel";
-export interface CodexAccount {
-  status: CodexStatus | null;
+export interface AgentAccount {
+  status: AccountStatus | null;
   busy: boolean;
   error: Action | null;
   check(): void;
@@ -12,12 +12,12 @@ export interface CodexAccount {
 }
 
 /** Reads the account when `active` starts, and again when its reason changes. */
-export function useCodexProvider(
-  api: CodexProviderApi | undefined,
+export function useAgentAccount(
+  api: AskedAccountApi | undefined,
   active: boolean | "limit",
   refreshOn?: object | null,
-): CodexAccount {
-  const [status, setStatus] = useState<CodexStatus | null>(null);
+): AgentAccount {
+  const [status, setStatus] = useState<AccountStatus | null>(null);
   const [error, setError] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);

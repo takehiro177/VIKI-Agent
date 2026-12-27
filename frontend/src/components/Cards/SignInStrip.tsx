@@ -3,14 +3,14 @@
  * terminal by `platformKind()`: a PowerShell window on Windows, a Terminal window on macOS, and
  * the desktop's terminal on Linux. */
 import { type ReactElement, useRef, useState } from "react";
-import { type ProviderLoginApi, ProviderLoginApiError } from "../../clients/app/providerLoginApi";
+import { type AccountApi, AccountApiError } from "../../clients/app/accountApi";
 import type { Key } from "../../i18n/index";
 import { t } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
 import "./Errors.css";
 
 export interface SignInStripProps {
-  api: ProviderLoginApi;
+  api: AccountApi;
   /** The extra Claude account's id to sign in; absent, the default account. */
   account?: string | undefined;
   /** "setup" words the line and the opened status for the setup guide; chat is the default. */
@@ -50,10 +50,10 @@ export function SignInStrip({ api, account, context = "chat" }: SignInStripProps
     setOpened(false);
     setRefusal(null);
     try {
-      await api.open(controller.signal, account);
+      await api.startLogin(controller.signal, account);
       setOpened(true);
     } catch (error) {
-      setRefusal(error instanceof ProviderLoginApiError ? error.code : "no_answer");
+      setRefusal(error instanceof AccountApiError ? error.code : "no_answer");
     }
     setBusy(false);
   }

@@ -1,20 +1,22 @@
 import { useId } from "react";
-import { t } from "../../i18n/t";
-import type { CodexAccount as Account } from "../../state/codexProvider";
+import { t, tf } from "../../i18n/t";
+import type { AgentAccount } from "../../state/agentAccount";
+import { type AccountAgent, agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import {
-  CODEX_CLI_SETUP_URL,
-  CodexAccountMessage,
-  CodexCheckButton,
-  CodexLoginButton,
-  needsCodexCli,
-} from "../Cards/CodexSignIn";
+  AccountCheckButton,
+  AccountLoginButton,
+  AccountMessage,
+  needsCli,
+} from "../Cards/AccountSignIn";
 
-export function CodexAccountCard({
+export function AgentAccountCard({
+  agent,
   account,
   onOpenUrl,
 }: {
-  account: Account;
+  agent: AccountAgent;
+  account: AgentAccount;
   onOpenUrl: (url: string) => void;
 }) {
   const titleId = useId();
@@ -22,30 +24,32 @@ export function CodexAccountCard({
   const pending = account.status?.login_pending;
   const notify = account.status?.reason === "notify";
   const status = pending
-    ? t("codex.account.pending")
+    ? t("chat.agent.account.pending")
     : state
-      ? t(`codex.account.${state}`)
-      : t(account.busy ? "codex.account.checking" : "codex.account.unknown");
+      ? t(`chat.agent.account.${state}`)
+      : tf(account.busy ? "chat.agent.account.checking" : "chat.agent.account.unknown", {
+          agent: agentLabel(agent),
+        });
   const login = state === "ready" ? "signed_in" : state === "signed_out" ? "signed_out" : "unknown";
   const version = account.status?.version;
   return (
     <section className="settings-card" aria-labelledby={titleId}>
       <div className="settings-card-head">
         <h3 id={titleId} className="settings-card-title">
-          <AgentIcon agent="codex" size={20} />
-          {t("chat.agent.codex")}
+          <AgentIcon agent={agent} size={20} />
+          {agentLabel(agent)}
         </h3>
         <span
           className="settings-pill"
           data-tone={
-            state === "ready" && !pending ? "ready" : needsCodexCli(account) ? "error" : "attention"
+            state === "ready" && !pending ? "ready" : needsCli(account) ? "error" : "attention"
           }
           role="status"
         >
           {status}
         </span>
         <div className="settings-actions">
-          <CodexCheckButton account={account} className="btn alt sm" />
+          <AccountCheckButton agent={agent} account={account} className="btn alt sm" />
         </div>
       </div>
       <dl className="settings-facts">
@@ -63,24 +67,26 @@ export function CodexAccountCard({
         </div>
         <div>
           <dt>{t("workspaces.provider.login")}</dt>
-          <dd>{pending ? t("codex.account.pending") : t(`workspaces.provider.login.${login}`)}</dd>
+          <dd>
+            {pending ? t("chat.agent.account.pending") : t(`workspaces.provider.login.${login}`)}
+          </dd>
         </div>
       </dl>
-      <p className="provider-profile">{t("codex.account.about")}</p>
-      {Boolean(pending || account.error || needsCodexCli(account) || notify) && (
+      <p className="provider-profile">{t(`chat.agent.account.about.${agent}`)}</p>
+      {Boolean(pending || account.error || needsCli(account) || notify) && (
         <p>
-          <CodexAccountMessage account={account} />
+          <AccountMessage agent={agent} account={account} />
         </p>
       )}
       <div className="settings-actions">
-        <CodexLoginButton account={account} />
+        <AccountLoginButton agent={agent} account={account} />
         {state !== "ready" && !pending && !notify && (
           <button
             type="button"
             className="btn txt sm"
-            onClick={() => onOpenUrl(CODEX_CLI_SETUP_URL)}
+            onClick={() => onOpenUrl(CHAT_CAPABILITIES[agent].setupUrl)}
           >
-            {t("codex.account.guide")}
+            {tf("chat.agent.account.guide", { agent: agentLabel(agent) })}
           </button>
         )}
       </div>

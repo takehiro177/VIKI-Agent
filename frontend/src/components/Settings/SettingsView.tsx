@@ -16,7 +16,7 @@
  */
 
 import { type ReactElement, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
+import type { AccountApi } from "../../clients/app/accountApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import type { Navigation, SettingsPage } from "../../commands";
 import { errorText, t } from "../../i18n/t";
@@ -54,7 +54,7 @@ export interface SettingsViewProps {
   /** Called once, the moment `focusKey` is used, so the caller can clear it. */
   onFocusKeyUsed?: () => void;
   /** Sign in for a Claude account, offered on Chat's accounts list. */
-  signIn?: ProviderLoginApi | undefined;
+  signIn?: AccountApi | undefined;
 }
 
 interface Conflict {

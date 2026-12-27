@@ -9,14 +9,14 @@ import { commandFor } from "../../commands";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
-import type { CodexAccount } from "../../state/codexProvider";
+import type { AgentAccount } from "../../state/agentAccount";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { GitMark } from "../Brand/GitMark";
 import { CopyButton } from "../Conversation/Copy";
-import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
+import { AgentAccountCard } from "./AccountCard";
 import { CliUpdatesCard } from "./CliUpdatesCard";
-import { CodexAccountCard } from "./CodexAccount";
 import { localTime } from "./localTime";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
 import { READ_ONLY_NOTICE_ID } from "./ReadOnlyNotice";
@@ -32,7 +32,7 @@ export interface ProvidersPageProps {
   store: ShellStore;
   snapshot: ShellSnapshot;
   onOpenUrl: (url: string) => void;
-  codexAccount?: CodexAccount | undefined;
+  codexAccount?: AgentAccount | undefined;
   /** Without it there is no Update all card (the recovery page). */
   cliUpdatesApi?: CliUpdatesApi | undefined;
 }
@@ -99,7 +99,11 @@ function CommandRow({ command }: { command: SetupCommand }) {
 
 function GuideButton({ onOpenUrl }: { onOpenUrl: (url: string) => void }) {
   return (
-    <button type="button" className="btn txt sm" onClick={() => onOpenUrl(CLAUDE_SETUP_URL)}>
+    <button
+      type="button"
+      className="btn txt sm"
+      onClick={() => onOpenUrl(CHAT_CAPABILITIES.claude.setupUrl)}
+    >
       {t("providers.setup.guide")}
     </button>
   );
@@ -392,7 +396,9 @@ export function ProvidersPage({
       )}
       <div className="provider-pair">
         {checkCard("provider_cli")}
-        {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
+        {codexAccount && (
+          <AgentAccountCard agent="codex" account={codexAccount} onOpenUrl={onOpenUrl} />
+        )}
       </div>
       {cliUpdatesApi && (
         <CliUpdatesCard

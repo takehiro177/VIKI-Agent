@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { type ProviderLoginApi, ProviderLoginApiError } from "../../clients/app/providerLoginApi";
+import { type AccountApi, AccountApiError } from "../../clients/app/accountApi";
 import { SignInStrip } from "./SignInStrip";
 
 afterEach(() => {
@@ -9,8 +9,11 @@ afterEach(() => {
   delete (window.navigator as { platform?: string }).platform;
 });
 
-const stub = (open: ProviderLoginApi["open"] = vi.fn().mockResolvedValue(undefined)) => ({ open });
-const show = (api: ProviderLoginApi) => render(<SignInStrip api={api} />);
+const stub = (open: AccountApi["startLogin"] = vi.fn().mockResolvedValue(undefined)) => ({
+  startLogin: open,
+  limits: async () => null,
+});
+const show = (api: AccountApi) => render(<SignInStrip api={api} />);
 const settle = () => act(async () => {});
 const signInButton = () => screen.getByRole("button", { name: "Sign in" });
 const setPlatform = (value: string) =>
@@ -97,7 +100,7 @@ describe("SignInStrip", () => {
   });
 
   test("provider_unavailable shows the provider refusal as an alert", async () => {
-    show(stub(vi.fn().mockRejectedValue(new ProviderLoginApiError("provider_unavailable"))));
+    show(stub(vi.fn().mockRejectedValue(new AccountApiError("provider_unavailable"))));
     fireEvent.click(signInButton());
     await settle();
     expect(screen.getByRole("alert").textContent).toBe(PROVIDER);
@@ -105,7 +108,7 @@ describe("SignInStrip", () => {
   });
 
   test("any other refusal code shows the generic failed line", async () => {
-    show(stub(vi.fn().mockRejectedValue(new ProviderLoginApiError("overloaded"))));
+    show(stub(vi.fn().mockRejectedValue(new AccountApiError("overloaded"))));
     fireEvent.click(signInButton());
     await settle();
     expect(screen.getByRole("alert").textContent).toBe(FAILED);
@@ -131,7 +134,7 @@ describe("SignInStrip", () => {
       "This account isn't in use in this launch. Restart VIKI Agent, then sign in.",
     ],
   ])("an extra account's %s refusal gives help that reaches that account", async (code, words) => {
-    const open = vi.fn().mockRejectedValue(new ProviderLoginApiError(code));
+    const open = vi.fn().mockRejectedValue(new AccountApiError(code));
     render(<SignInStrip api={stub(open)} account="work" />);
     fireEvent.click(signInButton());
     await settle();
@@ -142,7 +145,7 @@ describe("SignInStrip", () => {
   test("a later successful click clears a previous refusal and shows opened", async () => {
     const open = vi
       .fn()
-      .mockRejectedValueOnce(new ProviderLoginApiError("start_failed"))
+      .mockRejectedValueOnce(new AccountApiError("start_failed"))
       .mockResolvedValueOnce(undefined);
     show(stub(open));
     fireEvent.click(signInButton());
@@ -158,7 +161,7 @@ describe("SignInStrip", () => {
     const open = vi
       .fn()
       .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new ProviderLoginApiError("start_failed"));
+      .mockRejectedValueOnce(new AccountApiError("start_failed"));
     show(stub(open));
     fireEvent.click(signInButton());
     await settle();

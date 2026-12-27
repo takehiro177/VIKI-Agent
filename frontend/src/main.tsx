@@ -5,15 +5,14 @@ import { createRoot } from "react-dom/client";
 import "./styles/base.css";
 import { App } from "./App";
 import { createRest } from "./api";
+import { createAccountApis } from "./clients/app/accountApi";
 import { createAgentChangesApi } from "./clients/app/agentChangesApi";
 import { createCliUpdatesApi } from "./clients/app/cliUpdatesApi";
-import { createCodexProviderApi } from "./clients/app/codexProviderApi";
 import { keepListings } from "./clients/app/connectionListing";
 import {
   createModelConnectionsApi,
   ModelConnectionsContext,
 } from "./clients/app/modelConnectionsApi";
-import { createProviderLoginApi } from "./clients/app/providerLoginApi";
 import { createShellApi } from "./clients/app/shellApi";
 import { createRoutinesApi } from "./clients/automation/routinesApi";
 import { createCardLineApi } from "./clients/code/cardLineApi";
@@ -35,7 +34,6 @@ import { createConversationSearchApi } from "./clients/conversations/conversatio
 import { createDurableApi } from "./clients/conversations/durableApi";
 import { createHandoversApi } from "./clients/conversations/handoversApi";
 import { createInventoryApi } from "./clients/conversations/inventoryApi";
-import { createLimitsApi } from "./clients/conversations/limitsApi";
 import { createMcpServersApi } from "./clients/conversations/mcpServersApi";
 import { createRunsApi } from "./clients/conversations/runsApi";
 import { createSessionMetadataApi } from "./clients/conversations/sessionMetadataApi";
@@ -120,7 +118,6 @@ const nativeAssetsApi = createNativeAssetsApi(token);
 const inventoryApi = createInventoryApi(token);
 const mcpServersApi = createMcpServersApi(token);
 const contextApi = createContextApi(token);
-const limitsApi = createLimitsApi(token);
 const subagentsApi = createSubagentsApi(token);
 const runsApi = createRunsApi(token);
 const handoversApi = createHandoversApi(token);
@@ -140,8 +137,7 @@ const issuesApi = createIssuesApi(token);
 const pullsApi = createPullsApi(token);
 const previewsApi = createPreviewsApi(token);
 const storageApi = createStorageApi(token);
-const providerLoginApi = createProviderLoginApi(token);
-const codexProviderApi = createCodexProviderApi(token);
+const accountApis = createAccountApis(token);
 const cliUpdatesApi = createCliUpdatesApi(token);
 const agentChangesApi = createAgentChangesApi(token);
 const modelConnectionsApi = keepListings(createModelConnectionsApi(token));
@@ -213,7 +209,6 @@ export function mountApp(
                       inventoryApi={inventoryApi}
                       mcpServersApi={mcpServersApi}
                       contextApi={contextApi}
-                      limitsApi={limitsApi}
                       subagentsApi={subagentsApi}
                       runsApi={runsApi}
                       handoversApi={handoversApi}
@@ -235,8 +230,7 @@ export function mountApp(
                       cardLineApi={cardLineApi}
                       previewsApi={previewsApi}
                       storageApi={storageApi}
-                      providerLoginApi={providerLoginApi}
-                      codexProviderApi={codexProviderApi}
+                      accountApis={accountApis}
                       cliUpdatesApi={cliUpdatesApi}
                       agentChangesApi={agentChangesApi}
                       decisionApi={decisionApi}

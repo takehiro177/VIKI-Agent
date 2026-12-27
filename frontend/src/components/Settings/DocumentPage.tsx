@@ -23,8 +23,8 @@
  */
 
 import { type ReactElement, useContext, useRef, useState } from "react";
+import type { AccountApi } from "../../clients/app/accountApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
-import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import {
   type ClaudeAccountView,
   DEFAULT_ACCOUNT,
@@ -88,7 +88,7 @@ export interface DocumentPageProps {
    * default while capabilities are unread. */
   accounts?: readonly ClaudeAccountView[] | undefined;
   /** Sign in for one of `accounts`; absent, the accounts list offers no Sign in. */
-  signIn?: ProviderLoginApi | undefined;
+  signIn?: AccountApi | undefined;
 }
 
 /** The keys whose choices depend on what is installed; the `voice.read_aloud_*` keys are not. */

@@ -12,6 +12,7 @@ import { mkdirSync } from "node:fs";
 import type { Browser, Page } from "playwright-core";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, test } from "vitest";
+import type { PlanLimitReading } from "../src/clients/app/accountApi";
 import type { ModelConnectionsListing } from "../src/clients/app/modelConnectionsApi";
 import type {
   Capabilities,
@@ -22,7 +23,6 @@ import type {
 import type { SchedulerStatus } from "../src/clients/automation/routinesApi";
 import type { ArchiveSummary } from "../src/clients/conversations/chatArchivesApi";
 import type { Draft, DraftPage } from "../src/clients/conversations/durableApi";
-import type { PlanLimitReading } from "../src/clients/conversations/limitsApi";
 import type { SessionMetadata } from "../src/clients/conversations/sessionMetadataApi";
 import type { ChatPrefs } from "../src/clients/conversations/sessionPrefsApi";
 import type { BotsList } from "../src/clients/messaging/botsApi";

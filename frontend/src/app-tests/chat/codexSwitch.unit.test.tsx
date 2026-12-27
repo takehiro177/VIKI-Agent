@@ -2,9 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
-import type { CodexProviderApi, CodexStatus } from "../../clients/app/codexProviderApi";
+import type { AccountApi, AccountStatus, AskedAccountApi } from "../../clients/app/accountApi";
 import type { RootsApi, SessionRootJson } from "../../clients/code/rootsApi";
-import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import { createFakeDecisionLoopApi, decisionLoopExamples } from "../../clients/decisionLoop/fake";
 import type { NativeCatalog } from "../../clients/profiles/nativeAssetsApi";
 import { ProfileLaunchApiError } from "../../clients/profiles/profileLaunchApi";
@@ -48,20 +47,20 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
-function readyProvider(): CodexProviderApi {
+function readyProvider(): AskedAccountApi {
   return {
     status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-    limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+    limits: async () => null,
     startLogin: vi.fn(),
     cancelLogin: vi.fn(),
   };
 }
 
 function mount(
-  api: CodexProviderApi,
+  api: AskedAccountApi,
   sessions: SessionRow[] = [],
   claudeReady = true,
-  limitsApi?: LimitsApi,
+  limitsApi?: AccountApi,
   tools: Pick<
     AppProps,
     | "assets"
@@ -83,8 +82,7 @@ function mount(
       rest={fakeRest({ sessions })}
       durable={durable}
       organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
-      codexProviderApi={api}
-      {...(limitsApi ? { limitsApi } : {})}
+      accountApis={{ codex: api, ...(limitsApi ? { claude: limitsApi } : {}) }}
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({
           features: { codex: true },
@@ -364,7 +362,7 @@ function frame<K extends keyof EventMap>(seq: number, type: K, data: EventMap[K]
 }
 
 test("a Codex draft shows the notify fix on account check and blocked Enter", async () => {
-  let status: CodexStatus = {
+  let status: AccountStatus = {
     state: "unavailable",
     models: [],
     login_pending: false,
@@ -399,14 +397,14 @@ test("a Codex draft shows the notify fix on account check and blocked Enter", as
 });
 
 test("a Codex draft uses the selected model's effort choices even when Claude is unavailable", async () => {
-  let status: CodexStatus = { state: "signed_out", models: [], login_pending: false };
+  let status: AccountStatus = { state: "signed_out", models: [], login_pending: false };
   const startLogin = vi.fn(async () => {
     status = { state: "unavailable", models: [], login_pending: true };
   });
   const { container, socket, durable } = mount(
     {
       status: async () => status,
-      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+      limits: async () => null,
       startLogin,
       cancelLogin: vi.fn(),
     },
@@ -466,14 +464,25 @@ test("a Codex draft uses the selected model's effort choices even when Claude is
 test("the status bar follows the chosen engine and shows only weekly usage for Codex", async () => {
   const reset = Math.floor(Date.now() / 1000) + 1200;
   const limits = vi
-    .fn<CodexProviderApi["limits"]>()
+    .fn<AskedAccountApi["limits"]>()
     .mockResolvedValueOnce({
-      five_hour_limit: { used_percent: 37, resets_at: reset },
-      weekly_limit: { used_percent: 0, resets_at: reset + 86400 },
+      observed_at: null,
+      status: null,
+      limiting: null,
+      utilization: null,
+      resets_at: null,
+      windows: {
+        five_hour: { utilization: 37 / 100, resets_at: reset },
+        seven_day: { utilization: 0 / 100, resets_at: reset + 86400 },
+      },
     })
     .mockResolvedValue({
-      five_hour_limit: { used_percent: 37, resets_at: reset },
-      weekly_limit: null,
+      observed_at: null,
+      status: null,
+      limiting: null,
+      utilization: null,
+      resets_at: null,
+      windows: { five_hour: { utilization: 37 / 100, resets_at: reset }, seven_day: null },
     });
   const { container } = mount(
     {
@@ -485,7 +494,8 @@ test("the status bar follows the chosen engine and shows only weekly usage for C
     [],
     true,
     {
-      get: async () => ({
+      startLogin: vi.fn(),
+      limits: async () => ({
         observed_at: null,
         status: "allowed",
         limiting: "seven_day",
@@ -646,7 +656,7 @@ test.each([
     const { socket, durable, viki } = mount(
       {
         status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
-        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
+        limits: async () => null,
         startLogin: vi.fn(),
         cancelLogin: vi.fn(),
       },

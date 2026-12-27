@@ -16,9 +16,11 @@ export function defaultCodexMode(mode: unknown): CodexMode {
 
 export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
 
-/** Every ordinary chat agent must declare the composer features it supports. */
+/** Every ordinary chat agent must declare its setup facts and supported composer features. */
 export const CHAT_CAPABILITIES = {
   claude: {
+    setupUrl: "https://code.claude.com/docs/en/setup",
+    ownAccount: false,
     images: true,
     transcriptSearch: true,
     connectedModels: true,
@@ -28,6 +30,8 @@ export const CHAT_CAPABILITIES = {
     mcp: "folder",
   },
   codex: {
+    setupUrl: "https://developers.openai.com/codex/cli",
+    ownAccount: true,
     images: false,
     transcriptSearch: false,
     connectedModels: false,
@@ -39,6 +43,8 @@ export const CHAT_CAPABILITIES = {
 } as const satisfies Record<
   ChatAgent,
   {
+    setupUrl: string;
+    ownAccount: boolean;
     images: boolean;
     transcriptSearch: boolean;
     connectedModels: boolean;
@@ -49,6 +55,16 @@ export const CHAT_CAPABILITIES = {
   }
 >;
 export const CHAT_AGENTS = Object.keys(CHAT_CAPABILITIES) as ChatAgent[];
+
+export type AccountAgent = {
+  [A in ChatAgent]: (typeof CHAT_CAPABILITIES)[A]["ownAccount"] extends true ? A : never;
+}[ChatAgent];
+
+export function hasOwnAccount(agent: ChatAgent): agent is AccountAgent {
+  return CHAT_CAPABILITIES[agent].ownAccount;
+}
+
+export const ACCOUNT_AGENTS = CHAT_AGENTS.filter(hasOwnAccount);
 
 export function isChatAgent(value: unknown): value is ChatAgent {
   return CHAT_AGENTS.some((agent) => agent === value);

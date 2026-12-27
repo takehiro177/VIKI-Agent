@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CodexStatus } from "../../clients/app/codexProviderApi";
+import type { AccountStatus } from "../../clients/app/accountApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
@@ -137,23 +137,26 @@ describe("the first run is a three-step setup guide", () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),
     });
-    let state: CodexStatus["state"] = "signed_out";
+    let state: AccountStatus["state"] = "signed_out";
     const codexProviderApi = {
       status: vi.fn(
-        async (): Promise<CodexStatus> => ({
+        async (): Promise<AccountStatus> => ({
           state,
           models: [],
           login_pending: false,
         }),
       ),
-      limits: vi.fn(async () => ({ five_hour_limit: null, weekly_limit: null })),
+      limits: vi.fn(async () => null),
       startLogin: vi.fn(async () => {
         state = "ready";
       }),
       cancelLogin: vi.fn(async () => {}),
     };
     const claudeLogin = vi.fn();
-    renderView(store, api, { signIn: { open: claudeLogin }, codexProviderApi });
+    renderView(store, api, {
+      signIn: { limits: async () => null, startLogin: claudeLogin },
+      codexProviderApi,
+    });
     expect(stepNamed("Install Claude Code").getAttribute("data-state")).toBe("needed");
     expect(codexProviderApi.status).not.toHaveBeenCalled();
 
@@ -180,10 +183,10 @@ describe("the first run is a three-step setup guide", () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),
     });
-    let status: CodexStatus = { state: "signed_out", models: [], login_pending: false };
+    let status: AccountStatus = { state: "signed_out", models: [], login_pending: false };
     const codexProviderApi = {
       status: vi.fn(async () => status),
-      limits: vi.fn(async () => ({ five_hour_limit: null, weekly_limit: null })),
+      limits: vi.fn(async () => null),
       startLogin: vi.fn(async () => {
         status = { state: "unavailable", models: [], login_pending: true };
       }),
@@ -205,7 +208,7 @@ describe("the first run is a three-step setup guide", () => {
       capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),
     });
     const onOpenUrl = vi.fn();
-    const signIn = { open: vi.fn() };
+    const signIn = { limits: async () => null, startLogin: vi.fn() };
     const { onNavigate } = renderView(store, api, { onOpenUrl, signIn });
     const claude = stepNamed("Install Claude Code");
     expect(claude.getAttribute("data-state")).toBe("needed");
@@ -244,14 +247,14 @@ describe("the first run is a three-step setup guide", () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { login: "unknown" } }),
     });
-    const signIn = { open: vi.fn().mockResolvedValue(undefined) };
+    const signIn = { limits: async () => null, startLogin: vi.fn().mockResolvedValue(undefined) };
     const { onNavigate } = renderView(store, api, { signIn });
     const model = stepNamed("Sign in to Claude, or connect a model");
     expect(model.getAttribute("data-state")).toBe("unchecked");
     within(model).getByText("Not checked yet");
     fireEvent.click(within(model).getByRole("button", { name: "Sign in" }));
     await act(async () => {});
-    expect(signIn.open).toHaveBeenCalledTimes(1);
+    expect(signIn.startLogin).toHaveBeenCalledTimes(1);
     within(model).getByText(/^Use your browser to finish signing in/);
     expect(within(model).queryByRole("button", { name: "Choose a model provider" })).toBeNull();
     expect(onNavigate).not.toHaveBeenCalled();
@@ -293,7 +296,7 @@ describe("the first run is a three-step setup guide", () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { billing: "blocked", problems: ["x"] } }),
     });
-    renderView(store, api, { signIn: { open: vi.fn() } });
+    renderView(store, api, { signIn: { limits: async () => null, startLogin: vi.fn() } });
     const model = stepNamed("Sign in to Claude, or connect a model");
     expect(model.getAttribute("data-state")).toBe("needed");
     within(model).getByText("Needed");
@@ -308,7 +311,12 @@ describe("the first run is a three-step setup guide", () => {
       settings: settingsFixture({ "chat.default_model": "viki-llm/abc/model" }),
       capabilities: capabilitiesFixture({ provider: { login: "unknown" } }),
     });
-    renderView(store, api, { signIn: { open: vi.fn() } }, connectionsApi(["viki-llm/abc/model"]));
+    renderView(
+      store,
+      api,
+      { signIn: { limits: async () => null, startLogin: vi.fn() } },
+      connectionsApi(["viki-llm/abc/model"]),
+    );
     await act(async () => {});
     const model = stepNamed("Sign in to Claude, or connect a model");
     expect(model.getAttribute("data-state")).toBe("done");

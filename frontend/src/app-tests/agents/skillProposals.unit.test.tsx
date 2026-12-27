@@ -204,11 +204,13 @@ async function mount(
       viki={viki}
       rest={rest}
       durable={durable}
-      codexProviderApi={{
-        status: async () => ({ state: "ready", models: [], login_pending: false }),
-        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-        startLogin: vi.fn(),
-        cancelLogin: vi.fn(),
+      accountApis={{
+        codex: {
+          status: async () => ({ state: "ready", models: [], login_pending: false }),
+          limits: async () => null,
+          startLogin: vi.fn(),
+          cancelLogin: vi.fn(),
+        },
       }}
       shell={props.shell ?? vaultShell()}
       decisions={props.decisions ?? fakeDecisions()}

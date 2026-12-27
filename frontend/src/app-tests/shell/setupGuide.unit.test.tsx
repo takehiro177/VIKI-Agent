@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
-import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
+import type { AccountApi } from "../../clients/app/accountApi";
 import { fakeDurable } from "../../testDurable";
 import {
   type CapabilitiesOverrides,
@@ -29,7 +29,7 @@ afterEach(() => {
 function mount(options: {
   capabilities?: CapabilitiesOverrides;
   completed?: boolean;
-  providerLoginApi?: ProviderLoginApi;
+  providerLoginApi?: AccountApi;
 }) {
   const { viki, socket } = fakeViki();
   const shell = fakeShellApi({
@@ -42,7 +42,7 @@ function mount(options: {
       rest={fakeRest()}
       durable={fakeDurable()}
       shell={shell}
-      {...(options.providerLoginApi ? { providerLoginApi: options.providerLoginApi } : {})}
+      {...(options.providerLoginApi ? { accountApis: { claude: options.providerLoginApi } } : {})}
     />,
   );
   return { shell, socket };
@@ -114,7 +114,7 @@ test("Sign in in the guide calls the login client once", async () => {
   mount({
     completed: false,
     capabilities: { provider: { login: "unknown" } },
-    providerLoginApi: { open },
+    providerLoginApi: { startLogin: open, limits: async () => null },
   });
   await settled();
   await act(async () => {

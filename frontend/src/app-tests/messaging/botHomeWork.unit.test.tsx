@@ -5,11 +5,11 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, sessionRow } from "../../accept/m3b/fakes";
+import type { AccountApi, PlanLimitReading } from "../../clients/app/accountApi";
 import type { CardLineApi } from "../../clients/code/cardLineApi";
 import type { CodeApi } from "../../clients/code/codeApi";
 import { type RootsApi, RootsApiError, type WorktreeJson } from "../../clients/code/rootsApi";
 import type { HealthJson, SyncApi } from "../../clients/code/syncApi";
-import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
 import type {
   BotLearningApi,
   LearningOverview,
@@ -297,7 +297,7 @@ function limitsApi() {
       seven_day: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 24 * 3600 },
     },
   };
-  return { get: vi.fn(async () => reading) } satisfies LimitsApi;
+  return { limits: vi.fn(async () => reading), startLogin: vi.fn() } satisfies AccountApi;
 }
 
 function learningApi() {
@@ -486,7 +486,7 @@ function mount(withTask = false, otherRuns: BotCardRun[] = [], review = false) {
     profileLaunchApi: launch,
     vaultApi: vault,
     botUsageApi: usage,
-    limitsApi: limits,
+    accountApis: { claude: limits },
     botLearningApi: learning,
     ...(review ? { cardLineApi: {} as CardLineApi } : {}),
   };

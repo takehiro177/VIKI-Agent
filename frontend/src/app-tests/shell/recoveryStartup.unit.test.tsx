@@ -74,7 +74,7 @@ function mount(withShell = true) {
         throw new RootsApiError("unavailable");
       }),
     },
-    limitsApi: { get: vi.fn(async () => null) },
+    accountApis: { claude: { limits: vi.fn(async () => null), startLogin: vi.fn() } },
   } satisfies Partial<AppProps>;
   const deferred = deferredShellApi();
   const shell = fakeShellApi({ settings: settingsFixture({ "onboarding.completed": true }) });
@@ -94,7 +94,7 @@ function mount(withShell = true) {
     clients.routinesApi.list,
     clients.rootsApi.roots,
     clients.rootsApi.worktrees,
-    clients.limitsApi.get,
+    clients.accountApis.claude.limits,
   ];
   return { ...rendered, ...fake, ...deferred, shell, clients, reads };
 }

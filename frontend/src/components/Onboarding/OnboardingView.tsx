@@ -6,28 +6,28 @@
  * component's concern).
  */
 import { type ReactElement, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import type { CodexProviderApi } from "../../clients/app/codexProviderApi";
+import type { AccountApi, AskedAccountApi } from "../../clients/app/accountApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
-import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import type { CreateVaultResult, PolicyInspection, ShellApi } from "../../clients/app/shellApi";
 import { type CommandState, commandFor, type Navigation } from "../../commands";
 import { t, tf } from "../../i18n/t";
-import { type ChatAgent, defaultChatAgent } from "../../state/chatAgents";
-import { type CodexAccount, useCodexProvider } from "../../state/codexProvider";
+import { type AgentAccount, useAgentAccount } from "../../state/agentAccount";
+import {
+  agentLabel,
+  CHAT_CAPABILITIES,
+  type ChatAgent,
+  defaultChatAgent,
+} from "../../state/chatAgents";
 import type { ShellStore } from "../../state/shell";
 import { useSnapshot } from "../../state/viki";
-import {
-  CODEX_CLI_SETUP_URL,
-  CodexAccountControls,
-  CodexAccountMessage,
-} from "../Cards/CodexSignIn";
+import { AccountControls, AccountMessage } from "../Cards/AccountSignIn";
 import { SignInStrip } from "../Cards/SignInStrip";
 import { AgentChip } from "../Composer/AgentChip";
 import { useConnectionLabels } from "../Profiles/modelLabel";
 import { CreateVaultForm } from "./CreateVaultForm";
 import "./Onboarding.css";
 import { OpenVaultForm } from "./OpenVaultForm";
-import { CLAUDE_SETUP_URL, setupSteps } from "./setupSteps";
+import { setupSteps } from "./setupSteps";
 
 export type OnboardingMode = "choose" | "create" | "open";
 
@@ -48,8 +48,8 @@ export interface OnboardingViewProps {
   /** Opens a link through the app's `open.url` path; absent: the setup-guide link is not shown. */
   onOpenUrl?: (url: string) => void;
   /** Claude Code's sign-in; absent: step 2 shows no Sign in button. */
-  signIn?: ProviderLoginApi;
-  codexProviderApi?: CodexProviderApi;
+  signIn?: AccountApi;
+  codexProviderApi?: AskedAccountApi;
 }
 
 const OPTIONAL_KEYS = [
@@ -81,7 +81,7 @@ export function OnboardingView({
   const [choice, setAgent] = useState<ChatAgent>();
   const agent = choice ?? defaultChatAgent(snapshot.settings?.effective["chat.default_agent"]);
   const choosingCodex = agent === "codex" && codexProviderApi !== undefined;
-  const codex = useCodexProvider(codexProviderApi, mode === "choose" && choosingCodex);
+  const codex = useAgentAccount(codexProviderApi, mode === "choose" && choosingCodex);
 
   // The effect body never reads `mode`; the dependency is deliberate so the h1 refocuses on
   // every entry to this view, including a swap between the cards and a form.
@@ -146,7 +146,7 @@ export function OnboardingView({
                           <button
                             type="button"
                             className="btn alt sm"
-                            onClick={() => onOpenUrl(CLAUDE_SETUP_URL)}
+                            onClick={() => onOpenUrl(CHAT_CAPABILITIES.claude.setupUrl)}
                           >
                             {t("providers.setup.guide")}
                           </button>
@@ -356,7 +356,7 @@ function CodexSetupSteps({
   account,
   onOpenUrl,
 }: {
-  account: CodexAccount;
+  account: AgentAccount;
   onOpenUrl?: (url: string) => void;
 }): ReactElement {
   const signedIn = account.status?.state === "ready" && !account.status.login_pending;
@@ -380,9 +380,9 @@ function CodexSetupSteps({
           <button
             type="button"
             className="btn alt sm"
-            onClick={() => onOpenUrl(CODEX_CLI_SETUP_URL)}
+            onClick={() => onOpenUrl(CHAT_CAPABILITIES.codex.setupUrl)}
           >
-            {t("codex.account.guide")}
+            {tf("chat.agent.account.guide", { agent: agentLabel("codex") })}
           </button>
         )}
       </SetupStep>
@@ -402,9 +402,9 @@ function CodexSetupSteps({
         body={t("onboarding.guide.codex.account.body")}
       >
         <p>
-          <CodexAccountMessage account={account} />
+          <AccountMessage agent="codex" account={account} />
         </p>
-        <CodexAccountControls account={account} />
+        <AccountControls agent="codex" account={account} />
       </SetupStep>
     </>
   );

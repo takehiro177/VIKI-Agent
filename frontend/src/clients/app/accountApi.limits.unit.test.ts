@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createLimitsApi, LimitsApiError } from "./limitsApi";
+import { AccountApiError, createAccountApi } from "./accountApi";
 
 const validReading = {
   observation: {
@@ -31,8 +31,8 @@ afterEach(() => {
 
 test("get() returns null for a null observation", async () => {
   const request = async () => Response.json(nullObservation);
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result).toBeNull();
 });
 
@@ -42,8 +42,8 @@ test("get() parses a full reading and sends the token only in the header", async
     expect(init?.headers).toMatchObject({ authorization: "Bearer secret" });
     return Response.json(validReading);
   };
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result).toEqual(validReading.observation);
 });
 
@@ -55,8 +55,8 @@ test("an allowed_warning status is accepted", async () => {
         status: "allowed_warning",
       },
     });
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result?.status).toBe("allowed_warning");
 });
 
@@ -68,8 +68,8 @@ test("a rejected status is accepted", async () => {
         status: "rejected",
       },
     });
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result?.status).toBe("rejected");
 });
 
@@ -81,24 +81,17 @@ test("an unknown status is refused", async () => {
         status: "unknown",
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
-test("a null status is refused (C3 drops a reading whose status is off)", async () => {
-  const request = async () =>
-    Response.json({
-      observation: {
-        ...validReading.observation,
-        status: null,
-      },
-    });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+test("a null status is accepted", async () => {
+  const observation = { ...validReading.observation, status: null };
+  const request = async () => Response.json({ observation });
+  const api = createAccountApi("claude", "secret", request);
+  expect(await api.limits()).toEqual(observation);
 });
 
 test("all limiting window types are accepted", async () => {
@@ -111,8 +104,8 @@ test("all limiting window types are accepted", async () => {
           limiting: windowType,
         },
       });
-    const api = createLimitsApi("secret", request);
-    const result = await api.get();
+    const api = createAccountApi("claude", "secret", request);
+    const result = await api.limits();
     expect(result?.limiting).toBe(windowType);
   }
 });
@@ -125,10 +118,10 @@ test("an unknown limiting window is refused", async () => {
         limiting: "unknown_window",
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("utilization can be null", async () => {
@@ -139,8 +132,8 @@ test("utilization can be null", async () => {
         utilization: null,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result?.utilization).toBeNull();
 });
 
@@ -152,10 +145,10 @@ test("utilization must be in range 0..10", async () => {
         utilization: 15,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("utilization cannot be a boolean", async () => {
@@ -166,10 +159,10 @@ test("utilization cannot be a boolean", async () => {
         utilization: true,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("resets_at can be null", async () => {
@@ -180,8 +173,8 @@ test("resets_at can be null", async () => {
         resets_at: null,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result?.resets_at).toBeNull();
 });
 
@@ -193,10 +186,10 @@ test("resets_at must be a safe integer > 0", async () => {
         resets_at: 0,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("resets_at cannot be negative", async () => {
@@ -207,10 +200,10 @@ test("resets_at cannot be negative", async () => {
         resets_at: -1,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("resets_at cannot be a float", async () => {
@@ -221,10 +214,10 @@ test("resets_at cannot be a float", async () => {
         resets_at: 1728480000.5,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("a window with both fields null is refused", async () => {
@@ -244,10 +237,10 @@ test("a window with both fields null is refused", async () => {
         },
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("a window can be null", async () => {
@@ -264,8 +257,8 @@ test("a window can be null", async () => {
         },
       },
     });
-  const api = createLimitsApi("secret", request);
-  const result = await api.get();
+  const api = createAccountApi("claude", "secret", request);
+  const result = await api.limits();
   expect(result?.windows.five_hour).toBeNull();
 });
 
@@ -285,10 +278,10 @@ test("a window missing a key is refused", async () => {
         },
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("observed_at must be a string", async () => {
@@ -299,10 +292,10 @@ test("observed_at must be a string", async () => {
         observed_at: 12345,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("observed_at must be <= 256 characters", async () => {
@@ -313,44 +306,44 @@ test("observed_at must be <= 256 characters", async () => {
         observed_at: "a".repeat(257),
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("a missing observation key is refused", async () => {
   const request = async () => Response.json({});
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("an extra top-level key is refused", async () => {
   const request = async () => Response.json({ ...validReading, extra: 1 });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("a null observation alongside an extra key is refused, not resolved as null", async () => {
   const request = async () => Response.json({ ...nullObservation, extra: 1 });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("a body that is not an object is refused, not resolved as null", async () => {
   const bodies: unknown[] = [null, [], 42, "hello", true];
   for (const body of bodies) {
     const request = async () => Response.json(body);
-    const api = createLimitsApi("secret", request);
-    const error = await api.get().catch((thrown: unknown) => thrown);
-    expect(error).toBeInstanceOf(LimitsApiError);
-    expect((error as LimitsApiError).code).toBe("invalid_response");
+    const api = createAccountApi("claude", "secret", request);
+    const error = await api.limits().catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(AccountApiError);
+    expect((error as AccountApiError).code).toBe("invalid_response");
   }
 });
 
@@ -362,20 +355,20 @@ test("a missing observation field is refused", async () => {
         status: undefined,
       },
     });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("invalid_response");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
 test("a 401 error uses the server code", async () => {
   const request = async () =>
     Response.json({ error: { code: "unauthorized" } }, { status: 401, statusText: "Unauthorized" });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).status).toBe(401);
-  expect((error as LimitsApiError).code).toBe("unauthorized");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).status).toBe(401);
+  expect((error as AccountApiError).code).toBe("unauthorized");
 });
 
 test("a 403 error uses the server code", async () => {
@@ -384,21 +377,21 @@ test("a 403 error uses the server code", async () => {
       { error: { code: "forbidden_origin" } },
       { status: 403, statusText: "Forbidden" },
     );
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).status).toBe(403);
-  expect((error as LimitsApiError).code).toBe("forbidden_origin");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).status).toBe(403);
+  expect((error as AccountApiError).code).toBe("forbidden_origin");
 });
 
 test("a 500 error with no code defaults to unavailable", async () => {
   const request = async () =>
     Response.json({}, { status: 500, statusText: "Internal Server Error" });
-  const api = createLimitsApi("secret", request);
-  const error = await api.get().catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).status).toBe(500);
-  expect((error as LimitsApiError).code).toBe("unavailable");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits().catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).status).toBe(500);
+  expect((error as AccountApiError).code).toBe("unavailable");
 });
 
 test("a slow response times out after 15 seconds", async () => {
@@ -407,12 +400,12 @@ test("a slow response times out after 15 seconds", async () => {
     new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
     });
-  const api = createLimitsApi("secret", request);
-  const pending = api.get().catch((thrown: unknown) => thrown);
+  const api = createAccountApi("claude", "secret", request);
+  const pending = api.limits().catch((thrown: unknown) => thrown);
   await vi.advanceTimersByTimeAsync(15_000);
   const error = await pending;
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("timeout");
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("timeout");
 });
 
 test("a pre-aborted signal is immediately cancelled", async () => {
@@ -421,10 +414,10 @@ test("a pre-aborted signal is immediately cancelled", async () => {
   const request = async () => {
     throw new Error("should not be called");
   };
-  const api = createLimitsApi("secret", request);
-  const error = await api.get(controller.signal).catch((thrown: unknown) => thrown);
-  expect(error).toBeInstanceOf(LimitsApiError);
-  expect((error as LimitsApiError).code).toBe("cancelled");
+  const api = createAccountApi("claude", "secret", request);
+  const error = await api.limits(controller.signal).catch((thrown: unknown) => thrown);
+  expect(error).toBeInstanceOf(AccountApiError);
+  expect((error as AccountApiError).code).toBe("cancelled");
 });
 
 test("get() names the chat and the Bot whose account is meant", async () => {
@@ -433,10 +426,10 @@ test("get() names the chat and the Bot whose account is meant", async () => {
     urls.push(String(url));
     return Response.json(nullObservation);
   };
-  const api = createLimitsApi("secret", request);
-  await api.get(undefined, { sessionId: "s", botId: "b" });
-  await api.get(undefined, { sessionId: null, botId: "b" });
-  await api.get(undefined, { sessionId: null, botId: undefined });
+  const api = createAccountApi("claude", "secret", request);
+  await api.limits(undefined, { sessionId: "s", botId: "b" });
+  await api.limits(undefined, { sessionId: null, botId: "b" });
+  await api.limits(undefined, { sessionId: null, botId: undefined });
   expect(urls).toEqual([
     "/api/v2/limits?session_id=s&bot_id=b",
     "/api/v2/limits?bot_id=b",

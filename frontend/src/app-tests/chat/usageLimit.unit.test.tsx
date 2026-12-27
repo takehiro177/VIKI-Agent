@@ -4,8 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
-import type { CodexProviderApi, CodexStatus } from "../../clients/app/codexProviderApi";
-import type { LimitsApi } from "../../clients/conversations/limitsApi";
+import type { AccountApi, AccountStatus, AskedAccountApi } from "../../clients/app/accountApi";
 import type { BotsApi } from "../../clients/messaging/botsApi";
 import {
   type PreparedProfilePreview,
@@ -70,7 +69,7 @@ afterEach(() => {
 });
 
 interface Setup {
-  codex?: CodexStatus["state"];
+  codex?: AccountStatus["state"];
   codexSpent?: boolean;
   claudeReady?: boolean;
   claudeSpent?: boolean;
@@ -117,22 +116,29 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
         },
       ],
     });
-  const status = vi.fn<CodexProviderApi["status"]>(async () => ({
+  const status = vi.fn<AskedAccountApi["status"]>(async () => ({
     state: setup.codex ?? "ready",
     models: MODELS,
     login_pending: false,
   }));
   const limits = vi.fn(async () => ({
-    five_hour_limit: setup.codexSpent ? { used_percent: 100, resets_at: null } : null,
-    weekly_limit: null,
+    observed_at: null,
+    status: null,
+    limiting: null,
+    utilization: null,
+    resets_at: null,
+    windows: {
+      five_hour: setup.codexSpent ? { utilization: 100 / 100, resets_at: null } : null,
+      seven_day: null,
+    },
   }));
-  const codexProviderApi: CodexProviderApi = {
+  const codexProviderApi: AskedAccountApi = {
     status,
     limits,
     startLogin: vi.fn(),
     cancelLogin: vi.fn(),
   };
-  const get = vi.fn<LimitsApi["get"]>(async () =>
+  const get = vi.fn<AccountApi["limits"]>(async () =>
     setup.claudeSpent
       ? {
           observed_at: null,
@@ -204,8 +210,7 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
       })}
       durable={durable}
       organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
-      codexProviderApi={codexProviderApi}
-      limitsApi={{ get }}
+      accountApis={{ codex: codexProviderApi, claude: { limits: get, startLogin: vi.fn() } }}
       vaultApi={{} as VaultApi}
       excerpts={{
         excerpt: async () => ({

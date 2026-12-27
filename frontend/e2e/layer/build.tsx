@@ -203,7 +203,7 @@ const statusbarMid: Builder = (meta) => {
       durable: fakeDurable(),
       shell: settingsFor(meta),
       contextApi: contextApi(42),
-      limitsApi: limitsApi(),
+      accountApis: { claude: limitsApi() },
     },
     after() {
       socket.open();

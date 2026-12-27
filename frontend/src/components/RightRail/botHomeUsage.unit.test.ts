@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PlanLimitReading } from "../../clients/conversations/limitsApi";
+import type { PlanLimitReading } from "../../clients/app/accountApi";
 import { tf } from "../../i18n/t";
 import { whenLabel } from "../../state/routines";
 import { formatT } from "../StatusBar/PlanLimitMeter";

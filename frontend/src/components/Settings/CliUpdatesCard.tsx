@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CliAgent, CliStatus, CliUpdatesApi } from "../../clients/app/cliUpdatesApi";
 import type { ProviderReadiness } from "../../clients/app/shellApi";
 import { t, tf } from "../../i18n/t";
-import type { CodexAccount } from "../../state/codexProvider";
+import type { AgentAccount } from "../../state/agentAccount";
 import type { ShellStore } from "../../state/shell";
 import { CopyButton } from "../Conversation/Copy";
 
@@ -12,7 +12,7 @@ export interface CliUpdatesCardProps {
   api: CliUpdatesApi;
   store: ShellStore;
   provider: ProviderReadiness | null;
-  codexAccount?: CodexAccount | undefined;
+  codexAccount?: AgentAccount | undefined;
 }
 
 function agentName(id: CliAgent["id"]): string {
