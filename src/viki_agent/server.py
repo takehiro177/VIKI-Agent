@@ -47,7 +47,7 @@ import time
 import unicodedata
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Never
@@ -212,9 +212,11 @@ from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
-from viki_agent.drivers.base import StartError, StartFacts
+from viki_agent.drivers.base import ChatProvider, StartError, StartFacts
+from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES, Launch
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
+from viki_agent.drivers.codex.chats import CodexChats
 from viki_agent.drivers.codex.transport import valid_reasoning_effort
 from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.events import (
@@ -385,7 +387,6 @@ MAX_APP_SOCKET_COMMANDS = 64
 MAX_SOCKET_RECEIPTS = 1024
 MAX_OUTBOUND_BYTES = 4 << 20
 MAX_HISTORY_BYTES = HISTORY_PAGE_BYTES
-MAX_CODEX_BINDINGS = 4096
 RAILS_WAIT_S = 20.0
 PLAN_READING_S = 3.0  # what a handover may wait for a launch's first plan reading
 SOCKET_WRITE_TIMEOUT_S = 5.0
@@ -678,6 +679,21 @@ def _history_data(page: HistoryPage, *, expects_transcript: bool) -> dict[str, A
     if len(_dumps(data).encode("utf-8")) > MAX_HISTORY_BYTES:
         return {"events": [], "next_before_uuid": None, "error": "too_large"}
     return data
+
+
+def _joined(listing: events.SessionsResult, more: events.SessionsResult) -> events.SessionsResult:
+    """Two providers' listings as one, newest first. `more` keeps an id both have, and the first
+    one that could not read everything says so."""
+    if more.sessions:
+        ids = {row.session_id for row in more.sessions}
+        kept = [row for row in listing.sessions if row.session_id not in ids]
+        rows = sorted(kept + more.sessions, key=lambda row: row.modified, reverse=True)
+        listing = dataclasses.replace(listing, sessions=rows)
+    if listing.state == "ready" and more.state != "ready":
+        listing = dataclasses.replace(
+            listing, state=more.state, reason=more.reason, omitted=more.omitted
+        )
+    return listing
 
 
 def _log_history_error(code: str) -> None:
@@ -1117,6 +1133,27 @@ def create_app(
     catalog.bind_history_media(assets.find_by_digest)
     catalog.bind_artifacts()
 
+    claude_chats = ClaudeChats(catalog)
+    codex_chats = (
+        CodexChats(manager.app_state.store, codex_history, scope) if codex_enabled else None
+    )
+
+    def chats_of(agent: events.AgentProvider) -> ChatProvider:
+        match agent:
+            case "claude":
+                return claude_chats
+            case "codex":
+                if codex_chats is None:
+                    raise SessionTargetUnavailable
+                return codex_chats
+            case _:
+                _refuse_unbranched(agent)
+
+    def available_chats() -> Iterator[ChatProvider]:
+        for agent in CHAT_AGENTS:
+            with contextlib.suppress(SessionTargetUnavailable):
+                yield chats_of(agent)
+
     def conversation_source(session_id: str) -> tuple[str, str | None]:
         actor = manager.get(session_id)
         return (actor.history_source, actor.since) if actor is not None else (session_id, None)
@@ -1145,7 +1182,7 @@ def create_app(
     commands = CommandRunner(
         CommandService(manager.app_state, vault, owner=ledger_owner),
         manager,
-        ChatReader(catalog, codex_history),
+        ChatReader(chats_of),
         chat_parts,
     )
     assets.bind_history_metadata(commands.service.attachment_metadata)
@@ -1958,32 +1995,7 @@ def create_app(
         Every JSON body goes through _dumps."""
         if not _bearer_ok(request, token):
             return _unauthorized()
-        listing = await asyncio.to_thread(catalog.list_sessions)
-        if codex_enabled:
-            try:
-                bindings = await run_sync(
-                    manager.app_state.store.codex_sessions, scope, MAX_CODEX_BINDINGS + 1
-                )
-            except StateError:
-                if listing.state == "ready":
-                    listing = dataclasses.replace(listing, state="error", reason="read_failed")
-            else:
-                codex_rows = await codex_history.listing(bindings[:MAX_CODEX_BINDINGS])
-                if codex_rows:
-                    ids = {row.session_id for row in codex_rows}
-                    listing = dataclasses.replace(
-                        listing,
-                        sessions=sorted(
-                            [row for row in listing.sessions if row.session_id not in ids]
-                            + codex_rows,
-                            key=lambda row: row.modified,
-                            reverse=True,
-                        ),
-                    )
-                if len(bindings) > MAX_CODEX_BINDINGS and listing.state == "ready":
-                    listing = dataclasses.replace(
-                        listing, state="partial", reason="scan_budget", omitted=1
-                    )
+        listing = functools.reduce(_joined, [await chats.rows() for chats in available_chats()])
         try:
             chats = await run_sync(chat_parts.rows, listing.sessions)
         except StateError:
@@ -2758,20 +2770,7 @@ def create_app(
                 return
             data: dict[str, Any]
             try:
-                if actor.provider == "codex":
-                    page = await codex_history.page(
-                        actor.codex_history_thread,
-                        actor.generation,
-                        before_uuid=msg.get("before_uuid"),
-                        until=actor.since or now_iso(),
-                    )
-                else:
-                    page = await asyncio.to_thread(
-                        catalog.history,
-                        actor.history_source,
-                        before_uuid=msg.get("before_uuid"),
-                        until=actor.since,
-                    )
+                page = await chats_of(actor.provider).page(actor, msg.get("before_uuid"))
                 data = _history_data(page, expects_transcript=actor.transcript_expected)
                 error = data.get("error")
                 # `busy` is a wait, not a failure; a reader that names its failure logged it.
@@ -3778,14 +3777,11 @@ def create_app(
 
     async def worker_history(session_id: str) -> HistoryPage:
         # The agent route verifies parent ownership before asking for a transcript.
-        binding = await run_sync(manager.app_state.store.codex_session, session_id)
-        if binding is None:
-            return await run_sync(catalog.history, session_id)
-        if not codex_enabled or binding["scope"] != scope:
+        agent = await run_sync(manager.app_state.store.provider_of, session_id) or "claude"
+        try:
+            return await chats_of(agent).last_page(session_id)
+        except SessionTargetUnavailable:  # its agent is off in this launch
             return HistoryPage([], None, "unreadable")
-        return await codex_history.page(
-            binding["thread_id"], session_id, before_uuid=None, until=None
-        )
 
     async def last_message(session_id: str) -> str:
         page = await worker_history(session_id)

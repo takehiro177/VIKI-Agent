@@ -1066,9 +1066,9 @@ def quoted(driver):
 
 def continuation_pair(manager, drafts, text="What should we change?"):
     source = manager.open(ASSET)
-    source.provider = "codex"
     add_turn(source, "Review the summary.", "Three tasks remain.")
     target = manager.create(SID)
+    target.provider = "codex"
     draft = drafts.save(SID, 0, text)
     return (
         source,
@@ -1122,7 +1122,7 @@ async def test_continuation_refuses_before_consuming_draft(rig, case) -> None:
     elif case == "closed":
         await manager.close(ASSET)
     elif case == "same":
-        source.provider = "claude"
+        target.provider = "claude"
     elif case == "profile":
         source._profile = True
     elif case == "resume":
@@ -1165,7 +1165,7 @@ async def test_the_stored_history_is_quoted_whole_and_not_only_this_launch(rig, 
     await settle(app.state.commands)
     assert quoted(drivers[0]) == (
         "What should we change?",
-        [{"agent": "codex", "user": asked, "assistant": reply} for asked, reply in turns],
+        [{"agent": "claude", "user": asked, "assistant": reply} for asked, reply in turns],
     )
 
 
@@ -1197,7 +1197,7 @@ async def test_what_this_launch_holds_is_quoted_when_the_history_cannot_be_read(
     # The chat is older than this launch, so more is missing than anyone can count.
     assert quoted(drivers[0])[1] == [
         {"left_out": 1},
-        {"agent": "codex", "user": "Review the summary.", "assistant": "Three tasks remain."},
+        {"agent": "claude", "user": "Review the summary.", "assistant": "Three tasks remain."},
     ]
 
 

@@ -90,7 +90,7 @@ HELD = {
     "src/viki_agent/profiles/native_assets_api.py": 1,
     "src/viki_agent/profiles/profile_document.py": 2,
     "src/viki_agent/profiles/profile_launch.py": 14,
-    "src/viki_agent/server.py": 15,
+    "src/viki_agent/server.py": 16,
     "src/viki_agent/session.py": 12,
     "src/viki_agent/storage.py": 1,
 }

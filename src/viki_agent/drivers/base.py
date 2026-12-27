@@ -7,11 +7,16 @@ providers; the session layer imports their drivers.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from viki_agent.events import ErrorCode, SessionStarted
+from viki_agent.events import ErrorCode, Event, SessionsResult, SessionStarted
 from viki_agent.turn_input import TurnInput
+
+if TYPE_CHECKING:
+    from viki_agent.catalog import HistoryPage
+    from viki_agent.session import SessionActor
 
 
 @dataclass(frozen=True)
@@ -207,3 +212,14 @@ class McpControlDriver(Protocol):
 
     async def set_mcp_server(self, name: str, enabled: bool) -> None: ...
     async def reconnect_mcp_server(self, name: str) -> None: ...
+
+
+class ChatProvider(Protocol):
+    """One provider's chats, as the server asks for them; `drivers/<id>/chats.py` answers."""
+
+    async def rows(self) -> SessionsResult: ...
+    async def page(self, chat: SessionActor, before_uuid: str | None) -> HistoryPage: ...
+    async def last_page(self, session_id: str) -> HistoryPage: ...
+    async def whole(
+        self, chat: SessionActor, enough: Callable[[list[Event]], bool], seconds: float
+    ) -> HistoryPage: ...

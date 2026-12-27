@@ -31,6 +31,7 @@ from typing import Any, BinaryIO, Literal, TypedDict, cast
 
 from viki_agent import osfs, protection
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.persistence.bot_schemas import (
     BOT_CARD_RUN_SCHEMA_STEP,
@@ -2839,6 +2840,10 @@ class SessionStore:
                 (session_id,),
             ).fetchone()
             return self._codex_row(row) if row else None
+
+    def provider_of(self, session_id: str) -> AgentProvider | None:
+        """Whose chat this is, when the app holds a binding for it. Claude Code chats have none."""
+        return None if self.codex_session(session_id) is None else "codex"
 
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
