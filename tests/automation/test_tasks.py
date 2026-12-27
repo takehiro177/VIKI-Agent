@@ -3239,18 +3239,21 @@ async def test_unattended_question_card_is_denied_once_at_deadline_without_retry
 # --- a run whose turn started a background agent ---
 
 
+@pytest.fixture
+def patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests read the store while the run writes it from its own threads. A loaded machine
+    can hold the write lock past the store's busy wait, which they are not about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
+
+
 async def _waiting_run(stack: Stack) -> tuple[TaskRunner, str, Attempt]:
     """A manual run whose turn is done while an agent it started still works."""
     stack.script = (TurnStarted(turn_id=_ident()), BackgroundChanged(agents=1), DONE)
     runner, routine_id = _made(stack)
     attempt, _ = await runner.run_now(routine_id, _ident(), 1)
     async with asyncio.timeout(HANG_GUARD_S):
-        # Off the loop, where a read waits for the write of the run it watches.
-        while (await asyncio.to_thread(_attempt, runner.store, attempt.attempt_id))["state"] in (
-            "claimed",
-            "dispatching",
-        ):
-            pass
+        while _attempt(runner.store, attempt.attempt_id)["state"] in ("claimed", "dispatching"):
+            await asyncio.sleep(0)
     [seen] = runner._runs.values()
     assert seen.waiting
     assert stack.manager.get(attempt.session_id) is not None
@@ -3258,6 +3261,7 @@ async def _waiting_run(stack: Stack) -> tuple[TaskRunner, str, Attempt]:
     return runner, routine_id, attempt
 
 
+@pytest.mark.usefixtures("patient_store")
 async def test_a_run_waits_for_its_agent_and_ends_with_the_turn_it_wakes(stack: Stack) -> None:
     runner, routine_id, attempt = await _waiting_run(stack)
     driver = stack.rig.drivers[0]
@@ -3270,6 +3274,7 @@ async def test_a_run_waits_for_its_agent_and_ends_with_the_turn_it_wakes(stack: 
     assert runner.routines.get(routine_id)["tested_revision"] == 1
 
 
+@pytest.mark.usefixtures("patient_store")
 async def test_a_crash_while_a_run_waits_for_its_agent_is_a_failure(stack: Stack) -> None:
     runner, routine_id, attempt = await _waiting_run(stack)
     driver = stack.rig.drivers[0]
@@ -3280,6 +3285,7 @@ async def test_a_crash_while_a_run_waits_for_its_agent_is_a_failure(stack: Stack
     assert runner.routines.get(routine_id)["tested_revision"] is None
 
 
+@pytest.mark.usefixtures("patient_store")
 async def test_closing_the_chat_of_a_waiting_run_cancels_it(stack: Stack) -> None:
     runner, routine_id, attempt = await _waiting_run(stack)
     await stack.manager.close(attempt.session_id)
@@ -3288,6 +3294,7 @@ async def test_closing_the_chat_of_a_waiting_run_cancels_it(stack: Stack) -> Non
     assert runner.routines.get(routine_id)["tested_revision"] is None
 
 
+@pytest.mark.usefixtures("patient_store")
 async def test_stop_ends_a_run_that_only_waits_for_its_agent(stack: Stack) -> None:
     runner, _routine_id, attempt = await _waiting_run(stack)
     assert not runner.stop_waiting(_ident())
@@ -3298,6 +3305,7 @@ async def test_stop_ends_a_run_that_only_waits_for_its_agent(stack: Stack) -> No
     assert stack.manager.get(attempt.session_id) is None
 
 
+@pytest.mark.usefixtures("patient_store")
 async def test_the_deadline_covers_the_wait_for_an_agent(stack: Stack) -> None:
     runner, _routine_id, attempt = await _waiting_run(stack)
     stack.pass_deadline()
