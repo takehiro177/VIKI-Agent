@@ -62,7 +62,7 @@ export function AgentsView({
         </h1>
         <div className="page-actions">
           {onBots ? (
-            <button type="button" className="btn alt" onClick={onBots}>
+            <button type="button" className="btn alt sm" onClick={onBots}>
               {t("bots.chat.all")}
             </button>
           ) : null}

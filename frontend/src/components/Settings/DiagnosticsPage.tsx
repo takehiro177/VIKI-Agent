@@ -119,7 +119,6 @@ export function DiagnosticsPage({
       <h2 className="settings-page-title" id="diagnostics-page-title">
         {t("settings.tab.diagnostics")}
       </h2>
-      <p className="settings-page-intro">{t("settings.page.diagnostics.desc")}</p>
 
       <section aria-labelledby="about-title" className="settings-card">
         <div className="settings-card-head">

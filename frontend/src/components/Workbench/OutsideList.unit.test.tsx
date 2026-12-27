@@ -220,6 +220,26 @@ test("the Claude Code line counts the trees it made and has no actions", async (
   expect(line.querySelector("button, input")).toBeNull();
 });
 
+test("one of anything reads in the singular", async () => {
+  const dirty = row({ verdict: "has_changes", count: 1 });
+  const ahead = row({ verdict: "only_here", count: 1 });
+  const holds = holding(1, []);
+  const names = holding(1, [".env"]);
+  await setup(stub([dirty, ahead, holds, names], {}, 1));
+  expect(rowOf(dirty.path).getByText("1 uncommitted change")).toBeTruthy();
+  expect(rowOf(ahead.path).getByText("1 commit on no other branch or remote")).toBeTruthy();
+  expect(
+    rowOf(holds.path).getByText("Also holds 1 ignored file or folder that is not archived."),
+  ).toBeTruthy();
+  expect(
+    rowOf(names.path).getByText("Also holds 1 ignored file or folder that is not archived: .env"),
+  ).toBeTruthy();
+  expect(screen.getByText("1 worktree made by Claude Code is not listed.")).toBeTruthy();
+  fireEvent.click(box(ahead.path));
+  await click("Remove 1");
+  expect(dialog().getAttribute("aria-label")).toBe("Remove 1 worktree?");
+});
+
 test("a row with no action has a disabled checkbox", async () => {
   const guarded = row({ verdict: "protected", remove: false, adopt: false });
   await setup(stub([guarded]));

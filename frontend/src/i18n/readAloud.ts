@@ -8,8 +8,8 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "readaloud.notice":
-      "Read aloud uses only the voices this computer's speech engine reports as installed, and " +
-      "costs nothing. The browser's online voices are not used: the text goes only to that engine.",
+      "Read aloud uses only the voices this computer's speech engine reports as installed. " +
+      "The browser's online voices are not used: the text goes only to that engine.",
     "readaloud.unsupported": "This browser cannot read aloud.",
     "readaloud.no_voices": "No voice for reading aloud is installed on this computer.",
     "readaloud.how.windows":

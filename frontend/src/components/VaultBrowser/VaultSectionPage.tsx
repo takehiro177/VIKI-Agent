@@ -1,5 +1,5 @@
 import { type ReactNode, useId, useState } from "react";
-import { t, tf } from "../../i18n/t";
+import { counted, formatCount, t, tf } from "../../i18n/t";
 import type { OverviewNote, VaultOverview } from "../../state/vaultApi";
 import {
   FOLDER_SECTIONS,
@@ -83,7 +83,7 @@ function countLabel(count: number, partial: boolean): string {
       : partial
         ? "vault.count.at_least"
         : "vault.count.notes",
-    { count },
+    { count: formatCount(count) },
   );
 }
 
@@ -145,7 +145,7 @@ function StateBar({ parts, label }: { parts: readonly Part[]; label: string }) {
         <ul className="vsp-legend">
           {shown.map((part) => (
             <li key={part.key} data-tone={part.tone}>
-              <strong>{part.count}</strong> {part.label}
+              <strong>{formatCount(part.count)}</strong> {part.label}
             </li>
           ))}
         </ul>
@@ -182,10 +182,10 @@ export function VaultSectionInsight({
     : t("vault.card.unread");
   const total =
     section === "knowledge"
-      ? `${growth.knowledge.total} knowledge ${growth.knowledge.total === 1 ? "note" : "notes"}`
+      ? counted(growth.knowledge.total, "knowledge note")
       : section === "sources"
-        ? `${growth.sources.total} ${growth.sources.total === 1 ? "source" : "sources"}`
-        : `${growth.maps.total} ${growth.maps.total === 1 ? "map" : "maps"}`;
+        ? counted(growth.sources.total, "source")
+        : counted(growth.maps.total, "map");
   const maps = notes
     .filter((note) => (note.links ?? 0) > 0)
     .sort((a, b) => (b.links ?? 0) - (a.links ?? 0) || compareText(a.ref, b.ref))
@@ -266,7 +266,7 @@ export function VaultSectionInsight({
             {tags.map((tag) => (
               <li key={tag.tag}>
                 <button type="button" className="vsp-tag" onClick={() => onTag(tag.tag)}>
-                  #{tag.tag} ({tag.count})
+                  #{tag.tag} ({formatCount(tag.count)})
                 </button>
               </li>
             ))}

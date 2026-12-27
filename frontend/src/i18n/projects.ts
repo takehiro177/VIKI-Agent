@@ -11,6 +11,7 @@ export const catalog = defineCatalog({
     "projects.add.heading": "Repository",
     "projects.add.close": "Close",
     "projects.new_worktree": "New worktree",
+    "projects.new_worktree.off": "Add a project first, or trust one in the list.",
     "projects.refresh": "Refresh",
     "projects.dismiss": "Dismiss",
     "projects.back": "← Projects",
@@ -23,7 +24,7 @@ export const catalog = defineCatalog({
     "projects.summary.ready_to_merge": "{count} ready to merge",
     "projects.summary.merged": "{count} merged",
     "projects.summary.working": "{count} working",
-    "projects.summary.next": "Next: {action} — {name}",
+    "projects.summary.next": "Next: {action}, {name}",
 
     "projects.state.empty": "No projects yet. Add a code repository to give chats a place to work.",
     "projects.state.loading": "Loading projects…",
@@ -90,7 +91,6 @@ export const catalog = defineCatalog({
     "projects.why.pull_failed": "Checks failed on the pull request.",
     "projects.why.pull_changes": "Changes were requested on the pull request.",
     "projects.why.working": "A reply is running in a chat here.",
-    "projects.why.idle": "Nothing is running here.",
     "projects.why.ready_to_merge": "Checks passed and the pull request is ready to merge.",
     "projects.why.ready_no_checks": "The pull request is ready to merge.",
     "projects.why.in_review": "The pull request is open and waiting on checks or review.",
@@ -126,6 +126,7 @@ export const catalog = defineCatalog({
     "projects.chats.working": "working",
     "projects.git_unknown": "Git status unknown.",
     "projects.git_waits": "A chat is working here. Wait until its turn ends.",
+    "projects.off.busy": "Wait until the current step ends.",
 
     "projects.page.trusted": "Trusted",
     "projects.page.shared": "Shared with vault chats",
@@ -451,7 +452,7 @@ export const catalog = defineCatalog({
     "projects.refusal.adopt_changed":
       "The worktree changed since you chose it. Look at it again, then adopt it.",
     // A draft chat's project changed after the pick (the picker's own option reads the same).
-    "projects.draft.changed": "Project changed — choose again",
+    "projects.draft.changed": "Project changed. Choose again.",
     "projects.refusal.branch_changed":
       "This worktree is on another branch now. Review it again before you publish.",
     "projects.refusal.unknown_worktree": "That worktree is no longer in the list.",

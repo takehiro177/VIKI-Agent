@@ -41,6 +41,8 @@
 }
 .selection-bar .selection-bar-close {
   flex: none;
+  background: none;
+  color: var(--t0);
   font-size: 14px;
   line-height: 1;
 }

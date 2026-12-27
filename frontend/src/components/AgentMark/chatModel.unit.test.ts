@@ -25,15 +25,13 @@ describe("connectionName", () => {
 });
 
 describe("runsOn", () => {
-  test("names Claude as Powered by Claude, with the model menu's label and the effort", () => {
-    expect(runsOn("sonnet", "low", MODELS, [])).toBe("Powered by Claude · Sonnet · low");
+  test("names the model alone, with the model menu's label and the effort", () => {
+    expect(runsOn("sonnet", "low", MODELS, [])).toBe("Sonnet · low");
   });
 
   test("falls back to the model id when the menu has no label, and leaves out an empty effort", () => {
-    expect(runsOn("claude-opus-5[1m]", "", MODELS, [])).toBe(
-      "Powered by Claude · claude-opus-5[1m]",
-    );
-    expect(runsOn("sonnet", "high", undefined, [])).toBe("Powered by Claude · sonnet · high");
+    expect(runsOn("claude-opus-5[1m]", "", MODELS, [])).toBe("claude-opus-5[1m]");
+    expect(runsOn("sonnet", "high", undefined, [])).toBe("sonnet · high");
   });
 
   test("a saved connection reads as its name and model, never as Claude", () => {

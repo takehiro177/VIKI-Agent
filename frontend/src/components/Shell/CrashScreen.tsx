@@ -22,7 +22,9 @@ export class AppErrorBoundary extends Component<
     return (
       <main className="app-view" style={{ display: "flex", height: "100%" }}>
         <div className="recovery-view" role="alert" style={{ margin: "auto", textAlign: "center" }}>
-          <h1 className="page-title">Something went wrong</h1>
+          <h1 className="page-title" style={{ margin: 0 }}>
+            Something went wrong
+          </h1>
           <p>
             VIKI Agent hit an unexpected problem and had to stop drawing the window. Your chats and
             saved drafts are kept. Select Try again first: it also keeps code edits you haven't

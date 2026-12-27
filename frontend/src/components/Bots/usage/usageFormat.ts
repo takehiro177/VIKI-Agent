@@ -4,9 +4,8 @@
  * `i18n/botUsage.ts` through `t`, the same pattern `DataParts.tsx` uses for Decision data.
  */
 import type { UsageKind } from "../../../clients/messaging/botUsageApi";
-import { t } from "../../../i18n/t";
+import { formatCount, t } from "../../../i18n/t";
 
-const countFormatter = new Intl.NumberFormat("en-US");
 const compactFormatter = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 1,
@@ -29,10 +28,8 @@ const timeFormatter = new Intl.DateTimeFormat("en-US", {
   hour12: false,
 });
 
-/** "12,345": the grouped, full-precision count for a tooltip or table cell. */
-export function formatCount(value: number): string {
-  return countFormatter.format(value);
-}
+/** The grouped, full-precision count for a tooltip or table cell. */
+export { formatCount };
 
 /** "1.2M": a compact count for an axis tick or a tile, at most one fraction digit. */
 export function compactCount(value: number): string {

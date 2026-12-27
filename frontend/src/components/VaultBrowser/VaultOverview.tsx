@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Capture, CapturesApi } from "../../clients/vaults/capturesApi";
-import { t } from "../../i18n/t";
+import { counted, formatCount, t } from "../../i18n/t";
 import type {
   OverviewNote,
   VaultBookmark,
@@ -217,11 +217,7 @@ function InboxSection({
           )}
           {phase === "ready" && items.length > 0 && (
             <>
-              <p>
-                {items.length + omitted === 1
-                  ? "1 capture waiting"
-                  : `${items.length + omitted} captures waiting`}
-              </p>
+              <p>{counted(items.length + omitted, "capture")} waiting</p>
               <ul className="vo-captures">
                 {newest.map((capture, captureIndex) => {
                   const age = ageText(capture.captured, capture.modified, today);
@@ -253,9 +249,7 @@ function InboxSection({
         <p className="vo-quiet">
           {inboxCount === 0
             ? "No notes wait in the inbox."
-            : inboxCount === 1
-              ? "1 note in the inbox"
-              : `${inboxCount} notes in the inbox`}
+            : `${counted(inboxCount, "note")} in the inbox`}
         </p>
       )}
       {showAction && (
@@ -337,9 +331,7 @@ function GrowthSection({ growth, partial }: { growth: Growth; partial: boolean }
       <h2 className="lbl vo-h2">{t("vault.block.week")}</h2>
       <ul className="vo-cards">
         <li className="vo-card">
-          <p>
-            {growth.knowledge.total} knowledge {growth.knowledge.total === 1 ? "note" : "notes"}
-          </p>
+          <p>{counted(growth.knowledge.total, "knowledge note")}</p>
           <div className="vo-meter" aria-hidden="true">
             {nonZeroStatus.map((entry) => (
               <span
@@ -362,9 +354,7 @@ function GrowthSection({ growth, partial }: { growth: Growth; partial: boolean }
           </p>
         </li>
         <li className="vo-card">
-          <p>
-            {growth.sources.total} {growth.sources.total === 1 ? "source" : "sources"}
-          </p>
+          <p>{counted(growth.sources.total, "source")}</p>
           <div className="vo-meter" aria-hidden="true">
             {nonZeroSources.map((entry) => (
               <span
@@ -584,7 +574,7 @@ function TopicsSection({
     <div className="vo-topics">
       <h2 className="lbl vo-h2">{t("vault.block.topics")}</h2>
       {coverageLine(partial)}
-      <h3 className="lbl vo-h3">Maps · {maps.length}</h3>
+      <h3 className="lbl vo-h3">Maps · {formatCount(maps.length)}</h3>
       {maps.length === 0 ? (
         <p className="vo-quiet">No maps yet.</p>
       ) : (
@@ -613,13 +603,13 @@ function TopicsSection({
           onTag ? (
             <li key={entry.tag}>
               <button type="button" className="chip vo-tag" onClick={() => onTag(entry.tag)}>
-                #{entry.tag} ({entry.count})
+                #{entry.tag} ({formatCount(entry.count)})
               </button>
             </li>
           ) : (
             <li key={entry.tag}>
               <span className="chip">
-                #{entry.tag} ({entry.count})
+                #{entry.tag} ({formatCount(entry.count)})
               </span>
             </li>
           ),
@@ -699,9 +689,8 @@ export function VaultOverview({
       {shownOverview.partial && (
         <div className="vo-quiet">
           <p>
-            Read {shownOverview.notes.length} {shownOverview.notes.length === 1 ? "note" : "notes"};{" "}
-            {shownOverview.omitted} more {shownOverview.omitted === 1 ? "was" : "were"} not read, so
-            counts are partial.
+            Read {counted(shownOverview.notes.length, "note")}; {formatCount(shownOverview.omitted)}{" "}
+            more {shownOverview.omitted === 1 ? "was" : "were"} not read, so counts are partial.
           </p>
           <button type="button" className="btn txt sm" onClick={onReload}>
             {t("vault.action.reload")}

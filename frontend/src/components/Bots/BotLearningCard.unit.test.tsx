@@ -176,6 +176,19 @@ it("identifies a session from a removed Bot and still lets the owner clear it", 
   expect(api.untaint).toHaveBeenCalledWith("removed-session");
 });
 
+it("one use and one waiting turn read in the singular", async () => {
+  const value = overview();
+  const api = learningApi({
+    ...value,
+    episodes: { ...value.episodes, unreflected: 1 },
+    records: value.records.map((record) => ({ ...record, uses: 1, helpful: 1, harmful: 0 })),
+  });
+  render(<BotLearningCard api={api} bot={bot} disabled={false} />);
+  await act(async () => {});
+  expect(screen.getByText("Used 1 time · helpful 1 · harmful 0")).toBeTruthy();
+  expect(screen.getByText("1 finished turn waits for a reflect run.")).toBeTruthy();
+});
+
 it("lists proposals, records, runs and tainted sessions and sends each decision", async () => {
   const api = learningApi();
   render(<BotLearningCard api={api} bot={bot} disabled={false} />);
@@ -520,4 +533,19 @@ it("keeps the focus in the card when the answer takes the pressed button away", 
   });
   expect(apply.isConnected).toBe(false);
   expect(document.activeElement).toBe(screen.getByRole("region", { name: t("bots.learning") }));
+});
+
+it.each([
+  [1, "Import earlier memory (1 file)"],
+  [2, "Import earlier memory (2 files)"],
+])("names %i earlier memory files in words that agree", async (files, name) => {
+  render(
+    <BotLearningCard
+      api={learningApi(overview({ legacy_files: files }))}
+      bot={bot}
+      disabled={false}
+    />,
+  );
+  await act(async () => {});
+  expect(screen.getByRole("button", { name })).toBeTruthy();
 });

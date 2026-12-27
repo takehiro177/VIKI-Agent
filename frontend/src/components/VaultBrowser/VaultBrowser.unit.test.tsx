@@ -1618,7 +1618,6 @@ describe("VaultBrowser", () => {
     expect(heading.getAttribute("tabindex")).toBe("-1");
     expect(heading.classList.contains("page-title")).toBe(true);
     expect(heading.closest(".page-head")).not.toBeNull();
-    expect(heading.parentElement?.querySelector(".page-intro")).not.toBeNull();
     // The catalog row every non-chat view uses; the catalog is English until a setting says ja.
     fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
     expect(onBack).toHaveBeenCalledTimes(1);
@@ -7598,7 +7597,6 @@ describe("VaultBrowser overview", () => {
     await debounce();
     expect(within(shown()).getByText("Deny rules win over allow rules.")).toBeTruthy();
     expect(within(shown()).getByText("1 note in the inbox")).toBeTruthy();
-    expect(screen.getByText("Recent notes, your inbox and how your knowledge grows.")).toBeTruthy();
     expect(pressed("Front page")).toBe("true");
     expect(pressed("All notes")).toBe("false");
     expect(screen.queryByRole("navigation", { name: "Notes" })).toBeNull();
@@ -7616,7 +7614,6 @@ describe("VaultBrowser overview", () => {
     render(<VaultBrowser workspaceId={W1} api={read({ overview })} onOpenUrl={vi.fn()} />);
     await debounce();
     expect(screen.getByRole("navigation", { name: "Notes" })).toBeTruthy();
-    expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Vault view" })).toBeNull();
     expect(screen.getByText(/The overview couldn't be read\./)).toBeTruthy();
     const retry = screen.getByRole("button", { name: "Try again" });
@@ -7673,7 +7670,6 @@ describe("VaultBrowser overview", () => {
     expect(screen.queryByRole("region", { name: "Vault overview" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Notes" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: /Folder/ })).toBeTruthy();
-    expect(screen.getByText("Browse your notes and their context.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Front page" }));
     expect(pressed("Front page")).toBe("true");
     expect(recent()).toBeTruthy();

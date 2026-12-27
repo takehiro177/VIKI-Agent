@@ -145,7 +145,7 @@ export const catalog = defineCatalog({
       "Deletes this vault's copy of the send history, apart from any turn still on its way. This removes the affected Bot thread groupings and releases their Bot worktrees, even with cleanup off. Sent images lose their original names at once, and VIKI's own local copies go within a day. Claude Code keeps its own conversation record and temporary copies. Export the conversations you want to keep first.",
     "data.reset.category.scratch": "Empties the shared temporary folder.",
     "data.reset.category.approvals":
-      "Deletes this vault's recorded permission answers, apart from the ones this launch recorded — reopen VIKI Agent and run this again to clear those too.",
+      "Deletes this vault's recorded permission answers, apart from the ones this launch recorded. Reopen VIKI Agent and run this again to clear those too.",
     "data.reset.category.edge_profile":
       "Cannot delete while running; after quitting, delete {path}.",
     "data.reset.label.settings": "Settings",

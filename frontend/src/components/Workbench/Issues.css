@@ -34,15 +34,12 @@
 }
 
 .issues-bar select {
-  box-sizing: border-box;
   max-width: 100%;
 }
 
 .issues-search input {
-  box-sizing: border-box;
   flex: 1 1 12em;
   min-width: 0;
-  font: inherit;
 }
 
 .issues-list,

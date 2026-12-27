@@ -839,3 +839,26 @@ test("Refresh reads the list again and clears a read error", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("No previews.")).toBeTruthy();
 });
+
+describe("a button that is off says why", () => {
+  const title = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
+
+  test("Start with an empty form", async () => {
+    await show(stub());
+    expect(title("Start")).toBe("Enter a command and a port from 1024 to 65535 first.");
+    type("Command", "npm run dev");
+    type("Port", "5173");
+    expect(title("Start")).toBeNull();
+  });
+
+  test("Remove while the preview is being removed", async () => {
+    await show(
+      stub({
+        list: reads(preview("stopped")),
+        remove: vi.fn(() => new Promise<never>(() => {})),
+      }),
+    );
+    click("Remove");
+    expect(title("Remove")).toBe("Wait until it is removed.");
+  });
+});

@@ -9,7 +9,7 @@ import { defineCatalog } from "./defineCatalog";
 
 export const catalog = defineCatalog({
   en: {
-    "onboarding.title": "Welcome to VIKI",
+    "onboarding.title": "Set up VIKI Agent",
     "onboarding.choose.create_desc": "Create a folder for your Markdown notes.",
     "onboarding.choose.open_desc": "Register an existing folder as a read-only vault.",
     "onboarding.choose.later_desc": "Skip for now and keep working in the shared temporary folder.",

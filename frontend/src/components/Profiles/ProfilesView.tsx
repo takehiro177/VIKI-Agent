@@ -1,4 +1,12 @@
-import { type ReactElement, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { WorkspaceJson } from "../../clients/app/shellApi";
 import type { InventoryApi } from "../../clients/conversations/inventoryApi";
 import type { McpServersApi } from "../../clients/conversations/mcpServersApi";
@@ -221,15 +229,15 @@ function executionFieldReason(
   if (!preview) return t("profiles.notEvaluated");
   const rows = preview.fields.filter((row) => row.field === key || row.field.startsWith(`${key}.`));
   if (rows.length === 0) return t("profiles.notEvaluated");
-  return rows
-    .map((row) => {
-      if (row.status === "supported") return t("profiles.available");
-      return problemText(row.field, {
+  const problems = rows
+    .filter((row) => row.status !== "supported")
+    .map((row) =>
+      problemText(row.field, {
         reason: row.reason,
         permissionMode: row.field === "runtime.permission_mode" ? permissionMode : null,
-      });
-    })
-    .join(" ");
+      }),
+    );
+  return problems.length === 0 ? t("profiles.available") : problems.join(" ");
 }
 
 /** The names of a profile's own MCP servers; null when the stored value is not a list this app can
@@ -303,6 +311,7 @@ export function ProfilesView({
   onOpenBot,
   onOpenBotChat,
   botSettings = false,
+  sections,
   agents,
   title = "Profiles",
   defaultModel,
@@ -320,6 +329,8 @@ export function ProfilesView({
   initialSelectedId?: string;
   bots?: BotsApi;
   botSettings?: boolean;
+  /** The Bots page's section buttons, drawn under the head. */
+  sections?: ReactNode;
   agents?: BotAgents | null;
   defaultModel?: string | null;
   defaultMode?: unknown;
@@ -1466,6 +1477,7 @@ export function ProfilesView({
           onCancel={() => setArchiveFor(null)}
         />
       ) : null}
+      {sections}
       {pendingDiscard ? (
         <ConfirmDialog
           label={t("bots.confirm.discard")}

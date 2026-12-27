@@ -41,6 +41,7 @@ export const catalog = defineCatalog({
     "pulls.check.unknown": "No result",
     "pulls.send": "Send to chat",
     "pulls.sending": "Reading the comments…",
+    "pulls.placing": "Wait until the text is in the chat.",
     "pulls.nothing": "There are no review comments or failed checks to send.",
     "pulls.sent": "The review is in the chat's message box. Nothing is sent until you send it.",
     "pulls.choose": "Choose the chat to send the review to",

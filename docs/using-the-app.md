@@ -2504,7 +2504,7 @@ of the vault that works its owner seat, shows **Start**.
 3. On the card's worktree page, **Open card** takes you back to Kanban. To merge, choose
    **Mark ready for review** on the draft. Review the change and choose **Merge #n** when
    you see **Ready to merge**. VIKI Agent confirms "The card is done." after a successful
-   merge. If the merge is queued or you merge on GitHub, wait for "Merged — Approve to finish"
+   merge. If the merge is queued or you merge on GitHub, wait for "Merged. Approve to finish"
    and choose **Approve** on Kanban.
    If the app couldn't write the card, the page says "Approve the card on Kanban to finish."
 4. **Approve** or **Cancel** releases the worktree; the card asks for the release only then. Cleanup

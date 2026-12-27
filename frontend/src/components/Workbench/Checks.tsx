@@ -38,6 +38,7 @@ const copy = {
   setupRow: "Runs in every new worktree",
   submit: "Add",
   submitting: "Adding…",
+  fill: "Enter a name, a command and a time limit first.",
   limit: (n: number) => `Time limit: ${n} min`,
   run: "Run",
   starting: "Starting…",
@@ -341,6 +342,14 @@ function ChecksPanel({
                   const running = isLive(check);
                   const run = check.last_run;
                   const asking = starting.has(check.check_id);
+                  const full = live >= LIVE_LIMIT;
+                  const runOff = running
+                    ? checksRefusal("check_running")
+                    : check.waiting
+                      ? copy.waiting
+                      : full
+                        ? checksRefusal("run_limit")
+                        : undefined;
                   return (
                     <li key={check.check_id} className="check">
                       {check.name !== null && (
@@ -397,7 +406,8 @@ function ChecksPanel({
                               aria-describedby={label}
                               data-check={check.check_id}
                               data-action="run"
-                              disabled={asking || running || check.waiting || live >= LIVE_LIMIT}
+                              disabled={asking || running || check.waiting || full}
+                              title={runOff}
                               onClick={() => void start(check)}
                             >
                               {asking ? copy.starting : copy.run}
@@ -446,6 +456,7 @@ function ChecksPanel({
                             data-check={check.check_id}
                             data-action="delete"
                             disabled={running}
+                            title={running ? checksRefusal("check_running") : undefined}
                             onClick={() => {
                               returnTo.current = { id: check.check_id, action: "delete" };
                               setConfirming(check.check_id);
@@ -508,7 +519,12 @@ function ChecksPanel({
               />
               {copy.setup}
             </label>
-            <button type="submit" className="btn go sm" disabled={adding || blank}>
+            <button
+              type="submit"
+              className="btn go sm"
+              disabled={adding || blank}
+              title={blank ? copy.fill : undefined}
+            >
               {adding ? copy.submitting : copy.submit}
             </button>
           </form>

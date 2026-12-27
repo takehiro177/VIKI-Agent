@@ -175,7 +175,9 @@ function Details({ detail }: { detail: Detail }) {
       },
     );
     lines.push({
-      label: tn("decision_page.data.detail.shown", detail.shown, { n: detail.shown }),
+      label: tn("decision_page.data.detail.shown", detail.shown, {
+        n: formatNumber(detail.shown),
+      }),
       value: null,
     });
     if (detail.opened_at)
@@ -471,9 +473,9 @@ export function DataRecords({
           : Math.max(0, confirmed.query.ids.length - result.deleted - result.kept);
       setDeletedLine(
         [
-          result.deleted && tf("decision_page.data.deleted", { n: result.deleted }),
-          result.kept && tf("decision_page.data.deleted.kept", { n: result.kept }),
-          gone && tn("decision_page.data.deleted.gone", gone, { n: gone }),
+          result.deleted && tf("decision_page.data.deleted", { n: formatNumber(result.deleted) }),
+          result.kept && tf("decision_page.data.deleted.kept", { n: formatNumber(result.kept) }),
+          gone && tn("decision_page.data.deleted.gone", gone, { n: formatNumber(gone) }),
         ]
           .filter(Boolean)
           .join(" ") || tf("decision_page.data.deleted", { n: 0 }),
@@ -639,15 +641,17 @@ export function DataRecords({
           {view.total === 0
             ? t("decision_page.data.results.none")
             : kind === "calls"
-              ? tn("decision_page.data.results.calls", view.total, { total: view.total })
+              ? tn("decision_page.data.results.calls", view.total, {
+                  total: formatNumber(view.total),
+                })
               : kind === "decisions"
                 ? tn("decision_page.data.results.decisions", view.total, {
-                    total: view.total,
-                    deletable: view.deletable,
+                    total: formatNumber(view.total),
+                    deletable: formatNumber(view.deletable),
                   })
                 : tn("decision_page.data.results.suggestions", view.total, {
-                    total: view.total,
-                    deletable: view.deletable,
+                    total: formatNumber(view.total),
+                    deletable: formatNumber(view.deletable),
                   })}
         </p>
       ) : null}
@@ -789,7 +793,7 @@ export function DataRecords({
           disabled={!writable || selected.length === 0}
           onClick={() => openDelete(false)}
         >
-          {tf("decision_page.data.delete.selected", { n: selected.length })}
+          {tf("decision_page.data.delete.selected", { n: formatNumber(selected.length) })}
         </button>
         {kind !== "calls" ? (
           filtered ? (
@@ -799,7 +803,7 @@ export function DataRecords({
               disabled={!writable || !view || view.deletable === 0}
               onClick={() => openDelete(true)}
             >
-              {tf("decision_page.data.delete.matching", { n: view?.deletable ?? 0 })}
+              {tf("decision_page.data.delete.matching", { n: formatNumber(view?.deletable ?? 0) })}
             </button>
           ) : (
             <p>{t("decision_page.data.delete.need_filter")}</p>
@@ -822,7 +826,7 @@ export function DataRecords({
                   ? "decision_page.data.confirm.suggestions_matching"
                   : "decision_page.data.confirm.suggestions",
             pendingDelete.count,
-            { n: pendingDelete.count },
+            { n: formatNumber(pendingDelete.count) },
           )}
           body={t(`decision_page.data.confirm.body.${pendingDelete.kind}`)}
           sections={sections}

@@ -79,7 +79,9 @@ test("the view region scrolls itself, vertically only, and takes the narrow gutt
   // page scroll at any width — a wide table scrolls inside its own box instead.
   expect(ruleIn(css, ".app-view")).toMatch(/overflow-y:\s*auto/);
   expect(ruleIn(css, ".app-view")).toMatch(/overflow-x:\s*hidden/);
-  expect(ruleIn(css, ".app-view")).toMatch(/padding:\s*24px/);
+  expect(ruleIn(css, ".app-view")).toMatch(/padding:\s*24px clamp\(16px, 3vw, 40px\) 40px/);
+  // Back stands on this region, over the space each page's title leaves it.
+  expect(ruleIn(css, ".app-view")).toMatch(/position:\s*relative/);
   // Without this the status bar is pushed off the window by a long settings page: a flex item's
   // default min-height is its content.
   expect(ruleIn(css, ".app-view")).toMatch(/min-height:\s*0/);
