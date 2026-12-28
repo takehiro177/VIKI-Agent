@@ -8,7 +8,7 @@ import logging
 import os
 import sys
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,9 @@ from viki_agent import config, winproc
 from viki_agent.app import cli_updates
 from viki_agent.app.cli_updates import CliUpdates, cli_update_routes, fetch_latest
 from viki_agent.app.diagnostics import Readiness
+from viki_agent.drivers.claude.record import CLAUDE
+from viki_agent.drivers.codex import cli as codex_cli
+from viki_agent.drivers.provider import AgentProvider, Cli
 
 HANG_GUARD_S = 30
 BASE = "http://127.0.0.1:8765"
@@ -112,7 +115,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Rig:
     readiness.observe_version("2.1.352")
     rig = Rig(claude, codex, readiness, {"claude": "2.1.352", "codex": "0.177.4"})
     monkeypatch.setattr(config, "update_target", lambda _env: rig.claude)
-    monkeypatch.setattr(cli_updates, "find_cli", lambda: rig.codex)
+    monkeypatch.setattr(codex_cli, "find_cli", lambda: rig.codex)
     return rig
 
 
@@ -189,7 +192,7 @@ def test_the_sdk_copy_is_never_the_target(tmp_path: Path, monkeypatch: pytest.Mo
 )
 def test_the_plan_follows_the_real_path(
     monkeypatch: pytest.MonkeyPatch,
-    agent: str,
+    agent: AgentProvider,
     platform: str,
     real: str,
     plan: str,
@@ -491,6 +494,20 @@ async def test_latest_is_looked_up_hourly_and_only_while_allowed(rig: Rig) -> No
     assert len(asked) == 4
     allowed = False
     assert _rows(await updates.status())["codex"]["latest"] == ""
+
+
+async def test_installer_only_cli_skips_registry_and_repairs_even_under_node_modules(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = Cli(program="sample", npm=None, winget=None, installers=("install-win", "install-posix"))
+    monkeypatch.setattr(cli_updates, "provider", lambda agent: replace(CLAUDE, cli=cli))
+    rig.codex = None
+    rows = _rows(await rig.updates(check_latest=lambda: True).status())
+    assert rows["claude"]["command"] == "sample update"
+    assert rows["claude"]["latest"] == ""
+    assert cli_updates._repair("claude", "/node_modules/sample") == (
+        "install-win" if sys.platform == "win32" else "install-posix"
+    )
 
 
 async def test_a_missing_cli_is_not_looked_up(rig: Rig) -> None:

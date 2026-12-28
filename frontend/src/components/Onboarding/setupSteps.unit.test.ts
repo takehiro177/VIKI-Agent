@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActiveSummary, WorkspaceJson } from "../../clients/app/shellApi";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import type { ShellSnapshot } from "../../state/shell";
 import {
   capabilitiesFixture,
@@ -8,7 +9,7 @@ import {
   workspaceFixture,
 } from "../../testShell";
 import type { ConnectionLabels } from "../Profiles/modelLabel";
-import { CLAUDE_SETUP_URL, setupSteps } from "./setupSteps";
+import { setupSteps } from "./setupSteps";
 
 type CapabilitiesArg = Parameters<typeof capabilitiesFixture>[0];
 
@@ -50,7 +51,7 @@ const ACTIVE_VAULT: ActiveSummary = {
 
 describe("setupSteps constants", () => {
   it("names Anthropic's setup guide", () => {
-    expect(CLAUDE_SETUP_URL).toBe("https://code.claude.com/docs/en/setup");
+    expect(CHAT_CAPABILITIES.claude.setupUrl).toBe("https://code.claude.com/docs/en/setup");
   });
 });
 

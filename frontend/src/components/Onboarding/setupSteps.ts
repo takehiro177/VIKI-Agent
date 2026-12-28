@@ -8,8 +8,6 @@ import type { ShellSnapshot } from "../../state/shell";
 import type { ConnectionLabels } from "../Profiles/modelLabel";
 import { selectedRow, selectedVaultProblem } from "../Shell/ChatOnlyBanner";
 
-export const CLAUDE_SETUP_URL = "https://code.claude.com/docs/en/setup";
-
 export type ClaudeStep =
   | { state: "checking" }
   | {

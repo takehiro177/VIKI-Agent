@@ -1,23 +1,37 @@
 // @vitest-environment node
 /** Whether the other agent's plan reading says it is at its own limit, and until when. */
 import { expect, test } from "vitest";
-import type { PlanLimitReading } from "../clients/conversations/limitsApi";
-import { claudeLimitedUntil, codexLimitedUntil } from "./agentLimit";
+import type { PlanLimitReading } from "../clients/app/accountApi";
+import { limitedUntil } from "./agentLimit";
 
 const NOW = 1_800_000_000_000;
 const later = NOW / 1000 + 600;
 const earlier = NOW / 1000 - 600;
-const window = (used_percent: number, resets_at: number | null) => ({ used_percent, resets_at });
+const window = (used_percent: number, resets_at: number | null) => ({
+  utilization: used_percent / 100,
+  resets_at,
+});
 const codex = (
   five: ReturnType<typeof window> | null,
   week: ReturnType<typeof window> | null = null,
-) => codexLimitedUntil({ five_hour_limit: five, weekly_limit: week }, NOW);
+) =>
+  limitedUntil(
+    {
+      observed_at: null,
+      status: null,
+      limiting: null,
+      utilization: null,
+      resets_at: null,
+      windows: { five_hour: five, seven_day: week },
+    },
+    NOW,
+  );
 const claude = (
   status: PlanLimitReading["status"],
   resets_at: number | null,
   limiting: PlanLimitReading["limiting"] = null,
 ) =>
-  claudeLimitedUntil(
+  limitedUntil(
     {
       observed_at: null,
       status,
@@ -61,7 +75,7 @@ test("Claude Code is at its limit while a rejected reading has not reset", () =>
 
 test("a Claude Code warning or an empty reading is not a limit", () => {
   expect(claude("allowed_warning", later)).toBeNull();
-  expect(claudeLimitedUntil(null, NOW)).toBeNull();
+  expect(limitedUntil(null, NOW)).toBeNull();
 });
 
 test("a limit of one model is not Claude Code's limit", () => {

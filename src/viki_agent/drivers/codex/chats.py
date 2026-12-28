@@ -13,7 +13,6 @@ from typing import Any, Literal
 
 from anyio.to_thread import run_sync
 
-from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import HistoryPage
 from viki_agent.code.projects import ProjectService
@@ -27,6 +26,7 @@ from viki_agent.code.worker_chats import (
 from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.inventory_api import SkillQuery
 from viki_agent.domain import CanonicalRoot, Workspace
+from viki_agent.drivers.account import AskedAccount
 from viki_agent.drivers.app_tools import reads_results
 from viki_agent.drivers.base import (
     AgentDriver,
@@ -83,7 +83,7 @@ class CodexChats:
         scope: str,
         *,
         home: Path,
-        login: CodexLogin,
+        login: AskedAccount,
         workspaces: WorkspaceService,
         settings: SettingsService | None,
         launch_root: Callable[[WorkspaceService], Path],
@@ -203,7 +203,7 @@ class CodexChats:
         mode = DEFAULT_CODEX_MODE
         if self._settings is not None:
             # In a thread, since it answers "ask" for a store that is busy too.
-            mode = await run_sync(self._settings.codex_mode)
+            mode = await run_sync(self._settings.chat_mode, "codex")
         store = self._store
         try:
             binding = await patiently(

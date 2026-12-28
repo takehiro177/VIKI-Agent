@@ -3,7 +3,7 @@
  * Bot of the active vault: another vault's Bot has no cards here. Card titles, Bot names and
  * session text render as text nodes only. */
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
-import type { LimitsApi } from "../../clients/conversations/limitsApi";
+import type { AccountApi } from "../../clients/app/accountApi";
 import type { BotLearningApi } from "../../clients/messaging/botLearningApi";
 import type { BotRow, BotsApi } from "../../clients/messaging/botsApi";
 import { t } from "../../i18n/t";
@@ -125,7 +125,7 @@ export interface BotHomeProps {
   /** App's refresh cue (`${selectedId}:${replyLanded}`): a new value reads the facts again. */
   cue?: string;
   work?: BotHomeWork;
-  limitsApi?: LimitsApi;
+  accountApi?: AccountApi;
   learningApi?: BotLearningApi;
   /** ISO stamps of this Bot's next routine runs, for the usage line. */
   nextRuns?: readonly string[];
@@ -256,7 +256,7 @@ function BotHomeRead({
   shown = true,
   cue = "",
   work,
-  limitsApi,
+  accountApi,
   learningApi,
   nextRuns = [],
   labelOf,
@@ -708,7 +708,7 @@ function BotHomeRead({
       top={
         <>
           <BotHomeUsage
-            {...(limitsApi === undefined ? {} : { limitsApi })}
+            {...(accountApi === undefined ? {} : { accountApi })}
             botId={bot.bot_id}
             nextRuns={nextRuns}
             shown={shown}

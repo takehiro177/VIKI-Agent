@@ -14,6 +14,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.requests import Request
@@ -25,7 +26,7 @@ from tests.test_server import EmptyCatalog
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import __main__ as launcher
 from viki_agent import server, winproc
-from viki_agent.app import provider_login
+from viki_agent.app.account_api import account_routes
 from viki_agent.code import code_checks
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.code_files import CodeFiles
@@ -35,6 +36,7 @@ from viki_agent.code.previews import PreviewService
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.conversations import approval_runtime
 from viki_agent.drivers.base import PermissionAnswer, QuestionAnswer, StartError
+from viki_agent.drivers.claude import account as claude_account
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.drivers.claude.transport import ClaudeTransport
 from viki_agent.events import Question, QuestionAsked, QuestionOption
@@ -704,7 +706,7 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
     )
     monkeypatch.setattr(Path, "home", classmethod(lambda _: tmp_path / "home"))
     monkeypatch.setattr(code_checks, "CHECKS_SUPPORTED", True)
-    monkeypatch.setattr(provider_login, "LOGIN_SUPPORTED", True)
+    monkeypatch.setattr(claude_account, "LOGIN_SUPPORTED", True)
     seen: list[str] = []
 
     def start(name: str, *, cwd: Any, env: Any) -> Any:
@@ -760,7 +762,6 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
     await transport.connect()
     await transport.close()
     origins = frozenset({"http://synthetic.invalid"})
-    workers: set[asyncio.Task[Any]] = set()
 
     async def receive() -> Any:
         return {
@@ -782,16 +783,15 @@ async def test_check_preview_cli_and_console_callers_scrub_bridge_configuration(
         },
         receive,
     )
-    login = provider_login.provider_login_routes(
-        cli=lambda: tmp_path / "synthetic-cli",
-        authorized=lambda _: True,
-        origins=origins,
-        workers=workers,
+    account = claude_account.ClaudeAccount(
+        lambda: tmp_path / "synthetic-cli", AsyncMock(return_value=None), None
     )
+    routes = account_routes("claude", account, authorized=lambda _: True, origins=origins)
+    login = next(route for route in routes if route.methods and "POST" in route.methods)
     try:
-        assert (await login[0].endpoint(request)).status_code == 200
+        assert (await login.endpoint(request)).status_code == 200
         assert seen == ["check", "preview", "preview-browser", "cli", "console"]
         assert all(child.released for child in fake.children)
     finally:
-        await asyncio.gather(*workers, return_exceptions=True)
+        await account.close()
         await rig.close()

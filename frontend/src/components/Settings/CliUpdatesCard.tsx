@@ -4,7 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CliAgent, CliStatus, CliUpdatesApi } from "../../clients/app/cliUpdatesApi";
 import type { ProviderReadiness } from "../../clients/app/shellApi";
 import { t, tf } from "../../i18n/t";
-import type { CodexAccount } from "../../state/codexProvider";
+import type { AgentAccount } from "../../state/agentAccount";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import type { ShellStore } from "../../state/shell";
 import { CopyButton } from "../Conversation/Copy";
 
@@ -12,11 +13,7 @@ export interface CliUpdatesCardProps {
   api: CliUpdatesApi;
   store: ShellStore;
   provider: ProviderReadiness | null;
-  codexAccount?: CodexAccount | undefined;
-}
-
-function agentName(id: CliAgent["id"]): string {
-  return id === "claude" ? t("workspaces.provider.cli") : t("chat.agent.codex");
+  accounts?: Readonly<Partial<Record<ChatAgent, AgentAccount>>> | undefined;
 }
 
 function isNewer(latest: string, version: string): boolean {
@@ -30,7 +27,7 @@ function isNewer(latest: string, version: string): boolean {
 }
 
 function outcome(row: CliAgent): { message: string; command: boolean } {
-  const agent = agentName(row.id);
+  const agent = agentLabel(row.id);
   switch (row.state) {
     case "waiting":
       return { message: t("cliUpdates.waiting"), command: false };
@@ -76,7 +73,7 @@ function Command({ agent, command }: { agent: string; command: string }) {
 
 function AgentResult({ row }: { row: CliAgent }) {
   if (row.plan === "missing") return <>{t("cliUpdates.missing")}</>;
-  const agent = agentName(row.id);
+  const agent = agentLabel(row.id);
   const result = outcome(row);
   const showOutput = row.output !== "" && ["unchanged", "failed", "broken"].includes(row.state);
   return (
@@ -106,7 +103,7 @@ function AgentResult({ row }: { row: CliAgent }) {
   );
 }
 
-export function CliUpdatesCard({ api, store, provider, codexAccount }: CliUpdatesCardProps) {
+export function CliUpdatesCard({ api, store, provider, accounts }: CliUpdatesCardProps) {
   const titleId = useId();
   const reasonId = useId();
   const [status, setStatus] = useState<CliStatus | null>(null);
@@ -114,8 +111,8 @@ export function CliUpdatesCard({ api, store, provider, codexAccount }: CliUpdate
   const [starting, setStarting] = useState(false);
   const request = useRef<AbortController | null>(null);
   const wasRunning = useRef<boolean | null>(null);
-  const account = useRef(codexAccount);
-  account.current = codexAccount;
+  const currentAccounts = useRef(accounts);
+  currentAccounts.current = accounts;
 
   const run = useCallback(
     async (action: "status" | "updateAll") => {
@@ -139,7 +136,7 @@ export function CliUpdatesCard({ api, store, provider, codexAccount }: CliUpdate
           (before === true || (before === null && next.agents.some((a) => a.state === "updated")))
         ) {
           void store.refreshCapabilities();
-          account.current?.check();
+          for (const account of Object.values(currentAccounts.current ?? {})) account?.check();
         }
       } catch {
         if (!controller.signal.aborted) setFailed(true);
@@ -202,7 +199,7 @@ export function CliUpdatesCard({ api, store, provider, codexAccount }: CliUpdate
         <dl className="settings-facts">
           {status.agents.map((row) => (
             <div key={row.id}>
-              <dt>{agentName(row.id)}</dt>
+              <dt>{agentLabel(row.id)}</dt>
               <dd>
                 <AgentResult row={row} />
               </dd>

@@ -15,6 +15,7 @@ import type { KeySpec } from "../../clients/app/shellApi";
 import type { SettingsPage } from "../../commands";
 import { en, type Key } from "../../i18n/index";
 import { t } from "../../i18n/t";
+import { CHAT_AGENTS, CHAT_CAPABILITIES } from "../../state/chatAgents";
 
 /** The page order: the nav renders exactly this, and the search groups its hits by it. */
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
@@ -47,10 +48,10 @@ export function tabHint(page: SettingsPage): string {
 export const DOCUMENT_PAGES: readonly SettingsPage[] = ["general", "chat", "privacy"];
 
 /** These rows share a layout on Chat. Account, worker and voice controls need the full panel. */
-export const CHAT_DEFAULTS = [
-  { agent: "claude", keys: ["chat.default_mode", "chat.default_model", "chat.default_effort"] },
-  { agent: "codex", keys: ["chat.codex_mode", "chat.codex_model", "chat.codex_effort"] },
-] as const;
+export const CHAT_DEFAULTS = CHAT_AGENTS.map((agent) => {
+  const { mode, model, effort } = CHAT_CAPABILITIES[agent].defaults;
+  return { agent, keys: [mode, model, effort] };
+});
 export const CLAUDE_SIGN_IN = ["chat.claude_accounts", "chat.other_sign_in"];
 export const WORKER_KEYS = ["chat.worker_mode", "chat.worker_agent"];
 const CHAT_AGENT_KEYS = [

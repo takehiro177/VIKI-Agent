@@ -1102,11 +1102,13 @@ function draftApp(provider: "claude" | "codex", shared: boolean, policy: PolicyK
     over: {
       shell,
       organization: { list: async () => [], patch: vi.fn(), remove: vi.fn() },
-      codexProviderApi: {
-        status: async () => ({ state: "ready", models: [], login_pending: false }),
-        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-        startLogin: vi.fn(),
-        cancelLogin: vi.fn(),
+      accountApis: {
+        codex: {
+          status: async () => ({ state: "ready", models: [], login_pending: false }),
+          limits: async () => null,
+          startLogin: vi.fn(),
+          cancelLogin: vi.fn(),
+        },
       },
     },
   });

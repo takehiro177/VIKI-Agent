@@ -30,7 +30,6 @@ from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import protection, server
 from viki_agent.accounts import ClaudeAccounts
 from viki_agent.app.agent_grants import ENV_KEY
-from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog, project_dir
@@ -41,6 +40,7 @@ from viki_agent.conversations.chat_parts import PartChange
 from viki_agent.conversations.handovers import GUIDANCE
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.codex.account import CodexAccount
 from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.events import ChatPart
 from viki_agent.session import SessionActor, SessionManager, now_iso
@@ -260,7 +260,7 @@ class App:
             catalog=Catalog(stage.home, stage.vault, accounts.extra_homes),
             static_dir=None,
             workspaces=service_at(stage.root, self.state.store),
-            codex_login=CodexLogin(stage.data),
+            provider_accounts={"codex": CodexAccount(stage.data)},
             agent_cli=stage.root / "viki-agent",
             readiness=found if stage.git else None,
             opener=lambda _url: None,

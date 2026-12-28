@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
+import type { AccountApi, PlanLimitReading } from "../../clients/app/accountApi";
 import { PlanLimitMeter } from "./PlanLimitMeter";
 
 afterEach(cleanup);
@@ -22,8 +22,8 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
   };
 }
 
-function fakeApi(get: LimitsApi["get"]): LimitsApi {
-  return { get };
+function fakeApi(get: AccountApi["limits"]): AccountApi {
+  return { limits: get, startLogin: vi.fn() };
 }
 
 function windows(container: HTMLElement) {
@@ -46,20 +46,20 @@ async function flush(): Promise<void> {
 
 test("renders nothing before the fetch resolves", () => {
   const api = fakeApi(vi.fn(() => new Promise<PlanLimitReading | null>(() => {})));
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   expect(container.firstChild).toBeNull();
 });
 
 test("renders nothing when there is no observation", async () => {
   const api = fakeApi(vi.fn().mockResolvedValue(null));
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(container.firstChild).toBeNull();
 });
 
 test("renders nothing when the reading carries no window or reset data", async () => {
   const api = fakeApi(vi.fn().mockResolvedValue(reading()));
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(container.firstChild).toBeNull();
 });
@@ -72,7 +72,7 @@ test("omits a reading with only five-hour usage", async () => {
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(container.firstChild).toBeNull();
 });
@@ -88,7 +88,7 @@ test("falls back to the top-level weekly reading when windows.seven_day is absen
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([
     { label: "Weekly", used: "10% used", reset: "resets Mon 09:00" },
@@ -103,7 +103,7 @@ test("shows the weekly window when it is the only data", async () => {
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([
     { label: "Weekly", used: "50% used", reset: "resets Mon 09:00" },
@@ -120,7 +120,7 @@ test("falls back to a bare plan-limit line when neither window matches what is l
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([{ label: "Plan limit", used: null, reset: "resets 18:00" }]);
 });
@@ -133,7 +133,7 @@ test("drops the percentage and switches to past tense once the reset has passed"
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([{ label: "Weekly", used: null, reset: "reset at 09:00" }]);
 });
@@ -152,7 +152,7 @@ test("shows only weekly usage when a five-hour warning is also reported", async 
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([
     { label: "Weekly", used: "20% used", reset: "resets Mon 09:00" },
@@ -171,7 +171,7 @@ test("expires the weekly percentage even with a future five-hour reset", async (
       }),
     ),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([{ label: "Weekly", used: null, reset: "reset at 09:00" }]);
 });
@@ -182,8 +182,10 @@ test("refetches and aborts the fetch in flight when refreshKey changes, and agai
     if (signal) signals.push(signal);
     return new Promise<PlanLimitReading | null>(() => {});
   });
-  const view = render(<PlanLimitMeter api={fakeApi(get)} refreshKey={0} nowMs={NOW} />);
-  view.rerender(<PlanLimitMeter api={fakeApi(get)} refreshKey={1} nowMs={NOW} />);
+  const view = render(
+    <PlanLimitMeter agent="claude" api={fakeApi(get)} refreshKey={0} nowMs={NOW} />,
+  );
+  view.rerender(<PlanLimitMeter agent="claude" api={fakeApi(get)} refreshKey={1} nowMs={NOW} />);
   expect(get).toHaveBeenCalledTimes(2);
   expect(signals[0]?.aborted).toBe(true);
   view.unmount();
@@ -196,7 +198,7 @@ test("a failed refresh keeps the last reading", async () => {
   });
   const get = vi.fn().mockResolvedValueOnce(good).mockRejectedValueOnce(new Error("network"));
   const api = fakeApi(get);
-  const view = render(<PlanLimitMeter api={api} refreshKey={0} nowMs={NOW} />);
+  const view = render(<PlanLimitMeter agent="claude" api={api} refreshKey={0} nowMs={NOW} />);
   await flush();
   expect(windows(view.container)[0]).toEqual({
     label: "Weekly",
@@ -204,7 +206,7 @@ test("a failed refresh keeps the last reading", async () => {
     reset: "resets Mon 09:00",
   });
 
-  view.rerender(<PlanLimitMeter api={api} refreshKey={1} nowMs={NOW} />);
+  view.rerender(<PlanLimitMeter agent="claude" api={api} refreshKey={1} nowMs={NOW} />);
   await flush();
   expect(windows(view.container)[0]).toEqual({
     label: "Weekly",
@@ -223,7 +225,7 @@ test("data-status carries the reading's status, and a warning title suffix", asy
       }),
     ),
   );
-  const view = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const view = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   const span = limit(view.container);
   expect(span?.getAttribute("data-status")).toBe("allowed_warning");
@@ -240,7 +242,7 @@ test("a rejected status gets its own title suffix", async () => {
       }),
     ),
   );
-  const view = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const view = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   const span = limit(view.container);
   expect(span?.getAttribute("data-status")).toBe("rejected");
@@ -259,7 +261,7 @@ test("an allowed status carries no title suffix", async () => {
       }),
     ),
   );
-  const view = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const view = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   const span = limit(view.container);
   expect(span?.getAttribute("data-status")).toBe("allowed");
@@ -278,7 +280,7 @@ test("expires weekly usage while idle", async () => {
         },
       }),
     );
-    const { container } = render(<PlanLimitMeter api={api} />);
+    const { container } = render(<PlanLimitMeter agent="claude" api={api} />);
     await flush();
     expect(windows(container)[0]?.used).toBe("0% used");
     act(() => vi.advanceTimersByTime(60000));
@@ -299,7 +301,7 @@ test("a bad reset cannot invalidate its percentage or revive an expired warning"
       },
     }),
   );
-  const { container } = render(<PlanLimitMeter api={api} nowMs={NOW} />);
+  const { container } = render(<PlanLimitMeter agent="claude" api={api} nowMs={NOW} />);
   await flush();
   expect(windows(container)).toEqual([{ label: "Weekly", used: "14% used", reset: null }]);
   expect(limit(container)?.getAttribute("data-status")).toBeNull();

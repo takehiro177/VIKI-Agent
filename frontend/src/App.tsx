@@ -16,10 +16,9 @@ import {
   useState,
 } from "react";
 import type { Rest } from "./api";
+import type { AccountApis } from "./clients/app/accountApi";
 import type { AgentChangesApi } from "./clients/app/agentChangesApi";
 import type { CliUpdatesApi } from "./clients/app/cliUpdatesApi";
-import type { CodexProviderApi } from "./clients/app/codexProviderApi";
-import type { ProviderLoginApi } from "./clients/app/providerLoginApi";
 import type {
   ClaudeAccountView,
   CreateVaultResult,
@@ -66,7 +65,6 @@ import {
 } from "./clients/conversations/durableApi";
 import type { HandoversApi } from "./clients/conversations/handoversApi";
 import type { InventoryApi } from "./clients/conversations/inventoryApi";
-import type { LimitsApi } from "./clients/conversations/limitsApi";
 import type { McpServersApi } from "./clients/conversations/mcpServersApi";
 import type { RunsApi } from "./clients/conversations/runsApi";
 import type {
@@ -141,6 +139,11 @@ import { CapabilitiesView } from "./components/Capabilities/CapabilitiesView";
 import { CaptureInboxRow } from "./components/Captures/CaptureInboxRow";
 import { CaptureTriage } from "./components/Captures/CaptureTriage";
 import type { TriageChoice } from "./components/Captures/triage";
+import {
+  AccountControls,
+  AccountMessage,
+  accountNotifyMessage,
+} from "./components/Cards/AccountSignIn";
 import { AgentContinuation } from "./components/Cards/AgentContinuation";
 import { BlockedCard } from "./components/Cards/BlockedCard";
 import {
@@ -152,11 +155,6 @@ import {
   REQUEST_OVER,
   UNCERTAIN_RESULT,
 } from "./components/Cards/Cards";
-import {
-  CodexAccountControls,
-  CodexAccountMessage,
-  codexNotifyMessage,
-} from "./components/Cards/CodexSignIn";
 import { ErrorCard, RateLimitCard } from "./components/Cards/ErrorCard";
 import { SignInStrip } from "./components/Cards/SignInStrip";
 import { AgentChip } from "./components/Composer/AgentChip";
@@ -166,8 +164,8 @@ import { withExcerpt } from "./components/Composer/ExcerptChips";
 import { McpServersButton } from "./components/Composer/McpServers";
 import { MediaComposer, type MediaComposerProps } from "./components/Composer/MediaComposer";
 import {
+  accountBlockedReason,
   claudeBlockedReason,
-  codexBlockedReason,
   handOverAgents,
   offersHandOver,
 } from "./components/Composer/mention";
@@ -400,7 +398,6 @@ import { ChatSources } from "./components/Sources/ChatSources";
 import { usePublishSources } from "./components/Sources/publishSources";
 import type { NoteDraft } from "./components/Sources/saveAsNote";
 import { useSourcesEnv } from "./components/Sources/sourcesEnv";
-import { CodexLimitMeter } from "./components/StatusBar/CodexLimitMeter";
 import { GitChip } from "./components/StatusBar/GitChip";
 import { notReadyNotice } from "./components/StatusBar/notReady";
 import { PlanLimitMeter } from "./components/StatusBar/PlanLimitMeter";
@@ -437,7 +434,8 @@ import { t, tf } from "./i18n/t";
 import { isMac, platformKind } from "./platform";
 import type { SessionRow } from "./protocol";
 import type { SessionHandoff } from "./sessionHandoff";
-import { claudeLimitedUntil, codexLimitedUntil } from "./state/agentLimit";
+import { type AgentAccount, useAgentAccount } from "./state/agentAccount";
+import { limitedUntil } from "./state/agentLimit";
 import { createAnswerDrafts } from "./state/answerDrafts";
 import { type AnswerOutcome, createApprovalStore } from "./state/approvals";
 import { shellRows } from "./state/backgroundShells";
@@ -461,7 +459,9 @@ import {
 } from "./state/botTree";
 import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
+import type { AccountAgent } from "./state/chatAgents";
 import {
+  ACCOUNT_AGENTS,
   agentLabel,
   CHAT_AGENTS,
   CHAT_CAPABILITIES,
@@ -471,6 +471,7 @@ import {
   codexModelOption,
   continuationPlace,
   defaultChatAgent,
+  hasOwnAccount,
   sessionAgent,
   unreachableAgent,
   useAgentDrafts,
@@ -483,7 +484,6 @@ import {
   useChatSwitch,
 } from "./state/chatSwitch";
 import { editorOwner, getBuffer, useCodeBuffers } from "./state/codeBuffers";
-import { useCodexProvider } from "./state/codexProvider";
 import { applyHistoryAnchorPage } from "./state/conversationSearch";
 import { useDecisionLauncher } from "./state/decisionLoop";
 import { type Covered, lastMessage, queueRows, requestId } from "./state/decisionQueue";
@@ -999,8 +999,7 @@ export interface AppProps {
   storageApi?: StorageApi;
   /** Opens Claude Code's sign-in console from a not-signed-in card; without it, or
    * off Windows, the card's own words are all. */
-  providerLoginApi?: ProviderLoginApi;
-  codexProviderApi?: CodexProviderApi;
+  accountApis?: AccountApis;
   /** Settings > Providers' Update all card; without it the page has none. */
   cliUpdatesApi?: CliUpdatesApi;
   /** Pending settings/routine changes a chat's agent CLI asked the window to make: the Apply
@@ -1011,7 +1010,6 @@ export interface AppProps {
   contextApi?: ContextApi;
   /** The plan-limit reading client: the status bar's plan meter. Without it the meter is
    * absent. */
-  limitsApi?: LimitsApi;
   /** The Decision page and its left-rail destination. Without it neither shows. */
   decisionApi?: DecisionLoopApi;
   /** The optional Mattermost bot's launch status and the user's stop request. */
@@ -2132,12 +2130,10 @@ export function App({
   cardLineApi,
   previewsApi,
   storageApi,
-  providerLoginApi,
-  codexProviderApi,
+  accountApis,
   cliUpdatesApi,
   agentChangesApi,
   contextApi,
-  limitsApi,
   decisionApi,
   messagingApi,
   botsApi: botsClient,
@@ -2876,7 +2872,6 @@ export function App({
     [previewsApi],
   );
   // The not-signed-in card's own Sign in strip, on every OS; the server refuses where it cannot open a console.
-  const signIn = providerLoginApi;
 
   // Sessions with a missing-source Remove in flight: disables that record's own button while
   // its Remove runs, so no click reaches a disabled button's handler twice.
@@ -3617,8 +3612,14 @@ export function App({
   const { replyLanded, liveTurn } = turnCues(selectedView?.turns);
   const [mcpTrigger, setMcpTrigger] = useState<HTMLButtonElement | null>(null);
   const [mcpRevision, setMcpRevision] = useState(0);
-  const codexEnabled =
-    codexProviderApi !== undefined && shellSnapshot.capabilities?.features.codex === true;
+  function accountApi<A extends ChatAgent>(agent: A) {
+    if (hasOwnAccount(agent) && shellSnapshot.capabilities?.features[agent] !== true)
+      return undefined;
+    return accountApis?.[agent];
+  }
+  const signIn = accountApi("claude");
+  const codexProviderApi = accountApi("codex");
+  const codexEnabled = codexProviderApi !== undefined;
   const codexWorkspaceReady =
     codexEnabled &&
     shellSnapshot.capabilities?.storage.state === "ready" &&
@@ -3630,38 +3631,68 @@ export function App({
   function chatUsesCodex(id: string): boolean {
     return chatAgentOf(id) === "codex";
   }
-  const selectedCodex = selectedId
-    ? chatUsesCodex(selectedId)
-    : agentDrafts.agent(newEditorId) === "codex";
-  const codexAuthError = selectedCodex
-    ? (selectedView?.turns
+  const selectedAgent = selectedId ? chatAgentOf(selectedId) : agentDrafts.agent(newEditorId);
+  const selectedCodex = selectedAgent === "codex";
+  function authError(agent: AccountAgent) {
+    if (selectedAgent !== agent) return undefined;
+    return (
+      selectedView?.turns
         .at(-1)
         ?.blocks.findLast(
           (block) =>
             block.kind === "notice" && block.tone === "error" && block.subject === "not_logged_in",
-        ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined))
-    : undefined;
-  // The `@` menu says whether Codex is signed in, so the account is read while it is up.
+        ) ?? (selectedView?.error?.code === "not_logged_in" ? selectedView.error : undefined)
+    );
+  }
+  // The @ menu says whether an agent is signed in, so its account is read while it is up.
   const [mentioning, setMentioning] = useState(false);
-  const codexAccount = useCodexProvider(
-    codexEnabled ? codexProviderApi : undefined,
-    (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
-      (((nav.view === "settings" && nav.page === "bots") ||
-        (nav.view === "bots" && botsSection === "profiles")) &&
-        shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
-        !!shellSnapshot.settings?.keys["bots.codex"]) ||
+  function watchAccount(agent: AccountAgent, bots = false) {
+    return (
+      (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
+      bots ||
       (nav.view === "chat" && mentioning) ||
       (nav.view === "chat" &&
-        (selectedCodex ||
-          (selectedId !== null && nextAgents.get(selectedId)?.agent === "codex") ||
-          // A stopped chat's card offers Codex only once its account is known, in the pane beside
-          // too. Its own reason, so that going on to a Codex chat still checks again.
+        (selectedAgent === agent ||
+          (selectedId !== null && nextAgents.get(selectedId)?.agent === agent) ||
+          // A stopped chat's card offers an agent only once its account is known, in the pane beside
+          // too. Its own reason, so that going on to that agent's chat still checks again.
           (Object.values(appSnapshot.sessions).some(
             (session) => session.rateLimit?.status === "rejected",
           ) &&
-            "limit"))),
-    codexAuthError,
-  );
+            "limit")))
+    );
+  }
+  const accounts = {
+    codex: useAgentAccount(
+      codexProviderApi,
+      watchAccount(
+        "codex",
+        ((nav.view === "settings" && nav.page === "bots") ||
+          (nav.view === "bots" && botsSection === "profiles")) &&
+          shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
+          !!shellSnapshot.settings?.keys["bots.codex"],
+      ),
+      authError("codex"),
+    ),
+  } satisfies Record<AccountAgent, AgentAccount>;
+  const codexAccount = accounts.codex;
+  const selectedAccount = hasOwnAccount(selectedAgent) ? accounts[selectedAgent] : undefined;
+  const handOverReasons: Partial<Record<ChatAgent, string | undefined>> = {
+    claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
+  };
+  const enabledApis: AccountApis = signIn ? { claude: signIn } : {};
+  const enabledAccounts: Partial<Record<AccountAgent, AgentAccount>> = {};
+  const accountModels: Partial<
+    Record<AccountAgent, readonly import("./protocol").CodexModelOption[]>
+  > = {};
+  for (const agent of ACCOUNT_AGENTS) {
+    const api = accountApi(agent);
+    if (!api) continue;
+    enabledApis[agent] = api;
+    enabledAccounts[agent] = accounts[agent];
+    handOverReasons[agent] = accountBlockedReason(accounts[agent].status?.state);
+    accountModels[agent] = accounts[agent].status?.models ?? [];
+  }
   const botAgents = useBotAgents(
     shellStore,
     shellSnapshot,
@@ -5311,9 +5342,12 @@ export function App({
   const cliVersion = selectedView?.info ? selectedView.info.cli_version : undefined;
   const handoffAgent = selectedId ? nextAgents.get(selectedId)?.agent : undefined;
   const severalAccounts = extraAccounts(shellSnapshot.capabilities).length > 0;
-  const composerCodex = handoffAgent ? handoffAgent === "codex" : selectedCodex;
-  const showCodexStatus = normalMode && nav.view === "chat" && composerCodex;
-  const notReady = notReadyNotice(shellSnapshot, !showCodexStatus);
+  const composerAgent = handoffAgent ?? selectedAgent;
+  const composerCodex = composerAgent === "codex";
+  const composerAccount = hasOwnAccount(composerAgent) ? accounts[composerAgent] : undefined;
+  const composerApi = accountApi(composerAgent);
+  const showAccountStatus = normalMode && nav.view === "chat" && composerAccount !== undefined;
+  const notReady = notReadyNotice(shellSnapshot, !showAccountStatus);
   let notice: string | undefined;
   if (appSnapshot.status === "unauthorized") notice = "not signed in · relaunch VIKI Agent";
   // Outside a recovery window, both reads start at mount before capabilities resolve the launch
@@ -8328,15 +8362,18 @@ export function App({
         here: true,
         blocked: sessionsBlocked ? readinessSentence() : undefined,
         limitedUntil: async () =>
-          limitsApi && normalMode
-            ? claudeLimitedUntil(await limitsApi.get(undefined, { sessionId: id }), Date.now())
+          accountApis?.claude && normalMode
+            ? limitedUntil(
+                await accountApis.claude.limits(undefined, { sessionId: id }),
+                Date.now(),
+              )
             : null,
       },
       codex: {
         here: codexAccount.status !== null && codexAccount.status.state !== "missing",
         blocked: codexSendBlocked(id, false),
         limitedUntil: async () =>
-          codexProviderApi ? codexLimitedUntil(await codexProviderApi.limits(), Date.now()) : null,
+          codexProviderApi ? limitedUntil(await codexProviderApi.limits(), Date.now()) : null,
       },
     };
     const others = offered
@@ -8464,7 +8501,7 @@ export function App({
     if (modePending.has(key)) return t("codex.access.change_pending");
     if (hasImages) return t("codex.send.text_only");
     if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
-      return codexNotifyMessage(codexAccount) ?? t("codex.send.account_required");
+      return accountNotifyMessage("codex", codexAccount) ?? t("codex.send.account_required");
     const pick =
       mintedRef.current.has(key) || agentDrafts.choices.has(key)
         ? agentDrafts.codexPick(key).model
@@ -9645,7 +9682,9 @@ export function App({
             onRaiseLimit={openLimitSetting}
           />
         ) : null}
-        {!codex && view.error?.code === "not_logged_in" && signIn ? (
+        {!hasOwnAccount(chatAgentOf(view.sessionId)) &&
+        view.error?.code === "not_logged_in" &&
+        signIn ? (
           // Keyed: one chat's "opened" line must not stand under another chat's account.
           <SignInStrip key={view.sessionId} api={signIn} account={view.error.account} />
         ) : null}
@@ -9672,7 +9711,7 @@ export function App({
             store={shellStore}
             snapshot={shellSnapshot}
             onOpenUrl={viki.actions.openUrl}
-            codexAccount={codexEnabled ? codexAccount : undefined}
+            accounts={enabledAccounts}
             cliUpdatesApi={cliUpdatesApi}
           />
         );
@@ -11720,8 +11759,7 @@ export function App({
             : {})}
           onNavigate={navigate}
           onOpenUrl={viki.actions.openUrl}
-          {...(signIn ? { signIn } : {})}
-          {...(codexEnabled && codexProviderApi ? { codexProviderApi } : {})}
+          accountApis={enabledApis}
           renderInspection={(inspection, workspaceId) => (
             <PolicyPanel
               workspaceId={workspaceId}
@@ -11739,7 +11777,7 @@ export function App({
     if (view === "settings")
       return (
         <SettingsView
-          codexModels={codexAccount.status?.models ?? []}
+          models={accountModels}
           renderBack={renderBack}
           store={shellStore}
           page={nav.page}
@@ -12176,23 +12214,25 @@ export function App({
         }
         {...(notice !== undefined ? { notice } : {})}
         planLimit={
-          showCodexStatus ? (
-            codexProviderApi &&
-            codexAccount.status?.state === "ready" &&
-            !codexAccount.status.login_pending &&
-            !codexAccount.busy &&
-            !codexAccount.error ? (
-              <CodexLimitMeter
-                api={codexProviderApi}
+          showAccountStatus ? (
+            composerApi &&
+            composerAccount.status?.state === "ready" &&
+            !composerAccount.status.login_pending &&
+            !composerAccount.busy &&
+            !composerAccount.error ? (
+              <PlanLimitMeter
+                agent={composerAgent}
+                api={composerApi}
                 refreshKey={`${selectedId ?? ""}:${replyLanded}`}
               />
             ) : undefined
-          ) : limitsApi && normalMode && (selectedId !== null || !severalAccounts) ? (
+          ) : accountApis?.claude && normalMode && (selectedId !== null || !severalAccounts) ? (
             // With several accounts each has its own plan, and a chat not started yet can still
             // choose one, so there is none to show. A chat on another account starts empty.
             <PlanLimitMeter
+              agent="claude"
               key={severalAccounts ? selectedId : null}
-              api={limitsApi}
+              api={accountApis.claude}
               sessionId={selectedId}
               botId={botHere ? botHere.botId : null}
               refreshKey={replyLanded}
@@ -14019,7 +14059,9 @@ export function App({
                         },
                       }
                     : {})}
-                  {...(limitsApi && normalMode && !composerCodex ? { limitsApi } : {})}
+                  {...(composerApi && normalMode && !hasOwnAccount(composerAgent)
+                    ? { accountApi: composerApi }
+                    : {})}
                   {...(botLearningApi ? { learningApi: botLearningApi } : {})}
                   nextRuns={botNextRuns}
                   labelOf={(id) =>
@@ -14672,8 +14714,9 @@ export function App({
           editorSnapshot.editors[key]?.status === "unavailable"
         );
       }) ||
-        (selectedCodex &&
-          (codexAccount.error || (codexAccount.status && codexAccount.status.state !== "ready"))))
+        (selectedAccount &&
+          (selectedAccount.error ||
+            (selectedAccount.status && selectedAccount.status.state !== "ready"))))
     )
       return publish(null);
     if (
@@ -14700,8 +14743,13 @@ export function App({
       if (editors.capacityAvailable(key) && (!draft || draft.status === "loading"))
         return publish("Restoring your chat…");
     }
-    if (codexEnabled && selectedCodex && !codexAccount.status && !codexAccount.error)
-      return publish("Checking Codex…");
+    if (
+      selectedAccount &&
+      accountApi(selectedAgent) &&
+      !selectedAccount.status &&
+      !selectedAccount.error
+    )
+      return publish(tf("chat.agent.account.checking", { agent: agentLabel(selectedAgent) }));
     publish(null);
   });
 
@@ -15383,10 +15431,7 @@ export function App({
     })
       ? {
           own: agent,
-          agents: handOverAgents(agent, {
-            claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
-            ...(codexEnabled ? { codex: codexBlockedReason(codexAccount.status?.state) } : {}),
-          }),
+          agents: handOverAgents(agent, handOverReasons),
           onMenu: setMentioning,
         }
       : undefined;
@@ -15511,10 +15556,10 @@ export function App({
         )}
         {focused ? <HandsFreeNotice key="voice-notice" handsFree={paneHandsFree} /> : null}
         {focused ? <HandsFreeStrip key="voice-strip" handsFree={paneHandsFree} /> : null}
-        {codex && codexAccount.status?.state !== "ready" && (
+        {hasOwnAccount(agent) && accounts[agent].status?.state !== "ready" && (
           <div className="history-note">
-            <CodexAccountMessage account={codexAccount} />
-            <CodexAccountControls account={codexAccount} />
+            <AccountMessage agent={agent} account={accounts[agent]} />
+            <AccountControls agent={agent} account={accounts[agent]} />
             <button
               type="button"
               className="btn txt sm"
@@ -16171,7 +16216,9 @@ export function App({
             {sessionActionNotice}
             <div className="chat-setup-notices">
               <ChatOnlyBanner snapshot={shellSnapshot} onCommand={onCommand} />
-              {!selectedCodex && <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />}
+              {!hasOwnAccount(selectedAgent) && (
+                <ReadinessBanner snapshot={shellSnapshot} onCommand={onCommand} />
+              )}
             </div>
             {agentChangesApi ? (
               <AgentChanges

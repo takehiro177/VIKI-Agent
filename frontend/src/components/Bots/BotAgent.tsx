@@ -2,11 +2,11 @@
 import { useRef, useState } from "react";
 import { en, type Key } from "../../i18n";
 import { t } from "../../i18n/t";
+import type { AgentAccount } from "../../state/agentAccount";
 import { codexModelOption } from "../../state/chatAgents";
-import type { CodexAccount } from "../../state/codexProvider";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { AgentIcon } from "../AgentMark/AgentMark";
-import { CodexAccountMessage } from "../Cards/CodexSignIn";
+import { AccountMessage } from "../Cards/AccountSignIn";
 import "./BotAgent.css";
 
 const KEY = "bots.codex";
@@ -58,7 +58,7 @@ export interface BotAgents {
   writable: boolean;
   pending: string | null;
   failed: string | null;
-  account: CodexAccount | null;
+  account: AgentAccount | null;
   codexModels?: ReadonlyMap<string, CodexPick> | null;
   chooseModel?(id: string, value: CodexPick | null): Promise<void>;
   openProviders(): void;
@@ -68,7 +68,7 @@ export interface BotAgents {
 export function useBotAgents(
   store: ShellStore,
   snapshot: ShellSnapshot,
-  account: CodexAccount | null,
+  account: AgentAccount | null,
   openProviders: () => void,
 ): BotAgents | null {
   const [pending, setPending] = useState<string | null>(null);
@@ -227,7 +227,7 @@ export function BotAgentHint({
       {codex && !account && <p role="alert">Codex is unavailable in this window.</p>}
       {codex && account && needsSetup && (
         <p>
-          <CodexAccountMessage account={account} />{" "}
+          <AccountMessage agent="codex" account={account} />{" "}
           <button type="button" className="btn txt sm" onClick={agents.openProviders}>
             Open Providers
           </button>

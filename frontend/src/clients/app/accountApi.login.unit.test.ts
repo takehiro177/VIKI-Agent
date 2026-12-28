@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createProviderLoginApi, ProviderLoginApiError } from "./providerLoginApi";
+import { AccountApiError, createAccountApi } from "./accountApi";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,14 +11,14 @@ function reply(body: unknown, status = 200): typeof fetch {
 const code = (promise: Promise<unknown>) =>
   promise.then(
     () => null,
-    (error: unknown) => (error instanceof ProviderLoginApiError ? error.code : "other"),
+    (error: unknown) => (error instanceof AccountApiError ? error.code : "other"),
   );
 
 test("open posts to the login route with the token, no body", async () => {
   const fetchImpl = reply({ opened: true });
-  await createProviderLoginApi("tok", fetchImpl).open();
+  await createAccountApi("claude", "tok", fetchImpl).startLogin();
   const [url, init] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
-  expect(url).toBe("/api/v2/provider/login");
+  expect(url).toBe("/api/v2/provider/claude/login");
   expect(init.method).toBe("POST");
   expect(init.headers).toEqual({ authorization: "Bearer tok" });
   expect(init.body).toBeUndefined();
@@ -27,25 +27,31 @@ test("open posts to the login route with the token, no body", async () => {
 test("open names the account it signs in for in the query", async () => {
   const fetchImpl = reply({ opened: true });
   const account = "11111111-1111-4111-8111-111111111111";
-  await createProviderLoginApi("tok", fetchImpl).open(undefined, account);
+  await createAccountApi("claude", "tok", fetchImpl).startLogin(undefined, account);
   const [url] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
-  expect(url).toBe(`/api/v2/provider/login?account=${account}`);
+  expect(url).toBe(`/api/v2/provider/claude/login?account=${account}`);
 });
 
 test("only exactly {opened: true} is an answer", async () => {
   for (const body of [{}, { opened: false }, { opened: "true" }, { opened: true, extra: 1 }]) {
-    expect(await code(createProviderLoginApi("tok", reply(body)).open())).toBe("unavailable");
+    expect(await code(createAccountApi("claude", "tok", reply(body)).startLogin())).toBe(
+      "unavailable",
+    );
   }
 });
 
 test("a refusal carries its code, else unavailable", async () => {
   const refused = reply({ error: { code: "provider_unavailable", message: "x" } }, 409);
-  expect(await code(createProviderLoginApi("tok", refused).open())).toBe("provider_unavailable");
-  expect(await code(createProviderLoginApi("tok", reply({}, 500)).open())).toBe("unavailable");
+  expect(await code(createAccountApi("claude", "tok", refused).startLogin())).toBe(
+    "provider_unavailable",
+  );
+  expect(await code(createAccountApi("claude", "tok", reply({}, 500)).startLogin())).toBe(
+    "unavailable",
+  );
 });
 
 test("an answer that is no object or over 64 KiB leaves the outcome open, with no refusal code", async () => {
-  expect(await code(createProviderLoginApi("tok", reply([])).open())).toBe("other");
+  expect(await code(createAccountApi("claude", "tok", reply([])).startLogin())).toBe("other");
   // Padded with trailing whitespace, not a second key: an otherwise-valid {opened: true} body
   // that JSON.parse would still accept as a 1-key success shape if the cap let it through, so
   // this only fails for the byte cap, never for the exact-shape check.
@@ -53,7 +59,7 @@ test("an answer that is no object or over 64 KiB leaves the outcome open, with n
     async () =>
       new Response(`${JSON.stringify({ opened: true })}${" ".repeat(70 * 1024)}`, { status: 200 }),
   ) as typeof fetch;
-  expect(await code(createProviderLoginApi("tok", big).open())).toBe("other");
+  expect(await code(createAccountApi("claude", "tok", big).startLogin())).toBe("other");
 });
 
 test("the request aborts at the 15 s timeout, not before", async () => {
@@ -63,8 +69,8 @@ test("the request aborts at the 15 s timeout, not before", async () => {
     signal = init?.signal ?? undefined;
     return new Promise<Response>(() => {});
   }) as typeof fetch;
-  void createProviderLoginApi("tok", hung)
-    .open()
+  void createAccountApi("claude", "tok", hung)
+    .startLogin()
     .catch(() => undefined);
   await vi.advanceTimersByTimeAsync(14_999);
   expect(signal?.aborted).toBe(false);
@@ -76,8 +82,8 @@ test("an aborted signal never reaches fetch", async () => {
   const fetchImpl = reply({ opened: true });
   const controller = new AbortController();
   controller.abort();
-  await expect(createProviderLoginApi("tok", fetchImpl).open(controller.signal)).rejects.toThrow(
-    "cancelled",
-  );
+  await expect(
+    createAccountApi("claude", "tok", fetchImpl).startLogin(controller.signal),
+  ).rejects.toThrow("cancelled");
   expect(fetchImpl).not.toHaveBeenCalled();
 });

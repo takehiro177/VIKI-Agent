@@ -2,7 +2,7 @@
  * takes no usage client: today's use lives on Bots > Usage. */
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
+import type { AccountApi, PlanLimitReading } from "../../clients/app/accountApi";
 import { t, tf } from "../../i18n/t";
 import { BotHomeUsage, type BotHomeUsageProps } from "./BotHomeUsageLine";
 
@@ -23,14 +23,14 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
   };
 }
 
-function apis(over: { limits?: LimitsApi["get"] } = {}) {
+function apis(over: { limits?: AccountApi["limits"] } = {}) {
   const get = vi.fn(over.limits ?? (async () => reading()));
-  return { get, limitsApi: { get } as LimitsApi };
+  return { get, accountApi: { limits: get, startLogin: async () => {} } satisfies AccountApi };
 }
 
 function setup(a: ReturnType<typeof apis>, over: Partial<BotHomeUsageProps> = {}) {
   const props: BotHomeUsageProps = {
-    limitsApi: a.limitsApi,
+    accountApi: a.accountApi,
     botId: "bot-1",
     nextRuns: [],
     shown: true,

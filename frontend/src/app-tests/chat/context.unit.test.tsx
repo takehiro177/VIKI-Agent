@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
+import type { AccountApi, PlanLimitReading } from "../../clients/app/accountApi";
 import type { ContextApi, ContextReport } from "../../clients/conversations/contextApi";
-import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
 import type { Envelope, EventMap } from "../../protocol";
 import { fakeDurable } from "../../testDurable";
 
@@ -313,10 +313,12 @@ test("a limits reading shows weekly usage in the plan meter", async () => {
       seven_day: { utilization: 0.42, resets_at: resetsAt },
     },
   };
-  const limitsApi: LimitsApi = { get: vi.fn().mockResolvedValue(reading) };
+  const limitsApi: AccountApi = { limits: vi.fn().mockResolvedValue(reading), startLogin: vi.fn() };
   const rest = fakeRest();
   const { viki } = fakeViki();
-  render(<App viki={viki} rest={rest} durable={fakeDurable()} limitsApi={limitsApi} />);
+  render(
+    <App viki={viki} rest={rest} durable={fakeDurable()} accountApis={{ claude: limitsApi }} />,
+  );
   expect(await screen.findByText("42% used")).toBeTruthy();
   viki.client.close();
 });

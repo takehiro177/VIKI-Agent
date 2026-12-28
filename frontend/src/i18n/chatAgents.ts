@@ -4,6 +4,31 @@ export const catalog = defineCatalog({
   en: {
     "chat.agent.claude": "Claude Code",
     "chat.agent.codex": "Codex",
+    "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",
+    "chat.agent.account.sign_in_again": "Sign in again",
+    "chat.agent.account.cancel": "Cancel sign-in",
+    "chat.agent.account.check": "Check {agent}",
+    "chat.agent.account.checking": "Checking {agent}…",
+    "chat.agent.account.unknown": "{agent} status is unknown.",
+    "chat.agent.account.guide.codex": "Codex CLI setup",
+    "chat.agent.account.install": "Install or update the {agent} CLI, then check {agent}.",
+    "chat.agent.account.missing": "CLI not found",
+    "chat.agent.account.outdated": "Update needed",
+    "chat.agent.account.signed_out": "Signed out",
+    "chat.agent.account.ready": "Ready",
+    "chat.agent.account.unavailable": "Unavailable",
+    "chat.agent.account.notify":
+      "{agent} can't start: its settings file in VIKI Agent's data folder names a program to run after each turn. Remove the notify line from {path}, then try again.",
+    "chat.agent.account.browser":
+      "Use your browser to finish signing in. VIKI Agent is checking for completion.",
+    "chat.agent.account.error.check":
+      "Couldn't check {agent}. Try again when the CLI is available.",
+    "chat.agent.account.error.sign_in":
+      "Couldn't confirm {agent} sign-in. Check its status to continue.",
+    "chat.agent.account.error.cancel": "Couldn't cancel sign-in. Check its status to continue.",
+    "chat.agent.account.about.codex":
+      "{agent} keeps a separate sign-in and chat history for VIKI Agent.",
+    "chat.agent.account.pending": "Sign-in in progress",
     "chat.agent.label": "Agent: {agent}",
     "chat.agent.row": "{now} now, {before} before",
     "chat.agent.choose": "Choose an agent",

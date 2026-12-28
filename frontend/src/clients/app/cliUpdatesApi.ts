@@ -1,7 +1,7 @@
+import { CHAT_AGENTS as IDS } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
 
 const PATH = "/api/v2/cli-updates";
-const IDS = ["claude", "codex"] as const;
 const PLANS = ["update", "command", "missing"] as const;
 const STATES = ["idle", "waiting", "updating", "updated", "unchanged", "failed", "broken"] as const;
 const REASONS = ["", "locked", "timeout", "start", "exit", "offline"] as const;

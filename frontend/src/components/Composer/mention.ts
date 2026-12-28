@@ -1,6 +1,6 @@
 /** `@` in the message box: the word being typed, the agents it can name, and what keeps one of
  * them from taking work. The message stays plain text. */
-import type { CodexState } from "../../clients/app/codexProviderApi";
+import type { AccountState } from "../../clients/app/accountApi";
 import type { ProviderReadiness } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
 import { CHAT_AGENTS, type ChatAgent } from "../../state/chatAgents";
@@ -44,7 +44,7 @@ export function claudeBlockedReason(claude: ProviderReadiness | undefined): stri
   return undefined;
 }
 
-export function codexBlockedReason(state: CodexState | undefined): string | undefined {
+export function accountBlockedReason(state: AccountState | undefined): string | undefined {
   if (state === "missing") return t("chat.agent.mention.missing");
   if (state === "signed_out") return t("chat.agent.mention.signed_out");
   if (state === "unavailable") return t("chat.agent.mention.not_ready");

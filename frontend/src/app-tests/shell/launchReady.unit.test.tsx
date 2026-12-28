@@ -2,7 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App, type AppProps } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
-import type { CodexStatus } from "../../clients/app/codexProviderApi";
+import type { AccountStatus } from "../../clients/app/accountApi";
 import type { SessionMetadataApi } from "../../clients/conversations/sessionMetadataApi";
 import { createBotsApi } from "../../clients/messaging/botsApi";
 import { createProfileApi } from "../../clients/profiles/profileApi";
@@ -309,14 +309,14 @@ test.each(["routines", "roots"])("waits for sidebar data when %s finishes last",
 test.each([true, false])(
   "checks Codex once without waiting for sign-in (draft pending: %s)",
   async (loading) => {
-    const account = Promise.withResolvers<CodexStatus>();
+    const account = Promise.withResolvers<AccountStatus>();
     const status = vi.fn(() => account.promise);
     const { change } = await launch({
       shell: fakeShellApi({
         settings: settingsFixture({ "onboarding.completed": true, "chat.default_agent": "codex" }),
         capabilities: capabilitiesFixture({ features: { codex: true } }),
       }),
-      codexProviderApi: { status, limits: never, startLogin: never, cancelLogin: never },
+      accountApis: { codex: { status, limits: never, startLogin: never, cancelLogin: never } },
       durable: loading ? { ...fakeDurable(), getDraft: never } : fakeDurable(),
     });
     expect(status).toHaveBeenCalledTimes(1);

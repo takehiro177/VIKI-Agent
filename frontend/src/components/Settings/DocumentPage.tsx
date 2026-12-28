@@ -1,7 +1,7 @@
 /**
  * A settings page built from the document: General, Chat and Privacy. Each row
  * saves on its own — one `patch({[key]: value})` per change, no Apply button — because the keys
- * here are independent (only a new Codex model also clears its effort) and a page-wide Save would
+ * here are independent (only a new model for an agent with its own account also clears its effort) and a page-wide Save would
  * make a stale revision cost the user four edits instead of one. Appearance is the deliberate exception (its controls preview live,
  * so they need Apply/Cancel).
  *
@@ -23,8 +23,8 @@
  */
 
 import { type ReactElement, useContext, useRef, useState } from "react";
+import type { AccountApi } from "../../clients/app/accountApi";
 import { ModelConnectionsContext } from "../../clients/app/modelConnectionsApi";
-import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
 import {
   type ClaudeAccountView,
   DEFAULT_ACCOUNT,
@@ -35,7 +35,12 @@ import {
 import type { SettingsPage } from "../../commands";
 import { en, type Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
-import { agentLabel, type ChatAgent } from "../../state/chatAgents";
+import {
+  ACCOUNT_AGENTS,
+  agentLabel,
+  CHAT_CAPABILITIES,
+  type ChatAgent,
+} from "../../state/chatAgents";
 import {
   DictationSettingsPanel,
   useDictationStatus,
@@ -73,7 +78,9 @@ const AVATAR_NAME_KEY: Readonly<Record<string, string>> = {
 };
 
 export interface DocumentPageProps {
-  codexModels?: readonly import("../../protocol").CodexModelOption[];
+  models?: Readonly<
+    Partial<Record<ChatAgent, readonly import("../../protocol").CodexModelOption[]>>
+  >;
   page: SettingsPage;
   settings: SettingsView;
   /** The `<h2>`'s id, so the `<section>` can name itself with it. */
@@ -88,7 +95,7 @@ export interface DocumentPageProps {
    * default while capabilities are unread. */
   accounts?: readonly ClaudeAccountView[] | undefined;
   /** Sign in for one of `accounts`; absent, the accounts list offers no Sign in. */
-  signIn?: ProviderLoginApi | undefined;
+  signIn?: AccountApi | undefined;
 }
 
 /** The keys whose choices depend on what is installed; the `voice.read_aloud_*` keys are not. */
@@ -107,7 +114,7 @@ function fieldText(code: string): string {
 }
 
 export function DocumentPage({
-  codexModels = [],
+  models = {},
   page,
   settings,
   headingId,
@@ -168,9 +175,10 @@ export function DocumentPage({
   }
 
   async function save(key: string, value: unknown, onRefused?: () => void): Promise<void> {
+    const agent = ACCOUNT_AGENTS.find((id) => CHAT_CAPABILITIES[id].defaults.model === key);
     const changes = {
       [key]: value,
-      ...(key === "chat.codex_model" ? { "chat.codex_effort": null } : {}),
+      ...(agent ? { [CHAT_CAPABILITIES[agent].defaults.effort]: null } : {}),
     };
     setStatus((current) => ({ ...current, [key]: "saving" }));
     setErrors((current) => ({ ...current, [key]: "" }));
@@ -220,19 +228,25 @@ export function DocumentPage({
    * than typed text, so the row intercepts them by key before `SettingRow`'s control-by-`kind`
    * dispatch would render a text field. */
   function row(key: string): ReactElement {
-    if (key === "chat.codex_model" || key === "chat.codex_effort") {
-      const model = settings.effective["chat.codex_model"];
-      const selected = codexModels.find((row) => (model ? row.value === model : row.is_default));
+    const agent = ACCOUNT_AGENTS.find((id) => {
+      const { model, effort } = CHAT_CAPABILITIES[id].defaults;
+      return key === model || key === effort;
+    });
+    if (agent) {
+      const { defaults } = CHAT_CAPABILITIES[agent];
+      const catalog = models[agent] ?? [];
+      const model = settings.effective[defaults.model];
+      const selected = catalog.find((row) => (model ? row.value === model : row.is_default));
       const choices =
-        key === "chat.codex_model"
-          ? codexModels
+        key === defaults.model
+          ? catalog
           : (selected?.reasoning_efforts ?? []).map((value) => ({ value, label: value }));
       const value = settings.effective[key];
       // Only read as disabled: a disabled select would drop the keyboard focus.
       // The efforts listed are the saved model's: none is offered while a new model saves.
       const saving =
         status[key] === "saving" ||
-        (key === "chat.codex_effort" && status["chat.codex_model"] === "saving");
+        (key === defaults.effort && status[defaults.model] === "saving");
       return fieldRow(key, (_label, labelId) => (
         <select
           className="settings-select"
@@ -244,7 +258,7 @@ export function DocumentPage({
             if (!saving) enqueue(key, event.target.value || null);
           }}
         >
-          <option value="">Use Codex default</option>
+          <option value="">Use {agentLabel(agent)} default</option>
           {typeof value === "string" && !choices.some((row) => row.value === value) && (
             <option disabled value={value}>
               {value} (unavailable)

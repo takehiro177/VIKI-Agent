@@ -211,7 +211,7 @@ transcript lookup, search, the running-session registry and links between chats 
 account's home. Each account folder is a protected location: a vault or project inside one is
 refused, exports, backups and restores do not write into one, and exports show it as
 `<claude-2>`, `<claude-3>` and so on. A Sign in request can name an account
-(`POST /api/v2/provider/login?account=<id>`); its console then gets that account's folder as
+(`POST /api/v2/provider/claude/login?account=<id>`); its console then gets that account's folder as
 `CLAUDE_CONFIG_DIR`. `/api/v2/capabilities` lists the accounts, the default first, as
 `provider.claude.accounts`: each `{"id", "label", "folder_exists"}`, with no path. Settings imports
 skip both keys.

@@ -59,7 +59,7 @@ def test_context_and_limits_routes_gate_before_any_actor(
 ) -> None:
     caplog.set_level(logging.DEBUG)
     context_path = f"/api/v2/sessions/{ident()}/context"
-    limits_path = "/api/v2/limits"
+    limits_path = "/api/v2/provider/claude/limits"
     with running(tmp_path) as app:
         client = app.client
         context_answers = [
@@ -109,7 +109,7 @@ def test_the_bound_observer_feeds_the_limits_route(tmp_path: Path) -> None:
         observe = manager._config.observe_limits
         assert observe is not None
         observe(reading)
-        response = app.client.get("/api/v2/limits", headers=SERVER_BEARER)
+        response = app.client.get("/api/v2/provider/claude/limits", headers=SERVER_BEARER)
     assert response.status_code == 200
     assert response.json() == {"observation": sanitize_reading(reading)}
 

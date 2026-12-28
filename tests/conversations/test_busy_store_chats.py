@@ -453,7 +453,7 @@ def test_a_new_codex_chat_keeps_the_owners_default_mode_while_the_app_saves(
 ) -> None:
     rig = Rig(tmp_path)
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    assert rig.settings.codex_mode() == "full_access"
+    assert rig.settings.chat_mode("codex") == "full_access"
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         Commit(monkeypatch, rig.state.store)

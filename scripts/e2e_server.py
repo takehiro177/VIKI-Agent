@@ -125,11 +125,11 @@ from viki_agent.__main__ import (  # noqa: E402
     cli_version,
     vault_skills,
 )
-from viki_agent.app.codex_login import CodexLogin  # noqa: E402
 from viki_agent.app.diagnostics import ProviderChecks, Readiness  # noqa: E402
 from viki_agent.catalog import Catalog  # noqa: E402
 from viki_agent.drivers.claude.driver import DriverConfig  # noqa: E402
 from viki_agent.drivers.claude.transport import ChildProcess, Spawner  # noqa: E402
+from viki_agent.drivers.codex.account import CodexAccount  # noqa: E402
 from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION  # noqa: E402
 from viki_agent.session import SessionManager  # noqa: E402
 from viki_agent.state import AppState, user_defaults  # noqa: E402
@@ -386,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         denied_roots=services.denied_roots,
         app_version=_app_version(),
         voice_worker=voice_worker,
-        codex_login=CodexLogin(cfg.data_dir) if args.codex else None,
+        provider_accounts={"codex": CodexAccount(cfg.data_dir)} if args.codex else None,
     )
     # Before the static Mount at "/", which matches everything and would answer these first.
     app.router.routes[:0] = _test_routes(token, opened, written, previews)

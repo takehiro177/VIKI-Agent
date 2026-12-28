@@ -10,7 +10,7 @@
  */
 
 import { type FormEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
-import { type ProviderLoginApi, ProviderLoginApiError } from "../../clients/app/providerLoginApi";
+import { type AccountApi, AccountApiError } from "../../clients/app/accountApi";
 import type { ClaudeAccountView } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
@@ -33,7 +33,7 @@ export interface ClaudeAccountsFieldProps {
   labelId: string;
   readOnlyNoticeId: string | null;
   /** Absent: no Sign in buttons. */
-  signIn?: ProviderLoginApi | undefined;
+  signIn?: AccountApi | undefined;
   /** Takes a function from the newest list (queued saves included) to the JSON to save, so two
    * quick changes build on each other instead of on the list this field was drawn with.
    * `onRefused` runs if that save is refused. */
@@ -45,7 +45,7 @@ function SignInButton({
   account,
   name,
 }: {
-  api: ProviderLoginApi;
+  api: AccountApi;
   account: string;
   name: string;
 }): ReactElement {
@@ -63,10 +63,10 @@ function SignInButton({
     setOpened(false);
     setRefusal(null);
     try {
-      await api.open(controller.signal, account);
+      await api.startLogin(controller.signal, account);
       setOpened(true);
     } catch (error) {
-      setRefusal(error instanceof ProviderLoginApiError ? error.code : "no_answer");
+      setRefusal(error instanceof AccountApiError ? error.code : "no_answer");
     }
     setBusy(false);
   }

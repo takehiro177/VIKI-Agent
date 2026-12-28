@@ -20,10 +20,10 @@ from datetime import datetime
 from typing import Any, cast
 
 from viki_agent.app import handover_words as words
-from viki_agent.app.codex_login import CodexLimits, CodexLogin
 from viki_agent.code.handovers import MAX_MOVED, HandoverRefused, Handovers, HandoverView
 from viki_agent.code.worker_chats import Role
 from viki_agent.conversations.handovers import handed_over, parse_number
+from viki_agent.drivers.account import AskedAccount
 from viki_agent.drivers.app_tools import AppTool, AppToolAnswer, AppToolCall, Ask
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.drivers.roster import provider
@@ -66,20 +66,23 @@ def claude_limit(reading: Mapping[str, object] | None) -> int | None:
     return until if until is not None and until > time.time() else None
 
 
-async def codex_facts(login: CodexLogin, _session_id: str, fresh: bool) -> AgentFacts:
+async def account_facts(account: AskedAccount, session_id: str, fresh: bool) -> AgentFacts:
     if fresh:
-        status, limits = await asyncio.gather(login.status(), login.limits())
+        status, limits = await asyncio.gather(account.status(), account.limits(session_id))
     else:
-        status, limits = login.known or await login.status(), login.known_limits
+        status, limits = account.known or await account.status(), account.known_limits
     windows = (
-        (limits.five_hour_limit, limits.weekly_limit) if isinstance(limits, CodexLimits) else ()
+        (limits["windows"]["five_hour"], limits["windows"]["seven_day"])
+        if isinstance(limits, dict)
+        else ()
     )
     ends = [
-        window.resets_at
+        window["resets_at"]
         for window in windows
         if window is not None
-        and window.used_percent >= 100
-        and (window.resets_at is None or window.resets_at > time.time())
+        and window["utilization"] is not None
+        and window["utilization"] >= 1
+        and (window["resets_at"] is None or window["resets_at"] > time.time())
     ]
     known = [end for end in ends if end is not None]
     efforts = [

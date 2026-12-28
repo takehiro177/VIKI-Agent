@@ -1,4 +1,4 @@
-"""The authenticated route that opens Claude Code's own sign-in, `claude auth login --claudeai`,
+"""The account service that opens Claude Code's own sign-in, `claude auth login --claudeai`,
 in a terminal window of its own on the user's click: Windows PowerShell on Windows, Terminal on
 macOS, the desktop's terminal on Linux (`winproc.open_console`).
 
@@ -26,19 +26,17 @@ import functools
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
-from typing import Any
 
 import anyio
 from anyio.to_thread import run_sync
-from starlette.requests import Request
 from starlette.responses import Response
-from starlette.routing import Route
 
 from viki_agent import config, winproc
 from viki_agent.accounts import DEFAULT, ClaudeAccounts
 from viki_agent.api_json import failure, json_response
+from viki_agent.drivers.account import AccountUsage
 from viki_agent.drivers.claude import control
 
 # Read at call time, so tests can patch it.
@@ -46,48 +44,45 @@ LOGIN_SUPPORTED = sys.platform in ("win32", "darwin", "linux")
 MAX_LOGIN_REQUESTS = 2
 _LOGGER = logging.getLogger(__name__)
 
-_REFUSALS = {
-    "unauthorized": (401, "Can't authenticate. Open VIKI Agent again."),
-    "forbidden_origin": (403, "This window can't do that."),
-    "invalid_query": (400, "Check what was sent."),
-    "unknown_account": (400, "This Claude account is no longer set up. Check Settings › Chat."),
-    "unsupported_platform": (409, "Signing in from VIKI Agent works on Windows, macOS and Linux."),
-    "provider_unavailable": (409, "VIKI Agent can't start Claude Code right now."),
-    "overloaded": (429, "Busy right now. Wait a moment, then try again."),
-    "start_failed": (503, "Couldn't start the sign-in."),
-}
 
+class ClaudeAccount:
+    """The CLI is unavailable while readiness says no Claude may start.
+    Without accounts a sign-in takes no query.
+    """
 
-def _refusal(code: str) -> Response:
-    status, message = _REFUSALS[code]
-    return failure(code, message, status)
+    refusals: Mapping[str, tuple[int, str]] = {
+        # The limits route's original messages. Sign-in uses the common window messages.
+        "unauthorized": (401, "Authentication is required."),
+        "forbidden_origin": (403, "This origin is not allowed."),
+        "invalid_query": (400, "The limits request is invalid."),
+        "unknown_account": (400, "This Claude account is no longer set up. Check Settings › Chat."),
+        "unsupported_platform": (
+            409,
+            "Signing in from VIKI Agent works on Windows, macOS and Linux.",
+        ),
+        "provider_unavailable": (409, "VIKI Agent can't start Claude Code right now."),
+        "overloaded": (429, "Busy right now. Wait a moment, then try again."),
+        "start_failed": (503, "Couldn't start the sign-in."),
+    }
 
+    def __init__(
+        self,
+        cli: Callable[[], Path | None],
+        reading: Callable[[str | None, str | None], Awaitable[AccountUsage | None]],
+        accounts: ClaudeAccounts | None,
+    ) -> None:
+        self._cli = cli
+        self._reading = reading
+        self._accounts = accounts
+        self._capacity = anyio.CapacityLimiter(MAX_LOGIN_REQUESTS)
+        self.workers: set[asyncio.Task[Response]] = set()
 
-def provider_login_routes(
-    *,
-    cli: Callable[[], Path | None],
-    authorized: Callable[[Request], bool],
-    origins: frozenset[str],
-    workers: set[asyncio.Task[Any]],
-    accounts: ClaudeAccounts | None = None,
-) -> list[Route]:
-    """`cli` answers the executable the console may start, or None while readiness says no
-    claude may start. Without `accounts` a sign-in takes no query."""
-    capacity = anyio.CapacityLimiter(MAX_LOGIN_REQUESTS)
+    async def limits(
+        self, session_id: str | None = None, bot_id: str | None = None
+    ) -> AccountUsage | None:
+        return await self._reading(session_id, bot_id)
 
-    def account_home(request: Request) -> Path | None | str:
-        """The extra account's home a sign-in targets, None for the default, or the refusal."""
-        pairs = request.query_params.multi_items()
-        if not pairs:
-            return None
-        if accounts is None or len(pairs) != 1 or pairs[0][0] != "account":
-            return "invalid_query"
-        home = accounts.home_for(pairs[0][1])
-        if home is None:
-            return "unknown_account"
-        return None if pairs[0][1] == DEFAULT else home
-
-    async def open_sign_in(exe: Path, home: Path | None) -> Response:
+    async def open_sign_in(self, exe: Path, home: Path | None) -> Response:
         # Not child_env: its SDK markers are for SDK sessions only. Only the SDK's copy is
         # pinned against auto-update; the user's own install keeps its own setting.
         env = winproc.scrub_env(os.environ)
@@ -105,44 +100,47 @@ def provider_login_routes(
         try:
             await run_sync(start)
         except OSError, ValueError:
-            return _refusal("start_failed")
+            status, message = self.refusals["start_failed"]
+            return failure("start_failed", message, status)
         return json_response({"opened": True})
 
-    async def admitted(request: Request) -> Response:
-        if request.headers.get("origin") not in origins:
-            return _refusal("forbidden_origin")
+    async def begin(self, account: str | None = None) -> str | None:
         if not LOGIN_SUPPORTED:
-            return _refusal("unsupported_platform")
-        home = account_home(request)
-        if isinstance(home, str):
-            return _refusal(home)
-        exe = cli()
+            return "unsupported_platform"
+        home = None
+        if account is not None:
+            if self._accounts is None:
+                return "invalid_query"
+            home = self._accounts.home_for(account)
+            if home is None:
+                return "unknown_account"
+            if account == DEFAULT:
+                home = None
+        exe = self._cli()
         if exe is None:
-            return _refusal("provider_unavailable")
+            return "provider_unavailable"
         permit = object()
         try:
-            capacity.acquire_on_behalf_of_nowait(permit)
+            self._capacity.acquire_on_behalf_of_nowait(permit)
         except anyio.WouldBlock:
-            return _refusal("overloaded")
-        worker = asyncio.create_task(open_sign_in(exe, home))
-        workers.add(worker)
+            return "overloaded"
+        worker = asyncio.create_task(self.open_sign_in(exe, home))
+        self.workers.add(worker)
 
         def done(task: asyncio.Task[Response]) -> None:
-            workers.discard(task)
-            capacity.release_on_behalf_of(permit)
+            self.workers.discard(task)
+            self._capacity.release_on_behalf_of(permit)
             if not task.cancelled():
                 task.exception()
 
         worker.add_done_callback(done)
         try:
-            return await asyncio.shield(worker)
+            response = await asyncio.shield(worker)
+            return None if response.status_code == 200 else "start_failed"
         except Exception as error:
             _LOGGER.warning("sign-in console failed (%s)", type(error).__name__)
-            return _refusal("start_failed")
+            return "start_failed"
 
-    async def handler(request: Request) -> Response:
-        response = await admitted(request) if authorized(request) else _refusal("unauthorized")
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    return [Route("/api/v2/provider/login", handler, methods=["POST"])]
+    async def close(self) -> None:
+        if self.workers:
+            await asyncio.gather(*self.workers, return_exceptions=True)

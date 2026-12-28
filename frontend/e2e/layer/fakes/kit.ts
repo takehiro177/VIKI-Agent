@@ -4,8 +4,8 @@
  * Session frames carry `request_id: ""`; frames can be sent only after `socket.open()`.
  */
 import { GENERATION } from "../../../src/accept/m3b/fakes";
+import type { AccountApi } from "../../../src/clients/app/accountApi";
 import type { ContextApi } from "../../../src/clients/conversations/contextApi";
-import type { LimitsApi } from "../../../src/clients/conversations/limitsApi";
 import type { Envelope, EventMap, ModelOption } from "../../../src/protocol";
 import { HANG_GUARD_MS } from "../../../src/testing/hangGuard";
 
@@ -120,9 +120,10 @@ export function contextApi(percent: number): ContextApi {
 }
 
 /** A limits client with a weekly reading at 37 % that resets in an hour. */
-export function limitsApi(): LimitsApi {
+export function limitsApi(): AccountApi {
   return {
-    get: async () => {
+    startLogin: async () => {},
+    limits: async () => {
       const resets_at = Math.floor(Date.now() / 1000) + 3600;
       return {
         observed_at: new Date().toISOString(),

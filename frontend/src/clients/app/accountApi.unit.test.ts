@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createCodexProviderApi } from "./codexProviderApi";
+import { createAccountApi } from "./accountApi";
 
 test("Codex status and native sign-in use separate authenticated calls", async () => {
   const status = {
@@ -22,7 +22,7 @@ test("Codex status and native sign-in use separate authenticated calls", async (
   fetchImpl.mockResolvedValueOnce(Response.json(status));
   fetchImpl.mockResolvedValueOnce(Response.json({ opened: true }));
   fetchImpl.mockResolvedValueOnce(Response.json({ cancelled: true }));
-  const api = createCodexProviderApi("launch-token", fetchImpl);
+  const api = createAccountApi("codex", "launch-token", fetchImpl);
   expect(await api.status()).toEqual(status);
   await api.startLogin();
   await api.cancelLogin();
@@ -46,7 +46,7 @@ test("Codex status preserves only the notify reason and a bounded config path", 
     config_path: "/app data/codex/config.toml",
   };
   const fetchImpl = vi.fn<typeof fetch>();
-  const api = createCodexProviderApi("", fetchImpl);
+  const api = createAccountApi("codex", "", fetchImpl);
   for (const config_path of [status.config_path, "C:\\app data\\codex\\config.toml"]) {
     fetchImpl.mockResolvedValueOnce(Response.json({ ...status, config_path, message: "detail" }));
     expect(await api.status()).toEqual({ ...status, config_path });
@@ -77,7 +77,7 @@ test("Codex status refuses malformed catalogs and exposes no server error detail
   fetchImpl.mockResolvedValueOnce(
     Response.json({ error: { message: "native detail" } }, { status: 409 }),
   );
-  const api = createCodexProviderApi("launch-token", fetchImpl);
+  const api = createAccountApi("codex", "launch-token", fetchImpl);
   await expect(api.status()).rejects.toThrow("codex_invalid_response");
   await expect(api.status()).rejects.toThrow("codex_invalid_response");
   await expect(api.startLogin()).rejects.toThrow("codex_unavailable");
@@ -85,19 +85,37 @@ test("Codex status refuses malformed catalogs and exposes no server error detail
 
 test("Codex window readings preserve zero and represent unavailable data explicitly", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
-  const api = createCodexProviderApi("launch-token", fetchImpl);
-  const five_hour_limit = { used_percent: 28, resets_at: 1797752400 };
-  const weekly_limit = { used_percent: 0, resets_at: null };
-  fetchImpl.mockResolvedValueOnce(Response.json({ five_hour_limit, weekly_limit }));
-  fetchImpl.mockResolvedValueOnce(Response.json({ five_hour_limit: null, weekly_limit }));
+  const api = createAccountApi("codex", "launch-token", fetchImpl);
+  const reading = {
+    observed_at: null,
+    status: null,
+    limiting: null,
+    utilization: null,
+    resets_at: null,
+    windows: {
+      five_hour: { utilization: 0.28, resets_at: 1797752400 },
+      seven_day: { utilization: 0, resets_at: null },
+    },
+  };
+  fetchImpl.mockResolvedValueOnce(Response.json({ observation: reading }));
   fetchImpl.mockResolvedValueOnce(
     Response.json({
-      five_hour_limit,
-      weekly_limit: { used_percent: false, resets_at: 1797752400 },
+      observation: { ...reading, windows: { ...reading.windows, five_hour: null } },
     }),
   );
-  expect(await api.limits()).toEqual({ five_hour_limit, weekly_limit });
-  expect(await api.limits()).toEqual({ five_hour_limit: null, weekly_limit });
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({
+      observation: {
+        ...reading,
+        windows: { ...reading.windows, seven_day: { utilization: false, resets_at: 1797752400 } },
+      },
+    }),
+  );
+  expect(await api.limits()).toEqual(reading);
+  expect(await api.limits()).toEqual({
+    ...reading,
+    windows: { five_hour: null, seven_day: reading.windows.seven_day },
+  });
   await expect(api.limits()).rejects.toThrow("codex_invalid_response");
   expect(fetchImpl.mock.calls[0]).toEqual([
     "/api/v2/provider/codex/limits",

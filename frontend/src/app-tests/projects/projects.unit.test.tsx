@@ -1075,11 +1075,13 @@ test("a pending vault agent switch survives sharing and unsharing projects", asy
   const { socket, viki } = mount({
     shell,
     durable,
-    codexProviderApi: {
-      status: async () => ({ state: "ready", models: [], login_pending: false }),
-      limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-      startLogin: vi.fn(),
-      cancelLogin: vi.fn(),
+    accountApis: {
+      codex: {
+        status: async () => ({ state: "ready", models: [], login_pending: false }),
+        limits: async () => null,
+        startLogin: vi.fn(),
+        cancelLogin: vi.fn(),
+      },
     },
   });
   await settled();
@@ -1324,24 +1326,26 @@ function projectDraft(
       durable,
       ...appProps,
       organization: organization(),
-      codexProviderApi: {
-        status: async () => ({
-          state: "ready",
-          login_pending: false,
-          models: [
-            {
-              value: "gpt-project",
-              label: "Project",
-              description: "",
-              reasoning_efforts: ["high"],
-              default_reasoning_effort: "high",
-              is_default: true,
-            },
-          ],
-        }),
-        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-        startLogin: vi.fn(),
-        cancelLogin: vi.fn(),
+      accountApis: {
+        codex: {
+          status: async () => ({
+            state: "ready",
+            login_pending: false,
+            models: [
+              {
+                value: "gpt-project",
+                label: "Project",
+                description: "",
+                reasoning_efforts: ["high"],
+                default_reasoning_effort: "high",
+                is_default: true,
+              },
+            ],
+          }),
+          limits: async () => null,
+          startLogin: vi.fn(),
+          cancelLogin: vi.fn(),
+        },
       },
     },
     { overrides },

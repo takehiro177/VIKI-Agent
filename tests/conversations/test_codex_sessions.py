@@ -39,8 +39,6 @@ from tests.test_codex_driver import (
 )
 from tests.vaults.test_vault_excerpts import ACTIVE, part, vault
 from viki_agent import server, session
-from viki_agent.app import codex_login
-from viki_agent.app.codex_login import CodexLogin
 from viki_agent.code.projects import ProjectService
 from viki_agent.conversations import codex
 from viki_agent.conversations.codex import CodexConversations
@@ -48,7 +46,9 @@ from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
 from viki_agent.drivers.base import Answer, StartError
+from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import chats
+from viki_agent.drivers.codex.account import CodexAccount
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
 from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_usage import BotUsage
@@ -123,7 +123,7 @@ def _client(rig: Rig) -> TestClient:
             denied_roots=lambda: (rig.home, rig.data),
             settings=rig.settings,
             readiness=rig.readiness,
-            codex_login=CodexLogin(rig.data),
+            provider_accounts={"codex": CodexAccount(rig.data)},
         ),
         base_url="http://127.0.0.1:8765",
     )
@@ -1329,7 +1329,7 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
 ) -> None:
     rig = Rig(tmp_path)
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
-    monkeypatch.setattr(codex_login, "find_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(codex_account, "find_cli", lambda: tmp_path / "codex.exe")
     models = [
         {
             "model": "gpt-x",
