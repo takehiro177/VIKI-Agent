@@ -219,12 +219,7 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import {
-  HeaderTrail,
-  type ModeChoice,
-  modeName,
-  type ToolsToggle,
-} from "./components/Header/HeaderTrail";
+import { HeaderTrail, modeName, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
@@ -459,21 +454,20 @@ import {
 } from "./state/botTree";
 import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
-import type { AccountAgent } from "./state/chatAgents";
+import type { AccountAgent, AgentMode } from "./state/chatAgents";
 import {
   ACCOUNT_AGENTS,
+  accountChoices,
   agentLabel,
   CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
   type ContinuationPlace,
-  codexChoices,
   codexModelOption,
   continuationPlace,
   defaultChatAgent,
   hasOwnAccount,
   sessionAgent,
-  unreachableAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
 import {
@@ -620,11 +614,11 @@ import { groupRuns, runKey } from "./state/runGroups";
 import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import { rememberSent } from "./state/sentExcerpts";
 import {
-  codexTaskTitle,
   isArchiveOnly,
   missingRecords,
   sessionLabel as nativeSessionLabel,
   organizedSessions,
+  promptTitle,
   taskTitle,
 } from "./state/sessionOrganization";
 import {
@@ -1933,7 +1927,7 @@ function SessionMediaComposer({
   destinationLabel,
   accounts,
   offersAccount,
-  codex,
+  choices,
   ...props
 }: Omit<MediaComposerProps, "destinationLabel"> & {
   destinationLabel: (connections: readonly ConnectionLabel[]) => string;
@@ -1953,7 +1947,7 @@ function SessionMediaComposer({
   accounts: readonly ClaudeAccountView[];
   /** Whether a new chat here has an account to choose (`offersPick` for its folder). */
   offersAccount: boolean;
-  codex?:
+  choices?:
     | {
         model: string;
         models: NonNullable<MediaComposerProps["models"]>;
@@ -1973,7 +1967,7 @@ function SessionMediaComposer({
     chatKey: preferenceKey,
     picks,
     enabled:
-      !codex &&
+      !choices &&
       prefsApi !== undefined &&
       info === null &&
       binding === "unbound" &&
@@ -1989,15 +1983,15 @@ function SessionMediaComposer({
   const choice = useModelChoice({
     sessionId: sessionId ?? "",
     allowCurrentModel: info === null,
-    model: codex?.model ?? info?.model ?? prestart.chip?.model ?? "",
-    effort: codex?.effort ?? info?.effort ?? prestart.chip?.effort ?? "",
+    model: choices?.model ?? info?.model ?? prestart.chip?.model ?? "",
+    effort: choices?.effort ?? info?.effort ?? prestart.chip?.effort ?? "",
     // Before the first process, the chip itself already shows the saved effort.
-    nextEffort: info && !codex ? sessionView?.nextEffort : undefined,
+    nextEffort: info && !choices ? sessionView?.nextEffort : undefined,
     error: sessionView?.error ?? null,
     setModel: (id, value) => actions.setModel(id, value).finally(prestart.refresh),
     setEffort: (id, value) => actions.setEffort(id, value).finally(prestart.refresh),
     labelOf: (value) =>
-      (codex?.models ?? info?.models ?? prestart.chip?.models)?.find((m) => m.value === value)
+      (choices?.models ?? info?.models ?? prestart.chip?.models)?.find((m) => m.value === value)
         ?.label ?? value,
     agentsWorking: (sessionView?.background ?? 0) > 0,
   });
@@ -2006,7 +2000,7 @@ function SessionMediaComposer({
   const profile = binding !== undefined && binding !== "unbound";
   // Only a chat that has not started can choose: the server refuses an account for one that has.
   const choosesAccount =
-    !codex &&
+    !choices &&
     offersAccount &&
     prefsApi !== undefined &&
     sessionId === null &&
@@ -2037,21 +2031,21 @@ function SessionMediaComposer({
       {...(isConnectionModel(info?.model ?? prestart.chip?.model ?? "")
         ? { handOver: undefined }
         : {})}
-      {...(codex && profile
+      {...(choices && profile
         ? {}
-        : codex
+        : choices
           ? {
-              models: codex.models,
-              model: codex.model,
+              models: choices.models,
+              model: choices.model,
               onModel: sessionId
                 ? (value) => {
                     if (value) choice.pickModel(value);
                   }
-                : codex.onDraftModel,
-              effort: codex.effort,
-              modelEfforts: codex.efforts,
-              modelDefaultEffort: codex.defaultEffort,
-              onEffort: sessionId ? choice.pickEffort : codex.onDraftEffort,
+                : choices.onDraftModel,
+              effort: choices.effort,
+              modelEfforts: choices.efforts,
+              modelDefaultEffort: choices.defaultEffort,
+              onEffort: sessionId ? choice.pickEffort : choices.onDraftEffort,
               modelNote: choice.note,
               modelDisabledReason:
                 sessionId && !sessionView?.synced ? t("common.state.loading") : undefined,
@@ -3584,9 +3578,7 @@ export function App({
         (hasForkContent(newEditorId) ||
           draftProjects.choices.has(newEditorId) ||
           picks.has(newEditorId) ||
-          agentDrafts.choices.has(newEditorId) ||
-          agentDrafts.codex.has(newEditorId) ||
-          agentDrafts.modes.has(newEditorId));
+          agentDrafts.holds(newEditorId));
       return show(keepLanding ? openDraftIn(layout, newEditorId) : layout);
     });
   }
@@ -3618,21 +3610,20 @@ export function App({
     return accountApis?.[agent];
   }
   const signIn = accountApi("claude");
-  const codexProviderApi = accountApi("codex");
-  const codexEnabled = codexProviderApi !== undefined;
-  const codexWorkspaceReady =
-    codexEnabled &&
-    shellSnapshot.capabilities?.storage.state === "ready" &&
-    shellSnapshot.capabilities.workspace.active?.root_available === true &&
-    !shellSnapshot.recovery;
+  function agentReady(agent: ChatAgent): boolean {
+    return (
+      !hasOwnAccount(agent) ||
+      (accountApi(agent) !== undefined &&
+        shellSnapshot.capabilities?.storage.state === "ready" &&
+        shellSnapshot.capabilities.workspace.active?.root_available === true &&
+        !shellSnapshot.recovery)
+    );
+  }
+  const choosesAgent = ACCOUNT_AGENTS.some(agentReady);
   function chatAgentOf(id: string): ChatAgent {
     return sessionAgent(id, appSnapshot.sessions[id], restSnapshot.sessions);
   }
-  function chatUsesCodex(id: string): boolean {
-    return chatAgentOf(id) === "codex";
-  }
   const selectedAgent = selectedId ? chatAgentOf(selectedId) : agentDrafts.agent(newEditorId);
-  const selectedCodex = selectedAgent === "codex";
   function authError(agent: AccountAgent) {
     if (selectedAgent !== agent) return undefined;
     return (
@@ -3662,9 +3653,9 @@ export function App({
             "limit")))
     );
   }
-  const accounts = {
+  const accounts: Record<AccountAgent, AgentAccount> = {
     codex: useAgentAccount(
-      codexProviderApi,
+      accountApi("codex"),
       watchAccount(
         "codex",
         ((nav.view === "settings" && nav.page === "bots") ||
@@ -3674,8 +3665,7 @@ export function App({
       ),
       authError("codex"),
     ),
-  } satisfies Record<AccountAgent, AgentAccount>;
-  const codexAccount = accounts.codex;
+  };
   const selectedAccount = hasOwnAccount(selectedAgent) ? accounts[selectedAgent] : undefined;
   const handOverReasons: Partial<Record<ChatAgent, string | undefined>> = {
     claude: claudeBlockedReason(shellSnapshot.capabilities?.provider.claude),
@@ -3696,7 +3686,7 @@ export function App({
   const botAgents = useBotAgents(
     shellStore,
     shellSnapshot,
-    codexEnabled ? codexAccount : null,
+    accountApi("codex") ? accounts.codex : null,
     () => navigate({ view: "settings", page: "providers" }),
   );
   // One list of saved connections for the marks and tooltips of every open chat; the Composer
@@ -3714,7 +3704,7 @@ export function App({
     const info = appSnapshot.sessions[id]?.info ?? null;
     const model = info?.model ?? null;
     const provider = chatAgentOf(id);
-    const codexModel = model ?? appSnapshot.sessions[id]?.codexModel ?? null;
+    const savedModel = model ?? appSnapshot.sessions[id]?.savedModel ?? null;
     return {
       model,
       provider,
@@ -3722,7 +3712,7 @@ export function App({
       runsOn: !CHAT_CAPABILITIES[provider].connectedModels
         ? [
             agentLabel(provider),
-            info?.models.find((item) => item.value === codexModel)?.label ?? codexModel,
+            info?.models.find((item) => item.value === savedModel)?.label ?? savedModel,
           ]
             .filter(Boolean)
             .join(" · ")
@@ -4310,11 +4300,11 @@ export function App({
     for (const message of thread.messages) if (message.sessionId) botChatIds.add(message.sessionId);
   }
   // The Bot and its agent stay bound even after its settings change. Ordinary
-  // Codex chats can also have Full access, so permissions cannot identify a Bot.
-  function isCodexBot(id: string | null): boolean {
+  // chats can also have Full access, so permissions cannot identify a Bot.
+  function isAgentBot(id: string | null): boolean {
     return (
       id !== null &&
-      chatUsesCodex(id) &&
+      !CHAT_CAPABILITIES[chatAgentOf(id)].profiles &&
       (botChatIds.has(id) || typeof bindings.get(id) === "object")
     );
   }
@@ -4328,16 +4318,16 @@ export function App({
       const title = taskTitle(row, appSnapshot.sessions[row.session_id]);
       return title ? { ...row, title } : row;
     });
-  // A sent Codex chat can precede its first catalog row. Keep this display-only row
+  // A sent chat can precede its first catalog row. Keep this display-only row
   // out of the native listing used for restore, presence and transcript operations.
   for (const id of unlisted) {
     const held = appSnapshot.sessions[id];
     if (!held || held.closed || botChatIds.has(id) || chats.earlier.has(id)) continue;
-    const title = codexTaskTitle(undefined, chatViews[id]);
+    const title = promptTitle(undefined, chatViews[id]);
     if (!title) continue;
     sidebarSessions.push({
       session_id: id,
-      provider: "codex",
+      provider: chatAgentOf(id),
       title: taskTitle(undefined, chatViews[id]),
       first_prompt: title,
       modified: firstUserAt(held),
@@ -5343,7 +5333,6 @@ export function App({
   const handoffAgent = selectedId ? nextAgents.get(selectedId)?.agent : undefined;
   const severalAccounts = extraAccounts(shellSnapshot.capabilities).length > 0;
   const composerAgent = handoffAgent ?? selectedAgent;
-  const composerCodex = composerAgent === "codex";
   const composerAccount = hasOwnAccount(composerAgent) ? accounts[composerAgent] : undefined;
   const composerApi = accountApi(composerAgent);
   const showAccountStatus = normalMode && nav.view === "chat" && composerAccount !== undefined;
@@ -6371,7 +6360,7 @@ export function App({
   const chatBinding =
     chatKey === null
       ? undefined
-      : selectedId !== null && selectedCodex && !isCodexBot(selectedId)
+      : selectedId !== null && !CHAT_CAPABILITIES[selectedAgent].profiles && !isAgentBot(selectedId)
         ? "unbound"
         : bindings.get(chatKey);
   // The chat column's own identity. With no profile client, no key, or an unbound key: the same
@@ -6439,7 +6428,10 @@ export function App({
   // "running" qualifies: a turn that finished (success/cancelled/error) is never "running" again.
   const lastTurn = selectedView?.turns.at(-1);
   const runningComposer = lastTurn?.status === "running";
-  function activityFor(selectedView: SessionView | undefined, codex = false): ComposerActivity {
+  function activityFor(
+    selectedView: SessionView | undefined,
+    agent: ChatAgent = "claude",
+  ): ComposerActivity {
     const lastTurn = selectedView?.turns.at(-1);
     const runningComposer = lastTurn?.status === "running";
     if (!online)
@@ -6498,7 +6490,11 @@ export function App({
       };
     }
     if (lastTurn?.status === "error") return { state: "error", label: "Reply failed" };
-    if (!codex && !selectedView?.info && !commandFor("session.new", shellSnapshot, view).enabled)
+    if (
+      !hasOwnAccount(agent) &&
+      !selectedView?.info &&
+      !commandFor("session.new", shellSnapshot, view).enabled
+    )
       return { state: "error", label: "Session start unavailable" };
     return { state: "idle", label: selectedView ? "No reply in progress" : "Start a conversation" };
   }
@@ -6664,7 +6660,8 @@ export function App({
     if (archivingNow.current.has(sessionId) || !chatSinkAllowed(sessionId)) return;
     setDrawer(null);
     if (!allowEditor(sessionId)) return;
-    if (existingOnly || chatUsesCodex(sessionId)) viki.actions.openExistingSession(sessionId);
+    if (existingOnly || hasOwnAccount(chatAgentOf(sessionId)))
+      viki.actions.openExistingSession(sessionId);
     else viki.actions.openSession(sessionId);
     select(sessionId);
     setForks((current) => forkDrafts.showSource(current, sessionId, hasForkContent));
@@ -6777,7 +6774,7 @@ export function App({
     }
     // Whatever refused earlier no longer holds — a stale toast has nothing left to say.
     setToastOpen(false);
-    if (codexWorkspaceReady || defaultAgent !== "claude") {
+    if (choosesAgent || hasOwnAccount(defaultAgent)) {
       // New session starts an independent task. The session menu can still reuse a checkout.
       const source = view === "chat" && railChatId && rootsApi?.startTask ? chatRoot : null;
       const project =
@@ -6816,7 +6813,7 @@ export function App({
     if (!rootsApi || sessionStart.current.pending || !sessionStart.current.mounted)
       return new RootsApiError("unavailable");
     // Single-project starts, Also in and its Retry all reach this same choice.
-    const chooseAgent = codexWorkspaceReady || defaultAgent !== "claude";
+    const chooseAgent = choosesAgent || hasOwnAccount(defaultAgent);
     if (sessionsBlocked && !chooseAgent) return new RootsApiError("unavailable");
     // The chat column's toast is not on screen in the Projects view, so the limit is answered in
     // words by the page that asked rather than by opening it.
@@ -7354,7 +7351,7 @@ export function App({
   // composer's new-session branch are three entry points for one rule, and the rule is the
   // table's (commands.ts). A later gate added there reaches all three by itself.
   const sessionsBlocked = !commandFor("session.new", shellSnapshot, view).enabled;
-  const newChatBlocked = sessionsBlocked && !codexWorkspaceReady;
+  const newChatBlocked = sessionsBlocked && !choosesAgent;
 
   function vaultSnapshot(): VaultNavigationSnapshot | null {
     const active = shellStore.getSnapshot().workspaces;
@@ -8269,8 +8266,7 @@ export function App({
       mintedRef.current.add(key);
     }
     if (mintedRef.current.has(key)) handleUnboundSession(key);
-    const tab =
-      explicit && mintedRef.current.has(key) && (codexWorkspaceReady || layout.drafts?.[key]);
+    const tab = explicit && mintedRef.current.has(key) && (choosesAgent || layout.drafts?.[key]);
     if (!tab) emptyPaneEditors.current.set(group, key);
     setNewEditorId(key);
     setForks(forkDrafts.disarm);
@@ -8297,8 +8293,8 @@ export function App({
   }
 
   /** Another chat handed this one its work. */
-  function wasHanded({ sessionId, codexWorker, turns }: SessionView): boolean {
-    if (codexWorker || askers.has(sessionId)) return true;
+  function wasHanded({ sessionId, worker, turns }: SessionView): boolean {
+    if (worker || askers.has(sessionId)) return true;
     // A fork of such a chat has its messages too, but is a chat of its own: ask the record first.
     const asker = handovers?.askedBy(sessionId);
     return asker === undefined ? turns.some((turn) => turn.user?.fromAgent) : asker !== null;
@@ -8313,9 +8309,10 @@ export function App({
   function continueWithAgent(id: string, agent: ChatAgent): boolean {
     if (
       selectionRef.current !== id ||
-      !codexWorkspaceReady ||
+      !choosesAgent ||
+      !agentReady(agent) ||
       sendingKeys.current.has(id) ||
-      isCodexBot(id)
+      isAgentBot(id)
     )
       return false;
     const source = viki.store.getSnapshot().sessions[id];
@@ -8348,36 +8345,19 @@ export function App({
         : undefined;
     const offered =
       stopped &&
-      codexWorkspaceReady &&
-      !isCodexBot(id) &&
-      (binding === "unbound" || chatUsesCodex(id)) &&
+      choosesAgent &&
+      !isAgentBot(id) &&
+      (binding === "unbound" || !CHAT_CAPABILITIES[agent].profiles) &&
       id !== forkArmedFrom &&
       view.synced &&
       !view.closed;
-    const ways: Record<
-      ChatAgent,
-      { here: boolean; blocked: string | undefined; limitedUntil: () => Promise<number | null> }
-    > = {
-      claude: {
-        here: true,
-        blocked: sessionsBlocked ? readinessSentence() : undefined,
-        limitedUntil: async () =>
-          accountApis?.claude && normalMode
-            ? limitedUntil(
-                await accountApis.claude.limits(undefined, { sessionId: id }),
-                Date.now(),
-              )
-            : null,
-      },
-      codex: {
-        here: codexAccount.status !== null && codexAccount.status.state !== "missing",
-        blocked: codexSendBlocked(id, false),
-        limitedUntil: async () =>
-          codexProviderApi ? limitedUntil(await codexProviderApi.limits(), Date.now()) : null,
-      },
-    };
     const others = offered
-      ? CHAT_AGENTS.filter((other) => other !== agent && ways[other].here)
+      ? CHAT_AGENTS.filter((other) => {
+          if (other === agent) return false;
+          if (!hasOwnAccount(other)) return true;
+          const { status } = accounts[other];
+          return status !== null && status.state !== "missing";
+        })
       : [];
     return (
       <RateLimitCard
@@ -8394,9 +8374,13 @@ export function App({
               // The agent menu is off in the same moments.
               composerBlockedReason(editorSnapshot.editors[id]) ??
               (switching.has(id) ? "Sending…" : undefined) ??
-              ways[other].blocked
+              startBlocked(other, id)
             }
-            limitedUntil={ways[other].limitedUntil}
+            limitedUntil={async () => {
+              if (!hasOwnAccount(other) && !normalMode) return null;
+              const reading = await accountApi(other)?.limits(undefined, { sessionId: id });
+              return limitedUntil(reading ?? null, Date.now());
+            }}
             onContinue={() => {
               // Choosing the same agent again would drop the model and effort picked for it.
               if (nextAgents.get(id)?.agent !== other && !continueWithAgent(id, other)) return;
@@ -8424,14 +8408,13 @@ export function App({
     };
     if (
       !source ||
-      !codexWorkspaceReady ||
+      !choosesAgent ||
       agent === chatAgentOf(id) ||
-      isCodexBot(id) ||
-      (bindings.get(id) !== "unbound" && !chatUsesCodex(id))
+      isAgentBot(id) ||
+      (bindings.get(id) !== "unbound" && CHAT_CAPABILITIES[chatAgentOf(id)].profiles)
     )
       return refused(t("chat.agent.wait"));
-    if (modePending.has(id) || modePending.has(key))
-      return refused(t("codex.access.change_pending"));
+    if (modePending.has(id) || modePending.has(key)) return refused(t("chat.agent.mode_pending"));
     const place = switchPlace(source);
     const blocked = switchBlocked(source, place);
     if (blocked) return refused(blocked);
@@ -8443,12 +8426,13 @@ export function App({
     const prestart = prestarts.current.get(key);
     const preview = prestart?.preview(key);
     const own = draft.back ? viki.store.getSnapshot().sessions[key] : undefined;
-    let model = own?.info?.model ?? preview?.model ?? null;
-    if (agent === "codex") {
-      const block = codexSendBlocked(key, false);
-      if (block) return refused(block);
-      model = own ? (own.info?.model ?? own.codexModel ?? null) : agentDrafts.codexPick(key).model;
-    } else if (sessionsBlocked) return refused(readinessSentence());
+    const block = startBlocked(agent, key);
+    if (block) return refused(block);
+    const model = hasOwnAccount(agent)
+      ? own
+        ? (own.info?.model ?? own.savedModel ?? null)
+        : agentDrafts.pick(key, agent).model
+      : (own?.info?.model ?? preview?.model ?? null);
     if (liveIds.size >= maxLiveSessions) {
       setToastOpen(true);
       return false;
@@ -8496,19 +8480,28 @@ export function App({
     }
   }
 
-  function codexSendBlocked(key: string, hasImages: boolean): string | undefined {
-    if (!codexWorkspaceReady) return t("codex.send.workspace_unavailable");
-    if (modePending.has(key)) return t("codex.access.change_pending");
-    if (hasImages) return t("codex.send.text_only");
-    if (codexAccount.status?.state !== "ready" || codexAccount.status.login_pending)
-      return accountNotifyMessage("codex", codexAccount) ?? t("codex.send.account_required");
+  function sendBlocked(agent: ChatAgent, key: string, hasImages: boolean): string | undefined {
+    if (!hasOwnAccount(agent)) return undefined;
+    const words = { agent: agentLabel(agent) };
+    if (!agentReady(agent)) return tf("chat.agent.send.workspace_unavailable", words);
+    if (modePending.has(key)) return t("chat.agent.mode_pending");
+    if (hasImages && !CHAT_CAPABILITIES[agent].images)
+      return tf("chat.agent.send.text_only", words);
+    const account = accounts[agent];
+    if (account.status?.state !== "ready" || account.status.login_pending)
+      return accountNotifyMessage(agent, account) ?? tf("chat.agent.send.account_required", words);
     const pick =
       mintedRef.current.has(key) || agentDrafts.choices.has(key)
-        ? agentDrafts.codexPick(key).model
+        ? agentDrafts.pick(key, agent).model
         : null;
-    if (pick && !codexAccount.status.models.some((model) => model.value === pick))
-      return t("codex.send.switch_model");
+    if (pick && !account.status.models.some((model) => model.value === pick))
+      return tf("chat.agent.send.switch_model", words);
     return undefined;
+  }
+
+  function startBlocked(agent: ChatAgent, key: string): string | undefined {
+    if (hasOwnAccount(agent)) return sendBlocked(agent, key, false);
+    return sessionsBlocked ? readinessSentence() : undefined;
   }
 
   function startChat(
@@ -8517,36 +8510,27 @@ export function App({
     preferenceKey: string,
     preview?: { model: string | null } | null,
   ): void {
-    switch (agent) {
-      case "codex":
-        startCodexChat(id, preferenceKey);
-        return;
-      case "claude":
-        if (preview) viki.actions.newSession(id, preview.model);
-        else viki.actions.newSession(id);
-        return;
-      default:
-        unreachableAgent(agent);
+    if (!hasOwnAccount(agent)) {
+      if (preview) viki.actions.newSession(id, preview.model);
+      else viki.actions.newSession(id);
+      return;
     }
-  }
-
-  function startCodexChat(key: string, preferenceKey = key): void {
-    const pick = agentDrafts.codexPick(preferenceKey);
+    const pick = agentDrafts.pick(preferenceKey, agent);
     const supported = codexModelOption(
-      codexAccount.status?.models ?? [],
+      accounts[agent].status?.models ?? [],
       pick.model,
     )?.reasoning_efforts;
     const effort = pick.effort && supported?.includes(pick.effort) ? pick.effort : undefined;
-    viki.actions.newSession(key, pick.model, "codex", effort);
+    viki.actions.newSession(id, pick.model, agent, effort);
   }
 
-  function takeDraftMode(key: string, generation: string | null, codex: boolean) {
-    const mode = agentDrafts.requestedMode(key, codex ? "codex" : "claude");
+  function takeDraftMode(key: string, generation: string | null, agent: ChatAgent) {
+    const mode = agentDrafts.requestedMode(key, agent);
     if (mode) firstModes.current.set(key, { generation, mode });
     agentDrafts.forget(key);
   }
 
-  async function changeChatPermission(key: string, mode: ModeChoice) {
+  async function changeChatPermission(key: string, mode: AgentMode) {
     if (sendingKeys.current.has(key) || modePending.has(key)) return;
     setModePending((current) => new Set(current).add(key));
     setSendRefusals((current) => ({ ...current, [key]: null }));
@@ -8666,8 +8650,8 @@ export function App({
   async function handleSend(text: string, key = editorKey, id = selectedId): Promise<boolean> {
     // Freeze the displayed raw preference before a held effort/model save can await a reply.
     const agent = id ? chatAgentOf(id) : agentDrafts.agent(key);
-    const codex = agent === "codex";
-    const preview = codex ? undefined : prestarts.current.get(key)?.preview(key);
+    const ownAccount = hasOwnAccount(agent);
+    const preview = ownAccount ? undefined : prestarts.current.get(key)?.preview(key);
     const setSendRefusal = (note: string | null) =>
       setSendRefusals((current) => ({ ...current, [key]: note }));
     if (viki.store.getSnapshot().sessions[key]?.openRefused === "model_review_required")
@@ -8692,16 +8676,14 @@ export function App({
     const steering = Boolean(id) && !forkArmed;
     if (sendingKeys.current.has(key) || (runningComposer && !steering)) return false;
     if (modePending.has(key) && firstModes.current.has(key)) {
-      setSendRefusal(t("codex.access.change_pending"));
+      setSendRefusal(t("chat.agent.mode_pending"));
       return false;
     }
     setSendRefusal(null);
-    if (codex) {
-      const blocked = codexSendBlocked(key, attachments.length > 0);
-      if (blocked) {
-        setSendRefusal(blocked);
-        return false;
-      }
+    const blocked = sendBlocked(agent, key, attachments.length > 0);
+    if (blocked) {
+      setSendRefusal(blocked);
+      return false;
     }
     if (excerptParts.length > 0 && pendingExcerptEditors.current.size >= 64) {
       setSendRefusal(
@@ -8773,7 +8755,7 @@ export function App({
         if (id === null) {
           // Same gate as the New session button, in the same words: the draft is already saved
           // and stays in the box, and no error card is produced.
-          if (!codex && sessionsBlocked) {
+          if (!ownAccount && sessionsBlocked) {
             setSendRefusal(readinessSentence());
             return false;
           }
@@ -8808,7 +8790,7 @@ export function App({
               return false;
             }
             // Claude's held account, model and effort remain editable while Git runs.
-            if (!codex && picks.get(key) !== picksAtSend) {
+            if (!ownAccount && picks.get(key) !== picksAtSend) {
               setSendRefusal("Claude Code settings changed. Check your choices and send again.");
               return false;
             }
@@ -8816,7 +8798,7 @@ export function App({
           // A pick held for this new chat is written before its first session.open, so that
           // start runs it. Nothing held, nothing awaited: the open goes out at once.
           if (
-            !codex &&
+            !ownAccount &&
             prestarts.current.get(key)?.holds(key) &&
             !(await prestarts.current.get(key)?.commit(key))
           ) {
@@ -8834,7 +8816,7 @@ export function App({
         }
         target = await viki.actions.prepareTarget(key);
       }
-      if (id === null) takeDraftMode(key, target?.generation ?? null, codex);
+      if (id === null) takeDraftMode(key, target?.generation ?? null, agent);
       if (!target) {
         if (viki.store.getSnapshot().sessions[key]?.openRefused !== "model_review_required")
           setSendRefusal("Can't confirm the destination. The text remains.");
@@ -9310,7 +9292,7 @@ export function App({
   /** A model by the name that an agent's list has for it. */
   function modelName(model: string): string {
     const listed = [
-      ...(codexAccount.status?.models ?? []),
+      ...ACCOUNT_AGENTS.flatMap((agent) => accounts[agent].status?.models ?? []),
       ...Object.values(appSnapshot.sessions).flatMap((view) => view.info?.models ?? []),
     ];
     return (
@@ -9375,11 +9357,11 @@ export function App({
           </button>
         </div>
       );
-    const codex = sid !== null && chatUsesCodex(sid);
+    const agent = sid === null ? "claude" : chatAgentOf(sid);
     const root = sid === null ? undefined : roots.roots.get(sid);
     const canDraftMarkdown =
       main &&
-      codex &&
+      !CHAT_CAPABILITIES[agent].notes &&
       writeScope !== null &&
       vaultApi !== undefined &&
       !recovery &&
@@ -9506,7 +9488,7 @@ export function App({
         ) : null}
         <ReplyContexts
           artifacts={
-            (chat || !codex) && conversationSearch
+            (chat || CHAT_CAPABILITIES[agent].transcriptSearch) && conversationSearch
               ? { api: conversationSearch, sessionId: sid }
               : null
           }
@@ -9598,20 +9580,12 @@ export function App({
                     if (main) quoteIntoDraft(turn);
                   },
                   onBranchTurn: (turn: Turn) =>
-                    restoreText(
-                      `${quotedTurn(turn)}\n\n`,
-                      turn.user?.attachments,
-                      codex ? "codex" : "claude",
-                    ),
+                    restoreText(`${quotedTurn(turn)}\n\n`, turn.user?.attachments, agent),
                   onReusePrompt: (turn: Turn) => {
                     const user = turn.user;
                     if (!user) return;
                     if (!promptCut(turn)) {
-                      restoreText(
-                        sentWords(rejoinPrompt(user)),
-                        user.attachments,
-                        codex ? "codex" : "claude",
-                      );
+                      restoreText(sentWords(rejoinPrompt(user)), user.attachments, agent);
                       return;
                     }
                     // Only this window's copy was cut: opening it would pass part of the prompt
@@ -9677,7 +9651,7 @@ export function App({
         {view.error && !(view.error.code === "usage_limit" && view.rateLimit) ? (
           <ErrorCard
             data={view.error}
-            codex={codex}
+            agent={agent}
             // Submitted-text recovery below lets the user inspect uncertain attempts first.
             onRaiseLimit={openLimitSetting}
           />
@@ -9864,7 +9838,7 @@ export function App({
         botSettings={view === "bots"}
         agents={view === "bots" ? botAgents : null}
         {...(view === "bots" &&
-        codexWorkspaceReady &&
+        agentReady("codex") &&
         activeVault?.kind === "vault" &&
         activeVault.workspace_id === activeWorkspaceId
           ? {
@@ -11483,7 +11457,8 @@ export function App({
               ? {
                   sessionId: selectedId,
                   title: headerTitle,
-                  ...(selectedCodex ? { codexPercent: contextPercent ?? null } : {}),
+                  agent: selectedAgent,
+                  percent: contextPercent ?? null,
                 }
               : null
           }
@@ -13571,7 +13546,7 @@ export function App({
       !chatViewShown ||
       archiveOpen ||
       handoffBlocked ||
-      !selectedCodex ||
+      CHAT_CAPABILITIES[selectedAgent].skills !== "text" ||
       (selectedId
         ? !selectedView?.synced || selectedView.closed
         : railChatId !== id || !mintedRef.current.has(id)) ||
@@ -13591,7 +13566,7 @@ export function App({
     const entry = skillDraft(id);
     if (!entry) return false;
     const separator = entry.text && !/\s$/.test(entry.text) ? " " : "";
-    // A Codex skill starts the prompt. A request to read a vault file stays in prose.
+    // A skill mention starts the prompt. A request to read a vault file stays in prose.
     const text = mention.startsWith("/")
       ? `${mention} ${entry.text}`
       : `${entry.text}${separator}${mention} `;
@@ -13612,7 +13587,7 @@ export function App({
   const vaultSkills =
     nativeAssetsApi &&
     railChatId &&
-    codexWorkspaceReady &&
+    agentReady(selectedAgent) &&
     !staleWindow &&
     !handoffActive &&
     !handoffAgent &&
@@ -13673,7 +13648,7 @@ export function App({
       !composerTargetMatches(id, id)
     )
       return false;
-    if (chatAgentOf(id) === "claude") {
+    if (CHAT_CAPABILITIES[chatAgentOf(id)].skills === "commands") {
       // The command goes in a box the user can see. The next render has it in front.
       if (chatCovered) select(id);
       return appendToDraft(action.text, id);
@@ -14331,12 +14306,14 @@ export function App({
           />
         }
         connectors={
-          isCodexBot(selectedId) && railThreadId === null ? (
-            <p className="settings-note">MCP servers are off for this Codex Bot chat.</p>
+          isAgentBot(selectedId) && railThreadId === null ? (
+            <p className="settings-note">
+              MCP servers are off for this {agentLabel(selectedAgent)} Bot chat.
+            </p>
           ) : (
             <ConnectorsTab
-              key={composerCodex ? selectedView?.mode : undefined}
-              codex={composerCodex && railThreadId === null}
+              key={CHAT_CAPABILITIES[composerAgent].modeRestarts ? selectedView?.mode : undefined}
+              {...(railThreadId === null ? { agent: composerAgent } : {})}
               onInsertSkill={selectedId && skillDraft(selectedId) ? insertSkill : undefined}
               vaultSkills={vaultSkills}
               manage={
@@ -14924,21 +14901,15 @@ export function App({
     const modeId = handoff?.back ? key : id;
     const trailView = modeId === null ? undefined : appSnapshot.sessions[modeId];
     const agent = handoff?.agent ?? (id === null ? agentDrafts.agent(key) : chatAgentOf(id));
-    const codex = agent === "codex";
     const draft =
-      handoff?.back === false ||
-      (id === null && mintedRef.current.has(key) && (!codex || codexWorkspaceReady));
-    const preference = codex ? agentDrafts.codexMode : effectiveSettings?.["chat.default_mode"];
-    const mode = draft
-      ? (agentDrafts.modes.get(key)?.[agent] ??
-        (typeof preference === "string" ? preference : "default"))
-      : (trailView?.mode ?? "");
-    return { key, modeId, trailView, agent, codex, draft, mode };
+      handoff?.back === false || (id === null && mintedRef.current.has(key) && agentReady(agent));
+    const mode = draft ? agentDrafts.shownMode(key, agent) : (trailView?.mode ?? "");
+    return { key, modeId, trailView, agent, draft, mode };
   }
   /** What another agent's name in the message box means for the next message. */
   function switchNote(source: SessionView, draftKey: string): string {
-    const { agent, codex, mode } = nextMode(source.sessionId, draftKey);
-    const words = { agent: agentLabel(agent), mode: modeName(mode, codex) };
+    const { agent, mode } = nextMode(source.sessionId, draftKey);
+    const words = { agent: agentLabel(agent), mode: modeName(mode, agent) };
     const goes = tf(mode ? "chat.agent.next_mode" : "chat.agent.next", words);
     if (!source.backgroundShells?.length) return goes;
     const from = agentLabel(chatAgentOf(source.sessionId));
@@ -14947,7 +14918,8 @@ export function App({
   /** Keep each pane's controls mounted as it gains focus. */
   function headerTrail(id: string | null, draftKey: string, tools?: ToolsToggle): ReactNode {
     const binding = id === null ? undefined : bindings.get(id);
-    const { key, modeId, trailView, agent, codex, draft, mode } = nextMode(id, draftKey);
+    const { key, modeId, trailView, agent, draft, mode } = nextMode(id, draftKey);
+    const { profiles, modeRestarts } = CHAT_CAPABILITIES[agent];
     const place = chatPlace(id ?? draftKey);
     const offline =
       appSnapshot.status !== "open" || (id !== null && (!trailView?.synced || trailView.closed));
@@ -14957,17 +14929,17 @@ export function App({
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
         mode={mode}
-        codex={codex}
-        codexBot={!draft && isCodexBot(id)}
-        codexWorker={!draft && codex && trailView?.codexWorker === true}
+        agent={agent}
+        bot={!draft && isAgentBot(id)}
+        worker={!draft && trailView?.worker === true}
         readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={
           // The session a chat goes back to may not be there yet, and a choice would be lost.
           !draft && modeId !== id && offline
             ? "loading"
-            : (!draft && !codex && binding !== undefined && binding !== "unbound") ||
-              (!draft && codex && (offline || running || modePending.has(key))) ||
+            : (!draft && profiles && binding !== undefined && binding !== "unbound") ||
+              (!draft && modeRestarts && (offline || running || modePending.has(key))) ||
               (id !== null && switching.has(id))
         }
         onMode={(mode) => {
@@ -14975,7 +14947,7 @@ export function App({
             if (sendingKeys.current.has(id ?? key)) return;
             agentDrafts.mode(key, agent, mode);
             setSendRefusals((current) => ({ ...current, [id ?? key]: null }));
-          } else if (modeId !== null && (codex || firstModes.current.has(modeId))) {
+          } else if (modeId !== null && (modeRestarts || firstModes.current.has(modeId))) {
             void changeChatPermission(modeId, mode);
           } else if (modeId !== null) {
             if (trailView?.synced && !trailView.closed)
@@ -15348,13 +15320,14 @@ export function App({
     const boxId = switchDraft?.back ? switchDraft.key : switchingTo ? null : id;
     const boxView = boxId === id ? selectedView : boxId ? appSnapshot.sessions[boxId] : undefined;
     const agent = switchingTo ?? (id ? chatAgentOf(id) : agentDrafts.agent(editorKey));
-    const codex = agent === "codex";
+    const capabilities = CHAT_CAPABILITIES[agent];
+    const ownAccount = hasOwnAccount(agent);
     // The same bound/unbound/unknown read `headerTrail`'s `modeLocked` uses, and the value
     // SessionMediaComposer's own model-chip gating reads below. A profile chat steers like any
     // chat whose Claude Code version has recorded steer evidence; elsewhere the server answers
     // `turn_running` and the box keeps the draft with its note, so `steer` below no longer reads
     // `binding`.
-    const codexBot = !switchingTo && isCodexBot(id);
+    const agentBot = !switchingTo && isAgentBot(id);
     const binding = bindings.has(editorKey)
       ? bindings.get(editorKey)
       : mintedRef.current.has(editorKey)
@@ -15364,17 +15337,19 @@ export function App({
       ? sessionLabel(id, restSnapshot.sessions, metadata.sessions)
       : "Untitled session";
     const runningComposer = selectedView?.turns.at(-1)?.status === "running";
-    const composerActivity = activityFor(selectedView, codex);
+    const composerActivity = activityFor(selectedView, agent);
     const lastPrompt = selectedView ? lastUserText(selectedView) : "";
     // Until Send opens the destination, the selected session still belongs to the source.
     const commands =
-      !switchingTo && !codex && selectedView?.info ? menuCommands(selectedView.info.commands) : [];
+      !switchingTo && capabilities.skills === "commands" && selectedView?.info
+        ? menuCommands(selectedView.info.commands)
+        : [];
     const project = !id && !roots.roots.has(key) ? draftProjects.choices.get(key) : undefined;
     const picking = accountPicking(shellStore, shellSnapshot);
     const skillSource =
       !switchingTo &&
       inventoryApi?.skills &&
-      (codex || !selectedView?.info?.commands.length) &&
+      (capabilities.skills === "text" || !selectedView?.info?.commands.length) &&
       (!project ||
         (project.status === "chosen" && draftProjectMatches(codeFolders, project.folder)))
         ? {
@@ -15393,35 +15368,29 @@ export function App({
       : undefined;
     const switchBlockedReason = switchingTo
       ? modePending.has(key)
-        ? t("codex.access.change_pending")
+        ? t("chat.agent.mode_pending")
         : hasImages || excerptParts.length || editor?.text.startsWith("/")
           ? t("chat.agent.text_only")
           : continuationBlocked
       : undefined;
-    const codexBlocked = codex ? codexSendBlocked(preferenceKey, hasImages) : undefined;
-    const {
-      models: codexModels,
-      model: codexModel,
-      effort: codexEffort,
-      efforts: codexEfforts,
-      defaultEffort: codexDefaultEffort,
-    } = codexChoices(
+    const blocked = sendBlocked(agent, preferenceKey, hasImages);
+    const choices = accountChoices(
       boxView,
-      boxId ? undefined : agentDrafts.codexPick(preferenceKey),
-      codexAccount.status?.models ?? [],
+      !boxId && ownAccount ? agentDrafts.pick(preferenceKey, agent) : undefined,
+      ownAccount ? (accounts[agent].status?.models ?? []) : [],
     );
     const draftAgentChoice = id === null && mintedRef.current.has(editorKey) && !forkArmed;
     const showAgentControl =
-      (codexWorkspaceReady || (draftAgentChoice && codex)) &&
-      !codexBot &&
-      (binding === "unbound" || (id !== null && chatUsesCodex(id))) &&
+      (choosesAgent || (draftAgentChoice && ownAccount)) &&
+      !agentBot &&
+      (binding === "unbound" || (id !== null && !CHAT_CAPABILITIES[chatAgentOf(id)].profiles)) &&
       !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
     const handOver = offersHandOver({
       settings: shellSnapshot.settings,
       fork: forkArmed,
       switching: Boolean(switchingTo),
-      ordinary: codex ? !codexBot : binding === "unbound",
+      ordinary: capabilities.profiles ? binding === "unbound" : !agentBot,
       taken: Boolean(
         id &&
           (botChatIds.has(id) ||
@@ -15489,7 +15458,7 @@ export function App({
             }}
           />
         )}
-        {(CHAT_CAPABILITIES[agent].profiles || codexBot) &&
+        {(capabilities.profiles || agentBot) &&
         !switchingTo &&
         focused &&
         profileLaunchApi &&
@@ -15569,15 +15538,15 @@ export function App({
             </button>
           </div>
         )}
-        {codex && hasImages && (
+        {!capabilities.images && hasImages && (
           <div className="history-note" role="status">
-            {t("codex.send.text_only")}
+            {tf("chat.agent.send.text_only", { agent: agentLabel(agent) })}
             <button
               type="button"
               className="btn txt sm"
               onClick={() => editors.attach(editorKey, [])}
             >
-              {t("codex.send.remove_media")}
+              {t("chat.agent.send.remove_media")}
             </button>
           </div>
         )}
@@ -15632,7 +15601,7 @@ export function App({
           sessionId={boxId}
           preferenceKey={preferenceKey}
           sessionView={boxView}
-          binding={switchingTo ? "unbound" : codexBot ? null : binding}
+          binding={switchingTo ? "unbound" : agentBot ? null : binding}
           newChat={Boolean(switchingTo) || mintedRef.current.has(editorKey)}
           prefsApi={sessionPrefsApi}
           modelCatalog={prestartModels}
@@ -15649,12 +15618,12 @@ export function App({
             )
           }
           api={assets}
-          textOnly={!CHAT_CAPABILITIES[agent].images || Boolean(switchingTo)}
+          textOnly={!capabilities.images || Boolean(switchingTo)}
           {...(switchingTo
             ? { placeholder: tf("chat.agent.message", { assistant: identity.assistantName }) }
-            : codex
+            : capabilities.skills === "text"
               ? {
-                  placeholder: tf("codex.message.placeholder", {
+                  placeholder: tf("chat.agent.message_skills", {
                     assistant: identity.assistantName,
                   }),
                 }
@@ -15664,6 +15633,7 @@ export function App({
                 agentControl: (
                   <AgentChip
                     agent={agent}
+                    agents={CHAT_AGENTS.filter((other) => other === agent || agentReady(other))}
                     draft={draftAgentChoice}
                     carriesContext={Boolean(selectedView)}
                     disabled={Boolean(
@@ -15678,31 +15648,29 @@ export function App({
                 ),
               }
             : {})}
-          {...(codex
+          {...(ownAccount
             ? {
-                codex: {
-                  model: codexModel,
-                  effort: codexEffort,
-                  efforts: codexEfforts,
-                  defaultEffort: codexDefaultEffort,
+                choices: {
+                  ...choices,
                   models: [
-                    ...(boxId === null || !codexModel
-                      ? [{ value: "", label: t("codex.model.default"), description: "" }]
+                    ...(boxId === null || !choices.model
+                      ? [{ value: "", label: t("chat.agent.model_default"), description: "" }]
                       : []),
-                    ...codexModels,
+                    ...choices.models,
                   ],
                   onDraftModel: (value: string) => {
                     if (sendingKeys.current.has(editorKey)) return;
-                    const option = codexModelOption(codexModels, value);
+                    const option = codexModelOption(choices.models, value);
                     agentDrafts.model(
                       preferenceKey,
+                      agent,
                       value || null,
                       option?.reasoning_efforts ?? [],
                     );
                   },
                   onDraftEffort: (value: string) => {
                     if (sendingKeys.current.has(editorKey)) return;
-                    agentDrafts.effort(preferenceKey, value);
+                    agentDrafts.effort(preferenceKey, agent, value);
                   },
                 },
               }
@@ -15728,21 +15696,23 @@ export function App({
           onLeftBehind={(note) => setSendRefusals((current) => ({ ...current, [editorKey]: note }))}
           destinationLabel={(connections) => {
             if (switchingTo) return agentLabel(switchingTo);
-            return codex
+            const short = t(`chat.agent.short.${agent}`);
+            return !capabilities.connectedModels
               ? [
-                  agentLabel("codex"),
-                  codexModels.find((item) => item.value === codexModel)?.label ?? codexModel,
+                  agentLabel(agent),
+                  choices.models.find((item) => item.value === choices.model)?.label ??
+                    choices.model,
                   selectedId ? headerTitle : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")
               : selectedId
-                ? `Claude${selectedView?.info?.model ? ` · ${modelLabel(selectedView.info.model, null, connections, t("profiles.model.connected"))}` : ""} · "${headerTitle}"`
-                : "Claude · New conversation";
+                ? `${short}${selectedView?.info?.model ? ` · ${modelLabel(selectedView.info.model, null, connections, t("profiles.model.connected"))}` : ""} · "${headerTitle}"`
+                : `${short} · New conversation`;
           }}
           blockedReason={
             switchBlockedReason ??
-            codexBlocked ??
+            blocked ??
             composerBlockedReason(editor) ??
             (splitRunning || switching.has(editorKey) ? "Sending…" : undefined)
           }
@@ -15759,7 +15729,7 @@ export function App({
           submitDisabled={Boolean(
             modelReviewRequired ||
               switchBlockedReason ||
-              codexBlocked ||
+              blocked ||
               splitRunning ||
               editor?.submitting ||
               editor?.pendingCommand ||
@@ -15767,7 +15737,7 @@ export function App({
           )}
           sendingText={outgoing.messages[editorKey]?.text}
           onSend={(text) => handleSend(text, editorKey, selectedId)}
-          {...(!switchingTo && !codex && vaultKnowledgeApi && writeScope
+          {...(!switchingTo && capabilities.images && vaultKnowledgeApi && writeScope
             ? { keepInVault: { api: vaultKnowledgeApi, ...writeScope } }
             : {})}
           onStop={() => {
@@ -15787,7 +15757,7 @@ export function App({
                 excerptWorkspaceId: activeWorkspaceId,
               }
             : {})}
-          {...(inventoryApi && !codexBot
+          {...(inventoryApi && !agentBot
             ? {
                 mcpControl: (
                   <McpServersButton

@@ -93,6 +93,13 @@ function mount(
   return { ...view, onRemove, onRefresh };
 }
 
+test("the Codex count excludes instructions", () => {
+  mount([part(1)], manualApi().api, { agent: "codex" });
+  expect(
+    screen.getByText("This count excludes instructions Codex reads, such as AGENTS.md."),
+  ).toBeTruthy();
+});
+
 test("eight chips are checked one at a time, each waiting for the one before it", async () => {
   const { api, calls, mostOpen } = manualApi();
   const parts = Array.from({ length: 8 }, (_, i) => part(i + 1));

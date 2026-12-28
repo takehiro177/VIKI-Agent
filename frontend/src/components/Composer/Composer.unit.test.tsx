@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Command } from "../../protocol";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import type { ExcerptApi, VaultExcerpt, VaultExcerptPart } from "../../state/excerptApi";
 import { DictationContext } from "../../voice/dictationContext";
 import type { DictationApi, VoiceSocketHandlers, VoiceStatus } from "../../voice/dictationTypes";
@@ -600,6 +601,25 @@ test.each(["retro", "review-week"])(
     expect(blockedText(container)).toBe("A reply is still running. Send when it ends.");
   },
 );
+
+const { skills } = CHAT_CAPABILITIES.codex;
+afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.codex, { skills });
+});
+
+test("a Codex skill treated as a command cannot steer a running reply", () => {
+  Object.assign(CHAT_CAPABILITIES.codex, { skills: "commands" });
+  const { box, onSend, container } = mount({
+    running: true,
+    steer: true,
+    commands: [{ ...command("retro"), skill: true }],
+    skillSource: { agent: "codex", sessionId: "chat", load: vi.fn() },
+  });
+  fireEvent.change(box, { target: { value: "/retro now" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(onSend).not.toHaveBeenCalled();
+  expect(blockedText(container)).toBe("A reply is still running. Send when it ends.");
+});
 
 test("Steer is disabled while the box is empty", () => {
   const { container } = mount({ running: true, steer: true });

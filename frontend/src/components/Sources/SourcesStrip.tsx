@@ -10,8 +10,8 @@ import "./Sources.css";
 export interface SourcesStripProps {
   turn: Turn;
   sessionId: string;
-  /** Codex names no vault path for what it reads, so its replies carry no "no note" badge. */
-  codex?: boolean;
+  /** Only agents that name the vault paths they read can show the "no note" badge. */
+  notes?: boolean;
 }
 
 /** Chips shown before the rest fold into "+N more". */
@@ -22,7 +22,7 @@ const UNAVAILABLE_MESSAGE = "Couldn't prepare a note from this reply.";
 export const SourcesStrip = memo(function SourcesStrip({
   turn,
   sessionId,
-  codex = false,
+  notes = true,
 }: SourcesStripProps): ReactElement | null {
   const env = useSourcesEnv();
   const [busy, setBusy] = useState(false);
@@ -72,7 +72,7 @@ export const SourcesStrip = memo(function SourcesStrip({
   };
 
   const hasNote = sources.some((source) => source.kind === "note");
-  const showBadge = vault && !hasNote && !codex;
+  const showBadge = vault && !hasNote && notes;
   const showSave = env.saveAsNote !== undefined && replyWords(turn) !== "";
   if (sources.length === 0 && !showBadge && !showSave) return null;
 

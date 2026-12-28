@@ -6,6 +6,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { AgentProvider, ClientMessage, ControlReceipt, ServerMessage } from "../protocol";
+import { hasOwnAccount } from "./chatAgents";
 import { SocketClient, type WebSocketLike } from "./socket";
 import { AppStore, type StoreNotifier } from "./store";
 
@@ -326,19 +327,19 @@ export function createViki(options: VikiOptions): Viki {
     if (message.request_id !== client.subscriptionId(id)) return;
     if (message.type === "session.open.refused") {
       const modelReviewRequired = message.data?.reason === "model_review_required";
-      const codexStart = client.hasProviderExpectation(id);
+      const providerStart = client.hasProviderExpectation(id);
       const storageBusy = message.data?.reason === "storage_unavailable";
       if (
         (modelReviewRequired
           ? !client.hasModelExpectation(id)
-          : !storageBusy && !existingOnly.has(id) && !codexStart) ||
+          : !storageBusy && !existingOnly.has(id) && !providerStart) ||
         message.generation !== "" ||
         message.seq !== 0 ||
         (message.data?.reason !== "unavailable" && !storageBusy && !modelReviewRequired)
       )
         return;
       // A refused comparison waits for an explicit Reopen; reconnect must not retry it.
-      if (modelReviewRequired || codexStart) client.untrack(id);
+      if (modelReviewRequired || providerStart) client.untrack(id);
       store.update(id, (v) => ({
         ...v,
         synced: false,
@@ -372,11 +373,11 @@ export function createViki(options: VikiOptions): Viki {
     }
     store.dispatch(message);
     if (message.type === "session.synced" && view(id)?.synced) {
-      // After the Codex binding is committed, reconnect can only reattach. A missing binding
+      // After the provider binding is committed, reconnect can only reattach. A missing binding
       // cannot open a different provider or fabricate a replacement for the original thread.
-      const codex = message.data.provider === "codex" || client.hasProviderExpectation(id);
-      if (codex) existingOnly.add(id);
-      client.confirmSubscription(id, message.request_id, codex);
+      const bound = hasOwnAccount(message.data.provider) || client.hasProviderExpectation(id);
+      if (bound) existingOnly.add(id);
+      client.confirmSubscription(id, message.request_id, bound);
       const current = view(id);
       // A "busy" first page also leaves historyCursor undefined; only the explicit reload
       // button may retry it, never a resync (no automatic retry).

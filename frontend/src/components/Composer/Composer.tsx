@@ -19,7 +19,7 @@ import {
 } from "react";
 import { tf } from "../../i18n/t";
 import type { Command, ModelOption } from "../../protocol";
-import { agentLabel, type ChatAgent } from "../../state/chatAgents";
+import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import { trimTrailingNewlines } from "../../state/editors";
 import type { ExcerptApi, VaultExcerptPart } from "../../state/excerptApi";
 import { DictationStrip, MicButton } from "../../voice/DictationControls";
@@ -616,9 +616,10 @@ export function Composer({
     excerpts && excerpts.length > 0 && onExcerptsChange && excerptApi && excerptWorkspaceId,
   );
   const chipsPending = showChips && !chipsFresh;
-  // Codex skills are message text, including when steering or quoting a note.
+  // Text skills stay part of the message, including when steering or quoting a note.
   const isCommand =
-    skillSource?.agent !== "codex" && startsWithCommand(text, skills?.commands ?? commands);
+    CHAT_CAPABILITIES[skillSource?.agent ?? "claude"].skills === "commands" &&
+    startsWithCommand(text, skills?.commands ?? commands);
   const commandWithExcerpt = hasExcerpts && isCommand;
   const sendDisabled =
     submitDisabled || chipsPending || commandWithExcerpt || dictating || loadingSkills;

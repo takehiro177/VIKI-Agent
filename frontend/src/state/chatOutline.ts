@@ -22,7 +22,7 @@ export interface ChatOutline {
   olderNotLoaded: boolean;
 }
 
-const ASK_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+const ASK_TOOLS = new Set(["AskUserQuestion", "request_user_input", "ExitPlanMode"]);
 
 function firstLine(user: NonNullable<Turn["user"]>): string {
   const line = rejoinPrompt(user)

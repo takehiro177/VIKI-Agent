@@ -14,6 +14,7 @@ import type {
   ToolStartedData,
   UserMessageData,
 } from "../protocol";
+import { agentLabel, CHAT_CAPABILITIES, hasOwnAccount, viewAgent } from "./chatAgents";
 import type {
   Block,
   Card,
@@ -141,7 +142,7 @@ function reduceEnvelope(
                   `steer-${envelope.data.steer_id}`,
                   "error",
                   "not_sent",
-                  `This message didn't reach ${view.provider === "codex" ? "Codex" : "Claude Code"}. Find its text in Send history.`,
+                  `This message didn't reach ${agentLabel(viewAgent(view))}. Find its text in Send history.`,
                 ),
               )
             : view.turns,
@@ -187,25 +188,19 @@ function reduceEnvelope(
       };
     case "status": {
       const { model, effort, next_effort: nextEffort } = envelope.data;
-      const codex = view.provider === "codex" || view.info?.provider === "codex";
+      const agent = viewAgent(view);
+      const ownAccount = hasOwnAccount(agent);
+      let info = view.info;
+      if (model !== undefined || effort !== undefined) {
+        if (info) info = { ...info, model: model ?? info.model, effort: effort ?? info.effort };
+      } else if (envelope.data.mode && CHAT_CAPABILITIES[agent].modeRestarts) {
+        info = null;
+      }
       return {
         ...base,
-        ...(codex
-          ? {
-              ...(model !== undefined ? { codexModel: model } : {}),
-              ...(effort !== undefined ? { codexEffort: effort } : {}),
-              info:
-                view.info && (!envelope.data.mode || model !== undefined || effort !== undefined)
-                  ? {
-                      ...view.info,
-                      ...(model !== undefined ? { model } : {}),
-                      ...(effort !== undefined ? { effort } : {}),
-                    }
-                  : null,
-            }
-          : model !== undefined && view.info
-            ? { info: { ...view.info, model } }
-            : {}),
+        ...(ownAccount && model !== undefined ? { savedModel: model } : {}),
+        ...(ownAccount && effort !== undefined ? { savedEffort: effort } : {}),
+        info,
         mode: envelope.data.mode || view.mode,
         ...(envelope.data.mode ? { modeSeq: seq } : {}),
         compacting: envelope.data.state === "compacting",
@@ -326,9 +321,9 @@ export function applySnapshot(before: SessionView, snapshot: SessionSnapshot): S
     ...(sameGeneration && before.provider
       ? {
           provider: before.provider,
-          codexWorker: before.codexWorker === true,
-          codexModel: before.codexModel ?? null,
-          codexEffort: before.codexEffort ?? null,
+          worker: before.worker === true,
+          savedModel: before.savedModel ?? null,
+          savedEffort: before.savedEffort ?? null,
         }
       : {}),
     seq: snapshot.seq,
@@ -396,6 +391,7 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
     }
   }
   const pageBase = oldestSkillCallOrder - page.events.length;
+  const { steersByTurn } = CHAT_CAPABILITIES[viewAgent(view)];
   let turns: Turn[] = [];
   for (const [index, item] of page.events.entries()) {
     if (item.type === "handover.returned") {
@@ -403,10 +399,10 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
       continue;
     }
     if (item.type === "user.message") {
-      // Codex history groups all steers under one native turn.done, even when the
+      // Turn-based history groups all steers under one native turn.done, even when the
       // second message arrived before the first output. Match live handoff semantics.
       const last = turns.at(-1);
-      if (view.provider === "codex" && (last?.user || last?.returned) && last.status === "running")
+      if (steersByTurn && (last?.user || last?.returned) && last.status === "running")
         turns = replaceTurn(turns, turns.length - 1, { ...last, status: "success", steered: true });
       const turn = newTurn(`${prefix}-${turns.length}`, item.data);
       const cut = [...item.data.text].length === HISTORY_TEXT_LIMIT;

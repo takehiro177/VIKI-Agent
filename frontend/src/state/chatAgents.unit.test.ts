@@ -1,8 +1,15 @@
 import { act, renderHook } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import { sessionRow } from "../accept/m3b/fakes";
 import type { SessionRootJson } from "../clients/code/rootsApi";
-import { continuationPlace, sessionAgent, useAgentDrafts } from "./chatAgents";
+import {
+  CHAT_CAPABILITIES,
+  continuationPlace,
+  defaultMode,
+  hasOwnAccount,
+  sessionAgent,
+  useAgentDrafts,
+} from "./chatAgents";
 import type { RootsSnapshot } from "./sessionRoots";
 import { emptyView } from "./view";
 
@@ -51,16 +58,83 @@ test("changing a draft's agent keeps the Codex model and effort until the draft 
   );
   act(() => {
     result.current.choose("one", "codex");
-    result.current.model("one", "custom", ["high"]);
-    result.current.effort("one", "high");
+    result.current.model("one", "codex", "custom", ["high"]);
+    result.current.effort("one", "codex", "high");
   });
   act(() => result.current.choose("one", "claude"));
   expect(result.current.agent("one")).toBe("claude");
-  expect(result.current.codexPick("two")).toEqual({ model: "default" });
+  expect(result.current.pick("two", "codex")).toEqual({ model: "default" });
   act(() => result.current.choose("one", "codex"));
-  expect(result.current.codexPick("one")).toEqual({ model: "custom", effort: "high" });
+  expect(result.current.pick("one", "codex")).toEqual({ model: "custom", effort: "high" });
   act(() => result.current.forget("one"));
-  expect(result.current.codexPick("one")).toEqual({ model: "default" });
+  expect(result.current.pick("one", "codex")).toEqual({ model: "default" });
   expect(result.current.agent("one")).toBe("claude");
   unmount();
+});
+
+test.each([
+  ["claude", undefined, "default", undefined],
+  ["claude", "plan", "plan", undefined],
+  ["claude", "other", "other", undefined],
+  ["claude", false, "default", undefined],
+  ["codex", undefined, "full_access", undefined],
+  ["codex", "full_access", "full_access", undefined],
+  ["codex", "auto_review", "auto_review", "auto_review"],
+  ["codex", "other", "ask", "ask"],
+  ["codex", "plan", "ask", "ask"],
+  ["codex", "toString", "ask", "ask"],
+  ["codex", null, "ask", "ask"],
+] as const)("a %s draft with saved mode %s", (agent, saved, shown, requested) => {
+  const settings = { [CHAT_CAPABILITIES[agent].defaults.mode]: saved };
+  const { result } = renderHook(() => useAgentDrafts(agent, settings));
+  expect(defaultMode(agent, saved)).toBe(shown);
+  expect(result.current.shownMode(SESSION, agent)).toBe(shown);
+  expect(result.current.requestedMode(SESSION, agent)).toBe(requested);
+});
+
+test("only a picked Full access is requested, and only for its own agent", () => {
+  const { result } = renderHook(() => useAgentDrafts("claude"));
+  act(() => {
+    result.current.mode(SESSION, "codex", "full_access");
+    result.current.mode(SESSION, "claude", "plan");
+  });
+  expect(result.current.holds(SESSION)).toBe(true);
+  expect(result.current.shownMode(SESSION, "codex")).toBe("full_access");
+  expect(result.current.requestedMode(SESSION, "codex")).toBe("full_access");
+  expect(result.current.requestedMode(SESSION, "claude")).toBe("plan");
+  act(() => result.current.forget(SESSION));
+  expect(result.current.holds(SESSION)).toBe(false);
+  expect(result.current.requestedMode(SESSION, "codex")).toBeUndefined();
+});
+
+const { ownAccount } = CHAT_CAPABILITIES.claude;
+afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.claude, { ownAccount });
+});
+
+test("account picks stay with the chosen agent and keep the defaults from that moment", () => {
+  Object.assign(CHAT_CAPABILITIES.claude, { ownAccount: true });
+  const { result, rerender } = renderHook(
+    (model: string) =>
+      useAgentDrafts("claude", {
+        "chat.default_model": model,
+        "chat.default_effort": "low",
+        "chat.codex_model": "second",
+        "chat.codex_effort": "high",
+      }),
+    { initialProps: "first" },
+  );
+  const first = "claude";
+  if (!hasOwnAccount(first)) throw new Error("Expected an account");
+  act(() => result.current.choose(SESSION, first));
+  rerender("changed");
+  act(() => result.current.choose(SESSION, "codex"));
+  expect(result.current.pick(SESSION, first)).toEqual({ model: "first", effort: "low" });
+  expect(result.current.pick(SESSION, "codex")).toEqual({ model: "second", effort: "high" });
+  act(() => {
+    result.current.model(SESSION, first, "custom", ["low"]);
+    result.current.effort(SESSION, "codex", "max");
+  });
+  expect(result.current.pick(SESSION, first)).toEqual({ model: "custom", effort: "low" });
+  expect(result.current.pick(SESSION, "codex")).toEqual({ model: "second", effort: "max" });
 });

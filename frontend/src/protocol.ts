@@ -4,7 +4,7 @@
  * Keep one `interface XxxData { ... }` per event with flat field lines, no nested braces.
  */
 
-import type { CodexMode } from "./state/chatAgents";
+import type { AgentMode } from "./state/chatAgents";
 import type { TerminalClientMessage } from "./state/terminalProtocol";
 import type { Attachment, UnavailableAttachment } from "./turnInput";
 
@@ -646,7 +646,7 @@ export interface SessionSynced {
     worker?: true;
     model?: string | null;
     effort?: string | null;
-    mode?: "auto" | "default" | "manual" | "acceptEdits" | "plan" | CodexMode;
+    mode?: AgentMode | "manual";
   };
 }
 

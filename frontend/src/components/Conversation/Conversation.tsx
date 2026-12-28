@@ -30,7 +30,7 @@ import type {
 import { NoticeRow, RoutingRow, ThoughtRow, ToolBlockRows } from "./Blocks";
 import "./Conversation.css";
 import { counted, t, tf } from "../../i18n/t";
-import { agentLabel } from "../../state/chatAgents";
+import { agentLabel, CHAT_CAPABILITIES, viewAgent } from "../../state/chatAgents";
 import { withoutSpokenAnswerRequest } from "../../voice/spokenAnswer";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { Avatar } from "../Avatar/Avatar";
@@ -1108,7 +1108,7 @@ export function Conversation({
     target.focus({ preventScroll: true });
   }, [jumpTo]);
 
-  const ownAgent = view.provider ?? view.info?.provider ?? "claude";
+  const ownAgent = viewAgent(view);
   const tail = chat?.tail ?? (changing ? { change: changing, lost: [], cut: false } : null);
   const breakProps = { modelName, userLabel, onOpenUrl };
 
@@ -1194,7 +1194,11 @@ export function Conversation({
             ) : turn.status === "cancelled" ? (
               <div className="reply-cancelled">Stopped</div>
             ) : null}
-            <SourcesStrip turn={turn} sessionId={sessionId} codex={agent === "codex"} />
+            <SourcesStrip
+              turn={turn}
+              sessionId={sessionId}
+              notes={CHAT_CAPABILITIES[agent].notes}
+            />
             {turn.status !== "running" && (menuOffered || retryable || extraActions) ? (
               <div className="turn-actions">
                 {selecting && onSelectTurn && !part ? (
@@ -1266,9 +1270,12 @@ export function Conversation({
             <div className="steer-waiting-images">{`+${counted(steer.images, "image")}`}</div>
           ) : null}
           <div className="steer-waiting-caption">
-            {(view.provider ?? view.info?.provider) === "codex"
-              ? "Waiting for Codex to accept your message."
-              : "Waiting — Claude reads this after its current step."}
+            {tf(
+              CHAT_CAPABILITIES[ownAgent].steersByTurn
+                ? "chat.agent.waiting.turn"
+                : "chat.agent.waiting.step",
+              { agent: t(`chat.agent.short.${ownAgent}`) },
+            )}
           </div>
         </div>
       ))}

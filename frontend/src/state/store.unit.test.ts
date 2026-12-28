@@ -4,9 +4,10 @@
  * across a dropped-duplicate dispatch, and the live report vault.sessions leaves behind for
  * live.ts to read.
  */
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { FakeSocket, snapshotData } from "../accept/m3b/fakes";
 import type { Envelope, SessionSnapshot } from "../protocol";
+import { CHAT_CAPABILITIES } from "./chatAgents";
 import { AppStore, type StoreNotifier } from "./store";
 import { createViki } from "./viki";
 
@@ -179,6 +180,49 @@ test("a session.started after that list is marked newer, and the next list clear
   expect([...(after?.startedSince ?? [])]).toEqual(["b"]);
   store.dispatch(vaultSessions(["a", "b"], 1));
   expect([...(store.getSnapshot().live?.startedSince ?? [])]).toEqual([]);
+});
+
+const originalCodex = { ...CHAT_CAPABILITIES.codex };
+afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.codex, originalCodex);
+});
+
+function liveCodex() {
+  const store = new AppStore();
+  store.dispatch(vaultSessions(["a"]));
+  store.update("a", (view) => ({ ...view, provider: "codex" }));
+  const session = { v: 2, generation: GEN, request_id: "", session_id: "a" } as const;
+  const info = { ...INFO, provider: "codex", model: "gpt", mode: "ask" } as const;
+  store.dispatch({ ...session, type: "session.started", seq: 1, data: info });
+  expect(store.getSnapshot().live?.ids.has("a")).toBe(true);
+  expect(store.getSnapshot().live?.startedSince.has("a")).toBe(true);
+  const changeMode = () =>
+    store.dispatch({
+      ...session,
+      type: "status",
+      seq: 2,
+      data: { state: "", mode: "auto_review" },
+    });
+  return { store, changeMode };
+}
+
+test("a Codex mode status removes the chat from both live sets", () => {
+  const { store, changeMode } = liveCodex();
+  changeMode();
+  expect(store.getSnapshot().live?.ids.has("a")).toBe(false);
+  expect(store.getSnapshot().live?.startedSince.has("a")).toBe(false);
+});
+
+test("a mode change without a restart keeps the process details and live marks", () => {
+  Object.assign(CHAT_CAPABILITIES.codex, { modeRestarts: false });
+  const { store, changeMode } = liveCodex();
+  const info = store.getSnapshot().sessions.a?.info;
+  changeMode();
+  const { sessions, live } = store.getSnapshot();
+  expect(sessions.a?.mode).toBe("auto_review");
+  expect(sessions.a?.info).toBe(info);
+  expect(live?.ids.has("a")).toBe(true);
+  expect(live?.startedSince.has("a")).toBe(true);
 });
 
 test("before the first vault.sessions a session.started has nothing to outrank", () => {

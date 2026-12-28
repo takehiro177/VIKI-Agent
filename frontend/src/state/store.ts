@@ -5,6 +5,7 @@
  * listeners together up to 16 ms later.
  */
 import type { OtherSession, ServerMessage } from "../protocol";
+import { CHAT_CAPABILITIES, hasOwnAccount, viewAgent } from "./chatAgents";
 import { applyEnvelope, applyHistoryPage, applySnapshot } from "./sessionReducer";
 import type { SocketStatus } from "./socket";
 import { emptyView, type SessionView } from "./view";
@@ -136,11 +137,11 @@ export class AppStore {
       this.setView(message.session_id, {
         ...before,
         ...(message.data.provider ? { provider: message.data.provider } : {}),
-        ...(message.data.provider === "codex"
+        ...(hasOwnAccount(message.data.provider)
           ? {
-              codexWorker: message.data.worker === true,
-              codexModel: typeof message.data.model === "string" ? message.data.model : null,
-              codexEffort: typeof message.data.effort === "string" ? message.data.effort : null,
+              worker: message.data.worker === true,
+              savedModel: typeof message.data.model === "string" ? message.data.model : null,
+              savedEffort: typeof message.data.effort === "string" ? message.data.effort : null,
             }
           : {}),
         ...(message.data.mode ? { mode: message.data.mode } : {}),
@@ -166,7 +167,7 @@ export class AppStore {
     } else if (
       report &&
       message.type === "status" &&
-      after.provider === "codex" &&
+      CHAT_CAPABILITIES[viewAgent(after)].modeRestarts &&
       message.data.mode
     ) {
       // Access changes retire the runtime without closing the chat.

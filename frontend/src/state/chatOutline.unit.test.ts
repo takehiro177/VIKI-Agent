@@ -105,6 +105,13 @@ describe("chatOutline marks", () => {
     expect(outline.rows.map((r) => r.changed)).toEqual([true, true, false, false, false]);
   });
 
+  it("marks a request_user_input row as asked without a live card", () => {
+    const ask = turn("a", {
+      blocks: [{ kind: "tools", id: "1", rows: [row("1", "request_user_input")] }],
+    });
+    expect(chatOutline(view([ask])).rows[0]?.asked).toBe(true);
+  });
+
   it("marks asked by the flag and by AskUserQuestion or ExitPlanMode rows", () => {
     const flagged = turn("a", { asked: true });
     const ask = turn("b", {

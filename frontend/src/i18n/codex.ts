@@ -12,15 +12,6 @@ export const catalog = defineCatalog({
       "Let Codex review requests for extra access and approve or deny them.",
     "codex.mode.full_access":
       "Use files, commands and the network with your account’s permissions, even outside the selected folders.",
-    "codex.access.change_pending": "VIKI is changing this chat’s permissions.",
     "codex.vault.draft": "Draft in vault",
-    "codex.model.default": "CLI default",
-    "codex.message.placeholder": "Talk to {assistant}… / for skills",
-    "codex.send.account_required": "Check Codex and sign in before sending.",
-    "codex.send.workspace_unavailable":
-      "Codex needs an available chat folder and writable app storage.",
-    "codex.send.switch_model": "Choose a model from the current Codex model list.",
-    "codex.send.text_only": "Image attachments are unavailable in Codex chats.",
-    "codex.send.remove_media": "Remove images",
   },
 });

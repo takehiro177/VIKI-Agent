@@ -5,6 +5,7 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import { agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { localClock } from "../Context/localClock";
 import { Loading } from "../Loading/Loading";
 import type { InventoryChat, useChatInventory } from "./useChatInventory";
@@ -138,11 +139,7 @@ export function InventoryCapabilities({
             <option value="">Choose a chat</option>
             {chats.map((item) => (
               <option key={item.sessionId} value={item.sessionId}>
-                {item.agent === "codex"
-                  ? "Codex · "
-                  : item.agent === "claude"
-                    ? "Claude Code · "
-                    : ""}
+                {item.agent ? `${agentLabel(item.agent)} · ` : ""}
                 {item.title}
               </option>
             ))}
@@ -168,7 +165,9 @@ export function InventoryCapabilities({
             category={category}
             inventory={inventory}
             byServer={
-              category === "tools" && chat.agent === "codex" && inventory.mcp_tools === null
+              category === "tools" &&
+              CHAT_CAPABILITIES[chat.agent ?? "claude"].mcp === "profile" &&
+              inventory.mcp_tools === null
             }
           />
         </>

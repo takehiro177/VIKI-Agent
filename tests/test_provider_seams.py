@@ -42,39 +42,24 @@ COMPARISON = re.compile(
 )
 
 # How many such comparisons each file holds. A number goes down with the code and goes up only for
-# a branch the type checker keeps complete (`assert_never`, `unreachableAgent`): a new chat feature
+# a branch the type checker keeps complete (`assert_never`): a new chat feature
 # adds a field to the provider table instead, and every provider answers it there. Some of these
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 13,
+    "frontend/src/App.tsx": 1,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
     "frontend/src/clients/profiles/profileLaunchApi.ts": 2,
-    "frontend/src/clients/profiles/providerCatalogCache.ts": 1,
-    "frontend/src/components/AgentMark/AgentMark.tsx": 1,
     "frontend/src/components/Bots/BotAgent.tsx": 1,
     "frontend/src/components/Bots/BotThreads.tsx": 1,
-    "frontend/src/components/Capabilities/InventoryCapabilities.tsx": 3,
-    "frontend/src/components/Composer/Composer.tsx": 1,
-    "frontend/src/components/Composer/ExcerptChips.tsx": 2,
-    "frontend/src/components/Composer/useSlashSkills.ts": 1,
-    "frontend/src/components/Conversation/Conversation.tsx": 2,
     "frontend/src/components/Profiles/ProfileSessionReview.tsx": 1,
     "frontend/src/components/Profiles/ProfilesView.tsx": 7,
     "frontend/src/components/Profiles/RunningWork.tsx": 1,
-    "frontend/src/components/RightRail/ChatHome.tsx": 1,
     "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
     "frontend/src/components/Settings/ClaudeBotFields.tsx": 3,
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
     "frontend/src/state/botThreads.ts": 1,
-    "frontend/src/state/chatAgents.ts": 2,
-    "frontend/src/state/decisions.ts": 1,
-    "frontend/src/state/sessionOrganization.ts": 1,
-    "frontend/src/state/sessionReducer.ts": 4,
-    "frontend/src/state/socket.ts": 1,
-    "frontend/src/state/store.ts": 2,
-    "frontend/src/state/viki.ts": 1,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 3,
@@ -228,8 +213,20 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     table = source.split("export const CHAT_CAPABILITIES = {", 1)[1].split("} as const", 1)[0]
     row = re.search(rf"^  {record.id}: \{{(.*?)^  \}},", table, re.M | re.S)
     assert row
-    own = re.search(r"ownAccount: (true|false)", row[1])
-    assert own and (own[1] == "true") == record.own_account
+    for key, expected in {
+        "ownAccount": record.own_account,
+        "modeUnset": record.defaults.mode_unset,
+        "modeUnread": record.defaults.mode_unread,
+        "steersByTurn": record.steers_by_turn,
+        "fork": record.forks,
+    }.items():
+        field = re.search(rf"^    {key}: (.+),$", row[1], re.M)
+        assert field and json.loads(field[1]) == expected, key
+    modes = re.search(r"^    modes: \{(.*?)^    \},", row[1], re.M | re.S)
+    assert modes
+    reaches = dict(re.findall(r'(\w+): \{\s*reach: "(\w+)"', modes[1]))
+    # The CLI also reports "manual" for the menu's "default".
+    assert reaches == {mode: reach for mode, reach in record.modes.items() if mode != "manual"}
     defaults = re.search(r"defaults: \{([^}]+)\}", row[1])
     assert defaults
     assert dict(re.findall(r'(\w+): "([^"]+)"', defaults[1])) == {

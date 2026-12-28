@@ -343,7 +343,9 @@ THREAD = "018d1234-7777-7999-8aaa-123456789012"
 class CodexAgent(Agent):
     name = "codex"
     mode = "ask"
-    offers = frozenset({InventoryDriver, SkillsDriver, SteerDriver, TurnChoiceDriver})
+    offers = frozenset(
+        {InventoryDriver, PermissionDetailsDriver, SkillsDriver, SteerDriver, TurnChoiceDriver}
+    )
     gaps = {
         "copy": "the app copies only Claude Code chats",
     }

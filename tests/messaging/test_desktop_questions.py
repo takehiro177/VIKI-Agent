@@ -13,9 +13,21 @@ from typing import Any
 
 import pytest
 
+from tests.conversations.test_session import watch
 from tests.messaging.test_mattermost_bot import HANG_GUARD_S, Driver, Rig, checkpoint, take
 from tests.messaging.test_question_picks import OTHER, PICK, recorded, two_questions
 from tests.messaging.test_remote_conversation import Conversation
+from tests.test_codex_driver import (
+    THREAD,
+    TURN,
+    _call,
+    _notify,
+    _question,
+    _reply,
+    _setup,
+    _spawn,
+    _start_result,
+)
 from viki_agent.conversations.approval_runtime import ApprovalDispatchRejected
 from viki_agent.conversations.approvals import (
     ApprovalError,
@@ -23,12 +35,16 @@ from viki_agent.conversations.approvals import (
     NativeRequest,
     QuestionChoice,
 )
+from viki_agent.conversations.drafts import draft_scope
 from viki_agent.drivers.base import Answer, PermissionAnswer, QuestionAnswer
+from viki_agent.drivers.codex import chats
 from viki_agent.events import Question, QuestionAsked, QuestionOption, RequestCancelled
 from viki_agent.messaging import messaging_format
 from viki_agent.messaging.mattermost_bot import _HELP
 from viki_agent.messaging.mattermost_format import chat_text, literal_text
 from viki_agent.session import SessionActor
+
+from replay import expect
 
 ON = "Desktop chat questions are on until this bot stops or you send !viki questions off."
 REFUSED = "Choice refused. Use a current displayed request and its matching command."
@@ -166,6 +182,54 @@ async def test_desktop_questions_stay_on_the_desktop_until_turned_on(rig: Rig, d
     assert (await take(rig.http.sent))[0] == READY
     assert not rig.bot._questions_on and not rig.bot._desktop
     assert driver.pending() == ["desk"] and driver.answers.empty()
+
+
+async def test_codex_desktop_question_is_relayed_and_the_pick_reaches_the_server(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await on(rig)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    reply = {"id": "ask", "result": {"answers": {"color": {"answers": ["Red"]}}}}
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(tmp_path)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _question(),
+            expect(reply),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    binding = rig.state.store.create_codex_session(
+        str(uuid.uuid4()), draft_scope(tmp_path), None, "2000-01-01"
+    )
+
+    async def root(_sid: str) -> Path:
+        return tmp_path
+
+    actor = chats.open_codex(rig.manager, binding, root=root, home=tmp_path / "data" / "codex")
+    seen = watch(actor)
+    assert await actor.send("Choose colors")
+    card = await seen.until("question.asked", timeout=HANG_GUARD_S)
+    post, _ = await take(rig.http.sent)
+    assert "Which color?" in post and "2. Red - Warm" in post
+    instructions, _ = await take(rig.http.sent)
+    nonce = instructions.split("!viki answer ")[1].split()[0]
+    tool_id, native = card["data"]["tool_use_id"], card["native_request"]
+    details = actor.remote_permission(tool_id, native)
+    assert details is not None and details["tool"] == "request_user_input"
+    assert details["input"]["questions"][0]["question"] == "Which color?"
+    details["input"]["questions"].clear()  # A caller cannot change what the relay revalidates.
+    rig.post(f"!viki pick {nonce} 2")
+    assert "delivered_locally" in (await take(rig.http.sent))[0]
+    await seen.until("turn.done", timeout=HANG_GUARD_S)
+    assert spawner.children[0].process.replayer.seen[-1] == reply
+    assert actor.remote_permission(tool_id, native) is None
 
 
 async def test_new_question_is_one_readable_post_and_a_pick_answers_like_submit(

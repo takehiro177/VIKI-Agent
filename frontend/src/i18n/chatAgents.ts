@@ -4,10 +4,20 @@ export const catalog = defineCatalog({
   en: {
     "chat.agent.claude": "Claude Code",
     "chat.agent.codex": "Codex",
+    "chat.agent.short.claude": "Claude",
+    "chat.agent.short.codex": "Codex",
+    "chat.agent.excerpt_note.claude":
+      "Content Claude Code loads automatically, such as CLAUDE.md, is not shown here.",
+    "chat.agent.excerpt_note.codex":
+      "This count excludes instructions Codex reads, such as AGENTS.md.",
+    "chat.agent.waiting.turn": "Waiting for {agent} to accept your message.",
+    "chat.agent.waiting.step": "Waiting — {agent} reads this after its current step.",
     "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",
     "chat.agent.account.sign_in_again": "Sign in again",
     "chat.agent.account.cancel": "Cancel sign-in",
-    "chat.agent.account.check": "Check {agent}",
+    // Written out, one per agent: the help names these buttons (helpDrift).
+    "chat.agent.account.check.claude": "Check Claude Code",
+    "chat.agent.account.check.codex": "Check Codex",
     "chat.agent.account.checking": "Checking {agent}…",
     "chat.agent.account.unknown": "{agent} status is unknown.",
     "chat.agent.account.guide.codex": "Codex CLI setup",
@@ -66,6 +76,15 @@ export const catalog = defineCatalog({
     "chat.agent.no_context":
       "No completed exchange is available to continue. Wait for a reply or start a new chat.",
     "chat.agent.message": "Talk to {assistant}…",
+    "chat.agent.mode_pending": "VIKI is changing this chat’s permissions.",
+    "chat.agent.model_default": "CLI default",
+    "chat.agent.message_skills": "Talk to {assistant}… / for skills",
+    "chat.agent.send.account_required": "Check {agent} and sign in before sending.",
+    "chat.agent.send.workspace_unavailable":
+      "{agent} needs an available chat folder and writable app storage.",
+    "chat.agent.send.switch_model": "Choose a model from the current {agent} model list.",
+    "chat.agent.send.text_only": "Image attachments are unavailable in {agent} chats.",
+    "chat.agent.send.remove_media": "Remove images",
     "chat.agent.next":
       "Your next message goes to {agent}, with the text of this chat it has not seen.",
     "chat.agent.next_mode":

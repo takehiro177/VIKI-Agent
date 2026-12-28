@@ -8,6 +8,7 @@ import "./AgentChip.css";
 
 export function AgentChip({
   agent,
+  agents = CHAT_AGENTS,
   draft,
   carriesContext,
   continuationBlocked,
@@ -15,6 +16,7 @@ export function AgentChip({
   onChoose,
 }: {
   agent: ChatAgent;
+  agents?: readonly ChatAgent[];
   draft: boolean;
   carriesContext: boolean;
   continuationBlocked?: string;
@@ -22,7 +24,7 @@ export function AgentChip({
   onChoose: (agent: ChatAgent) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
-  const alternatives = CHAT_AGENTS.filter((value) => value !== agent);
+  const alternatives = agents.filter((value) => value !== agent);
   const detail = (other: ChatAgent) =>
     continuationBlocked ??
     (carriesContext ? tf("chat.agent.continue_detail", { agent: agentLabel(other) }) : "");
@@ -48,7 +50,7 @@ export function AgentChip({
             <>
               <Dropdown.Label className="lbl">{t("chat.agent.choose")}</Dropdown.Label>
               <Dropdown.RadioGroup value={agent}>
-                {CHAT_AGENTS.map((value) => (
+                {agents.map((value) => (
                   <Dropdown.RadioItem
                     key={value}
                     className={`mi${value === agent ? " on" : ""}`}

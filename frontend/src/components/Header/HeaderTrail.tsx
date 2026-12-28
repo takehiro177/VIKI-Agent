@@ -8,15 +8,18 @@
  * rather than redefining them, hence the direct import below. */
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { type ReactElement, type ReactNode, type Ref, useState } from "react";
-import type { Key } from "../../i18n/index";
 import { t } from "../../i18n/t";
 import { isMac } from "../../platform";
-import { CODEX_MODES, type CodexMode } from "../../state/chatAgents";
+import {
+  type AgentMode,
+  agentLabel,
+  agentModes,
+  CHAT_CAPABILITIES,
+  type ChatAgent,
+} from "../../state/chatAgents";
 import { Spinner } from "../Loading/Loading";
 import "./HeaderTrail.css";
 import "../Composer/ModelChip.css";
-
-export type ModeChoice = "default" | "acceptEdits" | "auto" | "plan" | CodexMode;
 
 export interface ToolsToggle {
   historyOnly?: boolean;
@@ -26,46 +29,13 @@ export interface ToolsToggle {
   buttonRef: Ref<HTMLButtonElement>;
 }
 
-interface ModeItem {
-  value: ModeChoice;
-  label: string;
-  description?: string;
-  descriptionKey?: Key;
-}
-
-const CLAUDE_ITEMS: readonly ModeItem[] = [
-  {
-    value: "default",
-    label: "Manual",
-    description: "",
-    descriptionKey: "settings.mode.manual.desc",
-  },
-  {
-    value: "acceptEdits",
-    label: "Accept edits",
-    description: "",
-    descriptionKey: "settings.mode.accept_edits.desc",
-  },
-  { value: "auto", label: "Auto", description: "A safety check approves routine actions" },
-  { value: "plan", label: "Plan", description: "Plans first; changes nothing until you approve" },
-];
-
-const itemsOf = (codex: boolean, codexBot = false): readonly ModeItem[] =>
-  codex
-    ? CODEX_MODES.map((value) => ({
-        value,
-        label: t(`settings.value.chat_codex_mode.${value}`),
-        descriptionKey: codexBot
-          ? (`codex.mode.bot.${value}` as const)
-          : (`codex.mode.${value}` as const),
-      }))
-    : CLAUDE_ITEMS;
-
 /** A mode as the chip names it. The CLI sometimes reports "manual" for the same choice
  * `session.set_mode` sends as "default". */
-export const modeName = (mode: string, codex: boolean): string =>
-  itemsOf(codex).find((item) => item.value === (mode === "manual" ? "default" : mode))?.label ??
-  mode;
+export function modeName(mode: string, agent: ChatAgent): string {
+  const current = mode === "manual" ? "default" : mode;
+  const item = agentModes(agent).find(([value]) => value === current);
+  return item ? t(item[1].name) : mode;
+}
 
 const WORKER_MODE_TITLE =
   "Set when another chat started this one. See Hand work to other agents in Settings.";
@@ -77,9 +47,9 @@ export function HeaderTrail({
   modeLocked = false,
   confirmCurrentMode = false,
   onMode,
-  codex = false,
-  codexBot = false,
-  codexWorker = false,
+  agent = "claude",
+  bot = false,
+  worker = false,
   readOnly = false,
   tools,
   children,
@@ -90,10 +60,10 @@ export function HeaderTrail({
   /** `"loading"`: the session that holds the mode is still on its way. */
   modeLocked?: boolean | "loading";
   confirmCurrentMode?: boolean;
-  onMode?: (mode: ModeChoice) => void;
-  codex?: boolean;
-  codexBot?: boolean;
-  codexWorker?: boolean;
+  onMode?: (mode: AgentMode) => void;
+  agent?: ChatAgent;
+  bot?: boolean;
+  worker?: boolean;
   /** The chat reads a copy for another one: there is no mode to choose. */
   readOnly?: boolean;
   tools?: ToolsToggle;
@@ -101,15 +71,14 @@ export function HeaderTrail({
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const current = mode === "manual" ? "default" : mode;
-  const items = itemsOf(codex, codexBot);
-  const label = modeName(mode, codex);
+  const label = modeName(mode, agent);
   const modeTitle =
     modeLocked === "loading"
       ? t("common.state.loading")
       : modeLocked
-        ? codex
-          ? "Change permissions between turns"
-          : "Set by the bound profile"
+        ? CHAT_CAPABILITIES[agent].profiles
+          ? "Set by the bound profile"
+          : "Change permissions between turns"
         : "Permission mode for this chat";
   const findLabel = tools?.historyOnly
     ? "Send history"
@@ -128,7 +97,7 @@ export function HeaderTrail({
           {running === 1 ? "1 subagent running" : `${running} subagents running`}
         </button>
       ) : null}
-      {codex && codexBot && <span className="bot-mode">Codex</span>}
+      {bot && <span className="bot-mode">{agentLabel(agent)}</span>}
       {readOnly ? (
         <button
           type="button"
@@ -139,7 +108,7 @@ export function HeaderTrail({
         >
           {t("handover.read_only")}
         </button>
-      ) : mode && codexWorker ? (
+      ) : mode && worker ? (
         <button
           type="button"
           className="mode-chip"
@@ -172,20 +141,20 @@ export function HeaderTrail({
               collisionPadding={8}
             >
               <Dropdown.Label className="lbl">Mode</Dropdown.Label>
-              {items.map((item) => (
+              {agentModes(agent).map(([value, item]) => (
                 <Dropdown.Item
-                  key={item.value}
+                  key={value}
                   disabled={Boolean(modeLocked)}
-                  className={`mi${item.value === current ? " on" : ""}`}
+                  className={`mi${value === current ? " on" : ""}`}
                   onSelect={() => {
-                    if (confirmCurrentMode || item.value !== current) onMode(item.value);
+                    if (confirmCurrentMode || value !== current) onMode(value);
                   }}
                 >
-                  <span className="chip-check">{item.value === current ? "✓" : ""}</span>
+                  <span className="chip-check">{value === current ? "✓" : ""}</span>
                   <span className="chip-model-text">
-                    <span className="chip-model-label">{item.label}</span>
+                    <span className="chip-model-label">{t(item.name)}</span>
                     <span className="d chip-model-desc">
-                      {item.descriptionKey ? t(item.descriptionKey) : item.description}
+                      {t(bot && item.botDetail ? item.botDetail : item.detail)}
                     </span>
                   </span>
                 </Dropdown.Item>

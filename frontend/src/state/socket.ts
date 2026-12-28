@@ -5,6 +5,7 @@ import {
   PROTOCOL_VERSION,
   type ServerMessage,
 } from "../protocol";
+import { hasOwnAccount } from "./chatAgents";
 
 export type SocketStatus =
   | "connecting"
@@ -82,7 +83,7 @@ export class SocketClient {
     return this.tracked.get(sessionId)?.expectedModel !== undefined;
   }
   hasProviderExpectation(sessionId: string): boolean {
-    return this.tracked.get(sessionId)?.provider === "codex";
+    return hasOwnAccount(this.tracked.get(sessionId)?.provider);
   }
   /** A confirmed barrier ends the first-open comparison; later reconnects use saved prefs. */
   confirmSubscription(sessionId: string, requestId: string, existingOnly = false): void {

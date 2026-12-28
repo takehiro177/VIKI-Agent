@@ -19,7 +19,7 @@ export function AccountCheckButton({
 }) {
   return (
     <button type="button" className={className} disabled={account.busy} onClick={account.check}>
-      {tf("chat.agent.account.check", { agent: agentLabel(agent) })}
+      {t(`chat.agent.account.check.${agent}`)}
     </button>
   );
 }

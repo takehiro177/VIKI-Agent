@@ -11,6 +11,7 @@ import {
   ContextApiError,
   type ContextReport,
 } from "../../clients/conversations/contextApi";
+import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import {
   AUTO_COMPACT_NOT_REPORTED_TEXT,
   AUTO_COMPACT_OFF_TEXT,
@@ -25,7 +26,8 @@ import "./ContextView.css";
 export interface ContextViewChat {
   sessionId: string;
   title: string;
-  codexPercent?: number | null;
+  agent?: ChatAgent;
+  percent?: number | null;
 }
 
 export interface ContextViewProps {
@@ -190,7 +192,9 @@ export function ContextView({
   }, [decisionRequest]);
   const [state, setState] = useState<LoadState | null>(null);
   const [retry, setRetry] = useState(0);
-  const sessionId = chat?.codexPercent !== undefined ? null : (chat?.sessionId ?? null);
+  const agent = chat?.agent ?? "claude";
+  const { detailedContext } = CHAT_CAPABILITIES[agent];
+  const sessionId = detailedContext ? (chat?.sessionId ?? null) : null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(refreshKey): a parent-driven reload trigger, not read in the body.
   // biome-ignore lint/correctness/useExhaustiveDependencies(retry): the Try again button's reload trigger, not read in the body.
@@ -221,11 +225,11 @@ export function ContextView({
   const panelContent =
     showTabs && tab === "decision" ? (
       decision
-    ) : chat?.codexPercent !== undefined ? (
+    ) : chat && !detailedContext ? (
       <p>
-        {chat.codexPercent === null
-          ? "Codex has not reported context use for this chat."
-          : `Codex reports ${chat.codexPercent}% of the context window used.`}{" "}
+        {chat.percent == null
+          ? `${agentLabel(agent)} has not reported context use for this chat.`
+          : `${agentLabel(agent)} reports ${chat.percent}% of the context window used.`}{" "}
         A category breakdown is unavailable.
       </p>
     ) : (

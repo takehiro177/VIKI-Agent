@@ -3,6 +3,7 @@
  * for the other Home sections), so nothing here reads a clock. */
 import type { ReactElement } from "react";
 import { t, tf } from "../../i18n/t";
+import { CHAT_CAPABILITIES, viewAgent } from "../../state/chatAgents";
 import { chatOutline, type OutlineRow } from "../../state/chatOutline";
 import { type ChatStatusState, chatStatus } from "../../state/chatStatus";
 import type { HandedWork, LiveNowState } from "../../state/liveNow";
@@ -55,9 +56,7 @@ export function ChatHome({
     status.state === "stopped" ||
     (status.state === "failed" && last?.status === "error");
   const duration =
-    finishedTurn && (view.provider ?? view.info?.provider) === "codex"
-      ? (last?.durationMs ?? 0)
-      : 0;
+    finishedTurn && CHAT_CAPABILITIES[viewAgent(view)].replyTimes ? (last?.durationMs ?? 0) : 0;
   const age = status.since ? shortAge(nowMs - status.since.at) : "";
   const time =
     status.since === null

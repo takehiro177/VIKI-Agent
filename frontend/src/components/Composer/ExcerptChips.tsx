@@ -3,6 +3,7 @@
  * chips would refuse each other with 429). Nothing is refreshed unless the user clicks Refresh: a
  * silent refresh would change what is about to be sent. Every server string is a text node. */
 import { type ReactElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../../i18n/t";
 import type { ChatAgent } from "../../state/chatAgents";
 import type { ExcerptApi, VaultExcerpt, VaultExcerptPart } from "../../state/excerptApi";
 import "./ExcerptChips.css";
@@ -211,7 +212,7 @@ export function ExcerptChips({
     }
   }
 
-  const destination = agent ? ` · To be sent to ${agent === "codex" ? "Codex" : "Claude"}` : "";
+  const destination = agent ? ` · To be sent to ${t(`chat.agent.short.${agent}`)}` : "";
   return (
     <section
       className="excerpt-chips jp"
@@ -300,13 +301,7 @@ export function ExcerptChips({
         </div>
       ) : null}
       <div className="excerpt-chips-footer">{`App-added content: ${allFresh ? total.toLocaleString("en-US") : "—"} characters in total (limit: ${BUDGET} characters)`}</div>
-      {agent && (
-        <div className="excerpt-chips-footer">
-          {agent === "codex"
-            ? "This count excludes instructions Codex reads, such as AGENTS.md."
-            : "Content Claude Code loads automatically, such as CLAUDE.md, is not shown here."}
-        </div>
-      )}
+      {agent && <div className="excerpt-chips-footer">{t(`chat.agent.excerpt_note.${agent}`)}</div>}
     </section>
   );
 }

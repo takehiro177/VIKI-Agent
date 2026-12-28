@@ -600,6 +600,13 @@ describe("ConnectorsTab for a Bot's chat", () => {
   });
 });
 
+test("Codex explains when servers and skills appear", () => {
+  const { api } = pendingApi();
+  render(<ConnectorsTab active agent="codex" inventoryApi={api} subject={NONE} skills={null} />);
+  expect(screen.getByText("Send a message to see this Codex chat’s servers.")).toBeTruthy();
+  expect(screen.getByText("Skills appear when Codex starts.")).toBeTruthy();
+});
+
 test("Codex shows this thread's enabled skills and expandable MCP tools independently", async () => {
   const get = vi.fn(async () => ({
     ...inventory([{ ...server("Notes"), tools: ["edit_note"] }]),
@@ -612,13 +619,14 @@ test("Codex shows this thread's enabled skills and expandable MCP tools independ
   render(
     <ConnectorsTab
       active
-      codex
+      agent="codex"
       inventoryApi={{ get }}
       subject={CHAT}
       skills={<span>Claude catalog</span>}
     />,
   );
   expect(await screen.findByText("daily")).toBeTruthy();
+  expect(screen.getByText("Enabled skills reported by Codex for this chat’s folder.")).toBeTruthy();
   expect(screen.queryByText("Claude catalog")).toBeNull();
   expect(screen.queryByText("$")).toBeNull();
   expect(screen.getByText("Skills returned: 2")).toBeTruthy();
@@ -637,7 +645,9 @@ test("a failed MCP read does not hide a reported skill list", async () => {
     ...inventory(null, { mcp_servers: "timeout" }),
     skills: ["daily"],
   }));
-  render(<ConnectorsTab active codex inventoryApi={{ get }} subject={CHAT} skills={null} />);
+  render(
+    <ConnectorsTab active agent="codex" inventoryApi={{ get }} subject={CHAT} skills={null} />,
+  );
   expect(await screen.findByText("daily")).toBeTruthy();
   expect(screen.getByText(/Could not read/)).toBeTruthy();
 });
@@ -648,7 +658,7 @@ test("only a current Codex chat can insert a single skill token from its enabled
   const renderChat = (subject: RailSubject, active = true) => (
     <ConnectorsTab
       active={active}
-      codex
+      agent="codex"
       subject={subject}
       inventoryApi={api}
       skills={null}

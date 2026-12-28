@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { type ComponentType, useId, useState } from "react";
 import { t } from "../../i18n/t";
+import type { ChatAgent } from "../../state/chatAgents";
 import { CopyButton } from "../Conversation/Copy";
 import "./McpSetup.css";
 
@@ -22,6 +23,11 @@ export interface McpStart {
 }
 
 const WHERE_NOTES = ["code", "added", "new_chat", "switches", "profile"] as const;
+
+export const MCP_GUIDES: Record<ChatAgent, ComponentType<{ start?: McpStart | undefined }>> = {
+  claude: McpSetup,
+  codex: CodexMcpSetup,
+};
 
 /** Setup commands are copied for the user's terminal; this view starts no process. */
 export function McpSetup({ start }: { start?: McpStart | undefined }) {
