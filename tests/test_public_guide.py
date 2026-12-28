@@ -33,7 +33,10 @@ GENERATED = {
     )
 }
 # The blog (docs/blog/) is hand-written HTML on the manual layout, linked from the guide.
-BLOG = {REPO / "docs/blog" / name for name in ("index.html", "bots-learn-what-you-approve.html")}
+BLOG = {
+    REPO / "docs/blog" / name
+    for name in ("index.html", "decision-engine.html", "bots-learn-what-you-approve.html")
+}
 PUBLIC_PAGES = GENERATED | BLOG | {GUIDE}
 PUBLIC_DOWNLOADS = {
     REPO / "docs/assets" / name
