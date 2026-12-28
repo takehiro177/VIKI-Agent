@@ -11424,6 +11424,7 @@ export function App({
           <CapabilitiesView
             headingRef={focusOnMount}
             chats={runningRows}
+            preferredChatId={selectedIdState ?? undefined}
             {...(nativeAssetsApi ? { nativeApi: nativeAssetsApi } : {})}
             {...(inventoryApi ? { inventoryApi } : {})}
             canManageNative={Boolean(nativeAssetsApi && profileApi)}

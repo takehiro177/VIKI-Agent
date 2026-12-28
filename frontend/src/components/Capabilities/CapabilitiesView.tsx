@@ -4,7 +4,7 @@ import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
 import { Icon } from "../Icon/Icon";
 import { InventoryCapabilities } from "./InventoryCapabilities";
 import { NativeCapabilities } from "./NativeCapabilities";
-import { type InventoryChat, useChatInventory } from "./useChatInventory";
+import { type InventoryChat, STATUS_WORDS, useChatInventory } from "./useChatInventory";
 import "./CapabilitiesView.css";
 
 const TABS = ["Skills", "Subagents", "Tools", "Plugins"] as const;
@@ -21,6 +21,8 @@ export interface CapabilitiesViewProps {
   nativeApi?: NativeAssetsApi;
   inventoryApi?: InventoryApi;
   chats: readonly InventoryChat[];
+  /** The chat the person was last in; it opens first while it runs. */
+  preferredChatId?: string | undefined;
   canManageNative?: boolean;
   native?: ReactNode;
 }
@@ -28,11 +30,19 @@ export interface CapabilitiesViewProps {
 export function CapabilitiesView(props: CapabilitiesViewProps) {
   const id = useId();
   const [tab, setTab] = useState<Tab>("Skills");
-  const [liveSkills, setLiveSkills] = useState(false);
+  const [skillSource, setSkillSource] = useState<"catalog" | "live" | null>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const catalog = !liveSkills || !props.inventoryApi;
   // Arrow navigation crosses Subagents. Keep the chat observation for the whole page.
-  const observation = useChatInventory(props.inventoryApi, props.chats);
+  const observation = useChatInventory(props.inventoryApi, props.chats, props.preferredChatId);
+  const { chat, current } = observation;
+  const liveSkills = skillSource ? skillSource === "live" : chat !== undefined;
+  const catalog = !liveSkills || !props.inventoryApi;
+  const broken =
+    current && "inventory" in current
+      ? (current.inventory.mcp_servers ?? []).filter(
+          (server) => server.status === "failed" || server.status === "needs-auth",
+        )
+      : [];
   const canManage = props.canManageNative && props.native != null;
   function focusTab(name: Tab) {
     setTab(name);
@@ -74,14 +84,31 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
           </button>
         ))}
       </div>
+      {chat && broken.length > 0 && (
+        <section className="capabilities-attention" aria-label="Connections that are not working">
+          <p>Connections that are not working in {chat.title}:</p>
+          <ul>
+            {broken.map((server, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: provider names can repeat in this read-only snapshot.
+              <li key={index}>
+                <strong>{server.name}</strong>: {STATUS_WORDS[server.status]}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
         {tab === "Skills" && props.nativeApi && props.inventoryApi && (
           <fieldset aria-label="Skill source" className="capabilities-source">
-            <button type="button" aria-pressed={!liveSkills} onClick={() => setLiveSkills(false)}>
+            <button
+              type="button"
+              aria-pressed={!liveSkills}
+              onClick={() => setSkillSource("catalog")}
+            >
               <Icon name="folder" size={14} />
               Claude Code catalog
             </button>
-            <button type="button" aria-pressed={liveSkills} onClick={() => setLiveSkills(true)}>
+            <button type="button" aria-pressed={liveSkills} onClick={() => setSkillSource("live")}>
               <Icon name="chat" size={14} />
               Running chat skills
             </button>
@@ -99,7 +126,7 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
                   type="button"
                   className="btn alt sm"
                   onClick={() => {
-                    setLiveSkills(false);
+                    setSkillSource("catalog");
                     focusTab("Skills");
                   }}
                 >
@@ -113,12 +140,13 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
           <NativeCapabilities
             api={props.nativeApi}
             onManage={canManage ? () => focusTab("Subagents") : undefined}
+            // A catalog in use stays when a chat starts; an untouched one gives way to its skills.
+            onUse={() => setSkillSource("catalog")}
           />
         ) : props.inventoryApi ? (
           <InventoryCapabilities
             observation={observation}
             chats={props.chats}
-            onChooseChat={() => setLiveSkills(true)}
             category={tab === "Tools" ? "tools" : tab === "Plugins" ? "plugins" : "skills"}
           />
         ) : tab !== "Skills" ? (

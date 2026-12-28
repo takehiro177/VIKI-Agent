@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   type InventoryApi,
   InventoryApiError,
+  type McpServerStatus,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import type { AgentProvider } from "../../protocol";
@@ -15,6 +16,14 @@ type Load = {
   agent: AgentProvider | undefined;
   revision: number;
 } & ({ inventory: ToolInventory } | { error: string });
+
+export const STATUS_WORDS: Record<McpServerStatus, string> = {
+  connected: "Connected",
+  "needs-auth": "Needs sign-in",
+  failed: "Failed",
+  pending: "Connecting",
+  disabled: "Off",
+};
 
 function failure(error: unknown) {
   if (error instanceof InventoryApiError) {
@@ -34,15 +43,26 @@ function failure(error: unknown) {
 
 /** Skills, Tools and Plugins share one observation. A handoff can change the
  * provider while leaving the session ID intact. */
-export function useChatInventory(api: InventoryApi | undefined, chats: readonly InventoryChat[]) {
-  const [selected, select] = useState("");
+export function useChatInventory(
+  api: InventoryApi | undefined,
+  chats: readonly InventoryChat[],
+  preferred?: string | undefined,
+) {
+  const [picked, select] = useState("");
+  const [shown, setShown] = useState("");
   const [revision, setRevision] = useState(0);
   const [load, setLoad] = useState<Load | null>(null);
-  const chat = chats.find((item) => item.sessionId === selected);
+  const running = (id: string | undefined) => chats.find((item) => item.sessionId === id);
+  const chosen = running(picked);
+  // `preferred` can be named after the chats are listed (a window reload), so it outranks the
+  // fallback already shown. A chat that merely starts later outranks nothing.
+  const chat = chosen ?? running(preferred) ?? running(shown) ?? chats.at(-1);
+  // A pick ends with its chat: the same chat starting again must not swap the page.
+  if (chat && picked && !chosen) select("");
+  if (chat && chat.sessionId !== shown) setShown(chat.sessionId);
   const { sessionId, agent } = chat ?? {};
   useEffect(() => {
     if (!api || !sessionId) {
-      select("");
       setLoad(null);
       return;
     }

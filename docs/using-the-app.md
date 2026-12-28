@@ -2655,10 +2655,14 @@ See [Create and run routines](bots.md#create-and-run-routines) and
 
 ### Subagents and running work
 
-In **Capabilities › Skills**, choose **Claude Code catalog** to browse files by source.
-Choose **Running chat skills** and select a chat to search the skills that its agent reports.
-**Tools** and **Plugins** use the same chat. In a Codex chat, choose an MCP server under
-**Tools** to see the tool names it reports. Select **Refresh inventory** to check for changes.
+**Capabilities** opens on the chat you were last in while it runs, or else on another running
+chat. **Skills** shows the skills that chat's agent reports, and **Tools** and **Plugins** use the
+same chat. Choose another under **Running chat**. In **Skills**, choose **Claude Code catalog**
+to browse files by source; it opens there when no chat is running. In a Codex chat, choose an
+MCP server under **Tools** to see the tool names it reports. If the chat reports a connection as
+**Failed** or **Needs sign-in**, a notice names it on every tab. Select **Refresh inventory** to
+check for changes. IDs and file paths are under **Details**. Where two skills share a name, the
+list also shows each file path, and where two sources would read the same, **Source** adds the ID.
 
 **Capabilities › Subagents** lists Claude Code subagents. Running subagents
 appear on the right panel's **Home** tab, and with them the chats that your open chats handed work

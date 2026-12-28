@@ -1,7 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { fakeRest, fakeViki } from "../../accept/m3b/fakes";
+import {
+  FakeSocket,
+  fakeRest,
+  fakeViki,
+  GENERATION,
+  sessionRow,
+  snapshotData,
+} from "../../accept/m3b/fakes";
 import type { InventoryApi } from "../../clients/conversations/inventoryApi";
 import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
 import {
@@ -10,6 +17,7 @@ import {
   type ProfileDefinition,
 } from "../../clients/profiles/profileApi";
 import { Shell } from "../../components/Shell/Shell";
+import { createViki } from "../../state/viki";
 import { fakeDurable } from "../../testDurable";
 import {
   FAKE_WORKSPACE_ID,
@@ -158,6 +166,64 @@ test("restoration requires a capability client and the sidebar includes the hub"
     ),
   ).toBeNull();
   expect(container.querySelector('[data-region="conversation"]')).not.toBeNull();
+});
+
+const CHAT_A = "aaaaaaaa-0000-4000-8000-000000000001";
+const CHAT_B = "bbbbbbbb-0000-4000-8000-000000000002";
+const running = (socket: FakeSocket, seq: number) =>
+  socket.receive({
+    v: 2,
+    type: "vault.sessions",
+    session_id: "",
+    generation: GENERATION,
+    request_id: "",
+    seq,
+    data: { others: [], live: [CHAT_A, CHAT_B] },
+  });
+const shownChat = () =>
+  screen.getByRole<HTMLSelectElement>("combobox", { name: "Running chat" }).value;
+const twoChats = () =>
+  fakeRest({
+    sessions: [
+      sessionRow({ session_id: CHAT_A, title: "Alpha chat" }),
+      sessionRow({ session_id: CHAT_B, title: "Beta chat" }),
+    ],
+  });
+const reads = (): InventoryApi => ({ get: vi.fn(() => new Promise<never>(() => {})) });
+
+test("Capabilities opens on the chat you were in, not the last running one", async () => {
+  const { socket } = await mount({ rest: twoChats(), inventoryApi: reads() });
+  // The first report makes the window open both chats, and the fixture's idle snapshot retracts
+  // them. The second report stands.
+  await act(async () => running(socket, 1));
+  await act(async () => running(socket, 2));
+  const navigation = within(screen.getByRole("navigation", { name: "Navigation and sessions" }));
+  await click(navigation.getByRole("button", { name: /^Alpha chat/ }));
+  await click(navigation.getByRole("button", { name: "Capabilities" }));
+  expect(shownChat()).toBe(CHAT_A);
+});
+
+test("after a reload, Capabilities settles on the chat you were in", async () => {
+  sessionStorage.setItem("viki.view", JSON.stringify({ view: "capabilities" }));
+  sessionStorage.setItem("viki.selected", CHAT_A);
+  // Manual replies: each snapshot lands after the live list, as it does from a real server.
+  const socket = new FakeSocket(false);
+  const viki = createViki({
+    url: "ws://127.0.0.1:8765/ws",
+    token: "tok",
+    createSocket: () => socket,
+  });
+  viki.client.connect();
+  await mount({ viki, rest: twoChats(), inventoryApi: reads() });
+  await act(async () => {
+    socket.open();
+    running(socket, 1);
+  });
+  const live = snapshotData();
+  live.state.live = true;
+  await act(async () => socket.synchronize(CHAT_B, GENERATION, 0, live));
+  await act(async () => socket.synchronize(CHAT_A, GENERATION, 0, live));
+  expect(shownChat()).toBe(CHAT_A);
 });
 
 test("native management opens Subagents inside Capabilities", async () => {

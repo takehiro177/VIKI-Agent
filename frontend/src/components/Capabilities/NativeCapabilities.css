@@ -2,15 +2,6 @@
   color: var(--t2);
 }
 
-.native-capabilities details[open] {
-  flex-basis: 100%;
-}
-
-.native-capabilities summary {
-  cursor: pointer;
-  color: var(--t0);
-}
-
 .capabilities-view .native-assets fieldset {
   display: flex;
   flex-wrap: wrap;
