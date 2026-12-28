@@ -27,15 +27,17 @@ export function VaultUpdateNotice({
 }: VaultUpdateNoticeProps): ReactElement | null {
   if (!files && bots === 0) return null;
   return (
-    <div className="readiness-banner" role="status">
-      <span>
-        {files
-          ? `${tf(files.hand_built ? "vault_updates.files_hand_built" : "vault_updates.files", {
+    <div className="readiness-banner vault-update-banner" role="status">
+      <div className="vault-update-lines">
+        {files ? (
+          <span>
+            {tf(files.hand_built ? "vault_updates.files_hand_built" : "vault_updates.files", {
               version: files.to_version,
-            })} `
-          : null}
-        {bots > 0 ? tn("vault_updates.bots", bots, { count: bots }) : null}
-      </span>
+            })}
+          </span>
+        ) : null}
+        {bots > 0 ? <span>{tn("vault_updates.bots", bots, { count: bots })}</span> : null}
+      </div>
       <div className="chat-only-banner-actions">
         {files ? (
           <button

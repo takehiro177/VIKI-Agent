@@ -8,7 +8,7 @@ Open **Capabilities**, then choose **Subagents** or **Skills** to browse the nat
 The right sidebar shows the running subagents of your open chats, and the chats they handed work to.
 Under **Subagents**, **Running work** lists chats open in VIKI, including idle ones. You can **Open** a chat while it syncs. Once it’s ready, **Close** ends the session and **Stop** interrupts a busy chat. Work shown as **Running elsewhere** is read-only.
 
-When a team Bot's text differs from this version's, a notice says so. **Review Bot text** opens **Settings › Bots**, where **Team text** compares and updates it. **Dismiss until the next version** hides the notice until the shipped text changes.
+When a team Bot's text differs from the latest, a notice says so. **Review Bot text** opens **Settings › Bots**, where **Team text** compares and updates it. **Dismiss until the next version** hides the notice until the shipped text changes.
 
 ## Choose Claude Code or Codex for a Bot
 

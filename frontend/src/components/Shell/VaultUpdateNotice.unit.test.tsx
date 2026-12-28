@@ -36,7 +36,7 @@ test("nothing to tell renders nothing", () => {
 test("a starter vault offers Review files and Dismiss", () => {
   const { props } = show({ files });
   expect(screen.getByRole("status").textContent).toContain(
-    "VIKI Agent has newer files for this vault (version 33).",
+    "VIKI Agent has newer files for this vault (starter version 33).",
   );
   expect(buttons()).toEqual(["Review files", "Dismiss until the next version"]);
   click("Review files");
@@ -49,7 +49,7 @@ test("a hand-built vault reviews in a chat", () => {
   const hand = { ...files, hand_built: true as const };
   const { props } = show({ files: hand });
   expect(screen.getByRole("status").textContent).toContain(
-    "VIKI Agent's vault files changed in version 33. Compare them with yours before you take any.",
+    "VIKI Agent's starter files changed in version 33. Compare them with yours before you take any.",
   );
   expect(screen.queryByRole("button", { name: "Review files" })).toBeNull();
   click("Review in a chat");
@@ -60,7 +60,7 @@ test("both parts share one strip", () => {
   const { props } = show({ files, bots: 2 });
   expect(screen.getAllByRole("status")).toHaveLength(1);
   expect(screen.getByRole("status").textContent).toContain(
-    "The text of 2 team Bots differs from this version's.",
+    "2 team Bots have text that differs from the latest.",
   );
   expect(buttons()).toEqual(["Review files", "Review Bot text", "Dismiss until the next version"]);
   click("Review Bot text");
@@ -70,6 +70,6 @@ test("both parts share one strip", () => {
 test("one Bot is counted in the singular", () => {
   show({ bots: 1 });
   expect(screen.getByRole("status").textContent).toContain(
-    "The text of 1 team Bot differs from this version's.",
+    "1 team Bot has text that differs from the latest.",
   );
 });
