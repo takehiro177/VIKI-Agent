@@ -430,6 +430,7 @@ test("skills, tools and plugins expose exact evidence and search only returned r
   try {
     await primary(page, "capabilities");
     const hub = page.getByRole("region", { name: "Capabilities", exact: true });
+    await hub.getByRole("button", { name: "Claude Code catalog" }).click();
     const skills = hub.getByRole("list", { name: "Returned native skills" });
     await skills.waitFor();
     expect(await skills.getByRole("button").count()).toBe(2);
@@ -458,7 +459,7 @@ test("skills, tools and plugins expose exact evidence and search only returned r
     await hub.getByRole("button", { name: /^actual-plugin/ }).waitFor();
     expect(await hub.getByRole("button", { name: /^plugin-looking/ }).count()).toBe(0);
     expect(await hub.getByRole("article", { name: "actual-plugin" }).textContent()).toContain(
-      "disabled",
+      "Off",
     );
     expect(await hub.getByText(/plugin membership is unknown/).isVisible()).toBe(true);
   } finally {

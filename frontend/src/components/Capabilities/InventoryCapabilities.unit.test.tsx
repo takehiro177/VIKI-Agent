@@ -6,6 +6,7 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import type { NativeAssetsApi, NativeAssetView } from "../../clients/profiles/nativeAssetsApi";
 import { CapabilitiesView } from "./CapabilitiesView";
 import { InventoryCapabilities, type InventoryCapabilitiesProps } from "./InventoryCapabilities";
 import { useChatInventory } from "./useChatInventory";
@@ -148,7 +149,7 @@ it.each(["Tools", "Plugins"])(
     ).toBe("true");
     expect(screen.getByRole("button", { name: /^\/review/ })).toBeTruthy();
     expect(get).toHaveBeenCalledOnce();
-    expect(sources).toHaveBeenCalledOnce();
+    expect(sources).not.toHaveBeenCalled();
     screen.getByRole("tab", { name: "Skills" }).focus();
     for (const key of ["ArrowRight", "ArrowLeft"]) {
       fireEvent.keyDown(document.activeElement as HTMLElement, { key });
@@ -166,6 +167,7 @@ it.each(["Tools", "Plugins"])(
     expect(
       screen.getByRole("button", { name: "Claude Code catalog" }).getAttribute("aria-pressed"),
     ).toBe("true");
+    expect(sources).toHaveBeenCalledOnce();
   },
 );
 function deferred() {
@@ -176,7 +178,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-it("reads only the selected chat and shows its exact tool evidence with search counts", async () => {
+it("shows the chosen chat's exact tool evidence with search counts", async () => {
   const get = vi.fn(() =>
     Promise.resolve(
       inventory({
@@ -187,7 +189,6 @@ it("reads only the selected chat and shows its exact tool evidence with search c
     ),
   );
   render(<InventoryHarness api={{ get }} chats={chats} category="tools" />);
-  expect(get).not.toHaveBeenCalled();
   selectChat();
   const row = await screen.findByRole("button", { name: /search-workspace/ });
   expect(get).toHaveBeenCalledWith("alpha", expect.any(AbortSignal));
@@ -196,7 +197,7 @@ it("reads only the selected chat and shows its exact tool evidence with search c
   const detail = screen.getByRole("article", { name: "search-workspace" });
   expect(within(detail).getByText("project")).toBeTruthy();
   expect(within(detail).getByText("local")).toBeTruthy();
-  expect(within(detail).getByText("needs-auth")).toBeTruthy();
+  expect(within(detail).getByText("Needs sign-in")).toBeTruthy();
   expect(within(detail).getByText("Not loaded")).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), {
     target: { value: "Read" },
@@ -228,7 +229,7 @@ it("requires explicit plugin source, not dynamic scope or a plugin-looking name"
   const detail = screen.getByRole("article", { name: "actual-plugin" });
   expect(within(detail).getByText("plugin")).toBeTruthy();
   expect(within(detail).getByText("project")).toBeTruthy();
-  expect(within(detail).getByText("disabled")).toBeTruthy();
+  expect(within(detail).getByText("Off")).toBeTruthy();
 });
 
 it("retains unknown tool-part reasons alongside the known list", async () => {
@@ -254,7 +255,7 @@ it("aborts old selections and rejects late responses even if the API ignores abo
   const get = vi.fn<InventoryApi["get"]>((id) => (id === "alpha" ? first.promise : second.promise));
   render(<InventoryHarness api={{ get }} chats={chats} category="tools" />);
   selectChat();
-  const firstSignal = get.mock.calls[0]?.[1] as AbortSignal | undefined;
+  const firstSignal = get.mock.calls.at(-1)?.[1] as AbortSignal | undefined;
   selectChat("beta");
   expect(firstSignal?.aborted).toBe(true);
   await act(async () => {
@@ -270,18 +271,20 @@ it("aborts old selections and rejects late responses even if the API ignores abo
 
 it("clears selected-chat evidence on removal and aborts its request", async () => {
   const first = deferred();
-  const get = vi.fn<InventoryApi["get"]>(() => first.promise);
+  const get = vi.fn<InventoryApi["get"]>((id) =>
+    id === "alpha" ? first.promise : new Promise<ToolInventory>(() => {}),
+  );
   const api = { get };
   const { rerender } = render(<InventoryHarness api={api} chats={chats} category="tools" />);
   selectChat();
-  const signal = get.mock.calls[0]?.[1];
+  const signal = get.mock.calls.at(-1)?.[1];
   rerender(<InventoryHarness api={api} chats={[chats[1]]} category="tools" />);
   expect(signal?.aborted).toBe(true);
   await act(async () => {
     first.resolve(inventory({ system_tools: ["RemovedTool"] }));
   });
   expect(screen.queryByRole("button", { name: /RemovedTool/ })).toBeNull();
-  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("");
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("beta");
 });
 
 it("replaces API ownership without accepting the previous owner's late answer", async () => {
@@ -293,7 +296,7 @@ it("replaces API ownership without accepting the previous owner's late answer", 
     <InventoryHarness api={{ get: oldGet }} chats={chats} category="tools" />,
   );
   selectChat();
-  const signal = oldGet.mock.calls[0]?.[1];
+  const signal = oldGet.mock.calls.at(-1)?.[1];
   rerender(<InventoryHarness api={{ get: newGet }} chats={chats} category="tools" />);
   expect(signal?.aborted).toBe(true);
   expect(newGet).toHaveBeenCalledWith("alpha", expect.any(AbortSignal));
@@ -312,7 +315,7 @@ it("aborts unmount and distinguishes not-running refusal from other failures", a
   const get = vi.fn<InventoryApi["get"]>(() => first.promise);
   const { unmount } = render(<InventoryHarness api={{ get }} chats={chats} category="tools" />);
   selectChat();
-  const signal = get.mock.calls[0]?.[1];
+  const signal = get.mock.calls.at(-1)?.[1];
   unmount();
   expect(signal?.aborted).toBe(true);
   await act(async () => {
@@ -347,9 +350,8 @@ it("keeps a single chat report across skills, tools and plugins, with local filt
   const skills = vi.fn();
   const running = [{ ...chats[0], agent: "codex" as const }];
   const { container } = render(<CapabilitiesView chats={running} inventoryApi={{ get, skills }} />);
-  expect(get).not.toHaveBeenCalled();
   expect(screen.getByRole("option", { name: /Codex.*Alpha/ })).toBeTruthy();
-  await act(async () => selectChat());
+  await act(async () => {});
   expect(get).toHaveBeenCalledWith("alpha", expect.any(AbortSignal));
   expect(skills).not.toHaveBeenCalled();
   expect(screen.getByText(/3 of 3 reported skills.*Partial observation/)).toBeTruthy();
@@ -389,16 +391,15 @@ it("separates the Claude catalog from live skills and routes management locally"
   );
   await act(async () => {});
   const catalog = screen.getByRole("button", { name: "Claude Code catalog" });
-  expect(catalog.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(screen.getByRole("button", { name: "Running chat skills" }));
+  expect(catalog.getAttribute("aria-pressed")).toBe("false");
   expect(screen.queryByRole("button", { name: "Manage native capabilities" })).toBeNull();
-  expect(get).not.toHaveBeenCalled();
-  await act(async () => selectChat());
+  expect(get).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: /^\/sample/ })).toBeTruthy();
-  expect(sources).toHaveBeenCalledOnce();
+  expect(sources).not.toHaveBeenCalled();
   await act(async () => {
     fireEvent.click(catalog);
   });
+  expect(sources).toHaveBeenCalledOnce();
   expect(screen.queryByRole("button", { name: /^\/sample/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Manage native capabilities" }));
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Subagents" }));
@@ -411,8 +412,8 @@ it("distinguishes unknown, incomplete, empty and failed skill reports on refresh
     .mockResolvedValueOnce(inventory({ skills: [], skill_details: { partial: true, rows: [] } }))
     .mockResolvedValueOnce(inventory({ skills: [] }))
     .mockRejectedValueOnce(new InventoryApiError(409, "not_running"));
-  render(<InventoryHarness api={{ get }} chats={chats} category="skills" />);
-  await act(async () => selectChat());
+  render(<InventoryHarness api={{ get }} chats={[chats[0]]} category="skills" />);
+  await act(async () => {});
   expect(screen.getByText(/Skill count unavailable/)).toBeTruthy();
   expect(screen.getByText(/The request timed out/)).toBeTruthy();
   const refresh = () =>
@@ -449,4 +450,234 @@ it("rejects an older agent's answer after handoff in the same chat", async () =>
   await act(async () => first.resolve(inventory({ skills: ["old"] })));
   expect(screen.queryByRole("button", { name: /^\/old/ })).toBeNull();
   expect(screen.getByRole("button", { name: /^\/new/ })).toBeTruthy();
+});
+
+const insideClosedFold = (node: Element) => node.closest("details:not([open])") !== null;
+
+it.each([
+  ["alpha", "alpha"],
+  [undefined, "beta"],
+  ["gone", "beta"],
+])("opens on a running chat without choosing (last in: %s)", async (preferred, expected) => {
+  const get = vi.fn<InventoryApi["get"]>(async () =>
+    inventory({ system_tools: ["Read"], mcp_servers: [server({ source: "plugin" })] }),
+  );
+  render(<CapabilitiesView chats={chats} inventoryApi={{ get }} preferredChatId={preferred} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  });
+  expect(get).toHaveBeenCalledExactlyOnceWith(expected, expect.any(AbortSignal));
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe(expected);
+  expect(screen.getByRole("button", { name: /^Read/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Plugins" }));
+  expect(screen.getByRole("button", { name: /^workspace-connection/ })).toBeTruthy();
+});
+
+it("requests nothing when no chat is running", () => {
+  const get = vi.fn<InventoryApi["get"]>();
+  render(<CapabilitiesView chats={[]} inventoryApi={{ get }} preferredChatId="alpha" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  expect(screen.getByText("No running chat. Start a chat to observe its inventory.")).toBeTruthy();
+  expect(get).not.toHaveBeenCalled();
+});
+
+it("keeps a pick while it runs, then falls back without showing the ended chat's data", async () => {
+  const later = deferred();
+  const get = vi.fn<InventoryApi["get"]>((id) =>
+    id === "alpha" ? later.promise : Promise.resolve(inventory({ system_tools: ["BetaTool"] })),
+  );
+  const api = { get };
+  const gamma = { sessionId: "gamma", title: "Gamma" };
+  const view = (running: readonly { sessionId: string; title: string }[]) => (
+    <CapabilitiesView chats={running} inventoryApi={api} preferredChatId="alpha" />
+  );
+  const { rerender } = render(view(chats));
+  fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await act(async () => selectChat("beta"));
+  await act(async () => rerender(view([...chats, gamma])));
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("beta");
+  expect(screen.getByRole("button", { name: /BetaTool/ })).toBeTruthy();
+  await act(async () => rerender(view([chats[0], gamma])));
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("alpha");
+  expect(screen.queryByRole("button", { name: /BetaTool/ })).toBeNull();
+  await act(async () => later.resolve(inventory({ system_tools: ["AlphaTool"] })));
+  expect(screen.getByRole("button", { name: /AlphaTool/ })).toBeTruthy();
+});
+
+it("stays on the chat it opened with when another chat starts", async () => {
+  const get = vi.fn<InventoryApi["get"]>(async () => inventory({ system_tools: ["Read"] }));
+  const api = { get };
+  const view = (running: readonly { sessionId: string; title: string }[]) => (
+    <CapabilitiesView chats={running} inventoryApi={api} />
+  );
+  const { rerender } = render(view(chats));
+  fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await act(async () => rerender(view([...chats, { sessionId: "gamma", title: "Gamma" }])));
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("beta");
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("moves to the chat you were last in when it is named after the list arrives", async () => {
+  const get = vi.fn<InventoryApi["get"]>(async (id) => inventory({ system_tools: [`${id}Tool`] }));
+  const api = { get };
+  const view = (preferred?: string) => (
+    <CapabilitiesView chats={chats} inventoryApi={api} preferredChatId={preferred} />
+  );
+  const { rerender } = render(view());
+  await act(async () => {
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  });
+  await act(async () => rerender(view("alpha")));
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("alpha");
+  expect(screen.getByRole("button", { name: /alphaTool/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /betaTool/ })).toBeNull();
+});
+
+it("forgets a pick once its chat ends, so its restart does not swap the page", async () => {
+  const get = vi.fn<InventoryApi["get"]>(async () => inventory({ system_tools: ["Read"] }));
+  const api = { get };
+  const view = (running: readonly { sessionId: string; title: string }[]) => (
+    <CapabilitiesView chats={running} inventoryApi={api} />
+  );
+  const { rerender } = render(view(chats));
+  fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await act(async () => selectChat("alpha"));
+  await act(async () => rerender(view([chats[1]])));
+  await act(async () => rerender(view(chats)));
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("beta");
+});
+
+const catalogSkill: NativeAssetView = {
+  source_id: "workspace:a",
+  source_scope: "workspace",
+  provider: "claude",
+  relative_id: "skills/example/SKILL.md",
+  kind: "skill",
+  name: "Example",
+  description: null,
+  model: null,
+  tools: [],
+  digest: "a".repeat(64),
+  observed_at: "2026-10-12T00:00:00.000Z",
+  supported_fields: ["name"],
+  unsupported_fields: [],
+  launch_supported: false,
+};
+
+it.each([
+  [
+    "typed a search",
+    () => fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Exa" } }),
+  ],
+  [
+    "changed the source",
+    () =>
+      fireEvent.change(screen.getByRole("combobox", { name: "Source" }), {
+        target: { value: "user:a" },
+      }),
+  ],
+  ["selected a skill", () => fireEvent.click(screen.getByRole("button", { name: "Example" }))],
+])("keeps the catalog when a chat starts after the person %s", async (_, use) => {
+  const nativeApi: NativeAssetsApi = {
+    sources: async () => [
+      { source_id: "workspace:a", provider: "claude", scope: "workspace" },
+      { source_id: "user:a", provider: "claude", scope: "user" },
+    ],
+    catalog: async (sourceId) => ({
+      source_id: sourceId,
+      source_scope: "workspace",
+      provider: "claude",
+      assets: [{ ...catalogSkill, source_id: sourceId }],
+      partial: false,
+      partial_reasons: [],
+      scanned_entries: 1,
+      scanned_bytes: 128,
+      omitted: 0,
+    }),
+  };
+  const inventoryApi = { get: vi.fn(async () => inventory({ skills: ["sample"] })) };
+  const view = (running: typeof chats | readonly []) => (
+    <CapabilitiesView chats={running} inventoryApi={inventoryApi} nativeApi={nativeApi} />
+  );
+  const { rerender } = render(view([]));
+  await act(async () => {});
+  await act(async () => {
+    use();
+  });
+  await act(async () => rerender(view(chats)));
+  expect(pressed("Claude Code catalog")).toBe(true);
+  expect(screen.getByRole("region", { name: "Native skills" })).toBeTruthy();
+});
+
+const pressed = (name: string) =>
+  screen.getByRole("button", { name }).getAttribute("aria-pressed") === "true";
+
+it("opens Skills on the running chat, else the catalog, and keeps the person's choice", async () => {
+  const get = vi.fn(async () => inventory({ skills: ["sample"] }));
+  const nativeApi = { sources: vi.fn(async () => []), catalog: vi.fn() };
+  const view = (running: typeof chats | readonly []) => (
+    <CapabilitiesView chats={running} inventoryApi={{ get }} nativeApi={nativeApi} />
+  );
+  const { rerender } = render(view([]));
+  await act(async () => {});
+  expect(pressed("Claude Code catalog")).toBe(true);
+  await act(async () => rerender(view(chats)));
+  expect(pressed("Running chat skills")).toBe(true);
+  expect(screen.getByRole("button", { name: /^\/sample/ })).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code catalog" }));
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+  await act(async () => selectChat("alpha"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
+  });
+  expect(pressed("Claude Code catalog")).toBe(true);
+});
+
+it("names broken connections on every tab, in plain words", async () => {
+  const get = vi.fn(async () =>
+    inventory({
+      mcp_servers: [
+        server({ name: "mail", status: "needs-auth", source: "plugin" }),
+        server({ name: "wiki", status: "failed" }),
+        server({ name: "fine" }),
+        server({ name: "starting", status: "pending" }),
+        server({ name: "switched-off", status: "disabled" }),
+      ],
+    }),
+  );
+  render(<CapabilitiesView chats={chats} inventoryApi={{ get }} />);
+  await act(async () => {});
+  for (const tab of ["Skills", "Subagents", "Tools", "Plugins"]) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    const notice = screen.getByRole("region", { name: "Connections that are not working" });
+    expect(
+      within(notice)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["mail: Needs sign-in", "wiki: Failed"]);
+    expect(notice.textContent).toContain("Beta");
+  }
+  const detail = screen.getByRole("article", { name: "mail" });
+  expect(within(detail).getByText("Needs sign-in")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^mail/ }).textContent).toContain("Needs sign-in");
+});
+
+it("says nothing about connections that work", async () => {
+  const get = vi.fn(async () => inventory({ mcp_servers: [server()] }));
+  render(<CapabilitiesView chats={chats} inventoryApi={{ get }} />);
+  await act(async () => {});
+  expect(screen.queryByRole("region", { name: "Connections that are not working" })).toBeNull();
+});
+
+it("folds the session id away and leaves empty rows off built-in tools", async () => {
+  const get = vi.fn(async () => inventory({ system_tools: ["Read"] }));
+  render(<InventoryHarness api={{ get }} chats={chats} category="tools" />);
+  await act(async () => {});
+  expect(insideClosedFold(screen.getByText("Session: beta"))).toBe(true);
+  const detail = screen.getByRole("article", { name: "Read" });
+  expect(within(detail).getByText("Built-in tool")).toBeTruthy();
+  expect(within(detail).queryByText("Not reported")).toBeNull();
+  expect(within(detail).queryByRole("term")).toBeNull();
 });

@@ -2387,10 +2387,14 @@ reads <strong>Stopped for your decision</strong> for a run that ended at a draft
 <p>See <a href="bots.html#create-and-run-routines">Create and run routines</a> and
 <a href="bots.html#a-team-using-kanban">A team using Kanban</a>.</p>
 <h3 id="subagents-and-running-work">Subagents and running work</h3>
-<p>In <strong>Capabilities › Skills</strong>, choose <strong>Claude Code catalog</strong> to browse files by source.
-Choose <strong>Running chat skills</strong> and select a chat to search the skills that its agent reports.
-<strong>Tools</strong> and <strong>Plugins</strong> use the same chat. In a Codex chat, choose an MCP server under
-<strong>Tools</strong> to see the tool names it reports. Select <strong>Refresh inventory</strong> to check for changes.</p>
+<p><strong>Capabilities</strong> opens on the chat you were last in while it runs, or else on another running
+chat. <strong>Skills</strong> shows the skills that chat&#x27;s agent reports, and <strong>Tools</strong> and <strong>Plugins</strong> use the
+same chat. Choose another under <strong>Running chat</strong>. In <strong>Skills</strong>, choose <strong>Claude Code catalog</strong>
+to browse files by source; it opens there when no chat is running. In a Codex chat, choose an
+MCP server under <strong>Tools</strong> to see the tool names it reports. If the chat reports a connection as
+<strong>Failed</strong> or <strong>Needs sign-in</strong>, a notice names it on every tab. Select <strong>Refresh inventory</strong> to
+check for changes. IDs and file paths are under <strong>Details</strong>. Where two skills share a name, the
+list also shows each file path, and where two sources would read the same, <strong>Source</strong> adds the ID.</p>
 <p><strong>Capabilities › Subagents</strong> lists Claude Code subagents. Running subagents
 appear on the right panel&#x27;s <strong>Home</strong> tab, and with them the chats that your open chats handed work
 to, each with its agent&#x27;s logo, its state and its time. In a chat that is not a Bot&#x27;s or a thread&#x27;s, so do

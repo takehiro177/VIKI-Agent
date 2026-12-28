@@ -13,6 +13,8 @@ import "./NativeCapabilities.css";
 export interface NativeCapabilitiesProps {
   api: NativeAssetsApi;
   onManage?: (() => void) | undefined;
+  /** The person searched, changed source or selected a skill. */
+  onUse?: (() => void) | undefined;
 }
 
 type SourcesRead = { api: NativeAssetsApi; items: NativeSource[] | null; error: string | null };
@@ -43,7 +45,19 @@ function identity(asset: NativeAssetView): string {
   return JSON.stringify([asset.source_id, asset.relative_id]);
 }
 
-export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
+function scopeLabel(scope: NativeSource["scope"]): string {
+  return scope === "workspace" ? "This vault" : "Your Claude folder";
+}
+
+/** The id is shown only where two sources would otherwise read the same. */
+function sourceLabel(source: NativeSource, sources: readonly NativeSource[]): string {
+  const label = scopeLabel(source.scope);
+  return sources.filter((item) => item.scope === source.scope).length > 1
+    ? `${label} · ${source.source_id}`
+    : label;
+}
+
+export function NativeCapabilities({ api, onManage, onUse }: NativeCapabilitiesProps) {
   const [sourcesRead, setSourcesRead] = useState<SourcesRead>({ api, items: null, error: null });
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [catalogRead, setCatalogRead] = useState<CatalogRead | null>(null);
@@ -129,19 +143,24 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
       </header>
       <div className="capabilities-controls">
         <label>
-          Native source
+          Source
           <select
             value={sourceId ?? ""}
             disabled={pending || sources === null}
             onChange={(event) => {
               setSourceId(event.target.value);
               setSelection(null);
+              onUse?.();
             }}
           >
-            {!source && <option value={sourceId ?? ""}>{sourceId ?? "Choose a source"}</option>}
+            {!source && (
+              <option value={sourceId ?? ""}>
+                {sourceId ? "Unavailable source" : "Choose a source"}
+              </option>
+            )}
             {sources?.map((item) => (
               <option key={item.source_id} value={item.source_id}>
-                {item.scope === "workspace" ? "Folder" : "User"} · {item.source_id}
+                {sourceLabel(item, sources)}
               </option>
             ))}
           </select>
@@ -160,19 +179,21 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
             type="search"
             placeholder="Name, description or path"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              onUse?.();
+            }}
           />
         </label>
       </div>
-      {pending && <Loading>Loading native sources…</Loading>}
-      {source && !catalog && !error && <Loading>Loading native catalog…</Loading>}
-      {sources?.length === 0 && <p>No native sources are available.</p>}
+      {pending && <Loading>Loading sources…</Loading>}
+      {source && !catalog && !error && <Loading>Loading catalog…</Loading>}
+      {sources?.length === 0 && <p>No sources are available.</p>}
       {unavailable && <p role="status">Selected source is unavailable. Choose another source.</p>}
       {error && (
         <div role="alert">
           <p>
-            {sourcesError ? "Native sources could not be read" : "Native catalog could not be read"}
-            : {error}
+            {sourcesError ? "Sources could not be read" : "Catalog could not be read"}: {error}
           </p>
           <button
             type="button"
@@ -188,7 +209,6 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
         </div>
       )}
       <div className="capabilities-meta">
-        {source && <p className="capability-context-ref">Source: {source.source_id}</p>}
         <p role="status">
           {shown
             ? `Skills shown: ${shown.length} of ${skills?.length} returned`
@@ -219,6 +239,13 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
             )}
           </>
         )}
+        {/* By id, so a source that has disappeared can still be named. */}
+        {sourceId !== null && (
+          <details>
+            <summary>Details</summary>
+            <p className="capability-context-ref">Source: {sourceId}</p>
+          </details>
+        )}
       </div>
       {skills?.length === 0 && (
         <p>
@@ -236,14 +263,19 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
                 <button
                   type="button"
                   aria-pressed={selected === asset}
-                  onClick={() => setSelection({ api, key: identity(asset) })}
+                  onClick={() => {
+                    setSelection({ api, key: identity(asset) });
+                    onUse?.();
+                  }}
                 >
                   <strong>{asset.name}</strong>
                   {asset.description && (
                     <span className="capabilities-description">{asset.description}</span>
                   )}
-                  <span className="capability-context-ref">Ref: {asset.relative_id}</span>
-                  <span className="capability-context-ref">Source: {asset.source_id}</span>
+                  {/* Same-named skills can only be told apart by their exact ref. */}
+                  {skills?.some((other) => other !== asset && other.name === asset.name) && (
+                    <span className="capability-context-ref">Ref: {asset.relative_id}</span>
+                  )}
                 </button>
               </li>
             ))}
@@ -253,20 +285,25 @@ export function NativeCapabilities({ api, onManage }: NativeCapabilitiesProps) {
           <section className="capabilities-detail" aria-label="Selected skill">
             <h3>{selected.name}</h3>
             <p>{selected.description ?? "Description not reported."}</p>
-            <p className="capability-context-ref">Ref: {selected.relative_id}</p>
-            <p className="capability-context-ref">Source: {selected.source_id}</p>
-            <p>
-              Provider: {selected.provider} · {selected.source_scope}
-            </p>
+            <p>From: {scopeLabel(selected.source_scope)}</p>
             <p>Model: {selected.model ?? "inherited"}</p>
             <p>Tools: {selected.tools.length ? selected.tools.join(", ") : "Not reported"}</p>
-            <p>Observed: {selected.observed_at}</p>
-            <p className="capability-context-ref">Digest: {selected.digest}</p>
-            <p>Supported fields: {selected.supported_fields.join(", ") || "None reported"}</p>
-            {selected.unsupported_fields.length > 0 && (
-              <p>Unsupported fields: {selected.unsupported_fields.join(", ")}</p>
-            )}
             <p>Launch from this catalog is unsupported.</p>
+            {/* Keyed so the fold starts closed for each skill. */}
+            <details key={identity(selected)}>
+              <summary>Details</summary>
+              <p className="capability-context-ref">Ref: {selected.relative_id}</p>
+              <p className="capability-context-ref">Source: {selected.source_id}</p>
+              <p>
+                Provider: {selected.provider} · {selected.source_scope}
+              </p>
+              <p>Observed: {selected.observed_at}</p>
+              <p className="capability-context-ref">Digest: {selected.digest}</p>
+              <p>Supported fields: {selected.supported_fields.join(", ") || "None reported"}</p>
+              {selected.unsupported_fields.length > 0 && (
+                <p>Unsupported fields: {selected.unsupported_fields.join(", ")}</p>
+              )}
+            </details>
           </section>
         )}
       </div>
