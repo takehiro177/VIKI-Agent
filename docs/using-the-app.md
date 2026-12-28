@@ -312,6 +312,9 @@ While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
 goes on working.
 
+When the work fails or stops at a usage limit, the chat's agent also reads the last error the other
+chat showed. VIKI Agent keeps that error only until it closes.
+
 If the reply ends before the other agent does, the result comes back by itself. A line in the chat
 names the work that ended, then the chat's agent reads the result and answers. That reply uses your
 plan like any other. The result waits on the card instead, with **Give to this chat**, when:
@@ -346,6 +349,9 @@ mode no wider than the asking chat's, and never in **Full access**. For example,
 **Manual** starts Codex in **Ask for approval**, and a Codex chat in **Ask for approval** starts
 Claude Code in **Manual**, whatever the setting says. Codex can edit files in the folder in each of
 its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
+In **Auto** or **Approve for me**, the other agent can push commits or change GitHub without you
+seeing it first. It is told to do so only when the task asks for it. Protect important branches on
+GitHub.
 
 - **Where it works:** in your chat's folder, at the same time as the chat. It can change what the
   chat can. For a chat that runs in your vault, that includes the projects with **Share with vault
@@ -2045,8 +2051,9 @@ project list` shows them.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
-    If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
-    to stop the turn. [Worker safeguards](security.md#worker-chats) differ by agent.
+  - A worker has the rights of the chat that asked. In **Auto** it can push commits or change
+    GitHub without you seeing it first, so protect important branches on GitHub.
+    [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
     Both also end the agents and commands a worker left running in the background, which closes
     its chat. You can open it again.

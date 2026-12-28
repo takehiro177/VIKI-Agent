@@ -103,7 +103,7 @@ CLOSE_S = 10.0
 BUSY_RETRY_S = 0.05
 WORKER_PREFACE = (
     "You are a worker chat VIKI started in this worktree. Work only in this folder. "
-    "Don't push, open pull requests or change GitHub: VIKI does that.\n\n"
+    "Push, open pull requests or change GitHub only when the task asks for it.\n\n"
 )
 MSG_WORKER_STORE_BUSY = "The app store is busy, so this worker chat can't start. Send again."
 MSG_WORKER_UNREADABLE = (

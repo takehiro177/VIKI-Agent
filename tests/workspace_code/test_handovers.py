@@ -29,7 +29,13 @@ from tests.workspace_code.test_worker_chats import (
 )
 from viki_agent import storage
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
-from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
+from viki_agent.code.handovers import (
+    MAX_HELD_CHARS,
+    MAX_REASON_CHARS,
+    HandoverRefused,
+    Handovers,
+    HandoverView,
+)
 from viki_agent.code.session_roots import NamedFolder
 from viki_agent.code.worker_chats import (
     MSG_WORKER_FOLDER_LOST,
@@ -299,6 +305,37 @@ async def test_a_usage_limit_carries_its_reset(chats: Chats) -> None:
     assert chats.view().resets_at == 1_800_000_000
     await chats.settle()
     assert chats.stored()[0][2:4] == ("limit", 1_800_000_000)
+
+
+@pytest.mark.parametrize("limited", [False, True])
+@pytest.mark.parametrize("last", ["error", "turn.done"])
+async def test_work_that_failed_says_why(chats: Chats, limited: bool, last: str) -> None:
+    child = (await chats.ask()).child
+    chats.emit(child, "turn.started", turn_id="t")
+    chats.emit(child, "error", message="An earlier trouble.")
+    if limited:
+        chats.emit(child, "rate_limit", status="rejected", resets_at=1_800_000_000)
+    if last == "turn.done":
+        chats.emit(child, "error", message="x" * (MAX_REASON_CHARS + 5))
+        chats.emit(child, "turn.done", status="error")
+    else:  # Codex names the error right after the turn's end
+        chats.emit(child, "turn.done", status="error")
+        chats.emit(child, "error", message="x" * (MAX_REASON_CHARS + 5))
+    assert await chats.wait() == [(1, "limit" if limited else "failed", "")]
+    assert chats.view().reason == "x" * MAX_REASON_CHARS
+    chats.emit(child, "error", message="Of a later message.")
+    assert chats.view().reason == "x" * MAX_REASON_CHARS
+
+
+async def test_only_the_last_turns_error_is_a_reason(chats: Chats) -> None:
+    one, two = (await chats.ask()).child, (await chats.ask("codex")).child
+    chats.emit(one, "error", message="Before the turn.")
+    chats.turn(one, status="error")
+    chats.emit(two, "turn.started")
+    chats.emit(two, "error", message="Got over it.")
+    chats.emit(two, "turn.done", status="success")
+    assert [entry[:2] for entry in await chats.wait()] == [(1, "failed"), (2, "finished")]
+    assert chats.view().reason == chats.view(2).reason == ""
 
 
 async def test_a_long_result_is_held_only_as_far_as_it_can_be_given(chats: Chats) -> None:

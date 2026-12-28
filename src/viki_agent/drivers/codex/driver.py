@@ -81,7 +81,7 @@ from viki_agent.events import (
     UserMessage,
 )
 from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, MSG_FAILED
-from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, push_reason
+from viki_agent.messaging.push_guard import MSG_GUARD_FAILED
 from viki_agent.turn_input import TurnInput
 
 log = logging.getLogger(__name__)
@@ -107,7 +107,6 @@ BIND_RETRY_S = 0.05
 MSG_NOT_SAVED = "This chat couldn't be saved, so nothing was sent. Try again."
 _MAX_COMMAND_APPROVALS = 8
 _MAX_COMMAND_CHARS = 8192
-_WORKER_GUARD_DEADLINE_S = 20.0
 _STOP_ON_UNREVIEWED = True
 # What Codex puts between a shell and the script it runs.
 _POWERSHELL_OPTIONS = (["-Command"], ["-NoProfile", "-Command"])
@@ -144,8 +143,9 @@ _QUESTION_GUIDANCE = (
     "request_user_input tool; VIKI Agent shows it as a card and waits for the answer."
 )
 _WORKER_GUIDANCE = (
-    " You are a worker. Work only in the folders you can write. Do not push, publish, change "
-    "anything on GitHub or delegate work. Report any needed actions to the calling chat."
+    " You are a worker. Work only in the folders you can write. Push, publish or change anything "
+    "on GitHub only when your task asks for it. Do not delegate work. Report any needed actions "
+    "to the calling chat."
 )
 _READER_GUIDANCE = (
     " Another chat asked you to check something, and you only read. This folder is a frozen copy "
@@ -198,11 +198,9 @@ def _guard_command(command: str) -> str | None:
     return script if given in options and script.strip() else None
 
 
-async def _guard_result(
-    check: Awaitable[str | None], failure: str, *, worker: bool = False
-) -> str | None:
+async def _guard_result(check: Awaitable[str | None], failure: str) -> str | None:
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + (_WORKER_GUARD_DEADLINE_S if worker else GUARD_DEADLINE_S)
+    deadline = loop.time() + GUARD_DEADLINE_S
     try:
         async with asyncio.timeout_at(deadline):
             reason = await check
@@ -1539,15 +1537,7 @@ class CodexDriver:
             return MSG_GUARD_FAILED
         # Codex quotes the commands it runs, not the text it types into a program.
         script = command if typed else _guard_command(command)
-        if script is None:
-            if not self._worker:
-                return MSG_GUARD_FAILED
-            script = command
-        if self._worker:
-            return await _guard_result(
-                asyncio.to_thread(push_reason, script), MSG_GUARD_FAILED, worker=True
-            )
-        if self._guard is None:
+        if script is None or self._guard is None:
             return MSG_GUARD_FAILED
         return await _guard_result(
             self._guard.check_command(script, cwd, judge_cwd=True), MSG_GUARD_FAILED
@@ -1558,13 +1548,11 @@ class CodexDriver:
     ) -> Object:
         event: type[RequestAnswered] | type[RequestCancelled] = RequestCancelled
         try:
-            if self._worker or self._checked:
+            if self._checked:
                 reason = await self._command_reason(command, cwd)
                 if not self._approval_active(request_id, approval):
                     return {"decision": "decline"}
                 if reason is not None:
-                    if self._worker:
-                        return {"decision": "decline"}
                     return self._refuse(approval, reason)
                 if self._full:
                     await self._check_access()
@@ -1635,13 +1623,8 @@ class CodexDriver:
         self._emit(
             Error(
                 code="bad_request",
-                message=(
-                    "VIKI Agent stopped this worker: Codex started reviewing a command "
-                    "VIKI Agent refused."
-                    if self._worker
-                    else "VIKI Agent stopped this turn: Codex ran something VIKI Agent "
-                    "hadn't checked."
-                ),
+                message="VIKI Agent stopped this turn: Codex ran something VIKI Agent "
+                "hadn't checked.",
                 recoverable=True,
             )
         )
@@ -1726,10 +1709,6 @@ class CodexDriver:
         if method == "item/autoApprovalReview/started":
             if self._checked:
                 self._stop_unreviewed(turn)
-            elif self._worker and not turn.stopping:
-                action = _object(data.get("action"))
-                if action.get("type") == "command":
-                    return self._observed_command(turn, _text(action.get("command")))
             return
         if method == "item/commandExecution/terminalInteraction":
             if self._checked and not turn.stopping and data.get("stdin") != "":

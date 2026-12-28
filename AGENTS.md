@@ -260,10 +260,11 @@ Violations block review.
 
    Only Bot sessions, workers and Decision ideas get SDK hooks. Preserve Bot write fencing,
    taint checks (including refusal without marking for app card runs), per-call MCP switches
-   and push protection. Workers get write fencing, all MCP off and push protection without
-   taint. Restrict worker writes to their assigned folders and session scratch. Protect vault
-   records, Claude homes and app data outside scratch. Deny recognized pushes, unsafe Git
-   transports, non-read-only GitHub CLI commands and commands naming protected locations.
+   and push protection. Workers get write fencing and all MCP off, without taint or a push
+   check: their rights are the asking chat's. Restrict worker writes to their assigned folders
+   and session scratch. Protect vault records, Claude homes and app data outside scratch. Deny
+   commands naming protected locations and, for Bots, recognized pushes, unsafe Git transports
+   and non-read-only GitHub CLI commands.
    Check off the event loop and deny on deadline or error. The shell guard sees command text
    only. Indirection, aliases, scripts and filesystem links can evade it. Never treat it as
    isolation. Hooks may deny or defer to normal permissions. Ideas deny every tool.

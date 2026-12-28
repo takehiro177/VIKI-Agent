@@ -1110,25 +1110,44 @@ async def test_worker_hooks_are_the_fence_the_all_off_gate_and_the_guard(
 
 
 @pytest.mark.parametrize(
-    ("tool", "tool_input", "reason"),
+    ("tool", "tool_input"),
     [
-        ("mcp__github__merge_pull_request", {"owner": "o", "repo": "r", "pull_number": 12}, None),
-        ("mcp__github__create_pull_request", {"owner": "o", "repo": "r", "title": "t"}, None),
-        ("mcp__viki_x__run", {}, None),
-        ("ListMcpResourcesTool", {}, None),
-        ("ReadMcpResourceTool", {"server": "github", "uri": "x"}, None),
-        ("Bash", {"command": "git push origin HEAD"}, MSG_PUSH),
-        ("Bash", {"command": "gh pr merge 12 --squash"}, MSG_GITHUB),
-        ("PowerShell", {"command": "gh pr create --fill"}, MSG_GITHUB),
+        ("mcp__github__merge_pull_request", {"owner": "o", "repo": "r", "pull_number": 12}),
+        ("mcp__github__create_pull_request", {"owner": "o", "repo": "r", "title": "t"}),
+        ("mcp__viki_x__run", {}),
+        ("ListMcpResourcesTool", {}),
+        ("ReadMcpResourceTool", {"server": "github", "uri": "x"}),
     ],
 )
-async def test_the_worker_hooks_refuse_github_changes_through_mcp_and_the_shell(
-    worker_roots: FenceRoots, tool: str, tool_input: dict[str, Any], reason: str | None
+async def test_the_worker_hooks_refuse_every_mcp_call(
+    worker_roots: FenceRoots, tool: str, tool_input: dict[str, Any]
 ) -> None:
     fence = WriteFence.for_worker(worker_roots)
     answers = await _run_routed(fence, _worker_input(worker_roots, tool, tool_input))
-    denied = [a for a in answers if a != {}]
-    assert denied == [_denied_with(reason or MSG_WORKER_MCP)]
+    assert [a for a in answers if a != {}] == [_denied_with(MSG_WORKER_MCP)]
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "bots"),
+    [
+        ("Bash", "git push", MSG_PUSH),
+        ("Bash", "git push origin HEAD", MSG_PUSH),
+        ("Bash", "gh pr merge 12 --squash", MSG_GITHUB),
+        ("PowerShell", "gh pr create --fill", MSG_GITHUB),
+    ],
+)
+async def test_a_worker_may_push_and_change_github_and_a_bot_may_not(
+    worker_roots: FenceRoots, tool: str, command: str, bots: str
+) -> None:
+    worker = WriteFence.for_worker(worker_roots)
+    call = _worker_input(worker_roots, tool, {"command": command})
+    assert all(answer == {} for answer in await _run_routed(worker, call))
+    bot = _fence(worker_roots, _Taint())
+    assert await bot.guard(call, "t", _CONTEXT) == _denied_with(bots)
+    # The kept places stay refused, in a command that pushes too.
+    kept = f'git push && echo x > "{(worker_roots.vault / "memory" / "a.md").as_posix()}"'
+    call = _worker_input(worker_roots, tool, {"command": kept})
+    assert await worker.guard(call, "t", _CONTEXT) == _denied_with(MSG_VAULT)
 
 
 async def test_the_worker_hooks_fence_writes_outside_the_tree(worker_roots: FenceRoots) -> None:

@@ -262,6 +262,8 @@ that asked, and on the right panel&#x27;s <strong>Home</strong> tab beside the s
 <p>While the chat&#x27;s agent waits, the chat reads &quot;Waiting for Codex&quot; or &quot;Waiting for Claude Code&quot;. If
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
 goes on working.</p>
+<p>When the work fails or stops at a usage limit, the chat&#x27;s agent also reads the last error the other
+chat showed. VIKI Agent keeps that error only until it closes.</p>
 <p>If the reply ends before the other agent does, the result comes back by itself. A line in the chat
 names the work that ended, then the chat&#x27;s agent reads the result and answers. That reply uses your
 plan like any other. The result waits on the card instead, with <strong>Give to this chat</strong>, when:</p>
@@ -287,7 +289,10 @@ with it.</p>
 mode no wider than the asking chat&#x27;s, and never in <strong>Full access</strong>. For example, a chat in
 <strong>Manual</strong> starts Codex in <strong>Ask for approval</strong>, and a Codex chat in <strong>Ask for approval</strong> starts
 Claude Code in <strong>Manual</strong>, whatever the setting says. Codex can edit files in the folder in each of
-its modes, as in a chat of its own. From a chat in <strong>Plan</strong>, only Claude Code can take work.</p>
+its modes, as in a chat of its own. From a chat in <strong>Plan</strong>, only Claude Code can take work.
+In <strong>Auto</strong> or <strong>Approve for me</strong>, the other agent can push commits or change GitHub without you
+seeing it first. It is told to do so only when the task asks for it. Protect important branches on
+GitHub.</p>
 <ul class="label-list">
 <li><strong class="label-term">Where it works</strong><div class="label-body">in your chat&#x27;s folder, at the same time as the chat. It can change what the
 chat can. For a chat that runs in your vault, that includes the projects with <strong>Share with vault
@@ -1826,9 +1831,10 @@ the chat <a href="#hand-work-to-another-agent">hand work to another agent</a> in
 <ul>
 <li>Claude Code workers use Manual for <strong>Ask</strong> and auto mode for <strong>Auto</strong>.</li>
 <li>Codex workers can edit their worktree in both modes. <strong>Ask</strong> sends approval requests
-to you. <strong>Auto</strong> lets Codex review them. Workers don&#x27;t inherit <strong>Full access</strong>.
-If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
-to stop the turn. <a href="security.html#worker-chats">Worker safeguards</a> differ by agent.</li>
+to you. <strong>Auto</strong> lets Codex review them. Workers don&#x27;t inherit <strong>Full access</strong>.</li>
+<li>A worker has the rights of the chat that asked. In <strong>Auto</strong> it can push commits or change
+GitHub without you seeing it first, so protect important branches on GitHub.
+<a href="security.html#worker-chats">Worker safeguards</a> differ by agent.</li>
 <li>Open <strong>Decision › Running chats</strong> to open or stop a worker. <strong>Stop all</strong> ends them all.
 Both also end the agents and commands a worker left running in the background, which closes
 its chat. You can open it again.</li>

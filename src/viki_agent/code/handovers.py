@@ -61,6 +61,7 @@ State = Literal["working", "needs_user"] | Outcome
 
 # A wait gives at most 16,000 characters of results; one more says the text was cut.
 MAX_HELD_CHARS = 16_001
+MAX_REASON_CHARS = 500  # of the error that ended a turn
 MAX_MOVED = 20  # names of changed files in one answer
 _OUTCOMES: Mapping[object, Outcome] = {
     "success": "finished",
@@ -107,6 +108,8 @@ class HandoverView:
     # How many files of the folder had changed since then when the review ended; None while it
     # works and when it can't be told.
     moved: int | None = None
+    # The error its last turn ended with, for `failed` and `limit`; "" for an earlier launch's.
+    reason: str = ""
 
 
 def asking_chats(store: SessionStore) -> dict[str, str]:
@@ -140,6 +143,7 @@ class _Ask:
     # What this process saw of it; an ask read from the store was not `seen`.
     seen: bool = False
     text: str = ""
+    error: str = ""
     turned: bool = False
     status: object = None
     limited: bool = False
@@ -503,11 +507,17 @@ class Handovers:
             case "turn.started":
                 child.running = True
                 ask.status, ask.limited, ask.limit_resets_at = None, False, None
+                if ask.outcome is None:
+                    ask.error = ""
                 return
             case "text.done":
                 over = ask.outcome is not None or ask.counting
                 if not over and isinstance(text := data.get("text"), str) and text:
                     ask.text = text[:MAX_HELD_CHARS]
+                return
+            case "error":  # often right after its `turn.done`, still before `_end_if_quiet`
+                if ask.outcome is None and isinstance(message := data.get("message"), str):
+                    ask.error = message[:MAX_REASON_CHARS]
                 return
             case "rate_limit":
                 if data.get("status") == "rejected":
@@ -640,6 +650,7 @@ class Handovers:
             role=child.role,
             copied_at=ask.copied_at,
             moved=ask.moved,
+            reason=ask.error if ask.outcome in ("failed", "limit") else "",
         )
 
     async def _text(self, child: _Child, ask: _Ask) -> str:

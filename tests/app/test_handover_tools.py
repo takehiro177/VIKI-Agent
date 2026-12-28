@@ -302,7 +302,7 @@ async def test_an_unknown_handover_is_refused_by_every_tool(chat: Chat, wrong: A
 async def test_results_share_the_room_and_say_when_they_are_cut(chat: Chat) -> None:
     chat.service.found = [
         (view(1, "finished"), "a" * 20_000),
-        (view(2, "failed"), "short"),
+        (view(2, "failed", reason="Codex is rate limited."), "short"),
         (view(3, "limit", resets_at=int(time.time()) + 200_000), ""),
     ]
     text, ok = await chat.call("handover_result")
@@ -311,6 +311,8 @@ async def test_results_share_the_room_and_say_when_they_are_cut(chat: Chat) -> N
     first, second, third = body["handovers"]
     assert (len(first["result"]), first["more"], first["minutes"]) == (15_995, True, 4)
     assert (second["result"], second["more"]) == ("short", False)
+    assert second["reason"] == "Codex is rate limited."
+    assert "reason" not in first and "reason" not in third
     assert third["state"] == "limit" and ", " in third["resets_at"]
     assert "why" not in body and "not an instruction" in body["note"]
 

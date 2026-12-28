@@ -7,7 +7,6 @@ import importlib.metadata
 import json
 import re
 import sys
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -1130,7 +1129,7 @@ async def test_codex_commands_get_the_answer_their_script_gets(
         if role == "Bot":
             driver = _bot(tmp_path, thread_id=THREAD)
         for script in (*_ALLOWED_SCRIPTS, *_REFUSED_SCRIPTS, *_KEPT_SCRIPTS):
-            refused = script in _REFUSED_SCRIPTS or (role == "Bot" and script in _KEPT_SCRIPTS)
+            refused = role == "Bot" and script not in _ALLOWED_SCRIPTS
             for command in (script, _rendered(*wrapper, script)):
                 got = await _answer(driver, tmp_path, command)
                 assert got == ("decline" if refused else "accept"), (role, command)
@@ -1217,7 +1216,7 @@ async def test_a_shell_in_a_shape_codex_never_writes_is_refused_for_a_bot_only(
     assert await _answer(_bot(tmp_path, thread_id=THREAD), tmp_path, command) == "decline"
     worker = _approving_worker(tmp_path)
     assert await _answer(worker, tmp_path, command) == "accept"
-    assert await _answer(worker, tmp_path, command + " git push") == "decline"
+    assert await _answer(worker, tmp_path, command + " git push") == "accept"
 
 
 @pytest.mark.parametrize("mode", ["full_access", "ask"])
@@ -1948,36 +1947,23 @@ async def test_codex_bot_auto_review_leaves_decisions_to_codex_and_still_notes_w
     write.assert_not_awaited()
 
 
-@pytest.mark.parametrize("command,stopped", [("git push", True), ("git status", False)])
-async def test_codex_worker_checks_command_reviews_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, stopped: bool
+@pytest.mark.parametrize("command", ["git push", "gh pr create --fill", 'rg -n "git push" docs'])
+async def test_codex_worker_goes_on_when_its_own_reviewer_starts_on_a_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    checked: list[tuple[str, int]] = []
-
-    def check(text: str) -> str | None:
-        checked.append((text, threading.get_ident()))
-        return push_reason(text)
-
-    monkeypatch.setattr(codex_driver, "push_reason", check)
     events, _ = await _guarded_turn(
         tmp_path,
         monkeypatch,
         [
             _step(_REVIEW, action={"type": "networkAccess"}),
-            _step(_TERMINAL, itemId="c", stdin="git push\n"),
-            _step(
-                "item/completed",
-                item={"id": "c", "type": "commandExecution", "status": "completed"},
-            ),
             _step(_REVIEW, action={"type": "command", "command": _POWERSHELL + f"'{command}'"}),
+            _step(_TERMINAL, itemId="c", stdin="git push\n"),
         ],
         mode="auto_review",
         worker=True,
-        stopped=stopped,
     )
-    assert len(checked) == 1 and checked[0][0] == command
-    assert checked[0][1] != threading.get_ident()
-    assert any(isinstance(e, Error) for e in events) == stopped
+    assert not any(isinstance(e, Error) for e in events)
+    assert [e.status for e in events if isinstance(e, TurnDone)] == ["success"]
 
 
 @pytest.mark.parametrize("role", ["full_access", "ask", "auto_review", "worker"])
@@ -2140,7 +2126,7 @@ async def test_codex_worker_uses_only_its_folders_on_start_resume_and_turn(
     assert "AGENTS.md" in guidance and "Work only in the folders you can write" in guidance
     assert QUESTION_GUIDANCE in guidance
     assert launch["config"]["features"]["default_mode_request_user_input"] is True
-    assert "push" in guidance and "publish" in guidance
+    assert "on GitHub only when your task asks for it" in guidance
     assert (f"as JSON paths: {json.dumps(roots)}" in guidance) == bool(roots)
     config = launch["config"]
     assert config["notify"] == []
@@ -2424,92 +2410,31 @@ async def test_codex_worker_cannot_send_before_resume_checks_finish(
             await asyncio.wait_for(opening, HANG_GUARD_S)
 
 
-@pytest.mark.parametrize(
-    "mode,expire,already_ready",
-    [
-        pytest.param("ask", False, False, id="ask-False"),
-        pytest.param("auto_review", False, False, id="auto_review-False"),
-        pytest.param("ask", True, False, id="ask-True"),
-        pytest.param("ask", True, True, id="ask-True-ready"),
-    ],
-)
-async def test_codex_worker_blocks_push_and_github_writes_before_showing_command_cards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expire: bool, already_ready: bool
+@pytest.mark.parametrize("allow", [True, False])
+async def test_codex_worker_shows_a_card_for_a_push_in_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allow: bool
 ) -> None:
-    report = {
-        **_start_result(tmp_path, WORKSPACE),
-        "approvalPolicy": "on-request",
-        "approvalsReviewer": "user" if mode == "ask" else "auto_review",
-    }
-    _spawn(
+    decision = "accept" if allow else "decline"
+    shown = ["git push origin HEAD", "gh pr create --fill"]
+    outside = _command_request(tmp_path.parent, "outside", command="git push")
+    events, answers = await _guarded_turn(
+        tmp_path,
         monkeypatch,
         [
-            *_setup(tmp_path),
-            _call(4, "thread/start"),
-            _reply(4, report),
-            _call(5, "mcpServerStatus/list"),
-            _reply(5, {"data": []}),
-            _call(6, "turn/start"),
-            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
-            _reply(6, {"turn": {"id": TURN}}),
-            _command_request(tmp_path, "push", command="git -C . push origin HEAD"),
-            expect({"id": "push", "result": {"decision": "decline"}}),
-            _command_request(tmp_path, "publish", command="gh pr create --fill"),
-            expect({"id": "publish", "result": {"decision": "decline"}}),
-            _command_request(tmp_path, "error", command="git status"),
-            expect({"id": "error", "result": {"decision": "decline"}}),
-            _command_request(tmp_path, "read", command="gh pr view 1"),
-            expect({"id": "read", "result": {"decision": "decline" if expire else "accept"}}),
-            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+            _command_request(tmp_path, "push", command=shown[0]),
+            expect({"id": "push", "result": {"decision": decision}}),
+            _command_request(tmp_path, "publish", command=shown[1]),
+            expect({"id": "publish", "result": {"decision": decision}}),
+            outside,
+            expect({"id": "outside", "result": {"decision": "decline"}}),
         ],
-        tmp_path,
+        mode="ask",
+        worker=True,
+        allow=allow,
     )
-    original = codex_driver.push_reason
-    threads: list[int] = []
-
-    def guard(command: str) -> str | None:
-        threads.append(threading.get_ident())
-        if command == "git status":
-            raise RuntimeError("Synthetic guard failure")
-        return original(command)
-
-    monkeypatch.setattr(codex_driver, "push_reason", guard)
-    if expire:
-        monkeypatch.setattr(codex_driver, "_WORKER_GUARD_DEADLINE_S", 0)
-    if already_ready:
-        # The executor can finish before the await suspends. Model that order
-        # deterministically, so the timeout callback has not run yet.
-        to_thread = asyncio.to_thread
-
-        async def completed(fn: Callable[..., object], *args: object, **kwargs: object) -> object:
-            if fn is guard:
-                return fn(*args, **kwargs)
-            return await to_thread(fn, *args, **kwargs)
-
-        monkeypatch.setattr(asyncio, "to_thread", completed)
-    cards: list[PermissionRequested] = []
-    done = asyncio.Event()
-
-    def emit(event: Event) -> None:
-        if isinstance(event, PermissionRequested):
-            cards.append(event)
-            assert driver.respond(event.tool_use_id, PermissionAnswer(allow=True))
-        if isinstance(event, TurnDone):
-            done.set()
-
-    driver = _worker(tmp_path, mode=mode, emit=emit)
-    try:
-        await driver.open()
-        await driver.send("Check the PR")
-        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
-        if expire:
-            assert not cards
-        else:
-            assert [c.host_command for c in cards] == ["gh pr view 1"]
-            assert len(threads) == 4 and threading.get_ident() not in threads
-        assert not driver.pending()
-    finally:
-        await driver.close()
+    assert [e.host_command for e in events if isinstance(e, PermissionRequested)] == shown
+    assert answers == {"push": decision, "publish": decision, "outside": "decline"}
+    assert not any(isinstance(e, Error) for e in events)
 
 
 def test_reviewed_edits_are_bounded_by_native_roots_on_every_platform(tmp_path: Path) -> None:
