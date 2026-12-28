@@ -15,7 +15,9 @@ from tests.profiles.test_profile_launch_api import BASE, HANG_GUARD_S, TOKEN, Ri
 from tests.providers.sample import SampleAccount, SampleHistory, StubDriver, driver
 from viki_agent import server
 from viki_agent.catalog import Catalog, project_dir
+from viki_agent.conversations import continuation, handovers
 from viki_agent.drivers import own_chats
+from viki_agent.drivers.app_tools import AppToolAnswer, AppToolCall, AppTools, Ask
 from viki_agent.drivers.base import AgentDriver, ChatProvider
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
@@ -23,7 +25,7 @@ from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.own_chats import OwnChats, OwnServices, OwnStart
 from viki_agent.drivers.provider import AgentProvider, Provider
 from viki_agent.drivers.roster import PROVIDERS
-from viki_agent.events import Event, TextDone
+from viki_agent.events import Event, TextDone, UserMessage
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import Prefs
 from viki_agent.storage import ProviderSessionRow
@@ -57,6 +59,29 @@ class Transcript(SampleHistory):
                 }
                 print(json.dumps(entry), file=stream)
                 self.parents[thread] = key
+
+
+class ReadResult:
+    """Script two calls in the same reply through the tools given to the process."""
+
+    def __init__(self, tools: AppTools) -> None:
+        self.tools = tools.tools
+        self._tools = tools
+
+    async def call(self, call: AppToolCall, ask: Ask) -> AppToolAnswer:
+        first = await self._tools.call(call, ask)
+        if not first.ok:
+            return first
+        started = json.loads(first.text)
+        result = await self._tools.call(
+            AppToolCall(
+                call_id=ident(),
+                name="handover_result",
+                arguments={"handovers": [started["handover"]]},
+            ),
+            ask,
+        )
+        return AppToolAnswer(json.dumps([started, json.loads(result.text)]), ok=result.ok)
 
 
 class Stage:
@@ -94,6 +119,30 @@ class Stage:
 
         monkeypatch.setattr(server, "provider_chats", chats)
         monkeypatch.setattr(own_chats, "open_own", attach)
+
+    def script_work(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Keep the raw inputs and let the stub act on the task inside a handover."""
+        self.inputs: dict[StubDriver, list[str]] = {}
+        send = StubDriver.send
+
+        async def scripted(stub: StubDriver, text: str, /) -> None:
+            self.inputs.setdefault(stub, []).append(text)
+            task, _, _ = handovers.split(text)
+            prompt, earlier = continuation.split(task)
+            if (
+                task.startswith("call hand_over ")
+                and stub.app_tools is not None
+                and json.loads(task.split(" ", 2)[2])["task"] == "Report"
+            ):
+                stub.app_tools = ReadResult(stub.app_tools)
+            await send(stub, prompt)
+            if earlier and stub.thread_id is not None:
+                # Like a native history reader, keep the earlier messages distinct from
+                # what the user typed, so the next switch can find the last answer.
+                events = stub.history.threads[stub.thread_id]
+                events[-2] = UserMessage(text=prompt, earlier=earlier)
+
+        monkeypatch.setattr(StubDriver, "send", scripted)
 
     def _claude(self, launch: Launch, prefs: Prefs, emit: Callable[[Event], None]) -> StubDriver:
         sid = launch.session_id
@@ -145,6 +194,11 @@ class Stage:
             readiness=rig.readiness,
             provider_accounts=accounts,
         )
+        self.commands = app.state.commands
+        # A worker on the profile agent needs a plan reading before it can start.
+        observe = self.manager._observe_limits
+        assert observe is not None
+        observe({"status": "allowed", "windows": {"five_hour": {"utilization": 0.0}}}, None)
         return TestClient(app, base_url=BASE)
 
 
