@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Inside VIKI Agent’s Decision Engine. How local rules, TypeSafe’s JEV and feedback from developers guide a coding agent’s choice to interrupt, prepare a plan or stay quiet.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b0b">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'none'">
+  <title>How the Decision Engine chooses when to act | VIKI Agent blog</title>
+  <link rel="icon" href="../assets/brand-icon.ico" sizes="any">
+  <link rel="stylesheet" href="../assets/guide.css">
+  <link rel="stylesheet" href="../assets/manual.css">
+  <link rel="stylesheet" href="../assets/blog.css">
+</head>
+<body class="manual-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="masthead">
+    <a class="brand" href="../index.html" aria-label="VIKI Agent guide"><img class="brand-mark" src="../assets/brand-mark.png" alt="" width="42" height="42"><img class="wordmark" src="../assets/wordmark.svg" alt="VIKI Agent" width="318" height="28"></a>
+    <form class="doc-search" role="search" aria-label="Documentation search" action="../manual/search.html" method="get"><label class="doc-search-label" for="docs-query">Search guides</label><input id="docs-query" name="q" type="search" placeholder="Search guides" maxlength="160" autocomplete="off"><button type="submit">Search</button></form>
+    <nav class="header-links" aria-label="Site"><a class="header-link" href="../index.html#library">All guides</a></nav>
+  </header>
+
+  <div class="manual-layout">
+    <nav class="manual-nav" aria-label="Blog">
+      <div class="manual-nav-group"><p class="nav-label">Blog</p>
+        <a href="index.html">All posts</a>
+        <a href="decision-engine.html" aria-current="page">How the Decision Engine chooses when to act</a>
+        <a href="bots-learn-what-you-approve.html">Bots that learn only what you approve</a>
+      </div>
+      <div class="manual-nav-group"><p class="nav-label">Guides</p>
+        <a href="../index.html">Guide</a>
+        <a href="../manual/docs/decision-engine.html">Decision</a>
+        <a href="../manual/docs/bots.html">Bots</a>
+        <a href="../manual/docs/concepts.html">Concepts</a>
+      </div>
+    </nav>
+
+    <main id="main" class="manual-content" tabindex="-1">
+      <div class="manual-kicker"><p class="manual-facts">16 min read · 12 sections</p></div>
+      <article>
+        <div>
+          <header class="manual-hero">
+            <h1 id="decision-engine">How the Decision Engine chooses when to act</h1>
+            <div class="blog-byline"><time datetime="2026-12-28">December 28, 2026</time><span>Decision Engine</span><span>JEV</span><span>Research</span></div>
+            <p>An order import times out. You run it again and find three identical rows in the database. How many should you keep?</p>
+            <p>Two. A customer placed the same order twice. The retry added a third copy. Someone in operations explained this the last time it happened, in a chat the engineer working on the fix has never seen.</p>
+            <p>A task due today says “Drop identical rows on import.” If operations recorded the decision to keep both rows in the team’s vault, VIKI Agent’s Decision Engine can flag the conflict and show you the note. When it does, VIKI waits for you to decide whether to start planning or working on the task.</p>
+            <p>We’ll follow that task from a Markdown checkbox through TypeSafe’s JEV, the optional Decision model, to the code on your computer that decides when to speak up. Then we’ll work through the arithmetic behind a single interruption.</p>
+          </header>
+
+          <details class="manual-toc"><summary>On this page</summary><ol>
+            <li><a href="#orders"><span class="toc-label">Two orders, three rows</span></a></li>
+            <li><a href="#proactivity"><span class="toc-label">Who spots the wrong task?</span></a></li>
+            <li><a href="#architecture"><span class="toc-label">Inside one decision cycle</span></a></li>
+            <li><a href="#model"><span class="toc-label">What VIKI asks JEV</span></a></li>
+            <li><a href="#conflict"><span class="toc-label">When a task goes against a decision</span></a></li>
+            <li><a href="#work"><span class="toc-label">What VIKI can start</span></a></li>
+            <li><a href="#attention"><span class="toc-label">What an interruption costs</span></a></li>
+            <li><a href="#learning"><span class="toc-label">Learning from what you never saw</span></a></li>
+            <li><a href="#measure"><span class="toc-label">How to tell whether it helps</span></a></li>
+            <li><a href="#try"><span class="toc-label">Try it</span></a></li>
+            <li><a href="#contributors"><span class="toc-label">For contributors</span></a></li>
+            <li><a href="#sources"><span class="toc-label">Sources</span></a></li>
+          </ol></details>
+
+          <section class="manual-section" aria-labelledby="orders">
+            <h2 id="orders">Two orders, three rows</h2>
+            <p>The shop’s export lists the customer, the item and the quantity. It leaves out the order number. Lee bought two mugs in the morning and two more that afternoon. Here’s what the importer saved on each run.</p>
+            <figure class="blog-figure">
+              <svg role="img" aria-labelledby="orders-title orders-desc" viewBox="0 0 560 268" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, system-ui, sans-serif">
+                <title id="orders-title">How a retry turns two orders into three</title>
+                <desc id="orders-desc">The first run saves row one and times out. The retry saves row one again, then row two. All three records look alike. Only the second write of row one is a repeat.</desc>
+                <g fill="#b3b3b3" font-size="16">
+                  <text x="16" y="26">Run</text>
+                  <text x="144" y="26">Source</text>
+                  <text x="240" y="26">Saved order</text>
+                </g>
+                <g fill="#161616" stroke-width="1.5">
+                  <rect x="8" y="40" width="544" height="56" rx="10" stroke="#60a5fa"/>
+                  <rect x="8" y="138" width="544" height="56" rx="10" stroke="#fb7185"/>
+                  <rect x="8" y="204" width="544" height="56" rx="10" stroke="#60a5fa"/>
+                </g>
+                <g fill="#f8f8ff" font-size="17">
+                  <text x="20" y="74">First run</text><text x="144" y="74">Row 1</text><text x="240" y="74">Lee · Mug · 2</text>
+                  <text x="20" y="172">Retry</text><text x="144" y="172">Row 1</text><text x="240" y="172">Lee · Mug · 2</text>
+                  <text x="20" y="238">Retry</text><text x="144" y="238">Row 2</text><text x="240" y="238">Lee · Mug · 2</text>
+                </g>
+                <path d="M8 117 H222 M338 117 H552" stroke="#8f8f8f" stroke-dasharray="5 5"/>
+                <text x="280" y="123" fill="#b3b3b3" font-size="16" text-anchor="middle">Timeout</text>
+                <g font-size="16" font-weight="700" text-anchor="end">
+                  <text x="538" y="74" fill="#60a5fa">First order</text>
+                  <text x="538" y="172" fill="#fb7185">Repeat</text>
+                  <text x="538" y="238" fill="#60a5fa">Second order</text>
+                </g>
+              </svg>
+              <figcaption>Dropping identical rows leaves Lee with two mugs. Resuming this file after the last saved row gives Lee all four.</figcaption>
+            </figure>
+            <p>In VIKI Agent we keep the decision in a Markdown note called <code>decisions/Keep identical rows in order imports.md</code>. Once you accept it, the note carries <code>status: accepted</code>. The name says what to do. The body explains why and what would make us reconsider. If the shop starts sending an order number, we’ll have a better way to tell two orders apart.</p>
+            <p>Michael Nygard’s <a href="#nygard">architecture decision records</a> <span class="evidence-tag">Design note</span> keep the reasoning with a decision and preserve the old record when a new one replaces it. In a <a href="../manual/docs/using-the-app.html#keep-a-decision">VIKI starter vault</a> we use the same idea for decisions people make outside engineering, too. Here the person who knows how the shop takes orders can save the engineer a second investigation.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="proactivity">
+            <h2 id="proactivity">Who spots the wrong task?</h2>
+            <p>A coding agent could write the change, add a check that every output row is unique and open a pull request. The check would pass. The customer would still be short two mugs.</p>
+            <p>Where would you put the check that catches <em>that</em> bug? The engineer has a task, operations knows how orders work, and the importer has a deadline. We want the agent to connect those facts while the engineer can still change the task.</p>
+            <p>In <a href="https://arxiv.org/abs/2605.06717">Agentic Coding Needs Proactivity, Not Just Autonomy</a> <span class="evidence-tag">Position paper</span>, Nghi D. Q. Bui and Georgios Evangelopoulos separate how far an agent can carry a task from how it picks up on something worth doing. Their three levels of initiative give us three ways to put an agent on the import project.</p>
+            <ol>
+              <li><strong>Reactive.</strong> You open a chat and ask, “Could this fix lose an order?” You had to spot the risk first.</li>
+              <li><strong>Scheduled.</strong> A routine reviews the import project every morning. You chose the time and what to look for.</li>
+              <li><strong>Situation-aware.</strong> The task comes due. Its wording clashes with an accepted decision in the project. That combination gives VIKI a reason to bring you the note now.</li>
+            </ol>
+            <p>The paper calls the logic behind that last choice an <em>insight policy</em>. It includes the choice to stay quiet. In VIKI, JEV weighs the evidence for a suggestion and local code decides whether it’s worth interrupting you. You can see that split in <code>playbook.GUIDE</code>. It asks JEV to leave typing and Focus out of its ratings because VIKI already accounts for them locally.</p>
+
+            <h3 id="research">What developers did when an agent spoke up</h3>
+            <p>In <a href="https://arxiv.org/abs/2502.18658">Pu and colleagues’ study</a> <span class="evidence-tag">CHI 2025</span>, 18 participants programmed with three interfaces. In exchanges where both sides took a turn, participants spent an average of 34.5 seconds interpreting the agent’s actions with the prompt-only interface and 19.8 and 18.7 seconds with the two proactive interfaces. The researchers found no significant difference in total task time. Across 398 interventions, they recorded 212 instances of engagement, 48 disruptions and 138 cases where the programmer ignored or missed the offer.</p>
+            <p>Consider those last 138. Treating every silence as a rejection would teach the agent that a suggestion you never noticed was a bad idea. VIKI leaves an unanswered item unlabelled and estimates separately how likely you were to see it.</p>
+            <p><a href="https://arxiv.org/abs/2601.10253">Kuo and colleagues</a> <span class="evidence-tag">IUI 2026</span> recorded 229 offers of help over five days in an IDE. Developers chose to see suggestions in 52% of cases at a commit, 46% after an ambiguous prompt and 31% after declining an edit.</p>
+            <figure class="blog-figure">
+              <svg role="img" aria-labelledby="study-title study-desc" viewBox="0 0 560 208" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, system-ui, sans-serif">
+                <title id="study-title">Engagement with offers of coding help in the ProAIDE field study</title>
+                <desc id="study-desc">Developers engaged with 52 percent of 155 offers at commits, 46 percent of 35 offers prompted by an ambiguous request, and 31 percent of 39 offers after a declined edit. Each bar starts at zero and its track ends at 100 percent.</desc>
+                <g fill="#b3b3b3" font-size="15">
+                  <text x="4" y="21">Trigger</text><text x="207" y="21" text-anchor="end">Offers</text><text x="232" y="21">Engagement</text>
+                </g>
+                <g fill="#f8f8ff" font-size="17">
+                  <text x="4" y="64">Commit</text><text x="207" y="64" text-anchor="end">155</text>
+                  <text x="4" y="122">Ambiguous prompt</text><text x="207" y="122" text-anchor="end">35</text>
+                  <text x="4" y="180">Declined edit</text><text x="207" y="180" text-anchor="end">39</text>
+                </g>
+                <g fill="#313131">
+                  <rect x="232" y="45" width="260" height="26" rx="4"/>
+                  <rect x="232" y="103" width="260" height="26" rx="4"/>
+                  <rect x="232" y="161" width="260" height="26" rx="4"/>
+                </g>
+                <g fill="#60a5fa">
+                  <rect x="232" y="45" width="135.2" height="26" rx="4"/>
+                  <rect x="232" y="103" width="119.6" height="26" rx="4"/>
+                  <rect x="232" y="161" width="80.6" height="26" rx="4"/>
+                </g>
+                <g fill="#f8f8ff" font-size="18" font-weight="700" text-anchor="end">
+                  <text x="555" y="64">52%</text><text x="555" y="122">46%</text><text x="555" y="180">31%</text>
+                </g>
+              </svg>
+              <figcaption>ProAIDE, <a href="https://arxiv.org/pdf/2601.10253#page=7">section 5.1</a>. The study tracked who asked to see a suggestion. Whether the suggestion improved the code is a separate question.</figcaption>
+            </figure>
+            <p>Those numbers come from another tool. They give us a question to ask of VIKI. Can it notice the same issue at two different moments and make a different choice about interrupting you?</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="architecture">
+            <h2 id="architecture">Inside one decision cycle</h2>
+            <p>VIKI watches the active workspace. When it finds a due task, it can ask <strong>JEV</strong> a set of questions about it. JEV has no tool to edit a file or start a chat. Code in VIKI chooses what to show and what work to offer or start. If VIKI starts a planning chat, Claude Code writes the plan.</p>
+            <figure class="blog-figure">
+              <svg role="img" aria-labelledby="loop-title loop-desc" viewBox="0 0 610 468" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle">
+                <title id="loop-title">How a due task reaches a person or a planning chat</title>
+                <desc id="loop-desc">VIKI builds a candidate on your computer. A local policy can use rules alone or consult JEV over HTTPS. It decides how to reach you and what work to offer. You can send feedback from the launcher. Before starting a planning chat on its own, VIKI uses this cycle’s conflict assessment and rechecks your settings and limits.</desc>
+                <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#aaa"/></marker></defs>
+                <g fill="#161616" stroke-width="1.5">
+                  <rect x="42" y="10" width="304" height="72" rx="10" stroke="#60a5fa"/>
+                  <rect x="414" y="60" width="186" height="136" rx="10" stroke="#c084fc"/>
+                  <rect x="42" y="166" width="304" height="80" rx="10" stroke="#60a5fa"/>
+                  <rect x="42" y="302" width="228" height="72" rx="10" stroke="#60a5fa"/>
+                  <rect x="322" y="302" width="278" height="72" rx="10" stroke="#4ade80"/>
+                  <rect x="322" y="410" width="278" height="48" rx="10" stroke="#8f8f8f"/>
+                </g>
+                <g fill="none" stroke="#aaa" stroke-width="1.6" marker-end="url(#head)">
+                  <path d="M194 82 V162"/><path d="M346 46 H507 V56"/><path d="M414 170 H380 V206 H350"/>
+                  <path d="M156 246 V298"/><path d="M296 246 V274 H461 V298"/>
+                  <path d="M461 374 V406"/><path d="M42 338 H15 V206 H38"/>
+                </g>
+                <g font-size="18" font-weight="700" fill="#f8f8ff">
+                  <text x="194" y="38">Due task</text>
+                  <text x="507" y="92" fill="#c084fc">TypeSafe JEV</text>
+                  <text x="194" y="196">Local policy</text>
+                  <text x="156" y="331">Launcher</text>
+                  <text x="461" y="331" fill="#4ade80">Before a start</text>
+                  <text x="461" y="440">Claude Code plan</text>
+                </g>
+                <g font-size="16" fill="#c2c2c2">
+                  <text x="194" y="63">Date, goal and evidence</text>
+                  <text x="395" y="32">Filtered state</text>
+                  <text x="507" y="121">Optional API call</text>
+                  <text x="507" y="149">Choices, scores</text><text x="507" y="172">and probabilities</text>
+                  <text x="182" y="119" text-anchor="end">Local rules</text>
+                  <text x="194" y="222">Attention, timing and work</text>
+                  <text x="156" y="356">Reason and evidence</text>
+                  <text x="461" y="356">Conflict, grants and limits</text>
+                  <text x="145" y="277" text-anchor="end">If shown</text>
+                  <text x="471" y="263">If work is eligible</text>
+                  <text x="156" y="399">Your feedback</text>
+                </g>
+              </svg>
+              <figcaption>The model can be out of reach and the task can still appear in the launcher. The automatic plan for this due task needs a model assessment and a separate local decision to start it.</figcaption>
+            </figure>
+            <h3 id="identity">A clock, a task and two kinds of change</h3>
+            <p>With <strong>Proactive VIKI</strong> on and a window open, the engine checks the active workspace about once a minute by default. Opening the launcher or switching notes can wake it sooner. VIKI groups events that arrive within two seconds and runs one cycle at a time.</p>
+            <p>Here’s the task VIKI finds in <code>10-projects/import/tasks.md</code>.</p>
+            <pre><code>- [ ] Drop identical rows on import 📅 2026-12-28</code></pre>
+            <p>Reading that checkbox every minute could get expensive if each read meant asking a model to think again. It would be worse if each new answer could start another chat. VIKI keeps two questions separate.</p>
+            <ul>
+              <li><strong>Is this the same task?</strong> VIKI uses the task list’s path, the due date and up to 160 characters of cleaned task text. Changing the date gives it a new identity. Moving it to another line in the same file leaves the identity intact.</li>
+              <li><strong>Can we reuse the assessment?</strong> VIKI fingerprints the evidence, goals, model setting and version of the questions. A change from “due tomorrow” to “due today” can justify a fresh look at the same task. If you start typing, VIKI can reconsider the timing with the answers it has.</li>
+            </ul>
+            <p>The names of the accepted decisions sent to JEV have their own fingerprint. If operations replaces a decision while the item is open, VIKI can ask for a fresh assessment. That change alone won’t restart a finished plan.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="model">
+            <h2 id="model">What VIKI asks JEV</h2>
+            <p>TypeSafe calls JEV a <a href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">System One model</a> <span class="evidence-tag">Vendor documentation</span>. You supply the possible answers in advance. That gives VIKI numbers it can use in a calculation without parsing a paragraph of advice.</p>
+            <p>In <code>DecisionModel.ask</code>, the <a href="https://docs.typesafe.ai/api/system-one">TypeSafe API</a> request to <code>POST /v1/systemone</code> has three fields. <code>model</code> selects a version, <code>state</code> describes one item, and <code>questions</code> tells JEV which judgments to return.</p>
+            <p>For our import, VIKI supplies the task, the titles of active projects that serve as goals, permitted evidence and recent feedback. With <strong>Decisions</strong> on, VIKI can include up to eight accepted decisions for a due task or a Kanban card. Decisions from the same project have priority, followed by the most recent ones.</p>
+            <p>In <code>owner.decisions</code>, JEV gets up to 120 characters of each file name without <code>.md</code>. This list leaves out the explanation about the missing order number. A file called <code>Import rules.md</code> would leave JEV guessing. A chat or a Bot working on the fix can open the note and read the whole argument.</p>
+            <h3 id="questions">Ten questions, plus two for the earlier decision</h3>
+            <p>Why split the assessment up? The task can matter a great deal and still be the wrong thing to do. We want to be able to inspect both answers.</p>
+            <div class="table-scroll"><table>
+              <thead><tr><th scope="col">Question in the code</th><th scope="col">What JEV returns</th><th scope="col">What VIKI does with it</th></tr></thead>
+              <tbody>
+                <tr><td><code>goal_link</code>, <code>owner_only</code>, <code>news</code>, <code>actionable</code>, <code>fits_now</code></td><td>Five probabilities. For example, does this task advance or block one of your goals?</td><td>Estimates how useful you’ll find the item.</td></tr>
+                <tr><td><code>same_as_muted</code>, <code>sensitive</code></td><td>How closely the item resembles things you stopped, and whether it concerns a private matter.</td><td>A resemblance makes an interruption more costly. Privacy exclusions already applied before the call.</td></tr>
+                <tr><td><code>importance</code>, <code>kind</code></td><td>A score from 0 to 3 and a choice such as <code>ask</code> or <code>suggest</code>, with confidence.</td><td>Weighs the value of acting and decides how to present the item.</td></tr>
+                <tr><td><code>work</code></td><td>Probabilities for <code>none</code>, <code>prepare</code>, <code>run</code> and <code>coordinate</code>.</td><td>Considers a plan or a work chat. A vote for <code>coordinate</code> can count toward helpful work but can’t dispatch a Bot.</td></tr>
+                <tr><td><code>covered_by</code>, <code>goes_against</code></td><td>A choice among the decisions or none, and a probability of conflict.</td><td>Links the item to the note and holds an automatic start for a conflicting due task.</td></tr>
+              </tbody>
+            </table></div>
+            <p>VIKI adds the last two questions when it sends a list of decisions. The client checks that the reply answers exactly the questions it asked, with the expected types. For example, VIKI rejects a reply that picks <code>run</code> at 0.20 when it gave <code>prepare</code> 0.55. A reply that passes that check can still be wrong about the shop.</p>
+            <h3 id="jev-research">How much trust should a probability earn?</h3>
+            <p><a href="https://arxiv.org/abs/2609.37647">Deußer and colleagues</a> <span class="evidence-tag">Preprint</span> evaluated <code>jev-1.13.0</code> on 37 datasets. Its confidence on multiple-choice tasks helped identify answers worth accepting. Tuning the cutoff improved results on some binary tasks, especially those where several labels could apply.</p>
+            <p><a href="https://arxiv.org/pdf/2610.11392#page=8">Sharma and colleagues</a> <span class="evidence-tag">Preprint</span> gave the same JEV version 500 synthetic support tickets to prioritize. They kept the tickets and policy fixed. Across ordinary rewordings of the rule, accuracy varied by 24 percentage points.</p>
+            <p>Neither study evaluated VIKI’s questions. The <strong>Pinned</strong> setting in this version of VIKI uses <code>jev-1.14.0</code>. You can <a href="#calibration">compare model settings or try a different wording</a> on the same inputs and judge the results against your own feedback.</p>
+            <h3 id="privacy">What leaves your computer</h3>
+            <p>The list of accepted decisions is only one part of a request. Even with <strong>Decisions</strong> off, a recently edited note’s display title can appear in <code>owner.recent</code>. A separate request about linking notes can include a path and an excerpt, depending on the sharing level. The state also includes whether you’re typing or in Focus.</p>
+            <p>To exclude decision notes from requests to JEV, add <code>decisions/</code> under <strong>Never send</strong>. VIKI checks exclusions before sending a request. Under <a href="../manual/docs/decision-engine.html#what-leaves-this-computer">What leaves this computer</a>, <strong>See the last state sent</strong> shows the state for the latest recorded call. A Claude Code chat that starts later follows <a href="../manual/docs/decision-engine.html#by-kind-of-item">its own sharing rules</a>.</p>
+            <p>VIKI limits requests to ten a minute. It skips a new assessment if its estimated cost would bring the day’s total to the cap. The day’s recorded spending can exceed the cap if a call costs more than estimated.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="conflict">
+            <h2 id="conflict">When a task goes against a decision</h2>
+            <p>There are two questions worth asking about the import. Which decision, if any, tells us how to do the work? Would doing what the task says break it?</p>
+            <p>Change a few words in the task and the first answer can stay the same while the second changes.</p>
+            <div class="table-scroll"><table>
+              <thead><tr><th scope="col">Task due today</th><th scope="col">What the earlier decision tells us</th></tr></thead>
+              <tbody>
+                <tr><td>Keep both identical orders when an import resumes</td><td>That’s the behavior we agreed on. The fix still needs doing.</td></tr>
+                <tr><td>Drop identical rows on import</td><td>That would discard a valid order. Someone needs to reconsider the task.</td></tr>
+                <tr><td>Show how long an import took</td><td>The decision says nothing about timing. Sharing the word “import” is a poor reason to bring it up.</td></tr>
+              </tbody>
+            </table></div>
+            <p>The model can miss a conflict, especially when the key detail appears only in the body of a note. It chooses a decision or says none fits, and gives a separate probability that the task would go against one.</p>
+            <p>VIKI treats a decision as settling the task when the model names it with at least 0.7 confidence. For a conflict, VIKI looks at the second answer. If the model names a decision and puts the chance of a conflict at 0.7 or higher, VIKI flags it even if the model was less sure which decision applied.</p>
+            <p>Suppose the new assessment flags “Drop identical rows on import” as a conflict. The item links to <strong>Decided: Keep identical rows in order imports</strong>. Under <strong>Why now</strong> you’ll see “This may go against a decision you made.” VIKI leaves the start of the due task to you, even if you’ve allowed it to start work.</p>
+            <p>What if the decision changes and a spending limit or an invalid reply prevents a fresh assessment? VIKI can keep using stored answers for the same task state. A previous conflict can still block an automatic start. If VIKI can’t match the old answers to the current decision list, it leaves out the link. Without usable answers, local rules decide what to show.</p>
+            <figure class="blog-figure">
+              <svg role="img" aria-labelledby="choices-title choices-desc" viewBox="0 0 560 252" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle">
+                <title id="choices-title">Two due tasks covered by the same decision</title>
+                <desc id="choices-desc">Both tasks stay on the list with a link to the decision. Keeping both orders follows the decision, so the usual rules for starting work apply. Dropping identical rows conflicts with it, so only you can start that task.</desc>
+                <rect x="76" y="8" width="408" height="66" rx="10" fill="#161616" stroke="#c084fc" stroke-width="1.5"/>
+                <text x="280" y="33" fill="#c084fc" font-size="15">Accepted decision</text>
+                <text x="280" y="57" fill="#f8f8ff" font-size="18" font-weight="700">Keep identical rows in order imports</text>
+                <path d="M280 74 V100 H140 V126 M280 100 H420 V126" stroke="#8f8f8f" stroke-width="1.5" fill="none"/>
+                <circle cx="140" cy="126" r="4" fill="#4ade80"/>
+                <circle cx="420" cy="126" r="4" fill="#fb7185"/>
+                <g fill="#161616" stroke-width="1.5">
+                  <rect x="8" y="132" width="264" height="112" rx="10" stroke="#4ade80"/>
+                  <rect x="288" y="132" width="264" height="112" rx="10" stroke="#fb7185"/>
+                </g>
+                <g font-size="17" font-weight="700" fill="#f8f8ff">
+                  <text x="140" y="162">Keep both orders</text>
+                  <text x="420" y="162">Drop identical rows</text>
+                </g>
+                <g font-size="16">
+                  <text x="140" y="192" fill="#4ade80">Follows the decision</text>
+                  <text x="420" y="192" fill="#fb7185">Conflicts with it</text>
+                  <text x="140" y="220" fill="#d4d4d4">Usual start rules apply</text>
+                  <text x="420" y="220" fill="#d4d4d4">You choose when to start</text>
+                </g>
+              </svg>
+              <figcaption>Both tasks stay on the list. Knowing how to do the work tells us nothing about whether anyone has done it yet.</figcaption>
+            </figure>
+            <p>On a <a href="../manual/docs/decision-engine.html#kanban-cards">Kanban card</a>, the same warning leaves automatic card starts and Bot routines under their own settings. A Bot can still pick up the card.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="work">
+            <h2 id="work">What VIKI can start</h2>
+            <p>Suppose you rewrite the task to say “Resume the same file after the last saved row and keep both orders.” You’d like VIKI to prepare a plan on its own and ask you before anyone changes the importer.</p>
+            <p>In an ordinary vault, two defaults under <a href="../manual/docs/decision-engine.html#what-viki-may-do">What VIKI may do</a> let you make that distinction.</p>
+            <ul>
+              <li><strong>Prepare drafts</strong> starts at <strong>Allowed</strong>. If VIKI chooses a plan for the task, it can open a Claude Code chat in plan mode. The plan waits for your approval.</li>
+              <li><strong>Start chats to do work</strong> defaults to <strong>Ask first</strong>. If VIKI chooses a work chat and your limits allow it, the launcher offers you the button to start it.</li>
+            </ul>
+            <p>Suppose JEV gives <code>prepare</code> a probability of 0.55, <code>run</code> 0.20, <code>coordinate</code> 0.05 and <code>none</code> 0.20. The first three add up to 0.80. That clears VIKI’s 0.70 threshold for considering work. Of the two actions the task supports, a plan ranks higher. With planning off, a work chat is the only remaining option. Under <strong>Ask first</strong> it still needs your click.</p>
+            <p>VIKI uses the conflict assessment from that cycle. Just before an automatic start, it checks your settings and limits again. If you paused VIKI while the model was answering, it won’t start the chat.</p>
+            <p>Here’s what we’d ask the plan to cover. Save each order and the position reached in that file in one transaction. Interrupt the import just after the first save. Resume at the next row, then replay the same file. Lee should have two orders after each replay. A change that drops matching rows fails that requirement even if it passes the original uniqueness check.</p>
+            <p>That requirement can follow the fix onto <a href="../manual/docs/bots.html#kanban">Kanban</a>. Give it to the specialist Bot on the card and the <a href="../manual/docs/bots.html#verifier">Verifier</a> can check the result against it. The person in operations who explained the export has just changed what counts as a passing patch.</p>
+            <h3 id="rules">What works without a model key</h3>
+            <p>Without a usable model answer, local rules can still list the due task. Matching it to the earlier decision and starting a chat to plan or do that task both need the model.</p>
+            <p>Other work has a clear trigger. If two weeks go by without an edit to any note in the active import project, VIKI can start a <a href="../manual/docs/decision-engine.html#project-plans">project plan</a>. Once the fix lands and the trusted project stays at that commit for ten minutes, VIKI can repeat <a href="../manual/docs/decision-engine.html#saved-checks">saved checks</a> you’ve run in that folder. Neither trigger needs JEV. You choose separately whether each can start on its own.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="attention">
+            <h2 id="attention">What an interruption costs</h2>
+            <p>You might welcome a plan waiting for you after lunch and resent a nudge about it halfway through a code review. Eric Horvitz’s work on <a href="#horvitz">mixed initiative</a> <span class="evidence-tag">CHI 1999</span> frames that as a decision under uncertainty. Both you and the software can take the next step. The benefit of acting has to cover the cost of guessing wrong and the cost of breaking your concentration.</p>
+            <p>VIKI can list a task in the launcher, put a number on it (a badge) or pulse its ring once (a nudge). In <code>arbiter.decide</code>, silence scores zero. VIKI scores each of the other levels <code>d</code> for the proposed work <code>w</code> with this equation.</p>
+            <p><code>S(d) = p × V × T(d) − C(d) − λ × α(d) − μ × K(w)</code></p>
+            <ul>
+              <li><strong>Expected benefit.</strong> Multiply the estimated chance you’ll find the item useful (<code>p</code>) by its importance (<code>V</code>) and the chance you’ll see it at this level (<code>T</code>). When a task is due within a day, the starting reach drops from 0.30 to 0.15 for a listing and from 0.60 to 0.48 for a badge. You have less time to find it on your own.</li>
+              <li><strong>Interruption cost.</strong> Typing and Focus raise the cost of a nudge. Repeated showings raise the cost at every visible level. Resemblance to a muted topic adds a penalty for a badge or anything louder.</li>
+              <li><strong>Attention budget.</strong> A listing, badge and nudge have weights <code>α</code> of 0, 0.1 and 1. VIKI starts the price <code>λ</code> at 0.3 and adjusts it every five minutes. A burst of nudges makes the next one more expensive. Your hourly limit still applies.</li>
+              <li><strong>Work cost.</strong> <code>μ × K</code> charges 0 for showing an item alone, 0.2 for preparing a plan and 0.5 for doing the work in a chat. These are scoring units. VIKI tracks model spending separately.</li>
+            </ul>
+
+            <h3 id="example">The same task while you’re typing</h3>
+            <p>Take the revised task to resume the import. Suppose it’s due in six hours, <code>p</code> is 0.8, importance is 2 and VIKI is considering a plan. You’re at the keyboard with Focus off. The item is new, has no resemblance to a muted topic and clears the checks for a nudge. Assume it relates to the note you have open. Here’s the arithmetic with VIKI’s starting weights. The inputs are illustrative.</p>
+            <div class="table-scroll"><table>
+              <thead><tr><th scope="col">Level</th><th scope="col">Benefit</th><th scope="col">Costs for interruption, attention and work</th><th scope="col">Score</th></tr></thead>
+              <tbody>
+                <tr><td>List</td><td>0.8 × 2 × 0.15</td><td>0 + 0 + 0.2</td><td>0.040</td></tr>
+                <tr><td>Badge</td><td>0.8 × 2 × 0.48</td><td>0.05 + 0.03 + 0.2</td><td>0.488</td></tr>
+                <tr><td>Nudge</td><td>0.8 × 2 × 0.90</td><td>0.40 + 0.30 + 0.2</td><td>0.540</td></tr>
+                <tr><td>Nudge while typing</td><td>0.8 × 2 × 0.90</td><td>1.20 + 0.30 + 0.2</td><td>−0.260</td></tr>
+              </tbody>
+            </table></div>
+            <p>If you’ve stopped typing, a nudge wins on the first pass. If you’re typing when the task first appears, the interruption cost of a nudge triples. A badge wins. VIKI can make that choice with the very same answers from JEV.</p>
+            <p>Now stop typing. Should the badge give way to a nudge? Holding the other inputs fixed, the nudge leads by only 0.052. VIKI requires a gain of at least 0.15 to move up from the badge. This is hysteresis. The extra margin keeps small changes in the scores from flipping the interface back and forth.</p>
+
+            <h3 id="order">What if the order of the answers mattered?</h3>
+            <p><a href="https://aclanthology.org/2024.findings-naacl.130/">Pezeshkpour and Hruschka</a> <span class="evidence-tag">Findings of NAACL 2024</span> showed that reordering multiple-choice answers can change a language model’s performance. Their experiments covered other models. VIKI checks for that failure on the item in front of you.</p>
+            <p>When this is the last check standing between an item and a nudge, VIKI asks JEV the <code>kind</code> question again with the choices reversed. If “ask” turns into “suggest,” the item can go no higher than a badge. Agreement clears one check. It can’t override quiet hours, a mute or the hourly cap.</p>
+            <p>An alert has a narrower use. VIKI can promote a nudge to an alert for a task tied to a goal and due within two hours or overdue, when alerts are on and the timing allows it. The import task in our example is still four hours away from that window.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="learning">
+            <h2 id="learning">Learning from what you never saw</h2>
+            <p>In a <a href="#iqbal">study of email notifications</a> <span class="evidence-tag">Field study</span>, Shamsi Iqbal and Eric Horvitz found that some people checked mail more often when alerts disappeared. Some reported that they could concentrate better. The researchers found no significant change in task switching across the group.</p>
+            <p>VIKI has a related problem. Imagine that it tells you about only one task a week. You mark that one useful. By that measure it has a perfect record, even if two other deadlines went by without a word.</p>
+            <ul>
+              <li>On an item you saw, choose <strong>Useful</strong> or <strong>Not useful</strong>. If you gave no explicit verdict, opening the item or acting on it counts as a positive signal. An item with no response stays unlabelled.</li>
+              <li><strong>Weekly check</strong> shows up to ten items VIKI held back last week. <strong>Right to hold</strong> gives the item a negative label. <strong>Should have told me</strong> gives it a positive one. That’s how a missed deadline can teach the engine to speak up.</li>
+            </ul>
+            <h3 id="fit">What changes on your computer</h3>
+            <p>With <a href="../manual/docs/decision-engine.html#learning">Learning</a> on, VIKI estimates how often each visible level reaches you within four hours. It also estimates the interruption cost of badges, nudges and alerts. The starting estimates carry the weight of ten observations, so a single bad nudge has a small effect.</p>
+            <p>Once at least 20 model assessments have usable labels, including at least three positive and three negative, VIKI also fits a logistic regression. The inputs are the item’s topic and the clipped log odds of JEV’s five answers about goals, judgment, novelty, actionability and fit. The result is <code>p</code> in the equation above.</p>
+            <p>The fit runs locally. A Gaussian prior pulls the weights toward their starting values, and the code bounds each weight. A run of useful suggestions can change how much weight a topic gets. Your hourly limit and the difference between <strong>Ask first</strong> and <strong>Allowed</strong> stay under your control.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="measure">
+            <h2 id="measure">How to tell whether it helps</h2>
+            <p><a href="https://arxiv.org/abs/2605.05700">Li and colleagues</a> <span class="evidence-tag">Preprint</span> collected three days of IDE activity from 1,246 developers. Their findings suggest that benchmarks built from simulated activity can overestimate how well models predict a developer’s intent. That’s a good reason to judge VIKI on the work you actually do.</p>
+            <p>Bui and Evangelopoulos propose three measures. Here’s how we’d apply them to the import. VIKI exposes evidence for each question. It doesn’t report a benchmark score for the paper’s three measures.</p>
+            <div class="table-scroll"><table>
+              <thead><tr><th scope="col">Measure in the paper</th><th scope="col">What we’d ask</th><th scope="col">Where to look in VIKI</th></tr></thead>
+              <tbody>
+                <tr><td>Insight Decision Quality</td><td>Did the conflict reach you in time? Did VIKI stay quiet about unrelated work?</td><td><strong>How VIKI is doing</strong> and <strong>Weekly check</strong> cover items shown and a sample of those held back.</td></tr>
+                <tr><td>Context Grounding Score</td><td>Does the linked decision rule out dropping identical rows, or does it just mention imports?</td><td>Follow the link beside <strong>Why now</strong>. Compare the note with the evidence the model saw in <strong>Data</strong>.</td></tr>
+                <tr><td>Learning Lift</td><td>Would a policy that learned from earlier feedback make better choices on the same later tasks than a frozen one?</td><td><strong>Prediction accuracy</strong> tells you how predictions matched feedback. Measuring lift would require a separate comparison against frozen weights.</td></tr>
+              </tbody>
+            </table></div>
+            <h3 id="calibration">One number you can inspect today</h3>
+            <p>Open <strong>Learning</strong>, then <strong>Prediction accuracy</strong>. The prediction error is a Brier score, the mean of <code>(p − label)²</code> over labelled model decisions. For our example, predicting 0.8 costs 0.04 if you find the item useful and 0.64 if you mark it wrong. A confident mistake costs more than a near miss.</p>
+            <p>VIKI groups predictions into five ranges and shows the ones with feedback. If VIKI predicts about eight useful items in ten and you find only four useful, that’s overconfidence. Opening an item can also mean you were puzzled by it, so it’s worth giving an explicit verdict on a bad suggestion.</p>
+            <p>For the seven standard yes-or-no questions, VIKI can <a href="../manual/docs/decision-engine.html#better-questions">try a proposed wording</a> alongside the current one. You can see how often the answers agree and how useful you found the items for each answer. Each trial adds a paid call, and changing the wording takes your approval. The two questions about accepted decisions have fixed wording.</p>
+            <p>Before turning on <a href="../manual/docs/decision-engine.html#comparison-and-reset">Compare with another model version</a>, check <a href="https://docs.typesafe.ai/models#aliases">TypeSafe’s model aliases</a>. Two settings can point to the same release. For example, when <code>jev-latest</code> points to <code>jev-1.14.0</code>, comparing <strong>Latest stable</strong> with <strong>Pinned</strong> can cost two calls to the same model.</p>
+            <p>VIKI sends the same state and questions to the comparison model. It reports how often the two agree on the attention level and kind of item, plus prediction error on labelled items. The comparison answer can’t change the action. The extra request counts toward the same spending cap.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="try">
+            <h2 id="try">Try it</h2>
+            <ol>
+              <li>In a sample vault made with <strong>Start with VIKI</strong>, ask a chat to create an <a href="../manual/docs/decision-engine.html#where-goals-come-from">active project</a> called <code>import</code>. Tell it, “Keep identical rows in order imports because the same customer can place the same order twice.” Ask it to use <code>/decide</code> to record that decision for the project in <code>decisions/Keep identical rows in order imports.md</code>.</li>
+              <li>Open <strong>Decision</strong>, then <strong>How VIKI decides</strong>. Under <strong>What VIKI may do</strong>, set <strong>Prepare drafts</strong> and <strong>Start chats to do work</strong> to <strong>Ask first</strong> for this example. That way you choose whether to start either chat even if JEV misses the conflict.</li>
+              <li>Review your <a href="../manual/docs/decision-engine.html#what-leaves-this-computer">sharing settings</a> and set up the optional <a href="../manual/docs/decision-engine.html#what-needs-the-decision-model">Decision model</a> to compare the task with your decision. JEV calls use your TypeSafe key and incur charges. Turn on <strong>Proactive VIKI</strong> and leave <strong>Tasks due</strong> and <strong>Decisions</strong> on under <strong>What VIKI watches</strong>.</li>
+              <li>In <code>10-projects/import/tasks.md</code>, add the following line with today’s date in place of <code>YYYY-MM-DD</code>. Keep the window open and look in the launcher on the next cycle.
+                <pre><code>- [ ] Drop identical rows on import 📅 YYYY-MM-DD</code></pre>
+              </li>
+              <li>If VIKI flags the conflict, follow the link and read the reason. Change the task to “Keep both identical orders when an import resumes” and see how the assessment changes.</li>
+            </ol>
+            <p>To inspect a recent assessment, open <strong>Data</strong> and browse <strong>Model calls</strong>. In <strong>Details</strong>, look for <strong>Settled by a decision?</strong> and <strong>Against a decision?</strong> Select <strong>Open in Context</strong> and choose the same call by its title and time. The view opens on the latest call. If the decision is missing from <code>owner.decisions</code>, check its accepted status, project link and sharing settings. After the comparison, you can restore your previous settings under <strong>What VIKI may do</strong>.</p>
+            <p>There’s another way to bring a decision back without a key. Give an accepted decision a <code>revisit</code> date. When the day comes, the launcher lists a question. <strong>Go through it</strong> puts a draft in a new chat for you to send. For the shop, that’s the time to ask whether the export includes order numbers yet.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="contributors">
+            <h2 id="contributors">For contributors</h2>
+            <p>To follow the import task through <code>src/viki_agent/decision_loop/</code>, start with these functions.</p>
+            <ul>
+              <li><code>detectors._tasks_due</code> turns a dated task into an item with a deadline and a link back to the task list.</li>
+              <li><code>decision_notes.offered</code> ranks accepted decisions. <code>state._decided</code> applies sharing rules and selects the names to send.</li>
+              <li><code>playbook.decision_questions</code> builds the two questions. <code>cycle._ruling</code> applies <code>DECISION_SURE</code> to the answers.</li>
+              <li><code>model.DecisionModel.ask</code> calls TypeSafe. <code>model._answer</code> validates the shape of each reply.</li>
+              <li><code>arbiter.decide</code> scores the interruption. <code>arbiter._choose</code> applies the margin and <code>arbiter._timing</code> handles deferral.</li>
+              <li><code>learning.relearn</code> calls <code>fit.fit</code> to update the weights. <code>calibration.brier</code> measures the prediction error.</li>
+              <li><code>engine.py</code> checks for conflicts in <code>_start_missions</code> and reads the settings again in <code>_gate</code> before starting work.</li>
+            </ul>
+            <p>You can see the 0.70 threshold in <code>tests/decision_loop/test_decision_judge.py</code>. Two cases supply model answers for a gardening task. With a named decision and a conflict probability of 0.70, VIKI leaves the plan for you to start. At 0.20 the usual start rules apply. These cases show how VIKI handles a given answer. How often JEV spots a real conflict is still an open question.</p>
+          </section>
+
+          <section class="manual-section" aria-labelledby="sources">
+            <h2 id="sources">Sources</h2>
+            <div class="table-scroll"><table>
+              <thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">What it backs here</th></tr></thead>
+              <tbody>
+                <tr><th scope="rowgroup" colspan="3">Proactive programming assistance</th></tr>
+                <tr><td>Bui and Evangelopoulos, <a href="https://arxiv.org/abs/2605.06717">Agentic Coding Needs Proactivity, Not Just Autonomy</a>, 2026</td><td>Position paper</td><td>Three levels of initiative, the decision to stay quiet and three proposed measures of quality</td></tr>
+                <tr><td>Pu et al., <a href="https://arxiv.org/abs/2502.18658">Assistance or Disruption? Exploring and Evaluating the Design and Trade-offs of Proactive AI Programming Support</a>, 2025</td><td>Conference paper, CHI</td><td>Task time, time spent interpreting responses and outcomes of 398 interventions, section 6 and figures 3 and 4</td></tr>
+                <tr><td>Kuo et al., <a href="https://arxiv.org/abs/2601.10253">Developer Interaction Patterns with Proactive AI: A Five-Day Field Study</a>, 2026</td><td>Conference paper, IUI</td><td>Engagement by trigger in ProAIDE, section 5.1 and figure 4</td></tr>
+                <tr><td>Li et al., <a href="https://arxiv.org/abs/2605.05700">An Empirical Study of Proactive Coding Assistants in Real-World Software Development</a>, 2026</td><td>Preprint</td><td>How well simulated IDE sessions represent developer behavior</td></tr>
+                <tr><th scope="rowgroup" colspan="3">JEV and the reliability of model answers</th></tr>
+                <tr><td>TypeSafe, <a href="https://docs.typesafe.ai/api/system-one">API reference</a>, <a href="https://docs.typesafe.ai/models#aliases">model aliases</a> and <a href="https://typesafe.ai/blog/introducing-system-one-models-and-jev">Introducing System One Models &amp; Jev</a></td><td>Vendor documentation</td><td>Model selection, typed questions and the probabilities in a reply</td></tr>
+                <tr><td>Deußer et al., <a href="https://arxiv.org/abs/2609.37647">Evaluating and Benchmarking the System One Model Jev</a>, 2026</td><td>Preprint</td><td>Confidence in choices and thresholds for binary questions</td></tr>
+                <tr><td>Sharma et al., <a href="https://arxiv.org/abs/2610.11392">TypedBench: A Benchmark for Calibration, Framing Sensitivity, and Cost in System One Decision Models</a>, 2026</td><td>Preprint</td><td>Changes in ticket priority accuracy under different wordings, figure 2</td></tr>
+                <tr><td>Pezeshkpour and Hruschka, <a href="https://aclanthology.org/2024.findings-naacl.130/">Large Language Models Sensitivity to The Order of Options in Multiple-Choice Questions</a>, 2024</td><td>Findings of NAACL</td><td>Sensitivity to answer order in multiple-choice tasks</td></tr>
+                <tr><th scope="rowgroup" colspan="3">Decision records and human attention</th></tr>
+                <tr id="nygard"><td>Michael Nygard, <a href="https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions">Documenting Architecture Decisions</a>, 2011</td><td>Design note</td><td>One record per decision, with the context and a link to its replacement</td></tr>
+                <tr id="horvitz"><td>Eric Horvitz, <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2016/11/chi99horvitz.pdf">Principles of Mixed-Initiative User Interfaces</a>, 1999</td><td>Conference paper, CHI</td><td>Weighing when to offer help and what a mistaken action costs</td></tr>
+                <tr id="iqbal"><td>Shamsi Iqbal and Eric Horvitz, <a href="https://www.microsoft.com/en-us/research/publication/notifications-and-awareness-a-field-study-of-alert-usage-and-preferences/">Notifications and Awareness: A Field Study of Alert Usage and Preferences</a>, 2010</td><td>Field study</td><td>How people changed their email habits when notifications stopped</td></tr>
+              </tbody>
+            </table></div>
+          </section>
+        </div>
+      </article>
+      <footer class="manual-footer"><p class="manual-footer-links"><a href="#main">Back to top</a><a href="index.html">All posts</a><a href="../index.html">Guide</a><a href="../index.html#library">All guides</a></p></footer>
+    </main>
+  </div>
+</body>
+</html>
