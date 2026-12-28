@@ -414,7 +414,7 @@ def test_a_codex_chat_with_this_tool_alone_cannot_read_results(stage: Stage) -> 
     with stage.launch("off") as app:
         with codex_beside(app):
             assert not app.actor(OTHER).has_app_tools
-        row = app.state.store.codex_session(OTHER)
+        row = app.state.store.provider_session(OTHER, "codex")
         assert row is not None and not row["app_tools"]
         tools = json.loads((stage.data / "synthetic-tools.json").read_text(encoding="utf-8"))
         assert [tool["name"] for tool in tools] == ["message_chat"]

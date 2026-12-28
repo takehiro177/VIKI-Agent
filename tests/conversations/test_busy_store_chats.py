@@ -189,8 +189,8 @@ def test_a_codex_chat_opens_and_takes_picks_while_the_app_saves(
     hold(
         monkeypatch,
         rig.state.store,
-        "create_codex_session",
-        "save_codex_mode",
+        "create_provider_session",
+        "save_provider_mode",
     )
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, ident(), provider="codex")
@@ -207,11 +207,13 @@ async def test_a_busy_store_keeps_no_thread_id(
     manager = rig.manager()
     sid = ident()
     store = rig.state.store
-    binding = store.create_codex_session(sid, str(rig.vault), None, "2000-01-01")
+    binding = store.create_provider_session(
+        "codex", sid, str(rig.vault), None, "2000-01-01", mode="full_access"
+    )
     saves: list[Callable[[str], bool | None]] = []
 
     def stored() -> str | None:
-        row = store.codex_session(sid)
+        row = store.provider_session(sid, "codex")
         assert row is not None
         return row["thread_id"]
 
@@ -231,7 +233,7 @@ async def test_a_busy_store_keeps_no_thread_id(
         assert await actor.start()
         [save] = saves
         with monkeypatch.context() as patch:
-            hold(patch, store, "bind_codex_thread")
+            hold(patch, store, "bind_provider_thread")
             assert save(NATIVE_ID) is False
         assert actor.native_id is None and stored() is None
         assert save(NATIVE_ID) is True
@@ -385,8 +387,8 @@ def test_two_windows_open_one_new_codex_chat_while_the_app_saves(
 
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     monkeypatch.setattr(chats, "CodexDriver", factory)
-    held = Held(rig.state.store.create_codex_session)
-    monkeypatch.setattr(rig.state.store, "create_codex_session", held)
+    held = Held(rig.state.store.create_provider_session)
+    monkeypatch.setattr(rig.state.store, "create_provider_session", held)
     sid = ident()
     with _client(rig) as client, authed(client) as first, authed(client) as second:
         for window in (first, second):

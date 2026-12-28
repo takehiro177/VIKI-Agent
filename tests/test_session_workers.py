@@ -616,7 +616,9 @@ async def test_a_codex_chat_gets_the_apps_own_tools_and_a_codex_worker_none(
     ordinary = "22222222-2222-4222-8222-222222222222"
     store = work.manager.app_state.store
     for session_id in (SID, ordinary):
-        binding = store.create_codex_session(session_id, "scope", None, "2000-01-01", mode="ask")
+        binding = store.create_provider_session(
+            "codex", session_id, "scope", None, "2000-01-01", mode="ask"
+        )
         for _ in range(2):  # a new thread, then the same one in the chat's next process
             actor = chats.open_codex(
                 work.manager,

@@ -85,7 +85,7 @@ from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 from viki_agent.session import FolderLost, ReaderLaunch, WorkerLaunch, now_iso
 from viki_agent.state import Prefs
 from viki_agent.storage import (
-    CodexSessionRow,
+    ProviderSessionRow,
     SessionRootRow,
     SessionStore,
     StateError,
@@ -203,7 +203,7 @@ class CodexWorkers:
 
     scope: str
     ready: Callable[[], Awaitable[bool]]
-    attach: Callable[[CodexSessionRow], WorkerSession]
+    attach: Callable[[ProviderSessionRow], WorkerSession]
 
 
 class WorkerHost(Protocol):
@@ -394,7 +394,7 @@ class WorkerChats:
         admitted = self._stop_count()
         if (
             await self._read(self._not_allowed, caller)
-            or await self._read(self._store.codex_session, caller) is not None
+            or await self._read(self._store.provider_of, caller) is not None
         ):
             raise WorkerError("not_allowed")
         agent, choice = await self._start_settings()
@@ -613,7 +613,8 @@ class WorkerChats:
                     # guard even if attachment fails: whoever attaches this chat reads its row,
                     # so it never inherits ordinary Codex Full access.
                     binding = await patiently(
-                        self._store.create_codex_session,
+                        self._store.create_provider_session,
+                        "codex",
                         session_id,
                         codex.scope,
                         new.model,
@@ -646,8 +647,8 @@ class WorkerChats:
         if row is None or row.parent_session != caller:
             raise WorkerError("unknown_chat")
         self._refuse_ended(row)
-        binding = await self._read(self._store.codex_session, session_id)
-        agent: AgentProvider = "claude" if binding is None else "codex"
+        binding = await self._read(self._store.provider_session, session_id)
+        agent: AgentProvider = "claude" if binding is None else binding["provider"]
         # A chat that was handed work stays on its account, whatever its folder's pick is now.
         held = partial(self._holds_start, caller, agent, row.worktree_id, session_id)
         settings = await self._send_settings(held)
@@ -1025,7 +1026,7 @@ class WorkerChats:
 
     def _asking(self, caller: str) -> tuple[AgentProvider, str]:
         """The agent of a chat that hands work over, and its mode now."""
-        agent: AgentProvider = "claude" if self._store.codex_session(caller) is None else "codex"
+        agent: AgentProvider = self._store.provider_of(caller) or "claude"
         # `prefs` puts the default in place of a mode it does not know, which would guess here.
         stored = self._store.get(caller)
         return agent, self._state.prefs(caller).mode if stored is None else stored["mode"]

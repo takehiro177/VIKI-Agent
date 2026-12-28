@@ -55,7 +55,7 @@ from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.server import create_app
-from viki_agent.storage import CodexSessionRow, StateError
+from viki_agent.storage import ProviderSessionRow, StateError
 from viki_agent.turn_input import TurnInput
 
 from replay import expect
@@ -71,7 +71,9 @@ async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
     manager = rig.manager()
     manager.bind_excerpts(vault(rig.vault), ACTIVE)
     sid = ident()
-    binding = rig.state.store.create_codex_session(sid, draft_scope(rig.vault), None, "2000-01-01")
+    binding = rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), None, "2000-01-01", mode="full_access"
+    )
 
     async def root(_sid: str) -> Path:
         return rig.vault
@@ -214,15 +216,15 @@ def test_codex_cannot_create_over_an_existing_chat(
         )
     manager = rig.manager()
     monkeypatch.setattr(rig, "manager", lambda: manager)
-    create = Mock(wraps=store.create_codex_session)
-    monkeypatch.setattr(store, "create_codex_session", create)
+    create = Mock(wraps=store.create_provider_session)
+    monkeypatch.setattr(store, "create_provider_session", create)
     with _client(rig) as client, authed(client) as ws:
         frame = _open(ws, sid, provider="codex")
         assert frame["type"] == "session.open.refused"
         assert frame["data"] == {"reason": "unavailable"}
         create.assert_not_called()
         assert manager.get(sid) is None
-        assert store.codex_session(sid) is None
+        assert store.provider_session(sid, "codex") is None
 
 
 def test_third_provider_cannot_attach_a_stored_codex_chat(
@@ -233,13 +235,15 @@ def test_third_provider_cannot_attach_a_stored_codex_chat(
     monkeypatch.setattr(rig, "manager", lambda: manager)
     monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "antigravity"))
     store = rig.state.store
-    binding = store.create_codex_session(sid, draft_scope(rig.vault), "gpt-b", "2000-01-01")
+    binding = store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), "gpt-b", "2000-01-01", mode="full_access"
+    )
     with _client(rig) as client, authed(client) as ws:
         frame = _open(ws, sid, provider="antigravity")
         assert frame["type"] == "session.open.refused"
         assert frame["data"] == {"reason": "unavailable"}
         assert manager.get(sid) is None
-        assert store.codex_session(sid) == binding
+        assert store.provider_session(sid, "codex") == binding
 
 
 def _mutate(
@@ -330,8 +334,8 @@ def test_codex_ignores_provider_defaults_and_reloads_the_app_setting(tmp_path: P
 def test_previously_saved_modes_reopen_with_user_review(tmp_path: Path, legacy: str) -> None:
     rig = Rig(tmp_path)
     sid = ident()
-    rig.state.store.create_codex_session(
-        sid, draft_scope(rig.vault), None, session.now_iso(), mode=legacy
+    rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), None, session.now_iso(), mode=legacy
     )
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, existing_only=True)
@@ -445,7 +449,7 @@ def test_protected_codex_refuses_a_replaced_vault(
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+        rig.state.store.bind_provider_thread("codex", sid, NATIVE_ID)
         rig.vault.rename(tmp_path / "original")
         rig.vault.mkdir()
         refused = _mutate(ws, opened, "turn.send", text="Do not edit the new folder")
@@ -618,7 +622,7 @@ def test_bot_chat_id_is_reserved_until_preparation(
                 frame["type"] == "session.open.refused" and frame["data"]["reason"] == "unavailable"
             )
         assert manager.get(sid) is None and store.get(sid) is None and not rig.drivers
-        assert store.codex_session(sid) is None
+        assert store.provider_session(sid, "codex") is None
         assert client.get("/api/v2/bots", headers=WRITE).status_code == 200
         if source == "empty":
             result = client.post(f"/api/v2/bots/{bot_id}/chat", headers=WRITE, json=request)
@@ -732,8 +736,8 @@ def test_codex_bot_refuses_to_start_or_resume_without_its_fence(
         path = f"/api/v2/bots/{bot_id}/chat"
         assert client.post(path, headers=WRITE, json=request).status_code == 200
         if mode != "full_access":
-            rig.state.store.bind_codex_thread(sid, NATIVE_ID)
-            rig.state.store.save_codex_mode(sid, mode)
+            rig.state.store.bind_provider_thread("codex", sid, NATIVE_ID)
+            rig.state.store.save_provider_mode("codex", sid, mode)
 
     resolve = AsyncMock(return_value=None, side_effect=error)
     monkeypatch.setattr(session.SessionManager, "_resolve_bot_fence", resolve)
@@ -990,13 +994,13 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
             assert "guard" not in params
         return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
 
-    def contended(read: Callable[[str], object]) -> Callable[[str], object]:
+    def contended[**P](read: Callable[P, object]) -> Callable[P, object]:
         # A concurrent commit outlasts the loop's short timeout but fits the worker's wait.
-        def lookup(sid: str) -> object:
+        def lookup(*args: P.args, **kwargs: P.kwargs) -> object:
             try:
                 asyncio.get_running_loop()
             except RuntimeError:
-                return read(sid)
+                return read(*args, **kwargs)
             raise StateError("busy")
 
         return lookup
@@ -1019,8 +1023,10 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
             assert changed[-1]["data"]["status"] == "applied"
             if mode == "auto_review":
                 store = rig.state.store
-                monkeypatch.setattr(store, "codex_session", contended(store.codex_session))
-                monkeypatch.setattr(store, "codex_preferences", contended(store.codex_preferences))
+                monkeypatch.setattr(store, "provider_session", contended(store.provider_session))
+                monkeypatch.setattr(
+                    store, "provider_preferences", contended(store.provider_preferences)
+                )
             sent = _mutate(ws, opened, "turn.send", text=f"Continue in {mode}")
             assert sent[-1]["data"]["status"] == "applied", sent
             replies = [f["data"]["text"] for f in sent if f["type"] == "text.done"]
@@ -1131,9 +1137,9 @@ async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
     store = Rig(tmp_path).state.store
     scope = draft_scope(tmp_path)
     sid = ident()
-    store.create_codex_session(sid, scope, None, "2000-01-01")
-    store.bind_codex_thread(sid, NATIVE_ID)
-    bindings = store.codex_sessions(scope, 1)
+    store.create_provider_session("codex", sid, scope, None, "2000-01-01", mode="full_access")
+    store.bind_provider_thread("codex", sid, NATIVE_ID)
+    bindings = store.provider_sessions("codex", scope, 1)
     thread = {
         "id": NATIVE_ID,
         "preview": "Review  the\n report\n\n[VIKI conversation context v1]\nQuoted content",
@@ -1168,7 +1174,8 @@ async def test_codex_titles_survive_more_than_one_native_page(
 ) -> None:
     threads = [{"id": ident(), "name": f"Chat {i}", "preview": f"Prompt {i}"} for i in range(120)]
     bindings = [
-        CodexSessionRow(
+        ProviderSessionRow(
+            provider="codex",
             session_id=ident(),
             scope="scope",
             rooted=False,
@@ -1205,7 +1212,8 @@ async def test_codex_keeps_titles_read_before_the_page_or_time_limit(
 ) -> None:
     service = CodexConversations(tmp_path)
     bindings = [
-        CodexSessionRow(
+        ProviderSessionRow(
+            provider="codex",
             session_id=ident(),
             scope="scope",
             rooted=False,
@@ -1290,9 +1298,9 @@ async def test_overlapping_codex_titles_share_one_lookup(
     store = Rig(tmp_path).state.store
     scope = draft_scope(tmp_path)
     sid = ident()
-    store.create_codex_session(sid, scope, None, "2000-01-01")
-    store.bind_codex_thread(sid, NATIVE_ID)
-    bindings = store.codex_sessions(scope, 1)
+    store.create_provider_session("codex", sid, scope, None, "2000-01-01", mode="full_access")
+    store.bind_provider_thread("codex", sid, NATIVE_ID)
+    bindings = store.provider_sessions("codex", scope, 1)
     release = asyncio.Event()
 
     async def pending(*_args: object) -> dict:
@@ -1321,15 +1329,19 @@ async def test_slow_native_titles_keep_the_chat_list_and_close_the_reader(
     rig = Rig(tmp_path)
     sid = ident()
     scope = draft_scope(rig.vault)
-    rig.state.store.create_codex_session(sid, scope, None, "2000-01-01")
-    rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+    rig.state.store.create_provider_session(
+        "codex", sid, scope, None, "2000-01-01", mode="full_access"
+    )
+    rig.state.store.bind_provider_thread("codex", sid, NATIVE_ID)
     rpc = AsyncMock()
     getattr(rpc, stall).side_effect = pending
     monkeypatch.setattr(codex, "find_cli", lambda: tmp_path / "synthetic.exe")
     monkeypatch.setattr(codex, "CodexRPC", lambda *_args, **_kwargs: rpc)
     monkeypatch.setattr(codex, "_LIST_DEADLINE_S", 0)
     async with asyncio.timeout(HANG_GUARD_S):
-        rows = await CodexConversations(rig.data).listing(rig.state.store.codex_sessions(scope, 1))
+        rows = await CodexConversations(rig.data).listing(
+            rig.state.store.provider_sessions("codex", scope, 1)
+        )
 
     assert [(row.session_id, row.title, row.provider) for row in rows] == [
         (sid, "Codex chat", "codex")
@@ -1343,8 +1355,10 @@ def test_a_foreign_scope_binding_refuses_without_falling_back_to_claude(tmp_path
     rig = Rig(tmp_path)
     sid = ident()
     store = rig.state.store
-    store.create_codex_session(sid, draft_scope(tmp_path / "another"), None, "2000-01-01")
-    store.bind_codex_thread(sid, NATIVE_ID)
+    store.create_provider_session(
+        "codex", sid, draft_scope(tmp_path / "another"), None, "2000-01-01", mode="full_access"
+    )
+    store.bind_provider_thread("codex", sid, NATIVE_ID)
     with _client(rig) as client, authed(client) as ws:
         assert _open(ws, sid)["type"] == "session.open.refused"
         assert _open(ws, sid, provider="codex")["type"] == "session.open.refused"
@@ -1354,7 +1368,9 @@ def test_a_foreign_scope_binding_refuses_without_falling_back_to_claude(tmp_path
 def test_a_bound_draft_reopens_without_a_native_thread(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     sid = ident()
-    rig.state.store.create_codex_session(sid, draft_scope(rig.vault), "gpt-example", "2000-01-01")
+    rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), "gpt-example", "2000-01-01", mode="full_access"
+    )
     # A format-52 binding created by the original release has a hard-coded "high" placeholder.
     rig.state.store.update(
         sid, lambda _row: {"mode": "default", "model": "gpt-example", "effort": "high"}

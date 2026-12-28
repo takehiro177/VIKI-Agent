@@ -307,8 +307,10 @@ def test_live_codex_inventory_and_control_routes(
     sid = ident()
     if resume:
         store = rig.state.store
-        store.create_codex_session(sid, draft_scope(rig.vault), None, "2000-01-01")
-        store.bind_codex_thread(sid, NATIVE_ID)
+        store.create_provider_session(
+            "codex", sid, draft_scope(rig.vault), None, "2000-01-01", mode="full_access"
+        )
+        store.bind_provider_thread("codex", sid, NATIVE_ID)
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     start = 5 if resume else 4
     server = {

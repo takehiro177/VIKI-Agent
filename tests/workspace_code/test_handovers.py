@@ -45,7 +45,7 @@ from viki_agent.drivers.roster import provider
 from viki_agent.messaging.bot_fence import fence_reason
 from viki_agent.session import FolderLost, WorkerLaunch
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import CodexSessionRow, SessionRootRow, SessionStore, StateError
+from viki_agent.storage import ProviderSessionRow, SessionRootRow, SessionStore, StateError
 
 HANG_GUARD_S = 30.0  # a guard on waits that end in milliseconds, not a work bound
 
@@ -58,7 +58,7 @@ class Chats(Rig):
         self.ready = True
         self.transcripts: dict[str, str] = {}
         self.asked: list[str] = []  # whose transcript was read
-        self.bindings: list[CodexSessionRow] = []
+        self.bindings: list[ProviderSessionRow] = []
         self.calls = 0
         self.asking: dict[str, AskingChat] = {}
         self.attended = True
@@ -74,7 +74,7 @@ class Chats(Rig):
         async def ready() -> bool:
             return self.ready
 
-        def attach(binding: CodexSessionRow) -> FakeSession:
+        def attach(binding: ProviderSessionRow) -> FakeSession:
             self.bindings.append(binding)
             return self.host.open(binding["session_id"], profile=False, agent_cli=False)
 
@@ -114,7 +114,7 @@ class Chats(Rig):
 
     def in_codex(self, mode: str) -> str:
         """An asking chat that runs in Codex."""
-        self.store.create_codex_session(OTHER, "scope", None, STAMP, mode=mode)
+        self.store.create_provider_session("codex", OTHER, "scope", None, STAMP, mode=mode)
         return OTHER
 
     async def ask(
@@ -217,7 +217,7 @@ async def test_a_task_starts_in_the_other_agent_and_its_last_message_comes_back(
     if chats.bindings:
         stored = chats.store.get(started.child)
         assert stored is not None and stored["mode"] == mode
-        assert chats.store.codex_preferences(started.child) == ("example-model", "high")
+        assert chats.store.provider_preferences("codex", started.child) == ("example-model", "high")
     else:
         assert chats.order == [
             (
@@ -655,7 +655,7 @@ async def test_the_plan_pause_holds_only_an_agent_whose_plan_it_measures(chats: 
     chats.plan_held = True
     assert await chats.refusal(chats.ask("claude")) == "held"
     child = (await chats.ask("codex")).child
-    chats.store.bind_codex_thread(child, "018d1234-7777-7999-8aaa-123456789012")
+    chats.store.bind_provider_thread("codex", child, "018d1234-7777-7999-8aaa-123456789012")
     chats.turn(child, "Done.")
     await chats.settle()
     assert (await chats.follow_up()).state == "working"
@@ -833,9 +833,9 @@ async def test_a_follow_up_is_held_to_a_codex_chats_mode_of_now(chats: Chats) ->
     child = (await chats.ask(caller=caller)).child
     chats.turn(child, "First.")
     await chats.settle()
-    chats.store.save_codex_mode(caller, "ask")
+    chats.store.save_provider_mode("codex", caller, "ask")
     assert await chats.refusal(chats.follow_up(caller=caller)) == "mode_changed"
-    chats.store.save_codex_mode(caller, "auto_review")
+    chats.store.save_provider_mode("codex", caller, "auto_review")
     assert (await chats.follow_up(caller=caller)).state == "working"
 
 
@@ -864,7 +864,7 @@ async def test_a_later_start_works_without_questions_only_while_the_asking_chat_
     if caller == CALLER:
         chats.mode(mode)
     else:
-        chats.store.save_codex_mode(caller, mode)
+        chats.store.save_provider_mode("codex", caller, mode)
     chats.settings.worker_mode, chats.settings.default_mode = setting, "auto"
     launch = chats.service.spawn_guard(claude.child)
     assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
@@ -1083,7 +1083,7 @@ async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked
     chats.roots.folders = {path: tree}
     child = (await chats.ask(agent, folder=path)).child
     if agent == "codex":
-        chats.store.bind_codex_thread(child, "thread")
+        chats.store.bind_provider_thread("codex", child, "thread")
     _runs_in(chats, child, tree_id(1))
     [worker] = rows(chats.store)
     checks = [

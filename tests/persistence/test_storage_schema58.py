@@ -53,8 +53,8 @@ def _insert(connection: sqlite3.Connection, *parts: dict[str, Any]) -> None:
 def _v57_store(tmp_path: Path) -> Path:
     """A v57 store as that build left it: a Codex chat whose thread runs, and work it handed on."""
     state = AppState(tmp_path / "state.json", Prefs())
-    state.store.create_codex_session(OTHER, "a" * 64, None, _STAMP)
-    state.store.bind_codex_thread(OTHER, "thread-1", app_tools=True)
+    state.store.create_provider_session("codex", OTHER, "a" * 64, None, _STAMP, mode="full_access")
+    state.store.bind_provider_thread("codex", OTHER, "thread-1", app_tools=True)
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
         _downgrade_chat_parts(connection)
         connection.execute("PRAGMA user_version=57")

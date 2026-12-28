@@ -49,9 +49,9 @@ from viki_agent.protection import ProtectionError
 from viki_agent.session import FolderResolver, RootResolver, SessionActor, SessionManager, now_iso
 from viki_agent.state import Prefs
 from viki_agent.storage import (
-    CodexSessionRow,
+    ProviderSessionRow,
     StateError,
-    decode_codex_effort,
+    decode_effort,
     patiently,
     patiently_on_loop,
 )
@@ -102,7 +102,7 @@ class CodexChats:
     async def rows(self) -> SessionsResult:
         try:
             bindings = await run_sync(
-                self._store.codex_sessions, self._scope, MAX_CODEX_BINDINGS + 1
+                self._store.provider_sessions, "codex", self._scope, MAX_CODEX_BINDINGS + 1
             )
         except StateError:
             return SessionsResult(sessions=[], state="error", reason="read_failed")
@@ -120,7 +120,7 @@ class CodexChats:
         )
 
     async def last_page(self, session_id: str) -> HistoryPage:
-        binding = await run_sync(self._store.codex_session, session_id)
+        binding = await run_sync(self._store.provider_session, session_id, "codex")
         if binding is None or binding["scope"] != self._scope:
             return HistoryPage([], None, "unreadable")
         return await self._history.page(
@@ -146,7 +146,7 @@ class CodexChats:
         if kind == "mode":
 
             async def save_mode(mode: str) -> None:
-                await patiently(self._store.save_codex_mode, chat.session_id, mode)
+                await patiently(self._store.save_provider_mode, "codex", chat.session_id, mode)
 
             reason = await chat.restart_in_mode(
                 value,
@@ -164,7 +164,9 @@ class CodexChats:
                 return status.models if status.state == "ready" else []
 
             async def save(models: list[ModelOption], live_model: str | None) -> NextTurn | str:
-                model, effort = await patiently(self._store.codex_preferences, chat.session_id)
+                model, effort = await patiently(
+                    self._store.provider_preferences, "codex", chat.session_id
+                )
                 if kind == "model":
                     model = value
                 shown_model = model or live_model
@@ -177,7 +179,9 @@ class CodexChats:
                     return "invalid_model"
                 elif effort not in option.reasoning_efforts:
                     effort = None
-                await patiently(self._store.save_codex_preferences, chat.session_id, model, effort)
+                await patiently(
+                    self._store.save_provider_preferences, "codex", chat.session_id, model, effort
+                )
                 effective = option.effective_effort(effort) if option is not None else None
                 return NextTurn(model, effort, shown_model or "", effective or "")
 
@@ -189,7 +193,7 @@ class CodexChats:
     def attach(
         self, session_id: str, *, profile: bool | None = None, exists: bool = True
     ) -> SessionActor:
-        binding = self._store.codex_session(session_id)
+        binding = self._store.provider_session(session_id, "codex")
         if binding is None:
             raise SessionTargetUnavailable
         return self.attach_row(binding)
@@ -207,7 +211,8 @@ class CodexChats:
         store = self._store
         try:
             binding = await patiently(
-                store.create_codex_session,
+                store.create_provider_session,
+                "codex",
                 session_id,
                 self._scope,
                 model,
@@ -218,14 +223,16 @@ class CodexChats:
         except StateError as exc:
             # Another window can have made this chat while this one waited.
             binding = (
-                await run_sync(store.codex_session, session_id) if exc.code == "conflict" else None
+                await run_sync(store.provider_session, session_id, "codex")
+                if exc.code == "conflict"
+                else None
             )
             if binding is None:
                 raise
         return await patiently_on_loop(store, functools.partial(self.attach_row, binding))
 
     def sync_data(self, chat: SessionActor) -> dict[str, Any]:
-        model, effort = self._store.codex_preferences(chat.session_id)
+        model, effort = self._store.provider_preferences("codex", chat.session_id)
         data: dict[str, Any] = {"provider": "codex", "model": model}
         if chat.opened_as_worker:
             data["worker"] = True
@@ -242,12 +249,12 @@ class CodexChats:
         rooted: bool,
         chat: SessionActor | None,
     ) -> dict[str, object] | None:
-        binding = await run_sync(self._store.codex_session, session_id)
+        binding = await run_sync(self._store.provider_session, session_id, "codex")
         if binding is not None and (binding["scope"] != self._scope or binding["rooted"] != rooted):
             return None
         return await self._history.preview_skills(Path(folder.display))
 
-    def attach_row(self, binding: CodexSessionRow) -> SessionActor:
+    def attach_row(self, binding: ProviderSessionRow) -> SessionActor:
         """Hold a stored chat without starting it. Each start and turn asks again for the folders
         and the mode it is admitted with here."""
         manager, scope, settings = self._manager, self._scope, self._settings
@@ -304,7 +311,7 @@ class CodexChats:
             # Resolve registrations independently of the launch paths. A path list alone misses
             # a replaced checkout, an in-place policy change, or a changed share at the same path.
             store = manager.app_state.store
-            record = store.codex_session(session_id)
+            record = store.provider_session(session_id, "codex")
             row = store.get_session_root(session_id)
             if (
                 record is None
@@ -513,7 +520,7 @@ class CodexChats:
 
 def open_codex(
     manager: SessionManager,
-    binding: CodexSessionRow,
+    binding: ProviderSessionRow,
     *,
     root: RootResolver,
     home: Path,
@@ -544,13 +551,15 @@ def open_codex(
     pending: tuple[str | None, str | None, str | None, WriteFence | None] | None = None
 
     def read_launch() -> tuple[str | None, str | None, str | None]:
-        record = manager.app_state.store.codex_session(session_id)
+        record = manager.app_state.store.provider_session(session_id, "codex")
         if record is None:
             raise StartError("bad_request", "This Codex chat is unavailable.")
         if profile:
             # The driver must use the same snapshot that passed the profile guard.
             return record["thread_id"], None, None
-        return record["thread_id"], *manager.app_state.store.codex_preferences(session_id)
+        return record["thread_id"], *manager.app_state.store.provider_preferences(
+            "codex", session_id
+        )
 
     async def prepare_launch(target: str) -> Path | None:
         nonlocal pending
@@ -591,7 +600,7 @@ def open_codex(
                 or prefs.mode != codex_actor.kept_mode
             ):
                 raise StartError("bad_request", "This Bot's Codex settings are unavailable.")
-            model, effort = prefs.model, decode_codex_effort(prefs.effort)
+            model, effort = prefs.model, decode_effort("codex", prefs.effort)
         pinned: CodexScope | None = None
         moved = False  # the last difference was only a worktree inside a folder
 
@@ -654,8 +663,8 @@ def open_codex(
     def save_thread(thread_id: str) -> bool:
         """False when another commit holds the store: nothing is saved yet."""
         try:
-            manager.app_state.store.bind_codex_thread(
-                session_id, thread_id, app_tools=codex_actor.has_app_tools
+            manager.app_state.store.bind_provider_thread(
+                "codex", session_id, thread_id, app_tools=codex_actor.has_app_tools
             )
         except StateError as exc:
             if exc.code == "busy":

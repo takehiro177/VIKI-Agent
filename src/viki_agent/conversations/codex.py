@@ -35,7 +35,7 @@ from viki_agent.events import (
     TurnStarted,
     UserMessage,
 )
-from viki_agent.storage import CodexSessionRow
+from viki_agent.storage import ProviderSessionRow
 
 _LIST_LIMIT = 100
 _LIST_DEADLINE_S = 5.0
@@ -376,7 +376,7 @@ class CodexConversations:
         except TypeError, ValueError:
             return None
 
-    async def _titles(self, bindings: list[CodexSessionRow]) -> dict[str, SessionRow]:
+    async def _titles(self, bindings: list[ProviderSessionRow]) -> dict[str, SessionRow]:
         pending = {row["thread_id"]: row for row in bindings if row["thread_id"] is not None}
         found: dict[str, SessionRow] = {}
         params: dict[str, Any] = {
@@ -411,7 +411,7 @@ class CodexConversations:
                 await rpc.close()
         return found
 
-    def _display_row(self, row: CodexSessionRow, thread: dict[str, Any]) -> SessionRow:
+    def _display_row(self, row: ProviderSessionRow, thread: dict[str, Any]) -> SessionRow:
         preview = _preview(thread.get("preview"))
         name = _one_line(thread.get("name"))
         previous = self._listed.get(row["thread_id"] or "")
@@ -429,7 +429,7 @@ class CodexConversations:
             provider="codex",
         )
 
-    async def listing(self, bindings: list[CodexSessionRow]) -> list[SessionRow]:
+    async def listing(self, bindings: list[ProviderSessionRow]) -> list[SessionRow]:
         """The durable bindings keep chats reachable even when native metadata is unavailable."""
         if not bindings:
             return []

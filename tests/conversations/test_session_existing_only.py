@@ -258,7 +258,7 @@ def test_new_open_answers_storage_failure_without_actor(
     manager = rig.manager()
     with TestClient(rig.app(manager), base_url="http://127.0.0.1:8765") as client:
         read = Mock(side_effect=StateError("busy"))
-        monkeypatch.setattr(rig.state.store, "codex_session", read)
+        monkeypatch.setattr(rig.state.store, "provider_of", read)
         with authed_profile(client) as ws:
             request = opening(ws, provider=provider, existing_only=False)
             assert_refused(ws, NEW, request, "storage_unavailable")

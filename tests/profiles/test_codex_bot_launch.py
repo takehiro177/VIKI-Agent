@@ -73,15 +73,15 @@ def test_codex_chat_uses_full_access_and_pinned_prompt(
     assert preview["bot_memory"]["bot_id"] == selected.bot_id
     assert preview["mcp_config"] is None and service.mcp_config_path(sid) is None
     assert not service.app_server_names(sid) and service.bot_memory_settings_path(sid) is None
-    assert service.store.codex_preferences(sid) == (None, None)
+    assert service.store.provider_preferences("codex", sid) == (None, None)
     assert service.store.session_origin(sid) == "profile"
-    record = service.store.codex_session(sid)
+    record = service.store.provider_session(sid, "codex")
     assert record and record["scope"] == service.scope and not record["rooted"]
     assert record["thread_id"] is None
     service.validate_launch(sid, CODEX_BOT_PREFS)
     service.native_initialized(sid)
     assert native_started(selected.state, sid) == 0
-    service.store.bind_codex_thread(sid, ident())
+    service.store.bind_provider_thread("codex", sid, ident())
     assert native_started(selected.state, sid) == 1
     service.profiles.revise(selected.pid, ident(), 2, {**document(), "instructions": "New text"})
     prompt = service.bot_system_prompt(sid)
@@ -115,16 +115,16 @@ def test_codex_bot_keeps_its_own_model_and_effort_across_mode_changes(
         "model": "gpt-y",
         "effort": effort or "default",
     }
-    assert service.store.codex_preferences(sid) == ("gpt-y", effort)
+    assert service.store.provider_preferences("codex", sid) == ("gpt-y", effort)
     settings(selected, **{"bots.codex_models": json.dumps({ident(): models[selected.bot_id]})})
     for other in (before, selected.prepare()):
-        assert service.store.codex_preferences(other) == (None, None)
+        assert service.store.provider_preferences("codex", other) == (None, None)
         service.validate_launch(other, CODEX_BOT_PREFS)
-    service.store.save_codex_mode(sid, "ask")
+    service.store.save_provider_mode("codex", sid, "ask")
     service = restart(service, selected.vault)
     reopened = service.inspect_session(sid)
     assert reopened["launchable"] and reopened["prefs"]["mode"] == "ask"
-    assert service.store.codex_preferences(sid) == ("gpt-y", effort)
+    assert service.store.provider_preferences("codex", sid) == ("gpt-y", effort)
     service.native_initialized(sid)
     selected.sql("UPDATE sessions SET effort='high' WHERE session_id=?", sid)
     with pytest.raises(ProfileError, match="launch_changed"):
@@ -152,7 +152,7 @@ def test_switching_agent_only_affects_new_bot_chats(granted: Bot) -> None:
     settings(granted, **{"bots.codex": json.dumps([granted.bot_id])})
     codex = granted.prepare()
     assert granted.review(old)["runtime"] == "claude"
-    assert granted.service.store.codex_session(old) is None
+    assert granted.service.store.provider_session(old, "codex") is None
     settings(granted, **{"bots.codex": "[]"})
     assert granted.review(granted.prepare())["runtime"] == "claude"
     service = restart(granted.service, granted.vault)
@@ -161,7 +161,7 @@ def test_switching_agent_only_affects_new_bot_chats(granted: Bot) -> None:
     service.reopenable(codex, False)
     with pytest.raises(ProfileError, match="session_exists"):
         service.reopenable(codex, True)
-    service.store.bind_codex_thread(codex, ident())
+    service.store.bind_provider_thread("codex", codex, ident())
     service.reopenable(codex, False)
     service.validate_launch(codex, CODEX_BOT_PREFS)
     granted.sql("UPDATE provider_sessions SET thread_id=NULL WHERE session_id=?", codex)
@@ -195,7 +195,7 @@ def test_selection_does_not_change_profile_chats_routines_or_card_runs(selected:
     for sid in (routine, card):
         assert selected.review(sid)["runtime"] == "claude"
         assert selected.review(sid)["prefs"]["model"] != "gpt-x"
-        assert service.store.codex_session(sid) is None
+        assert service.store.provider_session(sid, "codex") is None
     assert selected.review(card)["prefs"]["mode"] == "auto"
     profile_with_pin = document()
     profile_with_pin["runtime"]["model"] = "unknown-model"
@@ -261,10 +261,10 @@ def test_codex_bot_permissions_follow_each_chat_across_restarts(selected: Bot) -
     sid = selected.prepare()
     service = selected.service
     thread_id = ident()
-    service.store.bind_codex_thread(sid, thread_id)
+    service.store.bind_provider_thread("codex", sid, thread_id)
     previous = CODEX_BOT_PREFS
     for mode in ("ask", "auto_review", "full_access"):
-        service.store.save_codex_mode(sid, mode)
+        service.store.save_provider_mode("codex", sid, mode)
         service = restart(service, selected.vault)
         preview = service.inspect_session(sid)
         assert preview["launchable"] and preview["prefs"]["mode"] == mode
@@ -273,7 +273,7 @@ def test_codex_bot_permissions_follow_each_chat_across_restarts(selected: Bot) -
         previous = replace(CODEX_BOT_PREFS, mode=mode)
         service.validate_launch(sid, previous)
         service.native_initialized(sid)
-        binding = service.store.codex_session(sid)
+        binding = service.store.provider_session(sid, "codex")
         assert binding and binding["thread_id"] == thread_id
         assert selected.review(selected.prepare())["prefs"]["mode"] == "full_access"
 
@@ -313,5 +313,5 @@ def test_codex_and_profile_rows_commit_atomically(selected: Bot) -> None:
     )
     with pytest.raises(StateError):
         selected.prepare(selected.chat)
-    assert selected.service.store.codex_session(selected.chat) is None
+    assert selected.service.store.provider_session(selected.chat, "codex") is None
     assert selected.service.store.session_origin(selected.chat) is None

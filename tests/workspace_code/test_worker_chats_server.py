@@ -512,7 +512,7 @@ def test_codex_worker_stays_in_its_tree_on_read_reopen_and_stop(
         worker = _start_worker(client, built, folders, mode=mode, signed_out=monkeypatch)
         sid = worker.session_id
         url = f"/api/agent/{worker.grant_id}/chats/{sid}"
-        binding = store.codex_session(sid)
+        binding = store.provider_session(sid, "codex")
         assert binding and binding["rooted"] and binding["thread_id"] == THREAD
         assert not built.spawns
         assert [p["cwd"] for m, p in calls if m == "thread/start"] == [str(worker.tree)]

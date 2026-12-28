@@ -135,7 +135,7 @@ def session_prefs_routes(
             return (
                 exists(session_id)
                 or state.store.session_origin(session_id) == "profile"
-                or state.store.codex_session(session_id) is not None
+                or state.store.provider_of(session_id) is not None
             )
 
         if await run_sync(taken):

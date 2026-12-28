@@ -1104,7 +1104,6 @@ def create_app(
     supplied_accounts = dict(provider_accounts or {})
     enabled_accounts = supplied_accounts if workspaces is not None else {}
     codex_account = enabled_accounts.get("codex")
-    codex_enabled = codex_account is not None
     codex_history = CodexConversations(config.data_dir)
     hub = _VaultHub(live=lambda: [actor.session_id for actor in manager.live()])
     background: set[asyncio.Task[None]] = set()
@@ -1306,16 +1305,20 @@ def create_app(
 
     def with_history(sessions: set[str]) -> set[str]:
         """Those a chat can go on in, asked in a worker thread: one that had a turn in this launch,
-        or whose history its agent keeps. Without Codex its chats are not listed either."""
+        or whose history its agent keeps. A disabled agent's chats are not listed either."""
         store = manager.app_state.store
         found = {sid for sid in sessions if (held := manager.get(sid)) is not None and held.turns}
         claude: list[str] = []
         with store.shared_read():
             for session_id in sessions - found:
-                binding = store.codex_session(session_id)
+                binding = store.provider_session(session_id)
                 if binding is None:
                     claude.append(session_id)
-                elif codex_enabled and binding["scope"] == scope and binding["thread_id"]:
+                elif (
+                    binding["provider"] in enabled_accounts
+                    and binding["scope"] == scope
+                    and binding["thread_id"]
+                ):
                     found.add(session_id)
         return found | {sid for sid, path in catalog.paths_for(claude).items() if path.is_file()}
 
@@ -2527,9 +2530,9 @@ def create_app(
             require_private_store(manager.app_state.store)
             manager.app_state.store.get_settings()  # prove the admitted store still answers
             if workspaces is not None:
-                row = manager.app_state.store.codex_session(session_id)
+                row = manager.app_state.store.provider_session(session_id)
                 if row is not None:
-                    if row["scope"] != scope:
+                    if row["provider"] not in enabled_accounts or row["scope"] != scope:
                         raise SessionTargetUnavailable
                     return
             existing_session_source(manager.app_state.store, catalog, profile_launch, session_id)
@@ -4054,7 +4057,7 @@ def create_app(
             manager.app_state.store,
             workspaces,
             exists=lambda sid: (
-                catalog.exists(sid) or manager.app_state.store.codex_session(sid) is not None
+                catalog.exists(sid) or manager.app_state.store.provider_of(sid) is not None
             ),
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,

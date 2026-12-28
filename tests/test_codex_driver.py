@@ -2311,8 +2311,8 @@ async def test_codex_worker_stopped_during_folder_check_reports_unsent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: bool, invalidated: bool
 ) -> None:
     manager, _ = setup(tmp_path, [])
-    binding = manager._state.store.create_codex_session(
-        SID, draft_scope(tmp_path), None, "2000-01-01", mode="ask"
+    binding = manager._state.store.create_provider_session(
+        "codex", SID, draft_scope(tmp_path), None, "2000-01-01", mode="ask"
     )
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(

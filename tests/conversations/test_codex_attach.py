@@ -135,7 +135,7 @@ def _worker(
     rig: Rig, sid: str, mode: str = "ask", *, role: str = "work", tree: str | None = None
 ) -> str:
     store = rig.state.store
-    store.create_codex_session(sid, draft_scope(rig.vault), None, STAMP, mode=mode)
+    store.create_provider_session("codex", sid, draft_scope(rig.vault), None, STAMP, mode=mode)
     parent = ident()
     with store._connection(write=True) as connection:
         if tree is not None:
@@ -255,7 +255,9 @@ def test_saved_mode(tmp_path: Path, launched: list[CodexDriver], mode: str, work
     if worker:
         _worker(rig, sid, mode)
     else:
-        rig.state.store.create_codex_session(sid, draft_scope(rig.vault), None, STAMP, mode=mode)
+        rig.state.store.create_provider_session(
+            "codex", sid, draft_scope(rig.vault), None, STAMP, mode=mode
+        )
     with _client(rig) as client, authed(client) as ws:
         frame = _open(ws, sid, existing_only=True)
         if worker and mode not in ("ask", "auto_review"):
@@ -446,13 +448,13 @@ def test_thread_save_reports_only_a_busy_store_as_retryable(
             raise StateError("busy")
 
         with monkeypatch.context() as patch:
-            patch.setattr(store, "bind_codex_thread", busy)
+            patch.setattr(store, "bind_provider_thread", busy)
             assert ws.portal.call(driver._save_thread, thread) is False
-        row = store.codex_session(sid)
+        row = store.provider_session(sid, "codex")
         assert row is not None and row["thread_id"] is None
         assert ws.portal.call(driver._save_thread, thread) is True
         with pytest.raises(StateError) as error:
             ws.portal.call(driver._save_thread, ident())
         assert error.value.code == "conflict"
-        row = store.codex_session(sid)
+        row = store.provider_session(sid, "codex")
         assert row is not None and row["thread_id"] == thread

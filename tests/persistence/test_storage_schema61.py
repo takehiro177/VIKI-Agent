@@ -29,9 +29,11 @@ _V60_BUILD = tuple(range(1, 61))
 def _v60_store(tmp_path: Path) -> Path:
     state = AppState(tmp_path / "state.json", Prefs())
     store = state.store
-    store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high", mode="ask")
-    store.bind_codex_thread(SID, "thread-1", app_tools=True)
-    store.create_codex_session(OTHER, _OTHER_SCOPE, None, _STAMP)
+    store.create_provider_session(
+        "codex", SID, _SCOPE, "gpt-example", _STAMP, effort="high", mode="ask"
+    )
+    store.bind_provider_thread("codex", SID, "thread-1", app_tools=True)
+    store.create_provider_session("codex", OTHER, _OTHER_SCOPE, None, _STAMP, mode="full_access")
     with contextlib.closing(sqlite3.connect(state.database_path)) as old:
         _downgrade_provider_sessions(old)
         old.execute(
@@ -132,13 +134,13 @@ def test_the_table_refuses_a_bad_row(tmp_path: Path) -> None:
             "UPDATE provider_sessions SET provider='other',thread_id='thread-1' WHERE session_id=?",
             (OTHER,),
         )
-    assert store.codex_session(OTHER) is None
+    assert store.provider_session(OTHER, "codex") is None
     assert store.reserved_session(OTHER)
 
 
 def test_a_chat_of_an_agent_this_app_does_not_have_is_refused(tmp_path: Path) -> None:
     store = AppState(tmp_path / "state.json", Prefs()).store
-    store.create_codex_session(SID, _SCOPE, None, _STAMP)
+    store.create_provider_session("codex", SID, _SCOPE, None, _STAMP, mode="full_access")
     with store._connection(write=True) as db:
         db.execute("UPDATE provider_sessions SET provider='unknown'")
     with pytest.raises(storage.StateError) as failure:

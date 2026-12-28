@@ -104,8 +104,10 @@ def _row(**changes: Any) -> tuple[Any, ...]:
 def _v54_store(tmp_path: Path) -> Path:
     """A populated v54 store with an action's item row and no later tables."""
     state = AppState(tmp_path / "state.json", Prefs())
-    state.store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high")
-    state.store.bind_codex_thread(SID, OTHER)
+    state.store.create_provider_session(
+        "codex", SID, _SCOPE, "gpt-example", _STAMP, effort="high", mode="full_access"
+    )
+    state.store.bind_provider_thread("codex", SID, OTHER)
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
         _downgrade_handovers(connection)
         connection.execute("DROP TABLE card_approvals")

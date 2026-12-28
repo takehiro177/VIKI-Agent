@@ -110,7 +110,7 @@ class Host(FakeHost):
 
     def _made(self, session_id: str) -> FakeSession:
         service = self.reviews.service
-        reads = self.reviews.store.codex_session(session_id) is not None
+        reads = self.reviews.store.provider_session(session_id, "codex") is not None
         actor = Reviewer(session_id, service.reading if reads else service.launch)
         self.actors[session_id] = actor
         return actor
@@ -152,7 +152,7 @@ class Reviews(Chats):
         """A review that has given its first result."""
         child = (await self.ask(agent, role="review")).child
         if agent == "codex":  # Codex names its thread with the first message
-            self.store.bind_codex_thread(child, "thread")
+            self.store.bind_provider_thread("codex", child, "thread")
         self.turn(child, "One fault.")
         await self.settle()
         return child
@@ -239,7 +239,7 @@ async def test_a_review_of_a_named_folder_copies_that_one_each_time(
 
     child = (await reviews.ask(agent, role="review", folder=str(path))).child
     if agent == "codex":
-        reviews.store.bind_codex_thread(child, "thread")
+        reviews.store.bind_provider_thread("codex", child, "thread")
     reviews.turn(child, "One fault.")
     await reviews.settle()
     await reviews.follow_up()

@@ -487,13 +487,13 @@ def test_work_starts_while_the_app_saves(
 
     with auto_stage.launch("auto") as app:
         busy_at_first(app.state, "remember")
-        busy_at_first(app.state.store, "create_codex_session")
+        busy_at_first(app.state.store, "create_provider_session")
         busy_at_first(app.state.store, "session_origin")
         app.ask([*BEGIN, *hand_over(agent=agent, task="Look around"), *read_result(), END])
         [entry] = json.loads(app.tool_answer(2))["handovers"]
         assert entry["state"] == "finished"
         assert met >= (
-            {"remember"} if agent == "claude" else {"create_codex_session", "session_origin"}
+            {"remember"} if agent == "claude" else {"create_provider_session", "session_origin"}
         )
 
 

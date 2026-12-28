@@ -464,8 +464,8 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     sid = insert(rig.store, 1) if reopen else ""
     if reopen:
-        rig.store.create_codex_session(sid, "scope", None, STAMP, mode="auto_review")
-        rig.store.bind_codex_thread(sid, uid(800))
+        rig.store.create_provider_session("codex", sid, "scope", None, STAMP, mode="auto_review")
+        rig.store.bind_provider_thread("codex", sid, uid(800))
 
     async def full(_but: str = "") -> bool:
         # The last capacity check runs under the lock, after the account and admission checks.
@@ -552,7 +552,7 @@ def _profile(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _codex_caller(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    rig.store.create_codex_session(CALLER, "scope", None, STAMP, mode="ask")
+    rig.store.create_provider_session("codex", CALLER, "scope", None, STAMP, mode="ask")
 
 
 def _worker_caller(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

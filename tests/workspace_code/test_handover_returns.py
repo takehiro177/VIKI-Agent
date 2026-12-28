@@ -189,7 +189,9 @@ async def test_a_result_the_agent_does_not_read_starts_no_second_turn(chat: Aske
 async def test_what_was_read_stopped_or_followed_up_does_not_come_back(chat: Asker) -> None:
     for _ in range(3):
         await chat.ask("codex")
-    chat.store.bind_codex_thread(chat.view(3).child, "018d1234-7777-7999-8aaa-123456789012")
+    chat.store.bind_provider_thread(
+        "codex", chat.view(3).child, "018d1234-7777-7999-8aaa-123456789012"
+    )
     await chat.finish(1)
     await chat.wait(1)
     await chat.handovers.stop(CALLER, 2)

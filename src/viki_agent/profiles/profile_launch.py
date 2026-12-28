@@ -71,8 +71,8 @@ from viki_agent.state import CODEX_BOT_PREFS, Prefs
 from viki_agent.storage import (
     MAX_SESSION_METADATA,
     StateError,
-    decode_codex_effort,
-    encode_codex_effort,
+    decode_effort,
+    encode_effort,
 )
 from viki_agent.turn_input import TurnInput
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
@@ -136,7 +136,7 @@ def _codex_prefs(settings: EffectiveSettings, bot_id: str) -> Prefs | None:
     return replace(
         CODEX_BOT_PREFS,
         model=pick["model"],
-        effort=encode_codex_effort(pick["effort"]) or CODEX_BOT_PREFS.effort,
+        effort=encode_effort("codex", pick["effort"]) or CODEX_BOT_PREFS.effort,
     )
 
 
@@ -1029,7 +1029,7 @@ class ProfileLaunchService:
         identity = document["identity"]
         if codex:
             prefs = replace(
-                prefs, effort=decode_codex_effort(prefs.effort) or CODEX_BOT_PREFS.effort
+                prefs, effort=decode_effort("codex", prefs.effort) or CODEX_BOT_PREFS.effort
             )
         return {
             **evaluation,
@@ -1600,7 +1600,7 @@ class ProfileLaunchService:
         """
         binding, document, prefs = self._binding(session_id)
         if binding["runtime"] == "codex":
-            # Codex persists the native thread only on first send. bind_codex_thread
+            # Codex persists the native thread only on first send. bind_provider_thread
             # records native_started in that same transaction.
             self.validate_launch(session_id, prefs)
             return

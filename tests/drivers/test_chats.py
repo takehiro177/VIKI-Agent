@@ -17,7 +17,7 @@ from viki_agent.drivers.codex import chats as codex
 from viki_agent.events import SessionRow, SessionsResult, UserMessage
 from viki_agent.server import _joined
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 
 SCOPE = "a" * 64
 SINCE = "2026-01-01T00:00:00Z"
@@ -55,6 +55,30 @@ def CodexChats(store: SessionStore, history: CodexConversations, scope: str) -> 
 @pytest.fixture
 def store(tmp_path: Path) -> SessionStore:
     return AppState(tmp_path / "state.json", Prefs()).store
+
+
+def test_a_chat_is_found_only_for_its_own_agent(store: SessionStore) -> None:
+    binding = store.create_provider_session(
+        "codex", "stored", SCOPE, "example", SINCE, mode="ask", effort="high"
+    )
+    assert binding["provider"] == "codex"
+    assert store.provider_session("stored") == store.provider_session("stored", "codex") == binding
+    assert store.provider_session("stored", "claude") is None
+    for operation in (
+        lambda: store.provider_preferences("claude", "stored"),
+        lambda: store.save_provider_preferences("claude", "stored", "other", "low"),
+        lambda: store.save_provider_mode("claude", "stored", "plan"),
+        lambda: store.bind_provider_thread("claude", "stored", "wrong"),
+    ):
+        with pytest.raises(StateError) as failure:
+            operation()
+        assert failure.value.code == "conflict"
+    assert store.get("stored") == {"mode": "ask", "model": "example", "effort": "codex:high"}
+    assert store.provider_preferences("codex", "stored") == ("example", "high")
+    assert store.provider_session("stored") == binding
+    store.bind_provider_thread("codex", "stored", "thread")
+    assert store.provider_sessions("claude", SCOPE, 1) == []
+    assert store.provider_sessions("codex", SCOPE, 1) == [{**binding, "thread_id": "thread"}]
 
 
 async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore) -> None:
@@ -99,8 +123,8 @@ def test_joined_replaces_a_shared_id_and_keeps_the_first_failure() -> None:
 
 
 async def test_worker_last_page_refuses_another_scope(store: SessionStore) -> None:
-    store.create_codex_session("worker", SCOPE, None, SINCE)
-    store.bind_codex_thread("worker", "thread")
+    store.create_provider_session("codex", "worker", SCOPE, None, SINCE, mode="full_access")
+    store.bind_provider_thread("codex", "worker", "thread")
     history = Mock(spec=CodexConversations)
     assert store.provider_of("worker") == "codex"
     assert store.provider_of("unknown") is None
@@ -146,7 +170,9 @@ async def test_whole_without_a_thread_never_asks_codex(store: SessionStore) -> N
 
 async def test_stored_codex_preview_requires_matching_rooted(store: SessionStore) -> None:
     history = Mock(spec=CodexConversations)
-    binding = store.create_codex_session("stored", SCOPE, None, SINCE)
+    binding = store.create_provider_session(
+        "codex", "stored", SCOPE, None, SINCE, mode="full_access"
+    )
     assert not binding["rooted"]
     chats = CodexChats(store, history, SCOPE)
     query = SkillQuery("codex", None, None)

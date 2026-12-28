@@ -129,8 +129,8 @@ async def test_close_after_a_failed_codex_stop_still_reports_session_closed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hang: bool
 ) -> None:
     manager, _ = setup(tmp_path, [])
-    binding = manager._state.store.create_codex_session(
-        SID, draft_scope(tmp_path), None, "2000-01-01", mode="full_access"
+    binding = manager._state.store.create_provider_session(
+        "codex", SID, draft_scope(tmp_path), None, "2000-01-01", mode="full_access"
     )
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     script = [
