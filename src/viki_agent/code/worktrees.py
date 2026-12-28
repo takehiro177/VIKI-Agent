@@ -727,6 +727,22 @@ def _points_back(code_root: Path, tree: Path) -> bool:
         return False
 
 
+def _started_at(code_root: Path, tree: Path) -> str | None:
+    """The commit `tree` was at when Git made it: the first entry of its own HEAD reflog, which
+    Git deletes with the tree, so one restored from an archive starts at the archived commit. None
+    when that cannot be read. No Git runs."""
+    try:
+        admin = _admin_back(code_root, tree)
+        if admin is None:
+            return None
+        with (admin / "logs" / "HEAD").open(encoding="ascii", errors="replace") as log:
+            old, new = log.readline().split(" ", 2)[:2]
+    except OSError, ValueError, CodeError:  # no reflog, unreadable, or not one
+        return None
+    first = old if old.strip("0") else new  # made from nothing: the commit it went to
+    return first if _OID.fullmatch(first) else None
+
+
 def _git_would_refuse(code_root: Path, tree: Path, staged: str) -> bool:
     """Whether Git's own `worktree remove`, run from `code_root`, would refuse `tree` in place,
     by the checks it skips for a tree renamed aside, or refuses it before it renames anything
@@ -3098,7 +3114,7 @@ class WorktreeService:
         if not prove:
             pass
         elif facts is None:
-            if tell or decision.reason == "recent":
+            if tell:
                 head = await self._branch_head(row, folder, run)
         elif facts.branch == row["branch"]:
             head, unpushed = facts.head, facts.unpushed
@@ -3107,7 +3123,7 @@ class WorktreeService:
         made_at = row["base_oid"]
         if head == made_at and not needed:
             return replace(decision, merged=False), facts, None
-        wanted = decision.reason == "recent" and (facts is None or facts.changes == 0)
+        wanted = decision.reason == "recent" and facts is not None and facts.changes == 0
         if not (needed or wanted or tell):
             return decision, facts, None
         proof = await self._proof(row, folder, head, unpushed, run, made_at=made_at)
@@ -3184,9 +3200,9 @@ class WorktreeService:
         made_at: str | None,
     ) -> Proof | None:
         """Whether the row's `head` is proven merged (`merge_proof.prove`, against `_known`) and
-        its own work (`merge_proof.own_work`), asked at the code folder, outside any lease.
-        `unpushed` None is read there. None when the folder's Git settings changed (the row is
-        kept `unknown`)."""
+        its own work (`merge_proof.own_work`, and `since_made` from `_started_at`), asked at the
+        code folder, outside any lease. `unpushed` None is read there. None when the folder's Git
+        settings changed (the row is kept `unknown`)."""
         root = folder.root
         if root is None or not folder.listing:
             return NOT_PROVEN
@@ -3204,10 +3220,10 @@ class WorktreeService:
             if proof.kind is None:
                 return proof
             own = own_work(
-                self._git, code_root, branch=branch, head=head, made_at=made_at, bases=bases,
-                proof=proof,
-            )  # fmt: skip
-            return replace(proof, own_work=own)
+                self._git, code_root, branch=branch, head=head, made_at=made_at, proof=proof
+            )
+            started = _started_at(code_root, Path(row["path"]))
+            return replace(proof, own_work=own, since_made=started not in (None, head))
 
         try:
             return await asyncio.to_thread(ask, await self._known(row, folder, run))
@@ -3222,10 +3238,11 @@ class WorktreeService:
         copy: Literal["bound", "released"] | None,
         run: _ProofRun,
     ) -> bool:
-        """Whether a round between two full ones looks at the row: its branch has its own, merged
-        work. Asked at the code folder alone, so a tree is walked only when it may go now. What a
-        branch was found unmerged against is remembered, and it is asked again only once its
-        commit, a base or the pull requests changed; a full round asks whatever is remembered."""
+        """Whether a round between two full ones looks at the row: its folder is there and its
+        branch has its own, merged work. Asked at the code folder alone, so a tree is walked only
+        when it may go now. What a branch was found unmerged against is remembered, and it is
+        asked again only once its commit, a base or the pull requests changed; a full round asks
+        whatever is remembered."""
         if copy == "bound" or folder.root is None:
             return False
         managed, pinned = await asyncio.to_thread(self._standing, row)
@@ -3235,7 +3252,7 @@ class WorktreeService:
         if await self._roots.live_in(worktree_id) or self._in_use(worktree_id):
             return False
         head = await self._branch_head(row, folder, run)
-        if head is None or head == row["base_oid"]:
+        if head is None or head == row["base_oid"] or not os.path.lexists(row["path"]):
             return False
         try:
             bases = await self._known(row, folder, run)

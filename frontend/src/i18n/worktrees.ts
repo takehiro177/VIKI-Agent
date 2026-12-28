@@ -8,7 +8,7 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "worktrees.cleanup.on":
-      "Idle worktrees are archived and removed: 24 hours after the last change for auto-named ones, 72 hours for ones you named. A merged, clean one that no chat, check, preview or terminal is using doesn't wait: it is removed within about 10 minutes, with its ignored files and scratch folder. Restore an archive here for 30 days.",
+      "Idle worktrees are archived and removed: 24 hours after the last change for auto-named ones, 72 hours for ones you named. A merged, clean one that no chat, check, preview or terminal is using is usually removed within about 10 minutes, with its ignored files and scratch folder. Restore an archive here for 30 days.",
     "worktrees.cleanup.off":
       "Automatic cleanup of idle worktrees is off; turn it on in Settings › General. Copies in use by a Bot chat are kept, and copies of deleted chats are still removed, or archived when they hold changes. A copy VIKI Agent can't safely clean up stays here, marked Released.",
     "worktrees.archived_chip": "Archived {date}",

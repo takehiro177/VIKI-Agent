@@ -200,7 +200,7 @@ export const catalog = defineCatalog({
     "projects.cleanup.branch.merged":
       "With no uncommitted changes, VIKI Agent tries to delete the local branch {branch}. Otherwise it archives the work and keeps the branch.",
     "projects.cleanup.branch.not_merged":
-      "VIKI Agent archives the work for 30 days and keeps the branch {branch}. A branch with no commits of its own may be deleted.",
+      "VIKI Agent archives the work for 30 days and keeps the branch {branch}. If all its commits are already in the main branch, it removes the worktree and may delete the branch instead.",
     "projects.cleanup.branch.unchecked":
       "If it proves merged and has no uncommitted changes, VIKI Agent tries to delete the local branch {branch}. Otherwise it archives the work and keeps the branch.",
     "projects.cleanup.confirm": "Clean up",
@@ -278,7 +278,7 @@ export const catalog = defineCatalog({
     "projects.storage.col.cleanup": "What cleanup does",
     "projects.storage.rules": "Rules",
     "projects.storage.rule.removed":
-      "Removed within about 10 minutes, with ignored files and scratch: clean, proven merged, nothing using it",
+      "Removed, usually within about 10 minutes, with ignored files and scratch: clean, proven merged, nothing using it",
     "projects.storage.rule.archived":
       "Archived for 30 days: idle 24 h (72 h for a branch you named), with changes or unproven commits",
     "projects.storage.rule.kept":

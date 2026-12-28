@@ -1024,12 +1024,13 @@ them, and Claude Code gets only that worktree. Claude Code's permissions decide 
 - **Resetting Send history:** in **Data**, this releases the Bot worktree of each chat whose send history
   it deleted, and a Bot thread's Bot worktree once none of its chats keeps any. This holds with cleanup
   off, and when a later category of the same reset fails after some send history was deleted.
-- **Unregistering a project's folder:** releases its Bot worktrees at the next release pass, at app start or at the
-  start of each cleanup sweep, every 10 minutes.
+- **Unregistering a project's folder:** releases its Bot worktrees at the next full release pass, at app
+  start or every 6 hours.
 - **What a release does:** a Bot worktree whose work is already merged is removed. Any other one is
   archived and its branch stays; restore it from **Archived worktrees** in the project's
-  **Worktrees** tab with **Restore**. A Bot worktree a chat is still using stays until that chat ends, and
-  VIKI Agent retries one it could not settle at its next cleanup pass or deletion.
+  **Worktrees** tab with **Restore**. A Bot worktree a chat is still using stays until that chat ends.
+  VIKI Agent retries one it could not settle at the next deletion, at app start and every 6 hours, and
+  within about 10 minutes once its own work is merged.
 - **A Bot worktree that stays:** cleanup leaves a released one in place, marked **Released**, when it
   cannot handle it safely, for example with a submodule, a switched branch, a merge in
   progress or a changed file under a Git filter other than Git LFS. It counts toward the 32 worktrees until you remove it. See

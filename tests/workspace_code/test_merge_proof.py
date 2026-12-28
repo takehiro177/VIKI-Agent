@@ -220,9 +220,9 @@ def test_an_unpushed_squash_merged_branch_is_not_proven_by_tree(tmp_path: Path) 
 
 
 @needs_git
-def test_a_reverted_experiment_on_no_other_ref_is_not_proven_by_tree(tmp_path: Path) -> None:
-    """Its net diff is empty, so merge-tree gives main's tree, but its two commits live only
-    on the branch."""
+def test_a_reverted_experiment_is_not_proven_by_tree(tmp_path: Path) -> None:
+    """Its net diff is empty, so merge-tree gives any base's tree: that says nothing about its two
+    commits, whether they live only on the branch or another ref holds them too."""
     root = _repo(tmp_path / "repo")
     _write(root, "a.txt", "base\n")
     _commit(root, "base")
@@ -240,15 +240,13 @@ def test_a_reverted_experiment_on_no_other_ref_is_not_proven_by_tree(tmp_path: P
 
     assert _unique(root, BRANCH) == 2
     assert _proof(git, root) == NOT_PROVEN
-    for unpushed in (None, 1):
+    for unpushed in (None, 1, 0):
         assert (
             prove(
                 git, root, branch=BRANCH, head=head, bases=bases, pr=NoPrIndex(), unpushed=unpushed
             )
             == NOT_PROVEN
         )
-    tree = prove(git, root, branch=BRANCH, head=head, bases=bases, pr=NoPrIndex(), unpushed=0)
-    assert tree.kind == "tree"  # the same commits, held by another ref, would prove
 
 
 @needs_git
@@ -614,10 +612,11 @@ NO_DRIVERS = "viki.asked\n1\0"
 
 
 def _script(monkeypatch: pytest.MonkeyPatch, **answers: Answer) -> list[tuple[str, ...]]:
-    """`config` (the merge-driver question) answers no driver, and `diff-tree` (the paths the
-    branch changed) none, unless given."""
+    """`config` (the merge-driver question) answers no driver, `diff-tree` (the paths a side
+    changed) one path, and `check-attr` no `merge` attribute, unless given."""
     answers.setdefault("config", NO_DRIVERS)
-    answers.setdefault("diff_tree", "")
+    answers.setdefault("diff_tree", "x\0")
+    answers.setdefault("check_attr", _check_attr("unspecified", "unspecified"))
     calls: list[tuple[str, ...]] = []
 
     def fake(
@@ -661,7 +660,7 @@ def test_the_scripted_tree_proof_holds_with_well_formed_answers(
     changed = ("diff-tree", "-r", "-z", "--name-only", "--no-renames", "--merge-base")
     assert calls[4] == (*changed, A, C, f"timeout={GIT_TIMEOUT_S}")  # the branch's side
     assert calls[5] == (*changed, C, A, f"timeout={GIT_TIMEOUT_S}")  # the base's side
-    assert len(calls) == 6  # no changed path: no attribute to ask
+    assert [call[0] for call in calls[6:]] == ["check-attr"] * 3
 
 
 @pytest.mark.parametrize(("count", "kind"), [(3, "tree"), (4, None)], ids=["at", "over"])

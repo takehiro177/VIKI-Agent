@@ -124,12 +124,15 @@ class Decision:
 def merged_now(proof: Proof | None) -> bool:
     """Whether the work is proven merged and the worktree's own, with no pull request open: only
     then does a tree skip its idle window. One that never made a commit is always "merged" to Git,
-    so it waits."""
+    so it waits, and so does one restored from an archive that has no commit since, or one whose
+    open pull requests are not all known."""
     return (
         proof is not None
         and proof.kind is not None
         and proof.own_work is True
+        and proof.since_made
         and not proof.pr_open
+        and not proof.pr_partial
     )
 
 
@@ -159,7 +162,8 @@ def decide(
 
     A row whose folder is gone (`not present`) is idle since `changed`, its row's last change
     (None keeps it `unknown`): kept `recent` within its tier, as a present tree, and removed as
-    `missing` after it, or at once when its branch's own work is merged, its branch kept.
+    `missing` after it, its branch kept. A merged branch does not shorten that: a folder moved by
+    hand needs Git's record of it to be reconnected.
 
     Past every keep check, `proof` (None reads as not proven) decides: a tree with no changes
     whose work is proven merged is removed (`merged`), else one whose pull request is open is
@@ -182,7 +186,7 @@ def decide(
         if changed is None:
             return _keep(worktree_id, "unknown")
         idle_since, eligible_at = _stamp(changed), _stamp(changed + tier(row_branch))
-        if changed + tier(row_branch) > now and waits and not merged_now(proof):
+        if changed + tier(row_branch) > now and waits:
             return _keep(worktree_id, "recent", idle_since, eligible_at)
         return Decision(worktree_id, "remove", "missing", idle_since, eligible_at, None)
     if facts is None or not facts.readable or facts.activity is None or facts.bytes is None:

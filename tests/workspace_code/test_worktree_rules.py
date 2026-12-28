@@ -646,7 +646,7 @@ def test_a_released_copy_whose_folder_is_gone_removes_missing() -> None:
     assert (d.action, d.reason) == ("remove", "missing")
 
 
-OWN = replace(PROVEN, own_work=True)
+OWN = replace(PROVEN, own_work=True, since_made=True)
 
 
 def test_own_merged_work_skips_the_idle_window_and_nothing_else_does() -> None:
@@ -655,8 +655,10 @@ def test_own_merged_work_skips_the_idle_window_and_nothing_else_does() -> None:
     for proof in (
         PROVEN,  # whether it made commits is not known
         replace(PROVEN, own_work=False),
+        replace(OWN, since_made=False),  # restored from an archive
         replace(OWN, pr_open=True),
-        replace(NOT_PROVEN, own_work=True),
+        replace(OWN, pr_partial=True),  # an open one may be missing
+        replace(OWN, kind=None),
         None,
     ):
         assert _decide(facts=fresh, proof=proof).reason == "recent"
@@ -684,10 +686,6 @@ def test_own_merged_work_inside_the_window_keeps_every_other_guard(
     assert (d.action, d.reason) == ("keep", reason)
 
 
-def test_a_gone_folder_settles_at_once_only_for_own_merged_work() -> None:
-    just_now = NOW - timedelta(minutes=1)
-    gone: dict[str, Any] = {"present": False, "facts": None, "changed": just_now}
-    d = _decide(**gone, proof=OWN)
-    assert (d.action, d.reason) == ("remove", "missing")
-    for proof in (None, PROVEN, replace(OWN, pr_open=True)):
-        assert _decide(**gone, proof=proof).reason == "recent"
+def test_a_gone_folder_waits_even_when_its_own_work_is_merged() -> None:
+    d = _decide(present=False, facts=None, changed=NOW - timedelta(minutes=1), proof=OWN)
+    assert (d.action, d.reason) == ("keep", "recent")

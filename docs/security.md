@@ -259,8 +259,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     you when a worktree holds them. **Clean up** warns that ignored files go with the worktree.
   - A worktree VIKI Agent made whose folder is gone is unregistered by the sweep only after its
     idle window, counted from the last change of its record: 24 hours, or 72 for a branch you named
-    (`tier`). A folder that is gone with its branch proven merged does not wait, and neither does
-    a Bot's copy whose chat, thread or Bot was deleted. The sweep keeps
+    (`tier`), its branch merged or not. A Bot's copy whose chat, thread or Bot was deleted does
+    not wait. The sweep keeps
     the branch and, for a worktree a chat made in the work home, its scratch folder. **Remove
     from list** does not wait either, and deletes that scratch folder.
 - **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its

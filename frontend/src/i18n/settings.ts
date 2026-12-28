@@ -140,7 +140,7 @@ export const catalog = defineCatalog({
     "settings.key.workbench_line_wrap.label": "Wrap long lines in code files",
     "settings.key.workbench_worktree_cleanup.label": "Clean up idle worktrees",
     "settings.key.workbench_worktree_cleanup.desc":
-      "A merged, clean worktree that nothing is using is removed within about 10 minutes, with its ignored files and scratch folder. Other worktrees VIKI made are archived and removed once they sit idle: 24 hours for auto-named ones, 72 hours for ones you named. Restore archives from the Worktrees tab for 30 days. Copies in use by a Bot chat are kept, and copies of deleted chats are removed, or archived when they hold changes, even with this off. A copy VIKI Agent can't safely clean up stays in the Worktrees tab, marked Released.",
+      "A merged, clean worktree that nothing is using is usually removed within about 10 minutes, with its ignored files and scratch folder. Other worktrees VIKI made are archived and removed once they sit idle: 24 hours for auto-named ones, 72 hours for ones you named. Restore archives from the Worktrees tab for 30 days. Copies in use by a Bot chat are kept, and copies of deleted chats are removed, or archived when they hold changes, even with this off. A copy VIKI Agent can't safely clean up stays in the Worktrees tab, marked Released.",
     "settings.key.code_work_home.label": "Work home",
     "settings.key.code_work_home.desc":
       "The folder that holds the worktrees chats make, one folder per project. Leave it empty to use viki-work in your home folder.",
