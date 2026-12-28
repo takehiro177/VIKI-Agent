@@ -167,6 +167,16 @@ def _acknowledged(value: object) -> list[str]:
     return cast(list[str], value)
 
 
+def _starter_base(request: Request) -> int | None:
+    """The version a vault without a starter record is compared from, when the query names one."""
+    values = request.query_params.getlist("base")
+    if not values:
+        return None
+    if len(values) != 1 or re.fullmatch(r"[1-9][0-9]{0,3}", values[0]) is None:
+        raise _invalid_body()
+    return int(values[0])
+
+
 _Run = Callable[[Callable[[], Any]], Awaitable[Any]]
 
 
@@ -317,7 +327,8 @@ def workspace_routes(
             if not workspace_id:
                 return await run(_listing)
             if path.endswith("/starter"):
-                return await run(lambda: _json(bootstrap.starter_plan(workspace_id)))
+                base = _starter_base(request)
+                return await run(lambda: _json(bootstrap.starter_plan(workspace_id, base)))
             if path.endswith("/policy"):
                 return await run(lambda: _json(asdict(workspaces.inspect_policy(workspace_id))))
             return await run(

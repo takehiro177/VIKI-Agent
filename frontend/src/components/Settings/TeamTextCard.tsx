@@ -7,26 +7,11 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { BotRow } from "../../clients/messaging/botsApi";
-import type { ProfileApi, ProfileDefinition } from "../../clients/profiles/profileApi";
+import type { ProfileApi } from "../../clients/profiles/profileApi";
 import { ProfileApiError } from "../../clients/profiles/profileApi";
 import { t, tf, tn } from "../../i18n/t";
-import { botName, TEAM } from "../Bots/team";
-
-interface Row {
-  bot: BotRow;
-  starter: { name: string; purpose: string; instructions: string };
-  read: ProfileDefinition;
-}
-
-function renameStarter({ starter, read }: Pick<Row, "starter" | "read">) {
-  return starter.name === "Verifier" && read.document.identity.name === "Checker";
-}
-
-/** Whether a profile already has its starter's name, purpose and instructions. */
-const hasText = (read: ProfileDefinition, starter: Row["starter"]) =>
-  !renameStarter({ starter, read }) &&
-  read.document.identity.purpose === starter.purpose &&
-  read.document.instructions === starter.instructions;
+import { botName } from "../Bots/team";
+import { hasText, readTeamText, renameStarter, type TeamTextRow } from "../Bots/teamText";
 
 export interface TeamTextCardProps {
   bots: readonly BotRow[];
@@ -37,7 +22,7 @@ export interface TeamTextCardProps {
 }
 
 export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: TeamTextCardProps) {
-  const [rows, setRows] = useState<readonly Row[] | null>(null);
+  const [rows, setRows] = useState<readonly TeamTextRow[] | null>(null);
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [notes, setNotes] = useState<readonly string[]>([]);
   const [reload, setReload] = useState(0);
@@ -46,20 +31,9 @@ export function TeamTextCard({ bots, profileApi, onOpenProfile, onUpdated }: Tea
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload is the explicit re-read after Update all
   useEffect(() => {
     let live = true;
-    const candidates = bots.flatMap((bot) => {
-      const starter = TEAM.find((seat) => seat.profileId === bot.profile_id)?.starter;
-      return starter && bot.profile && !bot.profile.archived ? [{ bot, starter }] : [];
-    });
-    Promise.all(
-      candidates.map(async ({ bot, starter }) => ({
-        bot,
-        starter,
-        read: await profileApi.get(bot.profile_id),
-      })),
-    ).then(
-      (reads) => {
-        if (!live) return;
-        setRows(reads.filter(({ starter, read }) => !read.archived && !hasText(read, starter)));
+    readTeamText(bots, profileApi).then(
+      (differing) => {
+        if (live) setRows(differing);
       },
       () => {
         if (live) setRows([]);

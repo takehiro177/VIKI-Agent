@@ -2226,8 +2226,11 @@ in the vault.
   does not bring the file back; if another program wrote it, that version stays.
 - **Starter updates:** checking for a starter update only reads the vault's `.viki/vault.json`,
   its starter files under `.claude/` and `_templates/`, `AGENTS.md`, `CLAUDE.md` and
-  `system/starter-updates.md`, without following links. VIKI Agent writes none of them: the chat you send makes each change
-  under your own hooks and permissions, and an AGENTS.md change waits for your Save.
+  `system/starter-updates.md`, without following links. The same bounded reads cover a vault
+  without a starter record when it is compared for the update notice. VIKI Agent writes none of
+  them: the chat you send makes each change under your own hooks and permissions, and an AGENTS.md
+  change in the editor waits for your Save. For a vault you built yourself, the drafted message asks
+  the chat to change nothing before your answer; that is an instruction to the chat, not a lock.
 - **Kanban updates:** while VIKI Agent runs, it lists the notes directly in the active vault's
   `kanban/` folder about once a second and compares their names, sizes, change times and file IDs.
   It reads no note text, does not follow a link or junction in place of that folder, and tells its

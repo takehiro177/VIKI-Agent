@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Vault updates.** When a new version changes its vault files or your team Bots' text, a notice says so in a vault made with **Start with VIKI** or one with team Bots. Review the changes, or dismiss it until the next version. In a vault you built yourself, **Review in a chat** compares and asks before changing anything.
 - **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. It can change what your chat can, shared projects included, or just the one project or worktree your chat gives it. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.
 - **One chat, two agents.** Change between Claude Code and Codex as often as you like: it stays one chat with one row, a line shows where the agent changed, and the agent you go back to learns only what it missed. Work the chat handed over goes along.
 - **A second look.** Ask a chat to have its change checked by the agent that did not write it, for example "Have Codex check my change". That agent reads a copy of the folder with the change as one diff, and can change nothing.

@@ -530,3 +530,122 @@ def test_a_vault_folder_replaced_by_a_copy_plans_none(tmp_path: Path) -> None:
     assert snapshot(destination) == before
 
     assert plan == starter_update.empty_plan("none", None)
+
+
+# A hand-built vault: no starter record, planned from a base version the caller names.
+
+PERSON = "_templates/person.md"
+BASE = 31
+OLD_PERSON = next(
+    HISTORY.texts[sha]
+    for sha in sorted(HISTORY.shipped(PERSON))
+    if HISTORY.texts[sha] != HISTORY.text_at(BASE, PERSON)
+)
+assert HISTORY.text_at(BASE, PERSON) == HISTORY.text_at(starter.STARTER_VERSION, PERSON)
+CHANGED_SINCE_BASE = frozenset(
+    target
+    for target in starter.MANAGED
+    if target != "AGENTS.md"
+    and HISTORY.text_at(BASE, target) != HISTORY.text_at(starter.STARTER_VERSION, target)
+)
+assert CHANGED_SINCE_BASE
+# Shipped at `BASE` and no longer today: offered for removal.
+RETIRED_SINCE_BASE = frozenset(HISTORY.versions[BASE]) - frozenset(starter.FILES)
+
+
+def _build_hand_built_vault(tmp_path: Path) -> tuple[VaultBootstrap, str, Path, str]:
+    """A vault holding version `BASE`'s files and no `.viki` folder, with its own AGENTS.md and
+    one template still at an older shipped text."""
+    bootstrap, workspace_id, destination, vault_id = _build_historical_vault(tmp_path, version=BASE)
+    shutil.rmtree(destination / ".viki")
+    _write(destination / "AGENTS.md", "# My own rules\n")
+    _write(destination.joinpath(*PERSON.split("/")), OLD_PERSON)
+    return bootstrap, workspace_id, destination, vault_id
+
+
+def _record(destination: Path, version: int) -> None:
+    _write(destination / starter.RECORD_FILE, f"---\nstarter_version: {version}\n---\n")
+
+
+def _paths(result: dict[str, object]) -> set[str]:
+    items = result["items"]
+    assert isinstance(items, list)
+    return {item["path"] for item in items}
+
+
+def test_hand_built_vault_is_offered_only_what_changed_since_the_base(tmp_path: Path) -> None:
+    bootstrap, workspace_id, destination, _vault_id = _build_hand_built_vault(tmp_path)
+    before = snapshot(destination)
+    result = bootstrap.starter_plan(workspace_id, base=BASE)
+    assert snapshot(destination) == before
+
+    paths = _paths(result)
+    assert PERSON not in paths
+    assert paths == CHANGED_SINCE_BASE | RETIRED_SINCE_BASE | {"AGENTS.md"}
+    assert result["hand_built"] is True
+    assert (result["state"], result["notify"], result["from_version"]) == ("available", True, BASE)
+    assert bootstrap.starter_plan(workspace_id) == starter_update.empty_plan("none", None)
+
+
+def test_hand_built_review_record_beats_the_base(tmp_path: Path) -> None:
+    bootstrap, workspace_id, destination, _vault_id = _build_hand_built_vault(tmp_path)
+    _record(destination, starter.STARTER_VERSION)
+    settled = bootstrap.starter_plan(workspace_id, base=BASE)
+    assert settled["items"] == []
+    assert (settled["state"], settled["notify"]) == ("current", False)
+    assert settled["from_version"] == starter.STARTER_VERSION
+
+    _record(destination, BASE - 1)
+    assert bootstrap.starter_plan(workspace_id, base=BASE)["from_version"] == BASE - 1
+    assert bootstrap.starter_plan(workspace_id, base=BASE - 2)["from_version"] == BASE - 1
+
+    _record(destination, starter.STARTER_VERSION + 1)
+    assert bootstrap.starter_plan(workspace_id, base=BASE)["state"] == "newer"
+
+
+def test_hand_built_base_outside_the_shipped_versions(tmp_path: Path) -> None:
+    bootstrap, workspace_id, destination, _vault_id = _build_hand_built_vault(tmp_path)
+    newer = bootstrap.starter_plan(workspace_id, base=starter.STARTER_VERSION + 1)
+    assert (newer["state"], newer["items"], newer["hand_built"]) == ("newer", [], True)
+
+    destination.joinpath(*DELETED_TEMPLATE.split("/")).unlink()
+    oldest = bootstrap.starter_plan(workspace_id, base=1)
+    items = oldest["items"]
+    assert isinstance(items, list)
+    by_path = {item["path"]: item for item in items}
+    assert by_path[DELETED_TEMPLATE]["action"] == "add"
+    assert by_path[DELETED_TEMPLATE]["text"]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "planned"),
+    [
+        ('{"vault_id": "x"}', True),
+        ('{"starter": {"name": "other"}}', False),
+        ('{"starter": null}', False),
+        ("not json", False),
+    ],
+)
+def test_hand_built_base_needs_a_manifest_without_a_starter_key(
+    tmp_path: Path, manifest: str, planned: bool
+) -> None:
+    bootstrap, workspace_id, destination, _vault_id = _build_hand_built_vault(tmp_path)
+    _write(destination / MANIFEST, manifest)
+    result = bootstrap.starter_plan(workspace_id, base=BASE)
+    assert ("hand_built" in result) is planned
+    assert (result["state"] != "none") is planned
+
+
+def test_a_starter_record_ignores_the_base(tmp_path: Path) -> None:
+    bootstrap, workspace_id, _destination, _vault_id = _build_historical_vault(tmp_path)
+    assert bootstrap.starter_plan(workspace_id, base=BASE) == bootstrap.starter_plan(workspace_id)
+
+
+def test_hand_built_base_never_plans_past_an_oversized_manifest(
+    tmp_path: Path,
+) -> None:
+    bootstrap, workspace_id, destination, _vault_id = _build_hand_built_vault(tmp_path)
+    _write(destination / MANIFEST, "{}" + " " * (64 * 1024))
+    assert bootstrap.starter_plan(workspace_id, base=BASE) == starter_update.empty_plan(
+        "none", None
+    )

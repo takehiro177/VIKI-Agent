@@ -1149,16 +1149,32 @@ A new vault starts from one of two choices:
 - **Blank folder:** holds only a welcome note, plus `.viki/vault.json` if you tick
   **Write portable metadata**.
 
-**Starter updates:** when VIKI Agent ships newer Start with VIKI files, Settings › Vault
-shows a notice for eligible vaults. Settings › Instructions and Persona lists the changes. Files you never edited
-take the new text, files you changed get a merge you approve, files you deleted stay deleted, and
-your notes, memory, log, Home and maps are left out. **Update in a chat** drafts one message for a
-new chat; sending it applies the update. **Open AGENTS.md with the update** puts the new rules,
+**Starter updates:** when VIKI Agent ships newer Start with VIKI files, a notice says so on the
+chat and every other page, and Settings › Vault shows a line. Protected vaults get both too.
+**Review files** opens Settings › Instructions and Persona, which lists the changes. Files you never
+edited take the new text, files you changed get a merge you approve, files you deleted stay deleted,
+and your notes, memory, log, Home and maps are left out. **Update in a chat** drafts one message for
+a new chat; sending it applies the update. **Open AGENTS.md with the update** puts the new rules,
 with your Persona kept, in the AGENTS.md editor for you to Save. In a vault without that editor,
 **Update in a chat** carries the new rules too.
 
+**A vault you built yourself** is compared too once a Bot fills a team seat in it. The comparison
+starts from the version of VIKI Agent that first checks the vault, so later changes to the shipped
+files are offered. A vault with a review note (below) is compared from the version in that note. **Review in a chat** drafts a message with those changes
+that asks the chat to read your files, say what to take, adapt or skip, and wait for your answer
+before changing anything. Its last step, with your OK, notes the review in
+`system/starter-updates.md`, even when you decline everything.
+
+The notice is about the active vault. It also counts team Bots whose text differs from this
+version's, with **Review Bot text** (see [Seat starters](bots.md#seat-starters)). Choosing a review
+button hides that part of the notice until you open the window again. **Dismiss until the next
+version** dismisses what the notice still shows for this vault, across restarts, until a newer files
+version or newer seat text ships. A part you opened with its review button is not dismissed: it
+returns at the next launch until you take it or decline it. The line in Settings › Vault stays. The notice does not show in **Chat only**, during
+setup or in recovery.
+
 **Weekly check.** Run `/weekly` with the starter skill from version 25 or later. In a chat
-with the VIKI Agent command, the review can report the bundled version even when a protected
+with the VIKI Agent command, the review can report the bundled version even when a
 vault has no notice. It can summarize an available update and propose what to review.
 Without a reliable vault version, the review distinguishes a change in the bundled starter
 from a confirmed update for this vault. A trusted local copy of `starter-history.json`
