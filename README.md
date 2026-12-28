@@ -521,7 +521,8 @@ uv run viki-agent
 
 You need Python 3.14 or newer, uv, Node.js 24 with npm and a Chromium-family browser, on Windows 11,
 Apple-silicon macOS or Linux (x86_64 or aarch64, glibc 2.28 or later). A source checkout runs the
-Claude Code that `uv sync` installs. To use Codex, install Codex CLI 0.166.0 or later. For
+Claude Code that `uv sync` installs. To use Codex, install Codex CLI 0.166.0 or later. Sign in
+to both agents to let them work together. For
 Magpie, run `uv run python scripts/prepare_magpie.py` once.
 [Full setup](docs/getting-started.md) covers the optional Electron window and the drives that note
 saves, worktrees and Git actions need.
@@ -556,8 +557,8 @@ holder is liable for damages arising from its use, as far as the law allows.
 
 Copyright (C) 2026 VIKI Agent contributors.
 
-Third-party components keep their own licenses. [Third-party software and trademarks](docs/third-party.md) has
-the notices.
+Third-party components keep their own licenses.
+[Third-party software and trademarks](docs/third-party.md) has the notices.
 
 ## Contributing
 
