@@ -254,24 +254,7 @@ test("a continuation waits for its project and keeps its worktree on a partial l
     { rootsApi },
   );
   fireEvent.click(await screen.findByText("Project chat", { selector: "span" }));
-  act(() => {
-    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "ask" } });
-    socket.receive(frame(1, "user.message", { text: "Review", command: "", at: "" }));
-    socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
-    socket.receive(
-      frame(3, "turn.done", {
-        status: "success",
-        duration_ms: 0,
-        context_percent: null,
-        usage: {
-          input_tokens: 1,
-          output_tokens: 1,
-          cache_read_tokens: 0,
-          cache_creation_tokens: 0,
-        },
-      }),
-    );
-  });
+  receiveCodexTurn(socket);
   fireEvent.click(await screen.findByRole("button", { name: "Agent: Codex" }));
   const next = () => screen.getByRole("menuitem", { name: /Continue with Claude Code/ });
   expect(next().getAttribute("aria-disabled")).toBe("true");
@@ -297,6 +280,90 @@ test("a continuation waits for its project and keeps its worktree on a partial l
     session_id: durable.submissions[0]?.session_id,
   });
   expect(durable.submissions[0]?.session_id).not.toBe(ID);
+});
+
+function receiveCodexTurn(socket: ReturnType<typeof fakeViki>["socket"]) {
+  act(() => {
+    socket.receive({ ...syncedCodex(), data: { ...syncedCodex().data, mode: "ask" } });
+    socket.receive(frame(1, "user.message", { text: "Review", command: "", at: "" }));
+    socket.receive(frame(2, "text.done", { block_id: "reply", text: "Ready" }));
+    socket.receive(
+      frame(3, "turn.done", {
+        status: "success",
+        duration_ms: 0,
+        context_percent: null,
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      }),
+    );
+  });
+}
+
+test("a blocked Claude continuation keeps the Codex draft and explains why", async () => {
+  const { container, socket } = mount(
+    readyProvider(),
+    [sessionRow({ session_id: ID, title: "Review chat", provider: "codex" })],
+    false,
+  );
+  fireEvent.click(await screen.findByText("Review chat", { selector: "span" }));
+  receiveCodexTurn(socket);
+  fireEvent.click(await screen.findByRole("button", { name: "Agent: Codex" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Continue with Claude Code/ }));
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Continue the review" },
+  });
+  const beforeSend = socket.sent.length;
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(container.querySelector(".composer-refusal")?.textContent).toBe(
+    "Claude Code is not ready to start a session.",
+  );
+  expect(socket.sent.slice(beforeSend).some((msg) => msg.type === "session.open")).toBe(false);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+    "Continue the review",
+  );
+});
+
+test("a Codex question card submits the chosen label keyed by question text", async () => {
+  const { socket, durable } = mount(readyProvider(), [
+    sessionRow({ session_id: ID, title: "Report chat", provider: "codex" }),
+  ]);
+  fireEvent.click(await screen.findByText("Report chat", { selector: "span" }));
+  const question = "Which format should I use?";
+  act(() => {
+    socket.receive(syncedCodex());
+    socket.receive(frame(1, "user.message", { text: "Prepare a report", command: "", at: "" }));
+    socket.receive(
+      frame(2, "question.asked", {
+        tool_use_id: "format",
+        questions: [
+          {
+            header: "Format",
+            question,
+            options: [
+              { label: "Table", description: "" },
+              { label: "List", description: "" },
+            ],
+            multi_select: false,
+          },
+        ],
+      }),
+    );
+  });
+  const card = within(await screen.findByRole("group", { name: question }));
+  expect(card.getByRole("button", { name: "Table" })).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "List" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  await waitFor(() => expect(durable.approvals.size).toBe(1));
+  expect([...durable.approvals.values()][0]).toMatchObject({
+    session_id: ID,
+    tool_use_id: "format",
+    choice: { kind: "question", answers: { [question]: "List" } },
+  });
 });
 
 test("closing the last tab after a first send leaves a new draft with a fresh session id", async () => {
