@@ -1346,6 +1346,23 @@ test("a schedule change reads as text, with its start and end dates when set", a
   );
 });
 
+test("a change to a monthly schedule reads as text too", async () => {
+  const manual = {
+    kind: "manual",
+    times: [],
+    days: [],
+    timezone: null,
+    start_date: null,
+    end_date: null,
+    catch_up: "skip",
+  };
+  const monthly = { ...manual, kind: "monthly", times: ["09:00"], days: [1, 31], timezone: "UTC" };
+  shown(manage("routine_edit", { changes: [{ field: "schedule", from: manual, to: monthly }] }));
+  expect((await screen.findByRole("group", { name: "Schedule: new" })).textContent).toBe(
+    "Monthly on day 1, 31 at 09:00, UTC",
+  );
+});
+
 function managed(summary: Partial<Summary>): AgentNotice {
   return {
     change_id: "n-m",

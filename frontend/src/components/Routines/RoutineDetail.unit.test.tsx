@@ -37,10 +37,10 @@ function detail(over: Partial<RoutineDetailData> = {}): RoutineDetailData {
       workspace_id: "w",
       deadline_minutes: 30,
       schedule: {
-        kind: "manual",
-        times: [],
+        kind: "daily",
+        times: ["09:00"],
         days: [],
-        timezone: null,
+        timezone: "UTC",
         start_date: null,
         end_date: null,
         catch_up: "skip",
@@ -100,8 +100,8 @@ function deferred<T>() {
 }
 
 const TABLE: Record<RoutineDetailData["state"], string[]> = {
-  draft: ["edit", "test", "archive"],
-  tested: ["edit", "enable", "test", "archive"],
+  draft: ["edit", "run_now", "archive"],
+  tested: ["edit", "enable", "run_now", "archive"],
   enabled: ["edit", "pause", "run_now", "archive"],
   paused: ["edit", "enable", "run_now", "archive"],
   archived: [],
@@ -125,7 +125,7 @@ describe("RoutineDetail", () => {
     expect(disclosure).not.toBeNull();
     expect(disclosure.open).toBe(false);
     expect(screen.getByText(t("routines.reason.profile_missing")).closest("details")).toBeNull();
-    expect(screen.getByRole("button", { name: label("test") }).closest("details")).toBeNull();
+    expect(screen.getByRole("button", { name: label("run_now") }).closest("details")).toBeNull();
     await act(
       async () =>
         void fireEvent.click(
@@ -138,6 +138,21 @@ describe("RoutineDetail", () => {
     expect(api.run).not.toHaveBeenCalled();
   });
 
+  for (const state of ["draft", "tested", "enabled", "paused"] as const) {
+    test(`a ${state} manual routine offers Run now and no schedule switch`, async () => {
+      const value = detail({ state });
+      Object.assign(value.document.schedule, { kind: "manual", times: [], timezone: null });
+      setup(fakeApi({ detail: value }));
+      await screen.findByText("<b>Morning</b>");
+      const names = Array.from(
+        document.querySelectorAll(".routine-detail-actions button"),
+        (button) => button.textContent,
+      );
+      expect(names).toEqual(["edit", "run_now", "archive"].map(label));
+      expect(screen.queryByText(t("routines.action.run_first"))).toBeNull();
+    });
+  }
+
   for (const [state, actions] of Object.entries(TABLE)) {
     test(`actions for ${state}`, async () => {
       const api = fakeApi({ detail: detail({ state: state as RoutineDetailData["state"] }) });
@@ -148,6 +163,7 @@ describe("RoutineDetail", () => {
         (button) => button.textContent,
       );
       expect(names).toEqual(actions.map(label));
+      expect(screen.queryByText(t("routines.action.run_first")) !== null).toBe(state === "draft");
     });
   }
 
@@ -317,11 +333,11 @@ describe("RoutineDetail", () => {
     expect(handlers.onEdit).toHaveBeenCalledWith(expect.objectContaining({ routine_id: "r1" }));
   });
 
-  test("test and run now call run with current_revision; state actions use state_revision", async () => {
+  test("run now calls run with current_revision; state actions use state_revision", async () => {
     const api = fakeApi({ detail: detail({ state: "tested" }) });
     const handlers = setup(api);
     await screen.findByText(label("enable"));
-    fireEvent.click(screen.getByText(label("test")));
+    fireEvent.click(screen.getByText(label("run_now")));
     await waitFor(() => expect(api.run).toHaveBeenCalledWith("r1", expect.any(String), 3));
     fireEvent.click(await screen.findByText(label("enable")));
     await waitFor(() =>

@@ -105,13 +105,13 @@ Set its seat to `research` and choose **Only when a card is waiting**. The table
 
 | Start path | What happens |
 |---|---|
-| **Test run** or **Run now** | You start an attempt; these controls do not check for a waiting card. |
-| Its **Daily** or **Weekly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**. It skips the time when it can read the list and finds none. This path is independent of Decision. |
+| **Run now** | You start an attempt; this control does not check for a waiting card. |
+| Its **Daily**, **Weekly** or **Monthly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**. It skips the time when it can read the list and finds none. This path is independent of Decision. |
 | **Decision › What VIKI may do › Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher. **Allowed** can start an eligible routine for a waiting card at the next check, between scheduled times. |
 
 A new vault card needs no **Start** on Kanban first for the schedule or for Decision. A run
 from the schedule, from **Allowed**, or from the **Start** that **Ask first** offers counts as
-the card's first **Start**. **Test run** and **Run now** name no card and approve nothing. A
+the card's first **Start**. **Run now** names no card and approves nothing. A
 project's **Bots work on their own** switch covers code cards, not seat routines.
 
 For the proactive path, the seat needs:
@@ -1366,17 +1366,18 @@ command, review what it writes before you approve it.
 
 ## Create and run routines
 
-A routine runs a prompt with a Bot's profile and vault, manually or on a daily or weekly
-schedule.
+A routine runs a prompt with a Bot's profile and vault, manually or on a daily, weekly or
+monthly schedule.
 
 1. Select a Bot and choose **New routine**. The new routine keeps that Bot's profile and
    vault.
 2. Enter the prompt.
-3. Choose **Manual only**, **Daily** or **Weekly**. Cron expressions aren't supported.
+3. Choose **Manual only**, **Daily**, **Weekly** or **Monthly**. A monthly day past a month's end
+   runs on its last day, so 31 means the last day. Cron expressions aren't supported.
 4. Set any schedule times and time zone.
 5. Choose a time limit.
-6. Use **Test run** and review the run before **Enable**. A test run does the routine's work
-   like any other run.
+6. Use **Run now** and review the run before **Enable**. It does the routine's work like any
+   other run. A **Manual only** routine needs no **Enable**: **Run now** is always there.
 
 Scheduled runs require an ordinary or protected vault and a permission mode that asks first or
 Claude Code's `auto` mode; resolve the displayed blockers.
@@ -1396,11 +1397,11 @@ Under **Scheduled runs**, choose one:
 - **Only when a card is waiting** for a seat (lowercase letters, digits and hyphens).
 - **Only when a note changed** in a folder of the routine's own vault, such as `00-inbox`.
 
-**Test run** and **Run now** run without checking.
+**Run now** runs without checking.
 
 #### When a card is waiting
 
-Before each scheduled time of a daily or weekly routine, VIKI Agent reads the start of each note
+Before each scheduled time of a routine, VIKI Agent reads the start of each note
 directly in the `kanban/` folder of the routine's own vault. That vault can differ from
 the vault the [Kanban](#kanban) shows.
 
@@ -1430,7 +1431,7 @@ See [What VIKI may do](decision-engine.md#what-viki-may-do).
 
 #### When a note changed
 
-Before each scheduled time of a daily or weekly routine, VIKI Agent lists the notes at any depth
+Before each scheduled time of a routine, VIKI Agent lists the notes at any depth
 in the chosen folder without reading them.
 
 - **A changed note:** the time runs when a note has a file time after the start of the routine's
@@ -1456,8 +1457,7 @@ Under **When a confirmation is needed**, choose:
   completes is recorded as **Stopped for your decision**. Questions still wait until the time
   limit.
 
-Stop applies to **Test run** and **Run now** too, and a test run that stops this way counts as
-tested.
+Stop applies to **Run now** too, and such a run that stops this way counts as tested.
 
 ### Routine controls
 
@@ -2053,12 +2053,12 @@ To give a seat work that starts when a card waits for it:
    name the seat.
 2. Select the Bot and choose **New routine**.
 3. Write a prompt that picks up the seat's oldest `todo` card.
-4. Choose **Daily** or **Weekly** with its times.
+4. Choose **Daily**, **Weekly** or **Monthly** with its times.
 5. Under **Scheduled runs**, choose **Only when a card is waiting**. Enter the seat as **Seat**:
    the slug in the cards' `owner/<seat>` tag.
 6. If the run should end with a draft rather than wait for your OK, choose **Stop at a draft**
    under **When a confirmation is needed**.
-7. Use **Test run**, review the run, then **Enable**.
+7. Use **Run now**, review the run, then **Enable**.
 8. Add a card for the seat in `kanban/`, with `/kanban` or from `_templates/card.md`, with
    `status: todo` and `tags: [owner/<seat>]`. You need not choose **Start** on the card first:
    the routine's run counts as it.
