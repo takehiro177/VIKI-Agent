@@ -203,7 +203,7 @@ test("slash lists the selected agent's skills before sending and in an active ch
       .filter({ hasText: "Codex" })
       .first()
       .waitFor({ state: "attached" });
-    await chat.selectOption({ index: 1 });
+    await chat.selectOption({ index: 0 });
     await hub.getByRole("searchbox", { name: "Search skills" }).fill("/plan");
     await hub.getByRole("article", { name: "/plan-review" }).waitFor();
     const selected = await chat.inputValue();

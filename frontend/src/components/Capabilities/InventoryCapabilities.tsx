@@ -8,14 +8,13 @@ import {
 import { agentLabel, CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { localClock } from "../Context/localClock";
 import { Loading } from "../Loading/Loading";
-import type { InventoryChat, useChatInventory } from "./useChatInventory";
+import { type InventoryChat, STATUS_WORDS, type useChatInventory } from "./useChatInventory";
 import "./InventoryCapabilities.css";
 
 export interface InventoryCapabilitiesProps {
   observation: ReturnType<typeof useChatInventory>;
   chats: readonly InventoryChat[];
   category: "skills" | "tools" | "plugins";
-  onChooseChat?(): void;
 }
 
 type Row = {
@@ -86,12 +85,12 @@ function reportedRows(
     ...(inventory.system_tools ?? []).map((name, index) => ({
       key: `system-${index}`,
       name,
-      origin: "Built-in tool inventory",
+      origin: "Built-in tool",
     })),
     ...(inventory.mcp_tools ?? []).map((tool, index) => ({
       key: `mcp-${index}`,
       name: tool.name,
-      origin: "MCP tool inventory",
+      origin: "MCP tool",
       loaded: tool.loaded,
       connection: tool.server,
       server: inventory.mcp_servers?.find((server) => server.name === tool.server),
@@ -104,17 +103,12 @@ export function InventoryCapabilities({
   observation,
   chats,
   category,
-  onChooseChat,
 }: InventoryCapabilitiesProps) {
   const { chat, select, current, refresh } = observation;
   const inventory = current && "inventory" in current ? current.inventory : null;
   const { label } = CATEGORIES[category];
   const notice = !chat ? (
-    chats.length === 0 ? (
-      "No running chat. Start a chat to observe its inventory."
-    ) : (
-      "Choose a running chat to inspect its reported inventory."
-    )
+    "No running chat. Start a chat to observe its inventory."
   ) : !current ? (
     <Loading inline announce={false}>
       Loading inventory…
@@ -131,12 +125,9 @@ export function InventoryCapabilities({
           <select
             value={chat?.sessionId ?? ""}
             disabled={chats.length === 0}
-            onChange={(event) => {
-              select(event.target.value);
-              if (event.target.value) onChooseChat?.();
-            }}
+            onChange={(event) => select(event.target.value)}
           >
-            <option value="">Choose a chat</option>
+            {chats.length === 0 && <option value="">No running chat</option>}
             {chats.map((item) => (
               <option key={item.sessionId} value={item.sessionId}>
                 {item.agent ? `${agentLabel(item.agent)} · ` : ""}
@@ -153,12 +144,15 @@ export function InventoryCapabilities({
       {chat && inventory && (
         <>
           <div className="capabilities-meta">
-            <code>Session: {chat.sessionId}</code>
             <p>
               {inventory.observed_at === null
                 ? "Observation time not reported"
                 : `Observed: ${localClock(inventory.observed_at)}`}
             </p>
+            <details>
+              <summary>Details</summary>
+              <code>Session: {chat.sessionId}</code>
+            </details>
           </div>
           <InventoryReport
             key={category}
@@ -205,7 +199,7 @@ function InventoryReport({
         row.connection,
         row.server?.source,
         row.server?.scope,
-        row.server?.status,
+        row.server && STATUS_WORDS[row.server.status],
       ].some((value) => value?.toLowerCase().includes(needle)) ||
       (byServer && row.server?.tools?.some((name) => name.toLowerCase().includes(needle))),
   );
@@ -279,7 +273,7 @@ function InventoryReport({
                   ) : (
                     <small>
                       {row.origin}
-                      {row.server ? ` · ${row.server.status}` : ""}
+                      {row.server ? ` · ${STATUS_WORDS[row.server.status]}` : ""}
                     </small>
                   )}
                 </button>
@@ -295,12 +289,18 @@ function InventoryReport({
 
 function InventoryDetail({ detail }: { detail: Row }) {
   const detailId = useId();
+  // A built-in tool has no connection, so these rows could only read "Not reported".
+  const connected = detail.server !== undefined || detail.connection !== undefined;
   const evidence = detail.skill
     ? { Scope: detail.skill.scope }
     : {
-        Source: detail.server?.source,
-        Scope: detail.server?.scope,
-        Status: detail.server?.status,
+        ...(connected
+          ? {
+              Source: detail.server?.source,
+              Scope: detail.server?.scope,
+              Status: detail.server && STATUS_WORDS[detail.server.status],
+            }
+          : {}),
         ...(detail.connection === undefined ? {} : { Connection: detail.connection }),
         ...(detail.loaded === undefined
           ? {}

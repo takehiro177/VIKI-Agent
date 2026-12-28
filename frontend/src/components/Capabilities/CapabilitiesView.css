@@ -154,6 +154,30 @@
   padding-block: 8px;
 }
 
+.capabilities-attention {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--err);
+  border-radius: 6px;
+  background: var(--s0);
+  color: var(--t0);
+}
+
+.capabilities-attention ul {
+  margin: 4px 0 0;
+  padding-inline-start: 20px;
+}
+
+.capabilities-view summary {
+  cursor: pointer;
+  color: var(--t0);
+}
+
+.capabilities-view details[open] {
+  flex-basis: 100%;
+}
+
 .capabilities-grid {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
