@@ -1363,14 +1363,17 @@ can start 12 in total.</p>
 workers. The server takes the agent and permissions from your settings and the caller and
 worktree owner from its records. A chat&#x27;s request to change these settings waits for <strong>Apply</strong>.
 <strong>Hand work to other agents</strong> sets the permissions and defaults to <strong>Ask</strong>, so a chat can start
-a worker without a card. <strong>Off</strong> blocks starts and follow-up messages from the calling chat.
+a worker without a card. Under <strong>Auto</strong>, a worker runs in <strong>Auto</strong> only for a chat that is in
+<strong>Auto</strong> itself. For a chat in another mode it starts in the mode it has under <strong>Ask</strong>.
+<strong>Off</strong> blocks starts and follow-up messages from the calling chat.
 It leaves a running turn alone.</p>
 </div></li>
 <li><strong class="label-term">Codex workers</strong><div class="label-body">
 <p>Codex uses workspace-write in the assigned worktree, without additional
 folders or command network access by default. Local edits can proceed without a prompt.
 <strong>Ask</strong> sends approval requests to you. <strong>Auto</strong> uses Codex review and requires <strong>Hand work to
-other agents</strong> to remain <strong>Auto</strong> for further turns. The chat&#x27;s permission menu is locked.
+other agents</strong> to remain <strong>Auto</strong> and the chat that started the worker to remain in <strong>Auto</strong> for
+further turns. The worker&#x27;s permission menu is locked.
 The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
 subagents. Claude Code hooks don&#x27;t run in Codex. Before a command request reaches you, VIKI Agent
 checks the folder the command runs in, not what the command does. Review requests carefully
@@ -1379,8 +1382,9 @@ if VIKI Agent finds a Codex rules file or cannot check the rules folder.</p>
 </div></li>
 <li><strong class="label-term">Claude Code workers</strong><div class="label-body">
 <p><strong>Ask</strong> uses Manual. <strong>Auto</strong> lets Claude Code act on the messages
-it receives. Starting an Auto worker, and each message that starts a turn in one, requires
-<strong>Hand work to other agents</strong> or <strong>Claude Code permissions</strong> to be <strong>Auto</strong>.</p>
+it receives. Each message that starts a turn in an Auto worker requires <strong>Hand work to other
+agents</strong> or <strong>Claude Code permissions</strong> to be <strong>Auto</strong>, and the chat that started the worker to be
+in <strong>Auto</strong>.</p>
 </div></li>
 <li><strong class="label-term">Pushes and GitHub</strong><div class="label-body">
 <p>a worker has the rights of the chat that asked. VIKI Agent has no push

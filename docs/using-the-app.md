@@ -2051,8 +2051,9 @@ project list` shows them.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
-  - A worker has the rights of the chat that asked. In **Auto** it can push commits or change
-    GitHub without you seeing it first, so protect important branches on GitHub.
+  - A worker has the rights of the chat that asked. It runs in **Auto** only while that chat is in
+    **Auto** too. From a chat in another mode, it starts as under **Ask**. In **Auto** it can push
+    commits or change GitHub without you seeing it first, so protect important branches on GitHub.
     [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
     Both also end the agents and commands a worker left running in the background, which closes

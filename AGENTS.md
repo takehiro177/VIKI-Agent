@@ -276,9 +276,10 @@ Violations block review.
 
    The owner's handover setting controls worker starts and modes. Off refuses starts. The
    caller cannot choose a mode. Cap handovers at the lesser of that setting and the asking
-   mode, never above auto. Show a card unless both allow auto. Recheck worker authority on
-   spawn, resume and each turn, including the asking chat's current authority for handed-over
-   auto or auto-review work.
+   mode, never above auto. Show a card unless both allow auto. Start a worker in a worktree in
+   auto only when both allow auto, else in its agent's ask mode. Recheck worker authority on
+   spawn, resume and each turn, including the asking chat's current authority for auto or
+   auto-review work.
 
    A chat asked for a check has one mode, `Provider.reader_mode`, whatever the asking mode is.
    Hold Codex to the `readOnly` sandbox and approval policy `never` on every turn. Read the role

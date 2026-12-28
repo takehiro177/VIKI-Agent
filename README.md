@@ -383,8 +383,8 @@ usage limit, one button moves the chat to the other.
 
 An ordinary Claude Code chat can split a change across up to three workers at once, each in
 its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
-**Claude Code** or **Codex** for new workers. **Hand work to other agents** sets whether their
-requests come to you or go through auto mode.
+**Claude Code** or **Codex** for new workers. **Hand work to other agents** and the
+chat's own mode set whether their requests come to you or go through auto mode.
 
 [Worker chats](docs/decision-engine.md#chats-viki-starts)
 

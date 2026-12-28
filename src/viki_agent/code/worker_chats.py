@@ -19,18 +19,21 @@ and creation without a CLI key. A failure before creation deletes the row; from 
 is never deleted, only ended (`'failed'` for a chat that never got its first message), so every
 later spawn of that session stays guarded.
 The lock is released before the first message is sent.
+The worker runs in auto mode only when both the setting and the caller do, else in its agent's ask
+mode. One in auto mode is held to that at every later start and turn, also the window's
+(`spawn_guard`, `check_worker`).
 
 Right before each send (start's first message and `send`), with no await between the check and the
 send, the Stop-all count read on entry must be unchanged and the row not ended by any stop of this
 process; else nothing is sent, the row is ended as the owner's stop and the answer is
 `workers_held`. `send` also refuses `unknown_chat` (not the caller's), `chat_ended` (with
 `ended_by`), `workers_off`, `workers_held`, `invalid_input`, `worker_mode_changed` (the chat is in
-auto mode and the setting no longer allows it), `chat_busy` (a turn runs or another message is on
-its way; agents at work in the background don't hold a message), and, reopening a worker with no
-process under the lock, `chat_ended` again (a stop or an end came meanwhile; nothing is reopened),
-`workers_full` and `chat_missing` (no transcript). A chat this server can't run answers
-`agent_unavailable`. A send held after it reopened the actor closes that actor, and answers
-`chat_ended` when the parent's stop is the cause.
+auto mode and the setting or the caller's mode no longer allows it), `chat_busy` (a turn runs or
+another message is on its way; agents at work in the background don't hold a message), and,
+reopening a worker with no process under the lock, `chat_ended` again (a stop or an end came
+meanwhile; nothing is reopened), `workers_full` and `chat_missing` (no transcript). A chat this
+server can't run answers `agent_unavailable`. A send held after it reopened the actor closes that
+actor, and answers `chat_ended` when the parent's stop is the cause.
 
 Stops: the parent's `stop` interrupts, closes within `CLOSE_S` and ends the row `'chat'`
 (idempotent); the owner's `stop_owner` and `stop_all` interrupt any actor (which bumps its
@@ -412,12 +415,19 @@ class WorkerChats:
         vault_id = await asyncio.to_thread(self._vault_id)
         text = WORKER_PREFACE + _turn(message)
         _turn(text)
-        recheck = partial(self._recheck_start, caller, agent, choice, admitted, worktree_id)
+        auto = choice == "auto" and await self._read(self._asks_in_auto, caller)
+
+        async def recheck() -> None:
+            await self._recheck_start(caller, agent, choice, admitted, worktree_id)
+            if auto and not await self._read(self._asks_in_auto, caller):
+                raise WorkerError("worker_mode_changed")
+
+        mode = modes["auto" if auto else "ask"]
         place = partial(
             self._roots.prepare, workspace_id=tree.workspace_id, worktree_id=worktree_id
         )
         return await self._launch(
-            _Launch(caller, str(uuid.uuid4()), worktree_id, vault_id, text, own, modes[choice]),
+            _Launch(caller, str(uuid.uuid4()), worktree_id, vault_id, text, own, mode),
             admitted,
             recheck,
             place,
@@ -528,12 +538,9 @@ class WorkerChats:
             raise WorkerError("workers_used_up")
         if role == "review":
             await self._check_copy(caller, vault_id, named)
-        asking, mode = await self._read(self._asking, caller)
-        reach = provider(asking).modes.get(mode)
         must_ask = (
             _CHOICES[choice] != "auto"
-            or reach is None
-            or _reach(reach) < _reach("auto")
+            or not await self._read(self._asks_in_auto, caller)
             or (
                 provider(agent).plan_pause
                 and not await self._read(self._plan_counts, caller, agent, caller)
@@ -688,6 +695,10 @@ class WorkerChats:
                 modes = provider(agent).modes
                 if mode not in modes or _reach(modes[mode]) > _reach(modes[allowed]):
                     raise WorkerError("worker_mode_changed")
+            elif provider(agent).modes.get(mode) == "auto" and not (
+                await self._read(self._asks_in_auto, caller)
+            ):
+                raise WorkerError("worker_mode_changed")
 
         await check_mode(settings)
         try:
@@ -1021,13 +1032,20 @@ class WorkerChats:
     def _auto_beside(
         self, row: WorkerChatRow, agent: AgentProvider, settings: EffectiveSettings
     ) -> bool:
-        """Whether a chat that was handed its work may still run without asking: the asking chat's
-        mode and the setting both reach auto now. One in a worktree answers to the setting alone."""
+        """Whether a worker may still run without asking: the asking chat's mode reaches auto now
+        and, for a chat that was handed its work, so does the setting. What the setting means for
+        one in a worktree is `_auto_allowed`'s and `_own_mode_allowed`'s to say."""
         if row.worktree_id is not None:
-            return True
+            return self._asks_in_auto(row.parent_session)
         setting = str(settings.effective["chat.worker_mode"])
         mode = self._mode_beside(row.parent_session, agent, setting)
         return mode is not None and provider(agent).modes[mode] == "auto"
+
+    def _asks_in_auto(self, caller: str) -> bool:
+        """Whether the asking chat itself runs without asking now."""
+        asking, mode = self._asking(caller)
+        reach = provider(asking).modes.get(mode)
+        return reach is not None and _reach(reach) >= _reach("auto")
 
     def _asking(self, caller: str) -> tuple[AgentProvider, str]:
         """The agent of a chat that hands work over, and its mode now."""

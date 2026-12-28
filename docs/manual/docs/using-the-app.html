@@ -1832,8 +1832,9 @@ the chat <a href="#hand-work-to-another-agent">hand work to another agent</a> in
 <li>Claude Code workers use Manual for <strong>Ask</strong> and auto mode for <strong>Auto</strong>.</li>
 <li>Codex workers can edit their worktree in both modes. <strong>Ask</strong> sends approval requests
 to you. <strong>Auto</strong> lets Codex review them. Workers don&#x27;t inherit <strong>Full access</strong>.</li>
-<li>A worker has the rights of the chat that asked. In <strong>Auto</strong> it can push commits or change
-GitHub without you seeing it first, so protect important branches on GitHub.
+<li>A worker has the rights of the chat that asked. It runs in <strong>Auto</strong> only while that chat is in
+<strong>Auto</strong> too. From a chat in another mode, it starts as under <strong>Ask</strong>. In <strong>Auto</strong> it can push
+commits or change GitHub without you seeing it first, so protect important branches on GitHub.
 <a href="security.html#worker-chats">Worker safeguards</a> differ by agent.</li>
 <li>Open <strong>Decision › Running chats</strong> to open or stop a worker. <strong>Stop all</strong> ends them all.
 Both also end the agents and commands a worker left running in the background, which closes

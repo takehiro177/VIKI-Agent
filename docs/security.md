@@ -1419,20 +1419,24 @@ can start 12 in total.
   workers. The server takes the agent and permissions from your settings and the caller and
   worktree owner from its records. A chat's request to change these settings waits for **Apply**.
   **Hand work to other agents** sets the permissions and defaults to **Ask**, so a chat can start
-  a worker without a card. **Off** blocks starts and follow-up messages from the calling chat.
+  a worker without a card. Under **Auto**, a worker runs in **Auto** only for a chat that is in
+  **Auto** itself. For a chat in another mode it starts in the mode it has under **Ask**.
+  **Off** blocks starts and follow-up messages from the calling chat.
   It leaves a running turn alone.
 - **Codex workers:** Codex uses workspace-write in the assigned worktree, without additional
   folders or command network access by default. Local edits can proceed without a prompt.
   **Ask** sends approval requests to you. **Auto** uses Codex review and requires **Hand work to
-  other agents** to remain **Auto** for further turns. The chat's permission menu is locked.
+  other agents** to remain **Auto** and the chat that started the worker to remain in **Auto** for
+  further turns. The worker's permission menu is locked.
   The app checks for an empty MCP server list on start and resume. It asks Codex to turn off
   subagents. Claude Code hooks don't run in Codex. Before a command request reaches you, VIKI Agent
   checks the folder the command runs in, not what the command does. Review requests carefully
   because an approved command can run outside the sandbox. A Codex worker cannot start
   if VIKI Agent finds a Codex rules file or cannot check the rules folder.
 - **Claude Code workers:** **Ask** uses Manual. **Auto** lets Claude Code act on the messages
-  it receives. Starting an Auto worker, and each message that starts a turn in one, requires
-  **Hand work to other agents** or **Claude Code permissions** to be **Auto**.
+  it receives. Each message that starts a turn in an Auto worker requires **Hand work to other
+  agents** or **Claude Code permissions** to be **Auto**, and the chat that started the worker to be
+  in **Auto**.
 - **Pushes and GitHub:** a worker has the rights of the chat that asked. VIKI Agent has no push
   check for workers, as it has for Bots. In **Auto**, a worker can push commits, open or merge pull
   requests and change anything else on GitHub that your account can, without you seeing it first.
