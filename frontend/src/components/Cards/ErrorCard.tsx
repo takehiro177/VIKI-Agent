@@ -4,6 +4,7 @@
 import { Children, type ReactElement, type ReactNode } from "react";
 import { t, tf } from "../../i18n/t";
 import type { ErrorCode, ErrorData, RateLimitData } from "../../protocol";
+import type { ChatAgent } from "../../state/chatAgents";
 import "./Cards.css"; // .card-head, .card-actions, reused rather than a second copy
 import "./Errors.css";
 
@@ -13,36 +14,39 @@ interface ErrorCopy {
 }
 
 /** Fixed copy for known codes; other codes use the generic title and server message. */
-const ERROR_COPY: Partial<Record<ErrorCode, ErrorCopy>> = {
-  crashed: {
-    title: "Claude Code ended unexpectedly",
-    line: "If the conversation record is still available, send again to resume from here. Any work already done remains in place.",
+const ERROR_COPY: Record<ChatAgent, Partial<Record<ErrorCode, ErrorCopy>>> = {
+  claude: {
+    crashed: {
+      title: "Claude Code ended unexpectedly",
+      line: "If the conversation record is still available, send again to resume from here. Any work already done remains in place.",
+    },
+    forced_stop: {
+      title: "Claude Code was terminated because it could not be stopped",
+      line: "Any work already done remains in place. Check the conversation record and changes before sending your next message.",
+    },
+    provider_disconnected: {
+      title: "Delivery to Claude Code is unconfirmed",
+      line: "Check the send record before deciding what to send next. It will not be sent again automatically.",
+    },
+    not_logged_in: {
+      title: "Not signed in to Claude Code",
+      line: "Open claude in a terminal, run /login, then send again.",
+    },
+    cli_missing: {
+      title: "Claude Code was not found",
+      line: "Check in a terminal that claude is installed.",
+    },
+    billing: {
+      title: "This session could not run on your subscription",
+      line: "Claude Code is signed in to, or set up to bill, an account other than your Claude subscription. Sign in with your Claude subscription, remove the setting that Settings › Providers lists, or turn on Let Claude Code use its other sign-in methods in Settings › Chat. Then restart VIKI Agent. A setting listed there also blocks chats on a model connection.",
+    },
   },
-  forced_stop: {
-    title: "Claude Code was terminated because it could not be stopped",
-    line: "Any work already done remains in place. Check the conversation record and changes before sending your next message.",
-  },
-  provider_disconnected: {
-    title: "Delivery to Claude Code is unconfirmed",
-    line: "Check the send record before deciding what to send next. It will not be sent again automatically.",
-  },
-  not_logged_in: {
-    title: "Not signed in to Claude Code",
-    line: "Open claude in a terminal, run /login, then send again.",
-  },
-  cli_missing: {
-    title: "Claude Code was not found",
-    line: "Check in a terminal that claude is installed.",
-  },
-  billing: {
-    title: "This session could not run on your subscription",
-    line: "Claude Code is signed in to, or set up to bill, an account other than your Claude subscription. Sign in with your Claude subscription, remove the setting that Settings › Providers lists, or turn on Let Claude Code use its other sign-in methods in Settings › Chat. Then restart VIKI Agent. A setting listed there also blocks chats on a model connection.",
-  },
+  codex: {},
 };
 
 export interface ErrorCardProps {
   data: ErrorData;
-  codex?: boolean;
+  agent?: ChatAgent;
   /** Optional retry action, shown only for a recoverable crash. */
   onRetry?: () => void;
   /** Opens Settings › Chat with the live-session-limit field focused. Absent: the
@@ -50,8 +54,13 @@ export interface ErrorCardProps {
   onRaiseLimit?: () => void;
 }
 
-export function ErrorCard({ data, codex, onRetry, onRaiseLimit }: ErrorCardProps): ReactElement {
-  const copy = codex ? undefined : ERROR_COPY[data.code];
+export function ErrorCard({
+  data,
+  agent = "claude",
+  onRetry,
+  onRaiseLimit,
+}: ErrorCardProps): ReactElement {
+  const copy = ERROR_COPY[agent][data.code];
   // too_many_sessions is deliberately not in ERROR_COPY: its line is already the server's own
   // words (the number lives there), so only the title needs fixed copy.
   const title =

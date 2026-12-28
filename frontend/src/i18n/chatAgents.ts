@@ -4,6 +4,14 @@ export const catalog = defineCatalog({
   en: {
     "chat.agent.claude": "Claude Code",
     "chat.agent.codex": "Codex",
+    "chat.agent.short.claude": "Claude",
+    "chat.agent.short.codex": "Codex",
+    "chat.agent.excerpt_note.claude":
+      "Content Claude Code loads automatically, such as CLAUDE.md, is not shown here.",
+    "chat.agent.excerpt_note.codex":
+      "This count excludes instructions Codex reads, such as AGENTS.md.",
+    "chat.agent.waiting.turn": "Waiting for {agent} to accept your message.",
+    "chat.agent.waiting.step": "Waiting — {agent} reads this after its current step.",
     "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",
     "chat.agent.account.sign_in_again": "Sign in again",
     "chat.agent.account.cancel": "Cancel sign-in",
@@ -32,8 +40,7 @@ export const catalog = defineCatalog({
     "chat.agent.label": "Agent: {agent}",
     "chat.agent.row": "{now} now, {before} before",
     "chat.agent.choose": "Choose an agent",
-    "chat.agent.continue.claude": "Continue with Claude Code",
-    "chat.agent.continue.codex": "Continue with Codex",
+    "chat.agent.continue_with": "Continue with {agent}",
     "chat.agent.continue_detail":
       "This chat goes on here with {agent}, which gets the text it has not seen.",
     "chat.agent.new": "New chat with {agent}",

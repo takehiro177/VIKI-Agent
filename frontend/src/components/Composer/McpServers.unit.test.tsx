@@ -803,6 +803,12 @@ test("Codex shows tools, refreshes failed reads and keeps profile actions separa
   expect(dialog.getByText("Partial tool list")).toBeTruthy();
   expect(dialog.getByText("broken")).toBeTruthy();
   expect(dialog.getByText(/Sign in to this server/)).toBeTruthy();
+  expect(dialog.getByText("Sign in to this server using VIKI Agent's Codex profile.")).toBeTruthy();
+  expect(
+    dialog.getByText(
+      "Codex uses VIKI Agent's own profile. You can inspect tools and refresh here. Change server settings in the profile.",
+    ),
+  ).toBeTruthy();
   expect(dialog.queryByRole("switch")).toBeNull();
   expect(dialog.queryByText("Retry")).toBeNull();
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: "EDIT_note" } });

@@ -5,6 +5,7 @@
 
 import type { ReactElement } from "react";
 import type { AgentProvider } from "../../protocol";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { Icon } from "../Icon/Icon";
 import { AGENT_ICON_DIR, agentIconFiles, SHELL_ID } from "./agentIcons";
 import { isConnectionModel } from "./chatModel";
@@ -63,7 +64,7 @@ export function LetterTile({ name, size = 16 }: { name: string; size?: MarkSize 
 export function ChatMark({
   model,
   connection,
-  provider,
+  provider = "claude",
   size = 14,
 }: {
   model: string | null | undefined;
@@ -71,10 +72,9 @@ export function ChatMark({
   provider?: AgentProvider;
   size?: MarkSize;
 }): ReactElement {
-  if (provider && provider !== "claude") return <AgentIcon agent={provider} size={size} />;
-  if (model && isConnectionModel(model)) {
+  if (CHAT_CAPABILITIES[provider].connectedModels && model && isConnectionModel(model)) {
     const tail = model.split("/").slice(2).join("/");
     return <LetterTile name={connection || tail} size={size} />;
   }
-  return <AgentIcon agent="claude" size={size} />;
+  return <AgentIcon agent={provider} size={size} />;
 }

@@ -18,6 +18,7 @@ import {
   type McpServerStatus,
   type SkillDetails,
 } from "../../clients/conversations/inventoryApi";
+import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import type { BotMcpOff } from "../Bots/botMcpOff";
 import { Loading } from "../Loading/Loading";
 import { ServerTools } from "../Mcp/ServerTools";
@@ -107,7 +108,7 @@ export interface ConnectorsTabProps {
   subject: RailSubject;
   inventoryApi?: InventoryApi | undefined;
   skills: ReactNode;
-  codex?: boolean;
+  agent?: ChatAgent;
   /** The active chat can accept a skill mention into its draft. Never send it. */
   onInsertSkill?: ((sessionId: string, mention: string) => void) | undefined;
   vaultSkills?: ReactNode;
@@ -136,10 +137,10 @@ function ServerName({ row }: { row: ConnectorRow }) {
 function McpBody({
   read,
   rows,
-  codex,
+  agent,
   onRetry,
 }: {
-  codex: boolean;
+  agent: ChatAgent;
   read: McpRead;
   rows: readonly ConnectorRow[] | null;
   onRetry: () => void;
@@ -152,7 +153,9 @@ function McpBody({
     case "not-started":
       return (
         <p className="rail-empty">
-          {codex ? "Send a message to see this Codex chat’s servers." : NOT_RUNNING_TEXT}
+          {CHAT_CAPABILITIES[agent].mcp === "profile"
+            ? `Send a message to see this ${agentLabel(agent)} chat’s servers.`
+            : NOT_RUNNING_TEXT}
         </p>
       );
     case "failed":
@@ -182,16 +185,19 @@ function McpBody({
   }
 }
 
-function CodexSkills({
+function NativeSkills({
+  agent,
   names,
   details,
   insert,
 }: {
+  agent: ChatAgent;
   names: string[];
   details?: SkillDetails | undefined;
   insert?: ((mention: string) => void) | undefined;
 }) {
   const [query, setQuery] = useState("");
+  const label = agentLabel(agent);
   const metadata = new Map(details?.rows.map((item) => [item.name, item]));
   const skills = names.map((name) => {
     const detail = metadata.get(name);
@@ -199,7 +205,7 @@ function CodexSkills({
       name,
       description: detail?.description,
       relative_id: name,
-      source_id: detail?.scope ? `Codex · ${detail.scope}` : "Codex",
+      source_id: detail?.scope ? `${label} · ${detail.scope}` : label,
     };
   });
   return (
@@ -212,7 +218,7 @@ function CodexSkills({
       </p>
       <details>
         <summary>Skills details</summary>
-        <p>Enabled skills reported by Codex for this chat’s folder.</p>
+        <p>Enabled skills reported by {label} for this chat’s folder.</p>
         {names.length === 0 && (
           <p>
             {details?.partial === false
@@ -250,7 +256,7 @@ export function ConnectorsTab({
   subject,
   inventoryApi,
   skills,
-  codex = false,
+  agent = "claude",
   onInsertSkill,
   vaultSkills,
   manage,
@@ -343,7 +349,7 @@ export function ConnectorsTab({
         dim
       >
         {inventoryApi ? (
-          <McpBody read={read} rows={rows} codex={codex} onRetry={() => setAttempt((n) => n + 1)} />
+          <McpBody read={read} rows={rows} agent={agent} onRetry={() => setAttempt((n) => n + 1)} />
         ) : (
           <p className="rail-empty">Server information is unavailable in this window.</p>
         )}
@@ -367,11 +373,12 @@ export function ConnectorsTab({
           </button>
         ) : null}
       </RailSection>
-      {codex ? (
+      {CHAT_CAPABILITIES[agent].skills === "text" ? (
         <RailSection title="Skills" className="skills-summary">
           {liveSkills ? (
-            <CodexSkills
+            <NativeSkills
               key={sessionId}
+              agent={agent}
               names={liveSkills}
               details={native?.details}
               insert={
@@ -383,7 +390,7 @@ export function ConnectorsTab({
           ) : (
             <p className="rail-empty">
               {read.kind === "not-started"
-                ? "Skills appear when Codex starts."
+                ? `Skills appear when ${agentLabel(agent)} starts.`
                 : read.kind === "loading"
                   ? "Reading skills…"
                   : "Skill information is unavailable."}

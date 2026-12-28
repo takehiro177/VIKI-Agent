@@ -6,6 +6,7 @@ import {
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import type { Command } from "../../protocol";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { menuCommands } from "../../state/rows";
 
 export interface SkillSource extends SkillScope {
@@ -29,12 +30,13 @@ function skillCommands(scope: SkillScope, inventory: ToolInventory | null): Skil
   }));
   return {
     scope,
-    commands: scope.agent === "claude" ? menuCommands(commands) : commands,
+    commands:
+      CHAT_CAPABILITIES[scope.agent].skills === "commands" ? menuCommands(commands) : commands,
     status: inventory.skill_details?.partial ? "partial" : "ready",
   };
 }
 
-/** One read per opening, independent of the filter. Retain known Claude command names after
+/** One read per opening, independent of the filter. Retain known command names after
  * picking so the excerpt and steer guards still recognize the draft. */
 export function useSlashSkills(source: SkillSource | undefined, open: boolean) {
   const { load, sessionId, agent, projectId, account } = source ?? {};

@@ -19,6 +19,7 @@ import {
 } from "../../accept/m2b/fakes";
 import { ArtifactContext } from "../../context/artifactContext";
 import type { ChatPart } from "../../protocol";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { chatTurns } from "../../state/chatParts";
 import { applyHistoryPage } from "../../state/sessionReducer";
 import { emptyView, type SessionView, type ToolRowView, type Turn } from "../../state/view";
@@ -1142,6 +1143,33 @@ test("a waiting steer renders below the last turn with its text, image count and
   expect(row.textContent).toContain("also check the budget");
   expect(row.textContent).toContain("+2 images");
   expect(row.textContent).toContain("Waiting — Claude reads this after its current step.");
+});
+
+const { steersByTurn } = CHAT_CAPABILITIES.codex;
+afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.codex, { steersByTurn });
+});
+
+test("a step-based agent reads both direct and forwarded steers after its current step", () => {
+  Object.assign(CHAT_CAPABILITIES.codex, { steersByTurn: false });
+  const forwarded = steerPending("s2", "from another chat");
+  const v = view([
+    userMessage("hi"),
+    turnStarted,
+    steerPending("s1", "more"),
+    {
+      ...forwarded,
+      data: { ...forwarded.data, sent_from: { agent: "claude", title: "Other chat" } },
+    },
+  ]);
+  render(<Conversation view={{ ...v, provider: "codex" }} nowMs={NOW} onOpenUrl={vi.fn()} />);
+  expect(screen.getAllByText("Waiting — Codex reads this after its current step.")).toHaveLength(2);
+});
+
+test("a Codex steer waits for acceptance", () => {
+  const v = view([userMessage("hi"), turnStarted, steerPending("s1", "more")]);
+  render(<Conversation view={{ ...v, provider: "codex" }} nowMs={NOW} onOpenUrl={vi.fn()} />);
+  expect(screen.getByText("Waiting for Codex to accept your message.")).toBeTruthy();
 });
 
 test("a waiting steer with no images shows no image count", () => {

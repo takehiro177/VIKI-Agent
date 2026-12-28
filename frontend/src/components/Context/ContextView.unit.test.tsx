@@ -387,11 +387,20 @@ it("renders ContextItems below the bar", async () => {
   expect(await screen.findByRole("heading", { name: "Breakdown", level: 2 })).toBeTruthy();
 });
 
+it("explains missing Codex occupancy", () => {
+  renderView({ chat: { sessionId: "a", title: "Chat A", agent: "codex", percent: null } });
+  expect(
+    screen.getByText(
+      "Codex has not reported context use for this chat. A category breakdown is unavailable.",
+    ),
+  ).toBeTruthy();
+});
+
 it("shows Codex occupancy without asking Claude for a breakdown", () => {
   const get = vi.fn();
   renderView({
     api: { get },
-    chat: { sessionId: "a", title: "Chat A", codexPercent: 43 },
+    chat: { sessionId: "a", title: "Chat A", agent: "codex", percent: 43 },
     decision: <p>Review</p>,
   });
   expect(screen.getByText(/Codex reports 43%/)).toBeTruthy();

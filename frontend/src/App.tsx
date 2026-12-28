@@ -219,12 +219,7 @@ import { ProposalInspector } from "./components/Decisions/ProposalInspector";
 import { QuestionProposalInspector } from "./components/Decisions/QuestionProposalInspector";
 import { SkillProposalInspector } from "./components/Decisions/SkillProposalInspector";
 import { ConfirmDialog } from "./components/Dialog/ConfirmDialog";
-import {
-  HeaderTrail,
-  type ModeChoice,
-  modeName,
-  type ToolsToggle,
-} from "./components/Header/HeaderTrail";
+import { HeaderTrail, modeName, type ToolsToggle } from "./components/Header/HeaderTrail";
 import { VaultBanner } from "./components/Header/VaultBanner";
 import { HelpCenter } from "./components/Help/HelpCenter";
 import { Icon } from "./components/Icon/Icon";
@@ -457,7 +452,7 @@ import {
 } from "./state/botTree";
 import { branchTree } from "./state/branchTree";
 import { listingNote } from "./state/catalog";
-import type { AccountAgent } from "./state/chatAgents";
+import type { AccountAgent, AgentMode } from "./state/chatAgents";
 import {
   ACCOUNT_AGENTS,
   agentLabel,
@@ -8512,7 +8507,7 @@ export function App({
     agentDrafts.forget(key);
   }
 
-  async function changeChatPermission(key: string, mode: ModeChoice) {
+  async function changeChatPermission(key: string, mode: AgentMode) {
     if (sendingKeys.current.has(key) || modePending.has(key)) return;
     setModePending((current) => new Set(current).add(key));
     setSendRefusals((current) => ({ ...current, [key]: null }));
@@ -9643,7 +9638,7 @@ export function App({
         {view.error && !(view.error.code === "usage_limit" && view.rateLimit) ? (
           <ErrorCard
             data={view.error}
-            codex={codex}
+            agent={sid === null ? "claude" : chatAgentOf(sid)}
             // Submitted-text recovery below lets the user inspect uncertain attempts first.
             onRaiseLimit={openLimitSetting}
           />
@@ -11449,7 +11444,8 @@ export function App({
               ? {
                   sessionId: selectedId,
                   title: headerTitle,
-                  ...(selectedCodex ? { codexPercent: contextPercent ?? null } : {}),
+                  agent: selectedAgent,
+                  percent: contextPercent ?? null,
                 }
               : null
           }
@@ -14284,7 +14280,7 @@ export function App({
           ) : (
             <ConnectorsTab
               key={composerCodex ? selectedView?.mode : undefined}
-              codex={composerCodex && railThreadId === null}
+              {...(railThreadId === null ? { agent: composerAgent } : {})}
               onInsertSkill={selectedId && skillDraft(selectedId) ? insertSkill : undefined}
               vaultSkills={vaultSkills}
               manage={
@@ -14884,8 +14880,8 @@ export function App({
   }
   /** What another agent's name in the message box means for the next message. */
   function switchNote(source: SessionView, draftKey: string): string {
-    const { agent, codex, mode } = nextMode(source.sessionId, draftKey);
-    const words = { agent: agentLabel(agent), mode: modeName(mode, codex) };
+    const { agent, mode } = nextMode(source.sessionId, draftKey);
+    const words = { agent: agentLabel(agent), mode: modeName(mode, agent) };
     const goes = tf(mode ? "chat.agent.next_mode" : "chat.agent.next", words);
     if (!source.backgroundShells?.length) return goes;
     const from = agentLabel(chatAgentOf(source.sessionId));
@@ -14904,9 +14900,9 @@ export function App({
         running={id === null ? 0 : (runningBySession.get(id) ?? 0)}
         onShowRuns={showRuns}
         mode={mode}
-        codex={codex}
-        codexBot={!draft && isCodexBot(id)}
-        codexWorker={!draft && codex && trailView?.worker === true}
+        agent={agent}
+        bot={!draft && isCodexBot(id)}
+        worker={!draft && codex && trailView?.worker === true}
         readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={

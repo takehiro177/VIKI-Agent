@@ -35,7 +35,7 @@ import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatA
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { Icon } from "../Icon/Icon";
 import { Loading } from "../Loading/Loading";
-import { CodexMcpSetup, McpSetup, type McpStart } from "../Mcp/McpSetup";
+import { MCP_GUIDES, type McpStart } from "../Mcp/McpSetup";
 import { ServerTools } from "../Mcp/ServerTools";
 import { type BotMcpRowState, botMcpStateText } from "../Profiles/botMcpRows";
 import "./McpServers.css";
@@ -195,7 +195,7 @@ function ServerRow({
       {row.status === "needs-auth" ? (
         <p className="mcp-server-note">
           {profile
-            ? "Sign in to this server using VIKI Agent's Codex profile."
+            ? `Sign in to this server using VIKI Agent's ${agentLabel(agent)} profile.`
             : "Sign in with /mcp in a terminal."}
         </p>
       ) : null}
@@ -238,8 +238,9 @@ function McpServersDialog({
 }: McpServersDialogProps): ReactElement {
   const heading = useId();
   const profile = CHAT_CAPABILITIES[agent].mcp === "profile";
+  const Guide = MCP_GUIDES[agent];
   const notRunning = profile
-    ? "Send a message to start Codex and see this chat's MCP servers."
+    ? `Send a message to start ${agentLabel(agent)} and see this chat's MCP servers.`
     : NOT_RUNNING_TEXT;
   const dialogRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
@@ -486,16 +487,14 @@ function McpServersDialog({
           </button>
         </div>
       ) : null}
-      <div className="mcp-servers-list">
-        {setup ? profile ? <CodexMcpSetup /> : <McpSetup start={start} /> : body()}
-      </div>
+      <div className="mcp-servers-list">{setup ? <Guide start={start} /> : body()}</div>
       <button type="button" className="btn alt sm" onClick={() => setSetup(!setup)}>
         {t(setup ? "mcp.setup.back" : "mcp.setup.title")}
       </button>
       {!setup ? (
         <p className="mcp-servers-note">
           {profile
-            ? "Codex uses VIKI Agent's own profile. You can inspect tools and refresh here. Change server settings in the profile."
+            ? `${agentLabel(agent)} uses VIKI Agent's own profile. You can inspect tools and refresh here. Change server settings in the profile.`
             : !api
               ? "Server controls are unavailable in this window."
               : "Claude Code saves each choice for this chat's folder. New chats there, and /mcp in a terminal there, follow it."}

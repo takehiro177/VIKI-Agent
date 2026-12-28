@@ -289,7 +289,7 @@ test("a Codex reply shows no badge, and its search is no button", () => {
     <SourcesStrip
       turn={turn([toolsBlock(toolRow("s1", "Search", "needle in src"))])}
       sessionId={SID}
-      codex
+      notes={false}
     />,
   );
   expect(screen.queryByText("No vault sources")).toBeNull();

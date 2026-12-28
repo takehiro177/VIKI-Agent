@@ -174,7 +174,7 @@ describe("the mode menu", () => {
     }
   });
 
-  test("picking a different row calls onMode with its ModeChoice value", () => {
+  test("picking a different row calls onMode with its AgentMode value", () => {
     const onMode = vi.fn();
     render(<HeaderTrail mode="auto" onMode={onMode} />);
     fireEvent.click(screen.getByRole("button", { name: /Change mode/ }));
@@ -335,19 +335,19 @@ describe("HeaderTrail.css", () => {
 
 test("a Codex Bot keeps Codex permission choices while ordinary chats omit the Bot label", () => {
   const onMode = vi.fn();
-  const { rerender } = render(<HeaderTrail codex codexBot mode="full_access" onMode={onMode} />);
+  const { rerender } = render(<HeaderTrail agent="codex" bot mode="full_access" onMode={onMode} />);
   expect(screen.getByText("Codex")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Mode: Full access. Change mode" }));
   fireEvent.click(screen.getByText("Ask for approval"));
   expect(onMode).toHaveBeenCalledWith("ask");
-  rerender(<HeaderTrail codex mode="full_access" onMode={onMode} />);
+  rerender(<HeaderTrail agent="codex" mode="full_access" onMode={onMode} />);
   expect(screen.queryByText("Codex")).toBeNull();
   expect(screen.getByRole("button", { name: "Mode: Full access. Change mode" })).toBeTruthy();
 });
 
 test("a Codex Bot keeps the owner's reviewer and describes all three permission choices", () => {
   const onMode = vi.fn();
-  render(<HeaderTrail codex codexBot mode="auto_review" onMode={onMode} />);
+  render(<HeaderTrail agent="codex" bot mode="auto_review" onMode={onMode} />);
   fireEvent.click(screen.getByRole("button", { name: "Mode: Approve for me. Change mode" }));
   const items = screen.getAllByRole("menuitem");
   expect(items).toHaveLength(3);
@@ -369,7 +369,7 @@ test("a Codex Bot keeps the owner's reviewer and describes all three permission 
 
 test("an ordinary Codex chat keeps its own descriptions and can select its reviewer", () => {
   const onMode = vi.fn();
-  render(<HeaderTrail codex mode="ask" onMode={onMode} />);
+  render(<HeaderTrail agent="codex" mode="ask" onMode={onMode} />);
   fireEvent.click(screen.getByRole("button", { name: "Mode: Ask for approval. Change mode" }));
   expect(screen.getByText("Approve for me").closest(".mi")?.textContent).toContain(
     "Let Codex review requests for extra access",
@@ -380,8 +380,13 @@ test("an ordinary Codex chat keeps its own descriptions and can select its revie
   expect(onMode).toHaveBeenCalledWith("auto_review");
 });
 
+test("a locked Codex mode explains when permissions can change", () => {
+  render(<HeaderTrail agent="codex" mode="ask" modeLocked onMode={vi.fn()} />);
+  expect(screen.getByTitle("Change permissions between turns")).toBeTruthy();
+});
+
 test("a Codex worker keeps a read-only permission chip", () => {
-  render(<HeaderTrail codex codexWorker mode="auto_review" onMode={vi.fn()} />);
+  render(<HeaderTrail agent="codex" worker mode="auto_review" onMode={vi.fn()} />);
   const chip = screen.getByTitle(/^Set when another chat started this one\. /);
   expect(chip.hasAttribute("disabled")).toBe(true);
   expect(chip.textContent).toContain("Approve for me");
