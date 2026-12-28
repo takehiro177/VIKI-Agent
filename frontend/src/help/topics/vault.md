@@ -6,6 +6,10 @@ The vault holds what your organization knows, what it decided and why. Browse, s
 
 A vault made with **Start with VIKI** keeps each decision as a note in `decisions/`, with the person's words, the reason and the options that were turned down. Tell a chat what you decided, or use `/decide`. Chats and Bots look there before they ask you. **Everything else** and **All notes** list these notes.
 
+## Vault updates
+
+When a new version of VIKI Agent changes the files **Start with VIKI** ships, a notice says so. **Review files** lists the changes under **Settings** › **Instructions and Persona**. In a vault you built yourself that has a team Bot, **Review in a chat** drafts a comparison that asks before changing anything. **Dismiss until the next version** hides the notice for this vault.
+
 ## Share a vault through Git
 
 People in your organization can share one private Git repository for the vault. Each

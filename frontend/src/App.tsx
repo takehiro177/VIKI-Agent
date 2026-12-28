@@ -6088,6 +6088,8 @@ export function App({
     profileApi,
     patch: (changes) => shellStore.patch(changes),
     knownIds: shellSnapshot.workspaces?.workspaces.map((item) => item.workspace_id) ?? [],
+    // Updates are taken on Settings pages and in chats: read again on the way there and back.
+    refreshKey: nav.view,
   });
   // Instructions and Persona compares a hand-built vault from the version saved for it.
   const savedBase = activeVault

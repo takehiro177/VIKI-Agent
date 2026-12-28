@@ -158,7 +158,25 @@ test("a hand-built vault with a seat and no base saves today's version and shows
   await settled();
   expect(patched(props)).toEqual({ [A]: { base: 33 } });
   expect(result.current.files).toBeNull();
-  expect(props.starterPlan).toHaveBeenCalledTimes(1);
+  expect(props.starterPlan.mock.calls).toEqual([[A], [A, 33]]);
+});
+
+test("an older review record counts on the first read of a hand-built vault", async () => {
+  const hand = { ...plan(), hand_built: true as const };
+  const props = input({ plan: async (_id, base) => (base === undefined ? none : hand) });
+  const { result } = run(props);
+  await waitFor(() => expect(result.current.files).toEqual(hand));
+  expect(patched(props)).toEqual({ [A]: { base: 33 } });
+});
+
+test("a new refresh key reads again, so updated Bot text leaves the notice", async () => {
+  const props = input();
+  const hook = run(props);
+  await waitFor(() => expect(hook.result.current.bots).toBe(1));
+  props.profileApi.get.mockImplementation(async () => definition(chief.starter.instructions));
+  hook.rerender({ ...props, refreshKey: "settings" });
+  await waitFor(() => expect(hook.result.current.bots).toBe(0));
+  expect(hook.result.current.files).not.toBeNull();
 });
 
 test("a hand-built vault with a saved base is planned from it", async () => {

@@ -1,6 +1,7 @@
 /**
  * What an app update brought to the active vault: newer vault files and team Bot text that differs.
- * Each is read once per vault. What was dismissed lives in the `vaults.updates_seen` setting.
+ * Each is read once per vault and again when `refreshKey` changes, so an update the owner just took
+ * leaves the notice. What was dismissed lives in the `vaults.updates_seen` setting.
  */
 import { useEffect, useRef, useState } from "react";
 import type { StarterPlan } from "../clients/app/shellApi";
@@ -105,6 +106,8 @@ export interface VaultUpdatesInput {
   patch(changes: Record<string, unknown>): Promise<unknown>;
   /** Registered workspaces, whose entries are dropped last. */
   knownIds?: readonly string[];
+  /** A change reads the vault again. */
+  refreshKey?: string;
 }
 
 interface Read {
@@ -128,7 +131,7 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
   latest.current = input;
   const [read, setRead] = useState<Read | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
-  const { vaultId, effective } = input;
+  const { vaultId, effective, refreshKey } = input;
   const ready = Boolean(effective);
   const hasPlan = Boolean(input.starterPlan);
   const hasBots = Boolean(input.botsApi);
@@ -144,7 +147,6 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
   useEffect(() => {
     if (!vaultId || !ready) return;
     let live = true;
-    setRead(null);
     const { starterPlan, botsApi, profileApi } = latest.current;
     const rows = botsApi
       ? botsApi.list().then(
@@ -160,11 +162,13 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
       // No starter record: only a vault that uses the team is compared.
       const all = await rows;
       if (!live || !all || !teamRoster(all, vaultId).seats.some(({ bot }) => bot)) return undefined;
-      const { base } = seenOf(latest.current.effective, vaultId);
+      let { base } = seenOf(latest.current.effective, vaultId);
       if (base === undefined) {
-        if (isVersion(plan.to_version)) save(vaultId, { base: plan.to_version });
-        return undefined;
+        if (!isVersion(plan.to_version)) return undefined;
+        base = plan.to_version;
+        save(vaultId, { base });
       }
+      // The server compares from an older review record when the vault has one.
       const compared = await starterPlan(vaultId, base);
       return compared.state === "none" ? undefined : compared;
     }
@@ -184,7 +188,7 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
     return () => {
       live = false;
     };
-  }, [vaultId, ready, hasPlan, hasBots, hasProfiles]);
+  }, [vaultId, ready, hasPlan, hasBots, hasProfiles, refreshKey]);
 
   const current = read && read.vaultId === vaultId && ready ? read : null;
   const seen = current ? seenOf(effective, current.vaultId) : {};

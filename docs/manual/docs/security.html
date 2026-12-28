@@ -2140,8 +2140,11 @@ another program wrote the file); a note&#x27;s stopped save works the same way. 
 does not bring the file back; if another program wrote it, that version stays.</div></li>
 <li><strong class="label-term">Starter updates</strong><div class="label-body">checking for a starter update only reads the vault&#x27;s <code>.viki/vault.json</code>,
 its starter files under <code>.claude/</code> and <code>_templates/</code>, <code>AGENTS.md</code>, <code>CLAUDE.md</code> and
-<code>system/starter-updates.md</code>, without following links. VIKI Agent writes none of them: the chat you send makes each change
-under your own hooks and permissions, and an AGENTS.md change waits for your Save.</div></li>
+<code>system/starter-updates.md</code>, without following links. The same bounded reads cover a vault
+without a starter record when it is compared for the update notice. VIKI Agent writes none of
+them: the chat you send makes each change under your own hooks and permissions, and an AGENTS.md
+change in the editor waits for your Save. For a vault you built yourself, the drafted message asks
+the chat to change nothing before your answer; that is an instruction to the chat, not a lock.</div></li>
 <li><strong class="label-term">Kanban updates</strong><div class="label-body">while VIKI Agent runs, it lists the notes directly in the active vault&#x27;s
 <code>kanban/</code> folder about once a second and compares their names, sizes, change times and file IDs.
 It reads no note text, does not follow a link or junction in place of that folder, and tells its
