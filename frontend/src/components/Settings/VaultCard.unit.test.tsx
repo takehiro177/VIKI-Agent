@@ -10,11 +10,13 @@ import { ShellApiError } from "../../clients/app/shellApi";
 import type { CommandArg, CommandId } from "../../commands";
 import { t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { SEEN_KEY } from "../../state/vaultUpdates";
 import {
   capabilitiesFixture,
   FAKE_WORKSPACE_ID,
   fakeShellApi,
   listingFixture,
+  settingsFixture,
   workspaceFixture,
 } from "../../testShell";
 import { FolderPickerProvider } from "../Onboarding/FolderPicker";
@@ -632,8 +634,7 @@ test("a failed openVault during Change vault… shows the refusal via errorText"
   );
 });
 
-// The starter-update badge: fetched only for a registered, non-pending-bootstrap, non-protected
-// vault row, and only when the api exposes `starterPlan` at all.
+// The starter-update badge: fetched only for a registered, non-pending-bootstrap vault row, and only when the api exposes `starterPlan` at all.
 
 const BADGE_TEXT = t("settings.starter.badge");
 
@@ -741,7 +742,7 @@ test("shows nothing when the starter-plan fetch rejects", async () => {
   expect(screen.queryByText(BADGE_TEXT)).toBeNull();
 });
 
-test("never fetches the starter plan for a protected vault", () => {
+test("shows the badge for a protected vault too", async () => {
   const workspace = workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID, policy: "protected" });
   const starterPlan = vi.fn(async () => starterPlanFixture({ notify: true }));
   const api = { ...fakeShellApi(), starterPlan };
@@ -753,8 +754,27 @@ test("never fetches the starter plan for a protected vault", () => {
       onCommand={onCommand}
     />,
   );
-  expect(starterPlan).not.toHaveBeenCalled();
-  expect(screen.queryByText(BADGE_TEXT)).toBeNull();
+  expect(await screen.findByText(BADGE_TEXT)).toBeTruthy();
+});
+
+test("plans a hand-built vault from its saved base, whatever was dismissed", async () => {
+  const workspace = workspaceFixture({ workspace_id: FAKE_WORKSPACE_ID });
+  const starterPlan = vi.fn(async () => starterPlanFixture({ notify: true, hand_built: true }));
+  const api = { ...fakeShellApi(), starterPlan };
+  const seen = JSON.stringify({ [FAKE_WORKSPACE_ID]: { base: 1, starter: 2 } });
+  render(
+    <VaultCard
+      api={api}
+      store={fakeStore()}
+      snapshot={{
+        ...snapshotFixture(activeVaultCapabilities(workspace), listingFixture([workspace])),
+        settings: settingsFixture({}, { effective: { [SEEN_KEY]: seen } }),
+      }}
+      onCommand={onCommand}
+    />,
+  );
+  expect(await screen.findByText(BADGE_TEXT)).toBeTruthy();
+  expect(starterPlan).toHaveBeenCalledWith(FAKE_WORKSPACE_ID, 1);
 });
 
 test("never fetches the starter plan while bootstrap has not completed", () => {

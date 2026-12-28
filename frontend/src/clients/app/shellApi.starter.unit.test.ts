@@ -153,6 +153,28 @@ test("starterPlan() refuses agents with a malformed sha256", async () => {
   expect((await refusal(api.starterPlan?.(FAKE_WORKSPACE_ID))).code).toBe("invalid_response");
 });
 
+test("starterPlan() adds ?base= and accepts a hand_built plan", async () => {
+  const plan: StarterPlan = { ...planFixture(), hand_built: true };
+  const { calls, api } = recorder(() => answer(plan));
+  expect(await api.starterPlan?.(FAKE_WORKSPACE_ID, 31)).toEqual(plan);
+  expect(calls[0]?.path).toBe(`/api/v2/vaults/${FAKE_WORKSPACE_ID}/starter?base=31`);
+});
+
+test("starterPlan() refuses a base outside 1 to 9999 without making a request", async () => {
+  const { calls, api } = recorder(() => answer(planFixture()));
+  for (const base of [0, 10000, 1.5, Number.NaN]) {
+    expect((await refusal(api.starterPlan?.(FAKE_WORKSPACE_ID, base))).code).toBe("invalid_input");
+  }
+  expect(calls).toHaveLength(0);
+});
+
+test("starterPlan() accepts hand_built only as true", async () => {
+  for (const hand_built of [false, "true", 1, null]) {
+    const { api } = recorder(() => answer({ ...planFixture(), hand_built }));
+    expect((await refusal(api.starterPlan?.(FAKE_WORKSPACE_ID))).code).toBe("invalid_response");
+  }
+});
+
 test("starterPlan() refuses agents carrying an extra key", async () => {
   const bad = { ...planFixture(), agents: { proposal: "x", sha256: SHA, extra: 1 } };
   const { api } = recorder(() => answer(bad));

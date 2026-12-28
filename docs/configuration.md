@@ -57,6 +57,12 @@ home](using-the-app.md#worktrees-a-chat-makes-in-the-work-home) for what lives t
 Each Claude process gets a private temp folder, `<data>/session-tmp/<8 hex>`, set as
 `CLAUDE_CODE_TMPDIR` and removed when the process ends.
 
+## Update notices
+
+What each vault's [update notice](using-the-app.md#choose-or-create-a-vault) has dismissed, and
+where a comparison starts, is kept in the app setting `vaults.updates_seen`, which no settings page
+shows.
+
 ## Optional messaging
 
 Set up Mattermost, Slack and Discord entirely in **Messaging**. Settings apply without restart.

@@ -8,7 +8,7 @@ import { type ReactElement, useEffect, useState } from "react";
 import type { StarterAction, StarterItem, StarterPlan } from "../../clients/app/shellApi";
 import type { Key } from "../../i18n/index";
 import { t, tf } from "../../i18n/t";
-import { chatItems, starterHandoff } from "./starterHandoff";
+import { chatItems, starterHandoff, starterReview } from "./starterHandoff";
 
 export interface StarterUpdateProps {
   workspaceId: string;
@@ -31,6 +31,16 @@ const GROUPS: readonly { action: StarterAction; label: Key }[] = [
   { action: "manual", label: "settings.starter.group.manual" },
   { action: "remove", label: "settings.starter.group.remove" },
   { action: "skip", label: "settings.starter.group.skip" },
+];
+
+/** A hand-built vault got nothing from VIKI Agent, so "unchanged since" and "you changed" would
+ * both be false there: every changed file sits under one heading. */
+const HAND_BUILT_GROUPS: readonly { actions: readonly StarterAction[]; label: Key }[] = [
+  { actions: ["add"], label: "settings.starter.group.add" },
+  { actions: ["replace", "editor", "merge"], label: "settings.starter.group.changed" },
+  { actions: ["manual"], label: "settings.starter.group.manual" },
+  { actions: ["remove"], label: "settings.starter.group.remove" },
+  { actions: ["skip"], label: "settings.starter.group.skip" },
 ];
 
 function itemRow(item: StarterItem): ReactElement {
@@ -80,11 +90,19 @@ export function StarterUpdate({
 
   const { plan } = state;
   if (plan.state === "none") return null;
+  const handBuilt = plan.hand_built === true;
   if (plan.state === "newer") {
-    return <p className="settings-note">{t("settings.starter.newer")}</p>;
+    // A hand-built vault has no starter files of VIKI Agent's for this to be about.
+    return handBuilt ? null : <p className="settings-note">{t("settings.starter.newer")}</p>;
+  }
+  const from = plan.from_version === null ? "unknown" : String(plan.from_version);
+  if (handBuilt && plan.state === "current") {
+    return <p className="settings-note">{tf("settings.starter.compared", { from })}</p>;
   }
 
-  const showAgents = plan.agents !== null && !protectedVault && onReviewAgents !== undefined;
+  // The editor button replaces the whole file, which is wrong for rules written by hand.
+  const showAgents =
+    !handBuilt && plan.agents !== null && !protectedVault && onReviewAgents !== undefined;
 
   function handleReviewAgents(): void {
     if (plan.agents === null || onReviewAgents === undefined) return;
@@ -122,11 +140,14 @@ export function StarterUpdate({
     );
   }
 
-  const from = plan.from_version === null ? "unknown" : String(plan.from_version);
-  const showChat = chatItems(plan, protectedVault).length > 0 || plan.notify;
+  const showChat = handBuilt || chatItems(plan, protectedVault).length > 0 || plan.notify;
+  const groups = handBuilt
+    ? HAND_BUILT_GROUPS
+    : GROUPS.map(({ action, label }) => ({ actions: [action], label }));
+  const intro = handBuilt ? "settings.starter.hand_built_intro" : "settings.starter.intro";
 
   function handleDraft(): void {
-    const sent = onDraft(starterHandoff(plan, protectedVault));
+    const sent = onDraft(handBuilt ? starterReview(plan) : starterHandoff(plan, protectedVault));
     setDraftResult(sent ? "sent" : "no_editor");
   }
 
@@ -135,13 +156,13 @@ export function StarterUpdate({
       <div className="settings-card-head">
         <h3 className="settings-card-title">{t("settings.starter.heading")}</h3>
       </div>
-      <p>{tf("settings.starter.intro", { to: plan.to_version, from })}</p>
+      <p>{tf(intro, { to: plan.to_version, from })}</p>
 
-      {GROUPS.map(({ action, label }) => {
-        const items = plan.items.filter((item) => item.action === action);
+      {groups.map(({ actions, label }) => {
+        const items = plan.items.filter((item) => actions.includes(item.action));
         if (items.length === 0) return null;
         return (
-          <div key={action}>
+          <div key={label}>
             <h4>{t(label)}</h4>
             {items.map(itemRow)}
           </div>
@@ -152,7 +173,7 @@ export function StarterUpdate({
         <div className="settings-actions">
           {showChat && (
             <button type="button" className="btn go sm" onClick={handleDraft}>
-              {t("settings.starter.update_in_chat")}
+              {t(handBuilt ? "settings.starter.review_in_chat" : "settings.starter.update_in_chat")}
             </button>
           )}
           {showAgents && (
@@ -165,7 +186,7 @@ export function StarterUpdate({
 
       {draftResult === "sent" && (
         <p className="settings-note" role="status">
-          {t("settings.starter.drafted")}
+          {t(handBuilt ? "settings.starter.review_drafted" : "settings.starter.drafted")}
         </p>
       )}
       {draftResult === "no_editor" && (

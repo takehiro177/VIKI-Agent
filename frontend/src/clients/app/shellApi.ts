@@ -431,6 +431,8 @@ export interface StarterPlan {
   notify: boolean;
   items: StarterItem[];
   agents: { proposal: string; sha256: string } | null;
+  /** Planned from a base version, for a vault with no starter record: review, never update. */
+  hand_built?: true;
 }
 
 export interface ShellApi {
@@ -482,7 +484,7 @@ export interface ShellApi {
     keys: string[],
   ): Promise<SettingsPatchResult>;
   reset(commandId: string, categories: ResetCategory[]): Promise<ResetResult>;
-  starterPlan?(workspaceId: string): Promise<StarterPlan>;
+  starterPlan?(workspaceId: string, base?: number): Promise<StarterPlan>;
 }
 
 export interface ShellApiOptions {
@@ -1097,7 +1099,9 @@ function parseStarterAgents(value: unknown): void {
 
 function parseStarterPlan(value: unknown): StarterPlan {
   const row = object(value);
-  if (!exactKeys(row, STARTER_PLAN_KEYS)) invalidResponse();
+  const handBuilt = Object.hasOwn(row, "hand_built");
+  const keys = handBuilt ? [...STARTER_PLAN_KEYS, "hand_built"] : STARTER_PLAN_KEYS;
+  if (!exactKeys(row, keys) || (handBuilt && row.hand_built !== true)) invalidResponse();
   array(row.items).forEach(parseStarterItem);
   parseStarterAgents(row.agents);
   if (
@@ -1546,10 +1550,13 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
       const { body } = await call("/api/v2/data/reset", "POST", DEFAULT_TIMEOUT_MS, payload);
       return parseResetResult(body);
     },
-    async starterPlan(workspaceId) {
+    async starterPlan(workspaceId, base) {
       if (!uuid(workspaceId)) invalidInput();
+      if (base !== undefined && !(Number.isInteger(base) && base >= 1 && base <= 9999))
+        invalidInput();
+      const query = base === undefined ? "" : `?base=${base}`;
       const { body } = await call(
-        `/api/v2/vaults/${workspaceId}/starter`,
+        `/api/v2/vaults/${workspaceId}/starter${query}`,
         "GET",
         DEFAULT_TIMEOUT_MS,
       );
