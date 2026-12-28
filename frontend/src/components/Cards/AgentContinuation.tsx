@@ -1,5 +1,5 @@
 import { type ReactElement, useEffect, useId, useRef, useState } from "react";
-import { tf } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { formatResetTime } from "./ErrorCard";
 
@@ -67,7 +67,7 @@ export function AgentContinuation({
         onPointerDown={(event) => event.currentTarget.setPointerCapture?.(event.pointerId)}
         onClick={reason ? undefined : onContinue}
       >
-        {tf("chat.agent.continue_with", { agent: agentLabel(agent) })}
+        {t(`chat.agent.continue.${agent}`)}
       </button>
       {reason ? (
         <span className="card-note" id={reasonId}>

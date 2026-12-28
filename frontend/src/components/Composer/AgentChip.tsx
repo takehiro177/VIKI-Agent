@@ -78,7 +78,7 @@ export function AgentChip({
                 <span className="chip-model-text">
                   <span className="chip-model-label">
                     {carriesContext
-                      ? tf("chat.agent.continue_with", { agent: agentLabel(other) })
+                      ? t(`chat.agent.continue.${other}`)
                       : tf("chat.agent.new", { agent: agentLabel(other) })}
                   </span>
                   {detail(other) && <span className="d chip-model-desc">{detail(other)}</span>}

@@ -15,7 +15,9 @@ export const catalog = defineCatalog({
     "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",
     "chat.agent.account.sign_in_again": "Sign in again",
     "chat.agent.account.cancel": "Cancel sign-in",
-    "chat.agent.account.check": "Check {agent}",
+    // Written out, one per agent: the help names these buttons (helpDrift).
+    "chat.agent.account.check.claude": "Check Claude Code",
+    "chat.agent.account.check.codex": "Check Codex",
     "chat.agent.account.checking": "Checking {agent}…",
     "chat.agent.account.unknown": "{agent} status is unknown.",
     "chat.agent.account.guide.codex": "Codex CLI setup",
@@ -40,7 +42,8 @@ export const catalog = defineCatalog({
     "chat.agent.label": "Agent: {agent}",
     "chat.agent.row": "{now} now, {before} before",
     "chat.agent.choose": "Choose an agent",
-    "chat.agent.continue_with": "Continue with {agent}",
+    "chat.agent.continue.claude": "Continue with Claude Code",
+    "chat.agent.continue.codex": "Continue with Codex",
     "chat.agent.continue_detail":
       "This chat goes on here with {agent}, which gets the text it has not seen.",
     "chat.agent.new": "New chat with {agent}",
