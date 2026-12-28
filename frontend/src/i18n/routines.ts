@@ -106,8 +106,9 @@ export const catalog = defineCatalog({
     "routines.reason.other": "Other ({code})",
 
     "routines.action.edit": "Edit",
-    "routines.action.test": "Test run",
     "routines.action.run_now": "Run now",
+    "routines.action.run_first":
+      "Run it once successfully, then you can turn on its schedule with Enable.",
     "routines.action.enable": "Enable",
     "routines.action.pause": "Pause",
     "routines.action.archive": "Archive",
@@ -195,6 +196,10 @@ export const catalog = defineCatalog({
     "routines.editor.kind_manual": "Manual only",
     "routines.editor.kind_daily": "Daily",
     "routines.editor.kind_weekly": "Weekly",
+    "routines.editor.kind_monthly": "Monthly",
+    "routines.editor.month_days": "Days of the month",
+    "routines.editor.month_days_note":
+      "Pick 31 for the last day of every month. A day past a month's end runs on its last day.",
     "routines.editor.times": "Times",
     "routines.editor.run_if": "Scheduled runs",
     "routines.editor.run_if_always": "Always run",
@@ -202,15 +207,15 @@ export const catalog = defineCatalog({
     "routines.editor.run_if_changed": "Only when a note changed",
     "routines.editor.seat": "Seat",
     "routines.editor.seat_note":
-      "Before each scheduled time, checks kanban/ in this routine's vault for a note with status: todo and the tag owner/<seat>. Use lowercase letters, digits and hyphens. Test run and Run now always run.",
+      "Before each scheduled time, checks kanban/ in this routine's vault for a note with status: todo and the tag owner/<seat>. Use lowercase letters, digits and hyphens. Run now always runs.",
     "routines.editor.folder": "Folder",
     "routines.editor.folder_note":
-      "Before each scheduled time, lists the notes in this folder of the routine's vault, such as 00-inbox, without reading them. The time runs when one was added or edited after the start of the routine's last run at this version that succeeded or stopped at a draft, and runs as usual when there is no such run yet. A folder with no notes, or a misspelled one, never counts as changed. Test run and Run now always run.",
+      "Before each scheduled time, lists the notes in this folder of the routine's vault, such as 00-inbox, without reading them. The time runs when one was added or edited after the start of the routine's last run at this version that succeeded or stopped at a draft, and runs as usual when there is no such run yet. A folder with no notes, or a misspelled one, never counts as changed. Run now always runs.",
     "routines.editor.on_confirmation": "When a confirmation is needed",
     "routines.editor.on_confirmation_wait": "Wait until the time limit",
     "routines.editor.on_confirmation_stop": "Stop at a draft",
     "routines.editor.stop_note":
-      "Denies a permission or plan request at once, so Claude finishes with a draft and reports what needs your decision. Questions still wait. Applies to test runs too.",
+      "Denies a permission or plan request at once, so Claude finishes with a draft and reports what needs your decision. Questions still wait. Applies to Run now too.",
     "routines.editor.add_time": "Add a time",
     "routines.editor.remove_time": "Remove",
     "routines.editor.days": "Days",
@@ -228,7 +233,7 @@ export const catalog = defineCatalog({
     "routines.editor.save": "Save",
     "routines.editor.saving": "Saving…",
     "routines.editor.cancel": "Cancel",
-    "routines.editor.retest": "After you save, it needs a test run again.",
+    "routines.editor.retest": "After you save, run it successfully again before you can enable it.",
     "routines.editor.enabled_note":
       "What you save is used from the next scheduled run. A run in progress continues with its original content.",
     "routines.editor.no_profiles": "There are no profiles yet. Create one in Bots › Bot settings.",

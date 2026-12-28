@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import time as time_module
+from calendar import monthrange
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -101,11 +102,20 @@ def _local_slot(day: date, hhmm: str, zone: ZoneInfo) -> tuple[datetime, bool, s
     return basis, False, ""
 
 
-def _bounds(schedule: dict[str, Any]) -> tuple[date | None, date | None, set[int] | None]:
+def _bounds(schedule: dict[str, Any]) -> tuple[date | None, date | None]:
     start_date = date.fromisoformat(schedule["start_date"]) if schedule["start_date"] else None
     end_date = date.fromisoformat(schedule["end_date"]) if schedule["end_date"] else None
-    days = set(schedule["days"]) if schedule["kind"] == "weekly" else None
-    return start_date, end_date, days
+    return start_date, end_date
+
+
+def _runs_on(schedule: dict[str, Any], day: date) -> bool:
+    """A monthly day past the month's end runs on its last day, so 31 means the last day."""
+    if schedule["kind"] == "weekly":
+        return day.isoweekday() in schedule["days"]
+    if schedule["kind"] == "monthly":
+        last = monthrange(day.year, day.month)[1]
+        return day.day in schedule["days"] or (day.day == last and max(schedule["days"]) > last)
+    return True
 
 
 def _governs(ordered: Sequence[RevisionPlan], index: int) -> tuple[datetime, datetime | None]:
@@ -129,7 +139,7 @@ def slots(
         if (governs_to is not None and governs_to <= lo) or governs_from > hi:
             continue
         zone = ZoneInfo(schedule["timezone"])
-        start_date, end_date, days = _bounds(schedule)
+        start_date, end_date = _bounds(schedule)
         # A midnight offset rollback can visit the next local date inside a UTC window whose
         # endpoints both show the previous date. Keep one adjacent date on either side.
         first = max(lo, governs_from)
@@ -144,7 +154,7 @@ def slots(
             in_range = (start_date is None or day >= start_date) and (
                 end_date is None or day <= end_date
             )
-            if in_range and (days is None or day.isoweekday() in days):
+            if in_range and _runs_on(schedule, day):
                 for hhmm in schedule["times"]:
                     try:
                         key = (schedule["timezone"], day, hhmm)
@@ -184,14 +194,14 @@ def next_five(revisions: Sequence[RevisionPlan], now: datetime) -> list[dict[str
         if governs_to is not None and governs_to <= now:
             continue
         zone = ZoneInfo(schedule["timezone"])
-        start_date, end_date, days = _bounds(schedule)
+        start_date, end_date = _bounds(schedule)
         day = now.astimezone(zone).date()
         if start_date is not None:
             day = max(day, start_date)
         for _ in range(SCAN_DAYS):
             if counted >= 5 or (end_date is not None and day > end_date):
                 break
-            if days is None or day.isoweekday() in days:
+            if _runs_on(schedule, day):
                 for hhmm in schedule["times"]:
                     try:
                         basis, is_gap, note = _local_slot(day, hhmm, zone)
@@ -566,7 +576,7 @@ class Scheduler:
                         continue
                     governs_from, governs_to = _governs(plan.revisions, index)
                     first = max(now, parse_stamp(plan.enabled_since), governs_from)
-                    start_date, end_date, _days = _bounds(schedule)
+                    start_date, end_date = _bounds(schedule)
                     zone = ZoneInfo(schedule["timezone"])
                     # Only a future local start can move this cursor. Converting a past
                     # year-one midnight east of UTC can underflow Python's datetime.
@@ -581,8 +591,8 @@ class Scheduler:
                         end_date is not None and first.astimezone(zone).date() > end_date
                     ):
                         continue
-                    # Daily/weekly schedules show a real slot within two weeks even if the first
-                    # week's local time falls in a DST gap. The revision bounds still govern it.
+                    # A real slot lies within two weeks (monthly: nine) even if the first one's
+                    # local time falls in a DST gap. The revision bounds still govern it.
                     try:
                         last_local = datetime.combine(
                             date.max, clock_time.max, tzinfo=zone
@@ -591,7 +601,8 @@ class Scheduler:
                         last_local = datetime.max.replace(tzinfo=UTC)
                     if first > last_local:
                         continue
-                    search_end = first + min(timedelta(days=15), last_local - first)
+                    reach = timedelta(days=63 if schedule["kind"] == "monthly" else 15)
+                    search_end = first + min(reach, last_local - first)
                     if governs_to is not None:
                         search_end = min(search_end, governs_to)
                     if any(

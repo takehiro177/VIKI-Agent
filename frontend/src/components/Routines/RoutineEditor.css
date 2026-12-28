@@ -66,6 +66,17 @@
   width: 100%;
 }
 
+.routine-editor-monthdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  max-width: 420px;
+}
+
+.routine-editor-monthdays legend,
+.routine-editor-monthdays p {
+  grid-column: 1 / -1;
+}
+
 .routine-editor-add {
   align-self: flex-start;
 }

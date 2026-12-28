@@ -262,8 +262,8 @@ trusted project's open GitHub issues and its branch's pull request, checks and r
     (`tier`). A Bot's copy whose chat, thread or Bot was deleted does not wait. The sweep keeps
     the branch and, for a worktree a chat made in the work home, its scratch folder. **Remove
     from list** does not wait either, and deletes that scratch folder.
-- **Routines and Bots:** a routine run, a test run included, gets its profile's MCP servers, its
-  pinned permission mode (a test run uses the pin) and, for a Bot's profile, that Bot's identity,
+- **Routines and Bots:** a routine run, one from **Run now** included, gets its profile's MCP servers, its
+  pinned permission mode (**Run now** uses the pin) and, for a Bot's profile, that Bot's identity,
   recall, write fence and MCP gate. Turning on a routine that takes waiting cards needs Apply, since its run counts as a
   vault card's first Start. Otherwise a chat adds a routine, and tests and turns it on by itself,
   only for a profile with no MCP servers and no pinned permission mode that skips

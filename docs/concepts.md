@@ -634,7 +634,7 @@ history and notification behavior.
 
 A routine can also wait for work and stop short of acting:
 
-- **Only when a card is waiting:** a daily or weekly routine looks for `todo` cards
+- **Only when a card is waiting:** a scheduled routine looks for `todo` cards
   tagged for its seat in the vault's `kanban/` folder. A complete check with no match records
   **Skipped**. An incomplete check can start one run without a named card.
 - **Stop at a draft:** with this setting, a run's permission and plan requests are denied at

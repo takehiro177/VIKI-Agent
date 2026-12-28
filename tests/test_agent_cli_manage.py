@@ -166,6 +166,12 @@ def test_routine_edit_sends_only_the_changed_fields() -> None:
     assert body == {"expected_revision": 3, "changes": {"prompt": "New", "deadline_minutes": 45}}
 
 
+def test_routine_edit_takes_monthly_days() -> None:
+    _method, _op, body = _edit("--monthly", "31,1", "--at", "09:00")
+    schedule = body["changes"]["schedule"]
+    assert (schedule["kind"], schedule["days"]) == ("monthly", [1, 31])
+
+
 def test_routine_edit_keeps_the_stored_timezone_and_dates() -> None:
     _method, _op, body = _edit("--weekly", "5,1", "--at", "18:00,08:00")
     assert body["changes"] == {
@@ -227,6 +233,9 @@ _MANUAL = {
         (["--timezone", "Asia/Tokyo"], "manual_timezone"),
         (["--at", "09:00"], "unexpected_at"),
         (["--weekly", "1"], "missing_at"),
+        (["--monthly", "1"], "missing_at"),
+        (["--monthly", "32", "--at", "09:00"], "invalid_day"),
+        (["--weekly", "8", "--at", "09:00"], "invalid_day"),
     ],
 )
 def test_routine_edit_schedule_mistakes_send_no_change(flags: list[str], code: str) -> None:

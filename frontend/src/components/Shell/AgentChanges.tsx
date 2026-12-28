@@ -79,7 +79,12 @@ function scheduleText(schedule: ScheduleSummary): string {
   if (schedule.kind === "manual") return "Manual only";
   const at = schedule.times.length > 0 ? ` at ${schedule.times.join(", ")}` : "";
   const timezone = schedule.timezone ? `, ${schedule.timezone}` : "";
-  const label = schedule.kind === "daily" ? "Daily" : dayList(schedule.days) || "Weekly";
+  const label =
+    schedule.kind === "daily"
+      ? "Daily"
+      : schedule.kind === "monthly"
+        ? `Monthly on day ${schedule.days.join(", ")}`
+        : dayList(schedule.days) || "Weekly";
   return `${label}${at}${timezone}`;
 }
 
@@ -357,7 +362,7 @@ function scheduleValue(value: unknown): string | null {
   const { kind, times, days, timezone, start_date, end_date } = row;
   if (
     !Object.keys(row).every((key) => SCHEDULE_KEYS.has(key)) ||
-    (kind !== "manual" && kind !== "daily" && kind !== "weekly") ||
+    (kind !== "manual" && kind !== "daily" && kind !== "weekly" && kind !== "monthly") ||
     !Array.isArray(times) ||
     !Array.isArray(days) ||
     !(timezone === null || typeof timezone === "string")

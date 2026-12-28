@@ -91,7 +91,7 @@ _FIX_BY_CODE = {
         "VIKI Agent does not take one of these values; change it. A routine's deadline is 5 to 240 "
         "minutes; names, texts and IDs have limits too."
     ),
-    "invalid_schedule": "Use 1 to 4 different times as HH:MM, and with --weekly days 1 to 7.",
+    "invalid_schedule": "Use 1 to 4 times as HH:MM, --weekly days 1 to 7, --monthly days 1 to 31.",
     "invalid_timezone": "Use an IANA time zone name, such as Asia/Tokyo or UTC.",
     "unchanged": "Nothing to change: it is saved already.",
     "secret_key": "Change it in Settings.",
@@ -291,6 +291,7 @@ _ROUTINE_EDIT_FLAGS = (
     "prompt_file",
     "daily",
     "weekly",
+    "monthly",
     "at",
     "timezone",
     "deadline_minutes",
@@ -360,6 +361,7 @@ def parser() -> argparse.ArgumentParser:
     schedule_group = routines_add.add_mutually_exclusive_group()
     schedule_group.add_argument("--daily")
     schedule_group.add_argument("--weekly")
+    schedule_group.add_argument("--monthly")
     routines_add.add_argument("--at")
     routines_add.add_argument("--timezone")
     routines_add.add_argument("--stop-at-confirmation", action="store_true")
@@ -389,7 +391,10 @@ def parser() -> argparse.ArgumentParser:
     edit_schedule = routines_edit.add_mutually_exclusive_group()
     edit_schedule.add_argument("--daily", help="HH:MM[,...]")
     edit_schedule.add_argument("--weekly", help="Days 1-7, Monday=1; needs --at.")
-    routines_edit.add_argument("--at", help="HH:MM[,...], with --weekly.")
+    edit_schedule.add_argument(
+        "--monthly", help="Days 1-31 of the month, past its end the last day; needs --at."
+    )
+    routines_edit.add_argument("--at", help="HH:MM[,...], with --weekly or --monthly.")
     routines_edit.add_argument("--timezone")
     routines_edit.add_argument("--deadline-minutes", type=int)
     confirmation = routines_edit.add_mutually_exclusive_group()
@@ -948,16 +953,16 @@ def _parse_times(raw: str) -> list[str]:
     return sorted(set(values))
 
 
-def _parse_days(raw: str) -> list[int]:
+def _parse_days(raw: str, *, monthly: bool = False) -> list[int]:
+    highest = 31 if monthly else 7
+    span = "1-31" if monthly else "1-7 (Monday=1)"
     values = [item for item in raw.split(",") if item]
     if not values:
-        raise _CliError("invalid_day", "No days given.", "Use 1-7, Monday=1, like 1,3,5.")
+        raise _CliError("invalid_day", "No days given.", f"Use {span}, like 1,3,5.")
     days: list[int] = []
     for item in values:
-        if not item.isdigit() or not 1 <= int(item) <= 7:
-            raise _CliError(
-                "invalid_day", f"{item!r} is not a day 1-7 (Monday=1).", "Use 1-7, Monday=1."
-            )
+        if not item.isdigit() or not 1 <= int(item) <= highest:
+            raise _CliError("invalid_day", f"{item!r} is not a day {span}.", f"Use {span}.")
         days.append(int(item))
     return sorted(set(days))
 
@@ -1072,30 +1077,32 @@ def _read_text(path: str, code: str, limit: int | None = None) -> str:
 
 
 def _flag_schedule(args: argparse.Namespace) -> dict[str, Any] | None:
-    """The kind, times and days that --daily or --weekly name; None when neither is given."""
-    if args.at is not None and args.weekly is None:
+    """The kind, times and days that --daily, --weekly or --monthly name; None when none is."""
+    if args.at is not None and args.weekly is None and args.monthly is None:
         raise _CliError(
             "unexpected_at",
-            "--at only applies with --weekly.",
-            "Add --weekly D[,...], or drop --at.",
+            "--at only applies with --weekly or --monthly.",
+            "Add --weekly D[,...] or --monthly D[,...], or drop --at.",
         )
     if args.daily is not None:
         return {"kind": "daily", "times": _parse_times(args.daily), "days": []}
-    if args.weekly is None:
+    if args.weekly is None and args.monthly is None:
         return None
+    kind = "weekly" if args.weekly is not None else "monthly"
     if args.at is None:
         raise _CliError(
             "missing_at",
-            "--weekly needs --at HH:MM[,...].",
+            f"--{kind} needs --at HH:MM[,...].",
             "Add --at, for example --at 09:00.",
         )
-    return {"kind": "weekly", "times": _parse_times(args.at), "days": _parse_days(args.weekly)}
+    days = _parse_days(getattr(args, kind), monthly=kind == "monthly")
+    return {"kind": kind, "times": _parse_times(args.at), "days": days}
 
 
 def _missing_timezone() -> _CliError:
     return _CliError(
         "missing_timezone",
-        "Daily and weekly routines need a timezone.",
+        "Scheduled routines need a timezone.",
         "Add --timezone, for example --timezone Asia/Tokyo",
     )
 
@@ -1104,7 +1111,7 @@ def _manual_timezone() -> _CliError:
     return _CliError(
         "manual_timezone",
         "A manual routine has no timezone.",
-        "Add --daily or --weekly with it, or drop --timezone.",
+        "Add --daily, --weekly or --monthly with it, or drop --timezone.",
     )
 
 

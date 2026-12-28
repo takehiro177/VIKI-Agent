@@ -9,7 +9,7 @@
  *   (orange) when above zero.
  * - Each row opens the routine: when (or the state when nothing is due), the name, and one chip:
  *   attention (orange), else running, else the last outcome (both dim), success included.
- * - `onRunNow`, when given, adds a "Run now" button to a row that is enabled or paused with no
+ * - `onRunNow`, when given, adds a "Run now" button to every row with no
  *   run already going. The button is disabled and reads "Starting…" until the list shows the
  *   new run; a failure leaves a note on the row until that row is clicked again, or until the list
  *   shows a new run after all (only the answer was lost).
@@ -73,7 +73,7 @@ function ordered(items: readonly RoutineItem[], sessions: Sessions): RoutineItem
 }
 
 function canRunNow(item: RoutineItem): boolean {
-  return (item.state === "enabled" || item.state === "paused") && !item.active_run;
+  return item.state !== "archived" && !item.active_run;
 }
 
 function Chip({ item, sessions }: { item: RoutineItem; sessions: Sessions }): ReactElement | null {

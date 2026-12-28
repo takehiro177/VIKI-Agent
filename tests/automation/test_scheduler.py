@@ -24,6 +24,7 @@ from viki_agent.automation.folder_changes import notes_changed
 from viki_agent.automation.kanban import card_key
 from viki_agent.automation.routines import (
     RevisionPlan,
+    RoutineError,
     RoutinePlan,
     RoutineService,
     parse_schedule,
@@ -2895,3 +2896,41 @@ async def test_a_clock_correction_never_restarts_a_pruned_completion(store: Sess
     await _pass(scheduler)
     assert len(runner.started) == 1
     assert all(row[0] != stamp(NINE) for row in _occurrences(store, routine_id))
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        ([15], ["2028-01-15", "2028-02-15", "2028-03-15", "2028-04-15"]),
+        # A day past a month's end runs on its last day, once (2028 is a leap year).
+        ([31], ["2028-01-31", "2028-02-29", "2028-03-31", "2028-04-30"]),
+        ([29, 30], ["2028-01-29", "2028-01-30", "2028-02-29", "2028-03-29", "2028-03-30"]),
+    ],
+)
+def test_slots_monthly_days(days: list[int], expected: list[str]) -> None:
+    schedule = _schedule("monthly", ["09:00"], days=days, zone="UTC")
+    lo = datetime(2028, 1, 1, tzinfo=UTC)
+    hi = datetime(2028, 4, 30, 23, 59, tzinfo=UTC)
+    found = [
+        instant.date().isoformat()
+        for instant, _ in slots([RevisionPlan(1, EARLY, schedule)], lo, hi)
+    ]
+    assert found[: len(expected)] == expected
+
+
+def test_next_five_monthly() -> None:
+    schedule = _schedule("monthly", ["09:00"], days=[31], zone="UTC")
+    items = next_five([RevisionPlan(1, EARLY, schedule)], datetime(2027, 1, 31, 10, tzinfo=UTC))
+    assert [item["at"][:10] for item in items] == [
+        "2027-02-28",
+        "2027-03-31",
+        "2027-04-30",
+        "2027-05-31",
+        "2027-06-30",
+    ]
+
+
+@pytest.mark.parametrize("days", [[], [0], [32], [2, 1], [1, 1]])
+def test_monthly_refuses_bad_days(days: list[int]) -> None:
+    with pytest.raises(RoutineError):
+        _schedule("monthly", ["09:00"], days=days, zone="UTC")

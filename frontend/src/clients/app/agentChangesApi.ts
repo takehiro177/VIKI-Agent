@@ -21,7 +21,7 @@ export interface SettingChangeSummary {
   reset: boolean;
 }
 export interface ScheduleSummary {
-  kind: "manual" | "daily" | "weekly";
+  kind: "manual" | "daily" | "weekly" | "monthly";
   times: string[];
   days: number[];
   timezone: string | null;
@@ -233,7 +233,7 @@ function ignoredOf(action: string, value: unknown): string {
   if (value === "" || value === "0") return "";
   return str(value) && IGNORED_COUNT.test(value) ? value : "unknown";
 }
-const SCHEDULE_KINDS = new Set(["manual", "daily", "weekly"]);
+const SCHEDULE_KINDS = new Set(["manual", "daily", "weekly", "monthly"]);
 const dateOrNone = (value: unknown): value is string | null | undefined =>
   value === undefined || value === null || str(value);
 

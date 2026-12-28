@@ -4,7 +4,7 @@ import { boundedJson } from "../boundedResponse";
  * checked for the fields the UI reads; a missing one is `invalid_response`. */
 
 export interface RoutineSchedule {
-  kind: "manual" | "daily" | "weekly";
+  kind: "manual" | "daily" | "weekly" | "monthly";
   times: string[];
   days: number[];
   timezone: string | null;

@@ -170,12 +170,12 @@ describe("BotRoutines", () => {
     expect(all.onSettings).not.toHaveBeenCalled();
   });
 
-  it("refuses a direct Test run after the current canonical context is blocked", async () => {
+  it("refuses a direct run after the current canonical context is blocked", async () => {
     const { api, all, view } = setup();
     await click("Morning");
     view.rerender(<BotRoutines {...all} blocked="This conversation is no longer canonical." />);
-    expect(screen.getByRole("button", { name: "Test run" }).matches(":disabled")).toBe(true);
-    await click("Test run");
+    expect(screen.getByRole("button", { name: "Run now" }).matches(":disabled")).toBe(true);
+    await click("Run now");
     expect(api.run).not.toHaveBeenCalled();
   });
   it("shows only exact owned IDs and explains attended scheduling", () => {
@@ -187,11 +187,11 @@ describe("BotRoutines", () => {
     ).toBeTruthy();
   });
 
-  it("uses existing Test-before-Enable, Enable/Pause and Run now controls", async () => {
+  it("uses existing run-before-Enable, Enable/Pause and Run now controls", async () => {
     const { api, all, view } = setup();
     await click("Morning");
     expect(screen.queryByRole("button", { name: "Enable" })).toBeNull();
-    await click("Test run");
+    await click("Run now");
     expect(api.run).toHaveBeenCalledWith("r1", expect.any(String), 1);
     expect(all.onRefresh).toHaveBeenCalled();
     api.get.mockResolvedValue(detail({ state: "tested", tested_revision: 1, state_revision: 2 }));
