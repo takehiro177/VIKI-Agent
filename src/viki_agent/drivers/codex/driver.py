@@ -41,7 +41,7 @@ from viki_agent.drivers.cards import MAX_PENDING_CARDS
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.app_calls import AppCalls
 from viki_agent.drivers.codex.inventory import read_inventory
-from viki_agent.drivers.codex.questions import QuestionRequest, question_request
+from viki_agent.drivers.codex.questions import QuestionRequest, question_request, refused_question
 from viki_agent.drivers.codex.transport import (
     CALL_TIMEOUT_S,
     QUESTION_FEATURE,
@@ -1178,7 +1178,7 @@ class CodexDriver:
                 if isinstance(answer, PermissionAnswer):
                     if answer.allow:
                         return False
-                    answer = QuestionAnswer()
+                    answer = QuestionAnswer(response=answer.message)
                 request.answer.set_result(answer)
                 return True
         if not isinstance(answer, PermissionAnswer):
@@ -1192,6 +1192,14 @@ class CodexDriver:
                 approval.answer.set_result(answer.allow)
                 return True
         return self._app_calls.respond(tool_use_id, answer.allow)
+
+    def permission_details(self, tool_use_id: str) -> Object | None:
+        if self._closing or self._edit_turn() is None:
+            return None
+        for request in self._questions.values():
+            if request.card.tool_use_id == tool_use_id and not request.answer.done():
+                return request.details()
+        return None
 
     def pending(self) -> list[str]:
         commands = [
@@ -1246,7 +1254,7 @@ class CodexDriver:
                 or any(q.item_id == item_id for q in self._questions.values())
                 or (request := question_request(item_id, params)) is None
             ):
-                return {"answers": {}}
+                return refused_question(params)
             self._questions[request_id] = request
             self._emit(request.card)
             return lambda: self._question_reply(request_id, request)

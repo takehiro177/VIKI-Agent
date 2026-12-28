@@ -165,6 +165,27 @@ _CHOICE = {
 _SECOND = {**_CHOICE, "id": "trim", "question": "Which trim?"}
 
 
+_DISMISSED = {
+    "color": {
+        "answers": ["The owner did not choose an answer. Do not assume an answer; ask in the chat."]
+    }
+}
+_REFUSED = {
+    "id": "ask",
+    "result": {
+        "answers": {
+            "color": {
+                "answers": [
+                    "VIKI Agent could not show the question card. "
+                    "Do not assume an answer; ask in plain text."
+                ]
+            }
+        }
+    },
+}
+_UNSUPPORTED = {"id": "ask", "error": {"code": -32601, "message": "Request is unsupported."}}
+
+
 def _question(**overrides: object) -> Entry:
     return out(
         {
@@ -288,8 +309,13 @@ def _question_turn(
             QuestionAnswer(response="Use the existing colors"),
             {"color": {"answers": ["Use the existing colors"]}},
         ),
-        (QuestionAnswer(), {}),
-        (PermissionAnswer(allow=False), {}),
+        (QuestionAnswer(), _DISMISSED),
+        (QuestionAnswer({"Unknown": "Blue"}), _DISMISSED),
+        (PermissionAnswer(allow=False), _DISMISSED),
+        (
+            PermissionAnswer(allow=False, message="Card queue full."),
+            {"color": {"answers": ["Card queue full."]}},
+        ),
     ],
 )
 async def test_codex_question_waits_for_one_answer(
@@ -346,6 +372,39 @@ async def test_codex_question_waits_for_one_answer(
         await driver.close()
 
 
+async def test_codex_question_without_blocking_flag_accepts_a_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = _question()
+    del question["frame"]["params"]["isBlocking"]
+    expected = {"id": "ask", "result": {"answers": {"color": {"answers": ["Red"]}}}}
+    done = asyncio.Event()
+
+    def emit(event: Event) -> None:
+        if isinstance(event, QuestionAsked):
+            assert driver.respond(event.tool_use_id, QuestionAnswer({"Which color?": "Red"}))
+        elif isinstance(event, TurnDone):
+            done.set()
+
+    driver, spawner = _question_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            question,
+            expect(expected),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        emit,
+    )
+    try:
+        await driver.open()
+        await driver.send("Choose colors")
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        assert spawner.children[0].process.replayer.seen[-1] == expected
+    finally:
+        await driver.close()
+
+
 async def test_codex_question_refuses_invalid_or_foreign_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -355,8 +414,7 @@ async def test_codex_question_refuses_invalid_or_foreign_requests(
         {"turnId": "past"},
         {"itemId": ""},
         {"isBlocking": 1},
-        {"questions": []},
-        {"questions": [None]},
+        {"isBlocking": None},
         {"questions": [_CHOICE] * 4},
         {"questions": [_CHOICE, {**_SECOND, "isSecret": True}]},
         {"questions": [{**_CHOICE, "isSecret": 0}]},
@@ -366,7 +424,9 @@ async def test_codex_question_refuses_invalid_or_foreign_requests(
         {"questions": [{**_CHOICE, "options": []}]},
         {"questions": [{**_CHOICE, "options": [{"label": "Blue", "description": 5}]}]},
     ):
-        steps.extend([_question(**invalid), expect({"id": "ask", "result": {"answers": {}}})])
+        steps.extend([_question(**invalid), expect(_REFUSED)])
+    for questions in ([], [None], [{"id": " "}], [{"id": 4}, _CHOICE], [{"id": "x" * 49153}]):
+        steps.extend([_question(questions=questions), expect(_UNSUPPORTED)])
     steps.append(
         _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"})
     )
@@ -386,7 +446,7 @@ async def test_codex_question_refuses_invalid_or_foreign_requests(
         assert isinstance(events[-1], TurnDone) and events[-1].status == "success"
         assert not driver.pending() and not any(isinstance(e, QuestionAsked) for e in events)
         replies = spawner.children[0].process.replayer.seen[6:]
-        assert replies == [{"id": "ask", "result": {"answers": {}}}] * (len(steps) // 2)
+        assert replies == [step["frame"] for step in steps if step["dir"] == "in"]
     finally:
         await driver.close()
 
@@ -2139,7 +2199,7 @@ async def test_a_codex_reader_can_only_read_on_start_resume_and_turn(
             out({"id": "grant", "method": "item/permissions/requestApproval", "params": grant}),
             expect({"id": "grant", "result": {"permissions": {}}}),
             _question(),
-            expect({"id": "ask", "result": {"answers": {}}}),
+            expect(_REFUSED),
             _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
         ],
         tmp_path,
@@ -2162,6 +2222,7 @@ async def test_a_codex_reader_can_only_read_on_start_resume_and_turn(
     assert not [event for event in events if isinstance(event, PermissionRequested | QuestionAsked)]
     seen = spawner.children[0].process.replayer.seen
     launch, _, turn = (frame["params"] for frame in seen[index : index + 3])
+    assert seen[-1] == _REFUSED
     assert launch["sandbox"] == "read-only" and turn["sandboxPolicy"] == READ_ONLY
     for request in (launch, turn):
         assert request["cwd"] == str(tmp_path)
