@@ -109,6 +109,10 @@ automatic compaction starts. Request compaction before that limit is reached.
 
 ## Chat and approve work
 
+Claude Code and Codex work together in one chat. You can [change the agent](#choose-an-agent),
+have it [hand work to the other one](#hand-work-to-another-agent) or have the other one
+[check its change](#have-a-change-checked).
+
 ### Choose an agent
 
 Select **New session** or press `Alt`+`N` to open a separate tab. Switch back to a draft tab
