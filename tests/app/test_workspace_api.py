@@ -1362,3 +1362,77 @@ def test_confirm_recreated_is_an_explicit_vault_choice(
         answer = client.post("/api/v2/vaults/open", headers=MUTATION, json=body)
         assert answer.status_code == 403
     assert calls == [False, False, True]
+
+
+def test_starter_route_plans_a_vault_without_a_starter_record_from_a_base(
+    tmp_path: Path,
+) -> None:
+    app, _ = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    created = client.post(
+        "/api/v2/vaults/create",
+        headers=MUTATION,
+        json={"command_id": COMMAND, "name": "Blank Vault"},
+    )
+    url = f"/api/v2/vaults/{created.json()['workspace']['workspace_id']}/starter"
+
+    planned = client.get(f"{url}?base={vault_storage.STARTER_VERSION}", headers=AUTH)
+    assert planned.status_code == 200
+    assert planned.json() == {
+        "state": "current",
+        "from_version": vault_storage.STARTER_VERSION,
+        "to_version": vault_storage.STARTER_VERSION,
+        "notify": False,
+        "items": [],
+        "agents": None,
+        "hand_built": True,
+    }
+    assert client.get(f"{url}?base=9999", headers=AUTH).json()["state"] == "newer"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "base=",
+        "base=0",
+        "base=10000",
+        "base=01",
+        "base=-1",
+        "base=1.0",
+        "base=%201",
+        "base=1%0A",
+        "base=%D9%A1",
+        "base=x",
+        "base=1&base=1",
+    ],
+)
+def test_starter_route_refuses_a_base_that_is_not_one_small_decimal(
+    tmp_path: Path, query: str
+) -> None:
+    app, _ = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    refused = client.get(f"/api/v2/vaults/{uuid.uuid4()}/starter?{query}", headers=AUTH)
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "invalid_body"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_starter_route_never_plans_from_a_base_behind_a_linked_viki_folder(
+    tmp_path: Path,
+) -> None:
+    app, workspaces = app_at(tmp_path)
+    client = TestClient(app, base_url=BASE)
+    created = client.post(
+        "/api/v2/vaults/create",
+        headers=MUTATION,
+        json={"command_id": COMMAND, "name": "Blank Vault"},
+    )
+    workspace_id = created.json()["workspace"]["workspace_id"]
+    root = Path(workspaces.get(workspace_id).root.display)
+    shutil.rmtree(root / ".viki", ignore_errors=True)
+    (tmp_path / "outside").mkdir()
+    make_junction(root / ".viki", tmp_path / "outside")
+
+    plan = client.get(f"/api/v2/vaults/{workspace_id}/starter?base=1", headers=AUTH)
+    assert plan.status_code == 200
+    assert plan.json()["state"] == "none"

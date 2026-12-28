@@ -2153,6 +2153,11 @@ text or a suggested name change. Choose **Compare** to inspect the text.
 If the Verifier profile still has its old starter name, the checkbox shows the old
 and new names. A custom name stays the same.
 
+When a Bot's text on a seat's own profile differs from this version's, a notice on every page of
+that vault says how many do, and **Review Bot text** opens **Settings › Bots**. The count includes
+your own edits. **Dismiss until the next version** keeps it quiet until the shipped seat text
+changes; see [Starter updates](using-the-app.md#choose-or-create-a-vault).
+
 **Update all** saves a new revision for each selected Bot. It updates the purpose,
 instructions and any name change shown beside the checkbox. The model, effort and
 other settings stay the same. Earlier revisions remain available

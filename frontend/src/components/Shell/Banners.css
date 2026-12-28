@@ -42,6 +42,22 @@
   margin-left: auto;
 }
 
+/* The update notice can hold two sentences and three buttons: each sentence on its own line and the
+   buttons on a row below, so a narrow centre column never stacks them beside the text. */
+.vault-update-banner {
+  flex-wrap: wrap;
+}
+
+.vault-update-lines {
+  display: flex;
+  flex-direction: column;
+  flex-basis: 100%;
+}
+
+.vault-update-banner .chat-only-banner-actions {
+  margin-left: 0;
+}
+
 /* AgentChanges' Apply/Reject sit in their own `.chat-only-banner-actions` row so the pair stays
    side by side at every width; this, not the rule above (written for a lone button, such as
    ReadinessBanner's), is what pushes that row to the edge, so the buttons inside it keep their

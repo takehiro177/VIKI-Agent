@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import type { StarterItem, StarterPlan } from "../../clients/app/shellApi";
-import { chatItems, starterHandoff } from "./starterHandoff";
+import { chatItems, starterHandoff, starterReview } from "./starterHandoff";
 
 const ADD: StarterItem = {
   path: ".claude/skills/example/SKILL.md",
@@ -240,5 +240,54 @@ describe("starterHandoff: closing", () => {
     ].join("\n");
     expect(handoff).toContain(expected);
     expect(handoff.endsWith(expected)).toBe(true);
+  });
+});
+
+describe("starterReview", () => {
+  const plan = planWith(ALL_ACTIONS, { from_version: 31, to_version: 33, hand_built: true });
+
+  test("asks for a comparison and never reads as an approval", () => {
+    const text = starterReview(plan);
+    expect(text.split("\n")[0]).toBe(
+      "Please compare VIKI Agent's vault files with this vault, starter version 31 to 33. This vault was not made from the starter, so its files may differ on purpose. Change nothing yet.",
+    );
+    expect(text).not.toContain("I approve this update");
+    expect(text).not.toMatch(/I approve|my explicit request|apply|commit/i);
+    expect(text).toContain("wait for my answer");
+    expect(text).toContain(
+      "Follow this vault's own rules for changing its skills and instructions.",
+    );
+    expect(text).toContain(
+      "Never edit `CLAUDE.md`, `.claude/settings.json` or anything under `.viki/`",
+    );
+    // Nothing that writes is named before the wait.
+    expect(text.indexOf("wait for my answer")).toBeLessThan(
+      text.indexOf("system/starter-updates.md"),
+    );
+    expect(text).toContain("even if I decline everything");
+    expect(text).toContain("starter_version: 33");
+    expect(text.endsWith("| Date | Version | File | Outcome |\n|---|---|---|---|\n```")).toBe(true);
+  });
+
+  test("lists new, changed, manual and no-longer-shipped files in that order", () => {
+    const text = starterReview(plan);
+    const headings = text.split("\n").filter((line) => /^##+ [A-Z`]/.test(line));
+    expect(headings.slice(0, 11)).toEqual([
+      "## New files",
+      "### `.claude/skills/example/SKILL.md`",
+      "## Changed files",
+      "### `system/log.md`",
+      "### `30-knowledge/some-note.md`",
+      "### `30-knowledge/no-base.md`",
+      "### `AGENTS.md`",
+      "## Files chats may not edit",
+      "### `CLAUDE.md`",
+      "## Files VIKI Agent no longer ships",
+      "## What to do",
+    ]);
+    expect(text).toContain("Show me; I change these myself.");
+    expect(text).toContain("- `_templates/old-template.md`");
+    expect(text).not.toContain("system/unreadable.md");
+    expect(text).toContain(MERGE_NO_BASE.text);
   });
 });

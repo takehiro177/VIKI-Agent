@@ -52,6 +52,7 @@ import { catalog as shell } from "./shell";
 import { catalog as tabs } from "./tabs";
 import { catalog as terminals } from "./terminals";
 import { catalog as vault } from "./vault";
+import { catalog as vaultUpdates } from "./vaultUpdates";
 import { catalog as workspaces } from "./workspaces";
 import { catalog as workTab } from "./workTab";
 import { catalog as worktrees } from "./worktrees";
@@ -89,6 +90,7 @@ export const en = {
   ...decisionPage.en,
   ...decisionQueue.en,
   ...vault.en,
+  ...vaultUpdates.en,
   ...profiles.en,
   ...terminals.en,
   ...issues.en,
@@ -141,6 +143,7 @@ export const modules = {
   decisionPage,
   decisionQueue,
   vault,
+  vaultUpdates,
   profiles,
   terminals,
   issues,

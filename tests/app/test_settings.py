@@ -2603,6 +2603,108 @@ def test_bot_icons_stored_bad_value_reads_as_default(tmp_path: Path) -> None:
     assert read_back.sources["bots.icons"] == "default"
 
 
+def test_updates_seen_key_sits_after_onboarding_with_its_spec() -> None:
+    keys = list(KEYS)
+    assert keys.index("vaults.updates_seen") == keys.index("onboarding.completed") + 1
+    spec = KEYS["vaults.updates_seen"]
+    assert (spec.kind, spec.default, spec.applies, spec.personal, spec.max_len) == (
+        "string",
+        "{}",
+        "now",
+        True,
+        8192,
+    )
+
+
+def test_updates_seen_round_trips_canonically_and_resets(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    assert service.read().effective["vaults.updates_seen"] == "{}"
+    submitted = (
+        f'{{ "{CID_B}": {{"team": "0a1b2c3d"}}, '
+        f'"{CID_A}": {{"starter": 9999, "base": 1, "team": "ffffffff"}} }}'
+    )
+    saved, _replayed = service.patch(ident(), 0, {"vaults.updates_seen": submitted})
+    canonical = (
+        f'{{"{CID_A}":{{"base":1,"starter":9999,"team":"ffffffff"}},'
+        f'"{CID_B}":{{"team":"0a1b2c3d"}}}}'
+    )
+    assert saved.effective["vaults.updates_seen"] == canonical
+    assert service.read().effective["vaults.updates_seen"] == canonical
+    reset, _replayed = service.patch(
+        ident(), saved.document.revision, {"vaults.updates_seen": None}
+    )
+    assert reset.effective["vaults.updates_seen"] == "{}"
+    assert "vaults.updates_seen" not in (reset.document.values or {})
+
+
+def test_updates_seen_takes_64_vaults(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    full = {
+        str(uuid.UUID(int=i)): {"base": 9999, "starter": 9999, "team": "ffffffff"}
+        for i in range(64)
+    }
+    saved, _replayed = service.patch(ident(), 0, {"vaults.updates_seen": json.dumps(full)})
+    assert json.loads(str(saved.effective["vaults.updates_seen"])) == full
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "[]",
+        "null",
+        f'{{"{CID_A}":{{"base":1}},"{CID_A}":{{"base":2}}}}',
+        f'{{"{CID_A}":{{"base":1,"base":2}}}}',
+        json.dumps({str(uuid.UUID(int=i)): {"base": 1} for i in range(65)}),
+        f'{{"{CID_A.upper()}":{{"base":1}}}}',
+        '{"not-a-uuid":{"base":1}}',
+        f'{{"{CID_A}":1}}',
+        f'{{"{CID_A}":[]}}',
+        f'{{"{CID_A}":{{}}}}',
+        f'{{"{CID_A}":{{"other":1}}}}',
+        f'{{"{CID_A}":{{"base":0}}}}',
+        f'{{"{CID_A}":{{"base":10000}}}}',
+        f'{{"{CID_A}":{{"base":true}}}}',
+        f'{{"{CID_A}":{{"starter":1.0}}}}',
+        f'{{"{CID_A}":{{"starter":"1"}}}}',
+        f'{{"{CID_A}":{{"starter":null}}}}',
+        f'{{"{CID_A}":{{"starter":NaN}}}}',
+        f'{{"{CID_A}":{{"team":"0A1B2C3D"}}}}',
+        f'{{"{CID_A}":{{"team":"0a1b2c3"}}}}',
+        f'{{"{CID_A}":{{"team":"0a1b2c3d4"}}}}',
+        f'{{"{CID_A}":{{"team":12345678}}}}',
+    ],
+)
+def test_updates_seen_refusals(tmp_path: Path, value: str) -> None:
+    service = _service(_store(tmp_path))
+    before = service.read()
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"vaults.updates_seen": value})
+    assert failure.value.fields == {"vaults.updates_seen": "not_allowed"}
+    assert service.read() == before
+
+
+def test_updates_seen_length_refusal(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    with pytest.raises(SettingsError) as failure:
+        service.patch(ident(), 0, {"vaults.updates_seen": " " * 8193})
+    assert failure.value.fields == {"vaults.updates_seen": "too_long"}
+
+
+def test_updates_seen_stored_bad_value_reads_as_default(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with sqlite_connection(store) as connection:
+        connection.execute(
+            "INSERT INTO settings (scope,version,revision,document,updated_at) "
+            "VALUES ('app',1,1,?,?)",
+            (json.dumps({"vaults.updates_seen": "not json"}), "2026-01-01T00:00:00.000Z"),
+        )
+        connection.commit()
+    read_back = _service(store).read()
+    assert read_back.effective["vaults.updates_seen"] == "{}"
+    assert read_back.sources["vaults.updates_seen"] == "default"
+
+
 def test_bots_max_tasks_key_sits_after_daily_runs_with_its_bounds() -> None:
     keys = list(KEYS)
     assert keys.index("bots.max_tasks") == keys.index("bots.daily_runs") + 1

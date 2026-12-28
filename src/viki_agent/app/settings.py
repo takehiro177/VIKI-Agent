@@ -277,6 +277,11 @@ KEYS: Mapping[str, SettingSpec] = {
         "chat.claude_account_picks", "string", None, "{}", "now", True, max_len=11265
     ),
     "onboarding.completed": _spec("onboarding.completed", "bool", None, False, "now", False),
+    # Workspace id -> the vault-file and Bot-text versions its update notice last saw
+    # (`_updates_seen`).
+    "vaults.updates_seen": _spec(
+        "vaults.updates_seen", "string", None, "{}", "now", True, max_len=8192
+    ),
     "routines.paused": _spec("routines.paused", "bool", None, False, "now", False),
     # Read before each automatic update check (`window_host.run_update_checks`, through
     # `SettingsService.flag`); a window's own check does not read it.
@@ -778,6 +783,37 @@ def _bot_icons(text: str) -> str:
     return canonical
 
 
+def _updates_seen(text: str) -> str:
+    """The canonical JSON of a workspace id -> seen update versions map, or `_FieldError`."""
+    try:
+        parsed = json.loads(
+            text, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
+        )
+    except ValueError, RecursionError:
+        raise _FieldError("not_allowed") from None
+    if not isinstance(parsed, dict) or len(parsed) > 64:
+        raise _FieldError("not_allowed")
+    for workspace_id, seen in parsed.items():
+        try:
+            canonical = str(uuid.UUID(workspace_id)) == workspace_id
+        except ValueError:
+            canonical = False
+        if not canonical or not isinstance(seen, dict) or not seen:
+            raise _FieldError("not_allowed")
+        for name, value in seen.items():
+            if name in {"base", "starter"}:
+                usable = type(value) is int and 1 <= value <= 9999
+            else:
+                usable = (
+                    name == "team"
+                    and isinstance(value, str)
+                    and re.fullmatch(r"[0-9a-f]{8}", value) is not None
+                )
+            if not usable:
+                raise _FieldError("not_allowed")
+    return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
+
+
 def _workspace_id_list(text: str, cap: int = MAX_CHAT_WORKSPACES) -> str:
     """The canonical JSON of a `chat.workspace_ids` value (ADR-050): a JSON array of at most
     `cap` unique canonical-UUID strings, stored sorted. Raises `_FieldError` otherwise."""
@@ -1257,6 +1293,8 @@ def _validate_change(key: str, value: object) -> object | None:
             return _bot_mcp_off(normalized)
         if key == "bots.icons":
             return _bot_icons(normalized)
+        if key == "vaults.updates_seen":
+            return _updates_seen(normalized)
         if key == "voice.pack_voices":
             parsed = pack_voices.parse(normalized)
             if parsed is None:
