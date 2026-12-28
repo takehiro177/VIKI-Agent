@@ -513,16 +513,16 @@
 }
 
 .profile-runtime-line,
-.profile-detail .profile-codex-role summary {
+.profile-detail .profile-agent-role summary {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.profile-detail .profile-codex-role summary {
+.profile-detail .profile-agent-role summary {
   cursor: pointer;
   color: var(--t1);
 }
-.profile-codex-role p {
+.profile-agent-role p {
   color: var(--t2);
   margin-block: 8px;
 }

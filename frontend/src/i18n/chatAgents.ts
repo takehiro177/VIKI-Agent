@@ -10,6 +10,18 @@ export const catalog = defineCatalog({
       "Content Claude Code loads automatically, such as CLAUDE.md, is not shown here.",
     "chat.agent.excerpt_note.codex":
       "This count excludes instructions Codex reads, such as AGENTS.md.",
+    // The help names the model default and both role controls.
+    "chat.agent.bot.default.codex": "Codex default",
+    "chat.agent.bot.role.codex": "Use this role in Codex",
+    "chat.agent.bot.open.codex": "Open Codex chat",
+    "chat.agent.bot.hint.codex":
+      "New Codex Bot chats start with Full access. Codex can edit files, run commands and use the network without asking. Change permissions in the chat header.",
+    "chat.agent.bot.unavailable": "{agent} is unavailable in this window.",
+    "chat.agent.bot.no_models": "No {agent} models found.",
+    "chat.agent.bot.instructions":
+      "{agent} receives these instructions when a new Bot chat starts.",
+    "chat.agent.bot.copy":
+      "Copy the saved name, purpose and instructions to a separate {agent} chat. The Bot's agent stays the same.",
     "chat.agent.waiting.turn": "Waiting for {agent} to accept your message.",
     "chat.agent.waiting.step": "Waiting — {agent} reads this after its current step.",
     "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",

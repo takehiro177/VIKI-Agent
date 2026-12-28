@@ -204,7 +204,7 @@ test("a Bot's agent survives reload and can be changed from either settings view
     const refreshed = await catchAnswer(page, "GET", "/api/v2/settings");
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     expect((await refreshed()).body).toMatchObject({
-      effective: { "bots.codex": "[]", "bots.codex_models": "{}" },
+      effective: { "bots.agents": "{}", "bots.agent_models": "{}" },
     });
   } finally {
     await browser.close();

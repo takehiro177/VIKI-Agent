@@ -32,6 +32,7 @@ import {
   threadReply,
   threadTurn,
 } from "./botThreads";
+import { CHAT_CAPABILITIES, type ChatAgent } from "./chatAgents";
 import { createEditorStore } from "./editors";
 import { applyEnvelope } from "./sessionReducer";
 import { AppStore } from "./store";
@@ -90,7 +91,9 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+const codexImages = CHAT_CAPABILITIES.codex.images;
 afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.codex, { images: codexImages });
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -202,9 +205,9 @@ function setup(
     return receipt;
   });
   const onPrepared = vi.fn();
-  const usesCodex = vi.fn((_botId: string) => false);
+  const agentOf = vi.fn((_botId: string): ChatAgent => "claude");
   const store = createBotThreadStore({
-    usesCodex,
+    agentOf,
     viki,
     editors,
     durable,
@@ -230,7 +233,7 @@ function setup(
     app,
     launch,
     onPrepared,
-    usesCodex,
+    agentOf,
     api,
     interrupt,
     viki,
@@ -1478,11 +1481,37 @@ describe("shared Bot threads", () => {
     });
   });
 
+  it("sends an image to a Codex Bot when its agent accepts images", async () => {
+    Object.assign(CHAT_CAPABILITIES.codex, { images: true });
+    const f = setup();
+    f.agentOf.mockReturnValue("codex");
+    mockCodexBot(f.launch, id(1));
+    const attachments = [attachment(1)];
+    const submit = vi.spyOn(f.editors, "submit");
+    await f.store.send(f.threadId, "request", undefined, attachments);
+    expect(f.send).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0]?.[3]).toEqual(attachments);
+  });
+
+  it("keeps the images when the prepared Bot has an unknown runtime", async () => {
+    const f = setup();
+    const prepare = vi.mocked(f.launch.prepare).getMockImplementation();
+    vi.mocked(f.launch.prepare).mockImplementation(async (...args) => ({
+      ...((await prepare?.(...args)) as PreparedProfilePreview),
+      runtime: "unknown",
+    }));
+    const attachments = [attachment(1)];
+    await f.store.send(f.threadId, "request", undefined, attachments);
+    expect(f.store.getSnapshot().threads[0]).toMatchObject({ draft: "request", attachments });
+    expect(f.onPrepared).not.toHaveBeenCalled();
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     "keeps the draft and images when the first Bot uses Codex (known: %s)",
     async (known) => {
       const f = setup();
-      f.usesCodex.mockImplementation((botId) => known && botId === id(1));
+      f.agentOf.mockImplementation((botId) => (known && botId === id(1) ? "codex" : "claude"));
       const attachments = [attachment(1)];
       mockCodexBot(f.launch, id(1));
       const attach = vi.spyOn(f.editors, "attach");
@@ -1493,7 +1522,7 @@ describe("shared Bot threads", () => {
         attachments,
         messages: [],
         phase: "paused",
-        note: "bots.thread.codexImages",
+        note: "bots.thread.text_only.codex",
       });
       expect(f.launch.prepare).toHaveBeenCalledTimes(known ? 0 : 1);
       expect(f.onPrepared).not.toHaveBeenCalled();

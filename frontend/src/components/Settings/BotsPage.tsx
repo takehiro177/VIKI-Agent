@@ -4,12 +4,13 @@ import type { BotLaunch, BotRow, BotsApi } from "../../clients/messaging/botsApi
 import type { ProfileApi } from "../../clients/profiles/profileApi";
 import type { ProfileLaunchApi } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
+import { hasOwnAccount } from "../../state/chatAgents";
 import {
+  AgentBotFields,
   BotAgentHint,
   BotAgentSelect,
   type BotAgents,
   ClaudeProfileHint,
-  CodexBotFields,
 } from "../Bots/BotAgent";
 import { botName } from "../Bots/team";
 import { useBotRows } from "../Bots/useBotRows";
@@ -54,7 +55,7 @@ export function BotsPage({
   const [revision, setRevision] = useState(0);
   const rows = useBotRows(
     vaultId === null ? null : botsApi,
-    `${revision}:${agents?.ids?.join(",")}`,
+    `${revision}:${agents?.picked && JSON.stringify([...agents.picked])}`,
   );
   const here = useMemo(
     () => (rows.state === "ready" ? rows.bots.filter((bot) => bot.workspace_id === vaultId) : []),
@@ -62,7 +63,7 @@ export function BotsPage({
   );
   const profiles = here.filter((bot) => bot.profile && !bot.profile.archived);
   const hasClaude = profiles.some(
-    (bot) => !agents || (agents.ids && !agents.ids.includes(bot.bot_id)),
+    (bot) => !agents || (agents.picked && !agents.picked.has(bot.bot_id)),
   );
   // Listed beside the Bot rows, not after them, so the model menus wait for one request.
   const claude = useClaudeBotModels(vaultId === null ? null : profileApi, launchApi, revision);
@@ -122,7 +123,7 @@ export function BotsPage({
         : [],
     );
     const stuck = here.flatMap((bot) =>
-      bot.launch && !(agents?.ids?.includes(bot.bot_id) && bot.launch.code !== "launch_blocked")
+      bot.launch && !(agents?.picked?.has(bot.bot_id) && bot.launch.code !== "launch_blocked")
         ? [{ bot, launch: bot.launch }]
         : [],
     );
@@ -135,12 +136,7 @@ export function BotsPage({
                 {agents ? "Agent for new chats" : "Bot profiles"}
               </h3>
             </div>
-            {agents && (
-              <BotAgentHint
-                agents={agents}
-                codex={profiles.some((bot) => agents.ids?.includes(bot.bot_id))}
-              />
-            )}
+            {agents && <BotAgentHint agents={agents} ids={profiles.map((bot) => bot.bot_id)} />}
             {hasClaude && profileApi?.list && (
               <ClaudeProfileHint connectionFailed={claude.connections.status === "failed"} />
             )}
@@ -295,7 +291,7 @@ function BotSettingsRow({
 }) {
   const [busy, setBusy] = useState(false);
   const name = botName(bot);
-  const codex = agents?.ids?.includes(bot.bot_id);
+  const agent = agents?.picked?.get(bot.bot_id);
   return (
     <div className="settings-row bot-agent-row">
       <div className="settings-row-label">
@@ -324,9 +320,9 @@ function BotSettingsRow({
             </dd>
           </div>
         )}
-        {codex && agents ? (
-          <CodexBotFields agents={agents} id={bot.bot_id} name={name} />
-        ) : (!agents || agents.ids) && profileApi?.list ? (
+        {hasOwnAccount(agent) && agents ? (
+          <AgentBotFields agent={agent} agents={agents} id={bot.bot_id} name={name} />
+        ) : (!agents || agents.picked) && profileApi?.list ? (
           <ClaudeBotFields
             api={profileApi}
             choices={claude}

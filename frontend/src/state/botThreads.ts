@@ -10,6 +10,7 @@ import { fillSeat } from "../components/Bots/seatBots";
 import { botName, seatFace, type TeamSeat, teamRoster } from "../components/Bots/team";
 import type { Key } from "../i18n/index";
 import type { Attachment } from "../turnInput";
+import { CHAT_CAPABILITIES, type ChatAgent, hasOwnAccount, isChatAgent } from "./chatAgents";
 import type { EditorStore } from "./editors";
 import {
   handoffFingerprint,
@@ -19,6 +20,20 @@ import {
 } from "./threadHandoff";
 import { rejoinPrompt, type SessionView, type Turn } from "./view";
 import type { Viki } from "./viki";
+
+class TextOnly extends Error {
+  readonly note: Key;
+
+  constructor(agent: ChatAgent) {
+    super("text_only");
+    this.note = hasOwnAccount(agent) ? `bots.thread.text_only.${agent}` : "bots.thread.failed";
+  }
+}
+
+function checkImages(runtime: string) {
+  if (!isChatAgent(runtime)) throw new Error("unavailable");
+  if (!CHAT_CAPABILITIES[runtime].images) throw new TextOnly(runtime);
+}
 
 const MAX_THREAD_HANDOFFS = 24;
 export const MAX_THREAD_MEMBERS = 64;
@@ -439,7 +454,7 @@ export function createBotThreadStore({
   launch,
   onPrepared,
   canRun,
-  usesCodex,
+  agentOf,
   startTimeoutMs = 30_000,
 }: {
   viki: Viki;
@@ -450,7 +465,7 @@ export function createBotThreadStore({
   launch: ProfileLaunchApi | undefined;
   onPrepared(preview: PreparedProfilePreview): void;
   canRun(workspaceId: string): boolean;
-  usesCodex?(botId: string): boolean;
+  agentOf?(botId: string): ChatAgent | null;
   startTimeoutMs?: number;
 }) {
   let snapshot: ThreadSnapshot = { threads: [], busy: false, loadedFor: null };
@@ -922,7 +937,10 @@ export function createBotThreadStore({
     };
     // Avoid allocating an empty task for a known text-only recipient. Recheck the
     // returned runtime below in case another window changed the choice meanwhile.
-    if (hasImages && usesCodex?.(bot.bot_id)) throw new Error("codex_images");
+    if (hasImages) {
+      const agent = agentOf?.(bot.bot_id);
+      if (agent) checkImages(agent);
+    }
     const sessionId = crypto.randomUUID();
     const preview = await launch.prepare(
       bot.profile_id,
@@ -944,7 +962,7 @@ export function createBotThreadStore({
       (preview.bot_memory !== undefined && preview.bot_memory.bot_id !== bot.bot_id)
     )
       throw new Error("unavailable");
-    if (hasImages && preview.runtime === "codex") throw new Error("codex_images");
+    if (hasImages) checkImages(preview.runtime);
     member = {
       ...member,
       sessionId,
@@ -1793,8 +1811,8 @@ export function createBotThreadStore({
           note:
             reason === "steer_unread"
               ? "bots.thread.steerUnread"
-              : reason === "codex_images"
-                ? "bots.thread.codexImages"
+              : error instanceof TextOnly
+                ? error.note
                 : "bots.thread.failed",
           activeMember: null,
         }));

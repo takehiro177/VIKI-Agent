@@ -102,7 +102,7 @@ describe("keysOnPage", () => {
     }
   });
 
-  it.each(["bots.codex", "bots.codex_models"])(
+  it.each(["bots.agents", "bots.agent_models"])(
     "keeps %s out of the generic settings editor",
     (key) => {
       expect(HIDDEN_KEYS.has(key)).toBe(true);
