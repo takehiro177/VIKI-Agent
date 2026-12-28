@@ -896,3 +896,70 @@ def test_plan_ignores_an_owner_target_even_if_history_lists_one(tmp_path: Path) 
     document = _document(1)
     result = starter_update.plan(tmp_path, document, history, RESOURCES)
     assert all(item["path"] != "Home.md" for item in _items(result))
+
+
+# A hand-built vault has no manifest: it is planned from a base version.
+
+GONE = "_templates/gone.md"
+GONE_TEXT = "a file an older version shipped\n"
+NOTE = "_templates/note.md"
+NOTE_TEXT = (RESOURCES / "starter" / "_templates" / "note.md").read_text(encoding="utf-8")
+NOTE_OLD = NOTE_TEXT + "older\n"
+AGENTS_VERSION_ONLY = AGENTS_TEMPLATE.replace(
+    f"starter version {starter.STARTER_VERSION}", "starter version 1", 1
+)
+assert AGENTS_VERSION_ONLY != AGENTS_TEMPLATE
+
+BASE_HISTORY = starter.History(
+    texts={
+        starter.text_sha(text): text
+        for text in (GONE_TEXT, NOTE_TEXT, NOTE_OLD, AGENTS_VERSION_ONLY)
+    },
+    versions={
+        5: {GONE: (starter.text_sha(GONE_TEXT),)},
+        6: {
+            NOTE: (starter.text_sha(NOTE_OLD), starter.text_sha(NOTE_TEXT)),
+            "AGENTS.md": (starter.text_sha(AGENTS_VERSION_ONLY),),
+        },
+    },
+)
+
+
+def _hand_built(root: Path, base: int) -> dict[str, object]:
+    return starter_update.plan_hand_built(root, VAULT_ID, base, BASE_HISTORY, RESOURCES)
+
+
+@pytest.mark.parametrize(("base", "offered"), [(5, True), (6, False), (4, False)])
+def test_hand_built_offers_a_removal_only_when_the_base_shipped_the_file(
+    tmp_path: Path, base: int, offered: bool
+) -> None:
+    _write(tmp_path / GONE, GONE_TEXT)
+    paths = [item["path"] for item in _items(_hand_built(tmp_path, base))]
+    assert (GONE in paths) is offered
+
+
+def test_hand_built_drops_a_file_whose_text_did_not_change_since_the_base(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / NOTE, NOTE_OLD)
+    _write(tmp_path / "AGENTS.md", "# My own rules\n")
+    paths = [item["path"] for item in _items(_hand_built(tmp_path, 6))]
+    # The note's last text at 6 is today's; AGENTS.md differs only in its version number.
+    assert NOTE not in paths
+    assert "AGENTS.md" not in paths
+    assert "AGENTS.md" in [item["path"] for item in _items(_hand_built(tmp_path, 5))]
+
+
+def test_hand_built_clears_the_proposal_with_the_agents_item(tmp_path: Path) -> None:
+    disk = AGENTS_VERSION_ONLY.replace("# VIKI vault", "# My vault", 1)
+    history = starter.History(
+        texts={starter.text_sha(disk): disk, starter.text_sha(AGENTS_TEMPLATE): AGENTS_TEMPLATE},
+        versions={
+            5: {"AGENTS.md": (starter.text_sha(disk),)},
+            6: {"AGENTS.md": (starter.text_sha(AGENTS_TEMPLATE),)},
+        },
+    )
+    _write(tmp_path / "AGENTS.md", disk)
+    result = starter_update.plan_hand_built(tmp_path, VAULT_ID, 6, history, RESOURCES)
+    assert result["agents"] is None
+    assert "AGENTS.md" not in [item["path"] for item in _items(result)]

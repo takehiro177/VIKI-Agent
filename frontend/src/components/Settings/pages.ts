@@ -107,6 +107,7 @@ const PAGE_OF_KEY: Readonly<Record<string, SettingsPage>> = {
  * routines keys belong to the Routines view; the shared notification key is controlled there and
  * by Needs you in the right rail, so no settings page shows them. The
  * read-aloud notice flag is set by the notice's own confirm button.
+ * `vaults.updates_seen` is written by the vault update notice's Dismiss.
  * The `decision.*` keys and `layout.launcher`/`layout.launcher_panel` belong to the Decision view
  * (the launcher and its own settings page), so no settings page shows them either. `bots.hues` is
  * the Bot hue assigner's own store (botHues.ts) and Bots' own Bot color field, so no settings
@@ -138,6 +139,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "layout.launcher",
   "layout.launcher_panel",
   "onboarding.completed",
+  "vaults.updates_seen",
   "routines.paused",
   "notifications.enabled",
   "notifications.quiet_start",

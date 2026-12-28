@@ -126,6 +126,15 @@ describe("keysOnPage", () => {
     }
   });
 
+  it("keeps vaults.updates_seen hidden from every settings page and out of Other", () => {
+    const keys: Record<string, KeySpec> = { "vaults.updates_seen": {} as KeySpec };
+    expect(HIDDEN_KEYS.has("vaults.updates_seen")).toBe(true);
+    for (const page of SETTINGS_PAGES) {
+      const { known, other } = keysOnPage(page, keys);
+      expect([...known, ...other]).not.toContain("vaults.updates_seen");
+    }
+  });
+
   it("keeps bots.auto_projects hidden from every settings page and out of Other", () => {
     const keys: Record<string, KeySpec> = { "bots.auto_projects": {} as KeySpec };
     expect(HIDDEN_KEYS.has("bots.auto_projects")).toBe(true);

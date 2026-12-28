@@ -80,6 +80,17 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _absent(path: Path) -> bool:
+    """Whether nothing is at `path`. Any other failure to look counts as something there."""
+    try:
+        path.lstat()
+    except FileNotFoundError, NotADirectoryError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _make_dir(path: Path) -> None:
     """`os.mkdir`, at 0700 on POSIX. Windows passes no mode: since Python 3.13 a 0o700 mode
     there gives the new folder a protected DACL (owner, SYSTEM and Administrators) in place
@@ -441,14 +452,17 @@ class VaultBootstrap:
             and document["vault_id"] == portable_id
         )
 
-    def starter_plan(self, workspace_id: str) -> dict[str, object]:
+    def starter_plan(self, workspace_id: str, base: int | None = None) -> dict[str, object]:
         """The starter update plan for `workspace_id`'s vault: `starter_update.plan` against
         the shipped history, or the empty "none" plan when the workspace isn't yet a usable
         "viki" starter vault (a bootstrap still pending, a root that no longer re-canonicalises
         to its registered identity, an unsafe root, no manifest, or a manifest with no starter
         section). A "complete" bootstrap and the "none" one Open leaves on an existing vault
         (opened on another machine, restored, or re-added) both plan; only "pending" (a
-        bootstrap reserved but not yet finished) never does."""
+        bootstrap reserved but not yet finished) never does.
+
+        With `base`, a vault whose manifest is absent, or readable with no `starter` key, is
+        planned from that version instead (`starter_update.plan_hand_built`)."""
         workspace = self._workspaces.get(workspace_id)
         if workspace.bootstrap == "pending":
             return starter_update.empty_plan("none", None)
@@ -461,14 +475,22 @@ class VaultBootstrap:
         if chain_has_reparse(destination / MANIFEST):
             return starter_update.empty_plan("none", None)
         document = self._manifest_document(destination, follow_symlinks=False)
-        if document is None:
+        # An absent manifest may be planned from `base`; an unreadable one never is.
+        if document is None and (base is None or not _absent(destination / MANIFEST)):
             return starter_update.empty_plan("none", None)
-        section = document.get("starter")
-        if not (isinstance(section, dict) and section.get("name") == STARTER_NAME):
+        section = document.get("starter") if document is not None else None
+        starter_record = isinstance(section, dict) and section.get("name") == STARTER_NAME
+        hand_built = base is not None and (document is None or "starter" not in document)
+        if not (starter_record or hand_built):
             return starter_update.empty_plan("none", None)
         if self._history is None:
             self._history = load_history(self._resources / HISTORY_FILE)
-        return starter_update.plan(destination, document, self._history, self._resources)
+        if document is not None and starter_record:
+            return starter_update.plan(destination, document, self._history, self._resources)
+        assert base is not None
+        return starter_update.plan_hand_built(
+            destination, workspace.workspace_id, base, self._history, self._resources
+        )
 
     def _destination(self, parent: str | None, leaf: str) -> Path:
         suggested = self._home / "VIKI" / "Vaults"

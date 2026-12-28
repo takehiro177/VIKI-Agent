@@ -14,7 +14,7 @@ import re
 import stat
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from viki_agent import osfs
 from viki_agent.vaults import starter
@@ -118,6 +118,58 @@ def plan(
         "items": items,
         "agents": agents,
     }
+
+
+def plan_hand_built(
+    root: Path,
+    vault_id: str,
+    base: int,
+    history: starter.History,
+    resources: Path,
+) -> dict[str, object]:
+    """`plan` for a vault with no starter record, compared from version `base` (or from a later
+    review record). Such a vault's files differ on purpose, so only what the app itself changed
+    since the reviewed version is listed. A reply that planned anything says `hand_built`."""
+    record = _record_version(root)
+    version = base if record is None else min(base, record)
+    document = {"vault_id": vault_id, "starter": {"version": version, "files": {}}}
+    result = plan(root, document, history, resources)
+    if result["state"] == "none":
+        return result
+    result["hand_built"] = True
+    if result["state"] == "newer":
+        return result
+    reviewed = cast(int, result["from_version"])
+    items = [
+        item
+        for item in cast(list[dict[str, object]], result["items"])
+        if _changed_since(history, reviewed, item, resources)
+    ]
+    if not any(item["path"] == "AGENTS.md" for item in items):
+        result["agents"] = None
+    available = reviewed < starter.STARTER_VERSION and any(
+        item["action"] != "skip" for item in items
+    )
+    result.update(items=items, state="available" if available else "current", notify=available)
+    return result
+
+
+def _changed_since(
+    history: starter.History, reviewed: int, item: Mapping[str, object], resources: Path
+) -> bool:
+    """Whether the shipped side of `item` changed after `reviewed`. A removal counts only when
+    that version still shipped the file."""
+    target = str(item["path"])
+    if item["action"] == "remove":
+        return target in history.versions.get(reviewed, {})
+    before = history.text_at(reviewed, target)
+    if before is None:
+        return True
+    current = (resources / "starter" / starter.source_of(target)).read_text(encoding="utf-8")
+    if target == "AGENTS.md":
+        # A version-number line alone is not a change, as in `_agents_item`.
+        return (starter.rules_key(before) or before) != (starter.rules_key(current) or current)
+    return before != current
 
 
 def _read(root: Path, target: str) -> tuple[str, bytes | None, str | None]:
