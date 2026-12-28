@@ -142,6 +142,10 @@ the same short identifier throughout. The roster is part of the build.
    and the product, update and history statements in `productFacts.ts`. Say which CLIs use
    npm for update checks.
    Keep the wording in `help/topics/welcome.md` and `help/topics/data.md` in sync.
+   The first paragraph of `help/topics/welcome.md` stays within 160 characters
+   (`help/helpTopics.unit.test.ts`). `components/Settings/UpdatesCard.unit.test.tsx` expects the
+   npm sentence, and `components/Settings/ModelConnectionsPanel.unit.test.tsx` reads wording you
+   change here.
    `productFacts.unit.test.ts` checks those copies. `tests/test_product_statements.py` checks
    the network paths against the data flow labels.
 4. Add `home` to `EXCLUDED_DIRS` in `state/vaultApi.ts` and `private_directories` in
@@ -172,7 +176,7 @@ the same short identifier throughout. The roster is part of the build.
    - `uv run pyright` and `npm --prefix frontend run typecheck`
    - `uv run pytest -q tests/drivers tests/providers tests/test_provider_seams.py tests/test_provider_guide.py tests/test_product_statements.py`
    - `uv run pytest -q tests/app/test_cli_updates.py tests/app/test_settings.py tests/app/test_settings_reset.py tests/workspace_code/test_worker_chats.py tests/workspace_code/test_handovers.py tests/workspace_code/test_review_chats.py tests/test_handovers_server.py tests/conversations/test_codex_sessions.py tests/conversations/test_session_existing_only.py`
-   - `npm --prefix frontend run test -- --maxWorkers=2 src/app-tests/chat src/components/Settings src/components/Onboarding src/i18n src/productFacts.unit.test.ts src/state/catalog.unit.test.ts src/app-tests/vaults/sourcesHelp.unit.test.tsx src/components/RightRail/ChatHome.unit.test.tsx`
+   - `npm --prefix frontend run test -- --maxWorkers=2 src/app-tests/chat src/components/Settings src/components/Onboarding src/i18n src/productFacts.unit.test.ts src/state/catalog.unit.test.ts src/help src/clients/app src/app-tests/vaults/sourcesHelp.unit.test.tsx src/components/RightRail/ChatHome.unit.test.tsx`
 7. Recheck the vendor's current terms for CLI integration, sign-in and model use.
    Get the Project Owner's approval for the provider's sign-in, storage and permission rules
    in `AGENTS.md`. Document setup, permissions and limits in the manual and rebuild it.

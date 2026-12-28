@@ -545,7 +545,7 @@ def _runs_on(rig: Rig, agent: str) -> Callable[[str], str]:
         return True
 
     def attach(sid: str) -> FakeSession:
-        rig.store.bind_provider_thread("codex", sid, uid(800))
+        rig.store.bind_provider_thread(cast(AgentProvider, agent), sid, uid(800))
         return rig.host.open(sid, profile=False, agent_cli=False)
 
     def mode(sid: str) -> str:
@@ -553,8 +553,9 @@ def _runs_on(rig: Rig, agent: str) -> Callable[[str], str]:
         return rig.state.modes[sid] if stored is None else stored["mode"]
 
     rig.settings.worker_agent = agent
-    if agent == "codex":
-        rig.service = rig.make(codex=module.AgentWorkers("codex", "scope", ready, attach))
+    record = provider(cast(AgentProvider, agent))
+    if record.own_account:
+        rig.service = rig.make(module.AgentWorkers(record.id, "scope", ready, attach))
         rig.service.bind_hold(rig.hold, lambda: rig.stops)
     return mode
 

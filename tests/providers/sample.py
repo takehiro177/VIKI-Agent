@@ -14,7 +14,7 @@ from viki_agent.catalog import HistoryPage
 from viki_agent.drivers import own_chats
 from viki_agent.drivers.account import AccountStatus, AccountUsage
 from viki_agent.drivers.app_tools import MSG_NOT_OFFERED, AppToolCall, AppToolCard, AppTools
-from viki_agent.drivers.base import Answer, PermissionAnswer
+from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError
 from viki_agent.drivers.own_chats import OpenOptions, OwnChats, OwnStart
 from viki_agent.drivers.provider import AgentProvider
 from viki_agent.events import (
@@ -207,7 +207,10 @@ class StubDriver:
 
     async def send(self, text: str, /) -> None:
         if self.check_roots is not None:
-            await self.check_roots()
+            try:
+                await self.check_roots()
+            except StartError as exc:
+                raise SendError(exc.code, exc.message, unsent=True) from None
         if self.thread_id is None:
             thread = str(uuid4())
             assert self.save_thread is not None and self.save_thread(thread)
