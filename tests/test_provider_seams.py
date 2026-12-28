@@ -57,7 +57,7 @@ HELD = {
     "src/viki_agent/llm/api.py": 1,
     "src/viki_agent/profiles/mcp_config.py": 1,
     "src/viki_agent/profiles/native_assets_api.py": 1,
-    "src/viki_agent/server.py": 3,
+    "src/viki_agent/server.py": 1,
     "src/viki_agent/session.py": 1,
 }
 

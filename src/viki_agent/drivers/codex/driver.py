@@ -26,6 +26,7 @@ from viki_agent.conversations.artifacts import (
 from viki_agent.conversations.chat_messages import message_done, message_start
 from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
+from viki_agent.drivers.account import model_option
 from viki_agent.drivers.app_tools import PREFIX, AppToolCall, AppTools
 from viki_agent.drivers.base import (
     Answer,
@@ -51,7 +52,6 @@ from viki_agent.drivers.codex.transport import (
     Reply,
     list_models,
     matches_folder,
-    model_option,
     read_account,
 )
 from viki_agent.drivers.tool_rows import command_detail, compact, shell_row

@@ -212,7 +212,7 @@ async def test_reassigned_additional_worktree_refuses_resume_and_continuation(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folders, trees = await _task(env)
-    assert await env.roots.codex_folders(SESSION) == tuple(trees[1:])
+    assert await env.roots.pinned_folders(SESSION) == tuple(trees[1:])
     original = env.store.get_worktree
 
     def reassigned(worktree_id: str):
@@ -225,7 +225,7 @@ async def test_reassigned_additional_worktree_refuses_resume_and_continuation(
     with pytest.raises(StartError):
         await env.roots.resolve(SESSION)
     with pytest.raises(StartError):
-        await env.roots.codex_folders(SESSION)
+        await env.roots.pinned_folders(SESSION)
     with pytest.raises(RootError):
         await env.roots.continue_in(SESSION, SID)
     assert env.store.get_session_root(SID) is None
@@ -235,7 +235,7 @@ async def test_a_chat_handed_work_gets_every_folder_of_the_task(env: Env) -> Non
     folders, trees = await _task(env)
     await env.roots.continue_in(SESSION, SID)
     assert await env.roots.resolve(SID) == trees[0]
-    assert await env.roots.codex_folders(SID) == env.roots.beside(SID) == tuple(trees[1:])
+    assert await env.roots.pinned_folders(SID) == env.roots.beside(SID) == tuple(trees[1:])
     # Or the one that the asking chat names, by any folder in it.
     inside = trees[1] / "src"
     inside.mkdir()
@@ -248,7 +248,7 @@ async def test_redirected_worktree_blocks_launch_and_continuation(
     env: Env, monkeypatch: pytest.MonkeyPatch, slot: int
 ) -> None:
     _, trees = await _task(env)
-    assert await env.roots.codex_folders(SESSION) == tuple(trees[1:])
+    assert await env.roots.pinned_folders(SESSION) == tuple(trees[1:])
     monkeypatch.setattr(
         "viki_agent.code.session_roots.chain_has_reparse",
         lambda path, *, strict: path == trees[slot] and strict,
@@ -256,7 +256,7 @@ async def test_redirected_worktree_blocks_launch_and_continuation(
     with pytest.raises(StartError):
         await env.roots.resolve(SESSION)
     with pytest.raises(StartError):
-        await env.roots.codex_folders(SESSION)
+        await env.roots.pinned_folders(SESSION)
     with pytest.raises(RootError):
         await env.roots.continue_in(SESSION, SID)
     assert env.store.get_session_root(SID) is None

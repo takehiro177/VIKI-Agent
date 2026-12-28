@@ -2,9 +2,9 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, Protocol, TypedDict, TypeGuard
 
-from viki_agent.events import ModelOption
+from viki_agent.events import CodexModelOption, ModelOption
 
 
 @dataclass(frozen=True)
@@ -51,3 +51,24 @@ class AskedAccount(ProviderAccount, Protocol):
 
     async def status(self) -> AccountStatus: ...
     async def cancel(self) -> None: ...
+
+
+def valid_reasoning_effort(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value.isprintable()
+        and value == value.strip()
+    )
+
+
+def model_option(models: list[ModelOption], model: str | None) -> CodexModelOption | None:
+    return next(
+        (
+            option
+            for option in models
+            if isinstance(option, CodexModelOption)
+            and (option.value == model if model is not None else option.is_default)
+        ),
+        None,
+    )

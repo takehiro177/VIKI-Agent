@@ -13,10 +13,11 @@ import tomllib
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal
 
 from viki_agent import protection, winproc
 from viki_agent.api_json import unique_object
+from viki_agent.drivers.account import valid_reasoning_effort
 from viki_agent.events import CodexModelOption, ModelOption
 
 # This release includes paginated native history and the stable browser login exchange.
@@ -504,27 +505,6 @@ async def read_account(rpc: CodexRPC) -> tuple[bool, str]:
     if account is not None:
         raise CodexRPCError("protocol")
     return (False, "") if requires_auth else (True, "configured")
-
-
-def valid_reasoning_effort(value: object) -> TypeGuard[str]:
-    return (
-        isinstance(value, str)
-        and 0 < len(value) <= 128
-        and value.isprintable()
-        and value == value.strip()
-    )
-
-
-def model_option(models: list[ModelOption], model: str | None) -> CodexModelOption | None:
-    return next(
-        (
-            option
-            for option in models
-            if isinstance(option, CodexModelOption)
-            and (option.value == model if model is not None else option.is_default)
-        ),
-        None,
-    )
 
 
 async def list_models(rpc: CodexRPC) -> list[ModelOption]:
