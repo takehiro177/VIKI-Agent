@@ -24,5 +24,13 @@ def provider(agent: AgentProvider) -> Provider:
             assert_never(agent)
 
 
+def lookup(agent: object) -> Provider | None:
+    """Look up a stored or sent id, which may belong to an agent this build lacks."""
+    for known in CHAT_AGENTS:
+        if agent == known:
+            return provider(known)
+    return None
+
+
 PROVIDERS: tuple[Provider, ...] = tuple(provider(agent) for agent in CHAT_AGENTS)
 PROVIDER_HOMES = frozenset(record.home for record in PROVIDERS)

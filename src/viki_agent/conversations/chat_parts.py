@@ -69,8 +69,7 @@ def sessions_of(store: SessionStore, session_id: str) -> frozenset[str]:
 
 def _alone(connection: sqlite3.Connection, session_id: str) -> ChatPart:
     """A session by itself. Only Claude Code keeps chats that this app has no binding for."""
-    codex = connection.execute("SELECT 1 FROM codex_sessions WHERE session_id=?", (session_id,))
-    provider: AgentProvider = "claude" if codex.fetchone() is None else "codex"
+    provider = SessionStore._provider_of(connection, session_id) or "claude"
     return ChatPart(session_id=session_id, provider=provider, model=None)
 
 

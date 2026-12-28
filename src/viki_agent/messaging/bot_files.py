@@ -122,7 +122,7 @@ class BotFiles:
             codex = {
                 row[0]
                 for row in connection.execute(
-                    "SELECT session_id FROM codex_sessions "
+                    "SELECT session_id FROM provider_sessions "
                     "WHERE session_id IN (SELECT value FROM json_each(?))",
                     (json.dumps(list(titles)),),
                 )

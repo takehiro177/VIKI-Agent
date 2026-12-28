@@ -691,8 +691,9 @@ class ProfileLaunchService:
                     ).fetchone():
                         raise ProfileError("conflict")
                     connection.execute(
-                        "INSERT INTO codex_sessions(session_id,scope,rooted,created_at) "
-                        "VALUES (?,?,0,?)",
+                        "INSERT INTO provider_sessions "
+                        "(session_id,provider,scope,rooted,created_at) "
+                        "VALUES (?,'codex',?,0,?)",
                         (session_id, self.scope, now),
                     )
                 connection.execute(
@@ -1214,7 +1215,8 @@ class ProfileLaunchService:
             binding = _one(
                 connection,
                 "SELECT b.*,c.scope AS codex_scope,c.rooted,c.thread_id "
-                "FROM session_profile_bindings b LEFT JOIN codex_sessions c USING (session_id) "
+                "FROM session_profile_bindings b LEFT JOIN provider_sessions c "
+                "ON c.session_id=b.session_id AND c.provider='codex' "
                 "WHERE b.session_id=?",
                 (session_id,),
             )

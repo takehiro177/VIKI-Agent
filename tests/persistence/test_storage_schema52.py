@@ -39,10 +39,10 @@ def test_step_52_preserves_claude_sessions_and_fences_v51_readers(
     store = migrated.store
     assert storage.CODEX_SESSIONS_SCHEMA_STEP == 52
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert _every_row(connection) == {
             **before,
-            "codex_sessions": [],
+            "provider_sessions": [],
             "decision_saved_actions": [],
             "card_send_backs": [],
             "card_approvals": [],
@@ -88,6 +88,9 @@ def test_step_53_preserves_existing_codex_threads_with_edits_off(tmp_path: Path)
     assert row is not None
     assert row["thread_id"] == OTHER
     with contextlib.closing(sqlite3.connect(state.database_path)) as db:
-        assert db.execute("SELECT vault_write_identity FROM codex_sessions").fetchone() == (None,)
+        assert db.execute("SELECT provider,app_tools FROM provider_sessions").fetchone() == (
+            "codex",
+            0,
+        )
     assert upgraded.codex_preferences(SID) == ("gpt-example", "high")
     assert len(list(tmp_path.glob("app.sqlite3.v52-backup-*.sqlite3"))) == 1

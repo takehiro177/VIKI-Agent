@@ -409,7 +409,8 @@ def test_a_codex_chat_is_left_out_and_named(
     _put(home, bot["chat_session_id"], _write("m1", VAULT / "a.md", 1), root=VAULT)
     with service.store._connection(write=True) as connection:  # noqa: SLF001
         connection.execute(
-            "INSERT INTO codex_sessions(session_id,scope,rooted,created_at) VALUES (?,?,0,?)",
+            "INSERT INTO provider_sessions(session_id,provider,scope,rooted,created_at) "
+            "VALUES (?,'codex',?,0,?)",
             (thread, "0" * 64, _at(1)),
         )
 

@@ -11,7 +11,13 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, OTHER, SID, _downgrade_chat_parts
+from tests.persistence.test_storage import (
+    _STAMP,
+    OTHER,
+    SID,
+    _after_provider_sessions,
+    _downgrade_chat_parts,
+)
 from tests.persistence.test_storage_schema46 import _id
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
@@ -72,13 +78,11 @@ def test_v57_store_upgrades_with_backup_and_keeps_every_row(tmp_path: Path) -> N
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         # A thread keeps the tools it started with, and nothing says that this one had any.
-        threads = [(*row, 0) for row in before["codex_sessions"]]
         assert _every_row(connection) == {
-            **before,
-            "codex_sessions": threads,
+            **_after_provider_sessions(before),
             "handovers": [(*row, None, None) for row in before["handovers"]],  # step 59
             "chat_parts": [],
             "card_send_backs": [],

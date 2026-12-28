@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, OTHER, SID, _downgrade_reader
+from tests.persistence.test_storage import (
+    _STAMP,
+    OTHER,
+    SID,
+    _after_provider_sessions,
+    _downgrade_reader,
+)
 from tests.persistence.test_storage_schema46 import _id
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
@@ -50,10 +56,10 @@ def test_v58_store_upgrades_with_backup_and_every_worker_worked(tmp_path: Path) 
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         assert _every_row(connection) == {
-            **before,
+            **_after_provider_sessions(before),
             "worker_chats": [(*row, "work") for row in before["worker_chats"]],
             "handovers": [(*row, None, None) for row in before["handovers"]],
             "card_send_backs": [],

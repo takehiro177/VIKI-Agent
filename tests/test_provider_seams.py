@@ -72,7 +72,6 @@ HELD = {
     "src/viki_agent/profiles/profile_launch.py": 14,
     "src/viki_agent/server.py": 5,
     "src/viki_agent/session.py": 1,
-    "src/viki_agent/storage.py": 1,
 }
 
 # A provider this app does not have, to prove a list reads the table.

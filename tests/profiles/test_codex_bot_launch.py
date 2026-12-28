@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 from dataclasses import replace
 
 import pytest
 
 from tests.messaging.test_bot_thread_groups import group
+from tests.persistence.test_storage import _downgrade_provider_sessions
 from tests.profiles.test_bot_code_preview import Bot
 from tests.profiles.test_bot_code_preview import granted as granted
 from tests.profiles.test_bot_code_preview import rig as rig
@@ -22,13 +25,27 @@ from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.profiles.service import ProfileError
 from viki_agent.session import now_iso
 from viki_agent.state import CODEX_BOT_PREFS, Prefs
-from viki_agent.storage import StateError
+from viki_agent.storage import SessionStore, StateError
 
 
 @pytest.fixture
 def selected(granted: Bot) -> Bot:
     settings(granted, **{"bots.codex": json.dumps([granted.bot_id])})
     return granted
+
+
+def test_a_bot_chat_made_before_format_61_still_starts(selected: Bot) -> None:
+    sid = selected.prepare()
+    store = selected.service.store
+    with contextlib.closing(sqlite3.connect(store.path)) as old:
+        _downgrade_provider_sessions(old)
+        old.execute("PRAGMA user_version=60")
+        old.commit()
+        store._validate(old, (60,))
+
+    reopened = SessionStore(store.path, dict)
+    assert reopened.provider_of(sid) == "codex"
+    restart(selected.service, selected.vault).validate_launch(sid, CODEX_BOT_PREFS)
 
 
 def test_codex_chat_uses_full_access_and_pinned_prompt(
@@ -147,7 +164,7 @@ def test_switching_agent_only_affects_new_bot_chats(granted: Bot) -> None:
     service.store.bind_codex_thread(codex, ident())
     service.reopenable(codex, False)
     service.validate_launch(codex, CODEX_BOT_PREFS)
-    granted.sql("UPDATE codex_sessions SET thread_id=NULL WHERE session_id=?", codex)
+    granted.sql("UPDATE provider_sessions SET thread_id=NULL WHERE session_id=?", codex)
     with pytest.raises(ProfileError, match="transcript_missing"):
         service.reopenable(codex, False)
 
@@ -277,10 +294,10 @@ def test_codex_must_keep_its_owner_policy_scope_and_prefs(selected: Bot) -> None
     service = selected.service
     with pytest.raises(ProfileError, match="launch_changed"):
         service.validate_launch(sid, Prefs())
-    selected.sql("UPDATE codex_sessions SET scope=? WHERE session_id=?", "a" * 64, sid)
+    selected.sql("UPDATE provider_sessions SET scope=? WHERE session_id=?", "a" * 64, sid)
     with pytest.raises(ProfileError, match="launch_changed"):
         service.validate_launch(sid, CODEX_BOT_PREFS)
-    selected.sql("UPDATE codex_sessions SET scope=? WHERE session_id=?", service.scope, sid)
+    selected.sql("UPDATE provider_sessions SET scope=? WHERE session_id=?", service.scope, sid)
     selected.sql("DELETE FROM bots WHERE bot_id=?", selected.bot_id)
     with pytest.raises(ProfileError, match="launch_changed"):
         service.native_initialized(sid)

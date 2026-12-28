@@ -121,8 +121,9 @@ async def test_rows_report_the_cut_after_4096_bindings(store: SessionStore) -> N
             [(sid,) for sid in ids],
         )
         connection.executemany(
-            "INSERT INTO codex_sessions(session_id, scope, rooted, created_at, thread_id) "
-            "VALUES (?, ?, 0, ?, ?)",
+            "INSERT INTO provider_sessions "
+            "(session_id, provider, scope, rooted, created_at, thread_id) "
+            "VALUES (?, 'codex', ?, 0, ?, ?)",
             [(sid, SCOPE, sid, sid) for sid in ids],
         )
     history = Mock(spec=CodexConversations)

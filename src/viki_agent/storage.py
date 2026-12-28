@@ -32,6 +32,7 @@ from typing import Any, BinaryIO, Literal, TypedDict, cast
 from viki_agent import osfs, protection
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import lookup
 from viki_agent.messaging.bot_taint import join_sources
 from viki_agent.persistence.bot_schemas import (
     BOT_CARD_RUN_SCHEMA_STEP,
@@ -791,7 +792,18 @@ HANDOVER_SCHEMAS_V59 = {
         ",\n    PRIMARY KEY", f", {', '.join(COPY_COLUMNS)},\n    PRIMARY KEY"
     ),
 }
-SCHEMA_VERSION = CARD_PROOF_SCHEMA_STEP
+PROVIDER_SESSIONS_SCHEMA_STEP = 61
+SCHEMA_VERSION = PROVIDER_SESSIONS_SCHEMA_STEP
+_PROVIDER_SESSION_SCHEMA = """CREATE TABLE provider_sessions (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
+    provider TEXT NOT NULL CHECK(length(provider) BETWEEN 1 AND 32),
+    scope TEXT NOT NULL,
+    rooted INTEGER NOT NULL CHECK(rooted IN (0,1)),
+    created_at TEXT NOT NULL,
+    thread_id TEXT,
+    app_tools INTEGER NOT NULL DEFAULT 0 CHECK(app_tools IN (0,1)),
+    UNIQUE (provider, thread_id)
+) STRICT"""
 _CODEX_SESSION_SCHEMA = """CREATE TABLE codex_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id),
     scope TEXT NOT NULL,
@@ -894,6 +906,7 @@ _RECOGNISED_VERSIONS = (
     HANDOVER_SCHEMA_STEP,
     CHAT_PARTS_SCHEMA_STEP,
     READER_SCHEMA_STEP,
+    CARD_PROOF_SCHEMA_STEP,
     SCHEMA_VERSION,
 )
 _APPROVAL_FIELDS = (
@@ -1853,7 +1866,12 @@ class SessionStore:
                 ("table", name, name, sql) for name, sql in DECISION_PROPOSAL_SCHEMAS.items()
             )
             expected.sort(key=lambda value: value[1])
-        if version >= CODEX_SESSIONS_SCHEMA_STEP:
+        if version >= PROVIDER_SESSIONS_SCHEMA_STEP:
+            expected.append(
+                ("table", "provider_sessions", "provider_sessions", _PROVIDER_SESSION_SCHEMA)
+            )
+            expected.sort(key=lambda value: value[1])
+        elif version >= CODEX_SESSIONS_SCHEMA_STEP:
             sql = (
                 _CODEX_SESSION_SCHEMA_V58
                 if version >= CHAT_PARTS_SCHEMA_STEP
@@ -2096,7 +2114,7 @@ class SessionStore:
                 connection.execute(sql)
             for sql in DECISION_PROPOSAL_SCHEMAS.values():
                 connection.execute(sql)
-            connection.execute(_CODEX_SESSION_SCHEMA_V58)
+            connection.execute(_PROVIDER_SESSION_SCHEMA)
             for sql in DECISION_SAVED_SCHEMAS.values():
                 connection.execute(sql)
             connection.execute(CARD_APPROVAL_SCHEMA)
@@ -2170,7 +2188,7 @@ class SessionStore:
                 ("session_profile_bindings", 7, None),
                 ("session_bot_memory", 37, None),
                 ("bot_session_taint", BOT_LEARNING_SCHEMA_STEP, None),
-                ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, None),
+                ("codex_sessions", CODEX_SESSIONS_SCHEMA_STEP, PROVIDER_SESSIONS_SCHEMA_STEP),
                 ("card_runs", BOT_CARD_RUN_SCHEMA_STEP, None),
                 ("card_approvals", CARD_APPROVAL_SCHEMA_STEP, None),
             )
@@ -2718,6 +2736,21 @@ class SessionStore:
             connection.execute(CARD_RUN_INDEXES["card_runs_review"])
             connection.execute(CARD_SEND_BACK_SCHEMA)
             target, added = CARD_PROOF_SCHEMA_STEP, ("card_send_backs",)
+        elif version == CARD_PROOF_SCHEMA_STEP:
+            # Step 61 keeps every Codex chat, leaving out the unused vault_write_identity.
+            # A build through 60 refuses the store by its header. To go back, reinstall it and
+            # restore app.sqlite3.v60-backup-<id>.sqlite3, losing every change made since.
+            chats = connection.execute("SELECT count(*) FROM codex_sessions").fetchone()[0]
+            connection.execute(_PROVIDER_SESSION_SCHEMA)
+            connection.execute(
+                "INSERT INTO provider_sessions "
+                "(session_id,provider,scope,rooted,created_at,thread_id,app_tools) "
+                "SELECT session_id,'codex',scope,rooted,created_at,thread_id,app_tools "
+                "FROM codex_sessions"
+            )
+            connection.execute("DROP TABLE codex_sessions")
+            counts["provider_sessions"] = chats
+            target, added = PROVIDER_SESSIONS_SCHEMA_STEP, ()
         else:
             connection.execute(
                 "ALTER TABLE session_profile_bindings ADD COLUMN " + LAUNCH_ORIGIN_COLUMN
@@ -2800,7 +2833,7 @@ class SessionStore:
             connection.execute(
                 "SELECT 1 FROM bots WHERE chat_session_id=? "
                 "UNION ALL SELECT 1 FROM session_profile_bindings WHERE session_id=? "
-                "UNION ALL SELECT 1 FROM codex_sessions WHERE session_id=? LIMIT 1",
+                "UNION ALL SELECT 1 FROM provider_sessions WHERE session_id=? LIMIT 1",
                 (session_id, session_id, session_id),
             ).fetchone()
             is not None
@@ -2848,7 +2881,8 @@ class SessionStore:
                 ),
             )
             connection.execute(
-                "INSERT INTO codex_sessions (session_id,scope,rooted,created_at) VALUES (?,?,?,?)",
+                "INSERT INTO provider_sessions (session_id,provider,scope,rooted,created_at) "
+                "VALUES (?,'codex',?,?,?)",
                 (session_id, scope, int(row["rooted"]), created_at),
             )
         return row
@@ -2856,8 +2890,8 @@ class SessionStore:
     def codex_preferences(self, session_id: str) -> tuple[str | None, str | None]:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT model, effort FROM sessions JOIN codex_sessions USING (session_id) "
-                "WHERE session_id=?",
+                "SELECT model, effort FROM sessions JOIN provider_sessions USING (session_id) "
+                "WHERE provider='codex' AND session_id=?",
                 (session_id,),
             ).fetchone()
         if row is None:
@@ -2870,8 +2904,8 @@ class SessionStore:
     ) -> None:
         with self._connection(write=True) as connection:
             written = connection.execute(
-                "UPDATE sessions SET model=?, effort=? WHERE session_id=? "
-                "AND EXISTS (SELECT 1 FROM codex_sessions WHERE session_id=?)",
+                "UPDATE sessions SET model=?, effort=? WHERE session_id=? AND EXISTS "
+                "(SELECT 1 FROM provider_sessions WHERE provider='codex' AND session_id=?)",
                 (model, encode_codex_effort(effort), session_id, session_id),
             )
             if written.rowcount != 1:
@@ -2882,7 +2916,7 @@ class SessionStore:
         with self._connection(write=True) as connection:
             updated = connection.execute(
                 "UPDATE sessions SET mode=? WHERE session_id=? AND EXISTS "
-                "(SELECT 1 FROM codex_sessions WHERE session_id=?)",
+                "(SELECT 1 FROM provider_sessions WHERE provider='codex' AND session_id=?)",
                 (mode, session_id, session_id),
             )
             if updated.rowcount != 1:
@@ -2904,22 +2938,35 @@ class SessionStore:
         with self._connection() as connection:
             row = connection.execute(
                 "SELECT session_id,scope,rooted,created_at,thread_id,app_tools "
-                "FROM codex_sessions "
-                "WHERE session_id=?",
+                "FROM provider_sessions WHERE provider='codex' "
+                "AND session_id=?",
                 (session_id,),
             ).fetchone()
             return self._codex_row(row) if row else None
 
     def provider_of(self, session_id: str) -> AgentProvider | None:
         """Whose chat this is, when the app holds a binding for it. Claude Code chats have none."""
-        return None if self.codex_session(session_id) is None else "codex"
+        with self._connection() as connection:
+            return self._provider_of(connection, session_id)
+
+    @staticmethod
+    def _provider_of(connection: sqlite3.Connection, session_id: str) -> AgentProvider | None:
+        row = connection.execute(
+            "SELECT provider FROM provider_sessions WHERE session_id=?", (session_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        record = lookup(row[0])
+        if record is None:
+            raise StateError("corrupt")
+        return record.id
 
     def codex_sessions(self, scope: str, limit: int) -> list[CodexSessionRow]:
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT session_id,scope,rooted,created_at,thread_id,app_tools "
-                "FROM codex_sessions "
-                "WHERE scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
+                "FROM provider_sessions WHERE provider='codex' "
+                "AND scope=? AND thread_id IS NOT NULL ORDER BY created_at DESC LIMIT ?",
                 (scope, limit),
             ).fetchall()
             return [self._codex_row(row) for row in rows]
@@ -2943,7 +2990,8 @@ class SessionStore:
         with self._connection(write=True) as connection:
             if (
                 connection.execute(
-                    "UPDATE codex_sessions SET thread_id=?,app_tools=? WHERE session_id=? "
+                    "UPDATE provider_sessions SET thread_id=?,app_tools=? "
+                    "WHERE provider='codex' AND session_id=? "
                     "AND (thread_id IS NULL OR thread_id=?)",
                     (thread_id, app_tools, session_id, thread_id),
                 ).rowcount
@@ -2961,17 +3009,17 @@ class SessionStore:
         """Return the durable session kind, refusing a missing or stray profile binding."""
         with self._connection() as connection:
             # One statement: a chat prepared between two reads would look like a stray binding.
-            origin, binding, runtime, codex = connection.execute(
-                "SELECT s.origin,b.session_id,b.runtime,c.session_id "
+            origin, binding, runtime, owner = connection.execute(
+                "SELECT s.origin,b.session_id,b.runtime,coalesce(c.provider,'claude') "
                 "FROM (SELECT ? AS session_id) asked "
                 "LEFT JOIN sessions s ON s.session_id=asked.session_id "
                 "LEFT JOIN session_profile_bindings b ON b.session_id=asked.session_id "
-                "LEFT JOIN codex_sessions c ON c.session_id=s.session_id",
+                "LEFT JOIN provider_sessions c ON c.session_id=asked.session_id",
                 (session_id,),
             ).fetchone()
         if origin is None and binding is None:
             return None
-        if binding is not None and ((runtime == "codex") != (codex is not None)):
+        if lookup(owner) is None or (binding is not None and runtime != owner):
             raise StateError("corrupt")
         if origin not in {"app", "profile"} or ((origin == "profile") != (binding is not None)):
             raise StateError("corrupt")
@@ -3010,7 +3058,8 @@ class SessionStore:
                 if self._reserved_session(connection, session_id):
                     raise StateError("conflict")
             elif connection.execute(
-                "SELECT 1 FROM session_profile_bindings WHERE session_id=? AND runtime='codex'",
+                "SELECT 1 FROM session_profile_bindings JOIN provider_sessions USING (session_id) "
+                "WHERE session_id=?",
                 (session_id,),
             ).fetchone():
                 raise StateError("conflict")

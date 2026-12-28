@@ -36,7 +36,7 @@ def test_step_60_preserves_card_rows_approvals_and_the_verified_59_backup(tmp_pa
     _database, run = _v59_store(tmp_path)
     approval = (run["workspace_id"], run["card_key"], _STAMP)
     store = AppState(tmp_path / "state.json", Prefs()).store
-    assert storage.SCHEMA_VERSION == storage.CARD_PROOF_SCHEMA_STEP == 60
+    assert storage.CARD_PROOF_SCHEMA_STEP == 60
     assert storage.READER_SCHEMA_STEP == 59
     with store._connection() as current:
         assert current.execute("SELECT * FROM card_runs").fetchall() == [
