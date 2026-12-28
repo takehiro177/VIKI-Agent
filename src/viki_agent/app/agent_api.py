@@ -654,7 +654,9 @@ _CHAT_MESSAGES = {
     "chat_ended": "That worker chat has ended.",
     "chat_busy": "That worker chat is still working. Send again once it's idle.",
     "chat_missing": "That worker chat's conversation can't be found.",
-    "worker_mode_changed": "The worker settings changed. No message was sent. Tell the owner.",
+    "worker_mode_changed": (
+        "Worker settings or this chat's mode changed. Nothing was sent. Tell the owner."
+    ),
 }
 
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]

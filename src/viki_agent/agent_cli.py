@@ -163,7 +163,9 @@ _FIX_BY_CODE = {
     "agent_unavailable": "Tell the owner to check that agent in Settings › Providers.",
     "workers_off": "Tell the owner that Worker chats are off. Don't run it again.",
     "workers_held": "Tell the owner that workers are held. Don't run it again.",
-    "worker_mode_changed": "Tell the owner the Worker chats mode changed. Don't run it again.",
+    "worker_mode_changed": (
+        "Tell the owner that worker settings or this chat's mode changed. Don't rerun it."
+    ),
     "workers_full": "3 workers are running. Stop a finished one with chat stop <id>, then start.",
     "workers_used_up": "This chat has started its 12 workers; ask the owner to start a new chat.",
     "worktree_taken": "A worker already has this worktree. Make a new worktree for this work.",
