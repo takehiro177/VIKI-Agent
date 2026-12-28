@@ -35,7 +35,8 @@ illustrated overview; these manuals have the full steps.
   pull requests, or to let VIKI Agent push and merge proven code. Without it, you can choose
   **Push, then open on GitHub** for an unpublished branch.
 
-Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins.
+Choose the agent you want to use for a chat. Claude Code and Codex have separate sign-ins. Set up
+both to let a chat [hand work to the other agent](using-the-app.md#hand-work-to-another-agent).
 The one you pick in the setup guide also starts your later chats, until you change it in **Settings**.
 You can [choose Codex for a Bot](bots.md#choose-an-agent-for-a-bot) for new chats.
 Codex Bots start with **Full access** and can change files and use the network without asking.

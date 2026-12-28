@@ -1,6 +1,6 @@
 # Welcome to VIKI Agent
 
-VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code or Codex. Replies come from the model you select and can be wrong.
+VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code and Codex. Replies come from the model you select and can be wrong.
 
 ## What VIKI Agent is
 
@@ -18,6 +18,9 @@ agent beside the message box. VIKI Agent uses the installed CLI for that agent. 
 Claude Code or Codex for each Bot in **Settings › Bots**. Routines and automatic card runs
 use Claude Code.
 
+Claude Code and Codex also work together. In an ordinary chat, ask for the other agent by name to hand it a
+part of the work or to have it check a change. You can change the chat's agent from the agent menu.
+
 VIKI Agent opens in its own window or a Chromium app window. Change its assistant name with
 **Assistant name** in **Settings** › **General**.
 
@@ -27,7 +30,7 @@ VIKI Agent is independent of Anthropic and OpenAI.
 
 ## What you need
 
-Install the CLI for the agent you want to use. Choose **Claude Code** or **Codex** in the
+Install the CLI for the agent you want to use, or both so they can hand each other work. Choose **Claude Code** or **Codex** in the
 setup guide. You can also manage either sign-in in **Settings** › **Providers**.
 
 - For Claude Code, use the [Claude Code setup guide](https://code.claude.com/docs/en/setup).
@@ -64,6 +67,7 @@ Not sure what to ask? Start with one of these, in your own words:
 - "We decided to release on Tuesdays, because support is short-staffed on Mondays. Record it so nobody has to ask again."
 - "Draft a note about today's meeting, and show it to me before you save it."
 - In a project: "Explain how this project is organized, then suggest one small improvement."
+- In a project, with both agents set up, ask a Claude Code chat: "Have Codex check my change."
 - "Plan how to tidy up my notes folder, and wait for my go-ahead before changing anything."
 
 ## Common questions
