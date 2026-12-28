@@ -50,7 +50,7 @@ export const catalog = defineCatalog({
       "Couldn't confirm {agent} sign-in. Check its status to continue.",
     "chat.agent.account.error.cancel": "Couldn't cancel sign-in. Check its status to continue.",
     "chat.agent.account.about.codex":
-      "{agent} keeps a separate sign-in and chat history for VIKI Agent.",
+      "Codex keeps a separate sign-in and chat history for VIKI Agent.",
     "chat.agent.account.pending": "Sign-in in progress",
     "chat.agent.label": "Agent: {agent}",
     "chat.agent.row": "{now} now, {before} before",

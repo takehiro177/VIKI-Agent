@@ -17,6 +17,29 @@ interface ChatMode {
   botDetail: Key | null;
 }
 
+/** One agent's row of the table below. */
+export interface AgentRow {
+  setupUrl: string;
+  ownAccount: boolean;
+  defaults: { mode: string; model: string; effort: string };
+  images: boolean;
+  transcriptSearch: boolean;
+  connectedModels: boolean;
+  fork: boolean;
+  profiles: boolean;
+  botMode: string | null;
+  detailedContext: boolean;
+  mcp: "folder" | "profile";
+  modes: Record<string, ChatMode>;
+  modeUnset: string | null;
+  modeUnread: string | null;
+  modeRestarts: boolean;
+  steersByTurn: boolean;
+  skills: "commands" | "text";
+  notes: boolean;
+  replyTimes: boolean;
+}
+
 /** Every ordinary chat agent must declare its setup facts and supported composer features. */
 export const CHAT_CAPABILITIES = {
   claude: {
@@ -114,27 +137,8 @@ export const CHAT_CAPABILITIES = {
     replyTimes: true,
   },
 } as const satisfies {
-  [A in ChatAgent]: {
-    setupUrl: string;
-    ownAccount: A extends "claude" ? false : true;
-    defaults: { mode: string; model: string; effort: string };
-    images: boolean;
-    transcriptSearch: boolean;
-    connectedModels: boolean;
-    fork: boolean;
-    profiles: boolean;
-    botMode: string | null;
-    detailedContext: boolean;
-    mcp: "folder" | "profile";
-    modes: Record<string, ChatMode>;
-    modeUnset: string | null;
-    modeUnread: string | null;
-    modeRestarts: boolean;
-    steersByTurn: boolean;
-    skills: "commands" | "text";
-    notes: boolean;
-    replyTimes: boolean;
-  };
+  // Only Claude Code signs in without an account of its own.
+  [A in ChatAgent]: AgentRow & { ownAccount: A extends "claude" ? false : true };
 };
 export const CHAT_AGENTS = Object.keys(CHAT_CAPABILITIES) as ChatAgent[];
 
