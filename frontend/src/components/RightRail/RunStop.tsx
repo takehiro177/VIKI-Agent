@@ -40,6 +40,7 @@ import {
   useState,
 } from "react";
 import { type RunsApi, RunsApiError } from "../../clients/conversations/runsApi";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import "./RunStop.css";
 
 export const STOP_CONFIRM_MS = 30_000;
@@ -159,6 +160,8 @@ export function useRunStops(
 export interface RunStopProps {
   agent: string;
   chat: string;
+  /** The agent the run's chat is on. */
+  provider?: ChatAgent | undefined;
   phase: StopPhase | undefined;
   nowMs: number;
   onAsk: () => void;
@@ -166,17 +169,17 @@ export interface RunStopProps {
   onSend: () => void;
 }
 
-const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
-  unknown_run: "This run is no longer running in its chat's Claude Code process.",
-  not_running: "Claude Code is not running for this chat.",
+const failureSentences = (name: string): Readonly<Record<string, string>> => ({
+  unknown_run: `This run is no longer running in its chat's ${name} process.`,
+  not_running: `${name} is not running for this chat.`,
   not_found: "This chat is not open any more.",
-  refused: "Claude Code did not stop this run.",
-  timeout: "Claude Code did not answer in time. Try again.",
+  refused: `${name} did not stop this run.`,
+  timeout: `${name} did not answer in time. Try again.`,
   overloaded: "Too many stops at once. Try again.",
-};
+});
 
-function failureSentence(code: string): string {
-  return FAILURE_SENTENCES[code] ?? "Could not stop this run. Try again.";
+function failureSentence(code: string, name: string): string {
+  return failureSentences(name)[code] ?? "Could not stop this run. Try again.";
 }
 
 /** One run's Stop control, rendered for whatever phase `useRunStops` currently has its key in
@@ -185,6 +188,7 @@ function failureSentence(code: string): string {
 export function RunStop({
   agent,
   chat,
+  provider = "claude",
   phase,
   nowMs,
   onAsk,
@@ -282,7 +286,7 @@ export function RunStop({
     const stale = phase.kind === "sent" && nowMs - phase.at >= STOP_CONFIRM_MS;
     return (
       <p role="status" className="run-stop-status" tabIndex={-1} ref={holdStatus}>
-        {stale ? "Stop sent; Claude Code has not confirmed it yet." : "Stopping…"}
+        {stale ? `Stop sent; ${agentLabel(provider)} has not confirmed it yet.` : "Stopping…"}
         {stale ? (
           <button
             type="button"
@@ -301,7 +305,7 @@ export function RunStop({
 
   return (
     <div role="alert" className="run-stop-failed">
-      <p className="run-stop-failed-text">{failureSentence(phase.code)}</p>
+      <p className="run-stop-failed-text">{failureSentence(phase.code, agentLabel(provider))}</p>
       <button
         type="button"
         className="run-stop-retry"

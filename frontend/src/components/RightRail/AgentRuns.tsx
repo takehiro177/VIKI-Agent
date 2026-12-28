@@ -48,6 +48,7 @@ import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState
 import type { RunsApi } from "../../clients/conversations/runsApi";
 import type { SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { ShellRow } from "../../state/backgroundShells";
+import { type ChatAgent, viewAgent } from "../../state/chatAgents";
 import { type HandedOverRun, type HandoverRecords, handedOverRuns } from "../../state/handedOver";
 import { NO_RECORDS } from "../../state/handovers";
 import {
@@ -199,6 +200,11 @@ export function AgentRuns({
     }
   }, [peekKey]);
 
+  function providerOf(sessionId: string): ChatAgent | undefined {
+    const view = sessions[sessionId];
+    return view && viewAgent(view);
+  }
+
   function chatLabel(sessionId: string): string {
     return sessionId === selectedId ? "this chat" : labelOf(sessionId);
   }
@@ -270,6 +276,7 @@ export function AgentRuns({
           <RunStop
             agent={row.block.agent}
             chat={chat}
+            provider={providerOf(row.sessionId)}
             phase={runStops.phase(row.key)}
             nowMs={now}
             onAsk={() => runStops.ask(row.key)}
@@ -347,6 +354,7 @@ export function AgentRuns({
           stop={
             runs && peekedRunning
               ? {
+                  provider: providerOf(peekedRow.sessionId),
                   phase: runStops.phase(peekedRow.key),
                   onAsk: () => runStops.ask(peekedRow.key),
                   onCancel: () => runStops.cancel(peekedRow.key),

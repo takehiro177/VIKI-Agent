@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { HandoverEntry } from "../../clients/conversations/handoversApi";
-import type { RunsApi } from "../../clients/conversations/runsApi";
+import { type RunsApi, RunsApiError } from "../../clients/conversations/runsApi";
 import type { RunTranscript, SubagentsApi } from "../../clients/conversations/subagentsApi";
 import type { PermissionRequestedData } from "../../protocol";
 import type { ShellRow } from "../../state/backgroundShells";
@@ -1118,3 +1118,22 @@ describe("the chats an open chat handed work to", () => {
     expect(innerHTML).toBe(before);
   });
 });
+
+test.each(["row", "peek"])(
+  "a refused stop from the %s names the chat's own agent",
+  async (from) => {
+    const sessions = {
+      s1: view("s1", { provider: "codex", turns: [turn("t0", [routing("r1")])] }),
+    };
+    const runs = fakeRunsApi(vi.fn().mockRejectedValue(new RunsApiError("refused")));
+    const { container } = render(<AgentRuns {...baseProps({ sessions, runs, api: fakeApi() })} />);
+    if (from === "peek") {
+      fireEvent.click(container.querySelector('[data-run-key="s1:r1"] .run-open') as HTMLElement);
+      await flush();
+    }
+    fireEvent.click(screen.getByRole("button", { name: /^Stop .+ in / }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("Codex did not stop this run.");
+  },
+);

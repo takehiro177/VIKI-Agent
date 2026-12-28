@@ -6,6 +6,7 @@ import {
   type ContextReason,
   type ContextReport,
 } from "../../clients/conversations/contextApi";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { ContextView, type ContextViewProps } from "./ContextView";
 import { localClock } from "./localClock";
 
@@ -407,4 +408,22 @@ it("shows Codex occupancy without asking Claude for a breakdown", () => {
   fireEvent.click(screen.getByRole("tab", { name: "Decision" }));
   expect(screen.getByText("Review")).toBeTruthy();
   expect(get).not.toHaveBeenCalled();
+});
+
+it("409 names another agent's chat", async () => {
+  // Codex with the breakdown a third agent might have.
+  const row = CHAT_CAPABILITIES.codex as { detailedContext: boolean };
+  const { detailedContext } = row;
+  row.detailedContext = true;
+  try {
+    const get = vi.fn().mockRejectedValue(new ContextApiError(409, "not_running"));
+    renderView({ api: { get }, chat: { sessionId: "a", title: "Chat A", agent: "codex" } });
+    expect(
+      await screen.findByText(
+        "Codex is not running for this chat yet. Send a message; the breakdown appears after the reply.",
+      ),
+    ).toBeTruthy();
+  } finally {
+    row.detailedContext = detailedContext;
+  }
 });

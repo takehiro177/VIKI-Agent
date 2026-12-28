@@ -151,8 +151,8 @@ function ContextPanel({
     if (state.error.status === 409)
       return (
         <p>
-          Claude Code is not running for this chat yet. Send a message; the breakdown appears after
-          the reply.
+          {agentLabel(chat.agent ?? "claude")} is not running for this chat yet. Send a message; the
+          breakdown appears after the reply.
         </p>
       );
     if (state.error.status === 404) return <p>This chat is not open in this window.</p>;

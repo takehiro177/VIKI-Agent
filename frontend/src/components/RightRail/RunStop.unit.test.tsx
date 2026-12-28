@@ -416,3 +416,33 @@ test("useRunStops leaves 'sending' once the stop answered, under StrictMode", as
   });
   expect(result.current.phase("k")?.kind).toBe("sent");
 });
+
+const stopWords = (phase: StopPhase) => (
+  <RunStop
+    agent="Scout"
+    chat="Research"
+    provider="codex"
+    phase={phase}
+    nowMs={STOP_CONFIRM_MS}
+    onAsk={vi.fn()}
+    onCancel={vi.fn()}
+    onSend={vi.fn()}
+  />
+);
+
+test.each([
+  ["unknown_run", "This run is no longer running in its chat's Codex process."],
+  ["not_running", "Codex is not running for this chat."],
+  ["refused", "Codex did not stop this run."],
+  ["timeout", "Codex did not answer in time. Try again."],
+])("another agent's failed(%s) stop names that agent", (code, sentence) => {
+  render(stopWords({ kind: "failed", code }));
+  expect(screen.getByText(sentence)).toBeTruthy();
+});
+
+test("another agent's unconfirmed stop names that agent", () => {
+  render(stopWords({ kind: "sent", at: 0 }));
+  expect(screen.getByRole("status").textContent).toContain(
+    "Stop sent; Codex has not confirmed it yet.",
+  );
+});

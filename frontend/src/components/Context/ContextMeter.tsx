@@ -45,9 +45,9 @@ type Status =
 
 const fmt = (n: number): string => n.toLocaleString("en-US");
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, agent: string): string {
   const status = error instanceof ContextApiError ? error.status : null;
-  if (status === 409) return "Claude Code is not running for this chat.";
+  if (status === 409) return `${agent} is not running for this chat.`;
   if (status === 404) return "This chat is not open.";
   return "Could not read the context.";
 }
@@ -111,12 +111,12 @@ export function ContextMeter({
         if (!controller.signal.aborted) setStatus({ kind: "loaded", report });
       } catch (error) {
         if (!controller.signal.aborted) {
-          setStatus({ kind: "error", message: errorMessage(error) });
+          setStatus({ kind: "error", message: errorMessage(error, agent) });
         }
       }
     })();
     return () => controller.abort();
-  }, [open, sessionId, api]);
+  }, [open, sessionId, api, agent]);
 
   // The popover is fixed to the window, so its offsets come from the ring's own box. One
   // function serves the opening click and every window resize while it is open. The text size
