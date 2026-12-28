@@ -379,7 +379,7 @@ test.each(["codex", "claude"] as const)(
 
 test.each([
   ["codex", { claudeReady: false }, undefined],
-  ["claude", { codex: "signed_out" }, "codex.send.account_required"],
+  ["claude", { codex: "signed_out" }, "chat.agent.send.account_required"],
 ] as const)(
   "a stopped %s chat has the button off while the other agent is not ready",
   async (agent, setup, reason) => {
@@ -387,7 +387,7 @@ test.each([
     const go = await button(agent);
     await waitFor(() => expect(go.getAttribute("aria-disabled")).toBe("true"), wait);
     const said = document.getElementById(go.getAttribute("aria-describedby") as string);
-    if (reason) expect(said?.textContent).toBe(t(reason));
+    if (reason) expect(said?.textContent).toBe(tf(reason, { agent: OTHER[agent] }));
     else expect(said?.textContent).toBeTruthy();
     fireEvent.click(go);
     expect(box().value).toBe("");

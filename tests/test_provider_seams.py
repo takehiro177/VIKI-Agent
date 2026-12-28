@@ -42,12 +42,12 @@ COMPARISON = re.compile(
 )
 
 # How many such comparisons each file holds. A number goes down with the code and goes up only for
-# a branch the type checker keeps complete (`assert_never`, `unreachableAgent`): a new chat feature
+# a branch the type checker keeps complete (`assert_never`): a new chat feature
 # adds a field to the provider table instead, and every provider answers it there. Some of these
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 13,
+    "frontend/src/App.tsx": 1,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
     "frontend/src/clients/profiles/profileLaunchApi.ts": 2,
