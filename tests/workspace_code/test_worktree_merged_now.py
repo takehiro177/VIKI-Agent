@@ -78,17 +78,21 @@ async def _only(rig: Rig) -> Decision:
 
 @needs_git
 @SWEEPS
-@pytest.mark.parametrize("how", ["merge", "fast-forward"])
+@pytest.mark.parametrize("how", ["merge", "fast-forward", "update"])
 async def test_own_merged_work_goes_at_the_next_round(
     tmp_path: Path, merged_only: bool, how: str
 ) -> None:
-    """Integrate fast-forwards the base to the branch's own commit."""
+    """Integrate fast-forwards the base to the branch's own commit, which after Update from base
+    is a merge."""
     rig = _rig(tmp_path, now=_now, pr_index=AnyPrs())
     worktree = await rig.create()
     _work(Path(worktree.path))
     if how == "merge":
         _merge(rig, BRANCH)
     else:
+        if how == "update":
+            _work(rig.repo, "others.txt")
+            _git(Path(worktree.path), "merge", "-q", "--ff", "--commit", "--no-edit", "main")
         _git(rig.repo, "merge", "-q", "--ff-only", BRANCH)
 
     decision = await _only(rig)

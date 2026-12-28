@@ -60,7 +60,8 @@ _REMOTES = "refs/remotes/"
 # --ff` makes one too), a reset and a branch's creation write others, and so does a rebase, which a
 # branch without commits can have.
 _COMMITTED = re.compile(
-    r"(commit( \((amend|merge|cherry-pick)\))?|cherry-pick(?!: fast-forward$)): "
+    r"(commit( \((amend|merge|cherry-pick)\))?|cherry-pick(?!: fast-forward$)|revert"
+    r"|(merge|pull)\b.*(?=: Merge made by )): "
 )
 
 ProofKind = Literal["ancestor", "tree", "pr"]
