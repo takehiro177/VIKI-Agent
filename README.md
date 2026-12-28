@@ -43,8 +43,6 @@ does for each today.
 
 <a href="docs/concepts.md#the-vision"><img src="docs/assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. The Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers go back into the vault." width="100%" /></a>
 
-[Verifier](docs/bots.md#verifier) explains what you authorize before VIKI Agent merges anything.
-
 ## Features
 
 These scripted examples use sample data.
@@ -133,7 +131,7 @@ then approve the plan or keep planning. Nothing changes before you approve.
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="Live now shows a plan waiting for approval. After approval the chat edits the retry code and runs the tests." width="100%" /></picture></a>
+  <a href="docs/decision-engine.md#look-on-my-behalf"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/plan.poster.jpg"><source srcset="docs/assets/readme-features/plan.webp" type="image/webp"><img src="docs/assets/readme-features/plan.poster.jpg" alt="The user opens a plan under Needs you and approves it. The chat shows icons for the file edit and the test run." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -390,7 +388,7 @@ chat's own mode set whether their requests come to you or go through auto mode.
 
 </td>
 <td width="50%">
-  <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="100%" /></picture></a>
+  <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. The sidebar lists three workers, and the chat summarizes their results." width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
