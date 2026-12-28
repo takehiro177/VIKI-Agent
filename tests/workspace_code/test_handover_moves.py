@@ -264,12 +264,12 @@ async def test_a_running_worker_is_judged_by_the_agent_that_has_the_chat_now(cha
     attached = worker_row(chat.store, child)
     assert attached is not None  # what a Codex worker's session keeps from its start
     await chat.go_on(CALLER, NEXT)
-    chat.service.check_codex(attached, "auto_review")
+    chat.service.check_worker("codex", attached, "auto_review")
     chat.mode("manual", CALLER)  # the first agent's mode says nothing any more
-    chat.service.check_codex(attached, "auto_review")
+    chat.service.check_worker("codex", attached, "auto_review")
     chat.mode("manual", NEXT)
     with pytest.raises(StartError):
-        chat.service.check_codex(attached, "auto_review")
+        chat.service.check_worker("codex", attached, "auto_review")
 
 
 async def test_results_wait_for_an_agent_that_can_read_them(chat: Talk) -> None:

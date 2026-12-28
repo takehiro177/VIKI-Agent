@@ -32,14 +32,16 @@ from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers
 from viki_agent.code.session_roots import NamedFolder
 from viki_agent.code.worker_chats import (
     MSG_WORKER_FOLDER_LOST,
-    CodexWorkers,
+    AgentWorkers,
     Role,
     WorkerChats,
     handover_mode,
     worker_row,
 )
 from viki_agent.code.worker_read import row_view
+from viki_agent.drivers import roster
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.messaging.bot_fence import fence_reason
@@ -74,15 +76,17 @@ class Chats(Rig):
         async def ready() -> bool:
             return self.ready
 
-        def attach(binding: ProviderSessionRow) -> FakeSession:
+        def attach(session_id: str) -> FakeSession:
+            binding = self.store.provider_session(session_id, "codex")
+            assert binding is not None
             self.bindings.append(binding)
-            return self.host.open(binding["session_id"], profile=False, agent_cli=False)
+            return self.host.open(session_id, profile=False, agent_cli=False)
 
         async def last_message(session_id: str) -> str:
             self.asked.append(session_id)
             return self.transcripts[session_id]
 
-        self.codex = CodexWorkers("scope", ready, attach)
+        self.codex = AgentWorkers("codex", "scope", ready, attach)
         self.service: WorkerChats = self.make(codex=self.codex)
         self.service.bind_hold(self.hold, lambda: self.stops, self.plan_of)
         self.returns = HandoverReturns(
@@ -870,12 +874,43 @@ async def test_a_later_start_works_without_questions_only_while_the_asking_chat_
     assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
     worker = worker_row(chats.store, codex.child)
     assert worker is not None
-    chats.service.check_codex(worker, "ask")  # the owner still answers each request
+    chats.service.check_worker("codex", worker, "ask")  # the owner still answers each request
     if allowed:
-        chats.service.check_codex(worker, "auto_review")
+        chats.service.check_worker("codex", worker, "auto_review")
         return
     with pytest.raises(StartError):
-        chats.service.check_codex(worker, "auto_review")
+        chats.service.check_worker("codex", worker, "auto_review")
+
+
+async def test_a_workers_modes_come_from_the_record(
+    chats: Chats, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = replace(
+        CODEX,
+        name="Sample",
+        worker_modes={"ask": "ask", "auto": "guided"},
+        modes={"ask": "ask", "guided": "auto", "full_access": "full"},
+    )
+    monkeypatch.setattr(roster, "CODEX", record)
+    child = (await chats.ask("codex")).child
+    stored = chats.store.get(child)
+    assert stored is not None and stored["mode"] == "guided"
+    chats.store.bind_provider_thread("codex", child, uid(800))
+    chats.turn(child, "First.")
+    await chats.settle()
+    assert (await chats.follow_up()).state == "working"
+
+    [worker] = rows(chats.store)
+    chats.service.check_worker("codex", worker, "guided")
+    with pytest.raises(StartError):
+        chats.service.check_worker("codex", worker, "full_access")
+    chats.settings.worker_mode = "ask"
+    with pytest.raises(StartError):
+        chats.service.check_worker("codex", worker, "guided")
+    chats.settings.worker_mode = "auto"
+    chats.mode("manual")
+    with pytest.raises(StartError, match="Sample can't approve"):
+        chats.service.check_worker("codex", worker, "guided")
 
 
 async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -> None:
@@ -884,7 +919,9 @@ async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -
         return True
 
     assert chats.codex is not None
-    chats.service._codex = replace(chats.codex, ready=ready)
+    agents = dict(chats.service._agents)
+    agents["codex"] = replace(chats.codex, ready=ready)
+    chats.service._agents = agents
     assert await chats.refusal(chats.ask("codex")) == "mode_changed"
     assert rows(chats.store) == [] and not chats.host.actors
 
@@ -1028,10 +1065,10 @@ async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> N
     launch = chats.service.spawn_guard(child)
     assert isinstance(launch, WorkerLaunch) and launch.fence.roots.cwd == root
     [worker] = rows(chats.store)
-    chats.service.check_codex(worker, "auto_review")
+    chats.service.check_worker("codex", worker, "auto_review")
     chats.settings.worker_mode = "ask"
     with pytest.raises(StartError):
-        chats.service.check_codex(worker, "auto_review")
+        chats.service.check_worker("codex", worker, "auto_review")
     assert row_view(worker, chats.actor(child), None)["worktree_id"] is None
 
 
@@ -1088,7 +1125,7 @@ async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked
     [worker] = rows(chats.store)
     checks = [
         lambda: chats.service.spawn_guard(child),
-        lambda: chats.service.check_codex(worker, "auto_review"),
+        lambda: chats.service.check_worker("codex", worker, "auto_review"),
     ]
     for check in checks:
         check()

@@ -253,7 +253,12 @@ KEYS: Mapping[str, SettingSpec] = {
     # WorkerChats picks an agent at creation and rechecks the mode on spawn. Both settings
     # stay outside agent_api.CHANGE_SETTINGS, so a chat's change waits for Apply.
     "chat.worker_agent": _spec(
-        "chat.worker_agent", "enum", CHAT_AGENTS, "claude", "next_session", False
+        "chat.worker_agent",
+        "enum",
+        tuple(record.id for record in PROVIDERS if record.worker_modes is not None),
+        "claude",
+        "next_session",
+        False,
     ),
     "chat.worker_mode": _spec(
         "chat.worker_mode", "enum", ("ask", "auto", "off"), "ask", "now", False

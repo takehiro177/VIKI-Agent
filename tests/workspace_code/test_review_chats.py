@@ -199,9 +199,9 @@ async def test_a_review_starts_on_a_copy_in_the_one_mode_that_only_reads(
     if reviews.bindings:
         stored = reviews.store.get(started.child)
         assert stored is not None and stored["mode"] == mode
-        reviews.service.check_codex(row, mode)
+        reviews.service.check_worker(agent, row, mode)
         with pytest.raises(StartError):  # attached as another kind of chat than its row says
-            reviews.service.check_codex(row._replace(role="work"), mode)
+            reviews.service.check_worker(agent, row._replace(role="work"), mode)
     else:
         assert reviews.order[-1][2]["mode"] == mode
         launch = await reviews.service.launch(started.child)

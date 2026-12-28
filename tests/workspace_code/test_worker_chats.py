@@ -343,12 +343,12 @@ class Rig:
         for n in range(1, 6):
             self.trees.add(n)
 
-    def make(self, *, codex: module.CodexWorkers | None = None) -> WorkerChats:
+    def make(self, *, codex: module.AgentWorkers | None = None) -> WorkerChats:
         return WorkerChats(
             self.store, self.vaults, self.roots, self.host, self.state, self.trees,
             self.settings, self.tmp_path / "data",
             exists=lambda session_id: session_id not in self.missing,
-            codex=codex,
+            agents={"claude": None} if codex is None else {"claude": None, "codex": codex},
             account_of="account of {}".format,
             copies=self.copies,
         )  # fmt: skip
@@ -455,10 +455,11 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
 
     rig.settings.worker_agent = "codex"
     rig.service = rig.make(
-        codex=module.CodexWorkers(
+        codex=module.AgentWorkers(
+            "codex",
             "scope",
             ready,
-            lambda row: rig.host.open(row["session_id"], profile=False, agent_cli=False),
+            lambda sid: rig.host.open(sid, profile=False, agent_cli=False),
         )
     )
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
@@ -503,9 +504,9 @@ async def test_worker_without_a_launch_branch_is_refused(
     assert not rows(rig.store) and not rig.host.calls
 
 
-async def test_codex_unavailable_does_not_claim_a_tree_or_fall_back_to_claude(rig: Rig) -> None:
+async def test_an_unavailable_agent_does_not_claim_a_tree_or_fall_back_to_claude(rig: Rig) -> None:
     rig.settings.worker_agent = "codex"
-    assert (await rig.refused(rig.start())).code == "codex_unavailable"
+    assert (await rig.refused(rig.start())).code == "agent_unavailable"
     assert not rows(rig.store) and not rig.host.calls
     rig.settings.worker_agent = "claude"
     started = await rig.start()
@@ -527,7 +528,9 @@ async def test_codex_probe_rechecks_admission_before_claiming(rig: Rig, changed:
         return True
 
     rig.settings.worker_agent = "codex"
-    rig.service = rig.make(codex=module.CodexWorkers("scope", ready, lambda _: pytest.fail()))
+    rig.service = rig.make(
+        codex=module.AgentWorkers("codex", "scope", ready, lambda _: pytest.fail())
+    )
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     expected = {"agent": "worker_mode_changed", "off": "workers_off", "stop": "workers_held"}
     assert (await rig.refused(rig.start())).code == expected[changed]
@@ -1188,7 +1191,8 @@ async def test_reads(rig: Rig) -> None:
     stamps = iter(["2026-12-07T10:00:00.000Z", "2026-12-07T10:05:00.000Z"])
     rig.service = WorkerChats(
         rig.store, rig.vaults, rig.roots, rig.host, rig.state, rig.trees, rig.settings,
-        rig.tmp_path / "data", exists=lambda _sid: True, now=lambda: next(stamps),
+        rig.tmp_path / "data", exists=lambda _sid: True, agents={"claude": None},
+        now=lambda: next(stamps),
     )  # fmt: skip
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     old = (await rig.start(1)).session_id
@@ -1248,7 +1252,7 @@ async def test_spawn_guard_gives_the_fence_claude_codes_homes(rig: Rig) -> None:
     service = WorkerChats(
         rig.store, rig.vaults, rig.roots, rig.host, rig.state, rig.trees,
         rig.settings, rig.tmp_path / "data",
-        exists=lambda _session_id: True, claude_homes=homes,
+        exists=lambda _session_id: True, agents={"claude": None}, claude_homes=homes,
     )  # fmt: skip
     launch = service.spawn_guard(insert(rig.store, 1))
     assert isinstance(launch, WorkerLaunch) and launch.fence.roots.claude_homes == homes

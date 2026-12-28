@@ -328,7 +328,7 @@ class CodexChats:
                     and (row is None or row.get("worktree_id") != own_tree or extra)
                 ):
                     raise StartError("bad_request", MSG_WORKERS_UNAVAILABLE)
-                worker_chats.check_codex(worker, mode)
+                worker_chats.check_worker("codex", worker, mode)
             places = workspace_service.protected_places()
             pins: list[tuple[object, ...]] = []
             inside: list[tuple[object, ...]] = []  # the worktrees within a shared folder

@@ -62,7 +62,6 @@ HELD = {
     "frontend/src/state/botThreads.ts": 1,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
-    "src/viki_agent/code/worker_chats.py": 3,
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,

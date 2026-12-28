@@ -160,7 +160,7 @@ from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
 from viki_agent.code.worker_chats import (
     MSG_WORKERS_UNAVAILABLE,
-    CodexWorkers,
+    AgentWorkers,
     WorkerChats,
     worker_row,
     worker_sessions,
@@ -3775,8 +3775,8 @@ def create_app(
             raise AgentChangeError("unavailable", 503, "Storage isn't available.")
         return await storage_report.answer()
 
-    async def codex_worker_ready() -> bool:
-        return codex_account is not None and (await codex_account.status()).state == "ready"
+    async def worker_ready(account: AskedAccount) -> bool:
+        return (await account.status()).state == "ready"
 
     async def worker_history(session_id: str) -> HistoryPage:
         # The agent route verifies parent ownership before asking for a transcript.
@@ -4742,6 +4742,11 @@ def create_app(
                 notify=landing_changed,
             )
         if worktree_service is not None and settings is not None:
+            worker_agents: dict[events.AgentProvider, AgentWorkers | None] = {"claude": None}
+            for agent, service in enabled_accounts.items():
+                worker_agents[agent] = AgentWorkers(
+                    agent, scope, functools.partial(worker_ready, service), chats_of(agent).attach
+                )
             worker_chats = WorkerChats(
                 manager.app_state.store,
                 workspaces,
@@ -4752,9 +4757,7 @@ def create_app(
                 settings,
                 config.data_dir,
                 exists=catalog.exists,
-                codex=CodexWorkers(scope, codex_worker_ready, codex_chats.attach_row)
-                if codex_chats is not None
-                else None,
+                agents=worker_agents,
                 claude_homes=claude_homes,
                 account_of=account_of,
                 copies=review_folders,

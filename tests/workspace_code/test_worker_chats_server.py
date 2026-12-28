@@ -222,7 +222,7 @@ def _start_worker(
             patch.setattr(CodexAccount, "status", unavailable)
             refused = client.post(url, headers=headers, json=request)
         assert refused.status_code == 409, refused.text
-        assert refused.json()["error"]["code"] == "codex_unavailable"
+        assert refused.json()["error"]["code"] == "agent_unavailable"
         assert _get(client, url, headers)["chats"] == []
     started = client.post(url, headers=headers, json=request)
     assert started.status_code == 201, started.text
