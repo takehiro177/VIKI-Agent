@@ -329,15 +329,19 @@ class OwnChats:
 
         profile = manager.app_state.store.session_origin(binding["session_id"]) == "profile"
         worker = worker_row(manager.app_state.store, binding["session_id"])
+        reader = worker is not None and worker.role == "review"
         if worker is not None and (
             worker_chats is None
             or profile
             or (not binding["rooted"] and worker.worktree_id is not None)
-            or self._record.worker_modes is None
-            or prefs["mode"] not in self._record.worker_modes.values()
+            or prefs["mode"]
+            not in (
+                (self._record.reader_mode,)
+                if reader
+                else (self._record.worker_modes or {}).values()
+            )
         ):
             raise SessionTargetUnavailable
-        reader = worker is not None and worker.role == "review"
         own_tree = None if worker is None else worker.worktree_id
         if profile and (
             profile_launch is None or binding["rooted"] or prefs["mode"] not in self._record.modes

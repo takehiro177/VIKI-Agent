@@ -229,6 +229,29 @@ def test_codex_cannot_create_over_an_existing_chat(
         assert store.provider_session(sid, "codex") is None
 
 
+def test_a_stored_chat_cannot_open_without_its_provider_account(tmp_path: Path) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    manager = rig.manager()
+    binding = rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), None, "2000-01-01", mode="ask"
+    )
+    app = create_app(
+        config=rig.config,
+        token=TOKEN,
+        manager=manager,
+        catalog=rig.catalog,
+        static_dir=None,
+        workspaces=rig.workspaces,
+        provider_accounts=None,
+    )
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client, authed(client) as ws:
+        frame = _open(ws, sid, existing_only=True)
+        assert frame["type"] == "session.open.refused"
+        assert frame["data"] == {"reason": "unavailable"}
+        assert manager.get(sid) is None
+        assert rig.state.store.provider_session(sid) == binding
+
+
 def test_third_provider_cannot_attach_a_stored_codex_chat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

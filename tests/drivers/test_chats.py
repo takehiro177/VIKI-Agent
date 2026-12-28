@@ -92,6 +92,27 @@ async def test_the_shared_chats_follow_the_record(store: SessionStore) -> None:
         opened.assert_called_once()
 
 
+def test_review_workers_use_only_the_reader_mode(store: SessionStore) -> None:
+    record = replace(CODEX, modes={**CODEX.modes, "inspect": "read"}, reader_mode="inspect")
+    sid, stamp = str(uuid4()), "2026-01-01T00:00:00.000Z"
+    store.create_provider_session(record.id, sid, SCOPE, None, stamp, mode="inspect")
+    with store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO worker_chats (session_id,parent_session,vault_id,created_at,role) "
+            "VALUES (?,?,?,?,'review')",
+            (sid, str(uuid4()), str(uuid4()), stamp),
+        )
+    with patch.object(codex, "CODEX", record), patch.object(codex, "open_codex") as opened:
+        chats = CodexChats(store, Mock(), SCOPE)
+        chats.attach(sid)
+        assert opened.call_args.kwargs["reader"] is True
+        assert opened.call_args.kwargs["mode"] == "inspect"
+        store.save_provider_mode(record.id, sid, "ask")
+        with pytest.raises(SessionTargetUnavailable):
+            chats.attach(sid)
+        opened.assert_called_once()
+
+
 def test_a_chat_is_found_only_for_its_own_agent(store: SessionStore) -> None:
     binding = store.create_provider_session(
         "codex", "stored", SCOPE, "example", SINCE, mode="ask", effort="high"
