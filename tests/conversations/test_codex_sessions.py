@@ -584,7 +584,9 @@ def _create_codex_bot(client: TestClient, rig: Rig, bot_id: str) -> tuple[str, d
     )
     assert response.status_code == 201, response.text
     bot = response.json()["bot"]
-    rig.settings.patch(ident(), 0, {"bots.codex": json.dumps([bot_id]), "chat.codex_mode": "ask"})
+    rig.settings.patch(
+        ident(), 0, {"bots.agents": json.dumps({bot_id: "codex"}), "chat.codex_mode": "ask"}
+    )
     return bot["chat_session_id"], {"expected_state_revision": bot["state_revision"]}
 
 
@@ -867,11 +869,11 @@ def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
     with _client(rig) as client:
         sid, request = _create_codex_bot(client, rig, bot_id)
         pick = {"model": "gpt-y", "effort": "high"}
-        rig.settings.patch(ident(), 1, {"bots.codex_models": json.dumps({bot_id: pick})})
+        rig.settings.patch(ident(), 1, {"bots.agent_models": json.dumps({bot_id: {"codex": pick}})})
         result = client.post(path, headers=WRITE, json=request)
         assert result.status_code == 200, result.text
         assert result.json()["preview"]["prefs"] == {"mode": "full_access", **pick}
-        rig.settings.patch(ident(), 2, {"bots.codex_models": None})
+        rig.settings.patch(ident(), 2, {"bots.agent_models": None})
 
     for resume in (False, True):
         steps = _setup(tmp_path)[:-1]
@@ -958,7 +960,7 @@ def test_bot_chat_keeps_codex_after_changing_agent_and_restarting(
         stale_window.create(sid)
     assert refused.value.code == "conflict"
     assert stale_window.get(sid) is None
-    rig.settings.patch(ident(), 1, {"bots.codex": "[]"})
+    rig.settings.patch(ident(), 1, {"bots.agents": "{}"})
     with _client(rig) as client, authed(client) as ws:
         result = client.post(path, headers=WRITE, json=request)
         assert result.status_code == 200, result.text

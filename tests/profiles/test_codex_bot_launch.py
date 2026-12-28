@@ -32,7 +32,7 @@ from viki_agent.storage import SessionStore, StateError
 
 @pytest.fixture
 def selected(granted: Bot) -> Bot:
-    settings(granted, **{"bots.codex": json.dumps([granted.bot_id])})
+    settings(granted, **{"bots.agents": json.dumps({granted.bot_id: "codex"})})
     return granted
 
 
@@ -158,11 +158,11 @@ def test_codex_bot_keeps_its_own_model_and_effort_across_mode_changes(
 ) -> None:
     service = selected.service
     before = selected.prepare()
-    models = {selected.bot_id: {"model": "gpt-y", "effort": effort}}
+    models = {selected.bot_id: {"codex": {"model": "gpt-y", "effort": effort}}}
     settings(
         selected,
         **{
-            "bots.codex_models": json.dumps(models),
+            "bots.agent_models": json.dumps(models),
             "chat.codex_mode": "ask",
             "chat.codex_model": "gpt-other",
             "chat.codex_effort": "low",
@@ -176,7 +176,7 @@ def test_codex_bot_keeps_its_own_model_and_effort_across_mode_changes(
         "effort": effort or "default",
     }
     assert service.store.provider_preferences("codex", sid) == ("gpt-y", effort)
-    settings(selected, **{"bots.codex_models": json.dumps({ident(): models[selected.bot_id]})})
+    settings(selected, **{"bots.agent_models": json.dumps({ident(): models[selected.bot_id]})})
     for other in (before, selected.prepare()):
         assert service.store.provider_preferences("codex", other) == (None, None)
         service.validate_launch(other, bot_prefs("codex"))
@@ -191,13 +191,59 @@ def test_codex_bot_keeps_its_own_model_and_effort_across_mode_changes(
         service.native_initialized(sid)
 
 
+def test_old_choices_start_the_same_bot_chat_after_an_unrelated_save(selected: Bot) -> None:
+    pick = {"model": "gpt-test-e\u0301", "effort": "high"}
+    raw = {
+        "bots.codex": json.dumps([selected.bot_id]),
+        "bots.codex_models": json.dumps({selected.bot_id: pick}),
+    }
+    selected.sql("UPDATE settings SET document=?", json.dumps(raw))
+    for save in (False, True):
+        if save:
+            settings(selected, **{"appearance.theme": "dark"})
+        sid = selected.prepare()
+        assert selected.service.store.provider_of(sid) == "codex"
+        assert selected.review(sid)["prefs"] == {"mode": "full_access", **pick}
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("bots.codex", "broken"),
+        ("bots.codex_models", "broken"),
+        ("bots.codex_models", None),
+        ("bots.agents", None),
+        ("bots.agents", "broken"),
+    ],
+)
+def test_a_damaged_old_choice_still_blocks_new_bot_chats(
+    selected: Bot, key: str, value: object
+) -> None:
+    raw: dict[str, object] = {
+        "bots.codex": json.dumps([selected.bot_id]),
+        "bots.codex_models": "{}",
+    }
+    raw[key] = value
+    selected.sql("UPDATE settings SET document=?", json.dumps(raw))
+    service = selected.service
+    for save in (False, True):
+        if save:
+            settings(selected, **{"appearance.theme": "dark"})
+        refusal = service.launch_check(selected.bot_id)
+        assert refusal and refusal["reason"] == "settings_unavailable"
+        sid = ident()
+        with pytest.raises(ProfileError, match="settings_unavailable"):
+            selected.prepare(sid)
+        assert service.store.get(sid) is None
+
+
 @pytest.mark.parametrize("value", ["broken", None])
 def test_invalid_codex_bot_model_setting_blocks_only_new_codex_chats(
     selected: Bot, value: object
 ) -> None:
     service = selected.service
     before = selected.prepare()
-    raw = {"bots.codex": json.dumps([selected.bot_id]), "bots.codex_models": value}
+    raw = {"bots.agents": json.dumps({selected.bot_id: "codex"}), "bots.agent_models": value}
     selected.sql("UPDATE settings SET document=?", json.dumps(raw))
     blocked = service.launch_check(selected.bot_id)
     assert blocked and blocked["reason"] == "settings_unavailable"
@@ -209,11 +255,11 @@ def test_invalid_codex_bot_model_setting_blocks_only_new_codex_chats(
 
 def test_switching_agent_only_affects_new_bot_chats(granted: Bot) -> None:
     old = granted.prepare(granted.chat)
-    settings(granted, **{"bots.codex": json.dumps([granted.bot_id])})
+    settings(granted, **{"bots.agents": json.dumps({granted.bot_id: "codex"})})
     codex = granted.prepare()
     assert granted.review(old)["runtime"] == "claude"
     assert granted.service.store.provider_session(old, "codex") is None
-    settings(granted, **{"bots.codex": "[]"})
+    settings(granted, **{"bots.agents": "{}"})
     assert granted.review(granted.prepare())["runtime"] == "claude"
     service = restart(granted.service, granted.vault)
     assert service.inspect_session(codex)["runtime"] == "codex"
@@ -245,8 +291,8 @@ def test_codex_bot_permissions_are_independent_of_vault_write_policy(
 
 def test_selection_does_not_change_profile_chats_routines_or_card_runs(selected: Bot) -> None:
     service = selected.service
-    picks = {selected.bot_id: {"model": "gpt-x", "effort": "high"}}
-    settings(selected, **{"bots.codex_models": json.dumps(picks)})
+    picks = {selected.bot_id: {"codex": {"model": "gpt-x", "effort": "high"}}}
+    settings(selected, **{"bots.agent_models": json.dumps(picks)})
     profile = service.prepare(selected.pid, ident(), ident(), 1, selected.wid)
     assert profile["runtime"] == "claude"
     _, attempt = claim(service, selected.pid, selected.wid)

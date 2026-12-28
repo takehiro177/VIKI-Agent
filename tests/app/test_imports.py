@@ -162,6 +162,42 @@ def test_portable_import_refuses_qualified_default_without_changing_local_settin
     assert settings.chat_defaults().model == "opus"
 
 
+def test_an_older_export_brings_its_bot_agents(tmp_path: Path) -> None:
+    settings = SettingsService(
+        SessionStore(tmp_path / "app.sqlite3", dict),
+        provider_defaults=Prefs,
+        on_chat_defaults=lambda _: None,
+    )
+    svc = ImportService(
+        settings_specs=KEYS, current_settings=settings.import_snapshot, patch=settings.patch
+    )
+    bot = str(uuid.uuid4())
+    pick = {"model": "example", "effort": None}
+    preview = svc.preview(
+        "settings",
+        envelope(
+            {
+                "bots.codex": json.dumps([bot]),
+                "bots.codex_models": json.dumps({bot: pick}),
+            }
+        ),
+    )
+    assert {(row.key, row.action, row.safety) for row in preview.changes} == {
+        ("bots.agents", "apply", True),
+        ("bots.agent_models", "apply", True),
+    }
+    assert settings.import_snapshot().revision == 0
+    saved, replayed = svc.apply(
+        preview.preview_id,
+        command_id=str(uuid.uuid4()),
+        expected_revision=preview.settings_revision,
+        keys=["bots.agents", "bots.agent_models"],
+    )
+    assert not replayed
+    assert json.loads(str(saved.effective["bots.agents"])) == {bot: "codex"}
+    assert json.loads(str(saved.effective["bots.agent_models"])) == {bot: {"codex": pick}}
+
+
 def test_import_cannot_arm_a_code_project_or_install_its_proof_command() -> None:
     service = ImportService(settings_specs=KEYS, current_settings=snapshot, patch=FakePatch())
     project = "11111111-1111-4111-8111-111111111111"

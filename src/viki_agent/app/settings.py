@@ -30,7 +30,7 @@ from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
-from viki_agent.drivers.roster import PROVIDERS, provider
+from viki_agent.drivers.roster import PROVIDERS, lookup, provider
 from viki_agent.one_line import is_one_line
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
@@ -40,7 +40,7 @@ from viki_agent.voice.voicebox_http import DEFAULT_URL, MODEL_SIZES, loopback
 
 MAX_DOCUMENT_BYTES = 65536  # matches storage._SETTINGS_SCHEMA's `document` CHECK upper bound
 MAX_CHAT_WORKSPACES = 3  # chat.workspace_ids: ADR-050's cap on projects shared with vault chats
-MAX_CODEX_BOTS = 128
+MAX_AGENT_BOTS = 128
 MAX_AUTO_PROJECTS = 32  # bots.auto_projects: code folders whose Bots may work on their own
 MAX_MANUAL_VAULTS = 32  # bots.manual_vaults: vaults whose Bots don't work on their own
 MAX_CLAUDE_ACCOUNTS = 8  # chat.claude_accounts: the Claude homes the user adds besides the default
@@ -82,7 +82,7 @@ _KEEP_AS_SENT = frozenset(
         "layout.panes",
         "chat.claude_accounts",
         "bots.mcp_off",
-        "bots.codex_models",
+        "bots.agent_models",
     }
 )
 _CHAT_FIELDS = {
@@ -490,11 +490,11 @@ KEYS: Mapping[str, SettingSpec] = {
     "layout.launcher_panel": _spec(
         "layout.launcher_panel", "string", None, "", "now", False, max_len=9
     ),
-    # Vault-specific Bot ids whose next interactive chat starts with Codex.
-    "bots.codex": _spec("bots.codex", "string", None, "[]", "next_session", True, max_len=5120),
-    # Bot id -> native Codex model and optional reasoning effort, kept on agent switches.
-    "bots.codex_models": _spec(
-        "bots.codex_models", "string", None, "{}", "next_session", True, max_len=16384
+    # Bot id -> agent for its next interactive chat. An absent id runs its profile.
+    "bots.agents": _spec("bots.agents", "string", None, "{}", "next_session", True, max_len=10240),
+    # Bot id -> agent -> native model and optional effort, kept on agent switches.
+    "bots.agent_models": _spec(
+        "bots.agent_models", "string", None, "{}", "next_session", True, max_len=20480
     ),
     # Profile id -> Bot colour; personal, machine-local ids.
     "bots.hues": _spec("bots.hues", "string", None, "{}", "now", True, max_len=4096),
@@ -550,8 +550,8 @@ SAFETY_KEYS = frozenset(
         "routines.paused",
         "bots.manual_vaults",
         "bots.mcp_off",
-        "bots.codex",
-        "bots.codex_models",
+        "bots.agents",
+        "bots.agent_models",
         "bots.max_tasks",
         "bots.daily_runs",
         "bots.auto_reflect",
@@ -798,12 +798,12 @@ def _workspace_id_list(text: str, cap: int = MAX_CHAT_WORKSPACES) -> str:
     return json.dumps(sorted(parsed), separators=(",", ":"))
 
 
-def codex_bots(value: object) -> frozenset[str] | None:
-    """A damaged agent selection must not silently route the next chat to Claude."""
-    if not isinstance(value, str):
+def _codex_bots(value: object) -> frozenset[str] | None:
+    """Read the old selection under its original string and list limits."""
+    if not isinstance(value, str) or len(value) > 5120 or not value.isprintable():
         return None
     try:
-        return frozenset(json.loads(_workspace_id_list(value, MAX_CODEX_BOTS)))
+        return frozenset(json.loads(_workspace_id_list(value, MAX_AGENT_BOTS)))
     except _FieldError:
         return None
 
@@ -822,29 +822,92 @@ def _codex_choice(value: object) -> str:
     return value
 
 
-def codex_bot_models(value: object) -> dict[str, dict[str, str | None]] | None:
-    """Read model picks without silently substituting defaults for damaged settings."""
-    if not isinstance(value, str):
+def _bot_map(value: object, limit: int) -> dict[str, Any] | None:
+    if not isinstance(value, str) or len(value) > limit or not value.isprintable():
         return None
     try:
         picks = json.loads(
             value, parse_constant=_refuse_constant, object_pairs_hook=_no_repeated_key
         )
-        if not isinstance(picks, dict) or len(picks) > MAX_CODEX_BOTS:
+        if not isinstance(picks, dict) or len(picks) > MAX_AGENT_BOTS:
             return None
-        for bot_id, pick in picks.items():
-            if (
-                str(uuid.UUID(bot_id)) != bot_id
-                or not isinstance(pick, dict)
-                or set(pick) != {"model", "effort"}
-            ):
-                return None
-            _codex_choice(pick["model"])
-            if pick["effort"] is not None:
-                _codex_choice(pick["effort"])
+        if any(str(uuid.UUID(bot_id)) != bot_id for bot_id in picks):
+            return None
         return picks
-    except ValueError, RecursionError, _FieldError:
+    except ValueError, RecursionError:
         return None
+
+
+def _model_pick(pick: object) -> bool:
+    if not isinstance(pick, dict) or set(pick) != {"model", "effort"}:
+        return False
+    try:
+        _codex_choice(pick["model"])
+        if pick["effort"] is not None:
+            _codex_choice(pick["effort"])
+    except _FieldError:
+        return False
+    return True
+
+
+def _codex_bot_models(value: object) -> dict[str, dict[str, str | None]] | None:
+    picks = _bot_map(value, 16384)
+    if picks is None or not all(_model_pick(pick) for pick in picks.values()):
+        return None
+    return picks
+
+
+def _bot_json(picks: Mapping[str, object]) -> str:
+    return json.dumps(picks, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def current_keys(values: Mapping[str, object]) -> dict[str, object]:
+    """Read older settings and exports without rewriting the store until the next save."""
+    current = {key: value for key, value in values.items() if key not in RETIRED_KEYS}
+    old = current.pop("bots.codex", None)
+    # A null selection meant no override. A null model map was always unreadable.
+    if old is not None and "bots.agents" not in current:
+        selected = _codex_bots(old)
+        current["bots.agents"] = (
+            "!unreadable" if selected is None else _bot_json(dict.fromkeys(selected, "codex"))
+        )
+    if "bots.codex_models" in current:
+        old = current.pop("bots.codex_models")
+        if "bots.agent_models" not in current:
+            picks = _codex_bot_models(old)
+            current["bots.agent_models"] = (
+                "!unreadable"
+                if picks is None
+                else _bot_json({bot: {"codex": pick} for bot, pick in picks.items()})
+            )
+    return current
+
+
+def _bot_agent(value: object) -> AgentProvider | None:
+    record = lookup(value)
+    return record.id if record is not None and record.bots is not None else None
+
+
+def bot_agents(value: object) -> dict[str, AgentProvider] | None:
+    """A damaged agent selection must not silently route the next chat to Claude."""
+    selected = _bot_map(value, KEYS["bots.agents"].max_len)
+    if selected is None or any(_bot_agent(agent) is None for agent in selected.values()):
+        return None
+    return selected
+
+
+def bot_agent_models(value: object) -> dict[str, dict[str, dict[str, str | None]]] | None:
+    """Read model picks without silently substituting defaults for damaged settings."""
+    picks = _bot_map(value, KEYS["bots.agent_models"].max_len)
+    if picks is None:
+        return None
+    for agents in picks.values():
+        if not isinstance(agents, dict) or not agents:
+            return None
+        for agent, pick in agents.items():
+            if _bot_agent(agent) is None or not _model_pick(pick):
+                return None
+    return picks
 
 
 def proof_commands(value: object) -> dict[str, dict[str, Any]]:
@@ -1063,7 +1126,7 @@ def _parse_row(row: SettingsRow | None) -> tuple[dict[str, object] | None, bool,
         return {}, False, None
     parsed = _safe_parse(row["document"])
     if parsed is not None:
-        parsed = {key: value for key, value in parsed.items() if key not in RETIRED_KEYS}
+        parsed = current_keys(parsed)
     if row["version"] > SETTINGS_VERSION:
         return parsed, True, "newer_version"
     if parsed is None:
@@ -1196,13 +1259,11 @@ def _validate_change(key: str, value: object) -> object | None:
             return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
         if key == "chat.workspace_ids":
             return _workspace_id_list(normalized)
-        if key == "bots.codex":
-            return _workspace_id_list(normalized, MAX_CODEX_BOTS)
-        if key == "bots.codex_models":
-            picks = codex_bot_models(normalized)
+        if key in {"bots.agents", "bots.agent_models"}:
+            picks = bot_agents(normalized) if key == "bots.agents" else bot_agent_models(normalized)
             if picks is None:
                 raise _FieldError("not_allowed")
-            return json.dumps(picks, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            return _bot_json(picks)
         if key == "bots.proof_commands":
             return json.dumps(
                 proof_commands(normalized),
@@ -1240,7 +1301,7 @@ def check_change(key: str, value: object) -> str | None:
 
 
 def _stored_value(key: str, raw: object) -> object | None:
-    if key == "bots.codex_models" and raw is None:
+    if key in {"bots.agents", "bots.agent_models"} and raw is None:
         # A reset removes this key. A stored null is a damaged map.
         return "!unreadable"
     try:
@@ -1250,7 +1311,7 @@ def _stored_value(key: str, raw: object) -> object | None:
             return _NEVER_SEND_UNREADABLE
         if key == "bots.manual_vaults":
             return _MANUAL_VAULTS_UNREADABLE
-        if key in {"bots.codex", "bots.codex_models"}:
+        if key in {"bots.agents", "bots.agent_models"}:
             return "!unreadable"
         return None  # a value the current schema cannot use is treated as not set, never a crash
 
@@ -1269,37 +1330,33 @@ def landing_configured(connection: sqlite3.Connection) -> bool:
     return bool(values and values.get("bots.proof_commands", "{}") != "{}")
 
 
-def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:
+def forget_bot_agents(connection: sqlite3.Connection, bot_ids: set[str], now: str) -> None:
     """Clear stale Bot choices in the caller's transaction, keeping patch receipts."""
     values, read_only, _reason = _parse_row(SessionStore._get_settings(connection))
     if values is None:
         raise SettingsError("read_only")
     changed = False
-    if "bots.codex" in values:
-        selected = codex_bots(_override(values, "bots.codex"))
-        if selected is None:
-            raise SettingsError("invalid_settings")
-        if not selected.isdisjoint(bot_ids):
-            values["bots.codex"] = json.dumps(sorted(selected - bot_ids), separators=(",", ":"))
-            changed = True
-    if "bots.codex_models" in values:
-        picks = codex_bot_models(_override(values, "bots.codex_models"))
+    for key, read in (("bots.agents", bot_agents), ("bots.agent_models", bot_agent_models)):
+        if key not in values:
+            continue
+        picks = read(_override(values, key))
         if picks is None:
             raise SettingsError("invalid_settings")
         if removed := picks.keys() & bot_ids:
             for bot_id in removed:
                 del picks[bot_id]
-            values["bots.codex_models"] = json.dumps(
-                picks, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            )
+            values[key] = _bot_json(picks)
             changed = True
     if not changed:
         return
     if read_only:
         raise SettingsError("read_only")
+    document = _serialize(values)
+    if len(document) > MAX_DOCUMENT_BYTES:
+        raise SettingsError("settings_too_large", extra={"current_bytes": len(document)})
     connection.execute(
         "UPDATE settings SET revision=revision+1,document=?,updated_at=? WHERE scope='app'",
-        (_serialize(values), now),
+        (document, now),
     )
 
 
@@ -1677,6 +1734,8 @@ class SettingsService:
                 # An orphan receipt: falls through to a fresh (empty) apply, same as patch().
             revision = current["revision"] if current is not None else 0
             kept = _serialize({key: value for key, value in values.items() if key in SAFETY_KEYS})
+            if len(kept) > MAX_DOCUMENT_BYTES:
+                raise SettingsError("settings_too_large", extra={"current_bytes": len(kept)})
             if current is not None and current["document"] == kept:
                 return current, _RESET_PATCH_HASH  # no-op, receipt still recorded
             committed = True

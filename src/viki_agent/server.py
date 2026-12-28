@@ -91,7 +91,8 @@ from viki_agent.app.settings import (
     McpOff,
     SettingsError,
     SettingsService,
-    codex_bots,
+    bot_agent_models,
+    bot_agents,
     proof_commands,
 )
 from viki_agent.app.settings_api import settings_routes
@@ -4358,9 +4359,10 @@ def create_app(
                     document = settings.read()
                     if document.document.read_only:
                         raise CodeError("auto_off")
-                    picks = codex_bots(document.effective["bots.codex"])
+                    picks = bot_agents(document.effective["bots.agents"])
+                    models = bot_agent_models(document.effective["bots.agent_models"])
                     with manager.app_state.store._connection() as connection:
-                        if picks is None or unchecked_bots(connection, vault_id):
+                        if picks is None or models is None or unchecked_bots(connection, vault_id):
                             raise CodeError("unguarded")
                     policy = proof_commands(document.effective["bots.proof_commands"]).get(
                         folder_id

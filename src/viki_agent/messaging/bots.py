@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, get_args
 
-from viki_agent.app.settings import SettingsError, forget_codex_bots, landing_configured
+from viki_agent.app.settings import SettingsError, forget_bot_agents, landing_configured
 from viki_agent.automation.routines import (
     LISTED_ROUTINES,
     MAX_ROUTINES,
@@ -692,7 +692,7 @@ class BotService:
     @staticmethod
     def _clear_agent_choices(connection: sqlite3.Connection, ids: set[str], now: str) -> None:
         try:
-            forget_codex_bots(connection, ids, now)
+            forget_bot_agents(connection, ids, now)
         except SettingsError:
             raise BotError("settings_unavailable") from None
 

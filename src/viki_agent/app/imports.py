@@ -22,11 +22,11 @@ from dataclasses import dataclass
 from viki_agent.api_json import unique_object
 from viki_agent.app.diagnostics import is_credential_key
 from viki_agent.app.settings import (
-    RETIRED_KEYS,
     SAFETY_KEYS,
     SettingsConflict,
     _FieldError,
     _validate_change,
+    current_keys,
 )
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSpec
 from viki_agent.llm.connections import PREFIX
@@ -287,9 +287,7 @@ class ImportService:
         # can never crowd out a real one that happens to sit later in the document.
         unknown_count = 0
         truncated = False
-        for key, incoming in values.items():
-            if key in RETIRED_KEYS:
-                continue  # an older export's retired key: ignored, never a row
+        for key, incoming in current_keys(values).items():
             # Keep both local and imported connection data out of the preview altogether.
             if is_credential_key(key):
                 if key not in self._specs:

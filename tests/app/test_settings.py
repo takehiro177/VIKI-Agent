@@ -27,6 +27,7 @@ from viki_agent.app.settings import (
     manual_vault_ids,
     vault_switched_off,
 )
+from viki_agent.drivers import roster
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.record import CODEX
 from viki_agent.drivers.provider import ChatDefaults
@@ -2159,8 +2160,8 @@ def test_decision_keys_sit_together_after_voice_speak_while_writing() -> None:
         "decision.launcher_session",
         "layout.launcher",
         "layout.launcher_panel",
-        "bots.codex",
-        "bots.codex_models",
+        "bots.agents",
+        "bots.agent_models",
         "bots.hues",
         "bots.icons",
         "bots.mcp_off",
@@ -2611,31 +2612,47 @@ def test_bots_max_tasks_key_sits_after_daily_runs_with_its_bounds() -> None:
     assert (spec.applies, spec.personal, spec.bounds) == ("now", False, (1, 10))
 
 
-def test_codex_bot_selection(tmp_path: Path) -> None:
-    from viki_agent.app.settings import codex_bots
-
+def test_bot_agent_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     service = _service(_store(tmp_path))
-    key = "bots.codex"
-    assert service.read().effective[key] == "[]"
-    assert KEYS[key].personal and KEYS[key].applies == "next_session"
-    ids = [ident(), ident()]
-    saved, _ = service.patch(ident(), 0, {key: json.dumps(ids)})
-    assert codex_bots(saved.effective[key]) == frozenset(ids)
-    assert json.loads(str(service.read().effective[key])) == sorted(ids)
-    for value in ["!", "{}", json.dumps(ids + ids), '["unknown"]']:
-        assert codex_bots(value) is None
-        with pytest.raises(SettingsError):
-            service.patch(ident(), 1, {key: value})
-
-
-def test_codex_bot_models_are_local_and_keep_exact_model_and_effort_ids(tmp_path: Path) -> None:
-    service = _service(_store(tmp_path))
-    key = "bots.codex_models"
+    key = "bots.agents"
     assert service.read().effective[key] == "{}"
     assert KEYS[key].personal and KEYS[key].applies == "next_session"
+    assert KEYS[key].max_len == 10240
+    choices = {CID_B: "codex", CID_A: "codex"}
+    saved, _ = service.patch(ident(), 0, {key: json.dumps(choices)})
+    assert settings_module.bot_agents(saved.effective[key]) == choices
+    assert service.read().effective[key] == json.dumps(
+        choices, sort_keys=True, separators=(",", ":")
+    )
+    for value in [
+        "!",
+        "[]",
+        f'{{"{CID_A}":"codex","{CID_A}":"codex"}}',
+        json.dumps({"unknown": "codex"}),
+        json.dumps({CID_A.upper(): "codex"}),
+        json.dumps({ident(): "codex" for _ in range(129)}),
+        json.dumps({CID_A: "claude"}),
+        json.dumps({CID_A: "unknown"}),
+        json.dumps({CID_A: None}),
+    ]:
+        assert settings_module.bot_agents(value) is None
+        with pytest.raises(SettingsError):
+            service.patch(ident(), 1, {key: value})
+    monkeypatch.setattr(roster, "CODEX", replace(CODEX, bots=None))
+    with pytest.raises(SettingsError):
+        service.patch(ident(), 1, {key: json.dumps(choices)})
+    assert service.read().effective[key] == "!unreadable"
+
+
+def test_bot_agent_models_are_local_and_keep_exact_model_and_effort_ids(tmp_path: Path) -> None:
+    service = _service(_store(tmp_path))
+    key = "bots.agent_models"
+    assert service.read().effective[key] == "{}"
+    assert KEYS[key].personal and KEYS[key].applies == "next_session"
+    assert KEYS[key].max_len == 20480
     picks = {
-        CID_B: {"model": "gpt-test-e\u0301", "effort": None},
-        CID_A: {"model": "gpt-x", "effort": "x" * 128},
+        CID_B: {"codex": {"model": "gpt-test-e\u0301", "effort": None}},
+        CID_A: {"codex": {"model": "gpt-x", "effort": "x" * 128}},
     }
     saved, _ = service.patch(ident(), 0, {key: json.dumps(picks, ensure_ascii=False)})
     assert json.loads(str(saved.effective[key])) == picks
@@ -2644,28 +2661,110 @@ def test_codex_bot_models_are_local_and_keep_exact_model_and_effort_ids(tmp_path
     assert reset.effective[key] == "{}"
 
 
-def test_codex_bot_models_require_a_native_model_and_an_optional_effort(tmp_path: Path) -> None:
+def test_bot_agent_models_require_a_native_model_and_an_optional_effort(tmp_path: Path) -> None:
     service = _service(_store(tmp_path))
-    key = "bots.codex_models"
+    key = "bots.agent_models"
     pick = {"model": "gpt-x", "effort": "high"}
     invalid = [
         "!",
         "[]",
-        json.dumps({"unknown": pick}),
-        json.dumps({ident(): pick for _ in range(129)}),
-        f'{{"{CID_A}":{{"model":"x","model":"y","effort":null}}}}',
-        json.dumps({CID_A: {"model": "gpt-x"}}),
-        json.dumps({CID_A: {**pick, "mode": "ask"}}),
+        json.dumps({"unknown": {"codex": pick}}),
+        json.dumps({ident(): {"codex": pick} for _ in range(129)}),
+        f'{{"{CID_A}":{{"codex":{{"model":"x","model":"y","effort":null}}}}}}',
+        f'{{"{CID_A}":{{"codex":{json.dumps(pick)},"codex":{json.dumps(pick)}}}}}',
+        json.dumps({CID_A: {}}),
+        json.dumps({CID_A: {"unknown": pick}}),
+        json.dumps({CID_A: {"claude": pick}}),
+        json.dumps({CID_A: {"codex": {"model": "gpt-x"}}}),
+        json.dumps({CID_A: {"codex": {**pick, "mode": "ask"}}}),
     ]
     for value in (False, "", " trim", "bad\nid", "viki-llm/x", "x" * 129):
         for field in pick:
-            invalid.append(json.dumps({CID_A: {**pick, field: value}}))
-    invalid.append(json.dumps({CID_A: {"model": None, "effort": "high"}}))
+            invalid.append(json.dumps({CID_A: {"codex": {**pick, field: value}}}))
+    invalid.append(json.dumps({CID_A: {"codex": {"model": None, "effort": "high"}}}))
     for raw in invalid:
+        assert settings_module.bot_agent_models(raw) is None
         with pytest.raises(SettingsError) as failure:
             service.patch(ident(), 0, {key: raw})
         assert failure.value.fields == {key: "not_allowed"}
     assert service.read().document.revision == 0
+
+
+def test_old_codex_choices_read_as_agent_choices_and_leave_at_the_next_save(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    service = _service(store)
+    ids = [str(uuid.UUID(int=i)) for i in range(128)]
+    picks = {bot: {"model": "x", "effort": None} for bot in ids}
+    # Fill the old model map to exactly 16,384 characters without relying on whitespace.
+    extra = 16384 - len(json.dumps(picks, separators=(",", ":")))
+    for pick in picks.values():
+        pick["model"] = "x" * (1 + min(127, extra))
+        extra -= min(127, extra)
+    models = json.dumps(picks, separators=(",", ":"))
+    assert len(models) == 16384
+    old = json.dumps(
+        {"bots.codex": json.dumps(ids, separators=(",", ":")), "bots.codex_models": models}
+    )
+    with store._connection(write=True) as db:
+        db.execute("INSERT INTO settings VALUES ('app',1,1,?,?)", (old, "2026-01-01T00:00:00.000Z"))
+    before = store.get_settings()
+    current = service.read()
+    assert settings_module.bot_agents(current.effective["bots.agents"]) == dict.fromkeys(
+        ids, "codex"
+    )
+    assert settings_module.bot_agent_models(current.effective["bots.agent_models"]) == {
+        bot: {"codex": pick} for bot, pick in picks.items()
+    }
+    assert service.export_values() == current.document.values == service.import_snapshot().values
+    assert store.get_settings() == before
+    saved, _ = service.patch(CID_A, 1, {"appearance.theme": "dark"})
+    row = store.get_settings()
+    assert row is not None and row["revision"] == 2
+    assert current.document.values is not None
+    assert json.loads(row["document"]) == {**current.document.values, "appearance.theme": "dark"}
+    assert set(json.loads(row["document"])) == {
+        "bots.agents",
+        "bots.agent_models",
+        "appearance.theme",
+    }
+    for key in ("bots.agents", "bots.agent_models"):
+        assert service.read().effective[key] == saved.effective[key] == current.effective[key]
+
+
+def test_expanding_a_full_old_document_never_drops_bot_choices(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    service = _service(store)
+    old = {"bots.codex": json.dumps([CID_A, CID_B]), "future.key": ""}
+    old["future.key"] = "x" * (settings_module.MAX_DOCUMENT_BYTES - len(json.dumps(old)))
+    with store._connection(write=True) as db:
+        db.execute(
+            "INSERT INTO settings VALUES ('app',1,1,?,?)",
+            (json.dumps(old), "2026-01-01T00:00:00.000Z"),
+        )
+    before = store.get_settings()
+    assert settings_module.bot_agents(service.read().effective["bots.agents"]) == {
+        CID_A: "codex",
+        CID_B: "codex",
+    }
+    with pytest.raises(SettingsError) as failure:
+        service.patch(CID_C, 1, {"appearance.theme": "dark"})
+    assert failure.value.code == "settings_too_large"
+    assert store.get_settings() == before
+
+
+def test_current_bot_keys_win_even_when_damaged() -> None:
+    assert settings_module.current_keys({"bots.codex": None}) == {}
+    assert settings_module.current_keys(
+        {
+            "bots.codex": "broken",
+            "bots.agents": "{}",
+            "bots.codex_models": "{}",
+            "bots.agent_models": None,
+        }
+    ) == {"bots.agents": "{}", "bots.agent_models": None}
+    assert settings_module.current_keys(
+        {"bots.codex": "[]" + " " * 5119, "bots.codex_models": "{}" + " " * 16383}
+    ) == {"bots.agents": "!unreadable", "bots.agent_models": "!unreadable"}
 
 
 def test_bots_auto_projects_key_sits_after_max_tasks() -> None:

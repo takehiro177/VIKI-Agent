@@ -31,8 +31,8 @@ EXPECTED = frozenset(
         "routines.paused",
         "bots.manual_vaults",
         "bots.mcp_off",
-        "bots.codex",
-        "bots.codex_models",
+        "bots.agents",
+        "bots.agent_models",
         "bots.max_tasks",
         "bots.daily_runs",
         "bots.auto_reflect",
@@ -69,7 +69,7 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
             "chat.other_sign_in": False,
             "chat.claude_account_picks": json.dumps({f"bot:{CID_B}": "default"}),
             "workbench.worktree_cleanup": False,
-            "bots.codex": json.dumps([CID_B]),
+            "bots.agents": json.dumps({CID_B: "codex"}),
             "chat.worker_agent": "codex",
             "decision.watch.chats": False,
         }
@@ -94,6 +94,28 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
     assert service.reset(CID_A).document == after
     assert service.reset(CID_C).document == after
     assert settings.SAFETY_KEYS == EXPECTED and settings.KEYS.keys() >= EXPECTED
+
+
+def test_reset_keeps_both_choices_from_an_old_document(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    pick = {"model": "example", "effort": "high"}
+    _seed(
+        store,
+        json.dumps(
+            {
+                "bots.codex": json.dumps([CID_A]),
+                "bots.codex_models": json.dumps({CID_A: pick}),
+            }
+        ),
+    )
+    after = _service(store).reset(CID_B)
+    assert after.document.revision == 2
+    assert settings.bot_agents(after.effective["bots.agents"]) == {CID_A: "codex"}
+    assert settings.bot_agent_models(after.effective["bots.agent_models"]) == {
+        CID_A: {"codex": pick}
+    }
+    row = store.get_settings()
+    assert row is not None and json.loads(row["document"]) == after.document.values
 
 
 def test_a_store_busy_after_the_commit_does_not_lose_the_new_chat_defaults(
@@ -128,7 +150,7 @@ def test_forgetting_a_bot_ignores_only_unrelated_newer_settings(tmp_path: Path, 
     keys = (
         {}
         if entry == "none"
-        else {"bots.codex": json.dumps([CID_A if entry == "selected" else CID_B])}
+        else {"bots.agents": json.dumps({CID_A if entry == "selected" else CID_B: "codex"})}
     )
     _seed(
         store,
@@ -139,8 +161,8 @@ def test_forgetting_a_bot_ignores_only_unrelated_newer_settings(tmp_path: Path, 
     with store._connection(write=True) as connection:
         if entry in {"unreadable", "selected"}:
             with pytest.raises(settings.SettingsError) as caught:
-                settings.forget_codex_bots(connection, {CID_A}, "2026-01-01T01:00:00.000Z")
+                settings.forget_bot_agents(connection, {CID_A}, "2026-01-01T01:00:00.000Z")
             assert caught.value.code == "read_only"
         else:
-            settings.forget_codex_bots(connection, {CID_A}, "2026-01-01T01:00:00.000Z")
+            settings.forget_bot_agents(connection, {CID_A}, "2026-01-01T01:00:00.000Z")
     assert store.get_settings() == before

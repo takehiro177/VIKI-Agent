@@ -18,8 +18,8 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
-    codex_bot_models,
-    codex_bots,
+    bot_agent_models,
+    bot_agents,
     vault_switched_off,
 )
 from viki_agent.conversations.drafts import (
@@ -129,19 +129,17 @@ def _runs_profile(runtime: object) -> bool:
 
 def _own_launch(settings: EffectiveSettings, bot_id: str) -> tuple[AgentProvider, Prefs] | None:
     """The new chat's agent and choices, or None to run the profile itself."""
-    selected = codex_bots(settings.effective["bots.codex"])
+    selected = bot_agents(settings.effective["bots.agents"])
     if selected is None:
         raise ProfileError("settings_unavailable")
-    if bot_id not in selected:
+    agent = selected.get(bot_id)
+    if agent is None:
         return None
-    agent: AgentProvider = "codex"
-    if provider(agent).bots is None:
-        raise ProfileError("settings_unavailable")
-    picks = codex_bot_models(settings.effective["bots.codex_models"])
+    picks = bot_agent_models(settings.effective["bots.agent_models"])
     if picks is None:
         raise ProfileError("settings_unavailable")
     prefs = bot_prefs(agent)
-    pick = picks.get(bot_id)
+    pick = picks.get(bot_id, {}).get(agent)
     if pick is None:
         return agent, prefs
     # Hash the stored representation, including the tag distinguishing an explicit
