@@ -68,9 +68,9 @@ On the README and the guide's front page:
 9. Say what VIKI Agent is first: the Decision Engine for an autonomous software factory. Group its
    features under the three capabilities of [the vision](docs/concepts.md#the-vision), in this
    order: collective memory, decision intelligence and proactive execution. Claude Code and Codex
-   working together is a main feature with a group of its own, the last one. A feature that serves none of
-   them comes last or stays in the manuals. Keep the vision and what the app does today apart, so
-   no page presents a goal as a feature.
+   working together is a main feature with a group of its own, the last one. A feature that serves
+   none of the three capabilities comes just before that group or stays in the manuals. Keep the
+   vision and what the app does today apart, so no page presents a goal as a feature.
 10. Lead with what only VIKI Agent does. A feature earns a place when it is unique to VIKI Agent or
     answers a rival's headline feature. What every chat app or coding agent already has, such as
     attachments, permission prompts, saving and exporting, stays in the manuals.
