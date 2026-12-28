@@ -411,5 +411,11 @@ export const catalog = defineCatalog({
     "settings.starter.open_agents": "Open AGENTS.md with the update",
     "settings.starter.agents_status":
       "Check the AGENTS.md editor below for changes or a warning before saving.",
+    "settings.starter.hand_built_intro":
+      "VIKI Agent's vault files changed between version {from} and {to}. You built this vault yourself, so compare them with yours before you take any.",
+    "settings.starter.group.changed": "Changed by VIKI Agent",
+    "settings.starter.review_in_chat": "Review in a chat",
+    "settings.starter.review_drafted": "Drafted in a new chat. Send it to start the comparison.",
+    "settings.starter.compared": "Compared from version {from}. Nothing new for this vault.",
   },
 });

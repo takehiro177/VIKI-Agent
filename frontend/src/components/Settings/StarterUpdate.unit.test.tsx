@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { StarterItem, StarterPlan } from "../../clients/app/shellApi";
 import { t, tf } from "../../i18n/t";
 import { StarterUpdate, type StarterUpdateProps } from "./StarterUpdate";
-import { starterHandoff } from "./starterHandoff";
+import { starterHandoff, starterReview } from "./starterHandoff";
 
 afterEach(cleanup);
 
@@ -261,6 +261,46 @@ test("the Open AGENTS.md button calls onReviewAgents with the proposal and shows
   fireEvent.click(await screen.findByText(t("settings.starter.open_agents")));
   expect(onReviewAgents).toHaveBeenCalledWith(proposal);
   expect(await screen.findByText(t("settings.starter.agents_status"))).toBeTruthy();
+});
+
+test("hand-built: its own intro and Review in a chat, which drafts the review message", async () => {
+  const plan = planWith([REPLACE, MERGE], {
+    hand_built: true,
+    notify: true,
+    agents: { proposal: "new text", sha256: "a".repeat(64) },
+  });
+  const onDraft = vi.fn(() => true);
+  renderUpdate({ load: async () => plan, onDraft, onReviewAgents: vi.fn() });
+  fireEvent.click(await screen.findByText(t("settings.starter.review_in_chat")));
+  expect(onDraft).toHaveBeenCalledWith(starterReview(plan));
+  expect(
+    screen.getByText(tf("settings.starter.hand_built_intro", { to: 7, from: "5" })),
+  ).toBeTruthy();
+  expect(screen.getByText(t("settings.starter.review_drafted"))).toBeTruthy();
+  expect(screen.queryByText(t("settings.starter.update_in_chat"))).toBeNull();
+  expect(screen.queryByText(t("settings.starter.open_agents"))).toBeNull();
+  // One heading for every changed file: VIKI Agent did not add this vault's files.
+  expect(screen.getAllByRole("heading", { level: 4 }).map((node) => node.textContent)).toEqual([
+    t("settings.starter.group.changed"),
+  ]);
+});
+
+test("hand-built current says what it compared from, never up to date", async () => {
+  renderUpdate({
+    load: async () => planWith([], { state: "current", hand_built: true, to_version: 9 }),
+  });
+  expect(await screen.findByText(tf("settings.starter.compared", { from: "5" }))).toBeTruthy();
+  expect(screen.queryByText(tf("settings.starter.current", { to: 9 }))).toBeNull();
+});
+
+test("hand-built newer renders nothing", async () => {
+  const entry = deferred<StarterPlan>();
+  const { container } = renderUpdate({ load: () => entry.promise });
+  await act(async () => {
+    entry.resolve(planWith([], { state: "newer", hand_built: true }));
+    await entry.promise;
+  });
+  expect(container.firstChild).toBeNull();
 });
 
 test("reloads when workspaceId changes and when refreshKey changes, dropping a stale earlier answer", async () => {
