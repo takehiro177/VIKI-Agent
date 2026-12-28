@@ -1,4 +1,4 @@
-"""The chat agents as fakes that share one small vocabulary, for `test_contract.py`.
+"""The chat agents as fakes that share one small vocabulary, for chat and account tests.
 
 A test says what the agent does with a prompt (`Turn`) and how its chat starts (`Chat`). Each
 class here turns that into its own agent's frames and builds the real driver over them, so only
@@ -19,11 +19,13 @@ import anyio
 import pytest
 from claude_agent_sdk import ClaudeSDKError
 
+from tests.app import test_codex_account as account_frames
 from tests.conversations.test_session import interrupt_ack, interrupt_in
 from tests.drivers import test_claude_app_tools as claude_tools
 from tests.drivers import test_codex_app_tools as codex_tools
 from viki_agent import protection, winproc
 from viki_agent.app.settings import McpOff
+from viki_agent.drivers.account import AccountWindows, AskedAccount
 from viki_agent.drivers.app_tools import AppTools
 from viki_agent.drivers.base import (
     AgentDriver,
@@ -42,10 +44,19 @@ from viki_agent.drivers.base import (
 )
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import AUTH_FAILED, ClaudeDriver, DriverConfig
+from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex import transport as codex_transport
 from viki_agent.drivers.codex.driver import CodexDriver
-from viki_agent.events import AgentProvider, Event, Question, SessionStarted, TurnDone
+from viki_agent.drivers.setup import provider_account
+from viki_agent.events import (
+    AgentProvider,
+    CodexModelOption,
+    Event,
+    Question,
+    SessionStarted,
+    TurnDone,
+)
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 
 from replay import (
@@ -181,6 +192,24 @@ class Run:
         return [value for name, value in said if name == kind]
 
 
+AccountScript = Literal["no CLI", "signed out", "ready", "signs in"]
+
+
+@dataclass(frozen=True)
+class Account:
+    """The real service, what its process reports and the sign-in it was asked to start."""
+
+    service: AskedAccount
+    version: str
+    models: list[CodexModelOption]
+    windows: AccountWindows | None
+    opened: list[str]
+    login_started: Callable[[], bool]
+    complete: Callable[[], None]
+    wait_closed: Callable[[], Awaitable[bool]]
+    closed: Callable[[], bool]
+
+
 class Agent(ABC):
     name: ClassVar[AgentProvider]
     mode: ClassVar[str]  # the permission mode in which it asks before a command
@@ -193,6 +222,10 @@ class Agent(ABC):
         self._root = root
         self.folder = root / "project"
         self.folder.mkdir()
+
+    @abstractmethod
+    def account(self, says: AccountScript) -> Account | None:
+        """The agent's own account over a scripted process, if it has one."""
 
     @abstractmethod
     def start(self, chat: Chat) -> Run:
@@ -245,6 +278,9 @@ class ClaudeAgent(Agent):
         "failure reason": "Claude Code writes the reason into its reply",
     }
     gone = ClaudeSDKError  # the SDK's own; a new driver raises SendError
+
+    def account(self, says: AccountScript) -> None:
+        assert provider_account(self.name, self._root) is None
 
     def start(self, chat: Chat) -> Run:
         saved_chats = self._root / "no chats" if chat.start == "gone" else None
@@ -409,6 +445,47 @@ class CodexAgent(Agent):
     gone = SendError
     policy = "on-request"
     disk_full = False
+
+    def account(self, says: AccountScript) -> Account:
+        script = account_frames.Script(
+            None if says == "no CLI" else self._root / "codex.exe",
+            signed_in=says == "ready",
+            usage={
+                "rateLimits": {"primary": account_frames.SHORT, "secondary": account_frames.WEEKLY}
+            },
+        )
+        self._patch.setattr(codex_account, "find_cli", lambda: script.exe)
+        self._patch.setattr(codex_account, "CodexRPC", script.spawn)
+        self._patch.setattr(winproc, "open_external", script.opened.append)
+        data = self._root / "data"
+        protection.create_private_directory(data)
+        service = provider_account(self.name, data)
+        assert service is not None
+        model = CodexModelOption(
+            value="gpt-example",
+            label="GPT Example",
+            reasoning_efforts=("medium",),
+            default_reasoning_effort="medium",
+            is_default=True,
+        )
+        return Account(
+            service=service,
+            version=account_frames.FakeRPC.version,
+            models=[model],
+            windows={
+                "five_hour": {"utilization": 0.75, "resets_at": account_frames.RESET_S},
+                "seven_day": {"utilization": 0.0, "resets_at": account_frames.RESET_S},
+            },
+            opened=script.opened,
+            login_started=lambda: any(
+                method == "account/login/start"
+                for rpc in script.instances
+                for method, _ in rpc.calls
+            ),
+            complete=lambda: script.instances[-1].complete(),
+            wait_closed=lambda: script.instances[-1].closed.wait(),
+            closed=lambda: all(rpc.closed.is_set() for rpc in script.instances),
+        )
 
     def as_bot(self, folder: Path) -> dict[str, Any]:
         """What the driver is given besides, for a Bot."""
