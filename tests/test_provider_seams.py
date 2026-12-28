@@ -14,6 +14,7 @@ from typing import Any, cast, get_args
 
 import pytest
 
+from tests.providers.record import SAMPLE
 from viki_agent import __main__ as launcher
 from viki_agent import config, workspaces
 from viki_agent.code import git_guard, outside_worktrees
@@ -23,7 +24,7 @@ from viki_agent.drivers.claude.control import PERMISSION_MODES
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex import CODEX_MODES
 from viki_agent.drivers.codex.record import CODEX
-from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, ChatDefaults, Cli, Provider
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
 from viki_agent.vaults import vault
 
 REPO = Path(__file__).resolve().parents[1]
@@ -60,39 +61,6 @@ HELD = {
     "src/viki_agent/server.py": 1,
     "src/viki_agent/session.py": 1,
 }
-
-# A provider this app does not have, to prove a list reads the table.
-SAMPLE = Provider(
-    id="codex",
-    name="Sample",
-    home=".sample-agent",
-    cli=Cli(
-        program="sample",
-        npm=None,
-        winget=None,
-        installers=("sample-win", "sample-posix"),
-    ),
-    defaults=ChatDefaults(
-        mode="chat.sample_mode",
-        model="chat.sample_model",
-        effort="chat.sample_effort",
-        mode_unset="ask",
-        mode_unread="ask",
-    ),
-    worker_modes=None,
-    reader_mode=None,
-    modes={},
-    app_tools=False,
-    plan_pause=False,
-    watches_bot_chats=False,
-    pins_folders=False,
-    steers_by_turn=False,
-    forks=False,
-    own_account=True,
-    profiles=False,
-    bots=None,
-    mode_restarts=False,
-)
 
 
 def _sources() -> list[Path]:
